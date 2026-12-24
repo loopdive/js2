@@ -1244,7 +1244,7 @@ const ROWS = {
       const key = literalKey(tx, dependencies);
       const operands = { ...nativeBuiltinFunctionOperands(tx, kernel), findOwn: kernel.functions.findOwn.handle };
       return buildSourceObjectUnheldDefinition(operands, {
-        anyReceiver: unheld.anyReceiver.map(key),
+        error: unheld.error.map(key),
         boundFunction: unheld.boundFunction.map(key),
         objects: unheld.objects.map(({ object, keys, blocking }) => ({
           object: heldObject(tx, kernel, object),

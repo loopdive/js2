@@ -26,8 +26,7 @@ import {
   type ViewElement,
 } from "../../contracts/realm-buffer-family.js";
 import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
-import { OBJECT_FIELD } from "./object-layouts.js";
-import { testBrand } from "./ordinary-object-descriptor-common.js";
+import { isBrandedObject } from "./ordinary-object-descriptor-common.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 
 /** A realm buffer-family function body: its locals after the parameters, and its instructions. */
@@ -182,20 +181,8 @@ export const rangeErrorAbove = (
   message: string,
 ): NeutralInstr[] => rangeErrorWhere(d, [get(local), ...limit, { op: "f64.convert_i32_s" }, { op: "f64.gt" }], message);
 /** Whether (an i32) the externref in `local` is a carrier with `brand`. */
-export const isBranded = (d: CarrierOperands, local: number, brand: RealmBrand): NeutralInstr[] => [
-  get(local),
-  { op: "value.to_object" },
-  { op: "object.is", type: d.bufferTypeIdx },
-  {
-    op: "if",
-    blockType: value({ kind: "i32" }),
-    then: testBrand(
-      [...carrierOf(d, local), { op: "record.get", type: d.bufferTypeIdx, field: OBJECT_FIELD.flags }],
-      brand,
-    ),
-    else: [i32(0)],
-  },
-];
+export const isBranded = (d: CarrierOperands, local: number, brand: RealmBrand): NeutralInstr[] =>
+  isBrandedObject(d.bufferTypeIdx, [get(local)], brand);
 
 /**
  * A fresh carrier with `brand` on the prototype `prototype` pushes: its storage fields, then the four window slots

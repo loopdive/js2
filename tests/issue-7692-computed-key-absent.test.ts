@@ -5,7 +5,7 @@
 // object would answer it in the realm's stead (`js.object.unheld`): then the access is the run-time abort, never a
 // wrong answer. A read counts such a member anywhere on the chain; a write one of the receiver's own or one that would
 // stop it creating the receiver's own property (`__proto__`); a delete only one of the receiver's own. V8's own `stack`
-// counts on any receiver where the program may hold an error, (#8827) its other error keys on the Error constructor.
+// counts on an error, and (#8960) on an object made from one for a read and a write, (#8827) its other error keys on the Error constructor.
 //
 // Each program computes the string `out` and is checked against node in a fresh realm, with a wrong answer that must
 // throw (tests/helpers/prepared-node-agreement.ts). Sub-checks are batched per program: each compile costs seconds.
@@ -69,6 +69,14 @@ var out = "" + get("toString") + get("hasOwnProperty") + get("constructor") + ge
       "a held member read by a run-time key",
       `var d = {}; function get(k) { return d[k]; }
 var out = typeof get("hasOwnProperty") + String(d.hasOwnProperty("x"));`,
+    ],
+    [
+      "(#8960) `stack` on objects that are no errors, and an error's own one the program wrote",
+      `function get(r, k) { return r[k]; } function put(r, k, v) { r[k] = v; } ${runTimeKey("k", "stack")}
+var d = {}, a = [1], f = function () {}, e = new Error("m");
+var out = String(get(d, k)) + get(a, k) + get(f, k) + get(Error.prototype, k);
+put(d, k, 5); put(a, k, 6); out += get(d, k) + get(a, k) + String(delete d[k]) + get(d, k);
+e.stack = "own"; out += get(e, k) + e.message;`,
     ],
     [
       "numeric-string keys on objects and arrays",
@@ -164,6 +172,14 @@ ${runTimeKey("k", "map")} put(Object.prototype, k); var out = typeof read([], k)
     [
       "a write of an error's V8 stack",
       `var e = new Error("m"); ${runTimeKey("k", "stack")} e[k] = "x"; var out = e.message;`,
+    ],
+    [
+      "(#8960) an error's V8 stack, read through an object made from it",
+      `var o = Object.create(new Error("m")); ${runTimeKey("k", "stack")} var out = typeof o[k];`,
+    ],
+    [
+      "(#8960) an error's V8 stack, an accessor, written through an object made from it",
+      `var o = Object.create(new Error("m")); ${runTimeKey("k", "stack")} o[k] = "x"; var out = Object.keys(o).join();`,
     ],
     [
       "a delete of an error's V8 stack",
@@ -309,6 +325,6 @@ describe("#7692 — the unheld keys are exactly the catalog keys the kernel does
       });
       expect(blocks, object).toEqual(keys.map((_key, index) => index < blocking));
     }
-    expect(unheld.anyReceiver).toEqual(values.has("%Error%") ? ["stack"] : []);
+    expect(unheld.error).toEqual(values.has("%Error%") ? ["stack"] : []);
   });
 });
