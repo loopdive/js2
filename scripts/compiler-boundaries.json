@@ -16586,12 +16586,20 @@
       "nextBoundary": "Separate TypeScript member-name classification from the ordered IR key conversion shared by object and class definitions."
     },
     {
-      "path": "src/ir/objects/literal-super.ts",
+      "path": "src/ir/objects/super-references.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
-      "owner": "8309",
-      "nextBoundary": "Move object method super admission into the frontend while retaining home object lowering in IR core."
+      "owner": "8901",
+      "nextBoundary": "Frontend lowering of a `super` property's reference for literals (#8309) and classes (#8901); moves with class-record.ts."
+    },
+    {
+      "path": "src/ir/objects/super-syntax.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8901",
+      "nextBoundary": "Syntax of `super` (#8901); moves with super-references.ts."
     },
     {
       "path": "src/ir/objects/literal-descriptors.ts",
