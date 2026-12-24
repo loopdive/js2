@@ -105,6 +105,7 @@ import {
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
 import { sharedArrayToLocaleString, sharedArrayToString } from "./dynamic-array-join.js";
 import { sharedRegExpToString } from "./regexp-to-string.js";
+import { sharedJsonRevive } from "./dynamic-json-parse.js";
 import { dynamicJsonStringify, sharedJsonSerialize } from "./dynamic-json-stringify.js";
 import {
   ARRAY_TO_LOCALE_STRING_HELPER,
@@ -112,6 +113,7 @@ import {
   ARRAY_TO_STRING_HELPER,
   BIND_THIS_HELPER,
   JSON_FORMAT_HELPER,
+  JSON_REVIVE_HELPER,
   JSON_SERIALIZE_HELPER,
   REGEXP_TO_STRING_HELPER,
   ARRAY_FROM_HELPER,
@@ -130,6 +132,7 @@ import {
   IR_DYN_ITERATOR_VALUE,
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
 } from "../../shared/contracts/dynamic-for-of-helper.js";
+import { AGENT_ENTRY_ALGORITHMS } from "./dynamic-agent-waiters.js";
 import {
   IR_DYN_ASYNC_RESOURCE_ADD,
   IR_DYN_RESOURCES_DISPOSE,
@@ -387,6 +390,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [ARRAY_TO_LOCALE_STRING_HELPER, sharedArrayToLocaleString],
   [JSON_SERIALIZE_HELPER, sharedJsonSerialize],
   [JSON_FORMAT_HELPER, sharedJsonSerialize],
+  [JSON_REVIVE_HELPER, sharedJsonRevive],
   [ARRAY_FROM_HELPER, sharedArrayFrom],
   [TYPED_ARRAY_FROM_HELPER, sharedTypedArrayFrom],
   [CONSTRUCT_LIST_HELPER, constructListFunction],
@@ -399,6 +403,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   ...MEMBER_ACCESS_ALGORITHMS,
   ...COLLECTION_FILL_ALGORITHMS,
   ...ITERATION_ALGORITHMS,
+  ...AGENT_ENTRY_ALGORITHMS,
 ]);
 
 // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.

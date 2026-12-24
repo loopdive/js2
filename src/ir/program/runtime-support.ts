@@ -12,7 +12,11 @@ import { numberFormatEntries, numberFormatRadixSupportDeclarations } from "./for
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
 import type { CompiledRegExpLiteralTable } from "../../runtime/contracts/regexp-bytecode.js";
-import { assertRegExpLiteralSupport, type RegExpLiteralValidationPhase } from "./regexp-literal-support.js";
+import {
+  assertRegExpLiteralSupport,
+  usesRegExpLiterals,
+  type RegExpLiteralValidationPhase,
+} from "./regexp-literal-support.js";
 
 export type IrFormatterKernelRole = "new" | "get" | "set" | "fin" | "trap";
 
@@ -314,15 +318,20 @@ export function irNumberFormatDemandOwners(
   return Object.freeze(owners);
 }
 
-/** The support that optimized functions still demand: folding a branch can remove the last call of a formatter. */
+/**
+ * The support that optimized functions still demand: a folded branch may have held the last call of a formatter, or
+ * (#9129) the last RegExp literal.
+ */
 export function demandedIrRuntimeSupport(
   support: IrRuntimeSupport,
   functions: readonly IrFunction[],
   inventory: IrUnitInventory,
 ): IrRuntimeSupport | undefined {
+  const { regexpLiterals, ...rest } = support;
+  const literals = regexpLiterals && usesRegExpLiterals(functions, regexpLiterals) ? { regexpLiterals } : undefined;
   const demandOwners = irNumberFormatDemandOwners(functions, inventory);
-  if (demandOwners.length) return { ...support, batches: support.batches.map((batch) => ({ ...batch, demandOwners })) };
-  return support.regexpLiterals && { ...support, batches: [] };
+  if (demandOwners.length === 0) return literals && { ...rest, ...literals, batches: [] };
+  return { ...rest, ...literals, batches: support.batches.map((batch) => ({ ...batch, demandOwners })) };
 }
 
 /** Additional bodies only; never substitutes for the primary program population. */

@@ -12,7 +12,7 @@ import {
 } from "../runtime/async-attachment.js";
 import type { CurrentPreparedIrAsyncRuntime } from "../runtime/contracts/prepared.js";
 import { irCallableBindingKey, irUnitCallableBindingId, irUnitFuncRef } from "../core/callable-bindings.js";
-import { abiEntryIndex } from "./abi-entry-index.js";
+import { abiEntryIndex } from "../../shared/contracts/abi-entry-index.js";
 import { preparedIrCallableSignature } from "./abi-signatures.js";
 import { ext } from "../../shared/contracts/frame-auxiliaries.js";
 import { callablePlanAbiMismatch } from "./callable-results.js";

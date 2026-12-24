@@ -75,6 +75,7 @@ import {
   type NativeBuiltinObject,
 } from "./native-builtin-function-requests.js";
 import {
+  nativeClosureBindings,
   nativeClosureReservationInventory,
   type NativeClosureReservations,
   type NativeClosureDeclarationPlan,
@@ -376,9 +377,10 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     fail("different closure root or string owner");
   const suffix = d.closurePlan.requirements.requests.slice(-d.requests.requests.length);
   same(suffix, d.requests.requests, "builtin requests are not the exact suffix of the shared closure pack");
+  const bindings = nativeClosureBindings(d.closures);
   for (const row of d.requests.requirements.intrinsics) {
-    const signature = d.closures.signatures.find((entry) => entry.id === row.signatureId)?.binding;
-    const metadata = d.closures.metadata.find((entry) => entry.id === row.metadataId)?.binding;
+    const signature = bindings.signatures.get(row.signatureId);
+    const metadata = bindings.metadata.get(row.metadataId);
     if (
       !signature ||
       !metadata ||
@@ -491,8 +493,9 @@ export function reserveNativeBuiltinFunctionResources(
   const state = tx.reserveGlobal(key + ":global:state", key + ":state", i32, true);
   // Intentionally never raised by kernel completion. The actual standard realm graph is still missing.
   const realmReady = tx.reserveGlobal(key + ":global:realm-ready", key + ":realm-ready", i32, false);
+  const bindings = nativeClosureBindings(d.closures).metadata;
   const entries = d.requests.requirements.intrinsics.map((row) => {
-    const metadata = d.closures.metadata.find((entry) => entry.id === row.metadataId)!.binding;
+    const metadata = bindings.get(row.metadataId)!;
     const prefix = key + ":" + row.id;
     const type = tx.reserveType(
       prefix + ":type",

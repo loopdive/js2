@@ -329,6 +329,11 @@ export interface NativeClosureReservations {
   readonly resultingClosureCounter: number;
   readonly registrations: readonly NativeClosureRegistration[];
 }
+/** (#9118) The bindings of a pack by the ids of its requests, for a walk over the rows that name them. */
+export const nativeClosureBindings = ({ signatures, metadata }: NativeClosureReservations) => ({
+  signatures: new Map(signatures.map(({ id, binding }) => [id, binding])),
+  metadata: new Map(metadata.map(({ id, binding }) => [id, binding])),
+});
 type MutableInfo = { -readonly [K in keyof NativeClosureInfo]: NativeClosureInfo[K] };
 interface ClosureOwner {
   tx: PhysicalModuleReservations;

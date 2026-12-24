@@ -24,7 +24,17 @@ function linkedModule(name) {
 const LIBRARIES = {
   console: {
     CONSOLE_INSPECTION: [
-      ...["text", "layout", "built-ins", "class-name", "printer", "primitive", "function-text", "inspect"],
+      ...[
+        "text",
+        "layout",
+        "built-ins",
+        "class-name",
+        "class-prefix",
+        "printer",
+        "primitive",
+        "function-text",
+        "inspect",
+      ],
       ...["error-kind", "opaque-kinds"],
     ],
     CONSOLE_COLLECTIONS: ["collection-kinds"],
@@ -32,15 +42,27 @@ const LIBRARIES = {
     CONSOLE_REGEXPS: ["regexp-kind"],
     CONSOLE_BINARIES: ["binary-kinds"],
     CONSOLE_WRAPPERS: ["wrapper-kinds"],
-    CONSOLE_OUTPUT: ["format", "index"],
+    CONSOLE_OUTPUT: ["writes-itself", "format", "index"],
+    // The ordinary pipeline has the modules of `ordinary/` in place of those that need more reflection than it has.
+    ORDINARY_CONSOLE: [
+      ...["text", "layout", "ordinary/built-ins", "ordinary/class-name", "class-prefix", "printer", "primitive"],
+      ...["ordinary/function-text", "inspect", "error-kind", "ordinary/kinds", "ordinary/writes-itself", "format"],
+    ],
   },
 };
 
+/**
+ * `text` for a file that TypeScript checks: there an empty array holds `never` and an absent field stays `undefined`,
+ * while an element of `Array()` is of any type.
+ */
+const checkable = (text) =>
+  text.replace(/= \[\]/g, "= Array()").replace(/(: |return )undefined(?=[,;])/g, "$1Array()[0]");
+
 async function generatedFile(library, parts) {
-  const constants = Object.entries(parts).map(
-    ([name, modules]) =>
-      `export const ${name} = ${JSON.stringify(modules.map((module) => linkedModule(`${library}/${module}`)).join(""))};\n`,
-  );
+  const constants = Object.entries(parts).map(([name, modules]) => {
+    const linked = modules.map((module) => linkedModule(`${library}/${module}`)).join("");
+    return `export const ${name} = ${JSON.stringify(name.startsWith("ORDINARY_") ? checkable(linked) : linked)};\n`;
+  });
   const text = `// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // Generated from src/stdlib/${library} by scripts/build-realm-libraries.mjs. Do not edit.
 ${constants.join("")}`;
