@@ -8,10 +8,9 @@
  * may run in another order than they are written, or be left early (a loop, a `switch`, a `try`, a label), may let each
  * part and the code after it see every write inside.
  */
-import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { enclosingFunctionBody } from "../functions/function-declaration-values.js";
-import { isRelationalOperator } from "./operand-admissibility.js";
+import { showsNumber, testOf } from "./number-tests.js";
 import { isDeferred } from "./static-numeric-range.js";
 
 /** The name a write stores into: the declaration's own, or the target of an assignment or an update. */
@@ -78,38 +77,6 @@ const runsOutOfOrder = (node: ts.Node): boolean =>
   ts.isCaseBlock(node) ||
   ts.isTryStatement(node) ||
   ts.isLabeledStatement(node);
-
-interface Test {
-  readonly condition: ts.Expression;
-  readonly whenTrue: ts.Node;
-  readonly whenFalse?: ts.Node;
-}
-
-/** The condition `node` tests, and what runs or is evaluated next. */
-function testOf(node: ts.Node): Test | undefined {
-  if (ts.isIfStatement(node))
-    return { condition: node.expression, whenTrue: node.thenStatement, whenFalse: node.elseStatement };
-  if (ts.isConditionalExpression(node)) return node;
-  if (ts.isWhileStatement(node)) return { condition: node.expression, whenTrue: node.statement };
-  if (ts.isForStatement(node)) return node.condition && { condition: node.condition, whenTrue: node.statement };
-  return ts.isBinaryExpression(node) && isConjunction(node)
-    ? { condition: node.left, whenTrue: node.right }
-    : undefined;
-}
-
-const isConjunction = ({ operatorToken }: ts.BinaryExpression): boolean =>
-  operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
-
-/** Neither `undefined` nor NaN passes the condition for the variable `names` tells: `v`, `v < x`, `x >= v`. */
-function showsNumber(condition: ts.Expression, names: (name: ts.Identifier) => boolean): boolean {
-  const test = skipOuterExpressions(condition);
-  if (ts.isIdentifier(test)) return names(test);
-  if (!ts.isBinaryExpression(test)) return false;
-  const operands = [test.left, test.right];
-  if (isConjunction(test)) return operands.some((operand) => showsNumber(operand, names));
-  if (!isRelationalOperator(test.operatorToken.kind)) return false;
-  return operands.map(skipOuterExpressions).some((operand) => ts.isIdentifier(operand) && names(operand));
-}
 
 /** The name whose value the end of `node` surely replaces. */
 function replacedBy(node: ts.Node): ts.Identifier | undefined {
