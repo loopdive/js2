@@ -44,6 +44,8 @@ export interface SealedFacts {
   typeOf(expression: ts.Expression): FieldType;
   /** What the local holds, over all its stores. */
   typeOfLocal(local: ts.VariableDeclaration): FieldType;
+  /** Whether every read of the local, one before its first store too, finds a number, or every one a Boolean. */
+  holdsScalar(local: ts.VariableDeclaration): boolean;
   /** Whether every call of the function has an object as `this`; so has one that nothing calls. */
   receivesObject(fn: ts.Node): boolean;
 }
@@ -101,6 +103,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     const { types, open } = flow.read(only(instanceOf.get(maker)!), key, maker.layout.declaration);
     return layouts.functionOf({ types: new Set([...types].filter((type) => type !== "undefined")), open });
   };
+  const typeOfLocal = (local: ts.VariableDeclaration): FieldType => layouts.typeOfValue(known.declared(local));
   return {
     constructors: [...constructors.values()],
     accesses,
@@ -112,7 +115,11 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     ),
     calls: sealedCalls(nodes.calls, known, layouts, accesses, methodOf, receivesObject),
     typeOf: layouts.typeOf,
-    typeOfLocal: (local) => layouts.typeOfValue(known.declared(local)),
+    typeOfLocal,
+    holdsScalar(local) {
+      const { kind, nullable } = typeOfLocal(local);
+      return nullable === "never" && (kind === "int32" || kind === "number" || kind === "boolean");
+    },
     receivesObject,
   };
 }

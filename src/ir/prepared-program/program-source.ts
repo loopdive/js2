@@ -1424,7 +1424,7 @@ function prepareInitializedSources(
     const own = ownSources(sourceFiles);
     const sealedFacts = nativeDynamicLane(input.policy) ? sealedProgramFacts(own, input) : undefined;
     const contractOptions = {
-      receivesObject: sealedFacts?.receivesObject,
+      sealedFacts,
       literalCode: code,
       imports,
       numberFormatOwner: entryId,
