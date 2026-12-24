@@ -120,11 +120,11 @@ full run of 2026-12-24 at `cbb0964c`
   module that the package does not contain. Such a module does not instantiate
   with `{}`.
 - `Intl` is limited to `Intl.ListFormat`.
-- **Timers do not work.** With `standalone`, `setTimeout` needs a host import. With
+- **Timers do not work on the default path.** With `standalone`, `setTimeout` needs a host import. With
   `wasi`, a program that waits for `new Promise((r) => setTimeout(r, ms))` ends
   without an error and without the rest of its output
   ([issue 8917](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8917-wasi-timer-with-promise-resolver)).
-  With `ir: true`, `setTimeout` is not defined.
+  With `ir: true`, timers run in the right order, but no real time passes.
 - With `--target wasi` a module is a program: its exports do not take or return
   strings, arrays or objects.
 - `--target linear` supports a small part of the language on the default path. With
