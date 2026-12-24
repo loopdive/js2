@@ -6,7 +6,7 @@
 // that names an identifier, or a DestructuringAssignmentTarget expression.
 import { ts } from "../../ts-api.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
-import { isForOfVarHeadList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isStoringVarHeadList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { type BindingLeaf, bindingDeclarationList, isBindingLeaf } from "./binding-pattern-plan.js";
 import { demoteToLegacy } from "../outcomes.js";
 
@@ -139,7 +139,7 @@ function isForOfVarHeadName(target: ts.Expression): boolean {
   const declaration = target.parent;
   if (!(ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration)) || declaration.name !== target)
     return false;
-  return isForOfVarHeadList(bindingDeclarationList(declaration));
+  return isStoringVarHeadList(bindingDeclarationList(declaration));
 }
 
 /**

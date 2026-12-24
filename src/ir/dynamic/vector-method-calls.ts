@@ -121,7 +121,7 @@ export function vectorMethodCalls(proof: VectorProof): VectorMethodCalls {
 }
 
 /** The function `value` is what one call of it answers. */
-export function answeringFunction(value: ts.Expression): ts.Node | undefined {
+export function answeringFunction(value: ts.Expression): ts.Declaration | undefined {
   const user = value.parent;
   if (ts.isReturnStatement(user)) return enclosingFunction(user);
   return ts.isArrowFunction(user) && user.body === value ? user : undefined;

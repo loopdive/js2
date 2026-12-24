@@ -1,69 +1,69 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#9135) §22.1.3.16 / §22.1.3.17: `padEnd` and `padStart`, StringPad of the receiver's ToString. */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { NATIVE_STRING_MAX_LENGTH } from "../core/string-runtime.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { rangeErrorAnswer, realmCall } from "./dynamic-realm-calls.js";
+import { realmCall, unlessUndefined } from "./dynamic-realm-calls.js";
+import { withinStringLimit } from "./dynamic-string-repeat.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { CARRIER, STRING, carried, numberConst } from "./dynamic-value-types.js";
-import { substringText } from "./string-operands.js";
-import { positions } from "./string-positions.js";
+import { CARRIER, F64, STRING, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
+import { argumentNumber, substringText } from "./string-operands.js";
+import { positions, stringLength } from "./string-positions.js";
 
 /**
- * §22.1.3.17.1 StringPaddingBuiltinsImpl of padStart or padEnd, by the end `at` that is padded: the receiver's
- * ToString, ToLength(maxLength), and only where that is past the string's end the filler's ToString. A result past the
- * native string limit is the RangeError an engine throws past its own.
+ * StringPaddingBuiltinsImpl (§22.1.3.17.1): ToLength of the first argument, which is compared before the filler is
+ * converted, then the filler (a space where it is `undefined`) as often as it takes, cut to length, at the string's
+ * `start` or end. A string that is long enough, and any with an empty filler, answers itself.
  */
-export function pad(b: ObjectStaticBuilders, call: BuiltinCall, at: "start" | "end", result: IrValueId): IrInstr[] {
-  const { instr, receiver, args } = call;
-  const [text, maxLength, filler] = [b.fresh(), b.fresh(), b.fresh()];
-  const body: IrInstr[] = [
-    ...b.stringOf(instr, receiver, text),
-    ...(args[0] === undefined ? [numberConst(0, maxLength)] : b.toNumber(instr, args[0], maxLength)),
-  ];
-  const outer = positions(b.fresh, body);
-  const length = outer.length(text);
-  const wanted = outer.integer(maxLength);
-  const unpadded: Arm = (r) => [carried(text, r)];
-
-  /** §22.1.3.17.2 StringPad: the filler repeated and cut to the missing units. */
-  const padded: Arm = (r) => {
-    const [units, whole, repeated, rest, padding, joined] = Array.from({ length: 6 }, b.fresh);
-    const arm: IrInstr[] = [carried(filler, units)];
-    const p = positions(b.fresh, arm);
-    const fillerLength = p.length(filler);
-    const missing = p.sub(wanted, length);
-    const count = p.quotient(missing, fillerLength);
-    const remainder = p.sub(missing, p.times(count, fillerLength));
-    arm.push(
-      realmCall("js.object.string-repeat", [units, count], repeated),
-      b.intrinsic(instr, "js.value.as_string", [repeated], whole),
-      ...substringText(b, instr, units, p.constant(0), remainder, rest),
-      b.concat(whole, rest, padding),
-      at === "start" ? b.concat(padding, text, joined) : b.concat(text, padding, joined),
-      carried(joined, r),
-    );
-    return arm;
-  };
-  const withFiller: Arm = (r) => {
-    const arm: IrInstr[] = [...fillerText(b, call, filler)];
-    const p = positions(b.fresh, arm);
-    const isEmpty = p.below(p.length(filler), p.constant(1));
-    const tooLong = p.below(p.constant(NATIVE_STRING_MAX_LENGTH), wanted);
-    const checked: Arm = (answer) => [
-      b.branch(tooLong, (e) => rangeErrorAnswer(b, instr, "Invalid string length", e), padded, answer, CARRIER),
+export const pad =
+  (start: boolean) =>
+  (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
+    const { instr, receiver, args } = call;
+    const [text, number, wanted, length, longer] = Array.from({ length: 5 }, b.fresh);
+    const itself: Arm = (r) => [carried(text, r)];
+    /** The filler repeated and cut to the missing length, joined to the string; the filler holds a code unit. */
+    const joined =
+      (filler: IrValueId, fillerLength: IrValueId): Arm =>
+      (r) => {
+        const [subject, repeated, padding, whole] = Array.from({ length: 4 }, b.fresh);
+        const body: IrInstr[] = [];
+        const p = positions(b.fresh, body);
+        const missing = p.sub(p.integer(wanted), p.integer(length));
+        // One copy more than fits whole, which the cut then shortens.
+        const copies = p.add(p.quotient(missing, p.integer(fillerLength)), p.constant(1));
+        body.push(
+          carried(filler, subject),
+          realmCall("js.object.string-repeat", [subject, copies], repeated),
+          ...substringText(b, instr, repeated, p.constant(0), missing, padding),
+          b.concat(start ? padding : text, start ? text : padding, whole),
+          carried(whole, r),
+        );
+        return body;
+      };
+    const filled: Arm = (r) => {
+      const [filler, fillerLength, zero, holdsUnit] = Array.from({ length: 4 }, b.fresh);
+      return [
+        ...unlessUndefined(
+          b,
+          instr,
+          args[1],
+          { absent: (s) => [b.text(" ", s)], present: (value) => (s) => b.stringOf(instr, value, s) },
+          filler,
+          STRING,
+        ),
+        stringLength(filler, fillerLength),
+        numberConst(0, zero),
+        booleanOf("f64.lt", zero, fillerLength, holdsUnit),
+        b.branch(holdsUnit, withinStringLimit(b, instr, wanted, joined(filler, fillerLength)), itself, r, CARRIER),
+      ];
+    };
+    return [
+      ...b.stringOf(instr, receiver, text),
+      ...argumentNumber(b, instr, args[0], number),
+      // ToLength is the truncation; a NaN is no greater length either.
+      { kind: "unary", op: "f64.trunc", rand: number, result: wanted, resultType: F64 },
+      stringLength(text, length),
+      booleanOf("f64.lt", length, wanted, longer),
+      b.branch(longer, filled, itself, result, CARRIER),
     ];
-    arm.push(b.branch(isEmpty, unpadded, checked, r, CARRIER));
-    return arm;
   };
-  body.push(b.branch(outer.below(length, wanted), withFiller, unpadded, result, CARRIER));
-  return body;
-}
-
-/** The filler, a space where the call passes none or `undefined`. */
-function fillerText(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
-  const space: Arm = (r) => [b.text(" ", r)];
-  if (args[1] === undefined) return space(result);
-  const absent = b.holds(instr, args[1], ["undefined"]);
-  return [...absent.instrs, b.branch(absent.cond, space, (r) => b.stringOf(instr, args[1]!, r), result, STRING)];
-}

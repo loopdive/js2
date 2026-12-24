@@ -138,9 +138,6 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   endsWith: { rejectsRegExp: true, args: ["string", "bound"], native: "js.object.string-ends-with", answer: "boolean" },
   // §22.1.3.18 (`dynamic-string-repeat.ts`).
   repeat: { algorithm: repeat, answer: "string" },
-  // (#9144) §22.1.3.17 (`dynamic-string-pad.ts`).
-  padStart: { algorithm: (b, call, result) => pad(b, call, "start", result), answer: "string" },
-  padEnd: { algorithm: (b, call, result) => pad(b, call, "end", result), answer: "string" },
   // (#9144) §22.1.3.10, §22.1.3.31 (`dynamic-string-well-formed.ts`).
   isWellFormed: { algorithm: isWellFormed },
   toWellFormed: { algorithm: toWellFormed, answer: "string" },
@@ -148,6 +145,9 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   matchAll: { algorithm: stringMatchAll },
   // (#8429) §22.1.3.20 (`dynamic-string-replace.ts`).
   replaceAll: { algorithm: replaceAll },
+  // (#9135) `dynamic-string-pad.ts`.
+  padStart: { algorithm: pad(true), answer: "string" },
+  padEnd: { algorithm: pad(false), answer: "string" },
   // (#8588) §B.2.2.2–§B.2.2.14: CreateHTML of each method's tag (`dynamic-string-html.ts`).
   ...(Object.fromEntries(
     STRING_HTML_METHOD_NAMES.map((name): [StringHtmlMethod, AlgorithmStringMethod] => [

@@ -458,12 +458,12 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "endsWith",
   "at",
   "repeat",
-  "padStart",
-  "padEnd",
   "isWellFormed",
   "toWellFormed",
   "matchAll",
   "replaceAll",
+  "padStart",
+  "padEnd",
   ...STRING_HTML_METHOD_NAMES,
 ] as const;
 export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALGORITHMS)[number];
@@ -1194,11 +1194,9 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
       reference("constructor", id),
       ...methodProperties(`${name}.prototype`, methods),
       ...methodProperties(`${name}.prototype`, legacy).map(legacyProperty),
-      ...(name === "String"
-        ? STRING_TRIM_ALIASES.map(([alias, target]) =>
-            legacyProperty(reference(alias, realmMethodId("String.prototype", target))),
-          )
-        : []),
+      ...(name === "String" ? STRING_TRIM_ALIASES : []).map(([alias, target]) =>
+        legacyProperty(reference(alias, realmMethodId("String.prototype", target))),
+      ),
     ]),
     ...members(name, statics),
     ...members(`${name}.prototype`, methods),

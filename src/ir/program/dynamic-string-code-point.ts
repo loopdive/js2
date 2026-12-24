@@ -4,8 +4,8 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
-import { codePointValue } from "./string-operands.js";
+import { CARRIER, carried } from "./dynamic-value-types.js";
+import { argumentNumber, codePointValue } from "./string-operands.js";
 import { positions } from "./string-positions.js";
 
 /** What a method answers for the index `at` of the string carrier `subject`, into its result. */
@@ -21,7 +21,7 @@ function answerAtIndex(b: ObjectStaticBuilders, call: BuiltinCall, fromEnd: bool
   const body: IrInstr[] = [
     ...b.stringOf(instr, receiver, text),
     carried(text, subject),
-    ...(args[0] === undefined ? [numberConst(0, number)] : b.toNumber(instr, args[0], number)),
+    ...argumentNumber(b, instr, args[0], number),
   ];
   const p = positions(b.fresh, body);
   const [given, length] = [p.integer(number), p.length(text)];
