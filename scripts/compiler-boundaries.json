@@ -15716,6 +15716,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/passes/branch-on-operands.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Move the complete branch-on-operands implementation into the clean ir-passes layer; the contract-only subroot does not complete src/ir/passes."
+    },
+    {
       "path": "src/ir/passes/constant-fold.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -22120,6 +22128,11 @@
     },
     {
       "path": "src/ir/analysis/counter-bounds.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/use-counts.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
