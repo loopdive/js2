@@ -758,3 +758,11 @@ const t = map.get("k");
 for (const v of table) {
   const w = v;
 }
+//// yield-star-return
+let ended;
+const steps = { [Symbol.iterator]: () => ({ next: () => ({ done: false }), return(x) { ended = x; return { done: true }; } }) };
+function* over() { yield* steps; }
+const running = over();
+running.next();
+running.return(2222);
+ended;

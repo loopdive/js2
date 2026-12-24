@@ -40,7 +40,7 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  CHUNKS: "12"
+  CHUNKS: "48"
   MEASUREMENT: test262-ir-standalone-protected-measurement
   # What judges a row: the queue's IR shards (`test262-ir-measurement-shard` in
   # test262-sharded.yml) use the same values.
@@ -93,7 +93,7 @@ jobs:
     strategy:
       fail-fast: false
       # The merge queue needs the other runners of the ~120.
-      max-parallel: 6
+      max-parallel: 8
       matrix:
         chunk: ${{ fromJSON(needs.select.outputs.matrix) }}
     env:

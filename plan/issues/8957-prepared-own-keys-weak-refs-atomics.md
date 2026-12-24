@@ -48,7 +48,7 @@ The key lists and descriptors equal Node's; programs that list no keys keep thei
 - The 805 rows of `scripts/prepared-byte-identity.mts` are the same as main's.
 - With `Atomics` left aside, Node's `primordials.js` (24.24.0, in the wrapper Node puts around it) stops next at
   `globalThis["Iterator"]`, which the realm does not hold.
-- The catalog test of #8547 failed on main (it did not know the wrapper of `Iterator.from` and the keyed promise
-  combinators); it passes again.
+- Test: `tests/issue-8547-prepared-own-keys-of-builtins.test.ts`, whose catalog check failed on main (it
+  did not know the wrapper of `Iterator.from`, the keyed promise combinators and `Atomics.pause`); it passes again.
 - An independent review compared about 40 programs with Node and main. The regression with `Atomics` it found is why
   that part is out.

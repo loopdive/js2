@@ -31,6 +31,7 @@ const NEWER = [
     "asyncDispose",
     "allKeyed",
     "allSettledKeyed",
+    "pause",
   ],
 ];
 

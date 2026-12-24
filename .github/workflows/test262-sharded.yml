@@ -117,10 +117,6 @@ on:
         description: "Measure the full corpus through IR standalone, separately from legacy regression baselines."
         type: boolean
         default: false
-      measurement_max_parallel:
-        description: "(#8155) Shard concurrency of a full-corpus IR measurement; empty keeps 40. The six-hourly site refresh (test262-ir-site-refresh.yml) passes 20 so it leaves runners to the merge queue."
-        type: string
-        default: ""
       compiler_path:
         description: "Requested compiler path, independent of IR_FIRST and execution proof."
         type: choice
@@ -416,6 +412,8 @@ jobs:
       (github.event_name == 'push' && github.actor != 'github-actions[bot]')
     outputs:
       run_shards: ${{ steps.detect.outputs.run_shards }}
+      # (#8956) 'false' when only the queue entries below this one can move test262.
+      own_shards: ${{ steps.detect.outputs.own_shards }}
       # Host retirement is unconditional, including skipped changes jobs.
       run_host: "false"
       run_standalone: ${{ steps.detect.outputs.run_standalone }}
@@ -549,6 +547,7 @@ jobs:
           # under #6315 — all 2026-09-29).
           FILTER_BASE="$MG_BASE_SHA"
           MAIN_TIP=""
+          OWN=""
           if [ -n "${MG_BASE_REF:-}" ]; then
             git fetch --no-tags --depth=1 origin "$MG_BASE_REF" 2>/dev/null \
               && MAIN_TIP=$(git rev-parse FETCH_HEAD 2>/dev/null) || MAIN_TIP=""
@@ -559,6 +558,7 @@ jobs:
             exit 0
           fi
           if [ "$MAIN_TIP" != "$MG_BASE_SHA" ]; then
+            [ -z "$DIFF" ] || OWN=$(printf '%s\n' "$DIFF" | bash scripts/test262-paths-match.sh --target standalone) || OWN=""
             set +e
             STACK_DIFF=$(git diff --name-only "$MAIN_TIP" "$MG_HEAD_SHA" 2>/tmp/diff_err)
             src=$?
@@ -642,6 +642,7 @@ jobs:
             echo "run_shards=$RESULT"
             echo "run_host=$HOST"
             echo "run_standalone=$STANDALONE"
+            [ -z "$OWN" ] || echo "own_shards=$OWN"
           } >> "$GITHUB_OUTPUT"
 
   # Merge-group selection uses the active standalone lane only. Compiler,
@@ -1315,6 +1316,7 @@ jobs:
       pull-requests: read
     outputs:
       deferred: ${{ steps.batch.outputs.deferred }}
+      neutral: ${{ steps.batch.outputs.neutral }}
       run: ${{ steps.plan.outputs.run }}
       scope: ${{ steps.plan.outputs.scope }}
       edition: ${{ steps.plan.outputs.edition }}
@@ -1336,11 +1338,13 @@ jobs:
             scripts/test262-current-edition.json
             scripts/queue-test262-batch.mjs
           sparse-checkout-cone-mode: false
+      # (#8956) This step may wait (at most 20 minutes) for the entry ahead to land.
       - name: Identify a live combined Test262 run
         id: batch
         if: github.event_name == 'merge_group' && github.run_attempt == '1' && needs.changes.outputs.run_shards == 'true' && vars.TEST262_BATCH_DISABLED != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          OWN_SHARDS: ${{ needs.changes.outputs.own_shards }}
         run: node scripts/queue-test262-batch.mjs plan
       - name: Did the merge queue already measure this commit?
         id: probe
@@ -1364,9 +1368,8 @@ jobs:
           FULL_RUN: ${{ inputs.full_run }}
           COMPILER_PATH: ${{ inputs.compiler_path }}
           MEASUREMENT_TARGET: ${{ inputs.measurement_target }}
-          RUN_SHARDS: ${{ needs.changes.outputs.run_shards }}
+          RUN_SHARDS: ${{ steps.batch.outputs.neutral == 'true' && 'false' || needs.changes.outputs.run_shards }}
           QUEUE_MEASURED: ${{ steps.probe.outputs.measured }}
-          MAX_PARALLEL: ${{ inputs.measurement_max_parallel }}
         run: |
           export CURRENT_EDITION="$(cat scripts/test262-current-edition.json)"
           node --input-type=module <<'NODE'
@@ -1396,11 +1399,9 @@ jobs:
           const cells = run ? [{ compilerPath: 'ir', target: 'standalone', scope, edition, chunks }] : [];
           console.log(JSON.stringify({ run, cells, promotion: false }));
           const matrix = JSON.stringify(Array.from({ length: chunks }, (_, i) => i + 1));
-          // The daily full run shares ~120 runners with the legacy matrix (also 40) and the queue;
-          // the per-merge edition run is small and on the critical path, so it is never throttled.
-          // A dispatch may lower the full run's concurrency (#8155: the site refresh).
-          const requested = manual && /^[1-9][0-9]*$/.test(process.env.MAX_PARALLEL ?? '') ? Number(process.env.MAX_PARALLEL) : 40;
-          const maxParallel = scope === 'full' ? Math.min(requested, 40) : chunks;
+          // A full run gates no merge: with the legacy matrix (also 20) it leaves two thirds of
+          // the ~120 runners to the queue (#8913). The edition run is what the queue waits for.
+          const maxParallel = scope === 'full' ? 20 : chunks;
           const { appendFileSync } = await import('node:fs');
           appendFileSync(process.env.GITHUB_OUTPUT,
             `run=${run}\nscope=${scope}\nedition=${edition}\nchunks=${chunks}\nmatrix=${matrix}\nmax_parallel=${maxParallel}\nartifact=${artifact}\n`);
@@ -1411,8 +1412,8 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
         # max_parallel: on push 8, so the lane that follows every merge leaves the
-        # ~120 runners to the merge queue (#8833). The daily run starts 40 of these
-        # and 40 full IR shards together, which leaves about 40 for the queue.
+        # ~120 runners to the merge queue (#8833). A full run starts 20 of these
+        # and 20 full IR shards together (#8913).
         run: |
           if [ "$EVENT_NAME" = push ]; then
             scope=completed
@@ -1421,7 +1422,7 @@ jobs:
           else
             scope=full
             chunks=102
-            max_parallel=40
+            max_parallel=20
           fi
           { echo "scope=$scope"; echo "chunks=$chunks"; echo "max_parallel=$max_parallel"; echo "matrix=[$(seq -s, 1 "$chunks")]"; } >> "$GITHUB_OUTPUT"
 
@@ -1443,7 +1444,7 @@ jobs:
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      # Full scope: 40 (see the plan); edition scope: all chunks at once.
+      # Full scope: 20 (see the plan); edition scope: all chunks at once.
       max-parallel: ${{ fromJSON(needs.compiler-path-measurement-plan.outputs.max_parallel) }}
       matrix:
         chunk: ${{ fromJSON(needs.compiler-path-measurement-plan.outputs.matrix) }}
@@ -1940,7 +1941,7 @@ jobs:
         # auto-park comment.
         if: github.event_name == 'merge_group' && needs.compiler-path-measurement-plan.outputs.deferred == ''
         env:
-          RUN_SHARDS: ${{ needs.changes.outputs.run_shards }}
+          RUN_SHARDS: ${{ needs.compiler-path-measurement-plan.outputs.neutral == 'true' && 'false' || needs.changes.outputs.run_shards }}
           IR_RESULT: ${{ needs.merge-ir-measurement.result }}
         run: |
           if [ "$RUN_SHARDS" = "false" ]; then
