@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8537) The IR of the array methods of a number vector (`vector-methods.ts`). `push` and the searches by value keep the
- * lowering every vector has (`array-element-lowering.ts`, `array-methods/vec-search-join.ts`).
+ * (#8537) The IR of the array methods of a number vector (`vector-methods.ts`). The searches by value keep the lowering
+ * every vector has (`array-methods/vec-search-join.ts`).
  *
  * The proof of the vector (`dynamic/source-number-vectors.ts`) says what these rely on: every element was stored, and
  * no callback changes the array.
@@ -24,17 +24,19 @@ import { irBool } from "../numeric/boolean-brand.js";
 import { REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIf } from "../realm/throw-type-error.js";
 import { IR_NUMBER_TO_STRING_FN } from "../string-runtime.js";
-import { type IrVectorRangeOperation, irVecRangeSymbol } from "../vector-runtime.js";
+import { type IrVectorOperation, irVecElemSetSymbol, irVecOperationSymbol } from "../vector-runtime.js";
+import { canonicalCountedPushPlanForCall, emitPushInRoom } from "./array-element-lowering.js";
 import { declarePlace, I32, i32, placeLoop, when } from "./place-loops.js";
 import { emitMergeSort } from "./vector-merge-sort.js";
 import type { VectorMethodName } from "./vector-methods.js";
 
 /** The resolver's number vectors, on the lane that has them. */
 export interface VectorMethodResolver {
-  readonly numberVectors?: Pick<SourceNumberVectors, "isVector" | "readsNumber" | "isInPlace">;
+  readonly numberVectors?: Pick<SourceNumberVectors, "isVector" | "readsNumber" | "isInPlace" | "roomOf">;
 }
 
 interface VectorMethodContext<C> extends InPlaceContext<C> {
+  readonly checker?: ts.TypeChecker;
   readonly resolver?: VectorMethodResolver;
 }
 
@@ -49,6 +51,8 @@ interface VectorCall {
   readonly answer: (...values: readonly IrValueId[]) => IrValueId;
   /** The user of what the call answers takes a number: NaN stands for a missing element there. */
   readonly answersNumber: boolean;
+  /** (#8666) The call is the push of a loop its literal has room for (`canonicalCountedPushPlanForLiteral`). */
+  readonly fitsRoom: () => boolean;
 }
 
 type Lowering = (call: VectorCall) => IrValueId;
@@ -63,7 +67,7 @@ export function lowerVectorMethod<C extends VectorMethodContext<C>>(
   cx: C,
   host: InPlaceHost<C>,
 ): IrValueId | undefined {
-  const { builder, resolver } = cx;
+  const { builder, checker, resolver } = cx;
   const { expression: callee, arguments: args } = call;
   if (!ts.isPropertyAccessExpression(callee) || !resolver?.numberVectors?.isVector(callee.expression)) return undefined;
   return LOWERINGS.get(callee.name.text)?.({
@@ -73,8 +77,23 @@ export function lowerVectorMethod<C extends VectorMethodContext<C>>(
     number: (argument) => lowerProvenNumber(argument, cx, host),
     answer: (...values) => lowerInPlaceCallback(inPlaceCall(args[0]!)!, values, cx, host)!,
     answersNumber: resolver.numberVectors.readsNumber(call),
+    fitsRoom: () => canonicalCountedPushPlanForCall(call, checker) !== null,
   });
 }
+
+/** (#8666) A store while there is room, and only else the helper that grows the vector. */
+const lowerPush: Lowering = ({ b, vector, args, number, fitsRoom }) => {
+  const value = number(args[0]!);
+  if (fitsRoom()) {
+    emitPushInRoom(b, vector, b.emitVecLenI32(vector), value);
+  } else {
+    const isFull = b.emitUnary("i32.eqz", callHelper("append", [vector, value], I32, b)!, I32);
+    when(b, isFull, () =>
+      b.emitCall(irIntrinsicFuncRef(irVecElemSetSymbol(F64)), [vector, b.emitVecLenI32(vector), value], null),
+    );
+  }
+  return b.emitVecLen(vector);
+};
 
 const lowerPop: Lowering = (call) => {
   const { b, vector } = call;
@@ -90,12 +109,12 @@ const lowerSlice: Lowering = (call) => slice(call, ...bounds(call, call.args));
 
 const lowerFill: Lowering = (call) => {
   const value = call.number(call.args[0]!);
-  callRange("fill", [call.vector, value, ...bounds(call, call.args.slice(1))], null, call.b);
+  callHelper("fill", [call.vector, value, ...bounds(call, call.args.slice(1))], null, call.b);
   return call.vector;
 };
 
 const lowerReverse: Lowering = ({ b, vector }) => {
-  callRange("reverse", [vector], null, b);
+  callHelper("reverse", [vector], null, b);
   return vector;
 };
 
@@ -174,10 +193,11 @@ const lowerSort: Lowering = (call) => {
 };
 
 /** The methods a sibling lowers on every vector. */
-type SharedMethod = "push" | "indexOf" | "lastIndexOf" | "includes";
+type SharedMethod = "indexOf" | "lastIndexOf" | "includes";
 
 const LOWERINGS: ReadonlyMap<string, Lowering> = new Map(
   Object.entries({
+    push: lowerPush,
     pop: lowerPop,
     slice: lowerSlice,
     fill: lowerFill,
@@ -246,18 +266,18 @@ function bounds(
 }
 
 function slice({ b, vector }: VectorCall, start: IrValueId, end: IrValueId): IrValueId {
-  return callRange("slice", [vector, start, end], NUMBERS, b)!;
+  return callHelper("slice", [vector, start, end], NUMBERS, b)!;
 }
 
 function copy(call: VectorCall): IrValueId {
   return slice(call, i32(call.b, 0), call.b.emitVecLenI32(call.vector));
 }
 
-function callRange(
-  operation: IrVectorRangeOperation,
+function callHelper(
+  operation: IrVectorOperation,
   operands: readonly IrValueId[],
   result: IrType | null,
   b: IrFunctionBuilder,
 ): IrValueId | null {
-  return b.emitCall(irIntrinsicFuncRef(irVecRangeSymbol(operation, F64)), [...operands], result);
+  return b.emitCall(irIntrinsicFuncRef(irVecOperationSymbol(operation, F64)), [...operands], result);
 }

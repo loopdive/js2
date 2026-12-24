@@ -181,6 +181,7 @@ import {
   realmConstructorOf,
   sourceRealmSelector,
   vectorOf,
+  globalObjectSelector,
 } from "./dynamic-realm-calls.js";
 import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from "./dynamic-builtin-call.js";
 import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
@@ -194,7 +195,6 @@ import {
   IR_DYN_ASYNC_OUTCOME,
   IR_DYN_ASYNC_START,
 } from "../../shared/contracts/async-function-helper.js";
-import { GLOBAL_OBJECT_ID } from "./builtin-prototype-keys.js";
 import {
   CARRIER,
   chainBuilders,
@@ -583,7 +583,7 @@ export function legalizeDynamicValues(
         return dynamicCurrentThis(functionOperations, instr);
       // (#7609) The realm's global object (`this` at script level).
       case "dyn.global_object":
-        return builders.realmIntrinsic(GLOBAL_OBJECT_ID, instr.result!);
+        return builders.selectorCall("js.object.intrinsic", [], globalObjectSelector(program.objects), instr.result!);
       case "dyn.arguments_length":
       case "dyn.publish_argc":
         return argumentsCount(functionOperations, instr);

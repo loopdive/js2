@@ -415,6 +415,7 @@ const CARRIER_ARGUMENT_FAMILIES: ReadonlySet<string | undefined> = new Set([
   "buffer",
   "sharedBuffer",
   "typedArray",
+  "bigintArray",
   "weakHolder",
 ]);
 

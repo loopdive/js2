@@ -5,12 +5,12 @@
  * of a realm TypedArray constructor, the Set of one element and (#8120) the copy of a range of elements.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { TYPED_ARRAY_CONSTRUCTORS } from "./builtin-prototype-keys.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import { toIndex, unlessUndefined } from "./dynamic-buffer.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
+import { elementConversion, ELEMENT_CONSTRUCTORS, heldElementConstructors } from "./dynamic-typed-array-content.js";
 import { I32, i32Const, type Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -52,7 +52,8 @@ export function fromBuffer(
 
 /**
  * (#8098) Set(`target`, ToString(`index`), `value`, true) of the TypedArray `target` at an integral `index`
- * (IntegerIndexedElementSet, §10.4.5.16): ToNumber of `value`, then the element write, nothing past its elements.
+ * (IntegerIndexedElementSet, §10.4.5.16): the conversion of `value`, then the element write, nothing past its
+ * elements.
  */
 export function setTypedArrayElement(
   b: ObjectStaticBuilders,
@@ -61,8 +62,8 @@ export function setTypedArrayElement(
   index: IrValueId,
   value: IrValueId,
 ): IrInstr[] {
-  const number = b.fresh();
-  return [...b.toNumber(instr, value, number), realmCall("js.object.typed-array-set", [target, index, number])];
+  const element = elementConversion(b, instr, target, value);
+  return [...element.instrs, element.write(index)];
 }
 
 /**
@@ -129,7 +130,7 @@ export function copyThroughClone(
       [
         { kind: "binary", op: "f64.sub", lhs: to, rhs: from, result: count, resultType: F64 },
         { kind: "binary", op: "f64.add", lhs: at, rhs: count, result: last, resultType: F64 },
-        i32Const(TYPED_ARRAY_CONSTRUCTORS.indexOf("Uint8Array"), uint8),
+        i32Const(ELEMENT_CONSTRUCTORS.indexOf("Uint8Array"), uint8),
         numberConst(0, zero),
         ...sourceBytes.instrs,
         ...targetBytes.instrs,
@@ -204,7 +205,7 @@ export function realmElementOf(b: ObjectStaticBuilders, instr: IrInstr, callee: 
 
 /** {@link realmElementOf}'s element type. */
 function typedArrayElementOf(b: ObjectStaticBuilders, instr: IrInstr, callee: IrValueId, result: IrValueId): IrInstr[] {
-  return TYPED_ARRAY_CONSTRUCTORS.reduceRight<Arm>(
+  return heldElementConstructors(b.program).reduceRight<Arm>(
     (otherwise, name, element) => (r) => {
       const [ctor, same] = [b.fresh(), b.fresh()];
       return [

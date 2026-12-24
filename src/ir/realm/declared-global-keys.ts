@@ -29,6 +29,12 @@ function declaredGlobalKeys(
   ].map((name) => ({ name, state: !known ? "undetermined" : stored?.has(name) ? "stored" : "declared" }));
 }
 
+/** (#8551) Whether every key the Script `source` declares is known, and none is the realm's. */
+export function leavesRealmGlobals(source: ts.SourceFile): boolean {
+  const { names, exact } = scriptGlobalDeclarations(source);
+  return exact && !names.some(realmOwnsGlobal);
+}
+
 /** What the plan of one of the `startupSources` says of the global object's keys; `vars`: the program's stored ones. */
 export const globalKeyPlans =
   (

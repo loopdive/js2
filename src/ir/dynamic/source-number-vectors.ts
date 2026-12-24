@@ -45,6 +45,7 @@ import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-patter
 import { enclosingFunction, enclosingFunctionBody } from "../functions/function-declaration-values.js";
 import { inPlaceCall } from "../functions/in-place-callback.js";
 import { arrayPrototypesArePristine } from "../realm/pristine-prototypes.js";
+import { normalCompletion } from "./normal-completion.js";
 import { isUpdate, mayBeMissingElement, numberConsumers } from "./number-consumers.js";
 import { type VectorGroup, vectorElements } from "./number-vector-elements.js";
 import { type InitializedLocal, isMemberRead, type NumberSources, provenNumbers } from "./proven-numbers.js";
@@ -77,6 +78,8 @@ export interface SourceNumberVectors {
   readonly onlyHoldsNumbers: (local: ts.VariableDeclaration) => boolean;
   /** (#8382) `access` reads or stores an element the number vector surely has by then. */
   readonly hasElement: (access: ts.ElementAccessExpression) => boolean;
+  /** (#8666) For how many elements the number vector `literal` allocates should have room, if it is one. */
+  readonly roomOf: (literal: ts.ArrayLiteralExpression) => number | undefined;
   /** (#8537) A method of a number vector answers a Boolean. */
   readonly readsBoolean: (node: ts.Expression) => boolean;
   /** (#8537) `fn` is a callback of a number vector's method and takes the place of its calls. */
@@ -104,6 +107,7 @@ const NO_NUMBER_VECTORS: SourceNumberVectors = {
   isNumber: () => false,
   onlyHoldsNumbers: () => false,
   hasElement: () => false,
+  roomOf: () => undefined,
   readsBoolean: () => false,
   isInPlace: () => false,
 };
@@ -147,7 +151,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
       groupOf(read.expression) === undefined ? buffers.hasElement(read) : findsElement(read),
     );
   const elements = vectorElements({ oracle, groupOf, bodyOf, solved, mayBeMissing });
-  const { namesElement, findsElement, hasElement, isGapless } = elements;
+  const { namesElement, findsElement, hasElement, isGapless, roomOf } = elements;
 
   /** A function's own variable that no read sees before its initializer is stored. */
   const isInitializedLocal = (declaration: ts.VariableDeclaration): declaration is InitializedLocal =>
@@ -267,6 +271,11 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     if (ts.isVariableDeclaration(user)) return isInitializedLocal(user) && onlyHoldsNumbers(user);
     return ts.isReturnStatement(user) || answeredTo(value) === "number" || argumentOf(value) !== undefined;
   };
+  const isVectorCall = (node: ts.Node): boolean => {
+    const called = vectorMethodCall(node);
+    return called !== undefined && isVector(called.receiver);
+  };
+  const completesNormally = normalCompletion({ oracle, isVector, isNumber, solved });
   /** `node` reads a number out of an array `isArray` accepts: `answers` says it of the call of a method. */
   const reads =
     (isArray: (receiver: ts.Expression) => boolean, answers: (call: ts.CallExpression) => boolean) =>
@@ -301,13 +310,11 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
       mayAnswerNumber,
     ),
     isInPlace,
-    readsBoolean: (node) => {
-      const called = vectorMethodCall(node);
-      return called !== undefined && called.method.result === "boolean" && isVector(called.receiver);
-    },
+    readsBoolean: (node) => isVectorCall(node) && vectorMethodCall(node)!.method.result === "boolean",
     isNumber,
     onlyHoldsNumbers: (local) => isInitializedLocal(local) && onlyHoldsNumbers(local),
     hasElement: (access) => (isVector(access.expression) ? hasElement(access) : buffers.hasElement(access)),
+    roomOf: (literal) => (isVector(literal) ? roomOf(literal, completesNormally) : undefined),
   };
 }
 

@@ -434,6 +434,7 @@ export type NativeAsyncCallableRuntimeProviderId = (typeof NATIVE_ASYNC_CALLABLE
 
 /** The vector callables of each element carrier; not a prefix registry or async frame intent. */
 export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze([
+  "js.vector.append.f64",
   "js.vector.elem-set.externref",
   "js.vector.elem-set.f64",
   "js.vector.fill.f64",
@@ -442,6 +443,7 @@ export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze([
 ] as const);
 export type VectorCallableRuntimeFeature = (typeof VECTOR_CALLABLE_RUNTIME_FEATURES)[number];
 export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
+  "native.js.vector.append.f64",
   "native.js.vector.elem-set.externref",
   "native.js.vector.elem-set.f64",
   "native.js.vector.fill.f64",
@@ -517,6 +519,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.typed-array-buffer",
   "js.object.typed-array-byte-offset",
   "js.object.typed-array-out-of-bounds",
+  "js.object.typed-array-set-converted",
   "js.object.uint8-array-decoded-length",
   "js.object.uint8-array-decode",
   "js.object.uint8-array-encode",
@@ -778,6 +781,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.typed-array-buffer",
   "native.js.object.typed-array-byte-offset",
   "native.js.object.typed-array-out-of-bounds",
+  "native.js.object.typed-array-set-converted",
   "native.js.object.uint8-array-decoded-length",
   "native.js.object.uint8-array-decode",
   "native.js.object.uint8-array-encode",

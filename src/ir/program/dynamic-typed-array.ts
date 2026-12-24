@@ -9,12 +9,13 @@
  * program ({@link typedArrayElementWrite}).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
+import { REALM_BRAND, type BigIntArrayConstructor, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
 import { emptyArray, lengthOfArrayLike, requireInBounds } from "./dynamic-array-like.js";
 import { createIndex, type PropertyName } from "./dynamic-index-operations.js";
 import { branded, builtinMethodChain, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { toIndex, viewedBufferBrands } from "./dynamic-buffer.js";
 import { iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
+import { ELEMENT_CONSTRUCTORS, requireContentType } from "./dynamic-typed-array-content.js";
 import {
   allocated,
   copyElements,
@@ -32,11 +33,9 @@ import {
   type Allocation,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
-import { i32Const } from "./dynamic-value-chains.js";
+import { i32Const, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
-
-type Arm = (result: IrValueId) => IrInstr[];
 
 /**
  * InitializeTypedArrayFromList / FromArrayLike (§23.2.5.1.4-5) of `source`: a TypedArray of its length, then each
@@ -96,6 +95,7 @@ function fromObject(
     const [count, zero] = [b.fresh(), b.fresh()];
     return [
       ...requireInBounds(b, source),
+      ...requireContentType(b, source, element),
       realmCall("js.object.typed-array-count", [source], count),
       ...allocated(count)(element)(r),
       numberConst(0, zero),
@@ -144,7 +144,7 @@ function typedArrayConstruction(
 export function dynamicTypedArrayConstruction(
   b: ObjectStaticBuilders,
   instr: RealmConstruction,
-  ctor: TypedArrayConstructor,
+  ctor: TypedArrayConstructor | BigIntArrayConstructor,
   args: readonly IrValueId[],
   allocate: Allocation = ownAllocation,
 ): IrInstr[] {
@@ -153,13 +153,13 @@ export function dynamicTypedArrayConstruction(
   if (withoutNew) return withoutNew;
   const element = b.fresh();
   return [
-    i32Const(TYPED_ARRAY_CONSTRUCTORS.indexOf(ctor), element),
+    i32Const(ELEMENT_CONSTRUCTORS.indexOf(ctor), element),
     ...typedArrayConstruction(b, instr, element, args, allocate, result),
   ];
 }
 
 /**
- * Whether `callee` is a TypedArray constructor: one construction for the nine, with the element type
+ * Whether `callee` is a TypedArray constructor: one construction for them all, with the element type
  * `realmElementOf` finds, over the arguments `answer` is given.
  */
 export function typedArrayConstructorTest(
@@ -183,9 +183,9 @@ export function constructTypedArrayThroughValue(b: ObjectStaticBuilders, instr: 
 /**
  * (§10.4.5.5, IntegerIndexedElementSet) The [[Set]] of `value` under `name` on `object` into the Boolean `result`: where
  * `object` is a TypedArray and `name` an index or a canonical numeric string (`js.object.typed-array-key` answers an
- * index, -1 for one past the elements), ToNumber of `value` first, then the element write, which ignores an invalid
- * index; else `ordinary`. The realm's `js.object.set` writes a Number to an element itself, so only a value that may be
- * no Number comes here.
+ * index, -1 for one past the elements), the conversion of `value` first, then the element write, which ignores an
+ * invalid index; else `ordinary`. The realm's `js.object.set` writes a Number to a Number element itself, so where
+ * every element is one a value that is a Number is `ordinary`'s.
  */
 export function typedArrayElementWrite(
   b: ObjectStaticBuilders,
@@ -196,6 +196,8 @@ export function typedArrayElementWrite(
   ordinary: Arm,
   result: IrValueId,
 ): IrInstr[] {
+  if (!holdsFamily(b.program, "bigintArray") && b.kinds.kindsOf(value).every((kind) => kind === "number"))
+    return ordinary(result);
   const writeAt =
     (index: IrValueId): Arm =>
     (r) => [...setTypedArrayElement(b, instr, object, index, value), booleanConst(true, r)];
