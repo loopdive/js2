@@ -14153,7 +14153,7 @@
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
-      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+      "nextBoundary": "Move the candidate discovery with literal dynamic code admission into the frontend."
     },
     {
       "path": "src/ir/eval/literal-dynamic-code.ts",

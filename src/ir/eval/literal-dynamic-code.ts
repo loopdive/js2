@@ -157,12 +157,12 @@ export interface LiteralDynamicCodeText {
   readonly kind: LiteralDynamicCodeKind;
   readonly name: string;
   readonly text: string;
+  /** (#8907) The arguments the text was made of where it is only a candidate of its site (`knownFunctionPieces`). */
+  readonly pieces?: readonly string[];
 }
 
 interface QualifyingSite extends LiteralDynamicCodeText {
   readonly site: ts.CallExpression | ts.NewExpression;
-  /** The arguments the text was made of, where the site's own do not say (`knownFunctionPieces`). */
-  readonly pieces?: readonly string[];
 }
 
 /** Declaration-only sites that need no separate called script. Private
@@ -276,7 +276,7 @@ export function literalDynamicCodeTexts(
 ): readonly LiteralDynamicCodeText[] {
   if (!text.includes("eval") && !text.includes("Function")) return [];
   return qualifyingSites(ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true), allowActivation).map(
-    ({ kind, name, text }) => ({ kind, name, text }),
+    ({ site: _site, ...text }) => text,
   );
 }
 
@@ -327,7 +327,7 @@ export function programLiteralDynamicCode(input: IrProgramSourceInput): LiteralD
 
 /**
  * The receipt: each row's site is a qualifying site of its kind in the entry, its source is a script of the program
- * whose text is the site's, and no site or source occurs twice. Returns each related eval call's and function site's
+ * whose text is the site's, no source occurs twice, and a site does only with candidate texts. Returns each related eval call's and function site's
  * source, every related source and the called ones among them (an eval's: its call site runs it), and each source's
  * dependency on the entry, which holds its site: the inventory orders a source after its dependencies, so the entry
  * is planned and lowered before the texts it runs, whatever the names sort to.
@@ -603,7 +603,7 @@ export function isLiteralFunctionSite(
   );
 }
 
-/** Every literal `Function` site: one that makes a function of its source, one that throws. */
+/** Every `Function` site that is literal, so without candidate texts: one that makes a function of its source, one that throws. */
 function literalFunctionSites(code: LiteralFunctionSiteSets): readonly (ts.CallExpression | ts.NewExpression)[] {
   return [...code.functionSites.keys(), ...(code.syntaxErrorFunctionSites ?? [])];
 }

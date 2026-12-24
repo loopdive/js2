@@ -33,8 +33,8 @@ import {
 export interface LiteralFunctionSite {
   /** The site reads the global `Function` when it runs, and calls what it finds where that is not the built-in. */
   readonly guarded: boolean;
-  /** The declaration unit per text; `pieces` are the arguments that make it, none where they are the site's own. */
-  readonly candidates: readonly { readonly pieces: readonly string[]; readonly unit: SourceCallableUnit }[];
+  /** The declaration unit per text; `pieces` are the arguments that make it where the site's own do not say. */
+  readonly candidates: readonly { readonly pieces?: readonly string[]; readonly unit: SourceCallableUnit }[];
 }
 
 export interface LiteralDynamicCodeResolver {
@@ -181,11 +181,11 @@ function lowerGuardedFunctionSite(
   const make = candidates.reduceRight<() => IrValueId>(
     (otherwise, { pieces, unit }) =>
       () => {
+        const create = () => createDynamicFunction(cx, unit);
+        if (!pieces) return create();
         const matches = pieces.map((text, index) =>
           strictlyEqual(args[index]!, b.emitBox(b.emitStringConst(text), irDynamic(JS_TAG_IDS.String))),
         );
-        const create = () => createDynamicFunction(cx, unit);
-        if (!matches.length) return create();
         const match = matches.reduce((all, one) => b.emitBinary("i32.and", all, one, irBool()));
         return b.emitIfElseValue(match, create, otherwise, irDynamic());
       },

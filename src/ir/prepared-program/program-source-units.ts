@@ -314,7 +314,7 @@ function lowerUnitOnce(
     literalFunction: (site) => {
       const { functionSites, knownFunctionSites, guardedSites } = lowering.literalCode;
       const source = functionSites.get(site);
-      const sources = source ? [{ pieces: [], source }] : knownFunctionSites?.get(site);
+      const sources = source ? [{ pieces: undefined, source }] : knownFunctionSites?.get(site);
       return (
         sources && {
           guarded: !source || guardedSites?.has(site) === true,

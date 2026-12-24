@@ -3,7 +3,7 @@
 // #8907 — a `Function` site whose texts are seen in the calls of the function around it (`known-function-texts.ts`).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { literalDynamicCodeTexts } from "../src/ir/eval/literal-dynamic-code.js";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -41,6 +41,38 @@ var bytes = new Bytes(4);
 out += "|" + Bytes.name + "|" + bytes.length + "|" + (bytes instanceof Uint8Array) + "|" + (bytes.constructor === Bytes);
 out += "|" + (make("x", "x + 1") === make("x", "x + 1"));`,
       true,
+      runnerOptions(),
+    );
+  }, 180000);
+
+  it.each([
+    [
+      "a candidate that does not compile takes no literal text with it",
+      `function make(b) { return Function(b); }
+var out = Function("return '1'")();
+if (out === "2") make("class A extends Function {}; return new A()");`,
+    ],
+    [
+      "classes that are no top-level declaration stand beside dynamic texts",
+      `function make(b) { return Function("return " + b)(); }
+var K = class { m() { return "K"; } };
+function nested() { class C { m() { return "C"; } } return new C().m(); }
+var out = make("typeof C") + nested() + new K().m();`,
+    ],
+  ])("%s", (_label, source) => agreesWithNode(source, true, runnerOptions()), 180000);
+
+  it("reads a class that is the value of a global var", async () => {
+    // A Script's `var` is a global binding, which node's function body around `agreesWithNode` programs is not.
+    const source = `function make(b) { return Function("return " + b)(); }
+var K = class {};
+if (make("typeof K") !== "function" || make("K") !== K) throw 1;`;
+    expect(await runPrepared(source, runnerOptions())).toBe("returned");
+  }, 180000);
+
+  it("aborts where a direct eval names a nested class", async () => {
+    await abortsAtRunTime(
+      `function f() { class C {} return eval("new C()"); }
+f();`,
       runnerOptions(),
     );
   }, 180000);

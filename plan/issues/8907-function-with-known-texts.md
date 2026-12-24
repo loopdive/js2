@@ -50,10 +50,22 @@ single cause in the IR result of `cbb0964c` for ES2022 (157 of 630 open files).
 - **Removed:** the separate lowering of a literal site whose global may have been replaced (`guardFunctionCall`). It
   is the same site with its own arguments as the one candidate, and now takes `new` and top-level sites too.
 - **Classes.** A class that is no top-level declaration is admitted beside dynamic texts: a text is a script of its
-  own, so its names resolve in the global scope and it cannot read such a class (#7842).
+  own, so it cannot name a nested class (#7842), and a direct eval that names one is refused as before.
+- **A guess costs nothing.** The compile tries all texts, then those that are no candidates, then the eval texts, so a
+  candidate that does not compile leaves the program as it was.
 
 ### Acceptance criteria
 
 - A replaced `Function`, and a text that is no candidate, behave as without this change.
 - No test262 file is lost among those that call `Function`.
 - Quality: one lowering for every site that decides at run time, no second relation or source kind.
+
+## Result (2026-12-24)
+
+- 267 test262 files on the IR path (all 188 with the helper, and every fourth of the others that call `Function`)
+  against the CI result of `cbb0964c`: 114 more pass, none is lost.
+- The main causes behind the rest of the 188: a block function in a loop body, and a function value that finds a
+  `let` or `const` of a block around it before its declaration (PR 8532).
+- **Not verified by a run:** a replaced global `Function`. A write to that key of the global object aborts on main too
+  (`%GlobalObject%` is unmodelled), so 5 of the 6 tests of `tests/issue-8301-guarded-function-binding.test.ts` fail
+  with and without this change.
