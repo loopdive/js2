@@ -30,6 +30,7 @@ const NEWER = [
     "isError",
     "Symbol.dispose",
     "dispose",
+    "Symbol.asyncDispose",
     "asyncDispose",
     "allKeyed",
     "allSettledKeyed",
@@ -46,6 +47,10 @@ const GeneratorPrototype = GeneratorFunction.prototype.prototype;
 const [ArrayIteratorPrototype, MapIteratorPrototype, SetIteratorPrototype, StringIteratorPrototype] =
   [[], new Map(), new Set(), ""].map((iterable) => getPrototypeOf(iterable[Symbol.iterator]()));
 const IteratorPrototype = getPrototypeOf(GeneratorPrototype);
+const AsyncFunction = getPrototypeOf(async () => {}).constructor;
+const AsyncGeneratorFunction = getPrototypeOf(async function* () {}).constructor;
+const AsyncGeneratorPrototype = AsyncGeneratorFunction.prototype.prototype;
+const AsyncIteratorPrototype = getPrototypeOf(AsyncGeneratorPrototype);
 const RegExpStringIteratorPrototype = getPrototypeOf("".matchAll(/x/g));
 const IteratorHelperPrototype = getPrototypeOf([].values().map(String));
 const WrapForValidIteratorPrototype = getPrototypeOf(Iterator.from({ next() {} }));
