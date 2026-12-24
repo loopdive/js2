@@ -4,9 +4,9 @@
  * find on it. A method, a prototype or an instance that can be another one keeps its generic call.
  */
 import { describe, expect, it } from "vitest";
-import { answerOf, engineAnswerOf } from "./helpers/prepared-answer.js";
 import { prototypeProgram } from "./helpers/prototype-programs.js";
 import { checkStructs } from "./helpers/sealed-claims.js";
+import { engineAnswerOf, run } from "./helpers/sealed-programs.js";
 
 const CLASSES = `
 function A(v) { this.v = v; }
@@ -155,6 +155,14 @@ const CHANGES: Record<string, [setup: string, direct: readonly string[], after?:
     `${INHERIT} inherit(B, A); B.prototype.get = function () { return "own"; }; delete B.prototype.get;`,
     ["a.get", "a.name"],
   ],
+  "a method stored where it is missing": [
+    `${INHERIT} inherit(B, A); if (!B.prototype.get) B.prototype.get = function () { return "never"; };`,
+    ALL,
+  ],
+  "a prototype set where it is missing": [
+    `if (!B.prototype) B.prototype = Object.create(A.prototype); B.prototype.get = function () { return "own"; };`,
+    ALL,
+  ],
   "a frozen prototype": [
     `${INHERIT} inherit(B, A);`,
     ["a.get", "a.name"],
@@ -171,7 +179,7 @@ async function check(source: string, direct?: readonly string[]) {
   expect(checked.thrown).toBeUndefined();
   if (direct) expect(checked.direct.filter((call) => /^[ab]\./.test(call))).toEqual(direct);
   const script = source.replace("export function", "function");
-  expect((await answerOf(script)).answer).toBe(engineAnswerOf(script));
+  expect((await run(script)).answer).toBe(engineAnswerOf(script));
 }
 
 describe("#9083 prototypes that start-up code sets", { timeout: 120_000 }, () => {

@@ -1,9 +1,10 @@
 ---
 id: 9083
 title: "Prototypes that a start-up helper sets are known, and so are the methods on them"
-status: in-progress
+status: done
 created: 2026-12-24
 updated: 2026-12-24
+completed: 2026-12-24
 priority: high
 horizon: m
 feasibility: hard
@@ -61,3 +62,81 @@ All in `src/ir/analysis/object-flow/`, except for the last two points.
   each call with the run, over the Octane programs and over random programs of prototypes set in all these ways.
 - **Quality criterion:** no name of a helper in the code; no module above 400 lines; the special cases for a store at the
   top of the file and one in a helper are one path.
+
+## Result (2026-12-24)
+
+Branch point: 5d24efa2b7 (`claude/ir-sealed-direct-calls`). Own CPU time in one process per run, alternating, on a shared
+box with load 3 to 5; the programs are Octane's, compiled for `standalone` on the Prepared path.
+
+| Program | Member calls that run directly | Time before (min / median) | Time after (min / median) |
+| --- | --- | --- | --- |
+| deltablue | 57.9 % → 97.5 % (108,335 of 111,061) | 1.36 / 1.44 ms | 1.05 / 1.08 ms |
+| raytrace | 0 → 0 % (of 81,757) | 53.9 / 57.3 ms | 54.5 / 61.0 ms (no direct call; noise) |
+| splay | 88.5 → 88.5 % (the rest is `Math` and `performance`) | same module | same module |
+| crypto | 0 → 0 % (of 76,803) | same module | same module |
+
+The shares count the calls `a.b(…)` that ran, in JavaScript with the compiler's facts. The branch point of the shares is
+9d030ea3a2, before it took in 8948's last head.
+
+- **deltablue:** what is left are functions on a constructor (`Strength.stronger`). Its time is now mostly in
+  `OrderedCollection.at`, `this.elms[index]`: an element of an array that is no typed one.
+- **crypto:** its methods are function declarations (`BigInteger.prototype.am = am3`), which
+  [9045](9045-direct-calls-on-sealed-instances.md) gives no typed body, and `am` is picked by a condition.
+
+**Checks.** `tests/helpers/sealed-claims.ts` runs a program next to the claims: prototypes, kept keys, the function of each
+direct call, its inputs and results, and that each function that runs was reached by the analysis. No wrong claim in
+richards, deltablue, crypto, splay and raytrace, nor in 2,800 random programs on the merged head (9,726 constructors with
+a struct, 7,750 kept keys, 1,026 direct calls). 200 random programs compiled: 155 answer as node, the compiler refuses 45.
+The same check fails when a step of the proof is taken out: all steps certain, a conditional store certain, the called
+function not checked, a store counted from the start of its statement. It does not notice when each object made to be a
+prototype counts as the only one of its place; the certainty of the store covers that case.
+
+**Simplified:** `statementOf` replaces the climb that `stores.ts` had of its own, `runsApart` moved out of `contexts.ts`,
+`Clock.stores` replaces the flag for exact code, and a store at the top of the file and one in a helper take one path.
+
+### Not proven, so left generic
+
+- `Object.setPrototypeOf(B.prototype, A.prototype)` (today's `util.inherits`).
+- A function that is called where it stands, `(function (c) { … })(B)`, and helpers inside such a function: they have no
+  context of their own, or one for all calls.
+- Two calls of helpers in one statement lose their order.
+- `var p = new A(); B.prototype = p;`: A gets no struct.
+- `Object.assign` and `for (k in from) to[k] = from[k]` store, but never for certain. What only they store is known where
+  the object they extend goes into one prototype.
+- A method that a helper makes has no typed body.
+
+## Plan: one struct and one body for each class that a helper makes
+
+raytrace makes all 13 classes with one function text:
+
+```js
+Class.create = function () { return function () { this.initialize.apply(this, arguments); }; };
+```
+
+The analysis now tells the classes apart: each of the 13 has exactly one prototype object, and 11 have fixed, typed
+fields. The compiler cannot use it, since constructors, layouts and facts are kept by declaration, and here one
+declaration is 13 constructors. **What it would give**, measured with each `Class.create()` replaced by hand by
+`function (a, b, c, d, e, f, g) { this.initialize(a, b, c, d, e, f, g); }` at its 14 places: 12 structs, 37.1 % of the
+calls direct, **15.0 / 23.6 ms instead of 53.9 / 57.3**. That also saves `apply` and `arguments`, so step 4 is needed.
+
+1. **Name a constructor by the function object, not by its declaration.** `sealed-layouts.ts`: key the layouts by
+   `AbstractObject` (its origin is the declaration and the start-up call that made it). `sealed-facts.ts`: the same for
+   `constructors`. A constructor is a candidate where its origin is the only one (`isOnlyOne`).
+2. **Facts per context.** `Evaluation` keeps one value per expression, joined over all contexts. Keep one per context for
+   bodies that `contexts.ts` tells apart, and let accesses, calls and `typeOf` take the context. The body of the inner
+   function has as its context the call that made it.
+3. **One struct and one body per class.** The class id is the unit id plus the start-up call, as the typed entries of 9045
+   derive theirs. The body is lowered once for each, with its own facts; the generic body stays for all other calls.
+   `new C(…)` where C is known calls the class's own body.
+4. **Forward `f.apply(this, arguments)`** as a direct call where `f` is known, `arguments` has no other use and is not
+   stored in, and each direct `new` passes its count of arguments: one typed entry per count. raytrace has at most 7.
+5. **Direct calls on an object that is the only one**, with a settled key: `Vector.prototype.add(a, b)` and
+   `Strength.stronger(a, b)`. `sealed-callables.ts` asks `current` of the receiver instead of the kept keys of a layout.
+   That is most of the 63 % that stays generic in the rewritten program.
+6. **Vector:** an instance reaches a conversion to text and Vector is then left out. Call the kept `toString` there.
+7. **Solid and Chessboard:** `new BaseMaterial()` at start-up walks its constructor as code of any time, so it seems to run
+   the `initialize` that is stored later. Give a start-up `new` a context as a start-up call has one.
+
+Order: 1 to 3 are one change that has no effect alone on raytrace's time; 4 comes with them. 5 is separate and helps
+deltablue too. 6 and 7 are small. **Check:** the claims checker already names constructors by function object at run time;
+the random programs already make constructors in a helper. **Acceptance:** raytrace itself within 10 % of the rewritten one.

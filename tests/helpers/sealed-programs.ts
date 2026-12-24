@@ -58,7 +58,7 @@ export async function run(source: string, claims: Claims = "real"): Promise<{ an
   return { answer: await answerOf(source, claims), sealed: structs.names };
 }
 
-const engineAnswerOf = (source: string): string => String(runInContext(`${source}\ntest()`, createContext({})));
+export const engineAnswerOf = (source: string): string => String(runInContext(`${source}\ntest()`, createContext({})));
 
 /** The program answers as in the JS engine, with the instances of `sealed` as structs. */
 export async function check(source: string, sealed: readonly string[]): Promise<void> {
