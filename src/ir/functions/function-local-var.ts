@@ -68,27 +68,28 @@ const repeatedNames = new WeakMap<ts.Node, ReadonlySet<string>>();
 const repeatedFunctionVars = new WeakMap<ts.Node, ReadonlySet<string>>();
 
 /**
- * (#7354) Whether the `var` `declaration` shares its name with another binding of its function (or script): a
- * second `var` at any block depth, a parameter, a function, class, overlapping catch or lexical declaration. Lowering binds a
- * `var` in its own block, so a repeat would open a second, separate local where JavaScript has one hoisted binding.
+ * (#7354) Whether the `var` `declaration` shares its name with another binding of its function (or script): a second
+ * `var` at any block depth, a parameter, a function or an overlapping catch pattern, and for a `var` in a block also a
+ * class, a catch or a lexical declaration. Lowering binds a `var` in its own block, so a repeat would open a second,
+ * separate local where JavaScript has one hoisted binding.
  */
 export function isRepeatedVarBinding(declaration: ts.VariableDeclaration, name: string): boolean {
   if (!ts.isVariableDeclarationList(declaration.parent) || !isVarDeclarationList(declaration.parent)) return false;
   let owner: ts.Node = declaration;
   while (owner.parent && !opensVarScope(owner)) owner = owner.parent;
-  // A var declared directly in the function body cannot be inside the catch
-  // whose parameter shadows it. The handler installs a fresh payload slot
-  // and restores the enclosing scope on exit. Keep the conservative count
-  // for nested vars, especially var initializers within a same-name catch.
+  // A var declared directly in the function body cannot be inside a block or
+  // catch that declares its name: they hide it and restore the enclosing scope
+  // on exit. Keep the conservative count for nested vars, especially var
+  // initializers within a same-name catch.
   const statement = declaration.parent.parent;
-  const separateCatch = opensVarScope(owner) && ts.isVariableStatement(statement) && statement.parent === owner.body;
-  const cache = separateCatch ? repeatedFunctionVars : repeatedNames;
+  const ofBody = opensVarScope(owner) && ts.isVariableStatement(statement) && statement.parent === owner.body;
+  const cache = ofBody ? repeatedFunctionVars : repeatedNames;
   let names = cache.get(owner);
   if (!names) {
     const body = opensVarScope(owner) ? owner.body! : owner;
     const parameters = new Map<string, number>();
     if (opensVarScope(owner)) for (const parameter of parametersOf(owner)) addBindingNames(parameter.name, parameters);
-    const { bindingCounts } = collectBindings(body, parameters.keys(), separateCatch);
+    const { bindingCounts } = collectBindings(body, parameters.keys(), ofBody);
     names = new Set([...bindingCounts].flatMap(([name, count]) => (count > 1 ? [name] : [])));
     cache.set(owner, names);
   }
