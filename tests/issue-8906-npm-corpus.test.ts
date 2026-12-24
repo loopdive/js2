@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { packageNames } from "../scripts/npm-corpus/program.mts";
-import { lostCalls, renderSummary, type Row } from "../scripts/npm-corpus/summary.mts";
+import { lostCalls, publishedPackages, renderSummary, type Row } from "../scripts/npm-corpus/summary.mts";
 
 const right: Row = { file: "a", calls: [{ call: "p(1)", ok: true }] };
 const wrong: Row = { file: "b", calls: [{ call: "p(2)", ok: false, expected: "1", got: "2" }] };
@@ -29,6 +29,19 @@ describe("#8906 npm corpus", () => {
     expect(summary).toContain("wrong answer\n      b");
     expect(summary).toContain('refused: identifier "x" is not in scope\n      c');
     expect(summary).toContain("timeout: census timeout\n      d");
+  });
+
+  it("publishes one outcome per package, with the first error where a call does not match", () => {
+    const stops: Row = { file: "s", calls: [right.calls![0]!, { call: "p(3)", ok: false, stopped: "aborted:\nno" }] };
+    const packages = publishedPackages([stops, wrong, refused, lost, right], () => ({ version: "1.0.0", total: 2 }));
+    expect(packages[0]).toEqual({ name: "a", version: "1.0.0", outcome: "matches", matched: 1, total: 2, error: null });
+    expect(packages.map(({ name, outcome, matched, error }) => [name, outcome, matched, error])).toEqual([
+      ["a", "matches", 1, null],
+      ["b", "wrong", 0, "p(2) gives 2, in Node 1"],
+      ["c", "refused", 0, 'identifier "y" is not in scope in f'],
+      ["d", "refused", 0, "timeout: census timeout"],
+      ["s", "stops", 1, "aborted: no"],
+    ]);
   });
 
   it("lists a call that another run got right, in the packages that both measured", () => {

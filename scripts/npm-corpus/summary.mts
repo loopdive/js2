@@ -46,6 +46,46 @@ export function renderSummary(rows: readonly Row[]): string {
   ].join("\n");
 }
 
+/** One package of the published results. `stops`: it compiles, and a call ends in an error. */
+export interface PublishedPackage {
+  readonly name: string;
+  readonly version: string;
+  readonly outcome: "matches" | "stops" | "wrong" | "refused";
+  readonly matched: number;
+  readonly total: number;
+  readonly error: string | null;
+}
+
+const ERROR_LIMIT = 300;
+
+/** How a package fares, and its first error. A package lost to the time limit has no program either: `refused`. */
+function outcomeOf(row: Row): Pick<PublishedPackage, "outcome" | "error"> {
+  if (row.refusal) return { outcome: "refused", error: row.refusal.detail };
+  if (!row.calls) return { outcome: "refused", error: `${row.status}: ${row.error}` };
+  const failed = row.calls.filter(({ ok }) => !ok);
+  if (failed.length === 0) return { outcome: "matches", error: null };
+  const wrong = failed.find(({ stopped }) => stopped === undefined);
+  return wrong
+    ? { outcome: "wrong", error: `${wrong.call} gives ${wrong.got}, in Node ${wrong.expected}` }
+    : { outcome: "stops", error: failed[0]!.stopped! };
+}
+
+/** The published rows, by name; `corpus` gives a package's version and number of calls. */
+export function publishedPackages(
+  rows: readonly Row[],
+  corpus: (name: string) => { version: string; total: number },
+): PublishedPackage[] {
+  return rows
+    .map((row) => {
+      const { version, total } = corpus(row.file);
+      const { outcome, error } = outcomeOf(row);
+      const matched = row.calls?.filter(({ ok }) => ok).length ?? 0;
+      const line = error?.replaceAll(/\s+/g, " ").slice(0, ERROR_LIMIT) ?? null;
+      return { name: row.file, version, outcome, matched, total, error: line };
+    })
+    .sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+
 /** The calls that `before` gets right and `after` does not. */
 export function lostCalls(before: readonly Row[], after: readonly Row[]): string[] {
   const rightIn = (rows: readonly Row[]) =>

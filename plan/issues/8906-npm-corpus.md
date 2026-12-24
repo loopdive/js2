@@ -38,7 +38,10 @@ their figures can be measured again. `benchmarks/results/npm-compat.json` covers
 | `install.mjs` | installs them into `.tmp/npm-corpus`, without install scripts |
 | `program.mts` | the program of a row, its answers in Node, its module graph for the compiler |
 | `run.mts` | the run: one JSONL row per package, resumable, `--compare` lists lost calls |
-| `summary.mts` | the figures; pure |
+| `summary.mts` | the figures and the published rows; pure |
+
+`run.mts --publish` writes `benchmarks/results/npm-sample-calls.json` for the website: per package `name`, `version`,
+`outcome` (`matches`, `stops`, `wrong`, `refused`), `matched`, `total` and `error` (the first one, or null).
 
 Reused: the pool, compile options, refusal and trap text of `scripts/ir-census`, the loader graph of #8815, `gapKind`. Every
 call runs in an instance of its own, so one that stops does not hide the next.

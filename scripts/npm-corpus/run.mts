@@ -4,13 +4,15 @@
  *
  *   node scripts/npm-corpus/install.mjs
  *   npx tsx scripts/npm-corpus/run.mts --out .tmp/npm-corpus-run.jsonl
- *     [--packages a,b,c] [--jobs N] [--timeout-s S] [--compare OLD.jsonl]
+ *     [--packages a,b,c] [--jobs N] [--timeout-s S] [--compare OLD.jsonl] [--publish]
  *
  * One JSONL row per package. A second call with the same `--out` measures only what is missing. `--compare` lists the
- * calls whose verdict differs from another run and exits with 1 if one was lost.
+ * calls that another run got right and this one does not, and exits with 1 if there is one. `--publish` writes the
+ * figures of a run over all packages to `benchmarks/results/npm-sample-calls.json`, which the website shows.
  */
+import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -18,11 +20,13 @@ import { childLoop, errorText, readRows, runPool } from "../ir-census/pool.mts";
 import { refusalOf, trapOf } from "../ir-census/prepared-outcome.mts";
 import { loadToolchain, PREPARED_JS_OPTIONS, type Toolchain } from "../ir-census/prepared-toolchain.mts";
 import { readThrownValue } from "../lib/wasm-exn-render.mjs";
-import { compileInput, expectedTexts, installProblem, packageNames, writeProgram } from "./program.mts";
-import { lostCalls, renderSummary, type Row } from "./summary.mts";
+import { compileInput, corpusFacts, expectedTexts, installProblem, packageNames, writeProgram } from "./program.mts";
+import { lostCalls, publishedPackages, renderSummary, type Row } from "./summary.mts";
 
 const SELF = fileURLToPath(import.meta.url);
 const REPO_ROOT = resolve(dirname(SELF), "../..");
+/** What the website shows; the page depends on its format. */
+const RESULTS = join(REPO_ROOT, "benchmarks/results/npm-sample-calls.json");
 
 const OPTIONS = {
   out: { type: "string" },
@@ -30,6 +34,7 @@ const OPTIONS = {
   jobs: { type: "string", default: "2" },
   "timeout-s": { type: "string", default: "180" },
   compare: { type: "string" },
+  publish: { type: "boolean", default: false },
 } as const;
 
 type Compiled = Awaited<ReturnType<Toolchain["entry"]["compileMulti"]>>;
@@ -81,6 +86,20 @@ async function measure(tools: Toolchain, name: string): Promise<Row> {
   return { file: name, compileMs, calls: results };
 }
 
+/** Writes the results file of the website, from a run over the whole corpus. */
+function publish(rows: readonly Row[]): void {
+  if (rows.length !== packageNames().length) throw new Error("--publish needs a row for every package");
+  const results = {
+    schemaVersion: 1,
+    generatedAt: new Date().toISOString(),
+    commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).trim(),
+    node: process.version,
+    compilerPath: "ir",
+    packages: publishedPackages(rows, corpusFacts),
+  };
+  writeFileSync(RESULTS, `${JSON.stringify(results, null, 2)}\n`);
+}
+
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: OPTIONS });
   if (!values.out) throw new Error("--out is required");
@@ -101,6 +120,7 @@ async function main(): Promise<void> {
   });
   const rows = readRows<Row>(out);
   console.log(renderSummary(rows));
+  if (values.publish) publish(rows);
   if (values.compare === undefined) return;
   const lost = lostCalls(readRows<Row>(resolve(values.compare)), rows);
   console.log(`\nlost against ${values.compare}: ${lost.length}${lost.map((call) => `\n  ${call}`).join("")}`);
