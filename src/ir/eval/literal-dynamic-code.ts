@@ -34,7 +34,6 @@ import { switchCompletion } from "./switch-completion.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import {
   bindsOrEvaluates,
-  completesWithUndefined,
   hasScriptOnlyEarlyError,
   htmlCommentsAsLineComments,
   parseEvalSource,
@@ -42,6 +41,7 @@ import {
   sloppyScriptHasStaticSyntaxError,
   type ParsedEvalScript,
 } from "../../frontend/eval/script.js";
+import { completesWithUndefined } from "./eval-completion.js";
 import { fitsFunctionSourceText, functionSourceText } from "../../shared/contracts/function-source-text.js";
 import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
 import { publishingEvalNames, hasUnmodelledPublishingEval } from "./global-var-eval.js";

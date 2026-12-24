@@ -16,6 +16,19 @@ const COMPLETION = "__js2wasm_completion";
 export const holdsOnlyExpressions = ({ statements }: ParsedEvalScript): boolean =>
   statements.length > 0 && statements.every(ts.isExpressionStatement);
 
+/**
+ * (#8042) Whether a Script of `statements` completes with undefined whatever runs: no expression statement lies
+ * outside a nested function, and every other statement's completion is empty or undefined (§14 UpdateEmpty).
+ */
+export function completesWithUndefined(statements: readonly ts.Statement[]): boolean {
+  return !statements.some(holdsExpressionStatement);
+}
+
+function holdsExpressionStatement(node: ts.Node): boolean {
+  if (ts.isExpressionStatement(node)) return true;
+  return !ts.isFunctionLike(node) && ts.forEachChild(node, holdsExpressionStatement) === true;
+}
+
 /** The body that runs the text's statements with `declarations` made, returning their completion where it is `used`. */
 export function completionEdits(script: ParsedEvalScript, used: boolean, declarations: DeclarationEdits): string {
   const { sourceFile, statements } = script;

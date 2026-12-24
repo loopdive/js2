@@ -16,7 +16,7 @@ import { ts } from "../../ts-api.js";
 import { staticRegExpPairEngineCompiles } from "../../regexp-compiler/static-pair.js";
 import type { BlockFunctionHomes } from "../functions/annexb-block-function-values.js";
 import { sourceBooleanAnyResult, assertSourceBooleanAnyReturns } from "../../frontend/boolean-return-boundary.js";
-import { completesWithUndefined } from "../../frontend/eval/script.js";
+import { completesWithUndefined } from "../eval/eval-completion.js";
 import {
   checkerScalar,
   nativeDynamicLane,
