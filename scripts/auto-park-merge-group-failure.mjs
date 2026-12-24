@@ -40,7 +40,7 @@
 
 import { execFileSync } from "node:child_process";
 import { enforceQueueHold } from "./enforce-pr-queue-hold.mjs";
-import { REGRESSION_ANNOTATION_TITLE } from "./lib/regression-annotation.mjs";
+import { BLAME_ANNOTATION_TITLE, REGRESSION_ANNOTATION_TITLE } from "./lib/regression-annotation.mjs";
 
 const REPO = process.env.GH_REPO || "loopdive/js2wasm";
 const DRY = process.argv.includes("--dry-run") || process.env.DRY_RUN === "1";
@@ -238,11 +238,10 @@ export function baseLanded(comparison) {
 
 // A cancelled run is attributable only on a landed base, and while the PR still
 // has the tested head.
-function attributableCancellation(details, parents, base, head, comparison) {
+function attributableCancellation(details, commit, base, prHead, comparison) {
   return (
-    parents.length === 2 &&
-    parents[0] === base &&
-    parents[1] === head &&
+    testedHead(commit, prHead) &&
+    commit.parents[0] === base &&
     baseLanded(comparison) &&
     details.some(
       (d) =>
@@ -250,6 +249,25 @@ function attributableCancellation(details, parents, base, head, comparison) {
         d.failedSteps.some((step) => !isForwardingStep(step) && !isDerivativeAggregateStep(step) && !isInfraStep(step)),
     )
   );
+}
+
+// Whether a queue commit merged exactly the PR's present head (null when the PR is closed).
+function testedHead(commit, prHead) {
+  return commit.parents.length === 2 && commit.parents[1] === prHead;
+}
+
+// (#8967) The entries a shared test262 run blames for its lost tests, reduced to
+// what the queue confirms: the run that wrote the annotation executed the
+// measured code. `queueCommit(sha)` gives `{subject, parents}` of a commit the
+// red run was stacked on (or its own), else null; `openHead(pr)` the head of an
+// open PR, else null.
+export function confirmedBlame(details, queueCommit, openHead) {
+  return details
+    .flatMap((d) => d.blamed)
+    .filter(({ pr, commit }) => {
+      const entry = queueCommit(commit);
+      return entry && prNumbersFromCommitSubjects([entry.subject])[0] === pr && testedHead(entry, openHead(pr));
+    });
 }
 
 export function classifyRun(jobs) {
@@ -265,6 +283,8 @@ export function classifyRun(jobs) {
       failedSteps,
       // (#7551) What the job's verdict annotation says failed (regressed tests).
       notes: Array.isArray(j.regressionNotes) ? j.regressionNotes : [],
+      // (#8967) Which queue entry lost them, unconfirmed.
+      blamed: Array.isArray(j.blamed) ? j.blamed : [],
       // The runner-kill signature, TWO variants (both require dying well
       // before the job timeout; missing timestamps -> NOT a kill,
       // conservative):
@@ -348,8 +368,25 @@ const SHUTDOWN_ANNOTATION = /runner has received a shutdown signal/i;
 // (#7551) The IR current-edition gate names its regressed tests in one error
 // annotation titled REGRESSION_ANNOTATION_TITLE; the park comment repeats it.
 
+// (#8967) `[{pr, commit, files}]`; anything of another shape is dropped.
+function readBlame(message) {
+  let entries;
+  try {
+    entries = JSON.parse(message);
+  } catch {
+    return [];
+  }
+  return (Array.isArray(entries) ? entries : []).filter(
+    (e) =>
+      Number.isSafeInteger(e?.pr) &&
+      /^[0-9a-f]{40}$/.test(e.commit) &&
+      Array.isArray(e.files) &&
+      e.files.every((file) => /^test\/[\w./+-]+\.js$/.test(file)),
+  );
+}
+
 // What a failed job's annotations add to the classification: the runner-kill
-// marker, and the regressed-test list.
+// marker, the regressed-test list, and the queue entries blamed for it.
 export function readJobAnnotations(annotations) {
   const list = Array.isArray(annotations) ? annotations : [];
   return {
@@ -357,6 +394,9 @@ export function readJobAnnotations(annotations) {
     regressionNotes: list
       .filter((a) => a?.title === REGRESSION_ANNOTATION_TITLE && typeof a.message === "string")
       .map((a) => a.message),
+    blamed: list
+      .filter((a) => a?.title === BLAME_ANNOTATION_TITLE && typeof a.message === "string")
+      .flatMap((a) => readBlame(a.message)),
   };
 }
 
@@ -374,9 +414,7 @@ function annotateFailedJobs(jobs) {
     } catch {
       continue;
     }
-    const { shutdownAnnotated, regressionNotes } = readJobAnnotations(parsed);
-    if (shutdownAnnotated) j.shutdownAnnotated = true;
-    if (regressionNotes.length > 0) j.regressionNotes = regressionNotes;
+    Object.assign(j, readJobAnnotations(parsed));
   }
   return jobs;
 }
@@ -974,7 +1012,7 @@ function selfCheck() {
       { title: null, message: "The runner has received a shutdown signal" },
       { title: "other", message: "y" },
     ]),
-    { shutdownAnnotated: true, regressionNotes: ["x"] },
+    { shutdownAnnotated: true, regressionNotes: ["x"], blamed: [] },
     "#7551: annotations carry the shutdown marker and the regression list",
   );
 
@@ -982,7 +1020,7 @@ function selfCheck() {
     { name: "ir", conclusion: "failure", steps: [{ name: "Compiler inventory", conclusion: "failure" }] },
   ]).failedDetails;
   const eligible = (details, comparison = "identical", head = "b") =>
-    attributableCancellation(details, ["a", "b"], "a", head, comparison);
+    attributableCancellation(details, { parents: ["a", "b"] }, "a", head, comparison);
   eq(eligible(verdict), true, "cancelled after genuine failure");
   eq(eligible(verdict, "diverged"), false, "unmerged predecessor");
   eq(eligible(verdict, "ahead", "new"), false, "superseded head");
@@ -1056,16 +1094,26 @@ if (isMain()) {
   if (!base) throw new Error("Missing queue base");
   const api = (path, filter) => gh(["api", "repos/" + REPO + "/" + path, "--jq", filter]).trim();
   const comparison = api("compare/" + base + "...main", ".status");
+  const readCommit = (sha) =>
+    JSON.parse(api("commits/" + sha, '{subject: (.commit.message | split("\\n")[0]), parents: [.parents[].sha]}'));
+  const openHead = (pr) => api("pulls/" + pr, 'select(.state == "open") | .head.sha') || null;
   if (!baseLanded(comparison)) {
-    console.log(
-      `auto-park: run ${runId} (PR #${prNumber}) was built on queue commit ${base.slice(0, 8)}, which is not on main — the failure may be a predecessor's, NOT parking. See ${runUrl}`,
-    );
+    const inRun = (sha) => baseLanded(api("compare/" + sha + "..." + runJson.head_sha, ".status"));
+    const blamed = confirmedBlame(failedDetails, (sha) => (inRun(sha) ? readCommit(sha) : null), openHead);
+    for (const { pr, commit, files } of blamed) {
+      const notes = [`lost with #${pr} (queue commit ${commit.slice(0, 8)}):\n${files.join("\n")}`];
+      const details = failedDetails.filter((d) => d.blamed.length > 0).map((d) => ({ ...d, notes }));
+      await park(pr, details, runUrl);
+    }
+    if (blamed.length === 0)
+      console.log(
+        `auto-park: run ${runId} (PR #${prNumber}) was built on queue commit ${base.slice(0, 8)}, which is not on main — the failure may be a predecessor's, NOT parking. See ${runUrl}`,
+      );
     process.exit(0);
   }
   if (runJson.conclusion === "cancelled") {
-    const parents = JSON.parse(api("commits/" + runJson.head_sha, "[.parents[].sha]"));
-    const head = api("pulls/" + prNumber, 'select(.state == "open") | .head.sha');
-    if (attributableCancellation(failedDetails, parents, base, head, comparison)) {
+    const commit = readCommit(runJson.head_sha);
+    if (attributableCancellation(failedDetails, commit, base, openHead(prNumber), comparison)) {
       await park(prNumber, failedDetails, runUrl);
     } else console.log("auto-park: cancellation lacks an attributable current failure, skipping.");
     process.exit(0);
