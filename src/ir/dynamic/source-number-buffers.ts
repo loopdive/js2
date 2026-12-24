@@ -5,9 +5,8 @@
  *
  * Such an array is no value of the program if every use of its name reads or stores an element by a number, reads its
  * `length`, or is a `fill` statement: nothing then sees its identity, its other properties or its prototype. A typed
- * array takes no element past its end, so an index out of range reads `undefined` and stores nothing. A store asks more
- * of its index than a read: a missing element used as one is `undefined`, which names a property, and a store would
- * create it.
+ * array takes no element past its end, so an index out of range reads `undefined` and stores nothing. A missing element
+ * used as an index is `undefined`, which names a property (`undefined-property.ts`).
  *
  * Fail-closed: a use this module does not model keeps the realm array.
  */
@@ -20,6 +19,7 @@ import {
   isStoreTarget,
   outermostParenthesized,
   skipOuterExpressions,
+  storedValue,
 } from "../../shared/binding-writes.js";
 import { identifierIndex } from "../../shared/callee-name-index.js";
 import { ts } from "../../ts-api.js";
@@ -194,15 +194,20 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     if (!ts.isElementAccessExpression(access) || access.expression !== name || !isNumber(access.argumentExpression))
       return false;
     if (isStoreTarget(access) && (allocator === undefined || !storesNumber(access))) return false;
-    return !property.isNamedBy(access) || isProvenProperty(access, allocator);
+    if (!mayBeMissing(access.argumentExpression)) return true;
+    return keepsMembers(allocator) && (!property.isNamedBy(access) || isProvenProperty(access));
   };
-  /** Such a key is NaN only where it is missing, the array inherits no such property, and `undefined` is read as NaN. */
-  const isProvenProperty = (access: ts.ElementAccessExpression, allocator: ts.Identifier | undefined): boolean =>
-    !mayBeNaN(access.argumentExpression) && keepsMembers(allocator) && !answersUndefined(access);
+  /** (#8993) The key is NaN only where it is missing. The property holds what is stored as it is: a number or NaN. */
+  const isProvenProperty = (access: ts.ElementAccessExpression): boolean => {
+    if (mayBeNaN(access.argumentExpression) || answersUndefined(access)) return false;
+    return !isPlainAssignmentTarget(access) || isNumber(storedValue(access)!);
+  };
   const holdsNaN = (array: ts.Expression): boolean => {
     const declaration = declarationOf(array);
     const buffer = declaration && described.get(declaration);
-    return !buffer || !(holdsIntegers(buffer) || buffer.contents) || property.mayBeNaN(declaration);
+    if (!buffer || property.mayBeNaN(declaration)) return true;
+    // Nothing stores into a table.
+    return !holdsIntegers(buffer) && allocationIn(declaration.initializer!)!.allocator !== undefined;
   };
   const isProvenMember = (member: ts.PropertyAccessExpression, allocator: ts.Identifier | undefined): boolean => {
     if (!keepsMembers(allocator)) return false;

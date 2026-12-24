@@ -70,38 +70,50 @@ const EQUAL: Readonly<Record<string, string>> = {
   "present ones": "c === Y[2]",
 };
 
-/** Whatever the arrays are, the answer is that of the JS engine. */
+/** Harmless without the one thing the name says, which must keep the array an object. */
+const FOUND = "return X[k] > 0 ? 1 : 2;";
+const NOT_A_NUMBER = "k = F[0] / F[0];";
 const EITHER: Readonly<Record<string, NumberProgram>> = {
   "a key through a helper": [DATA + KEY, `${FILL} const k = Y[2]; X[k] = 6; return at(k) + at(X[1]) * 10;`],
-  "a key that may be NaN as well": [
-    DATA,
-    `${FILL} let k = Y[8]; X[k] = 5; if (X[1] > 2) k = F[0] / F[0]; return X[k] || 7;`,
+  "a key that may be NaN as well": [DATA, `${FILL} let k = Y[8]; X[k] = 5; if (X[1] > 2) ${NOT_A_NUMBER} ${FOUND}`],
+  "a stored NaN as a key": [DATA, `${FILL} F[1] = F[0] / F[0]; X[Y[8]] = 5; const k = F[1]; ${FOUND}`],
+  "a NaN stored into an array with contents as a key": [
+    `${DATA}const G = new Float64Array([0, 1]);`,
+    `${FILL} G[1] = G[0] / G[0]; X[Y[8]] = 5; const k = G[1]; ${FOUND}`,
   ],
-  "a stored NaN as a key": [DATA, `${FILL} F[1] = 0 / F[0]; const k = F[1]; F[Y[8]] = 5; return F[k] || 7;`],
+  "an equality of NaN in an array with contents": [
+    `${DATA}const G = new Float64Array([0, 1, 2]);`,
+    `${FILL} G[1] = G[0] / G[0]; G[2] = Y[9]; let i = 1; i += 0; return (G[i] === G[i + 1] ? 1 : 2) + (G[i + 1] === G[i + 4] ? 10 : 20);`,
+  ],
   "an inherited property": [
     `${DATA}Object.prototype.undefined = 4;`,
-    `${FILL} const k = Y[8]; if (s > 0) X[k] = 1; return X[k];`,
+    `${FILL} const k = Y[8]; if (s > 0) X[k] = 1; ${FOUND}`,
   ],
-  "a property the array is given": [DATA, `${FILL} X.undefined = 4; const k = Y[8]; return X[k];`],
+  "an inherited property and no store": [`${DATA}Object.prototype.undefined = 4;`, `${FILL} const k = Y[8]; ${FOUND}`],
+  "a property the array is given": [DATA, `${FILL} X.undefined = 4; const k = Y[8]; ${FOUND}`],
   "a read that shows the property is missing": [
     DATA,
     `${FILL} const k = Y[8]; if (s > 0) X[k] = 1; return X[k] === undefined ? 1 : 2;`,
   ],
   "a case that is jumped to": [
     DATA,
-    `${FILL} let k = F[0] / F[0]; X[Y[8]] = 5; switch (X[1]) { case 1: k = 2; case 3: s = X[k] || 7; } return s;`,
+    `${FILL} let k = Y[8]; X[k] = 5; ${NOT_A_NUMBER} switch (X[1]) { case 1: k = 2; case 3: ${FOUND} } return s;`,
   ],
   "a try that is left early": [
     DATA,
-    `${FILL} let k = F[0] / F[0]; X[Y[8]] = 5; try { if (X[1] > 2) throw 1; k = 2; } catch { s = X[k] || 7; } return s;`,
+    `${FILL} let k = Y[8]; X[k] = 5; ${NOT_A_NUMBER} try { if (X[1] > 2) throw 1; k = 2; } catch { ${FOUND} } return s;`,
   ],
   "a block that is left early": [
     DATA,
-    `${FILL} let k = F[0] / F[0]; X[Y[8]] = 5; out: { if (X[1] > 2) break out; k = 2; } return X[k] || 7;`,
+    `${FILL} let k = Y[8]; X[k] = 5; ${NOT_A_NUMBER} out: { if (X[1] > 2) break out; k = 2; } ${FOUND}`,
   ],
   "a closure that writes the key": [
     DATA,
-    `${FILL} let k = Y[8]; X[k] = 5; const f = () => { k = F[0] / F[0]; }; f(); return X[k] || 7;`,
+    `${FILL} let k = Y[8]; X[k] = 5; const f = () => { ${NOT_A_NUMBER} }; f(); ${FOUND}`,
+  ],
+  "a `var` in a static block": [
+    `${DATA}let found = 0; class C { static { var k = Y[8]; X[k] = 3; k = 2; found = X[k] + 1; } }`,
+    `${FILL} return found;`,
   ],
 };
 
@@ -140,6 +152,12 @@ function seenBy(body: string): string[] {
     (ts.isBinaryExpression(parent) ? parent.right : (parent as ts.VariableDeclaration).initializer!).getText();
   return [...reachingWrites(declaration, targets)(read)].map(textOf).sort();
 }
+
+it("the property keeps a value that is no number", async () => {
+  const body = `${FILL} o.a = "5"; const k = Y[8]; X[k] = o.a; return X[k] + 1;`;
+  const source = numberProgramSource([`${DATA}const o = { a: 1 };`, body]);
+  expect((await buildNumberProgram(source, "wasmgc")).value).toBe(expectedNumber(source));
+});
 
 describe("the writes a read may see", () => {
   it.each([

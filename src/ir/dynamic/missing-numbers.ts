@@ -8,7 +8,7 @@
 import type { TypeOracle } from "../../checker/oracle.js";
 import { type IdentifierWrite, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
-import { yieldsRight } from "../analysis/carrier-expression.js";
+import { someYieldedValue } from "../analysis/carrier-expression.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { isBitwiseOperator } from "../analysis/operand-admissibility.js";
 import { reachingWrites } from "../analysis/reaching-writes.js";
@@ -36,22 +36,23 @@ export interface MissingNumbers {
 export function missingNumbers(program: MissingNumberProgram): MissingNumbers {
   const { oracle, solved, isInitializedLocal, otherWrites, findsElement, holdsNaN } = program;
   const writesSeenBy = new Map<InitializedLocal, ReturnType<typeof reachingWrites>>();
+  /** The writes of `local` that `read` may see. */
+  const seenWrites = (local: InitializedLocal, writes: readonly IdentifierWrite[], read: ts.Identifier) => {
+    let seenBy = writesSeenBy.get(local);
+    if (!seenBy) {
+      const targets = writes.map(({ target }) => target);
+      seenBy = reachingWrites(local, targets);
+      writesSeenBy.set(local, seenBy);
+    }
+    return seenBy(read);
+  };
   /** Some value `name` may read out of its local answers `asked`; `ofUpdate` is the answer for `v++` and `v += x`. */
   const reads = (asked: (value: ts.Expression) => boolean, ofUpdate: boolean) =>
     solved((name: ts.Identifier): boolean => {
       const local = localOf(name)!;
       const writes = otherWrites(local.name);
       if (!writes) return true;
-      let seenBy = writesSeenBy.get(local);
-      if (!seenBy)
-        writesSeenBy.set(
-          local,
-          (seenBy = reachingWrites(
-            local,
-            writes.map(({ target }) => target),
-          )),
-        );
-      const seen = seenBy(name);
+      const seen = seenWrites(local, writes, name);
       return (
         (seen.has(local.name) && asked(local.initializer)) ||
         writes.some((write) => seen.has(write.target) && (write.kind === "value" ? asked(write.expr) : ofUpdate))
@@ -61,24 +62,22 @@ export function missingNumbers(program: MissingNumberProgram): MissingNumbers {
     const variable = ts.isIdentifier(node) ? oracle.variableDeclarationOf(node) : undefined;
     return variable && isInitializedLocal(variable) ? variable : undefined;
   };
-  const mayBeMissing = (value: ts.Expression): boolean => {
-    const node = skipOuterExpressions(value);
-    if (ts.isElementAccessExpression(node)) return !findsElement(node);
-    if (ts.isConditionalExpression(node)) return mayBeMissing(node.whenTrue) || mayBeMissing(node.whenFalse);
-    if (yieldsRight(node)) return mayBeMissing(node.right);
-    // Any other variable with a number in it takes no value that may be missing.
-    return localOf(node) ? readsMissing(node as ts.Identifier) : vectorMethodCall(node)?.method.result === "element";
-  };
+  const mayBeMissing = (value: ts.Expression): boolean =>
+    someYieldedValue(skipOuterExpressions(value), (yielded) => {
+      const node = skipOuterExpressions(yielded);
+      if (ts.isElementAccessExpression(node)) return !findsElement(node);
+      // Any other variable with a number in it takes no value that may be missing.
+      return localOf(node) ? readsMissing(node as ts.Identifier) : vectorMethodCall(node)?.method.result === "element";
+    });
   const readsMissing = reads(mayBeMissing, false);
-  const mayBeNaN = (value: ts.Expression): boolean => {
-    const node = skipOuterExpressions(value);
-    if (staticIntegerRange({ oracle }, node)) return false;
-    if (ts.isElementAccessExpression(node)) return holdsNaN(node.expression);
-    if (ts.isConditionalExpression(node)) return mayBeNaN(node.whenTrue) || mayBeNaN(node.whenFalse);
-    if (yieldsRight(node)) return mayBeNaN(node.right);
-    if (ts.isBinaryExpression(node)) return !isBitwiseOperator(node.operatorToken.kind);
-    return !localOf(node) || readsNaN(node as ts.Identifier);
-  };
+  const mayBeNaN = (value: ts.Expression): boolean =>
+    someYieldedValue(skipOuterExpressions(value), (yielded) => {
+      const node = skipOuterExpressions(yielded);
+      if (staticIntegerRange({ oracle }, node)) return false;
+      if (ts.isElementAccessExpression(node)) return holdsNaN(node.expression);
+      if (ts.isBinaryExpression(node)) return !isBitwiseOperator(node.operatorToken.kind);
+      return !localOf(node) || readsNaN(node as ts.Identifier);
+    });
   const readsNaN = reads(mayBeNaN, true);
   return { mayBeMissing, mayBeNaN };
 }

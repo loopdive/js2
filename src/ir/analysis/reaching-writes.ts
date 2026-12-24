@@ -8,6 +8,8 @@
  * early (a loop, a `switch`, a `try`, a label), may let each part and the code after it see every write inside.
  */
 import { ts } from "../../ts-api.js";
+import { enclosingFunctionBody } from "../functions/function-declaration-values.js";
+import { isDeferred } from "./static-numeric-range.js";
 
 /** The name a write stores into: the declaration's own, or the target of an assignment or an update. */
 type Writes = ReadonlySet<ts.Identifier>;
@@ -53,7 +55,8 @@ export function reachingWrites(
   return (read) => seen.get(read) ?? every;
 }
 
-const ownsCode = (node: ts.Node): boolean => ts.isFunctionLike(node) || ts.isClassLike(node) || ts.isSourceFile(node);
+/** Every local is declared in a function or a static block. */
+const ownsCode = (node: ts.Node): boolean => isDeferred(node) || ts.isClassStaticBlockDeclaration(node);
 
 const runsOutOfOrder = (node: ts.Node): boolean =>
   ts.isIterationStatement(node, false) ||
@@ -72,5 +75,5 @@ function replacedBy(node: ts.Node): ts.Identifier | undefined {
 function blockOf({ parent: list }: ts.VariableDeclaration): ts.Node {
   const isLexical = (list.flags & ts.NodeFlags.BlockScoped) !== 0;
   const statement = ts.isVariableStatement(list.parent) ? list.parent.parent : list.parent;
-  return isLexical ? statement : (ts.findAncestor(list, ownsCode) as ts.FunctionLikeDeclaration).body!;
+  return isLexical ? statement : enclosingFunctionBody(list)!;
 }

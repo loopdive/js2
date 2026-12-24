@@ -188,6 +188,33 @@ const toInt32 = (number: IrValueId, builder: IrFunctionBuilder): IrValueId =>
 const toF64 = (number: IrValueId, builder: IrFunctionBuilder): IrValueId =>
   isI32(number, builder) ? builder.emitUnary("f64.convert_i32_s", number, F64) : number;
 
+/** (#8993) What an access finds and stores where there is no element: only a missing key names the property. */
+function missingOf(property: IrNumberBuffer | undefined, key: IrValueId, builder: IrFunctionBuilder) {
+  const constant = (value: number): IrValueId => builder.emitConst({ kind: "f64", value }, F64);
+  if (!property) return { read: constant };
+  const place = (): IrValueId => i32(builder, 0);
+  return {
+    read: (missing: number): IrValueId =>
+      builder.emitIfElseValue(
+        isMissing(builder, key),
+        () => builder.emitBufferGet(property, place()),
+        () => constant(missing),
+        F64,
+      ),
+    store: (value: IrValueId): void => {
+      const number = asStored(value, property, builder);
+      emitWhen(builder, isMissing(builder, key), () => builder.emitBufferSet(property, place(), number));
+    },
+  };
+}
+
+const emitWhen = (builder: IrFunctionBuilder, cond: IrValueId, then: () => void, otherwise?: () => void): void =>
+  builder.emitIfStmt({
+    cond,
+    then: builder.collectBodyInstrs(then),
+    else: otherwise ? builder.collectBodyInstrs(otherwise) : [],
+  });
+
 /** The element an access names, its index evaluated once. */
 function elementOf(
   access: ts.ElementAccessExpression,
@@ -228,37 +255,18 @@ function elementOf(
     if (buffer.element === "uint32") return builder.emitBinary("js.shr_u", value, i32(builder, 0), F64);
     return builder.emitUnary("f64.convert_i32_s", value, F64);
   };
-  const readMissing = (missing: number): IrValueId => {
-    const none = (): IrValueId => builder.emitConst({ kind: "f64", value: missing }, F64);
-    if (!property || isWord) return none();
-    return builder.emitIfElseValue(
-      isMissing(builder, key),
-      () => builder.emitBufferGet(property, i32(builder, 0)),
-      none,
-      F64,
-    );
-  };
-  const emitWhen = (cond: IrValueId, then: () => void, otherwise?: () => void): void =>
-    builder.emitIfStmt({
-      cond,
-      then: builder.collectBodyInstrs(then),
-      else: otherwise ? builder.collectBodyInstrs(otherwise) : [],
-    });
+  const missing = missingOf(property, key, builder);
   return {
     whenInRange,
     loadStored,
     load,
-    readMissing,
-    read: (missing: number): IrValueId => whenInRange(load, () => readMissing(missing), F64),
+    readMissing: missing.read,
+    read: (answer: number): IrValueId => whenInRange(load, () => missing.read(answer), F64),
     store: (value: IrValueId): void => {
       const number = asStored(value, buffer, builder);
       const store = (): void => builder.emitBufferSet(buffer, index, number);
-      const storeProperty = (): void => {
-        const raw = asStored(value, property!, builder);
-        emitWhen(isMissing(builder, key), () => builder.emitBufferSet(property!, i32(builder, 0), raw));
-      };
       if (inRange === undefined) store();
-      else emitWhen(inRange, store, property && !isWord ? storeProperty : undefined);
+      else emitWhen(builder, inRange, store, missing.store && (() => missing.store(value)));
     },
   };
 }
