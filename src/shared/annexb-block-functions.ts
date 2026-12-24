@@ -625,6 +625,7 @@ export interface AnnexBBlockFunction {
   readonly scope: ts.Node;
   /**
    * Whether evaluating the declaration writes the var scope's binding of its name (§B.3.2.1 / §B.3.2.2): sloppy code,
+   * neither a generator nor an async function, whose names are lexical only,
    * `var F` in its place would raise no early error, and the name is not a parameter's.
    */
   readonly writesVar: boolean;
@@ -671,6 +672,8 @@ export function isScriptVarFunction(source: ts.SourceFile, declaration: ts.Funct
 function writesVar(declaration: ts.FunctionDeclaration, varScope: ts.Node): boolean {
   const name = declaration.name!.text;
   return (
+    !declaration.asteriskToken &&
+    !(ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) &&
     !isStrictContext(declaration) &&
     !hasInterveningLexicalBinder(declaration.parent, name, varScope) &&
     !listBindsLexically(scopeStatements(varScope), name) &&

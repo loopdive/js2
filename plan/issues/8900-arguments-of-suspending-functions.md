@@ -1,0 +1,69 @@
+---
+id: 8900
+title: "Prepared IR path: the arguments object of async functions and generators, and of arrows"
+status: in-progress
+sprint: current
+created: 2026-12-24
+updated: 2026-12-24
+priority: medium
+horizon: s
+complexity: M
+feasibility: medium
+reasoning_effort: low
+task_type: implementation
+area: ir
+language_feature: async-functions
+es_edition: multi
+goal: ir-full-coverage
+related: [8151, 8330, 8421, 8464, 8491]
+depends_on: [8421]
+assignee: "ttraenkler/claude-async"
+origin: "Project lead, 2026-12-24: move what the old direct codegen can do and the Prepared path cannot onto the IR"
+---
+
+# #8900 — The arguments object of async functions and generators
+
+## Problem
+
+The lane started from 97 test262 files that pass on the ordinary pipeline and failed on the Prepared path in the CI run at
+cbb0964c. Most named one cause: a parameter binding of an async function that can throw. #8421 and #8330 have since
+landed. Measured on main 93444e9a1 (2026-12-24, IR path, standalone): 85 of the 97 pass, 6 ran out of time on a loaded
+machine, 6 fail:
+
+| Files | Cause |
+|---|---|
+| 2 | the arguments object of an async function (`let a = arguments`), one of them named in an async arrow |
+| 2 | an async function declared in a block of a script is refused as an Annex B function |
+| 1 | `export default async function*` without a primitive signature |
+| 1 | `super` in a parameter of a class method (another lane) |
+
+The first is a gap of the language, not of two files: `arguments` as a value (`arguments[i]`, `yield* arguments`,
+`f(arguments)`) in **any** async function or generator, and in **any** arrow, ended in a refusal or the run-time abort.
+
+## Implementation Plan
+
+The entry of a function already builds its arguments object (`entryArgumentsObject`, #8151). A function that suspends
+binds its entry the same way before its frame starts, so its object needs no second path: it is one more entry value the
+frame carries.
+
+| Step | Where |
+|---|---|
+| the rule that kept async functions and generators from building the object goes | `mappedArgumentNames`, `analysis/ast-scope.ts` |
+| the frame carries a mapped formal's cell, so `arguments[0]` and `x` stay one binding across a suspension | `startGeneratorBody`, `async/generator-closures.ts` |
+| a frame's indexed writes, deletions and computed reads use the object, for every such function as for a generator method | `argumentsUsePlan` |
+| an arrow captures the object as any other local; `arguments.length` in an arrow makes the entry build it | `needsArgumentsObject`, `collectFreeBindings` (the owner decides, since no declaration binds the name) |
+| a top-level async function or generator has a home for `callee` | `buildsArgumentsWithHome`, `functions/function-declaration-values.ts` |
+| an async function or generator in a block has no `var` (§B.3.2 is for plain functions); its refusal goes | `writesVar`, `shared/annexb-block-functions.ts` |
+| an exported async function without a typed contract is its value, as a generator's export | `exportsAsValue` |
+
+**Old code looked at.** `src/codegen/generator-param-writeback.ts` keeps a parameter and `arguments[i]` one across a
+suspension by copying both back to the frame at each `yield`, and `codegen/closures/arrow-phases.ts` re-binds the outer
+arguments vector in an arrow. Nothing is copied: the Prepared path shares a cell, so there is nothing to write back. The
+cases of #6651 A12 are test rows.
+
+**Code quality.** No second way to build or read an arguments object. `ArgumentsFrame.object` goes (the scope holds the
+object), and so do the refusal of a generator's arguments object, the refusal of block functions and a duplicate of the
+"plain function" test in `early-errors/duplicates.ts`.
+
+**Acceptance.** `tests/issue-8900-arguments-of-suspending-functions.test.ts` prints as node does; no guard file is lost; a
+program without these forms keeps its bytes.

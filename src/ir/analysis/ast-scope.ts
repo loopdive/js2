@@ -617,6 +617,8 @@ interface ArgumentsUsePlan {
   computedReads: boolean;
   /** (#8269) A `var` declarator or a plain `=` names the binding itself (`argumentsBindingWrite`). */
   rebinds: boolean;
+  /** (#8900) An arrow names the object. */
+  inArrow: boolean;
 }
 const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsUsePlan>();
 const argumentObjectShapes = new WeakMap<ArgumentsFrameOwner, false | ReadonlySet<string>>();
@@ -658,12 +660,13 @@ export function hasClassArgumentsFrame(fn: ts.Node): boolean {
 }
 
 /**
- * (#8151) Whether `fn`'s entry must build its arguments object as a value: a use no entry frame serves, or for a
- * declaration nested in a function (lifted as a closure, which builds no frame) any use.
+ * (#8151) Whether `fn`'s entry must build its arguments object as a value: a use no entry frame serves, (#8900) one in an
+ * arrow, which captures the object, or for a declaration nested in a function (lifted as a closure, which builds no
+ * frame) any use.
  */
-function buildsArgumentsObject(fn: ArgumentsFrameOwner): boolean {
-  const use = ownArgumentsObjectUse(fn);
-  return use === "other" || (use !== "none" && isNestedDeclaration(fn));
+export function needsArgumentsObject(fn: ts.SignatureDeclaration): boolean {
+  const { use, inArrow } = argumentsUsePlan(fn);
+  return use === "other" || inArrow || (use !== "none" && isNestedDeclaration(fn));
 }
 
 function isNestedDeclaration(fn: ts.SignatureDeclaration): boolean {
@@ -672,16 +675,17 @@ function isNestedDeclaration(fn: ts.SignatureDeclaration): boolean {
 
 /**
  * The formals a materialized arguments object must alias in sloppy code. An empty set needs only ordinary storage.
- * (#8229) A constructor's object maps none; an ordinary class method's entry builds no object.
+ * (#8229) A constructor's object maps none; a class method's entry builds no object. (#8900) An async function's or a
+ * generator's entry builds its object as any other's does: its frame carries it (`async/generator-closures.ts`).
  */
 export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
   if (
     !hasArgumentsFrame(fn) ||
-    (ts.isMethodDeclaration(fn) && hasClassArgumentsFrame(fn)) ||
+    (ts.isMethodDeclaration(fn) && ts.isClassLike(fn.parent)) ||
     !fn.body ||
-    fn.asteriskToken ||
-    fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
-    !buildsArgumentsObject(fn)
+    !needsArgumentsObject(fn) ||
+    // An arrow captures the object, not a binding that is written.
+    (argumentsUsePlan(fn).inArrow && argumentsUsePlan(fn).rebinds)
   )
     return false;
   const cached = argumentObjectShapes.get(fn);
@@ -722,12 +726,10 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
         ts.isIdentifier(node) &&
         node.text === "arguments" &&
         namesBinding(node) &&
-        argumentsObjectOwner(node) === fn
-      ) {
-        if (argumentsBindingWrite(node) === "other") return true;
-        for (let ancestor = node.parent; ancestor !== fn; ancestor = ancestor.parent)
-          if (ts.isArrowFunction(ancestor)) return true;
-      }
+        argumentsObjectOwner(node) === fn &&
+        argumentsBindingWrite(node) === "other"
+      )
+        return true;
     }
     const nested = nestedArguments || (isFunctionScopeBoundary(node) && !ts.isArrowFunction(node));
     // With no formals, a nested function has neither the arguments object nor a parameter binding to inspect.
@@ -772,12 +774,14 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   let initializesArguments = false;
   let computedReads = false;
   let rebinds = false;
+  let inArrow = false;
   const writes = new Set<number>();
   const deletes = new Set<number>();
   const extras = new Set<number>();
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && node.text === "arguments") {
       if (!namesBinding(node) || argumentsObjectOwner(node) !== fn) return;
+      inArrow ||= ts.findAncestor(node, isFunctionScopeBoundary) !== fn;
       const rebinding = argumentsBindingWrite(node) === "rebind";
       rebinds ||= rebinding;
       const decl = node.parent;
@@ -824,12 +828,17 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
     (!(ts.isFunctionDeclaration(fn) || hasClassArgumentsFrame(fn)) && mutates)
   )
     use = "other";
-  if (generatorArgumentsMethod(fn) && (computedReads || mutates)) use = "other";
+  if (hasSuspendingBody(fn) && (computedReads || mutates)) use = "other";
   if (initializesArguments && use !== "none") use = "other";
-  const plan = { use, writes, deletes, extras, computedReads, rebinds };
+  const plan = { use, writes, deletes, extras, computedReads, rebinds, inArrow };
   argumentsObjectUses.set(fn, plan);
   return plan;
 }
+
+/** (#8900) An async function or a generator: its body runs in a frame, which carries its entry's values, not its slots. */
+const hasSuspendingBody = (fn: ts.SignatureDeclaration): boolean =>
+  (fn as ts.FunctionLikeDeclaration).asteriskToken !== undefined ||
+  (ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async) !== 0;
 
 /** Sync generator methods can carry their entry values into a suspended body. */
 export function generatorArgumentsMethod(fn: ts.SignatureDeclaration): boolean {

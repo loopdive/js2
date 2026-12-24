@@ -22,7 +22,7 @@ import {
   IR_DYN_ASYNC_START,
 } from "../../shared/contracts/async-function-helper.js";
 import type { ts } from "../../ts-api.js";
-import type { ArgumentsFrame } from "../functions/arguments-object.js";
+import { entryCount, type ArgumentsFrame } from "../functions/arguments-object.js";
 import { unframedGeneratorBody } from "./async-linear-prepare.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef, irUnitFuncRef } from "../callable-bindings.js";
@@ -45,6 +45,8 @@ interface EntryValue {
   readonly value: IrValueId;
   readonly slot: boolean;
   readonly held?: IrType;
+  /** (#8900) A formal the function's arguments object maps: the value is the cell both read and write. */
+  readonly mapped?: Extract<ScopeBinding, { kind: "mappedParameter" }>;
 }
 
 /** The slice of the closure body's lowering context the generator start reads. */
@@ -115,6 +117,9 @@ export function startGeneratorBody<C extends GeneratorClosureContext>(
     else if (binding.kind === "slot") {
       const type = heldType(binding)!;
       entry.push({ name, type, value: cx.builder.emitSlotReadAs(binding.slotIndex, type), slot: true });
+    } else if (binding.kind === "mappedParameter") {
+      const { cell } = binding;
+      entry.push({ name, type: cx.builder.typeOf(cell), value: cell, slot: false, mapped: binding });
     } else if (binding.kind === "moduleGlobal") homes.push([name, binding]);
     else
       demoteToLegacy(
@@ -145,6 +150,7 @@ export function startGeneratorBody<C extends GeneratorClosureContext>(
       entry.forEach((binding, index) => {
         const received = { ...binding, value: values[index]! };
         if (binding.slot) lowering.storeSlot(received, bodyCx);
+        else if (binding.mapped) scope.set(binding.name, { ...binding.mapped, cell: received.value });
         else {
           const value = binding.held ? builder.emitFrameHeld(received.value, binding.held) : received.value;
           scope.set(binding.name, { kind: "local", value, type: binding.held ?? binding.type });
@@ -199,11 +205,10 @@ export function bindFrameEntry(fn: ts.Node, builder: IrFunctionBuilder, bind: ()
 /** Capture at invocation, never at next(). The body has its own SSA
  * namespace, so neither the original value IDs nor mutable slots can cross. */
 function generatorArguments(cx: GeneratorClosureContext) {
-  const frame = cx.argumentsFrame;
+  // (#8900) An arguments object is an entry binding: only a frame that has none is transferred.
+  const frame = cx.argumentsFrame?.vector === undefined ? cx.argumentsFrame : undefined;
   const indexed = frame?.indexed;
-  if (frame?.object || indexed?.computed || indexed?.slots.size || (indexed && frame?.count === undefined))
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: a generator's arguments object (${cx.funcName})`);
-  const values = frame?.count === undefined ? [] : [frame.count];
+  const values = frame ? [entryCount(frame)] : [];
   if (indexed) values.push(...indexed.incoming, ...indexed.extras.values());
   function restore(received: readonly IrValueId[]): ArgumentsFrame | undefined {
     const count = received[0];
