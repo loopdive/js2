@@ -3,7 +3,8 @@
  * (#7628) The values a key expression may evaluate to, as a bounded set. One evaluator for three callers: the realm write
  * scan (`realm-member-writes.ts`), which resolves names and asks whether a computed read may name a key writer, (#8496)
  * the scan for RegExp operands (`regexp-pattern-operands.ts`), which asks the same of the names it looks for, and the
- * Prepared accessor key (`class-accessor-safety.ts`), which resolves no name and takes one exact value.
+ * Prepared accessor key (`class-accessor-safety.ts`), which resolves no name and takes one exact value. And the key that
+ * a member access spells ({@link memberKeyOf}).
  */
 import { ts } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
@@ -216,3 +217,15 @@ export function union(left: KeyValues, right: KeyValues): KeyValues {
   const out = new Set([...left, ...right]);
   return out.size > CAP ? undefined : out;
 }
+
+/** The key `access` names: its property name, or its string literal element key. */
+export function memberKeyOf(
+  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+): ts.MemberName | ts.StringLiteralLike | undefined {
+  if (ts.isPropertyAccessExpression(access)) return access.name;
+  return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression : undefined;
+}
+
+/** A name, also where it is spelled as a text. */
+export const isNameOrText = (node: ts.Node): node is ts.Identifier | ts.StringLiteralLike =>
+  ts.isIdentifier(node) || ts.isStringLiteralLike(node);

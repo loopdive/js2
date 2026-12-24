@@ -32,6 +32,10 @@ function read(op: string): NumericSignature | undefined {
   return undefined;
 }
 
+const SCALARS: ReadonlySet<string> = new Set<Scalar>(["i32", "i64", "f32", "f64"]);
+/** Whether a value of `type` is a plain number, which cannot refer to an object. */
+export const isScalar = ({ kind }: ValType): boolean => SCALARS.has(kind);
+
 /** The signature of a scalar numeric instruction, or `undefined` for any other instruction. */
 export function numericSignature(op: string): NumericSignature | undefined {
   if (!known.has(op)) known.set(op, read(op));
