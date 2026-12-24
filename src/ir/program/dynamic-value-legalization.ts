@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { dynamicImportHelper } from "../../shared/contracts/dynamic-import-helper.js";
 import { COLLECTION_FILL_ALGORITHMS } from "./dynamic-collections.js";
-import { ITERATOR_STEP_ALGORITHMS } from "./dynamic-iterator-protocol.js";
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
 import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./dynamic-proxy.js";
 import { throughProxies } from "./proxy-target-checks.js";
@@ -384,7 +383,6 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   ...OBJECT_OPERATION_ALGORITHMS,
   ...MEMBER_ACCESS_ALGORITHMS,
   ...COLLECTION_FILL_ALGORITHMS,
-  ...ITERATOR_STEP_ALGORITHMS,
 ]);
 
 // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.

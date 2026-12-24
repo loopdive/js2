@@ -14,7 +14,8 @@ import { emptyArray, lengthOfArrayLike, requireInBounds } from "./dynamic-array-
 import { createIndex, type PropertyName } from "./dynamic-index-operations.js";
 import { branded, builtinMethodChain, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { toIndex, viewedBufferBrands } from "./dynamic-buffer.js";
-import { iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
+import { iteratorMethodOf } from "./dynamic-for-of.js";
+import { overIterable, type IterableConsumer, type Search } from "./dynamic-iterated-values.js";
 import { ELEMENT_CONSTRUCTORS, requireContentType } from "./dynamic-typed-array-content.js";
 import {
   allocated,
@@ -61,10 +62,12 @@ function fromArrayLike(
  * IterableToList (§7.4.15) of the values `values` yields, into the fresh Array `result`: every value is listed before
  * the first ToNumber, which may change the source.
  */
-export const listOf =
-  (b: ObjectStaticBuilders) =>
-  (values: ValueLoop): Arm =>
-  (result) => [...emptyArray(b, result), ...values((value, index) => [createIndex(result, index, value)])];
+export const listOf = (b: ObjectStaticBuilders): IterableConsumer => ({
+  over: (values) => (result) => [
+    ...emptyArray(b, result),
+    ...values((value, index) => [createIndex(result, index, value)]),
+  ],
+});
 
 /**
  * The object `source` (§23.2.5.1 step 6): a realm buffer is viewed; an object with a default iterator the realm
@@ -80,11 +83,16 @@ function fromObject(
   kind: CarrierKind,
 ): IrInstr[] {
   const source = args[0]!;
-  const itself: Arm = (r) => [carried(source, r)];
+  const what = "a TypedArray";
+  const itself =
+    (object: IrValueId): Arm =>
+    (r) => [carried(object, r)];
+  const search: Search = (opened, lacking) =>
+    iteratorMethodOf(b, instr, source, kind, what, opened, lacking(itself(source)));
   const iterate: Arm = (r) => {
     const items = b.fresh();
     return [
-      ...iteratorMethodOf(b, instr, source, kind, "a TypedArray", listOf(b), itself)(items),
+      ...overIterable(b, instr, what, source, search, listOf(b), itself)(items),
       ...fromArrayLike(b, instr, element, items, r),
     ];
   };

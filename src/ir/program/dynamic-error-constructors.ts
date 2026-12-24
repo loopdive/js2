@@ -29,7 +29,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmConstructorId, type RealmConstructor } from "./builtin-prototype-keys.js";
 import { emptyArray } from "./dynamic-array-like.js";
 import { createIndex } from "./dynamic-index-operations.js";
-import { forEachIterated } from "./dynamic-for-of.js";
+import { forEachIterated } from "./dynamic-iterated-values.js";
 import { hasProperty, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { namedKey, operand, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";

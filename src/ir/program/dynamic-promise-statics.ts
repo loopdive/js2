@@ -33,7 +33,7 @@ import { createDataProperty, emptyArray } from "./dynamic-array-like.js";
 import { forEachEnumerableOwn } from "./dynamic-copy-properties.js";
 import { createIndex } from "./dynamic-index-operations.js";
 import { aggregateError } from "./dynamic-error-constructors.js";
-import { forEachIterated } from "./dynamic-for-of.js";
+import { forEachIterated } from "./dynamic-iterated-values.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callCapability, capabilityOf, invokeThen, newPromiseCapability } from "./dynamic-promise-capability.js";
 import type { PromiseAlgorithm } from "./dynamic-promise.js";
