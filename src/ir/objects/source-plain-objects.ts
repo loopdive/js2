@@ -903,7 +903,7 @@ export function programObjects(
   const functionValues = functionsCreated(madeFunctions, lane.inPlaceFunctions?.(realmFamilies.has("bigint")));
   functions ||= functionValues.length > 0;
   present ||= functionValues.some(mayOwnPrototype);
-  copiesProperties ||= heldStatics.has("assign") || KEYED_COMBINATORS.some((name) => memberNames.has(name));
+  copiesProperties ||= heldStatics.has("assign") || realmFamilies.has("keyedPromise");
   readsDescriptors ||=
     [...heldStatics].some(isDescriptorRead) || LOOKUP_METHODS.some((m) => methodNames.ofPrototypes.has(m));
   return {

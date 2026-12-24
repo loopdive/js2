@@ -38,7 +38,7 @@ The first run of the protected lane (#8864, run 51543089767, main abbc5638d1) re
 ## Implementation Plan
 
 - `ProgramObjects.queriesOwnKeys` (`source-plain-objects.ts`): the program lists every own key or copies properties. It
-  reuses `copiesDataProperties` and the held `Object` statics.
+  reuses `copiesDataProperties`, the held `Object` statics and the held keyed combinators.
 - `ordinaryHasInstanceTest` (`dynamic-function-operations.ts`) tests for the realm's own method there too, as it does
   where the source reads `Symbol.hasInstance`.
 - `programObjects` stays within its size budget: two of its inline tests (`namesSymbolValue`, `namesStringMethod`) become
@@ -47,6 +47,13 @@ The first run of the protected lane (#8864, run 51543089767, main abbc5638d1) re
 
 ## Result
 
-- `tests/issue-8972-lost-label-and-symbol-rest.test.ts`: three of its seven rows are red without the change.
+- `tests/issue-8972-lost-label-and-symbol-rest.test.ts`: six of its eight rows are red without the change. The two green ones are a
+  label in a script and `Promise.allKeyed` called by its name.
 - 209 test262 files on the IR path (object rest, `hasInstance`, `Object.assign`, `instanceof`, labels, top-level await):
   196 pass before, 199 after. Only the three files above change.
+- The output of the programs of `scripts/prepared-byte-identity.mts` is unchanged.
+
+## Limits
+
+- `Object.getOwnPropertyNames(Function.prototype)` beside a Symbol completes the row without `queriesOwnKeys`, so
+  `instanceof` still stops there, as before. The call itself already stops by name when it runs.

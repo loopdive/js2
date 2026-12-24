@@ -13,27 +13,35 @@ afterEach(() => vi.restoreAllMocks());
 const SLOW = 600_000;
 
 describe("instanceof where the realm holds Function.prototype[@@hasInstance] for a query of all own keys", () => {
-  const CHECKS = `function C() {}
+  // A copy of a literal the source spells reaches no row of the realm: `id` hides where the value comes from.
+  const CHECKS = `function id(x) { return x; }
+function C() {}
 var Bound = C.bind(null);
 var own = { [Symbol.for("other")]: 1 };
 var out = [new C() instanceof C, new C() instanceof Bound, own instanceof C, Symbol("s") instanceof C].join();`;
   const COPIES = {
     "an object rest of a Symbol": `var rest; ({ ...rest } = Symbol("foo")); if (!(rest instanceof Object)) throw 1;`,
-    "an object spread": `var copy = { ...{ a: 1 } }; if (!(copy instanceof Object)) throw 1;`,
-    "Object.assign called": `Object.assign({}, { a: 1 });`,
+    "an object spread": `var copy = { ...id({ a: 1 }) }; if (!(copy instanceof Object)) throw 1;`,
+    "Object.assign called": `Object.assign({}, id({ a: 1 }));`,
     "Object.assign as a value": `var assign = Object.assign; assign({}, { a: 1 });`,
   };
   for (const [name, copy] of Object.entries(COPIES))
     it(name, () => agreesWithNode(`${copy}\n${CHECKS}`, true, runnerOptions()), SLOW);
 
-  it(
-    "a keyed Promise combinator, which node lacks",
-    async () => {
-      const source = `Promise.allKeyed({ a: 1 });\n${CHECKS}\nif (out !== "true,true,false,false") throw 1;`;
-      expect(await runPrepared(source, runnerOptions())).toBe("returned");
-    },
-    SLOW,
-  );
+  // Node lacks the keyed combinators.
+  const KEYED = {
+    "a keyed Promise combinator called": `Promise.allKeyed(id({ a: 1 }));`,
+    "a destructured keyed Promise combinator": `var { allSettledKeyed: settle } = Promise; settle.call(Promise, id({ a: 1 }));`,
+  };
+  for (const [name, call] of Object.entries(KEYED))
+    it(
+      name,
+      async () => {
+        const source = `${call}\n${CHECKS}\nif (out !== "true,true,false,false") throw 1;`;
+        expect(await runPrepared(source, runnerOptions())).toBe("returned");
+      },
+      SLOW,
+    );
 });
 
 describe("await as a label", () => {
