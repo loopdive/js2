@@ -5,7 +5,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer, realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { CARRIER, STRING, carried } from "./dynamic-value-types.js";
+import { CARRIER, STRING, carried, numberConst } from "./dynamic-value-types.js";
 import { substringText } from "./string-operands.js";
 import { positions } from "./string-positions.js";
 
@@ -17,11 +17,12 @@ import { positions } from "./string-positions.js";
 export function pad(b: ObjectStaticBuilders, call: BuiltinCall, at: "start" | "end", result: IrValueId): IrInstr[] {
   const { instr, receiver, args } = call;
   const [text, maxLength, filler] = [b.fresh(), b.fresh(), b.fresh()];
-  const body: IrInstr[] = [...b.stringOf(instr, receiver, text)];
+  const body: IrInstr[] = [
+    ...b.stringOf(instr, receiver, text),
+    ...(args[0] === undefined ? [numberConst(0, maxLength)] : b.toNumber(instr, args[0], maxLength)),
+  ];
   const outer = positions(b.fresh, body);
   const length = outer.length(text);
-  if (args[0] === undefined) return [...body, carried(text, result)];
-  body.push(...b.toNumber(instr, args[0], maxLength));
   const wanted = outer.integer(maxLength);
   const unpadded: Arm = (r) => [carried(text, r)];
 

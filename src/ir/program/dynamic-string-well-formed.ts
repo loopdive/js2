@@ -10,21 +10,25 @@ import { positions } from "./string-positions.js";
 
 const REPLACEMENT_CHARACTER = "\uFFFD";
 
-/**
- * The receiver's ToString and a scan of its code points, `onLone` at each lone surrogate. `rest` is the slot of the
- * position after the last one, 0 where the string is well formed.
- */
+/** The string carrier a scan runs over, and the slot of the position after the last lone surrogate, 0 before the first. */
+interface Scan {
+  readonly subject: IrValueId;
+  readonly rest: number;
+}
+
+/** The receiver's ToString and a scan of its code points, `onLone` at each lone surrogate, appended to `body`. */
 function scanLoneSurrogates(
   b: ObjectStaticBuilders,
   { instr, receiver }: BuiltinCall,
-  onLone: (subject: IrValueId, at: IrValueId, rest: number) => IrInstr[],
-) {
+  body: IrInstr[],
+  onLone: (scan: Scan, at: IrValueId) => IrInstr[],
+): Scan & { readonly length: IrValueId } {
   const [text, subject, start] = [b.fresh(), b.fresh(), b.fresh()];
-  const rest = b.slot("after the last lone surrogate", POSITION);
-  const body: IrInstr[] = [...b.stringOf(instr, receiver, text), carried(text, subject), numberConst(0, start)];
+  const scan: Scan = { subject, rest: b.slot("after the last lone surrogate", POSITION) };
+  body.push(...b.stringOf(instr, receiver, text), carried(text, subject), numberConst(0, start));
   const outer = positions(b.fresh, body);
   const length = outer.length(text);
-  body.push(writeSlot(rest, outer.constant(0)));
+  body.push(writeSlot(scan.rest, outer.constant(0)));
   const before = (index: IrValueId, result: IrValueId): IrInstr[] => {
     const test: IrInstr[] = [];
     const p = positions(b.fresh, test);
@@ -39,8 +43,8 @@ function scanLoneSurrogates(
     const after = p.add(at, p.constant(1));
     round.push(
       statementIf(p.inRange(point, LEADING_SURROGATE, 2 * SURROGATE_COUNT), [
-        ...onLone(subject, at, rest),
-        writeSlot(rest, after),
+        ...onLone(scan, at),
+        writeSlot(scan.rest, after),
       ]),
     );
     const width = p.select(p.below(point, p.constant(SUPPLEMENTARY)), p.constant(1), p.constant(2));
@@ -48,12 +52,13 @@ function scanLoneSurrogates(
     return round;
   };
   body.push(...slotLoop(b, b.slot("code point", INDEX), start, before, visit));
-  return { body, subject, length, rest };
+  return { ...scan, length };
 }
 
 /** (#9144) §22.1.3.10: whether the receiver's text has no lone surrogate. */
 export function isWellFormed(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const { body, rest } = scanLoneSurrogates(b, call, () => []);
+  const body: IrInstr[] = [];
+  const { rest } = scanLoneSurrogates(b, call, body, () => []);
   const after = b.fresh();
   body.push(readSlot(rest, after, I32));
   const p = positions(b.fresh, body);
@@ -61,11 +66,11 @@ export function isWellFormed(b: ObjectStaticBuilders, call: BuiltinCall, result:
   return [...body, b.intrinsic(call.instr, "js.boolean.box", [wellFormed], result)];
 }
 
-/** (#9144) §22.1.3.32: the receiver's text, each lone surrogate replaced. */
+/** (#9144) §22.1.3.31: the receiver's text, each lone surrogate replaced. */
 export function toWellFormed(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr } = call;
   const output = b.slot("well-formed text", VALUE);
-  const copyUpTo = (subject: IrValueId, end: IrValueId, rest: number): IrInstr[] => {
+  const copyUpTo = ({ subject, rest }: Scan, end: IrValueId): IrInstr[] => {
     const [from, part] = [b.fresh(), b.fresh()];
     return [
       readSlot(rest, from, I32),
@@ -73,13 +78,14 @@ export function toWellFormed(b: ObjectStaticBuilders, call: BuiltinCall, result:
       ...appendText(b, instr, output, part),
     ];
   };
-  const { body, subject, length, rest } = scanLoneSurrogates(b, call, (text, at, copied) => {
+  const body: IrInstr[] = emptyText(b, output);
+  const scanned = scanLoneSurrogates(b, call, body, (scan, at) => {
     const replacement = b.fresh();
     return [
-      ...copyUpTo(text, at, copied),
+      ...copyUpTo(scan, at),
       b.text(REPLACEMENT_CHARACTER, replacement),
       ...appendText(b, instr, output, replacement),
     ];
   });
-  return [...emptyText(b, output), ...body, ...copyUpTo(subject, length, rest), readSlot(output, result, CARRIER)];
+  return [...body, ...copyUpTo(scanned, scanned.length), readSlot(output, result, CARRIER)];
 }

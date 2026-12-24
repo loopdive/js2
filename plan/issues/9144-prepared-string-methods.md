@@ -14,6 +14,9 @@ goal: ir-full-coverage
 sprint: current
 related: [7693, 8056, 8859]
 assignee: "ttraenkler/npm-corpus"
+loc-budget-allow:
+  # 2026-12-24: +5, one row per method in the list of native String methods, as its siblings have.
+  - src/runtime/contracts/native-realm-catalog.ts
 ---
 
 # Five String methods the realm held and could not run

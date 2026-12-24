@@ -141,7 +141,7 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   // (#9144) §22.1.3.17 (`dynamic-string-pad.ts`).
   padStart: { algorithm: (b, call, result) => pad(b, call, "start", result), answer: "string" },
   padEnd: { algorithm: (b, call, result) => pad(b, call, "end", result), answer: "string" },
-  // (#9144) §22.1.3.10, §22.1.3.32 (`dynamic-string-well-formed.ts`).
+  // (#9144) §22.1.3.10, §22.1.3.31 (`dynamic-string-well-formed.ts`).
   isWellFormed: { algorithm: isWellFormed },
   toWellFormed: { algorithm: toWellFormed, answer: "string" },
   // (#8411) §22.1.3.14 (`regexp-match-all.ts`).

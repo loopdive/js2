@@ -38,7 +38,7 @@ export function positions(fresh: () => IrValueId, body: IrInstr[]) {
   const constant = (value: number) =>
     emit((result) => ({ kind: "const", value: { kind: "i32", value }, result, resultType: I32 }));
   const [add, sub, times] = [binary("i32.add", I32), binary("i32.sub", I32), binary("i32.mul", I32)];
-  /** Of two positive numbers, rounded down. */
+  /** Of a number that is not negative by a positive one, rounded down. */
   const quotient = binary("i32.div_s", I32);
   /** Whether both conditions hold. */
   const both = binary("i32.and", BOOLEAN);
