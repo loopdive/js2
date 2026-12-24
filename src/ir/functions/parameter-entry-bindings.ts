@@ -92,8 +92,20 @@ export function refuseParameterTdzReads(
 }
 
 /**
+ * (#8490) A write in the parameter list to a parameter without storage of its own: one a closure shares, whose cell the
+ * body's entry makes, has none while the list is bound.
+ */
+export function refuseParameterListWrite(target: ts.Identifier, funcName: string): void {
+  if (ts.findAncestor(target, (node) => (ts.isBlock(node) ? "quit" : ts.isParameter(node))))
+    demoteToLegacy(
+      "param-shape-rejected",
+      `ir/from-ast: a parameter list writes its parameter "${target.text}" (${funcName})`,
+    );
+}
+
+/**
  * A closure in the parameter list that names a parameter the function writes. A written parameter a closure shares
- * lives in a cell the body's entry makes (`sharesCell`), after the list is bound, so a closure made in the list has no
+ * lives in a cell the body's entry makes (`sharedStorage`), after the list is bound, so a closure made in the list has no
  * binding to share with the body. By name, as the TDZ rule is: a write of a shadowing binding only costs a refusal.
  */
 function listClosureSharesWrittenParameter(parameters: readonly ts.ParameterDeclaration[], body: ts.Block): boolean {

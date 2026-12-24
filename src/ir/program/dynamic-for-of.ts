@@ -86,16 +86,16 @@ export function getIterator(
   iterated: Iterated,
   result: IrValueId,
 ): IrInstr[] {
-  return byIterableKind(b, instr, value, what, syncIterationOf(b, instr, value, what, iterated))(result);
+  return byIterableKind(b, instr, value, what, (kind) =>
+    iteratorMethodOf(b, instr, value, kind, what, iterated, notIterable(b, instr)),
+  )(result);
 }
 
-/** GetIterator's sync iteration of `value`, by its kind: an object without `@@iterator` is the TypeError. */
-export const syncIterationOf =
-  (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, what: string, iterated: Iterated) =>
-  (kind: CarrierKind): Arm =>
-    iteratorMethodOf(b, instr, value, kind, what, iterated, (r) =>
-      typeErrorAnswer(b, instr, "object is not iterable", r),
-    );
+/** GetIterator's TypeError for an object without `@@iterator`. */
+export const notIterable =
+  (b: ObjectStaticBuilders, instr: IrInstr): Arm =>
+  (r) =>
+    typeErrorAnswer(b, instr, "object is not iterable", r);
 
 /**
  * GetMethod(`value`, @@iterator)'s dispatch on the kind of `value` (§7.3.10), for `what`: `undefined` and `null` are

@@ -314,8 +314,8 @@ export { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 export const NUMBER_PREDICATES = ["isFinite", "isInteger", "isNaN", "isSafeInteger"] as const;
 /** (#8328, #8215) §22.1.2: String's statics the realm calls natively over their argument vector (`dynamic-string-statics.ts`). */
 export const NATIVE_STRING_STATICS = ["fromCharCode", "fromCodePoint", "raw"] as const;
-/** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
-export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
+/** (#7352, #8083, #8415) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
+export const ARRAY_STATICS = ["isArray", "from", "of", "fromAsync"] as const;
 /** The catalog id of `next` of the iterator objects of `kind`. */
 export const iteratorNextId = (kind: IteratorObjectKind): string =>
   realmMethodId(ITERATOR_OBJECTS[kind].prototype, ...ITERATOR_OBJECT_METHODS);
@@ -502,6 +502,9 @@ export const ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID = "%AsyncIteratorPrototype[@@a
 export const ASYNC_GENERATOR_PROTOTYPE_ID = "%AsyncGeneratorPrototype%";
 export const ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID = "%AsyncGeneratorFunction.prototype%";
 export const ASYNC_GENERATOR_FUNCTION_ID = "%AsyncGeneratorFunction%";
+/** (#8368) §27.10.1, §27.10.3: %AsyncFunction% and the [[Prototype]] of every async function. */
+export const ASYNC_FUNCTION_PROTOTYPE_ID = "%AsyncFunction.prototype%";
+export const ASYNC_FUNCTION_ID = "%AsyncFunction%";
 export type GeneratorMethod = (typeof GENERATOR_METHODS)[number];
 /** (#7561) thisXValue and its ToString, native on every wrapper prototype (`dynamic-builtin-methods.ts`). */
 const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
@@ -976,6 +979,7 @@ const WRAPPER_MEMBERS: Readonly<
 };
 const arrayStatics: readonly Method[] = [
   ["from", 1, ["IsConstructor", "GetMethod", "CreateDataPropertyOrThrow"]],
+  ["fromAsync", 1, ["IsConstructor", "GetMethod", "CreateDataPropertyOrThrow", "NewPromiseCapability"]],
   ["isArray", 1, ["IsArray"]],
   ["of", 0, ["IsConstructor", "CreateDataPropertyOrThrow"]],
 ];
@@ -1051,7 +1055,7 @@ const originalValueIntrinsics: readonly string[] = [
   ),
   "%Array%",
   "%Array.prototype%",
-  ...ARRAY_STATICS.map((name) => realmMethodId("Array", name)),
+  ...ARRAY_STATICS.filter((name) => name !== "fromAsync").map((name) => realmMethodId("Array", name)),
   ...arrayMethods.map(([method]) => realmMethodId("Array.prototype", method)),
   "%Object%",
   OBJECT_PROTOTYPE_ID,
@@ -1579,7 +1583,7 @@ function proxyRows(): NativeRealmIntrinsic[] {
     callable(REVOKER_ID, "revoker", 0, "Proxy revocation functions", [], [], false, "native"),
   ].map((row) => ({ ...row, heldWith: PROXY_ID }));
 }
-/** (#7557, #8138) %Function% or %GeneratorFunction%: its call and construction (dynamic code) refuse. */
+/** (#7557, #8138) %Function% or a {@link functionKindRows} constructor: its call and construction (dynamic code) refuse. */
 function dynamicFunctionConstructor(id: string, name: string, prototype: string): NativeRealmIntrinsic {
   return callable(
     id,
@@ -1611,6 +1615,37 @@ const ordinaryObject = (
   initialStringKeys,
 });
 /**
+ * (#8130, #8138, #8386, #8368) §27.6, §27.7, §27.10: the constructor `name` of one kind of function and its `prototype`,
+ * the [[Prototype]] of those functions, whose own `prototype` is `instances` where they have one.
+ */
+function functionKindRows(name: string, instances?: string): NativeRealmIntrinsic[] {
+  const [ctor, prototype] = [`%${name}%`, `%${name}.prototype%`];
+  const keys = [...(instances === undefined ? [] : ["prototype"]), "constructor"];
+  return [
+    // (#8138) Every own key is listed. Where the realm does not hold its `constructor`, the key stays in
+    // `initialStringKeys`: the kernel aborts a read of it (a partial shape's hidden key), never a miss.
+    {
+      ...ordinaryObject(
+        prototype,
+        functionPrototype,
+        [
+          ...(instances === undefined ? [] : [reference("prototype", instances, false)]),
+          reference("constructor", ctor, false),
+          toStringTag(name),
+        ],
+        keys,
+      ),
+      identityOnly: keys,
+      listsEveryOwnKey: true as const,
+    },
+    // (#8138) Not identity-only, so a walk over its own keys (`verifyProperty`'s) is exact; %Function%'s row lists its
+    // own keys whole too, but stays identity-only so that no ES5 program's output changes.
+    { ...dynamicFunctionConstructor(ctor, name, prototype), prototype: "%Function%" },
+  ];
+}
+/** (#8368) %AsyncFunction% and %AsyncFunction.prototype%. */
+const asyncFunctionRows = () => functionKindRows("AsyncFunction").map((row) => ({ ...row, heldWith: row.id }));
+/**
  * (#8130, #8138) §27.3, §27.5.1: %GeneratorFunction%, its `prototype`, %GeneratorFunction.prototype%, whose
  * `constructor` it is, and %GeneratorPrototype% with a row per method (each performing `requires`), which inherits
  * `iteratorPrototype`; (#8386) §27.4, §27.6.1: with the name `AsyncGenerator` the async family's alike.
@@ -1620,24 +1655,10 @@ function generatorObjectRows(
   iteratorPrototype: string,
   requires: readonly string[],
 ): NativeRealmIntrinsic[] {
-  const [ctor, functionProto, proto] = [`%${name}Function%`, `%${name}Function.prototype%`, `%${name}Prototype%`];
+  const [functionProto, proto] = [`%${name}Function.prototype%`, `%${name}Prototype%`];
   const methods = GENERATOR_METHODS.map((method): Method => [method, 1, requires]);
   return [
-    // (#8138) Every own key is listed (§27.3.3). Where the realm does not hold its `constructor`, %GeneratorFunction%,
-    // the key stays in `initialStringKeys`: the kernel aborts a read of it (a partial shape's hidden key), never a miss.
-    {
-      ...ordinaryObject(
-        functionProto,
-        functionPrototype,
-        [reference("prototype", proto, false), reference("constructor", ctor, false), toStringTag(`${name}Function`)],
-        ["prototype", "constructor"],
-      ),
-      identityOnly: ["prototype", "constructor"],
-      listsEveryOwnKey: true as const,
-    },
-    // (#8138) Not identity-only, so a walk over its own keys (`verifyProperty`'s) is exact; %Function%'s row lists its
-    // own keys whole too, but stays identity-only so that no ES5 program's output changes.
-    { ...dynamicFunctionConstructor(ctor, `${name}Function`, functionProto), prototype: "%Function%" },
+    ...functionKindRows(`${name}Function`, proto),
     ordinaryObject(
       proto,
       iteratorPrototype,
@@ -2013,6 +2034,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...abstractFunctionRows(AWAIT_FUNCTIONS, "Await"),
     ...asyncGeneratorRows(),
     ...abstractFunctionRows(ASYNC_GENERATOR_FUNCTIONS, "AsyncGenerator"),
+    ...asyncFunctionRows(),
     // (#8572, #8612) The global object's functions.
     ...globalFunctionRows(URI_FUNCTION_NAMES, false),
     ...globalFunctionRows(ANNEX_B_STRING_FUNCTION_NAMES, true),
@@ -2128,10 +2150,11 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8130, #8138) Appended, so no earlier selector moves.
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_FUNCTION_ID,
-  // (#8333, #8386) With the generator functions: only the selectors up to the second "%Object%" keep their place.
+  // (#8333, #8386, #8368) With the generator functions: only the selectors up to the second "%Object%" keep their place.
   ...Object.values(AWAIT_FUNCTIONS).map(({ id }) => id),
   ...asyncGeneratorRows().map(({ id }) => id),
   ...Object.values(ASYNC_GENERATOR_FUNCTIONS).map(({ id }) => id),
+  ...asyncFunctionRows().map(({ id }) => id),
   // (#8136) Appended, so no earlier selector moves.
   ...intlRows().map(({ id }) => id),
   ...plainObjectIds(ATOMICS),
@@ -2173,6 +2196,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...BIGINT_ARRAY_IDS,
   // (#8551) The second global object selector: the program reads it by a key it does not spell.
   GLOBAL_OBJECT_ID,
+  // (#8415) Appended alike.
+  realmMethodId("Array", "fromAsync"),
 ]);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");

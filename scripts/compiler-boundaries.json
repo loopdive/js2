@@ -2483,6 +2483,14 @@
       "nextBoundary": "Frontend emit helper for the async iteration a coroutine's frame runs (`for await`, `yield*`); moves with dynamic-iteration.ts, whose iteration steps it answers."
     },
     {
+      "path": "src/ir/async/array-from-async.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8415",
+      "nextBoundary": "The Prepared program's shared Array.fromAsync coroutine: lifted into module-init with builder.ts like shared-functions.ts, which demands it; moves with it."
+    },
+    {
       "path": "src/ir/dynamic/dynamic-disposal.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -3404,6 +3412,11 @@
     },
     {
       "path": "src/shared/contracts/dynamic-async-iteration-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/array-from-async-helper.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -20914,6 +20927,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-array-from-async.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-species.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -22272,6 +22290,22 @@
       "path": "src/runtime/contracts/iterator-objects.ts",
       "state": "clean",
       "layer": "runtime-contracts"
+    },
+    {
+      "path": "src/ir/functions/shared-bindings.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Pure AST and checker analysis (#8489); moves with the frontend analyses of `src/ir/analysis/ast-scope.ts`, which it asks."
+    },
+    {
+      "path": "src/ir/functions/loop-iteration-bindings.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "The per-iteration bindings of a `for` head over the IR builder (#8490); moves with the builder when pure IR contracts are separated from frontend and backend dependencies."
     },
     {
       "path": "src/shared/contracts/bigint-arithmetic.ts",

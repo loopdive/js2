@@ -47,7 +47,6 @@ import {
   type CarrierExportProgram,
 } from "../functions/function-declaration-values.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
-import { asyncEntryCanThrow } from "../async/generator-selection.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
 export interface ClassRefusal {
@@ -219,7 +218,6 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
       ts.getCombinedModifierFlags(parameter) & ts.ModifierFlags.ParameterPropertyModifier;
     if (member.parameters.some(isParameterProperty)) return "a parameter property";
   } else {
-    if (asyncEntryCanThrow(member)) return "an async method whose parameter binding can throw";
     const key = keyRefusal(member.name);
     if (key) return key;
   }

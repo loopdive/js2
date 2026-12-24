@@ -224,6 +224,8 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
         bindings.add(text);
       else reads.add(text);
     },
+    /** Whether the source reads `name` as a value; {@link reserve} decides which of these reads may answer a built-in. */
+    reads: (name: string): boolean => reads.has(name),
     noteRenamed: (name: string) => void reads.add(name),
     reserve(values: Set<string>, families: Set<RealmFamily>, indirect: boolean) {
       // (#8686) An error whose `stack` the source names may be caught, or be the reason of a rejected promise.
@@ -329,7 +331,7 @@ const spreadsArguments = (node: ts.Node): boolean =>
 
 /** The statics that run GetIterator on their first argument, by the family of their constructor. */
 const ITERATING_STATICS: Partial<Record<RealmFamily, readonly string[]>> = {
-  array: ["from"],
+  array: ["from", "fromAsync"],
   typedArray: ["from"],
   bigintArray: ["from"],
   object: ["fromEntries", "groupBy"],
@@ -833,12 +835,12 @@ export function programObjects(
   }
   // With the root held, a conversion of an object without a prototype walks its chain and throws.
   if (rootless) realmFamilies.add("object");
-  if (lane.moduleNamespaces) realmFamilies.add("symbol");
+  reserveLaneFamilies(realmFamilies, lane, (name) => memberNames.has(name) || methods.reads(name));
   if (mathOwnProperties) realmFamilies.add("math");
   reserveObjectFamilies(realmFamilies, realmObjects, memberNames);
   reserveIterators(realmFamilies, methodValues, iteratorKey, namesArrayIterationKind || iteratorKey, {
     held: namesIterableCollection,
-    iterated: iterates || memberNames.has("from"),
+    iterated: iterates || memberNames.has("from") || memberNames.has("fromAsync"),
   });
   // (#7771) JSON.parse's text determines its result: a parsed Array or ordinary Object exposes its prototype though
   // the source has no literal or constructor of that family. Its reviver is a function value, called with three
@@ -934,7 +936,22 @@ function holdWrapper(
   realmFamilies.add("wrapper");
 }
 
-const ASYNC_FUNCTION_FAMILIES = ["generator", "function", "promise", "asyncFunction"] as const;
+/** What an async function's call reaches. */
+const ASYNC_FUNCTION_FAMILIES: readonly RealmFamily[] = ["generator", "function", "promise", "asyncFunction"];
+
+/**
+ * What `lane` makes by itself: a module namespace has a symbol key, and (#8415) Array.fromAsync, which a program with
+ * Arrays `reads`, runs as a coroutine of its own.
+ */
+function reserveLaneFamilies(
+  realmFamilies: Set<RealmFamily>,
+  lane: Pick<ProgramLane, "moduleNamespaces" | "generatorObjects">,
+  reads: (name: string) => boolean,
+): void {
+  if (lane.moduleNamespaces) realmFamilies.add("symbol");
+  if (lane.generatorObjects && realmFamilies.has("array") && reads("fromAsync"))
+    ASYNC_FUNCTION_FAMILIES.forEach((family) => realmFamilies.add(family));
+}
 
 /**
  * (#8361) Iterator.concat makes an iterator over objects, which an array answers with an array iterator and a String
