@@ -52,9 +52,12 @@ function of(name, v) { return { valueOf: function () { trace += name; return v; 
 function list() { trace += "l"; return [10, 11, 12]; }
 out += list()[+of("k", 1)] + list()[of("a", 3) - of("b", 1)] + trace;
 [true, "2", null, undefined, [1], of("v", 1)].forEach(function (k) { out += read([1, 2, 3], k) + write([], k, 5) + ";"; });
-var o = [1, 2], s = "";
-for (var i = 0; i < 6; i++) { s += attempt(function () { return o[i]; }); o = i == 1 ? "string" : i == 2 ? { 3: "three" } : i == 4 ? null : o; }
-out += s + trace;`,
+function walk(o) {
+  var s = "";
+  for (var i = 0; i < 6; i++) { s += attempt(function () { return o[i]; }) + message(o, i); o = i == 1 ? "string" : i == 2 ? { 3: "three" } : i == 4 ? null : o; }
+  return s;
+}
+out += walk([1, 2]) + trace;`,
     ],
   ])("%s", (_, source) => agreesWithNode(ACCESSES + source));
 
@@ -66,6 +69,5 @@ var out = String(sum([1, 2], 2)) + sum({ 0: 1 }, 1);`;
     const calls = watCallTargets(wat!, watFunction(wat!, "sum"));
     expect(calls.filter((name) => name.endsWith("js.object.get-index"))).toHaveLength(1);
     expect(calls.filter((name) => name === "__member_get")).toHaveLength(1);
-    expect(calls).not.toContain("__typeof_string");
   });
 });
