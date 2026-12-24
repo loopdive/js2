@@ -10,7 +10,7 @@
  */
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import type { AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
-import { optimizeBinaryAsync, type WasmBranchProfile } from "../optimize.js";
+import { optimizeBinaryAsync, type OptimizeOptions, type WasmBranchProfile } from "../optimize.js";
 import type { ForcedMisses } from "../shared/contracts/forced-misses.js";
 import {
   compileMulti,
@@ -42,6 +42,8 @@ export interface PreparedBenchmarkOptions {
   readonly target: PreparedBenchmarkTarget;
   /** wasm-opt level; omitted, the binary ships as emitted. */
   readonly optimizeLevel?: 1 | 2 | 3 | 4;
+  /** (#9027) `CompileOptions.prefer`, for the compiler and for wasm-opt. It does not turn wasm-opt on here. */
+  readonly prefer?: OptimizeOptions["prefer"];
   /** Re-run wasm-opt until the binary stops changing, at most this many times (default 1). */
   readonly optimizePasses?: number;
   /** The run-time checks that miss, so that a test runs their slow paths. */
@@ -124,18 +126,13 @@ function hostImports(binary: Uint8Array, target: PreparedBenchmarkTarget): strin
     .map((i) => `${i.module}.${i.name}:${i.kind}`);
 }
 
-async function optimize(
-  binary: Uint8Array,
-  level: 1 | 2 | 3 | 4,
-  passes: number,
-  wasmBranchProfile?: WasmBranchProfile,
-) {
+async function optimize(binary: Uint8Array, options: OptimizeOptions) {
   // Binaryen's Emscripten wrapper sets a sticky exit code when it rejects an input it then reports as a warning.
   const exitCode = process.exitCode;
   try {
-    const result = await optimizeBinaryAsync(binary, { level, passes, wasmBranchProfile });
+    const result = await optimizeBinaryAsync(binary, options);
     // The benchmark reports a refusal only if it got no optimized output.
-    return result.optimized && !wasmBranchProfile ? { ...result, warning: undefined } : result;
+    return result.optimized && !options.wasmBranchProfile ? { ...result, warning: undefined } : result;
   } finally {
     process.exitCode = exitCode;
   }
@@ -167,10 +164,11 @@ async function buildPrepared(
   options: PreparedBenchmarkOptions,
   started: number,
 ): Promise<PreparedBenchmarkBuild> {
-  const { target } = options;
+  const { target, prefer, optimizeLevel: level } = options;
   const result = await compileMulti({ ...program.files }, program.entry, {
     allowJs: true,
     target,
+    prefer,
     ...(program.projectResolutions ? { projectResolutions: program.projectResolutions } : {}),
     ...(options.forcedMisses ? { forcedMisses: options.forcedMisses } : {}),
     wholeProgram: { kind: "prepared-program-required", version: 1 },
@@ -199,17 +197,17 @@ async function buildPrepared(
   }
   const optimizeStarted = performance.now();
   const requested = options.wasmBranchProfile;
-  const optimized = options.optimizeLevel
-    ? await optimize(
-        result.binary,
-        options.optimizeLevel,
-        options.optimizePasses ?? 1,
-        target === "standalone" ? requested : undefined,
-      )
+  const optimized = level
+    ? await optimize(result.binary, {
+        level,
+        prefer,
+        passes: options.optimizePasses,
+        wasmBranchProfile: target === "standalone" ? requested : undefined,
+      })
     : { binary: result.binary, optimized: false, warning: undefined, branchHints: undefined };
   const profileWarning =
     requested &&
-    (!options.optimizeLevel
+    (!level
       ? "Wasm branch profile was not applied because optimizeLevel was not requested."
       : target !== "standalone"
         ? "Wasm branch profiles require the standalone benchmark target."

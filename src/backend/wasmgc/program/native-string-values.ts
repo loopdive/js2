@@ -282,6 +282,12 @@ export function selectNativeLiteralDemand(
   }
 }
 
+/** (#9065) A function takes or returns a string, also where no instruction makes or reads one. */
+const hasStringSignature = ({ owners }: NativeStringValueDemands): boolean =>
+  owners.some(({ projectedFunction: { params, resultTypes } }) =>
+    [...params.map(({ type }) => type), ...resultTypes].some(({ kind }) => kind === "string"),
+  );
+
 /** Descriptive selection only; coordinator acceptance remains mandatory. */
 export function planNativeStringValuePhysical(
   demands: NativeStringValueDemands,
@@ -365,7 +371,8 @@ export function planNativeStringValuePhysical(
     uses.push({ demandIndex: index, cacheKey: selection.key });
   }
   // What `preparedNativeStringResolver` lowers onto the plan's resources.
-  const usesStrings = uses.length > 0 || outputRequirements.binaryConcat || equality || lengths;
+  const usesStrings =
+    uses.length > 0 || outputRequirements.binaryConcat || equality || lengths || hasStringSignature(demands);
   if (!numbers && !realmLiterals && !usesStrings) return { kind: "none" };
   const key = "native-string-values:v1";
   const output = outputRequirements.binaryConcat
