@@ -67,7 +67,8 @@ JavaScript's until then: `a * b` of two `i32` is a `number`, and `const c: i32 =
 a * b` means `(a * b) | 0`. A program so means the same as with the conversions
 written out, and can be tested that way in Node. A use that cannot be converted,
 such as an optional parameter or a destructuring assignment into an `i32`, is a
-compile error.
+compile error. A store that names no field is not converted: through a computed
+key (`p[k] = v`), a value of type `any` or `Object.assign`.
 
 ## Why do you not implement your own GC in linear memory?
 

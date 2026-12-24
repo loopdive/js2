@@ -23,18 +23,17 @@ const MIRROR_PAIRS = Object.freeze([
 
 const ROOT = resolve(fileURLToPath(new URL("../", import.meta.url)));
 
-const sortedUnique = (values) => [...new Set(values.filter(Boolean))].sort();
+/** What every refresh changes. A refresh that timed no package leaves the timings as they were (#8913). */
+const REQUIRED_ARTIFACTS = NPM_COMPAT_PROMOTION_ARTIFACTS.filter((path) => !path.endsWith("-perf.json"));
 
 export function classifyNpmCompatChange(changedFiles) {
-  const actual = sortedUnique(changedFiles);
-  const expected = [...NPM_COMPAT_PROMOTION_ARTIFACTS].sort();
-  const expectedSet = new Set(expected);
-  const touchesArtifacts = actual.some((path) => expectedSet.has(path));
-  const hasAllArtifacts = expected.every((path) => actual.includes(path));
+  const isArtifact = (path) => NPM_COMPAT_PROMOTION_ARTIFACTS.includes(path);
+  const actual = changedFiles.filter(Boolean);
+  const complete = REQUIRED_ARTIFACTS.every((path) => actual.includes(path));
   return {
-    touchesArtifacts,
-    hasAllArtifacts,
-    promotionOnly: hasAllArtifacts && actual.length === expected.length,
+    touchesArtifacts: actual.some(isArtifact),
+    complete,
+    promotionOnly: complete && actual.every(isArtifact),
   };
 }
 
@@ -163,11 +162,11 @@ function main() {
   }
 
   const classification = classifyNpmCompatChange(changedFiles);
-  if (classification.touchesArtifacts && !classification.hasAllArtifacts) {
-    throw new Error("npm-compat artifact changes must include all six canonical/public files");
+  if (classification.touchesArtifacts && !classification.complete) {
+    throw new Error("npm-compat artifact changes must include the report and the history, each with its public copy");
   }
 
-  if (classification.hasAllArtifacts) {
+  if (classification.complete) {
     const summary = validateNpmCompatPromotion(ROOT);
     console.log(
       `Validated ${summary.packageCount} packages and ${summary.perfCount} performance rows from ${summary.sourceRevision} (${summary.generatedAt}).`,

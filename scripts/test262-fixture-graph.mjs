@@ -157,16 +157,20 @@ export function staticFixtureSpecifiers(source) {
 
 /**
  * Return literal dynamic-import fixture specifiers. They are recorded
- * separately because js2's standalone backend cannot host `import()` yet;
- * treating them as eager static edges would silently change module semantics.
+ * separately, since treating them as eager static edges would silently change
+ * module semantics.
  */
 export function dynamicFixtureSpecifiers(source) {
   const masked = maskCommentsAndTemplates(source);
   const dynamicImport = /\bimport\s*\(\s*(['"])([^'"]*_FIXTURE\.js)\1(?:\s*,[^)]*)?\)/gms;
-  const specifiers = [];
-  let match;
-  while ((match = dynamicImport.exec(masked)) !== null) specifiers.push(match[2]);
-  return [...new Set(specifiers)];
+  return [...new Set([...masked.matchAll(dynamicImport)].map((match) => match[2]))];
+}
+
+/** (#8894) The fixtures a computed specifier (`import(a || b)`) may name: each one the source spells. */
+export function computedFixtureSpecifiers(source) {
+  const masked = maskCommentsAndTemplates(source);
+  if (!/\bimport\s*\(\s*[^'"\s]/.test(masked)) return [];
+  return [...new Set([...masked.matchAll(/(['"])(\.\.?\/[^'"]*_FIXTURE\.js)\1/g)].map((match) => match[2]))];
 }
 
 /** Return relative static module specifiers (imports and export-from edges). */
@@ -246,7 +250,8 @@ function resolveFixture(testRoot, importerPath, specifier, required = true) {
 
 /**
  * Read the reachable static Test262 fixture graph for one entry and separately
- * inventory literal dynamic fixture imports. Static keys stay rooted at the
+ * inventory the literal dynamic fixture imports, each with the fixtures it
+ * imports in turn that the static graph lacks. Static keys stay rooted at the
  * pinned Test262 `test/` tree. Dynamic files are never promoted to static
  * edges; runners can reject an unsupported target without changing execution.
  */
@@ -255,30 +260,31 @@ export function discoverFixtureGraph(testPath, entrySource, { test262Root = TEST
   const testRoot = resolve(test262Root, "test");
   const fixtureFiles = {};
   const dynamicFixtureFiles = {};
+  const dynamicFixtures = [];
   const visited = new Set();
 
-  const visit = (importerPath, source) => {
-    for (const specifier of dynamicFixtureSpecifiers(source)) {
-      const { absolute, fixturePath, exists } = resolveFixture(testRoot, importerPath, specifier, false);
-      // Dynamic imports are runtime edges, not eager compileMulti inputs. Some
-      // parse-negative Test262 cases intentionally name a conventional
-      // `empty_FIXTURE.js` which is absent because evaluation must never be
-      // reached. Preserve the edge for standalone's honest #3494 verdict, but
-      // do not let an unevaluated target abort discovery of the whole corpus.
-      dynamicFixtureFiles[`./${fixturePath}`] = exists ? fs.readFileSync(absolute, "utf8") : null;
-    }
-
-    for (const specifier of staticFixtureSpecifiers(source)) {
-      const { absolute, fixturePath } = resolveFixture(testRoot, importerPath, specifier);
-      if (visited.has(fixturePath)) continue;
-      visited.add(fixturePath);
-      const fixtureSource = fs.readFileSync(absolute, "utf8");
-      fixtureFiles[`./${fixturePath}`] = fixtureSource;
-      visit(fixturePath, fixtureSource);
-    }
+  // Only the static graph must be complete. Some parse-negative Test262 cases
+  // intentionally name a conventional `empty_FIXTURE.js` which is absent
+  // because evaluation must never be reached. Preserve the edge for
+  // standalone's honest #3494 verdict, but do not let an unevaluated target
+  // abort discovery of the whole corpus.
+  const read = ({ absolute, fixturePath, exists }, files) => {
+    if (visited.has(fixturePath)) return;
+    visited.add(fixturePath);
+    const source = exists ? fs.readFileSync(absolute, "utf8") : null;
+    files[`./${fixturePath}`] = source;
+    if (exists) visit(fixturePath, source, files);
+  };
+  const visit = (importerPath, source, files) => {
+    for (const specifier of [...dynamicFixtureSpecifiers(source), ...computedFixtureSpecifiers(source)])
+      dynamicFixtures.push(resolveFixture(testRoot, importerPath, specifier, false));
+    for (const specifier of staticFixtureSpecifiers(source))
+      read(resolveFixture(testRoot, importerPath, specifier, files === fixtureFiles), files);
   };
 
-  visit(normalizedEntry, entrySource);
+  visit(normalizedEntry, entrySource, fixtureFiles);
+  // The list grows while it is walked.
+  for (const fixture of dynamicFixtures) read(fixture, dynamicFixtureFiles);
   return {
     entryFile: `./${normalizedEntry}`,
     fixtureFiles,

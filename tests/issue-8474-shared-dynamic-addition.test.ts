@@ -5,7 +5,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import {
-  abortBodies,
   abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
@@ -192,9 +191,12 @@ describe("#8474 — the dynamic `+`", { timeout: 180_000 }, () => {
     );
   });
 
-  it("a program with a `Symbol` of its own refuses in the converting function", async () => {
-    expect(await abortBodies(`var Symbol = 3;\n${ADD}if (Symbol !== 3) throw 1;`, runnerOptions())).toEqual([
-      expect.stringMatching(/^add: .*ToPrimitive of an object in a program that names 'Symbol'/),
-    ]);
+  it("converts objects in a program with a `Symbol` of its own (#8880)", async () => {
+    await agreesWithNode(
+      `${ADD}var out = (function (Symbol) { return add({}, Symbol) + add(Symbol, [1]); })(3);`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
   });
 });
