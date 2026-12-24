@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-import { MAX_ENTRIES, commitToResume, deferralOf, planStep, runState } from "./lib/queue-share.mjs";
+import { commitToResume, deferralOf, planStep, runState } from "./lib/queue-share.mjs";
 
 const sha = /^[a-f0-9]{40}$/;
 const minute = 60 * 1000;
@@ -35,7 +35,7 @@ function snapshot(api, repository) {
   // Some installation tokens can read PRs but not Repository.mergeQueue.
   let repo;
   try {
-    repo = read(`mergeQueue(branch:"main"){entries(first:${MAX_ENTRIES}){nodes{${fields}}}}`);
+    repo = read(`mergeQueue(branch:"main"){entries(first:100){nodes{${fields}}}}`);
   } catch (error) {
     if (!/Resource not accessible by integration/.test(error.message)) throw error;
   }
@@ -62,7 +62,7 @@ function snapshot(api, repository) {
       cursor = endCursor;
     } while (true);
     nodes.sort((x, y) => x.position - y.position);
-    repo.mergeQueue = { entries: { nodes: nodes.slice(0, MAX_ENTRIES) } };
+    repo.mergeQueue = { entries: { nodes } };
   }
 
   // The GraphQL configuration field can require elevated permissions.

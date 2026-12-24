@@ -8,7 +8,7 @@
 // surfaces a localized diagnostic instead of a late raw-emitter throw or
 // malformed Wasm/bytecode.
 
-import type { IrBinop, IrBlock, IrFunction, IrInstr } from "../core/nodes.js";
+import { forEachNestedBuffer, type IrBinop, type IrBlock, type IrFunction, type IrInstr } from "../core/nodes.js";
 import { asVal, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrFnctorShape } from "../core/fnctor-shapes.js";
 import type { ValType } from "../../wasm/model/instructions.js";
@@ -109,9 +109,9 @@ function checkInstr(
   }
 
   checkInstrEmbeddedTypes(instr, blockId, checkType);
-  for (const nested of nestedInstrBuffers(instr)) {
+  forEachNestedBuffer(instr, (nested) => {
     for (const sub of nested) checkInstr(func, backend, block, sub, errors, checkType, fnctorResolver);
-  }
+  });
 }
 
 // #2954 — the linear backend's whole-function lowering boundary now permits the
@@ -196,6 +196,7 @@ function linearInstrError(instr: IrInstr): string | null {
     // function using the preallocated-push lowering demoted at
     // `illegal:instr-vec.set_length` despite the emitter supporting it.
     case "vec.set_length":
+    case "loop.param":
     case "while.loop":
     case "for.loop":
     // #2952 slice 2 — br.label lowers to a core-Wasm `br` (depth derived by
@@ -320,6 +321,7 @@ function porfforInstrError(instr: IrInstr): string | null {
     case "early.return":
     case "br.label":
     case "if.stmt":
+    case "loop.param":
     case "while.loop":
     case "for.loop":
     case "string.const":
@@ -582,36 +584,5 @@ function checkInstrEmbeddedTypes(
       return;
     default:
       return;
-  }
-}
-
-function nestedInstrBuffers(instr: IrInstr): readonly (readonly IrInstr[])[] {
-  switch (instr.kind) {
-    case "if":
-      return [instr.then, instr.else];
-    case "forof.vec":
-    case "forof.iter":
-    case "forof.string":
-      return [instr.body];
-    case "while.loop":
-      return [instr.cond, instr.body];
-    case "for.loop":
-      return [instr.cond, instr.body, instr.update];
-    case "try": {
-      const out: (readonly IrInstr[])[] = [instr.body];
-      if (instr.catchClause) out.push(instr.catchClause.body);
-      if (instr.finallyBody) out.push(instr.finallyBody);
-      return out;
-    }
-    // #2952 slice 2 — statement-level if arms.
-    case "if.stmt":
-      return [instr.then, instr.else];
-    // #2952 slice 4 — labeled block / switch clause buffers.
-    case "labeled.block":
-      return [instr.body];
-    case "switch":
-      return instr.bodies;
-    default:
-      return [];
   }
 }

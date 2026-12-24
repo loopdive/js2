@@ -138,7 +138,7 @@ describe("#5106 exact ambient Math.log10/Math.log1p IR ownership", () => {
     }
   });
 
-  it("attaches both existing providers to one deduplicated Math_log dependency", () => {
+  it("attaches both existing providers", () => {
     const analysis = analyzeSource(`
       export function derivedLog(value: number): number {
         return Math.log10(value) + Math.log1p(value);
@@ -163,18 +163,10 @@ describe("#5106 exact ambient Math.log10/Math.log1p IR ownership", () => {
     if (!prepared) throw new Error("expected a non-empty runtime manifest");
 
     expect(prepared.manifest.intrinsicUses.map((use) => use.id).sort()).toEqual(["math.log10", "math.log1p"]);
-    expect(prepared.manifest.features).toEqual(["math.log", "math.log10", "math.log1p"]);
+    expect(prepared.manifest.features).toEqual(["math.log10", "math.log1p"]);
     expect(prepared.manifest.hostCapabilities).toEqual([]);
-    const dependencies = Object.fromEntries(
-      prepared.manifest.providers.map((provider) => [provider.feature, provider.dependencies]),
-    );
-    expect(dependencies).toMatchObject({
-      "math.log": [],
-      "math.log10": ["math.log"],
-      "math.log1p": ["math.log"],
-    });
     expect(new Set(prepared.manifest.providers.map((provider) => provider.id))).toEqual(
-      new Set(["selfhost.math.log", "selfhost.math.log10", "selfhost.math.log1p"]),
+      new Set(["selfhost.math.log10", "selfhost.math.log1p"]),
     );
 
     for (const instr of intrinsicInstructions(prepared.functions[0]!)) {
@@ -185,7 +177,7 @@ describe("#5106 exact ambient Math.log10/Math.log1p IR ownership", () => {
     }
   });
 
-  it("is bit-identical to the direct path across boundaries and the log10 snap window", async () => {
+  it("is bit-identical to the direct path across boundaries", async () => {
     const source = `
       export function log10(value: number): number { return Math.log10(value); }
       export function log1p(value: number): number { return Math.log1p(value); }
@@ -244,12 +236,6 @@ describe("#5106 exact ambient Math.log10/Math.log1p IR ownership", () => {
         expect(Object.is(irFn(value), directFn(value)), `${method} parity for ${String(value)}`).toBe(true);
       }
     }
-
-    const irLog10 = irExports.log10 as (value: number) => number;
-    // #3226 deliberately pins this source-faithful snap-to-integer behavior.
-    // Native Math.log10 returns a small negative value; changing the inherited
-    // approximation is separate from this ownership-only migration.
-    expect(Object.is(irLog10(0.999999999999), -0)).toBe(true);
   });
 
   it("pins the established native-Math accuracy envelopes away from the log10 snap window", async () => {

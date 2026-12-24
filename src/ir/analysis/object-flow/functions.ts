@@ -7,6 +7,8 @@ import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE } from "./clock.js";
 import { fieldsFromTheStart, isFieldOfThis, type NewObject, type Start } from "./constructor-fields.js";
 import {
+  From,
+  isNullish,
   isPrimitive,
   join,
   type Known,
@@ -17,6 +19,7 @@ import {
   objectsOf,
   only,
   open,
+  openPart,
   STRING,
   type Type,
 } from "./known.js";
@@ -109,8 +112,21 @@ export class Functions {
 
   #run(fn: FunctionNode, self: Known, args: Arguments): Known {
     const isBoxed = !this.flow.isStrict(fn) && [...self.types].some(isPrimitive);
-    this.enter(fn, isBoxed ? join(only(...objectsOf(self)), open("this of a sloppy function", fn)) : self, args);
+    this.enter(fn, isBoxed ? this.#boxed(self, fn) : self, args);
     return this.resultOf(fn);
+  }
+
+  #boxed(self: Known, fn: FunctionNode): Known {
+    const { audit, builtIns } = this.flow;
+    const isGlobal = audit && [...self.types].some(isNullish);
+    return join(
+      only(...objectsOf(self)),
+      openPart(self),
+      isGlobal ? builtIns.globalObject(fn) : NONE,
+      !audit || [...self.types].some((type) => isPrimitive(type) && !isNullish(type))
+        ? open("this of a sloppy function", fn, From.given)
+        : NONE,
+    );
   }
 
   /** What a call of `fn` gives: the object that an async function or a generator makes, or what it returns. */

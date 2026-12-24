@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { decimalScale, fillNativeDecimal } from "../src/backend/wasmgc/resources/native-decimal-binary64.js";
 import { readFileSync, writeFileSync, mkdtempSync, mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
@@ -275,17 +276,13 @@ describe("issued scanner reservation and completion authority", () => {
     s.tx.freezeReservations();
     if (missing !== "literal") fillNativeStringLiteralResources(s.tx, s.stringPack);
     if (missing === "power" || missing === "scanner") fillNativeStringFlattenResources(s.tx, s.flatten);
-    if (missing === "scanner")
-      s.tx.fillGlobal(s.pack.powerGlobal, scaling.buildDecimalPowerArrayInitializer(s.pack.powerArray.typeIndex));
+    if (missing === "scanner") fillNativeDecimal(s.tx, s.pack.decimal, s.stringPack.layout.nativeStrDataTypeIdx);
     if (missing === "power")
       s.tx.fillFunction(s.pack.toNumber, {
         locals: scanner.buildStringToNumberLocals(s.stringPack.layout),
         body: [
           ...scanner.buildStringToNumberPrelude(s.stringPack.layout, s.flatten.flatten.handle),
-          ...scanner.buildStringToNumberResult({
-            arrayTypeIndex: s.pack.powerArray.typeIndex,
-            globalIndex: s.tx.physicalIndex(s.pack.powerGlobal),
-          }),
+          ...scanner.buildStringToNumberResult(decimalScale(s.pack.decimal)),
         ],
       });
     expect(() => admitted(s)).toThrow();
@@ -299,7 +296,7 @@ describe("issued scanner reservation and completion authority", () => {
       s.tx.freezeReservations();
       fillNativeStringLiteralResources(s.tx, s.stringPack);
       fillNativeStringFlattenResources(s.tx, s.flatten);
-      s.tx.fillGlobal(s.pack.powerGlobal, scaling.buildDecimalPowerArrayInitializer(s.pack.powerArray.typeIndex));
+      fillNativeDecimal(s.tx, s.pack.decimal, s.stringPack.layout.nativeStrDataTypeIdx);
       s.tx.fillFunction(
         s.pack.toNumber,
         mode === "constant"
@@ -308,10 +305,7 @@ describe("issued scanner reservation and completion authority", () => {
               locals: scanner.buildStringToNumberLocals(s.stringPack.layout),
               body: [
                 ...scanner.buildStringToNumberPrelude(s.stringPack.layout, s.flatten.flatten.handle),
-                ...scanner.buildStringToNumberResult({
-                  arrayTypeIndex: s.pack.powerArray.typeIndex,
-                  globalIndex: s.tx.physicalIndex(s.pack.powerGlobal),
-                }),
+                ...scanner.buildStringToNumberResult(decimalScale(s.pack.decimal)),
               ],
             },
       );
@@ -333,10 +327,10 @@ describe("issued scanner reservation and completion authority", () => {
     expect(admitted(s)).toBe(s.pack);
     if (mode === "body") s.pack.toNumber.object.body = [{ op: "f64.const", value: 42 }];
     if (mode === "locals") s.pack.toNumber.object.locals = [];
-    if (mode === "power-entry") s.pack.powerGlobal.object.init[0] = { op: "f64.const", value: 2 };
-    if (mode === "power-count") s.pack.powerGlobal.object.init.pop();
-    if (mode === "power-mutable") s.pack.powerGlobal.object.mutable = true;
-    if (mode === "array-mutable") Object.assign(s.pack.powerArray.object, { mutable: true });
+    if (mode === "power-entry") s.pack.decimal.powers.object.init[0] = { op: "f64.const", value: 2 };
+    if (mode === "power-count") s.pack.decimal.powers.object.init.pop();
+    if (mode === "power-mutable") s.pack.decimal.powers.object.mutable = true;
+    if (mode === "array-mutable") Object.assign(s.pack.decimal.types.powers.object, { mutable: true });
     if (mode === "empty-literal")
       s.flatten.emptyLiteral.object.init = [{ op: "ref.null", typeIdx: s.stringPack.layout.nativeStrTypeIdx }];
     if (mode === "reorder") s.mod.functions.reverse();
@@ -416,7 +410,7 @@ describe("actual owned native-string → flatten → scanner → unbox execution
     expect(execution().resources.pendingRightChildren).toBe(40);
     expect(execution().resources.utf8Decoder).toBe("__str_utf8_to_flat");
   });
-  it("requires repaired exponent semantics while retaining the independent precision debt", () => {
+  it("requires repaired exponent semantics and a correctly rounded precision row", () => {
     const r = execution();
     const directory = scratch("native-scanner-semantics-");
     // Persist complete values even when one of the following semantic checks
@@ -428,10 +422,6 @@ describe("actual owned native-string → flatten → scanner → unbox execution
           ...r,
           scope: "resource-producer execution; not public compiler preservation",
           semanticOK: r.observations.every((instance) => instance.rows.every((row) => row.semanticOK)),
-          requiredSemanticOK: r.observations.every((instance) =>
-            instance.rows.filter((row) => row.name !== "precision").every((row) => row.semanticOK),
-          ),
-          precisionDebtAssessedComplete: false,
           wholeProgramExecutionAssessed: false,
         },
         null,
@@ -445,14 +435,9 @@ describe("actual owned native-string → flatten → scanner → unbox execution
     expect(rows[0]).toEqual(rows[1]);
     for (const instance of rows)
       for (const row of instance) {
-        expect(row.values).toHaveLength(2);
-        expect(row.values[0]).toBe(row.values[1]);
-        expect(row.semanticOK).toBe(row.values.every((v) => v === row.expected));
-        if (row.name !== "precision") {
-          expect(row.expected).toBe("NaN");
-          expect(row.semanticOK).toBe(true);
-          expect(row.values).toEqual(["NaN", "NaN"]);
-        }
+        expect(row.semanticOK).toBe(true);
+        expect(row.values).toEqual([row.expected, row.expected]);
+        if (row.name !== "precision") expect(row.expected).toBe("NaN");
       }
   });
   it("replays actual canonical prepared bytes into identical emitted bytes/WAT/order/results", () => {
@@ -565,8 +550,10 @@ function launch(
 const canonicalRoots = [
   "src/backend/wasmgc/resources/native-resource-declarations.ts",
   "src/runtime/wasmgc/values/string-number-grammar.ts",
-  "src/runtime/wasmgc/values/decimal-scale-bodies.ts",
+  "src/runtime/wasmgc/values/decimal-fast-binary64.ts",
+  "src/runtime/wasmgc/values/decimal-to-binary64.ts",
   "src/runtime/wasmgc/values/string-number-bodies.ts",
+  "src/backend/wasmgc/resources/native-decimal-binary64.ts",
   "src/backend/wasmgc/resources/native-string-number.ts",
   "src/backend/wasmgc/resources/native-string-flatten.ts",
   "src/runtime/wasmgc/values/string-flatten-bodies.ts",

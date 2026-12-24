@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import {
-  LINEAR_RECORD_FIELD_SLOT_BYTES,
-  LINEAR_RECORD_HEADER_BYTES,
-  planLinearRecordLayout,
-} from "../ir/analysis/linear-memory-plan.js";
+import { planLinearRecordLayout } from "../ir/analysis/linear-memory-plan.js";
 
 /**
  * Class layout computation for the linear-memory backend.
@@ -31,10 +27,6 @@ export interface ClassLayout {
   /** Wasm function name for the constructor */
   ctorFuncName: string;
 }
-
-/** Canonical header/slot constants shared by classes, object literals, and IR aggregates. */
-export const LINEAR_AGGREGATE_HEADER_SIZE = LINEAR_RECORD_HEADER_BYTES;
-export const LINEAR_AGGREGATE_FIELD_SIZE = LINEAR_RECORD_FIELD_SLOT_BYTES;
 export const LINEAR_GENERIC_OBJECT_TAG = 0x10;
 
 /**

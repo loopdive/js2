@@ -64,7 +64,7 @@ const SECTIONS = [
       [
         "`ForStatement`",
         "mixed",
-        "Bare `for (;;)` and `for (init; ; incr)` ADOPTED (#3583): an omitted condition emits the constant-`true` cond buffer directly, byte-identical to the already-claimed `for (; true; )`. A function ENDING in a `for` is ADOPTED too (#5165 S1) — void functions fall out into the implicit empty return, non-void ones need `loopNeverFallsThrough` (no falsifiable condition AND no `break` binding this loop, scanned with nesting respected). Residual: a tail-position non-void loop that CAN complete normally (e.g. `while (true) { if (x) return 1; break; }`) stays legacy at `tail-loop-falls-through` — emitting `unreachable` there would trap where JS returns `undefined`.",
+        "Bare `for (;;)` and `for (init; ; incr)` ADOPTED (#3583): an omitted condition emits the constant-`true` cond buffer directly, byte-identical to the already-claimed `for (; true; )`. A function ENDING in a `for` is ADOPTED too (#5165 S1) — void functions fall out into the implicit empty return, non-void ones need `neverCompletes` (no falsifiable condition AND no `break` binding this loop, scanned with nesting respected). Residual: a tail-position non-void loop that CAN complete normally (e.g. `while (true) { if (x) return 1; break; }`) stays legacy at `tail-loop-falls-through` — emitting `unreachable` there would trap where JS returns `undefined`.",
         "#2952, #5165",
       ],
       [
@@ -76,7 +76,7 @@ const SECTIONS = [
       [
         "`WhileStatement`",
         "ir-owned",
-        "Includes a function ENDING in a `while` (#5165 S1) — same `loopNeverFallsThrough` proof as `ForStatement`.",
+        "Includes a function ENDING in a `while` (#5165 S1) — same `neverCompletes` proof as `ForStatement`.",
         "#5165",
       ],
       [

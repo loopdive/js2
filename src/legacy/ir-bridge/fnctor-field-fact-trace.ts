@@ -18,7 +18,6 @@
  * iteration, so the surviving snapshot is the post-convergence one — earlier
  * iterations' optimistic values would misattribute pins.
  */
-import { ts } from "../../ts-api.js";
 import type { IrUnitId } from "../../ir/identity.js";
 import type { AnalysisState, FieldWrite } from "../../ir/classes/fnctor-graph-model.js";
 import type { LatticeType } from "../../ir/propagate.js";
@@ -114,18 +113,6 @@ export function recordFieldFactFinal(state: AnalysisState, owner: IrUnitId, fiel
   const ownerName = ownerNameOf(state, owner);
   if (!matchesFilter(ownerName, field)) return;
   finals.set(`${owner}|${field}`, { ownerName, field, fact: formatLattice(fact) });
-}
-
-/** Test seam — the process-exit hook is not observable from a test. */
-export function resetFieldFactTrace(): void {
-  contributions.clear();
-  finals.clear();
-  plusRhs.clear();
-}
-
-/** Test seam — read the raw records. */
-export function fieldFactTraceRecords(): readonly FieldFactTraceRecord[] {
-  return [...contributions.values()];
 }
 
 export function formatFieldFactTrace(): string {

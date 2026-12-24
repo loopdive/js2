@@ -1,15 +1,23 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { FuncTypeDef, InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
+import type {
+  FuncTypeDef,
+  StructTypeDef,
+  InvocationContextSlots,
+  WasmFunction,
+} from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import { freeName } from "./function-names.js";
 import { predicateFlow } from "./predicate-flow.js";
-import { movePredicate, predicateShape, type PredicateShape } from "./predicate-entries.js";
+import type { CallTargetPlan } from "./call-target-profile.js";
+import { movePredicate, predicateShape, predicateUndefinedSource, type PredicateShape } from "./predicate-entries.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
+import { scopeScanGuardTargets } from "../../../shared/contracts/scope-scan-guard.js";
+import { CLOSURE_CAPTURE_FIELD_BASE } from "../../../runtime/wasmgc/values/closure-layouts.js";
 
 type Resources = NonNullable<InvocationContextSlots["sourceMethods"]>;
 type Allocation = Extract<NeutralInstr, { op: "record.new" }>;
@@ -25,7 +33,9 @@ type MethodTarget = Resources["targets"][number];
 interface MethodPlan {
   shape?: PredicateShape;
   sig: FuncTypeDef;
+  arity: number;
   entry?: number;
+  truthEntry?: number;
 }
 interface GuardedCall {
   target: MethodTarget;
@@ -49,12 +59,12 @@ function methodEntries(
 ) {
   const signatures = new Map<number, number>();
   const pending = new Map<number, () => WasmFunction<NeutralInstr>>();
-  function resolve(call: GuardedCall, before?: NeutralInstr, next?: NeutralInstr) {
+  function resolve(call: GuardedCall, before?: NeutralInstr, next?: NeutralInstr, shapedInput?: boolean) {
     const { plan, index, variants, arity, abi } = call;
     const { shape } = plan;
     // The final argument can stay unboxed without moving any operands. The
     // miss recreates the interned JS value for the ordinary dispatcher.
-    const input = shape?.boxedInput(arity, before) ?? false;
+    const input = shapedInput ?? shape?.boxedInput(arity, before) ?? false;
     const consume = shape?.consumes(next) ?? false;
     const mode = Number(consume) + 2 * Number(input);
     const key = 4 * arity + mode;
@@ -72,22 +82,28 @@ function methodEntries(
         });
       signatures.set(typeKey, typeIdx);
     }
-    if (shape && plan.entry === undefined && (mode || shape.repeated || [...shape.parameters].some((i) => i > arity))) {
-      plan.entry = functions.length;
-      functions.push(functions[index]!);
+    if (shape?.truthOnly && consume) {
+      plan.truthEntry ??= functions.push(functions[index]!) - 1;
+    } else if (
+      shape &&
+      plan.entry === undefined &&
+      (mode || shape.repeated || [...shape.parameters].some((i) => i > arity))
+    ) {
+      plan.entry = functions.push(functions[index]!) - 1;
     }
     // A later consumer may demand the private body. Resolve all guarded hits
     // together so a value consumer never needs to go through its public adapter.
     const funcIdx = functions.length;
     functions.push(functions[index]!);
-    pending.set(funcIdx, () =>
-      methodWrapper(
+    pending.set(funcIdx, () => {
+      const entry = shape?.truthOnly && consume ? plan.truthEntry : plan.entry;
+      return methodWrapper(
         call,
         typeIdx,
         undefinedGlobal,
-        shape && plan.entry !== undefined ? { ...shape, entry: plan.entry, consume, input } : undefined,
-      ),
-    );
+        shape && entry !== undefined ? { ...shape, entry, consume, input } : undefined,
+      );
+    });
     variants.set(key, funcIdx);
     return { funcIdx, input, consume };
   }
@@ -102,10 +118,20 @@ function methodEntries(
 
 /** Context lifting preserves the identity of closure allocations and calls. Collect
  * the exact sites during planning, including shared instruction sequences. */
-export function guardedEntrySites(resources: Resources) {
+export function guardedEntrySites(resources: Resources, profile?: CallTargetPlan) {
   const allocations = new Map<string, Allocation | null>();
   const uses = new Map<string, Set<Extract<NeutralInstr, { op: "call" }>>>();
+  const scopeTargets = new Set<string>();
+  const profiledAllocations = new Set<Allocation>();
+  const profiledTargets = new Set<string>();
   function inspect(op: NeutralInstr) {
+    if (profile) {
+      if (op.op === "record.new" && op.sourceClosure) profiledAllocations.add(op);
+      if (op.op === "call" && op.callTargetProfile) {
+        const { unitId, value } = op.callTargetProfile;
+        for (const target of profile.get(unitId)?.get(value) ?? []) profiledTargets.add(target);
+      }
+    }
     if (op.op === "record.new" && op.sourceClosure?.method) {
       const id = op.sourceClosure.method;
       const previous = allocations.get(id);
@@ -113,12 +139,13 @@ export function guardedEntrySites(resources: Resources) {
       allocations.set(id, previous === undefined || previous === op ? op : null);
     }
     if (op.op === "call" && op.prototypeMethod) {
+      for (const id of scopeScanGuardTargets(op.prototypeMethod) ?? []) scopeTargets.add(id);
       const sites = uses.get(op.prototypeMethod) ?? new Set();
       sites.add(op);
       uses.set(op.prototypeMethod, sites);
     }
   }
-  return { resources, allocations, uses, inspect };
+  return { resources, allocations, uses, scopeTargets, profiledAllocations, profiledTargets, inspect };
 }
 
 /** Only the closed GC projection reaches here, after the three ambient invocation slots have become explicit.
@@ -127,11 +154,18 @@ export function guardSourceEntries<
   M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
 >(
   mod: M,
-  { resources, allocations, uses }: ReturnType<typeof guardedEntrySites>,
+  {
+    resources,
+    allocations,
+    uses,
+    scopeTargets,
+    profiledAllocations,
+    profiledTargets,
+  }: ReturnType<typeof guardedEntrySites>,
   masks: readonly number[],
   helpers?: InvocationContextSlots["booleanDemand"],
 ): M {
-  if (!allocations.size || !uses.size) return mod;
+  if ((!allocations.size || (!uses.size && !scopeTargets.size)) && !profiledTargets.size) return mod;
   const targets = new Map(resources.targets.map((t) => [physicalFunctionIndex(mod, t.handle), t]));
   const dispatchers = new Map(resources.dispatchers.map((t) => [physicalFunctionIndex(mod, t.handle), t]));
   const entries = indexPhysicalTypes(mod.types).entries;
@@ -140,11 +174,37 @@ export function guardSourceEntries<
   const tagged = new Map<number, Carrier>();
   const replacements = new Map<NeutralInstr, NeutralInstr[]>();
   const plans = new Map<number, MethodPlan>();
+  const isUndefined = predicateUndefinedSource(mod, resources.undefinedGlobal);
   const calls = new Map<NeutralInstr, GuardedCall>();
   let nextType = entries.length;
+  const reserveCarrier = (allocation: number, base: StructTypeDef) => {
+    let carrier = tagged.get(allocation);
+    if (!carrier) {
+      carrier = { type: nextType++, field: base.fields.length };
+      types.push({
+        kind: "sub",
+        name: "__method_tag",
+        superType: allocation,
+        final: true,
+        type: {
+          kind: "struct",
+          name: "__method_tag",
+          fields: [...base.fields, { name: "__method", type: { kind: "i32" }, mutable: false }],
+        },
+      });
+      tagged.set(allocation, carrier);
+    }
+    return carrier;
+  };
+
+  const mark = (allocation: Allocation, carrier: Carrier, index: number) => {
+    const taggedAllocation = { ...allocation, type: carrier.type };
+    privateTags.set(taggedAllocation, { ...carrier, tag: index });
+    replacements.set(allocation, [{ op: "i32.const", value: index }, taggedAllocation]);
+  };
   for (const [id, allocation] of allocations) {
     const sites = uses.get(id);
-    if (!sites || !allocation) continue;
+    if ((!sites && !scopeTargets.has(id)) || !allocation) continue;
     const hint = allocation.sourceClosure!;
     const index = physicalFunctionIndex(mod, hint.target);
     const target = targets.get(index);
@@ -168,11 +228,14 @@ export function guardSourceEntries<
       continue;
     const plan: MethodPlan = plans.get(index) ?? {
       sig,
-      shape: helpers && predicateShape(mod, mod.functions[index]!.body, target.arity, helpers),
+      arity: target.arity,
+      shape: helpers && predicateShape(mod, mod.functions[index]!.body, target.arity, helpers, isUndefined),
     };
     plans.set(index, plan);
     const variants = new Map<number, number>();
-    for (const site of sites) {
+    const scopeProof = scopeTargets.has(id) && target.arity === 0 && base.fields.length === CLOSURE_CAPTURE_FIELD_BASE;
+    let selected = scopeProof ? reserveCarrier(target.allocation, base) : undefined;
+    for (const site of sites ?? []) {
       const position = physicalFunctionIndex(mod, site.funcIdx);
       const dispatcher = dispatchers.get(position);
       if (!dispatcher || dispatcher.arity > target.arity) continue;
@@ -187,22 +250,7 @@ export function guardSourceEntries<
         abi.results[0]!.kind !== "anyref"
       )
         continue;
-      let carrier = tagged.get(target.allocation);
-      if (!carrier) {
-        carrier = { type: nextType++, field: base.fields.length };
-        types.push({
-          kind: "sub",
-          name: "__method_tag",
-          superType: target.allocation,
-          final: true,
-          type: {
-            kind: "struct",
-            name: "__method_tag",
-            fields: [...base.fields, { name: "__method", type: { kind: "i32" }, mutable: false }],
-          },
-        });
-        tagged.set(target.allocation, carrier);
-      }
+      const carrier = (selected ??= reserveCarrier(target.allocation, base));
       calls.set(site, {
         target,
         index,
@@ -215,9 +263,26 @@ export function guardSourceEntries<
         plan,
         variants,
       });
-      const taggedAllocation = { ...allocation, type: carrier.type };
-      privateTags.set(taggedAllocation, { ...carrier, tag: index });
-      replacements.set(allocation, [{ op: "i32.const", value: index }, taggedAllocation]);
+    }
+    if (selected) mark(allocation, selected, index);
+  }
+  if (profiledTargets.size) {
+    for (const allocation of profiledAllocations) {
+      if (replacements.has(allocation)) continue;
+      const index = physicalFunctionIndex(mod, allocation.sourceClosure!.target);
+      const target = targets.get(index);
+      if (
+        !target?.unitId ||
+        !profiledTargets.has(target.unitId) ||
+        target.arity > 1 ||
+        target.allocation !== allocation.type
+      )
+        continue;
+      const def = entries[target.allocation]!.definition;
+      const base = def.kind === "sub" ? def.type : def;
+      if (base.kind !== "struct" || (def.kind === "sub" ? def.final : base.final || base.superTypeIdx === undefined))
+        continue;
+      mark(allocation, reserveCarrier(target.allocation, base), index);
     }
   }
   if (!replacements.size) return mod;
@@ -226,6 +291,31 @@ export function guardSourceEntries<
   const ids = canonicalTypes(types, new Map(), { id: 0 });
   const originals = new Set(ids.slice(0, entries.length));
   if (ids.slice(entries.length).some((id) => originals.has(id))) return mod;
+  const capable = (shape?: PredicateShape) => shape?.result || shape?.truthOnly;
+  // Only sites admitted to the authenticated tag guard participate. A
+  // wrapper inherits the ability to get a truth result, not a JS result kind.
+  if (helpers) {
+    const waiting = new Map<MethodPlan, Set<number>>();
+    const pending = new Set(plans.keys());
+    for (const index of pending) {
+      pending.delete(index);
+      const plan = plans.get(index)!;
+      if (capable(plan.shape)) continue;
+      const shape = predicateShape(mod, mod.functions[index]!.body, plan.arity, helpers, isUndefined, (op) => {
+        const callee = op && calls.get(op)?.plan;
+        if (!callee) return false;
+        if (capable(callee.shape)) return true;
+        const callers = waiting.get(callee) ?? new Set<number>();
+        callers.add(index);
+        waiting.set(callee, callers);
+        return false;
+      });
+      if (!shape?.truthOnly) continue;
+      plan.shape = shape;
+      for (const caller of waiting.get(plan) ?? []) pending.add(caller);
+    }
+  }
+  const returning = new Map<NeutralInstr, { call: GuardedCall; input: boolean }>();
   const methods = methodEntries(functions, resources.undefinedGlobal, (type) => {
     types.push(type);
     return nextType++;
@@ -247,32 +337,58 @@ export function guardSourceEntries<
           out.pop();
           out.push({ op: "i32.eqz" }, { op: "i32.eqz" });
         }
-        out.push({ ...op, funcIdx });
+        const guarded = { ...op, funcIdx };
+        out.push(guarded);
         if (consume) j++;
+        else if (ops[j + 1]?.op === "return") returning.set(guarded, { call, input });
       } else out.push(rewriteChildren(op, rewrite));
     }
     return out;
   }
-  const flow = helpers && predicateFlow(mod, helpers, (op) => !!calls.get(op)?.plan.shape?.result);
+  const flow =
+    helpers &&
+    predicateFlow(mod, helpers, (op) => {
+      const shape = calls.get(op)?.plan.shape;
+      return !!(shape?.result || shape?.truthOnly);
+    });
   for (const [i, fn] of mod.functions.entries()) {
     const sig = entries[fn.typeIdx]?.definition;
     const source = flow && sig?.kind === "func" ? flow(fn, sig.params.length) : fn;
     functions[i] = { ...source, body: rewrite(source.body) };
   }
-  const guards = methods.finish();
   const names = new Set(functions.map((fn) => fn.name));
-  for (const [i, { entry, shape, sig }] of plans) {
-    if (entry === undefined || !shape) continue;
-    const fn = functions[i]!;
-    const projected = movePredicate(fn, sig, shape, entry);
-    const name = freeName(names, `${fn.name}__bits`);
-    functions[i] = projected.adapter;
-    functions[entry] = { ...fn, name, exported: false, typeIdx: nextType++, body: projected.body };
-    types.push(projected.type);
+  const sources = new Map([...plans].map(([i]) => [i, functions[i]!]));
+  const pending = new Set(plans.keys());
+  const emitted = new Set<number>();
+  for (const i of pending) {
+    pending.delete(i);
+    const { entry, truthEntry, shape, sig } = plans.get(i)!;
+    if (!shape) continue;
+    const fn = sources.get(i)!;
+    for (const [target, truthOnly] of [
+      [entry, false],
+      [truthEntry, true],
+    ] as const) {
+      if (target === undefined || emitted.has(target)) continue;
+      emitted.add(target);
+      const projected = movePredicate(fn, sig, shape, target, truthOnly, (op) => {
+        if (!helpers || !truthOnly || !shape.forwarded || op.op !== "call") return;
+        const edge = returning.get(op);
+        if (!edge || !capable(edge.call.plan.shape)) return;
+        const resolved = methods.resolve(edge.call, undefined, { op: "call", funcIdx: helpers.check }, edge.input);
+        if (!resolved.consume) return;
+        pending.add(edge.call.index);
+        return { ...op, funcIdx: resolved.funcIdx };
+      });
+      const name = freeName(names, fn.name + (truthOnly ? "__truth_bits" : "__bits"));
+      if (!truthOnly) functions[i] = projected.adapter;
+      functions[target] = { ...fn, name, exported: false, typeIdx: nextType++, body: projected.body };
+      types.push(projected.type);
+    }
   }
   const context = mod.invocationContext!;
   // (#8731) A guard ends in its target's call or in its dispatcher's: a tail call enters it as it enters that one.
-  const invocationContext = { ...context, adapters: [...context.adapters, ...guards] };
+  const invocationContext = { ...context, adapters: [...context.adapters, ...methods.finish()] };
   return { ...mod, types, functions, invocationContext };
 }
 
