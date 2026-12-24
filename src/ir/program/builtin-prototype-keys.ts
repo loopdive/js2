@@ -48,7 +48,7 @@ import {
   BUFFER_CONSTRUCTORS,
   BUFFER_CREATION,
   BUFFER_GETTER_IDS,
-  BUFFER_RESIZE_METHOD,
+  BUFFER_RESIZE_METHODS,
   BUFFER_TRANSFER_METHODS,
   NAMED_BUFFER_ACCESSORS,
   ARRAY_BUFFER_PROTOTYPE_ID,
@@ -74,12 +74,14 @@ import {
   SYMBOL_PROTOTYPE_METHODS,
   BIGINT_STATICS,
   SYMBOL_STATICS,
+  GLOBAL_FUNCTION_IDS,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
   NATIVE_OBJECT_PROTOTYPE_METHODS,
   NATIVE_REALM_CATALOG,
   OBJECT_PROTOTYPE_ID,
+  REGEXP_ESCAPE_METHOD,
   REGEXP_PROTOTYPE_ID,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_METHOD,
@@ -348,9 +350,15 @@ export const FUNCTION_KINDS = [
   { family: "asyncFunction", id: ASYNC_FUNCTION_ID, prototype: ASYNC_FUNCTION_PROTOTYPE_ID, tag: "AsyncFunction" },
 ] as const;
 type FunctionKindFamily = (typeof FUNCTION_KINDS)[number]["family"];
-/** (#8571) The getters of ArrayBuffer.prototype a realm holds only where the program names them, by name. */
-export const NAMED_BUFFER_GETTERS: readonly (readonly [name: string, id: string])[] =
-  NAMED_BUFFER_ACCESSORS.ArrayBuffer.map((name) => [name, bufferGetterId("ArrayBuffer", name)]);
+/** (#8571) The getters of the buffers' prototypes a realm holds only where the program names them, by name. */
+export const NAMED_BUFFER_GETTERS = (
+  [
+    ["buffer", "ArrayBuffer"],
+    ["sharedBuffer", "SharedArrayBuffer"],
+  ] as const
+).flatMap(([family, owner]) =>
+  NAMED_BUFFER_ACCESSORS[owner].map((name) => ({ family, name, id: bufferGetterId(owner, name) })),
+);
 /**
  * (#8138) The constructors of {@link FUNCTION_KINDS} a realm holds, by the families it `holds`: both the Function
  * family (their [[Prototype]], %Function%) and their own (their `prototype`). The legalization asks it of the program's
@@ -565,11 +573,11 @@ export { TYPED_ARRAY_PROTOTYPE_ID };
 export { TYPED_ARRAY_ID } from "../../runtime/contracts/native-realm-catalog.js";
 export {
   DATA_VIEW_ACCESSES,
-  BUFFER_RESIZE_METHOD,
+  BUFFER_RESIZE_METHODS,
   BUFFER_TRANSFER_METHODS,
   DETACHED_BUFFER_MESSAGE,
   MAX_BYTE_LENGTH_KEY,
-  RESIZABLE_BUFFER_CONTRACT,
+  VARYING_BUFFER_CREATION,
   type BufferTransferMethod,
   type DataViewMethod,
 } from "../../runtime/contracts/native-realm-catalog.js";
@@ -684,8 +692,16 @@ const WHOLE_INTRINSICS: ReadonlySet<string> = new Set([
   ASYNC_ITERATOR_PROTOTYPE_ID,
   ASYNC_GENERATOR_PROTOTYPE_ID,
 ]);
+// (#8213) A named access of a global function's key seeds it on the global object, whose key table answers for one left
+// out. So the key is no reason to doubt a miss on another owner.
 const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
-  stringKeys(NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => keep(id)).flatMap(({ properties }) => properties));
+  stringKeys(
+    NATIVE_REALM_CATALOG.intrinsics
+      .filter(({ id }) => keep(id))
+      .flatMap(({ id, properties }) =>
+        id === GLOBAL_OBJECT_ID ? properties.filter((p) => !GLOBAL_FUNCTION_IDS.has(p.key.value)) : properties,
+      ),
+  );
 const ungatedCatalogKeys = catalogKeysWhere((id) => !GATED_INTRINSICS.has(id) && !WHOLE_INTRINSICS.has(id));
 const GATED_CATALOG_KEYS: readonly (readonly [readonly GatedFamily[], ReadonlySet<string>])[] = [
   ...GATED_INTRINSICS,
@@ -865,7 +881,7 @@ const ITERATOR_HELPER_NAMES = ITERATOR_HELPERS.map(([name]) => name);
  * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
  * (#8358) with the iterator helpers every iterator inherits, (#8091) with the Promise statics, whose names (`all`,
  * `resolve`) are as common; (#8154) Date.prototype's field methods; (#8423) RegExp.prototype's; (#8254) Proxy.revocable; (#8571)
- * ArrayBuffer.prototype's members held by name, its getters too, which a descriptor's `get` reads as values.
+ * the buffers' prototypes' members held by name, the getters too, which a descriptor's `get` reads as values.
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["generator", [...GENERATOR_METHODS, ...ITERATOR_HELPER_NAMES]],
@@ -878,10 +894,11 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["symbol", SYMBOL_STATICS],
   ["bigint", BIGINT_STATICS],
   ["date", DATE_FIELD_METHODS],
-  ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, REGEXP_COMPILE_METHOD]],
+  ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, REGEXP_COMPILE_METHOD, REGEXP_ESCAPE_METHOD]],
   ["proxy", PROXY_STATICS.map(([name]) => name)],
   ["globalFunction", HELD_STRING_FUNCTION_NAMES],
-  ["buffer", [...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHOD, ...NAMED_BUFFER_ACCESSORS.ArrayBuffer]],
+  ["buffer", [...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHODS.ArrayBuffer, ...NAMED_BUFFER_ACCESSORS.ArrayBuffer]],
+  ["sharedBuffer", [BUFFER_RESIZE_METHODS.SharedArrayBuffer, ...NAMED_BUFFER_ACCESSORS.SharedArrayBuffer]],
   ["disposableStack", DISPOSABLE_STACK_METHODS],
 ];
 /**
@@ -899,10 +916,14 @@ export const familiesOfMethodValue = (name: string): readonly RealmFamily[] =>
         ...FAMILY_PROTOTYPE_METHODS.filter(([, methods]) => methods.includes(name)).map(([family]) => family),
         ...(name === ERROR_STACK || name === ERROR_CAPTURE_STACK_TRACE ? (["error"] as const) : []),
       ];
+/** The names of the keyed collections' methods and statics. */
+export const COLLECTION_MEMBER_NAMES: ReadonlySet<string> = new Set(
+  KEYED_COLLECTIONS.flatMap((collection) => nativeCollectionMembers(collection).map(([name]) => name)),
+);
 export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
   ...UNGATED_VALUE_NAMES,
   ...REALM_OBJECT_ROWS.flatMap((object) => object.methods),
-  ...KEYED_COLLECTIONS.flatMap((collection) => nativeCollectionMembers(collection).map(([name]) => name)),
+  ...COLLECTION_MEMBER_NAMES,
   ...FAMILY_PROTOTYPE_METHODS.flatMap(([, methods]) => methods),
 ]);
 

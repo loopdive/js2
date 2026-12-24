@@ -146,6 +146,27 @@ export function sealedLayouts(known: KnownTypes): SealedLayouts {
   };
 }
 
+/** The values that the analysis has found in a program after about a second. */
+const SMALL = 10_000;
+
+/** Several times what the largest programs measured take, so that no program can keep the compiler busy for ever. */
+const MOST_ROUNDS = 200;
+
+/**
+ * Whether going on with an unfinished analysis can give enough layouts: not where three quarters of the constructors of
+ * a large program are refused already, since the sites of the others then mix with ordinary objects.
+ */
+export function whileLayoutsArePossible(): (flow: ProgramFlow, hasRunFromOutside: boolean) => boolean {
+  let rounds = 0;
+  return (flow, hasRunFromOutside) => {
+    if (++rounds > MOST_ROUNDS) return false;
+    if (!hasRunFromOutside || flow.growth.count < SMALL) return true;
+    const instances = instancesOf(flow);
+    const possible = instances.filter((object) => refusalOf(object) === undefined);
+    return instances.length === 0 || possible.length * 4 > instances.length;
+  };
+}
+
 const instancesOf = (flow: ProgramFlow): AbstractObject[] =>
   [...flow.objects()].filter((object) => flow.madeWith(object, "instance") === object);
 

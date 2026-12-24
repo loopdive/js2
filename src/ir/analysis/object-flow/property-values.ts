@@ -1,17 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8944) What the properties of one object hold, and since when. A statement at the top of the file that stores a
-// property replaces what earlier statements stored, for all code that can only run after it.
+// property replaces what earlier statements stored, for all code that can only run after it. One
+// that stores it only where it is missing leaves them, but the property is there.
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
 import type { Known } from "./known.js";
 import type { Cell } from "./objects.js";
+
+/** After a statement, a property has the value that it stores, or that value or an earlier one. */
+export type Certainty = "stored" | "present";
 
 interface Property {
   readonly all: Cell;
   /** The same by the moment of the store: a store in a function that can run again counts as one after the file. */
   readonly at: Map<number, Cell>;
-  /** Moments of the statements that store it for sure, or false where that proved wrong. */
-  readonly certain: Map<number, boolean>;
+  /** What the statements of the file make certain by their moment, or false where that proved wrong. */
+  readonly certain: Map<number, Certainty | false>;
 }
 
 export class PropertyValues {
@@ -31,24 +35,26 @@ export class PropertyValues {
     at.get(moment)!.add(value);
   }
 
-  /** After `add`: whether the statement that runs now stores `name` in this object and in no other; gives whether that is news. */
-  settle(name: string, isCertain: boolean): boolean {
+  /** After `add`: what the statement that runs now makes certain of `name`; gives whether less than before. */
+  settle(name: string, certainty: Certainty | false): boolean {
     const { certain } = this.#properties.get(name)!;
     const { now } = this.clock;
     const before = certain.get(now);
-    if (before === false || before === isCertain) return false;
-    certain.set(now, isCertain);
-    return before === true;
+    if (before === false || before === certainty) return false;
+    certain.set(now, certainty);
+    return before !== undefined;
   }
 
-  /** Whether a statement has stored `name` for sure before the code that is walked can run. */
-  isSettled(name: string): boolean {
-    return this.#lastBefore(name) > BEFORE_THE_FILE;
+  /** What earlier statements make certain of `name` for the code that is walked. */
+  certainty(name: string): Certainty | undefined {
+    const earlier = this.#certainBefore(name).map(([, certainty]) => certainty);
+    return earlier.includes("stored") ? "stored" : earlier[0];
   }
 
   /** What code can find that runs now or later, where no store fails. */
   current(name: string): readonly Cell[] {
-    const last = this.#lastBefore(name);
+    const stores = this.#certainBefore(name).filter(([, certainty]) => certainty === "stored");
+    const last = Math.max(BEFORE_THE_FILE, ...stores.map(([moment]) => moment));
     return [...(this.#properties.get(name)?.at ?? [])].filter(([moment]) => moment >= last).map(([, cell]) => cell);
   }
 
@@ -69,9 +75,9 @@ export class PropertyValues {
     return [...this.#properties.values()].map(({ all }) => all);
   }
 
-  #lastBefore(name: string): number {
-    const certain = [...(this.#properties.get(name)?.certain ?? [])];
-    const earlier = certain.filter(([moment, isCertain]) => isCertain && moment < this.clock.now);
-    return Math.max(BEFORE_THE_FILE, ...earlier.map(([moment]) => moment));
+  #certainBefore(name: string): [moment: number, Certainty][] {
+    const certain = this.#properties.get(name)?.certain;
+    if (!certain?.size) return [];
+    return [...certain].filter((each): each is [number, Certainty] => each[1] !== false && each[0] < this.clock.now);
   }
 }

@@ -49,11 +49,8 @@ const symbolMethod =
       rows: [heldAlone(callable(id, `[Symbol.${symbol}]`, length, `${owner} [ @@${symbol} ]`, requires))],
     };
   };
-/** The global function `name`, which `Number` holds too (§21.1.2.12-13). */
-const globalFunction = (name: string, length: number): UnlistedMembers => ({
-  properties: [reference(name, `%${name}%`)],
-  rows: [heldAlone(callable(`%${name}%`, name, length, name, ["ToString"]))],
-});
+/** The global function `name`, which `Number` holds too (§21.1.2.12-13); the catalog has its row (#8213). */
+const globalFunction = (name: string): UnlistedMembers => ({ properties: [reference(name, `%${name}%`)], rows: [] });
 
 const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%AsyncIteratorPrototype%": [symbolMethod("AsyncIteratorPrototype")("asyncDispose", 0, ["GetMethod", "Call"])],
@@ -65,8 +62,7 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   ],
   "%IteratorPrototype%": [symbolMethod("IteratorPrototype")("dispose", 0, ["GetMethod", "Call"])],
   "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
-  "%Number%": [globalFunction("parseFloat", 1), globalFunction("parseInt", 2)],
-  "%RegExp%": [method("RegExp")(["escape", 1, ["EncodeForRegExpEscape"]])],
+  "%Number%": [globalFunction("parseFloat"), globalFunction("parseInt")],
   "%Symbol.prototype%": [symbolMethod("Symbol.prototype", false)("toPrimitive", 1, ["ThisSymbolValue"])],
 };
 
@@ -81,7 +77,8 @@ export const UNLISTED_MEMBER_ROWS: readonly NativeRealmIntrinsic[] = Object.valu
 /** The constructors whose rows, with their prototypes', list every own key once the members above are added. */
 const COMPLETE_CONSTRUCTORS = [
   ...["Array", "ArrayBuffer", "BigInt", "Boolean", "DataView", "Date", "Function", "Map", "Number", "Object"],
-  ...["Promise", "RegExp", "Set", "String", "Symbol", "WeakMap", "WeakSet", "TypedArray"],
+  ...["Promise", "RegExp", "Set", "String", "Symbol", "TypedArray"],
+  ...["WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry"],
   ...["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array"],
   ...["Float32Array", "Float64Array"],
 ];

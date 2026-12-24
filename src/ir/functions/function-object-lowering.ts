@@ -20,6 +20,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "../ast-lowering-plans.js";
 import type { IrFunctionMemberClosures } from "./function-member-closure-plan.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
+import { accumulateArray } from "../arrays/array-accumulation.js";
 import { IR_CLOSURE_APPLY_ARGUMENTS, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import { functionInstanceName, propertyKeyFunctionName } from "../../shared/named-evaluation.js";
 import { expectedArgumentCountOfParams } from "../../shared/function-expected-argument-count.js";
@@ -44,7 +45,7 @@ import { asVal, irDynamic, irVal, type IrClosureSignature, type IrType, type IrV
 import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 import { describeIrType } from "../describe-ir-type.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { type IdentifierRead, realmIntrinsicRead } from "../bindings/identifier-read.js";
+import { type IdentifierRead, readsGlobalFunction, realmIntrinsicRead } from "../bindings/identifier-read.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
@@ -56,7 +57,7 @@ import {
   onPreparedDynamicLane,
   type LaneResolver,
 } from "./prepared-lane.js";
-import { spreadArgumentList, spreadArguments } from "./spread-arguments.js";
+import { spreadArgumentList } from "./spread-arguments.js";
 
 export { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane, type LaneResolver };
 
@@ -567,7 +568,7 @@ export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObject
       `ir/from-ast: dynamic construct spread argument escaped selection (${cx.funcName})`,
     );
   }
-  const { array } = spreadArguments(cx.builder, args, lower);
+  const { array } = accumulateArray(cx.builder, args, lower);
   return cx.builder.emitCall(irRuntimeFuncRef(CONSTRUCT_SPREAD_HELPER), [callee, array], irDynamic())!;
 }
 
@@ -683,6 +684,7 @@ export function readsDynamicGlobal(node: ts.Identifier, resolver: IrFromAstResol
   if (!createsFunctionObjects(resolver)) return false;
   return (
     resolver?.resolveModuleBinding?.(node)?.type.kind === "dynamic" ||
+    readsGlobalFunction(node, resolver) ||
     realmIntrinsicRead(node, resolver) !== undefined ||
     resolver?.readsScriptVarProperty?.(node) === true ||
     resolver?.unboundGlobalName?.(node) === "global-object"

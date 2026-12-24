@@ -3,10 +3,10 @@
 // (#8869) The objects a file creates, one for each place that creates them, and what is stored in their properties.
 import type ts from "typescript";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
-import type { Fields, Start } from "./constructor-fields.js";
+import { bothFields, type Fields, type Start } from "./constructor-fields.js";
 import { join, type Known, NONE, objectsOf, type Open, openPart, type Type, UNDEFINED } from "./known.js";
 
-import { PropertyValues } from "./property-values.js";
+import { type Certainty, PropertyValues } from "./property-values.js";
 
 /** Counts every value that arrives at a place it had not reached: the analysis is done when a round adds none. */
 export class Growth {
@@ -216,17 +216,20 @@ export class AbstractObject {
     this.always(name);
   }
 
-  /** The same for all that a constructor stores first, which can turn out to be less than it looked like. */
+  /**
+   * The same for all that a constructor stores first, which can turn out to be less than it looked like. Two calls in one
+   * round can give different fields; only those of both stay, or the rounds would go on for ever.
+   */
   startWith(names: Fields): void {
     const before = this.#start ?? "all";
-    const isLess = names !== "all" && (before === "all" || [...before].some((name) => !names.has(name)));
-    if (isLess) this.progress.growth.count++;
-    this.#start = names;
+    const start = bothFields(before, names);
+    if (start !== "all" && (before === "all" || start.size < before.size)) this.progress.growth.count++;
+    this.#start = start;
   }
 
-  /** The statement that runs now stores the property, where `isCertain`: in this object and in no other. */
-  settle(name: string, isCertain: boolean): void {
-    if (this.#properties.settle(name, isCertain)) this.progress.growth.count++;
+  /** What the statement that runs now makes certain of the property: nothing where it may store in another object. */
+  settle(name: string, certainty: Certainty | false): void {
+    if (this.#properties.settle(name, certainty)) this.progress.growth.count++;
   }
 
   remove(key: Key): void {
@@ -275,7 +278,8 @@ export class AbstractObject {
   /** Whether an object that inherits from this one can find something here under `name`. */
   offers(name: string): boolean {
     const isStored = this.#properties.get(name) !== undefined || this.isFixed(name);
-    const others = this.#others.types.size > 0 || this.#others.open !== undefined;
+    const unspelled = isIndexName(name) ? [this.#others, this.elements] : [this.#others];
+    const others = unspelled.some(({ types, open }) => types.size > 0 || open !== undefined);
     return isStored || others || this.shape.inherent?.(name) !== undefined;
   }
 
@@ -300,10 +304,14 @@ export class AbstractObject {
     return ![...this.chain()].some((above) => above !== this && above.isFixed(name));
   }
 
-  /** A statement has stored it, which nothing can have kept from doing so. */
+  /** A statement has seen to it that the object itself has the property, which nothing can have kept from doing so. */
   #isSettled(name: string): boolean {
-    const isRefused = [...this.chain()].some((each) => each.isFixed(name));
-    return this.#properties.isSettled(name) && this.shape.inherent?.(name) === undefined && !isRefused;
+    const certainty = this.#properties.certainty(name);
+    if (!certainty || this.shape.inherent?.(name) !== undefined) return false;
+    // A condition that finds the value of a prototype keeps the statement from storing one in the object itself.
+    const isFound = (each: AbstractObject): boolean =>
+      certainty === "present" && (each.prototypes.open !== undefined || (each !== this && each.offers(name)));
+    return ![...this.chain()].some((each) => each.isFixed(name) || isFound(each));
   }
 
   isRemoved(name: string): boolean {

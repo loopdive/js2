@@ -1,0 +1,85 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8948) Runs a program whose sealed constructors have structs, and compares its answer with the JS engine's. Without
+ * structs the same program is what it was before, which the tests of those features cover.
+ */
+import { createContext, runInContext } from "node:vm";
+import { expect, vi } from "vitest";
+import * as facts from "../../src/ir/classes/sealed-facts.js";
+import { compile } from "../../src/test262/test262-prepared-entry.js";
+
+/** `no-calls`: no call is known to run one function. `wrong`: the claim that nothing but instances of sealed constructors reaches any access of one. */
+type Claims = "real" | "none" | "no-calls" | "wrong";
+
+const structs = { claims: "real" as Claims, names: [] as string[], calls: [] as string[] };
+const { sealedFacts } = facts;
+vi.spyOn(facts, "sealedFacts").mockImplementation((source, known) => {
+  const real = sealedFacts(source, known);
+  if (structs.claims === "none") return { ...real, constructors: [] };
+  structs.names = real.constructors.map(({ layout }) => layout.name).sort();
+  if (structs.claims === "no-calls") return { ...real, calls: new Map() };
+  structs.calls = [...new Set([...real.calls.keys()].map(({ expression }) => expression.getText()))].sort();
+  if (structs.claims === "real") return real;
+  const accesses = new Map([...real.accesses].map(([node, access]) => [node, { ...access, hasOtherReceivers: false }]));
+  return { ...real, accesses };
+});
+
+const OPTIONS = {
+  fileName: "sealed.ts",
+  allowJs: true,
+  skipSemanticDiagnostics: true,
+  target: "standalone",
+  // The reader's `export` makes it a module, whose code would be strict, unlike the engine's script.
+  inferModuleStrictArguments: false,
+  wholeProgram: { kind: "prepared-program-required", version: 1 },
+} as const;
+
+/** The program's `test()` gives a string; the module answers it one unit at a time. */
+const READER = `
+var __text;
+export function unit(i: number): number { if (i === 0) __text = String(test()); return i < __text.length ? __text.charCodeAt(i) : -1; }`;
+
+/** What the compiled `test()` gives. */
+async function answerOf(source: string, claims: Claims): Promise<string> {
+  structs.claims = claims;
+  structs.names = [];
+  structs.calls = [];
+  const result = await compile(source + READER, { ...OPTIONS } as never);
+  expect(result.success, result.success ? "" : JSON.stringify(result.errors)).toBe(true);
+  const { exports } = (await WebAssembly.instantiate(result.binary as BufferSource, {})).instance;
+  const unit = exports.unit as (i: number) => number;
+  let answer = "";
+  for (let i = 0, code = unit(0); code >= 0; code = unit(++i)) answer += String.fromCharCode(code);
+  return answer;
+}
+
+/** What the compiled `test()` gives, and the constructors that the compiler made structs for. */
+export async function run(source: string, claims: Claims = "real"): Promise<{ answer: string; sealed: string[] }> {
+  return { answer: await answerOf(source, claims), sealed: structs.names };
+}
+
+const engineAnswerOf = (source: string): string => String(runInContext(`${source}\ntest()`, createContext({})));
+
+/** The program answers as in the JS engine, with the instances of `sealed` as structs. */
+export async function check(source: string, sealed: readonly string[]): Promise<void> {
+  expect(await run(source)).toEqual({ answer: engineAnswerOf(source), sealed });
+}
+
+/** The program answers as in the JS engine, with exactly the calls of `calls` direct and with none. */
+export async function checkCalls(source: string, calls: readonly string[]): Promise<void> {
+  const expected = engineAnswerOf(source);
+  expect(await answerOf(source, "real")).toBe(expected);
+  expect(structs.calls).toEqual([...calls].sort());
+  expect(await answerOf(source, "no-calls")).toBe(expected);
+}
+
+export const POINT = `
+function P(x, y) { this.x = x; this.y = y; }
+P.prototype.add = function (o) { return new P(this.x + o.x, this.y + o.y); };
+P.prototype.who = function () { return "P"; };
+`;
+export const REPORT = `
+var out = [];
+function t(f) { try { out.push(String(f())); } catch (e) { out.push(e instanceof TypeError ? "TypeError" : "other"); } }
+function id(v) { return v; }
+`;

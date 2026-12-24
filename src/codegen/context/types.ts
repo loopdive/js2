@@ -4044,6 +4044,8 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
   needsToUint32: boolean;
   /** Map from class name → class AST declaration node */
   classDeclarationMap: Map<string, ts.ClassDeclaration | ts.ClassExpression>;
+  /** (#8932) Structs registered for an `interface` or object type alias of the program. */
+  declaredRecordNames: Set<string>;
   /**
    * (#4646) Declarations whose constructor/method bodies `compileClassBodies`
    * has already emitted, keyed by the DECLARATION NODE.
