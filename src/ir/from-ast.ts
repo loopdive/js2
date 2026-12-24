@@ -67,6 +67,7 @@ import {
   bufferInteger,
   isPresentBufferInteger,
   lowerBufferInteger,
+  lowerMissingEquality,
   lowerNumberBufferFill,
   lowerNumberBufferRead,
   lowerNumberBufferStore,
@@ -15114,9 +15115,8 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   //     native strings — strict equality: `null !== undefined` is true too):
   //     constant fold, evaluating the operand for side effects.
   //   - anything else (boxed / union / dynamic): clean demote.
-  const undefCompare = tryLowerUndefinedCompare(expr, op, cx);
-  if (undefCompare !== null) return undefCompare;
-
+  const compared = tryLowerUndefinedCompare(expr, op, cx) ?? lowerMissingEquality(expr, numberBufferHost(cx));
+  if (compared !== undefined) return compared;
   const additive = op === ts.SyntaxKind.PlusToken ? provenAdditiveOperands(expr, cx) : UNPROVEN_ADDITION;
 
   // (#3741) i32 fast paths that need to choose the OPERANDS' representation:
