@@ -90,6 +90,18 @@ Reflect.setPrototypeOf(C.prototype, { deep: 4 }); put(deep(c)); put(deep(c)); pu
 Object.setPrototypeOf(C.prototype, B.prototype); put(deep(c)); put(typeof mid(c));`,
   ],
   [
+    "a method is read before the first field is written, and the object without a field changes",
+    `function make() { return function () { this.initialize.apply(this, arguments); }; }
+var kinds = [make(), make(), make()];
+for (var k = 0; k < 3; k++) kinds[k].prototype = { r: 0, k: k, initialize: function (r) { if (r) this.r = r; this.s = this.k; } };
+function sum(o) { return o.r + o.s; }
+var total = 0; for (var i = 0; i < 120; i++) total += sum(new kinds[i % 3](i % 5)); put(total);
+function E() {} E.prototype.m = "m"; function m(o) { return o.m; }
+var e = new E(); put(m(e)); put(m(e)); e.m = 1; put(m(e)); delete e.m; put(m(e)); put(m(new E()));
+var x = new E(); put(m(x)); Object.defineProperty(x, "m", { get: function () { return "got"; } }); put(m(x)); put(m(new E())); put(m(x));
+var y = new E(); for (i = 0; i < 12; i++) y["k" + i] = i; put(m(y)); y.m = 2; put(m(y)); put(m(new E())); put(m(y));`,
+  ],
+  [
     "an array in a variable, while its elements are dense and after, and as a prototype",
     `var list = [1, 2]; list.x = "own";
 function size() { return list.length; }
