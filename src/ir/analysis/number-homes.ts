@@ -26,7 +26,7 @@ export const isCarrier = (type: IrType | null | undefined): boolean =>
   type?.kind === "val" && type.val.kind === "externref" && !type.typeRef;
 
 /** Tests of a carrier that every Number answers with no. */
-export const NOT_A_NUMBER_TESTS: ReadonlySet<string> = new Set([
+const NOT_A_NUMBER_TESTS: ReadonlySet<string> = new Set([
   "js.value.is_string",
   "js.value.is_boolean",
   "js.value.is_function",
