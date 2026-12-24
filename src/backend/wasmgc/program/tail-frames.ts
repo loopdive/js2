@@ -78,7 +78,12 @@ export function replaceTailFrames<M extends Module>(mod: M): M {
       if (replaced) leaving.add(f);
       return replaced;
     };
-    const body = replaceTailCalls(fn.body, false, { leaves: (op) => op.properTail === true, replace });
+    // A method the profile inlined into `f` leaves its region by a branch.
+    const body = replaceTailCalls(fn.body, false, {
+      leaves: (op) => op.properTail === true,
+      replace,
+      throughBranches: true,
+    });
     if (leaving.has(f)) functions[f] = { ...fn, body };
   }
   if (leaving.size === 0) return mod;

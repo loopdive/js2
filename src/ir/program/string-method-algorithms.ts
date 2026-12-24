@@ -16,12 +16,14 @@ import {
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
-import { codePointAt } from "./dynamic-string-code-point.js";
+import { codePointAt, stringAt } from "./dynamic-string-code-point.js";
 import { stringConcat } from "./dynamic-string-concat.js";
 import { createHtml } from "./dynamic-string-html.js";
+import { pad } from "./dynamic-string-pad.js";
 import { repeat } from "./dynamic-string-repeat.js";
 import { replace, replaceAll } from "./dynamic-string-replace.js";
 import { split } from "./dynamic-string-split.js";
+import { isWellFormed, toWellFormed } from "./dynamic-string-well-formed.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { regexpMatchOrSearch } from "./dynamic-regexp-test.js";
@@ -52,6 +54,8 @@ interface NativeStringMethod {
   readonly args: readonly Argument[];
   readonly defaultLocaleOnly?: boolean;
   readonly native: OrdinaryObjectRuntimeFeature;
+  /** The callable takes the native string itself, not its carrier. */
+  readonly takesText?: true;
   /**
    * What the callable answers: a string, an index (an i32), a code unit (a Number, NaN past the end), a Boolean (an
    * i32), or an index whose answer is whether it was found (`found`, at least 0).
@@ -81,9 +85,11 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   trimEnd: { args: [], native: "js.object.string-trim-end", answer: "string" },
   indexOf: { args: ["string", "position"], native: "js.object.string-index-of", answer: "index" },
   lastIndexOf: { args: ["string", "last"], native: "js.object.string-last-index-of", answer: "index" },
-  charCodeAt: { args: ["position"], native: "js.object.string-char-code-at", answer: "code-unit" },
+  charCodeAt: { args: ["position"], native: "js.object.string-char-code-at", takesText: true, answer: "code-unit" },
   // §22.1.3.4 (`dynamic-string-code-point.ts`).
   codePointAt: { algorithm: codePointAt },
+  // (#9144) §22.1.3.1.
+  at: { algorithm: stringAt },
   // §22.1.3.25: the callable clamps both positions and orders them.
   substring: { args: ["position", "bound"], native: "js.object.string-substring", answer: "string" },
   // §22.1.3.2: empty where the position is no index.
@@ -134,10 +140,16 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   endsWith: { rejectsRegExp: true, args: ["string", "bound"], native: "js.object.string-ends-with", answer: "boolean" },
   // §22.1.3.18 (`dynamic-string-repeat.ts`).
   repeat: { algorithm: repeat, answer: "string" },
+  // (#9144) §22.1.3.10, §22.1.3.31 (`dynamic-string-well-formed.ts`).
+  isWellFormed: { algorithm: isWellFormed },
+  toWellFormed: { algorithm: toWellFormed, answer: "string" },
   // (#8411) §22.1.3.14 (`regexp-match-all.ts`).
   matchAll: { algorithm: stringMatchAll },
   // (#8429) §22.1.3.20 (`dynamic-string-replace.ts`).
   replaceAll: { algorithm: replaceAll },
+  // (#9135) `dynamic-string-pad.ts`.
+  padStart: { algorithm: pad(true), answer: "string" },
+  padEnd: { algorithm: pad(false), answer: "string" },
   // (#8588) §B.2.2.2–§B.2.2.14: CreateHTML of each method's tag (`dynamic-string-html.ts`).
   ...(Object.fromEntries(
     STRING_HTML_METHOD_NAMES.map((name): [StringHtmlMethod, AlgorithmStringMethod] => [
@@ -251,7 +263,7 @@ function nativeRow(
     const operands = method.operands?.(p, args, p.length(text)) ?? args;
     const isResult = method.answer === "string" || (method.answer === "boolean" && form === "truth");
     const answer = isResult ? result : b.fresh();
-    body.push(realmCall(method.native, [ref, ...operands], answer));
+    body.push(realmCall(method.native, [method.takesText ? text : ref, ...operands], answer));
     if (isResult) return body;
     if (form === "truth") {
       isFound(p, answer, result);

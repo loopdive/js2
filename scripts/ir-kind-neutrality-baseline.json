@@ -1,16 +1,16 @@
 {
-  "generated": "2026-12-23",
+  "generated": "2026-12-24",
   "populationRule": "A kind is in scope iff it is the `readonly kind` discriminant of a top-level `export interface` that is an arm of the `IrInstr` or `IrTerminator` union in src/ir/nodes.ts. Excluded: the symbolic-reference types IrFuncRef/IrGlobalRef/IrTypeRef (kinds func/global/type) and every inline union member of a payload type. See scripts/check-ir-kind-neutrality.mjs.",
   "ratchet": {
     "unresolved": 3,
     "jsInCore": 0
   },
   "counts": {
-    "total": 104,
-    "neutral": 58,
+    "total": 105,
+    "neutral": 59,
     "js": 43,
     "unresolved": 3,
-    "core": 61,
+    "core": 62,
     "dialect": 43,
     "jsInCore": 0,
     "residuals": 8
@@ -534,6 +534,13 @@
       "declaredAt": "src/ir/core/nodes.ts#IrInstrLabeledBlock",
       "why": "A break-only labeled frame lowering to one Wasm block.",
       "evidence": ["src/ir/core/nodes.ts#4b86611fcbef"]
+    },
+    "loop.param": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrLoopParam",
+      "why": "A value that a loop carries from one pass to the next, of any IR type.",
+      "evidence": ["src/ir/core/nodes.ts#f7e6c2f10b21"]
     },
     "object.get": {
       "verdict": "neutral",

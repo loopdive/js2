@@ -90,6 +90,19 @@ function unaryInputs(): number[] {
     2.4375,
     2 ** -27,
     2 ** -57,
+    // Where expm1, log1p and the hyperbolic functions change their form (#8996).
+    2 ** -54,
+    2 ** -29,
+    2 ** 28,
+    2 ** 53,
+    0.292893648147583,
+    0.4142136573791504,
+    2.000001907348633,
+    14.2,
+    22,
+    38.81622314453125,
+    709.7822265625,
+    710.4758600739439,
     2 ** 66,
   ];
   const inputs = [NaN, Infinity, -Infinity, -0, 709.78, -745.13, 1e-5, 1e-4, 20, -20, 0.1, 0.3, 1e22];
@@ -251,9 +264,15 @@ const POW_SPELLINGS: readonly Pick<Subject, "entry" | "expression" | "node">[] =
   { entry: "exponentiation", expression: "x ** y", node: (x, y) => x! ** y! },
 ];
 
+// prettier-ignore
+const UNARY_MEMBERS = [
+  "exp", "log", "round", "sign", "atan", "asin", "acos",
+  "expm1", "log1p", "log2", "log10", "cbrt", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
+] as const;
+
 const unarySubject =
   (inputs: readonly Args[]) =>
-  (member: "exp" | "log" | "round" | "sign" | "atan" | "asin" | "acos" | "sin" | "cos" | "tan"): Subject => ({
+  (member: (typeof UNARY_MEMBERS)[number] | "sin" | "cos" | "tan"): Subject => ({
     label: `Math.${member}`,
     entry: member,
     expression: `Math.${member}(x)`,
@@ -263,7 +282,7 @@ const unarySubject =
   });
 
 const SUBJECTS: readonly Subject[] = [
-  ...(["exp", "log", "round", "sign", "atan", "asin", "acos"] as const).map(unarySubject(unary)),
+  ...UNARY_MEMBERS.map(unarySubject(unary)),
   ...(["sin", "cos", "tan"] as const).map(unarySubject(reduced)),
   {
     label: "Math.atan2",

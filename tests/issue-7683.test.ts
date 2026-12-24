@@ -14,7 +14,6 @@ import {
   asBlockId,
   asValueId,
   forEachInstrDeep,
-  irVal,
   verifyIrFunction,
   type IrBinop,
   type IrFunction,
@@ -24,103 +23,22 @@ import {
 import { ProgramRanges } from "../src/ir/analysis/program-ranges.js";
 import { narrowIntegers } from "../src/ir/passes/narrow-integers.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
-import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
-
-const irIdentities = createTestIrFunctionIdentityFactory("issue-7683");
-const F64 = irVal({ kind: "f64" });
-const BOOL = irVal({ kind: "i32" });
-const LOOP = 0 as IrLabelId;
-
-const num = (id: number, value: number): IrInstr => ({
-  kind: "const",
-  value: { kind: "f64", value },
-  result: asValueId(id),
-  resultType: F64,
-});
-const read = (id: number, slotIndex = 0): IrInstr => ({
-  kind: "slot.read",
-  slotIndex,
-  result: asValueId(id),
-  resultType: F64,
-});
-const write = (value: number, slotIndex = 0): IrInstr => ({
-  kind: "slot.write",
-  slotIndex,
-  value: asValueId(value),
-  result: null,
-  resultType: null,
-});
-const bin = (id: number, op: IrBinop, lhs: number, rhs: number): IrInstr => ({
-  kind: "binary",
-  op,
-  lhs: asValueId(lhs),
-  rhs: asValueId(rhs),
-  result: asValueId(id),
-  resultType: op === "f64.add" || op === "f64.sub" ? F64 : BOOL,
-});
-const ifStmt = (cond: number, then: IrInstr[], otherwise: IrInstr[] = []): IrInstr => ({
-  kind: "if.stmt",
-  cond: asValueId(cond),
-  then,
-  else: otherwise,
-  result: null,
-  resultType: null,
-});
-const jump = (mode: "break" | "continue"): IrInstr => ({
-  kind: "br.label",
-  label: LOOP,
-  mode,
-  result: null,
-  resultType: null,
-});
-const whileLoop = (cond: IrInstr[], condValue: number, body: IrInstr[], postCond = false): IrInstr => ({
-  kind: "while.loop",
-  cond,
-  condValue: asValueId(condValue),
-  body,
-  postCond,
-  loopLabel: LOOP,
-  result: null,
-  resultType: null,
-});
-const forLoop = (cond: IrInstr[], condValue: number, body: IrInstr[], update: IrInstr[]): IrInstr => ({
-  kind: "for.loop",
-  cond,
-  condValue: asValueId(condValue),
-  body,
-  update,
-  loopLabel: LOOP,
-  result: null,
-  resultType: null,
-});
-
-const inTry = (body: IrInstr[]): IrInstr[] => [{ kind: "try", body, result: null, resultType: null } as IrInstr];
-/** A `switch` that keeps its discriminant in `discSlot`. */
-const switchOn = (discSlot: number, body: IrInstr[]): IrInstr =>
-  ({
-    kind: "switch",
-    disc: asValueId(90),
-    discSlot,
-    tests: [null],
-    bodies: [body],
-    breakLabel: 7 as IrLabelId,
-    result: null,
-    resultType: null,
-  }) as IrInstr;
-
-function fn(instrs: IrInstr[], slotCount = 1): IrFunction {
-  return {
-    ...irIdentities.next("f"),
-    params: [{ value: asValueId(90), type: F64, name: "n" }],
-    resultTypes: [],
-    slots: Array.from({ length: slotCount }, (_, index) => ({ index, name: `s${index}`, type: { kind: "f64" } })),
-    blocks: [
-      { id: asBlockId(0), blockArgs: [], blockArgTypes: [], instrs, terminator: { kind: "return", values: [] } },
-    ],
-    exported: false,
-    valueCount: 100,
-  } as IrFunction;
-}
+import {
+  F64,
+  BOOL,
+  LOOP,
+  num,
+  read,
+  write,
+  bin,
+  ifStmt,
+  jump,
+  whileLoop,
+  forLoop,
+  inTry,
+  switchOn,
+  fn,
+} from "./helpers/slot-ir.js";
 
 const reaching = (f: IrFunction, readId: number): SlotDef => slotSsaOf(f)!.reaching.get(asValueId(readId))!;
 
@@ -459,7 +377,7 @@ describe("#7683 narrowing pass end to end (Prepared standalone)", () => {
   ])("%s computes what JavaScript computes, with an i32 counter", async (_name, body, expected) => {
     const { result, wat } = await runPrepared(`export function run(): number { ${body} }`);
     expect(result).toBe(expected);
-    expect(wat).toMatch(/\(local \$\$slot_i i32\)/);
+    expect(wat).toMatch(/\(local \$\$loop_i i32\)/);
   });
 
   it("leaves a counter with an unproven bound in f64", async () => {
@@ -467,6 +385,6 @@ describe("#7683 narrowing pass end to end (Prepared standalone)", () => {
       function count(n: number): number { let c = 0; for (let i = 0; i < n; i = i + 1) { c = c + 1; } return c; }
       export function run(): number { return count(7.5); }`);
     expect(result).toBe(8);
-    expect(wat).toMatch(/\(local \$\$slot_i f64\)/);
+    expect(wat).toMatch(/\(local \$\$loop_i f64\)/);
   });
 });

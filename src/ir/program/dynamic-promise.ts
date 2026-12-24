@@ -18,7 +18,13 @@ import {
   newPromiseCapability,
   speciesConstructor,
 } from "./dynamic-promise-capability.js";
-import { createResolvingFunctions, reactTo, enqueueThenableJob, settlePromise } from "./dynamic-promise-jobs.js";
+import {
+  createResolvingFunctions,
+  enqueueThenableJob,
+  isPromise,
+  reactTo,
+  settlePromise,
+} from "./dynamic-promise-jobs.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import {
   REALM_TYPE_ERROR,
@@ -178,18 +184,16 @@ function performThen(
 /** `then` behind IsPromise's TypeError, with NewPromiseCapability of the promise's SpeciesConstructor. */
 function then(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, receiver } = call;
-  const [state, none, isPromise, ctor, capability] = Array.from({ length: 5 }, b.fresh);
+  const [state, valid, ctor, capability] = Array.from({ length: 4 }, b.fresh);
   const perform: Arm = (r) => [
     ...speciesConstructor(b, instr, receiver, ctor),
     ...newPromiseCapability(b, instr, ctor, capability),
     ...performThen(b, call, state, capability, r),
   ];
   return [
-    realmCall("js.object.promise-state", [receiver], state),
-    numberConst(PROMISE_STATE.none, none),
-    { kind: "binary", op: "f64.ne", lhs: state, rhs: none, result: isPromise, resultType: BOOLEAN },
+    ...isPromise(b, receiver, state, valid),
     b.branch(
-      isPromise,
+      valid,
       perform,
       (r) => typeErrorAnswer(b, instr, "Method Promise.prototype.then called on incompatible receiver", r),
       result,

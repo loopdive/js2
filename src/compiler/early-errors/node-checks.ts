@@ -14,7 +14,7 @@ import {
   isVarDeclarationList,
 } from "../../shared/var-declaration-lists.js";
 import type { EarlyErrorContext } from "./context.js";
-import { refuseMisplacedAwait } from "./misplaced-await.js";
+import { refuseMisplacedAwait, reservesAwait } from "./misplaced-await.js";
 import { registerModuleNameChecks } from "./module-names.js";
 import { registerLegacyOctalChecks } from "./legacy-octals.js";
 import { registerRequiredSyntaxChecks } from "./required-syntax.js";
@@ -44,6 +44,7 @@ import {
   isInvalidAssignmentTarget,
   isStatementPosition,
   isStrictMode,
+  LINE_TERMINATOR,
   isUsingDeclarationStatement,
   STRICT_RESERVED_WORDS,
 } from "./predicates.js";
@@ -318,7 +319,7 @@ on([ts.SyntaxKind.ArrowFunction], (ctx, node) => {
       let textBetween = ctx.sourceFile.text.substring(paramsEnd, arrowStart);
       const closeParen = textBetween.lastIndexOf(")");
       if (closeParen !== -1) textBetween = textBetween.slice(closeParen + 1);
-      if (/[\r\n\u2028\u2029]/.test(textBetween)) {
+      if (LINE_TERMINATOR.test(textBetween)) {
         ctx.addError(node, "Arrow function parameters and '=>' must be on the same line");
       }
     }
@@ -1584,16 +1585,15 @@ on([ts.SyntaxKind.ClassStaticBlockDeclaration], (ctx, node) => {
 on([ts.SyntaxKind.AwaitExpression], (ctx, node) => {
   if (ts.isAwaitExpression(node)) {
     const operand = node.expression;
-    if (ts.isIdentifier(operand) && operand.text === "") {
-      if (isInsideAsyncFunction(node) || isInsideClassStaticBlock(node)) {
-        ctx.addError(node, "'await' is not allowed as an identifier in this context");
-      }
+    const isReserved = reservesAwait(node);
+    if (isReserved && ts.isIdentifier(operand) && operand.text === "") {
+      ctx.addError(node, "'await' is not allowed as an identifier in this context");
     }
     // Also check await: label pattern (TS parses await: as AwaitExpression + colon).
     // Don't flag if the await is inside a ConditionalExpression (ternary ? await x : y)
     // — the trailing colon there is the ternary's, not a label colon (mirrors the
     // identical yield-as-label guard below).
-    if (isInsideAsyncFunction(node) || isInsideClassStaticBlock(node)) {
+    if (isReserved) {
       const endPos = node.end;
       const afterText = ctx.sourceFile.text.substring(endPos, endPos + 5).trimStart();
       if (afterText.startsWith(":")) {
@@ -1630,8 +1630,7 @@ on([ts.SyntaxKind.YieldExpression], (ctx, node) => {
   if (ts.isYieldExpression(node) && node.asteriskToken && isInsideGeneratorFunction(node)) {
     const yieldEnd = node.getStart(ctx.sourceFile) + 5; // length of "yield"
     const starStart = node.asteriskToken.getStart(ctx.sourceFile);
-    const textBetween = ctx.sourceFile.text.substring(yieldEnd, starStart);
-    if (/[\r\n\u2028\u2029]/.test(textBetween)) {
+    if (LINE_TERMINATOR.test(ctx.sourceFile.text.substring(yieldEnd, starStart))) {
       ctx.addError(node, "A newline may not precede the '*' token in a yield expression");
     }
   }
