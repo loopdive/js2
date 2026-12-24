@@ -16,7 +16,8 @@ import { iteratorConcat } from "./dynamic-iterator-concat.js";
 import { HELPER_METHODS } from "./dynamic-lazy-iterators.js";
 import { WRAPPER_METHODS, iteratorFrom } from "./dynamic-iterator-from.js";
 import { iteratorHelper, type Helper } from "./dynamic-iterator-helper-calls.js";
-import { helperKinds, reachesLazyIterator } from "./dynamic-iterator-helper-object.js";
+import { helperKinds, reachesIteratorMethod } from "./dynamic-iterator-helper-object.js";
+import { ARRAY_NAMED_HELPERS } from "../../shared/contracts/iterator-members.js";
 import { EAGER_HELPERS } from "./dynamic-iterator-helpers.js";
 import { LAZY_HELPERS } from "./dynamic-lazy-helpers.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
@@ -255,7 +256,7 @@ const iteratorHelperRung = (name: string, helper: Helper, named: Pick<BuiltinRun
  * often an Array's, whose sites would each hold one.
  */
 function lazyIteratorRungs(objects: ProgramObjects): BuiltinRung[] {
-  const [kinds, wraps] = [helperKinds(objects), reachesLazyIterator(objects, "from")];
+  const [kinds, wraps] = [helperKinds(objects), reachesIteratorMethod(objects, "from")];
   const methodsOf = (kind: LazyIteratorKind, algorithms: Readonly<Record<LazyIteratorMethod, Algorithm>>) =>
     LAZY_ITERATOR_METHODS.map((name) => identityRung(lazyIteratorMethodId(kind, name), algorithms[name], {}));
   return [
@@ -641,7 +642,14 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "lazyIterator") ? lazyIteratorRungs(objects) : []),
     // (#8358) %IteratorPrototype%'s helpers.
     ...(reachesIteratorPrototype(program)
-      ? Object.entries(EAGER_HELPERS).map(([name, helper]) => iteratorHelperRung(name, helper, { name }))
+      ? Object.entries(EAGER_HELPERS).flatMap(([name, helper]) =>
+          // (#9039) Without a name, like the lazy ones: an Array's sites would each hold the body.
+          !ARRAY_NAMED_HELPERS.has(name)
+            ? [iteratorHelperRung(name, helper, { name })]
+            : reachesIteratorMethod(objects, name)
+              ? [iteratorHelperRung(name, helper, {})]
+              : [],
+        )
       : []),
     // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`, where the source spells its key.
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
