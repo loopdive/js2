@@ -7,8 +7,9 @@
  * replaced: by a function's answer (`regexp-function-replace.ts`) or a template's text (`get-substitution.ts`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { appendAt, createDataElement, emptyArray, getIndex, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { appendAt, emptyArray, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { INDEX, VALUE, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, operand } from "./dynamic-realm-calls.js";
@@ -119,7 +120,7 @@ const firstMatch =
       ...emptyArray(b, results),
       ...exec(match),
       ...b.anyKind(instr, ["null"], match, missing),
-      statementIf(missing, [], [numberConst(0, zero), ...createDataElement(b, results, zero, match)]),
+      statementIf(missing, [], [numberConst(0, zero), createIndex(results, zero, match)]),
     ];
   };
 
@@ -217,7 +218,7 @@ function readMatch(
     ...emptyArray(b, list),
     numberConst(0, none),
     carried(matched, boxed),
-    ...createDataElement(b, list, none, boxed),
+    createIndex(list, none, boxed),
     numberConst(1, one),
     writeSlot(collected, one),
     ...indexLoop(b, "replace capture index", one, size, capture),

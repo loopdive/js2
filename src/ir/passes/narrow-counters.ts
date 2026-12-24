@@ -3,29 +3,34 @@
 // Stores proven loop counters as `i32` (#7683).
 //
 // `countersOf` proves that a slot always holds an int32. This pass acts on
-// it: the slot becomes an `i32` local, its step becomes `i32.add`, and a
-// comparison against an integer constant becomes an `i32` comparison. Every
-// other user keeps seeing the `f64` it saw before, through a
-// `f64.convert_i32_s` of the read, which is the identity on an int32. A user
-// that truncates it back to `i32` (an element index) takes the read itself.
+// it: the slot becomes an `i32` local, and every other user keeps seeing the
+// `f64` it saw before, through a `f64.convert_i32_s` of the read, which is the
+// identity on an int32.
+//
+// (#8667) What is computed from such a read and always is an int32 too gets an
+// `i32` twin next to it. A step stores the twin of its sum, a comparison of
+// two such values or of one with an integer constant compares in `i32`, and a
+// user that truncates the `f64` back to `i32` (an element index) takes the
+// twin.
 //
 // (#8382) An `i32` the front end already has (a counter it stores as one,
-// #3741: `i++`; a length) arrives here widened. Its comparisons are rewritten
-// the same way.
+// #3741: `i++`; a length) arrives here widened, and is treated like a read.
 //
-// The `f64` step and constants it replaces are left in place and die in the
+// The `f64` values nobody uses any more, and the twins nobody uses, die in the
 // following hygiene round.
 
 import { signedNumberComparison } from "../../shared/contracts/dynamic-operator-helpers.js";
-import { countersOf, definitionsOf, int32Constant, type CounterWrite } from "../analysis/induction.js";
+import { countersOf } from "../analysis/induction.js";
+import { int32Range } from "../analysis/integer-range.js";
 import { slotSsaOf } from "../analysis/slot-ssa.js";
+import { definitionsOf, int32Constant, IntegerRanges } from "../analysis/value-ranges.js";
 import {
   asValueId,
   mapNestedBuffers,
   type IrFunction,
   type IrInstr,
+  type IrBinop,
   type IrInstrBinary,
-  type IrInstrSlotWrite,
   type IrType,
   type IrValueId,
 } from "../nodes.js";
@@ -37,86 +42,85 @@ export function narrowCounters(fn: IrFunction): IrFunction {
   const ssa = slotSsaOf(fn);
   if (!ssa) return fn;
   const defs = definitionsOf(fn);
-  const counters = countersOf(fn, ssa, defs);
+  const ranges = new IntegerRanges(defs, ssa);
+  const counters = countersOf(fn, ranges);
   const block = fn.blocks[0]!;
   let valueCount = fn.valueCount;
   const fresh = (): IrValueId => asValueId(valueCount++);
-  /** The `i32` value of each rewritten counter read, keyed by the read's original `f64` result. */
-  const narrowed = new Map<IrValueId, IrValueId>();
-  /** The `i32` that `value` widens: a rewritten counter read, or any `i32` the front end widened itself. */
+  const twins = new Map<IrValueId, IrValueId>();
+  /** The `i32` that `value` is at no cost: its twin, or any `i32` the front end widened itself. */
   const wordOf = (value: IrValueId): IrValueId | undefined => {
     const def = defs.get(value);
-    return narrowed.get(value) ?? (def?.kind === "unary" && def.op === "f64.convert_i32_s" ? def.rand : undefined);
+    return twins.get(value) ?? (def?.kind === "unary" && def.op === "f64.convert_i32_s" ? def.rand : undefined);
   };
-  /** The `i32` read that stands in for each truncation of a counter's `f64` value. */
+  /** The twin that stands in for each truncation of an `f64` value. */
   const truncated = new Map<IrValueId, IrValueId>();
+  let changed = counters.size > 0;
 
-  const constant = (value: number, like: IrInstr): IrInstr & { result: IrValueId } => ({
-    kind: "const",
-    value: { kind: "i32", value },
-    result: fresh(),
-    resultType: I32,
-    site: like.site,
+  /** The `i32` that `value`, always an int32, is for `user`. What computes it goes to `out`. */
+  const int32Of = (value: IrValueId, user: IrInstr, out: IrInstr[]): IrValueId => {
+    const word = wordOf(value);
+    if (word !== undefined) return word;
+    const constant = int32Constant(defs.get(value));
+    const result = fresh();
+    const { site } = user;
+    out.push(
+      constant === undefined
+        ? { kind: "unary", op: "i32.trunc_sat_f64_s", rand: value, result, resultType: I32, site }
+        : { kind: "const", value: { kind: "i32", value: constant }, result, resultType: I32, site },
+    );
+    return result;
+  };
+
+  /** The same operation on the `i32` values of the operands. */
+  const inInt32 = (instr: IrInstrBinary, op: IrBinop, out: IrInstr[]): IrInstrBinary => ({
+    ...instr,
+    op,
+    lhs: int32Of(instr.lhs, instr, out),
+    rhs: int32Of(instr.rhs, instr, out),
   });
 
-  const rewriteWrite = (write: IrInstrSlotWrite, role: CounterWrite): IrInstr[] => {
-    if ("initial" in role) {
-      const initial = constant(role.initial, write);
-      return [initial, { ...write, value: initial.result }];
+  const isCheap = (value: IrValueId): boolean =>
+    wordOf(value) !== undefined || int32Constant(defs.get(value)) !== undefined;
+  const isInt32 = (value: IrValueId): boolean => int32Range(ranges.rangeOf(value)) !== undefined;
+
+  const rewriteBinary = (instr: IrInstrBinary, out: IrInstr[]): void => {
+    const { lhs, rhs, result } = instr;
+    const hasWord = wordOf(lhs) !== undefined || wordOf(rhs) !== undefined;
+    const comparison = signedNumberComparison(instr.op);
+    if (hasWord && comparison && isCheap(lhs) && isCheap(rhs)) {
+      changed = true;
+      out.push(inInt32(instr, comparison, out));
+      return;
     }
-    const delta = constant(role.delta, write);
-    const sum: IrInstrBinary & { result: IrValueId } = {
-      kind: "binary",
-      op: "i32.add",
-      lhs: narrowed.get(role.read)!,
-      rhs: delta.result,
-      result: fresh(),
-      resultType: I32,
-      site: write.site,
-    };
-    return [delta, sum, { ...write, value: sum.result }];
+    const arithmetic = INT32_ARITHMETIC.get(instr.op);
+    if (hasWord && arithmetic && [lhs, rhs, result!].every(isInt32)) {
+      const twin = fresh();
+      out.push({ ...inInt32(instr, arithmetic, out), result: twin, resultType: I32 });
+      twins.set(result!, twin);
+    }
+    out.push(instr);
   };
 
-  let changed = counters.size > 0;
-  /** `counter <cmp> integer constant` in either operand order, as an `i32` comparison. */
-  const rewriteCompare = (compare: IrInstrBinary): IrInstr[] | undefined => {
-    const op = signedNumberComparison(compare.op);
-    const lhs = wordOf(compare.lhs);
-    const rhs = wordOf(compare.rhs);
-    const other = int32Constant(defs.get(lhs === undefined ? compare.lhs : compare.rhs));
-    if (!op || (lhs === undefined) === (rhs === undefined) || other === undefined) return undefined;
-    changed = true;
-    const bound = constant(other, compare);
-    return [bound, { ...compare, op, lhs: lhs ?? bound.result, rhs: rhs ?? bound.result }];
-  };
-
-  const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    buffer.flatMap((instr): IrInstr[] => {
+  const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
+    const out: IrInstr[] = [];
+    for (const instr of buffer) {
       if (instr.kind === "slot.read" && counters.has(instr.slotIndex)) {
+        const { result, resultType, site } = instr;
         const read = fresh();
-        narrowed.set(instr.result!, read);
-        return [
-          { ...instr, result: read, resultType: I32 },
-          {
-            kind: "unary",
-            op: "f64.convert_i32_s",
-            rand: read,
-            result: instr.result,
-            resultType: instr.resultType,
-            site: instr.site,
-          },
-        ];
-      }
-      if (instr.kind === "slot.write" && counters.has(instr.slotIndex)) {
-        return rewriteWrite(instr, counters.get(instr.slotIndex)!.get(instr)!);
-      }
-      if (instr.kind === "unary" && instr.op === "i32.trunc_sat_f64_s" && narrowed.has(instr.rand)) {
-        truncated.set(instr.result!, narrowed.get(instr.rand)!);
-        return [];
-      }
-      if (instr.kind === "binary") return rewriteCompare(instr) ?? [instr];
-      return [mapNestedBuffers(instr, rewrite)];
-    });
+        twins.set(result!, read);
+        out.push({ ...instr, result: read, resultType: I32 });
+        out.push({ kind: "unary", op: "f64.convert_i32_s", rand: read, result, resultType, site });
+      } else if (instr.kind === "slot.write" && counters.has(instr.slotIndex)) {
+        out.push({ ...instr, value: int32Of(instr.value, instr, out) });
+      } else if (instr.kind === "unary" && instr.op === "i32.trunc_sat_f64_s" && twins.has(instr.rand)) {
+        truncated.set(instr.result!, twins.get(instr.rand)!);
+        changed = true;
+      } else if (instr.kind === "binary") rewriteBinary(instr, out);
+      else out.push(mapNestedBuffers(instr, rewrite));
+    }
+    return out;
+  };
 
   const instrs = rewrite(block.instrs);
   if (!changed) return fn;
@@ -133,3 +137,9 @@ export function narrowCounters(fn: IrFunction): IrFunction {
     ],
   };
 }
+
+const INT32_ARITHMETIC: ReadonlyMap<IrBinop, IrBinop> = new Map([
+  ["f64.add", "i32.add"],
+  ["f64.sub", "i32.sub"],
+  ["f64.mul", "i32.mul"],
+]);

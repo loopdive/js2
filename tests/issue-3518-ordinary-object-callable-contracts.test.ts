@@ -18,6 +18,12 @@ const CONTRACTS = [
   ["js.object.define-accessor", [REF, REF, REF, REF, FLAGS], []],
   ["js.object.define-attributes", [REF, REF, FLAGS], []],
   ["js.object.get", [REF, REF, REF], [REF]],
+  // (#8552) the same operations on an integer index, a Number
+  ["js.object.get-index", [REF, FLAGS], [REF]],
+  ["js.object.has-index", [REF, FLAGS], [BOOL]],
+  ["js.object.set-index", [REF, FLAGS, REF], [BOOL]],
+  ["js.object.create-index", [REF, FLAGS, REF], []],
+  ["js.object.delete-index", [REF, FLAGS], [BOOL]],
   ["js.object.has", [REF, REF], [BOOL]],
   // (#7354 O4) the dynamic-value legalization's RequireObjectCoercible TypeError
   ["js.object.create-type-error", [REF], [REF]],

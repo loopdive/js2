@@ -6,7 +6,8 @@ import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
-import { CONSTRUCT_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
+import { sharedCall } from "./shared-function-family.js";
+import { CONSTRUCT_HELPER } from "./to-primitive-variants.js";
 import { namedKey, callWithList, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { internalMethod, unlessRevoked } from "./dynamic-proxy.js";
@@ -168,9 +169,7 @@ export const constructAnyOr = (
   if (!mayBeProxy(b, callee) || !sharesConverting(b.program))
     return constructThroughProxies(b, instr, callee, args, construct, otherwise);
   const shared = (proxy: IrValueId): Arm => {
-    const call: Arm = (r) => [
-      sharedConversionCall(instr, CONSTRUCT_HELPER + args.length, [proxy, ...args], r, CARRIER),
-    ];
+    const call: Arm = (r) => [sharedCall(instr, CONSTRUCT_HELPER + args.length, [proxy, ...args], r, CARRIER)];
     return whereBaseConstructs(b, instr, proxy, call, otherwise);
   };
   return byProxy(b, instr, callee, shared, construct, CARRIER);

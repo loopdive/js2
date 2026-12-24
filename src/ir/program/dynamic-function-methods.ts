@@ -26,6 +26,7 @@ import {
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { functionSourceText } from "./dynamic-function-operations.js";
 import { byProxy, objectStatic, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
@@ -121,7 +122,7 @@ function boundCall(
 /**
  * §7.3.19 CreateListFromArrayLike step 6.b–c, for the runtime's loop: the caller called with a null callee (no call of
  * the program passes one), the array-like as `this` and the index as its one argument answers
- * Get(this, ToString(index)).
+ * Get(this, index).
  */
 function listElementTest(
   b: ObjectStaticBuilders,
@@ -132,14 +133,11 @@ function listElementTest(
     instrs: [{ kind: "unary", op: "ref.is_null", rand: callee, result: cond, resultType: BOOLEAN }],
     cond,
     answer: (r) => {
-      const index = argumentOf(b, vector, 0);
-      const [text, key] = [b.fresh(), b.fresh()];
-      b.kinds.learn(index.value, ["number"]);
+      const [argument, index] = [argumentOf(b, vector, 0), b.fresh()];
       return [
-        ...index.instrs,
-        ...b.stringOf(instr, index.value, text),
-        carried(text, key),
-        realmCall("js.object.get", [receiver, key, receiver], r),
+        ...argument.instrs,
+        b.intrinsic(instr, "js.number.unbox", [argument.value], index),
+        ...getIndex(b, receiver, index, r),
       ];
     },
   };

@@ -267,6 +267,11 @@ export interface ProgramObjects {
   /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
   readonly mutableObjectStatics?: boolean;
   readonly globalObject: boolean;
+  /**
+   * (#8551) The source reads the global object by a key it does not spell (`globalThis[name]`), so a value may be any
+   * built-in a global names; {@link realmFamilies} then has the family of each.
+   */
+  readonly globalNames?: true;
   readonly argumentsObjects?: true;
   /**
    * The program may build a dispatcher argument list from an array-like, which the built-in caller's element read
@@ -402,6 +407,10 @@ export interface LegalizationProgram {
   readonly ownDataGroups?: boolean;
   /** What the program's source allows its objects (`source-plain-objects.ts`). */
   readonly objects: ProgramObjects;
+  /** (#8624) A String.prototype method read off a string is the realm's (`pristine-prototypes.ts`). */
+  readonly stringMethodsArePristine?: boolean;
+  /** (#8624) No object of the program has a member of this name but the ones the realm made. */
+  readonly memberIsRealms?: (name: string) => boolean;
   /** Whether the program reads a catch binding (not only rethrows it): a value thrown here is read back as dynamic. */
   readonly catches: boolean;
   /**
@@ -421,6 +430,8 @@ export interface LegalizationProgram {
    * `receiverBindings`).
    */
   readonly observesNewTarget?: boolean;
+  /** (#8853) The build leaves the source text of functions out (`omitFunctionSource`). */
+  readonly omitsFunctionSource?: boolean;
 }
 
 /** A program that builds no ordinary object. */
@@ -568,9 +579,9 @@ export function carrierKindOf(
   // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
   if (
     feature === "js.object.get" ||
+    feature === "js.object.get-index" ||
     feature === "js.object.scan-ascii-word" ||
     feature === "js.object.date-iso-string" ||
-    feature === "js.object.try-array-index-read" ||
     feature === "js.object.try-element-field-read" ||
     feature === "js.object.try-array-tail-read"
   )

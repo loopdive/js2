@@ -33,16 +33,11 @@ import {
   type IterationKind,
   type IteratorObjectKind,
 } from "./builtin-prototype-keys.js";
-import {
-  byIndexedFamily,
-  elementAt,
-  iteratedLength,
-  lengthOfArrayLike,
-  type IndexedFamily,
-} from "./dynamic-array-like.js";
+import { byIndexedFamily, iteratedLength, lengthOfArrayLike, type IndexedFamily } from "./dynamic-array-like.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import { createStringIterator } from "./dynamic-string-iterators.js";
 import { branded, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { slotLoop, successor } from "./dynamic-index-loop.js";
 import {
   closingDefaultIterator,
@@ -55,9 +50,11 @@ import {
 } from "./dynamic-iterator-protocol.js";
 import { keyPathReaches, unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import {
+  IS_OBJECT,
   article,
   holdsFamily,
   holdsIteratorPrototype,
@@ -102,7 +99,7 @@ export const syncIterationOf =
 
 /**
  * GetMethod(`value`, @@iterator)'s dispatch on the kind of `value` (§7.3.10), for `what`: `undefined` and `null` are
- * its TypeError, an object (a function too) and (#8129) a String where the program holds String iterators are
+ * its TypeError, an object (a function or a proxy too) and (#8129) a String where the program holds String iterators are
  * `iterate`'s, other primitives read through the wrapper prototype or root the program can reach.
  */
 export function byIterableKind(
@@ -118,7 +115,7 @@ export function byIterableKind(
       ? iterate(kind)(r)
       : b.abort(instr, `${what} over ${article(kind)}`, r);
   };
-  return (r) => b.kindChain(instr, value, r, arm, b.kinds.kindsOf(value), CARRIER);
+  return (r) => b.answeringProxies.kindChain(instr, value, r, arm, b.kinds.kindsOf(value), CARRIER);
 }
 
 /**
@@ -196,7 +193,7 @@ const indexedValues =
       ...slotLoop(b, b.slot(`${what} index`, { kind: "f64" }), zero, below, (index, next) => {
         const value = b.fresh();
         return [
-          ...elementAt(b, object, index, value),
+          ...getIndex(b, object, index, value),
           ...closingDefaultIterator(b, instr, what, step(value, index)),
           ...successor(b, index, next),
         ];
@@ -245,7 +242,8 @@ const byProtocol =
  * answers the object itself (§27.1.2.1); (#8126) Map.prototype's `entries` and Set.prototype's `values`, on a
  * collection of their kind, create its iterator, which runs by the protocol; (#8129) String.prototype's creates a
  * String iterator over ToString(`object`), which runs by the protocol, and is the one default a String (`kind`) runs in
- * place: any other method is called with it. Only an ordinary object carries a realm brand.
+ * place: any other method is called with it. Only an ordinary object carries a realm brand: a function or (#8687) a
+ * proxy walks the indices by its own reads.
  */
 export function iterationByMethod(
   b: ObjectStaticBuilders,
@@ -259,7 +257,7 @@ export function iterationByMethod(
   const brands = isOrdinaryObject(kind);
   const byRecord = (iterator: Arm): Arm => byProtocol(b, instr, what, iterated, () => recordOf(b, iterator));
   const fromMethod: Arm = (r) => iteratorFromMethod(b, instr, what, object, method, r);
-  if (!brands && kind !== "function" && kind !== "string") return byRecord(fromMethod);
+  if (!IS_OBJECT[kind] && kind !== "string") return byRecord(fromMethod);
   const created =
     (family: IteratorObjectKind, iteration: IterationKind): Arm =>
     (r) =>
@@ -360,7 +358,8 @@ const GENERATOR_ROOTS = [
  * through an identity-only object is the run-time abort for `what`, except (#8097) a generator object's that reaches its
  * family's prototype ({@link GENERATOR_ROOTS}). `kind` is the object's: a function carries no realm brand
  * (`js.object.has-brand` reads an ordinary object's flags), so it is neither a TypedArray nor a generator object;
- * (#8129) a String's method is String.prototype's, read with the String as the receiver.
+ * (#8129) a String's method is String.prototype's, read with the String as the receiver; (#8687) a proxy's is its
+ * [[Get]]'s answer (`objectOperation`, which itself stops at a member the realm lacks).
  */
 export function symbolMethodOf(
   b: ObjectStaticBuilders,
@@ -394,6 +393,10 @@ export function symbolMethodOf(
       const prototype = b.fresh();
       return [...b.realmIntrinsic(id, prototype), realmCall("js.object.get", [prototype, key, object], value)];
     });
+  if (kind === "proxy") {
+    const trapped = byValue((value) => [objectOperation(b, "get", [object, key, object], value)]);
+    return (r) => [...wellKnownSymbol(b, name, key), ...trapped(r)];
+  }
   if (kind === "string") return (r) => [...wellKnownSymbol(b, name, key), ...inherited(STRING_PROTOTYPE)(r)];
   if (!isOrdinaryObject(kind) && kind !== "function") {
     const base = primitiveBase(b.memberAccess, kind);

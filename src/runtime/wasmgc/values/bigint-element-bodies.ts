@@ -6,6 +6,7 @@
  */
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { ELEMENT_SIZE } from "../../contracts/realm-buffer-family.js";
 import { buildReadBigIntCarrierBody, type BigIntCarrierTypes } from "./bigint-carrier-body.js";
 import { boxBigIntInstrs } from "./bigint-primitive-bodies.js";
 import { i32Const, i64Const, localGet, localSet } from "./emit-idioms.js";
@@ -18,13 +19,14 @@ import {
   type RealmBufferOperands,
 } from "./realm-buffer-bodies.js";
 
-const SIZE = 8;
+/** The bytes of a BigInt element, of either type. */
+export const BIGINT_ELEMENT_SIZE = ELEMENT_SIZE.BigInt64;
 
 /**
  * The carrier (an externref) of the 64 bits in the i64 local `bits`, for the element type `element` pushes (0 is
  * signed): the narrow one but for an unsigned value of 2^63 or more, whose two limbs are the bits.
  */
-function carrierOfBits(types: BigIntCarrierTypes, bits: number, element: NeutralInstr[]): NeutralInstr[] {
+export function carrierOfBits(types: BigIntCarrierTypes, bits: number, element: NeutralInstr[]): NeutralInstr[] {
   return [
     ...element,
     { op: "i32.eqz" },
@@ -65,8 +67,8 @@ export function buildDataViewGetBigIntDefinition(d: RealmBufferOperands, types: 
   return {
     locals: viewLocals(d),
     body: [
-      ...viewWindow(d, index, SIZE, view, start),
-      ...readBits(d, view, start, SIZE, [localGet(little)]),
+      ...viewWindow(d, index, BIGINT_ELEMENT_SIZE, view, start),
+      ...readBits(d, view, start, BIGINT_ELEMENT_SIZE, [localGet(little)]),
       localSet(bits),
       ...carrierOfBits(types, bits, [localGet(element)]),
     ],
@@ -82,10 +84,10 @@ export function buildDataViewSetBigIntDefinition(d: RealmBufferOperands, types: 
   return {
     locals: viewLocals(d),
     body: [
-      ...viewWindow(d, index, SIZE, view, start),
+      ...viewWindow(d, index, BIGINT_ELEMENT_SIZE, view, start),
       ...buildReadBigIntCarrierBody(types.narrow, bigint),
       localSet(bits),
-      ...writeBits(d, view, start, SIZE, bits, [localGet(little)]),
+      ...writeBits(d, view, start, BIGINT_ELEMENT_SIZE, bits, [localGet(little)]),
     ],
   };
 }

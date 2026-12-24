@@ -16,7 +16,14 @@ import {
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
-import { realmGlobalMayHold, rowsHeldWith, STANDALONE_GLOBAL_NAMES } from "./builtin-prototype-keys.js";
+import {
+  BIGINT_ARRAY_CONSTRUCTORS,
+  GLOBAL_NAME_PROPERTIES,
+  HELD_GLOBALS,
+  realmGlobalMayHold,
+  rowsHeldWith,
+  STANDALONE_GLOBAL_NAMES,
+} from "./builtin-prototype-keys.js";
 import type { IrModuleInitPlan } from "./startup.js";
 import type { GlobalObjectKeys } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
@@ -28,6 +35,9 @@ import {
   BUFFER_BIGINT_CONTRACTS,
   BUFFER_CREATION,
   BUFFER_CONTRACTS,
+  BIGINT_ARRAY_CONTRACTS,
+  BIGINT_ARRAY_IDS,
+  BIGINT_ARRAY_PROTOTYPE_ID,
   SHARED_BUFFER_CREATION,
   SHARED_BUFFER_CONTRACTS,
   TYPED_ARRAY_CONTRACTS,
@@ -50,6 +60,7 @@ import {
   BIGINT_STATICS,
   SYMBOL_DESCRIPTION_GETTER_ID,
   SYMBOL_ID,
+  GLOBAL_NAMES_SELECTOR,
   SYMBOL_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
   MATH_ID,
@@ -592,6 +603,23 @@ const FUNCTION_FAMILY: HeldFamily = {
   // %GeneratorFunction% needs its parent even when reached only through a prototype.
   implied: ownsGenerator,
 };
+// (#7978) The TypedArrays: %TypedArray%, the nine constructors and their prototypes come whole, with the buffers
+// their views are on; (#8070) %TypedArray.prototype%'s methods, (#8098) %TypedArray%'s statics and (#8332)
+// Uint8Array's and its prototype's own functions as the program reads them.
+const TYPED_ARRAY_FAMILY: HeldFamily = {
+  members: TYPED_ARRAY_ROW_IDS,
+  contracts: new Set(TYPED_ARRAY_CONTRACTS),
+  base: TYPED_ARRAY_BASE_IDS,
+  brought: BUFFER_FAMILY,
+  // Uint8Array's own six also where a query of all its keys can reach their owner, whose row lists them.
+  pinned: (uses) => {
+    const methods = pinDataMethods(uses);
+    return [
+      ...[TYPED_ARRAY_ID, TYPED_ARRAY_PROTOTYPE_ID].flatMap((id) => methods(id, "computed")),
+      ...["%Uint8Array%", "%Uint8Array.prototype%"].flatMap((id) => methods(id, "static")),
+    ];
+  },
+};
 const HELD_FAMILIES: readonly HeldFamily[] = [
   // The Error family: the realm's own errors (`Error`, `TypeError`) and `Error.prototype.toString` come with any use,
   // and a bound caught value is one (the one way a realm error becomes a program value).
@@ -694,7 +722,9 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
         contracts: new Set(),
         base: [MATH_ID, ...REALM_MATH_ALGORITHMS.map((method) => realmMethodId(name, method))],
         pinned: (uses) =>
-          usesSelector(uses, MATH_OWN_PROPERTIES_SELECTOR) ? pinDataMethods(uses)(MATH_ID, "static") : [],
+          holdsMathProperties((selector) => usesSelector(uses, selector))
+            ? pinDataMethods(uses)(MATH_ID, "static")
+            : [],
       };
     return { members, contracts: new Set(), base: members };
   }),
@@ -715,22 +745,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     pinned: (uses) => pinDataMethods(uses)(BIGINT_ID, "static"),
     throws: ["%SyntaxError%"],
   },
-  // (#7978) The TypedArrays: %TypedArray%, the nine constructors and their prototypes come whole, with the buffers
-  // their views are on; (#8070) %TypedArray.prototype%'s methods, (#8098) %TypedArray%'s statics and (#8332)
-  // Uint8Array's and its prototype's own functions as the program reads them.
+  TYPED_ARRAY_FAMILY,
+  // (#8653) The BigInt arrays: the two constructors and their prototypes come whole, with the TypedArrays and BigInt.
   {
-    members: TYPED_ARRAY_ROW_IDS,
-    contracts: new Set(TYPED_ARRAY_CONTRACTS),
-    base: TYPED_ARRAY_BASE_IDS,
-    brought: BUFFER_FAMILY,
-    // Uint8Array's own six also where a query of all its keys can reach their owner, whose row lists them.
-    pinned: (uses) => {
-      const methods = pinDataMethods(uses);
-      return [
-        ...[TYPED_ARRAY_ID, TYPED_ARRAY_PROTOTYPE_ID].flatMap((id) => methods(id, "computed")),
-        ...["%Uint8Array%", "%Uint8Array.prototype%"].flatMap((id) => methods(id, "static")),
-      ];
-    },
+    ...TYPED_ARRAY_FAMILY,
+    members: BIGINT_ARRAY_IDS,
+    contracts: new Set(BIGINT_ARRAY_CONTRACTS),
+    base: [...TYPED_ARRAY_FAMILY.base, ...BIGINT_ARRAY_IDS, ...familyIntrinsics(["BigInt"])],
   },
   // (#7933) The keyed collections, (#8570) and the weak holders in their carrier, as the wrapper families: each
   // constructor the IR reads, alone; its prototype and methods as pinned, with a sized prototype's `size` getter.
@@ -869,6 +890,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
  */
 function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): ReadonlySet<string> {
   const named = new Set(uses.map(intrinsicOf).filter((id): id is string => id !== undefined));
+  if (usesSelector(uses, GLOBAL_NAMES_SELECTOR)) for (const { id } of HELD_GLOBALS.values()) named.add(id);
+  for (const name of globalNamesOf(program.startup)?.stored ?? []) named.add(HELD_GLOBALS.get(name)!.id);
   // A presence test of a conversion method needs the root's own property, also where nothing reads its value. Its proof
   // of absence tells it from the `js.object.has` ToPrimitive makes itself.
   for (const { feature, constantKey } of uses) {
@@ -967,10 +990,15 @@ const holdsValue =
  */
 export function heldCatalogRows(description: NativeRealmDescription): readonly NativeRealmIntrinsic[] {
   const values = heldValueIds(description);
-  const mathOwnProperties = description.intrinsicSelectors.includes(MATH_OWN_PROPERTIES_SELECTOR);
+  const mathOwnProperties = holdsMathProperties((selector) => description.intrinsicSelectors.includes(selector));
   const mutableObject = description.intrinsicSelectors.includes(MUTABLE_OBJECT_SELECTOR);
   return heldRows(description).map((row) => {
     const properties = row.properties.filter(holdsValue(values));
+    if (row.id === GLOBAL_OBJECT_ID && description.globalKeys)
+      return {
+        ...row,
+        properties: [...properties, ...builtinProperties(description.globalKeys).filter(holdsValue(values))],
+      };
     if (row.id === "%Object%" && mutableObject) {
       const { fixed: _fixed, identityOnly, ...ordinary } = row;
       return { ...ordinary, ...(properties.length === row.properties.length ? {} : { identityOnly }), properties };
@@ -990,6 +1018,17 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
     return row.heldWith === undefined || properties.length === row.properties.length ? row : { ...row, properties };
   });
 }
+/** The built-ins the global object stores beside those of its row (`GlobalObjectKeys.builtins`). */
+const builtinProperties = ({ builtins }: GlobalObjectKeys) =>
+  builtins === "all"
+    ? GLOBAL_NAME_PROPERTIES
+    : GLOBAL_NAME_PROPERTIES.filter(({ key }) => builtins.includes(key.value));
+/** (#8679) The built-ins a program's global object stores by name; one plan of its startup holds them. */
+const globalNamesOf = (startup: readonly IrModuleInitPlan[]): IrModuleInitPlan["globalNames"] =>
+  startup.find(({ globalNames }) => globalNames)?.globalNames;
+/** Whether the program may read any own property of %Math%: it names one, or (#8551) reaches it by a computed name. */
+const holdsMathProperties = (holds: (selector: number) => boolean): boolean =>
+  holds(MATH_OWN_PROPERTIES_SELECTOR) || holds(GLOBAL_NAMES_SELECTOR);
 const usesSelector = (uses: readonly Use[], selector: number): boolean =>
   uses.some((use) => selectorOf(use) === selector);
 /** The catalog rows the realm `description` holds, each as far as a realm models it, or (#8547) complete. */
@@ -1020,9 +1059,11 @@ export const refersWithin = (ids: ReadonlySet<string>, property: NativeRealmProp
  * receiver's chain lacks may name one, which would answer the access in the realm's stead (`js.object.unheld`). A
  * data property is left out where its value is a row the realm does not hold, or (Math held as an identity) is no
  * function, an accessor unless the kernel seeds it (`familyProperties`: (#7489) where the program can reach one and the
- * realm holds both its functions), and (#7354 G1) V8's own (`unheldErrorKeys`) where the realm holds the Error family.
- * An identity-only row is omitted: an own miss in one aborts in the kernel. A key stops an inherited write where OrdinarySet would not create the receiver's own property (§10.1.9.2): an accessor's or a
- * read-only data property's.
+ * realm holds both its functions), and (#7354 G1) of the Error constructor those of `V8_ERROR_KEYS`, writable data
+ * properties, that its row lacks ((#8804) the complete one has two). An identity-only row is omitted: an own miss in one
+ * aborts in the kernel. A key stops an inherited write where OrdinarySet would not create the receiver's own property
+ * (§10.1.9.2): an accessor's or a read-only data property's. (#8827) A read of a bound function may inherit every key of
+ * `V8_ERROR_KEYS`, a held one too: the realm gives it Function.prototype, not its target's [[Prototype]] (#8133).
  */
 export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | undefined {
   if (!description.features.includes("js.object.unheld")) return undefined;
@@ -1034,25 +1075,23 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
     const seeded = (property: NativeRealmProperty): boolean =>
       refersWithin(values, property) && (property.kind === "data" || accessors);
     const unheld = properties.filter((property) => property.key.kind === "string" && !seeded(property));
-    if (unheld.length === 0) return [];
     const blocking = unheld.filter(blocksWrite);
-    const keys = [...blocking, ...unheld.filter((property) => !blocksWrite(property))].map(({ key }) => key.value);
+    const keys = [
+      ...[...blocking, ...unheld.filter((property) => !blocksWrite(property))].map(({ key }) => key.value),
+      ...(id === ERROR_ID
+        ? [...V8_ERROR_KEYS].filter((name) => !properties.some(({ key }) => key.value === name))
+        : []),
+    ];
+    if (keys.length === 0) return [];
     return [{ object: id, keys, blocking: blocking.length }];
   });
-  return { anyReceiver: values.has(ERROR_ID) ? unheldErrorKeys(description, values) : [], objects };
-}
-/**
- * The keys V8 gives an error or the Error constructor and the realm does not: (#8804) those of `V8_ERROR_KEYS` that its
- * %Error% row lacks, and (#8686) an error's own `stack` where it does not hold Error.prototype's.
- */
-function unheldErrorKeys(description: NativeRealmDescription, values: ReadonlySet<string>): readonly string[] {
-  const held = new Set(
-    heldRows(description).flatMap(({ id, properties }) =>
-      id === ERROR_ID ? properties.map(({ key }) => key.value) : [],
-    ),
-  );
-  const keys = [...V8_ERROR_KEYS].filter((key) => !held.has(key));
-  return values.has(ERROR_STACK_GETTER_ID) ? keys : [ERROR_STACK, ...keys];
+  if (!values.has(ERROR_ID)) return { anyReceiver: [], boundFunction: [], objects };
+  return {
+    // (#8686) V8 gives every error an own `stack`: a key the realm answers only where it holds Error.prototype's.
+    anyReceiver: values.has(ERROR_STACK_GETTER_ID) ? [] : [ERROR_STACK],
+    boundFunction: [...V8_ERROR_KEYS],
+    objects,
+  };
 }
 /**
  * Whether the kernel seeds the accessors of `row` whose functions the realm holds (`familyProperties`): (#7739) a family
@@ -1096,7 +1135,8 @@ function namedOwnMisses(uses: readonly Use[]): Record<string, string[]> {
 /**
  * (#8718) The global object's own keys, where the realm holds the object, which it does for a stored one and for a key
  * the storage may lack. Then a key neither the declarations nor the realm's globals name is an own miss, and (#8414)
- * one they name is an own property; elsewhere only the stored keys matter.
+ * one they name is an own property; elsewhere only the stored keys matter. (#8653) The BigInt arrays' names are the
+ * realm's where it holds them: a program that names neither carries no text of theirs.
  */
 function globalObjectKeys(
   startup: readonly IrModuleInitPlan[],
@@ -1108,15 +1148,24 @@ function globalObjectKeys(
   const bindingKeys = uses.flatMap(({ feature, constantKey }) =>
     feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
   );
-  if (bindingKeys.some(realmGlobalMayHold)) fail("a global-object property read names a global the realm holds");
+  const { stored: names = [], live = [] } = globalNamesOf(startup) ?? {};
+  if (bindingKeys.some((key) => realmGlobalMayHold(key) && !live.includes(key)))
+    fail("a global-object property read names a global the realm holds");
   const declared = startup.flatMap((plan) => plan.globalKeys ?? []);
   const stored = declared.filter(({ state }) => state === "stored");
-  const readsUnstored = bindingKeys.length > 0 || startup.some((plan) => plan.readsUnstoredGlobalKey);
+  const readsNames = usesSelector(uses, GLOBAL_NAMES_SELECTOR);
+  const readsUnstored = readsNames || bindingKeys.length > 0 || startup.some((plan) => plan.readsUnstoredGlobalKey);
   if (stored.length || readsUnstored) held.add(GLOBAL_OBJECT_ID);
   if (!held.has(GLOBAL_OBJECT_ID)) return undefined;
-  return readsUnstored || uses.some(({ feature }) => feature === "js.object.for-in-keys")
-    ? { declared, realm: STANDALONE_GLOBAL_NAMES }
-    : { declared: stored };
+  if (!readsUnstored && !uses.some(({ feature }) => feature === "js.object.for-in-keys"))
+    return { declared: stored, builtins: names, live };
+  const unnamed: readonly string[] = held.has(BIGINT_ARRAY_PROTOTYPE_ID) ? [] : BIGINT_ARRAY_CONSTRUCTORS;
+  return {
+    declared,
+    realm: STANDALONE_GLOBAL_NAMES.filter((name) => !unnamed.includes(name)),
+    builtins: readsNames ? "all" : names,
+    live,
+  };
 }
 function calculate(
   program: PreparedIrProgram,

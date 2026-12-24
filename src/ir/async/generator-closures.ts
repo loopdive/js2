@@ -175,7 +175,7 @@ export function startGeneratorBody<C extends GeneratorClosureContext>(
 /**
  * Run `bind`, the parameter binding of `fn`'s entry. (#8421) No `await` can suspend it, so an async function's runs before
  * its coroutine starts, but its throw rejects the function's promise (§15.8.4, §15.9.3) instead of leaving the call; a
- * generator's, sync or async, does leave it (§15.5.2, §15.6.2).
+ * generator's, sync or async, does leave it (§15.5.2, §15.6.2), as any other function's does.
  */
 export function bindFrameEntry(fn: ts.Node, builder: IrFunctionBuilder, bind: () => void): void {
   if (!asyncEntryCanThrow(fn)) {
