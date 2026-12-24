@@ -314,8 +314,8 @@ export { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 export const NUMBER_PREDICATES = ["isFinite", "isInteger", "isNaN", "isSafeInteger"] as const;
 /** (#8328, #8215) §22.1.2: String's statics the realm calls natively over their argument vector (`dynamic-string-statics.ts`). */
 export const NATIVE_STRING_STATICS = ["fromCharCode", "fromCodePoint", "raw"] as const;
-/** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
-export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
+/** (#7352, #8083, #8415) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
+export const ARRAY_STATICS = ["isArray", "from", "of", "fromAsync"] as const;
 /** The catalog id of `next` of the iterator objects of `kind`. */
 export const iteratorNextId = (kind: IteratorObjectKind): string =>
   realmMethodId(ITERATOR_OBJECTS[kind].prototype, ...ITERATOR_OBJECT_METHODS);
@@ -976,6 +976,7 @@ const WRAPPER_MEMBERS: Readonly<
 };
 const arrayStatics: readonly Method[] = [
   ["from", 1, ["IsConstructor", "GetMethod", "CreateDataPropertyOrThrow"]],
+  ["fromAsync", 1, ["IsConstructor", "GetMethod", "CreateDataPropertyOrThrow", "NewPromiseCapability"]],
   ["isArray", 1, ["IsArray"]],
   ["of", 0, ["IsConstructor", "CreateDataPropertyOrThrow"]],
 ];
@@ -1051,7 +1052,7 @@ const originalValueIntrinsics: readonly string[] = [
   ),
   "%Array%",
   "%Array.prototype%",
-  ...ARRAY_STATICS.map((name) => realmMethodId("Array", name)),
+  ...ARRAY_STATICS.filter((name) => name !== "fromAsync").map((name) => realmMethodId("Array", name)),
   ...arrayMethods.map(([method]) => realmMethodId("Array.prototype", method)),
   "%Object%",
   OBJECT_PROTOTYPE_ID,
@@ -2173,6 +2174,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...BIGINT_ARRAY_IDS,
   // (#8551) The second global object selector: the program reads it by a key it does not spell.
   GLOBAL_OBJECT_ID,
+  // (#8415) Appended alike.
+  realmMethodId("Array", "fromAsync"),
 ]);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");

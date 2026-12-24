@@ -268,7 +268,9 @@ export function emitFunctionObjectInit(
     !identity &&
     (ts.isFunctionExpression(fn) ||
       ts.isArrowFunction(fn) ||
-      (ts.isFunctionDeclaration(fn) && fn.body && !fn.modifiers?.length)) &&
+      (ts.isFunctionDeclaration(fn) &&
+        fn.body &&
+        (fn.modifiers ?? []).every((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword))) &&
     fn.pos >= 0 &&
     (fn.flags & ts.NodeFlags.JavaScriptFile) !== 0
       ? sourceTextUnder(fn, name)

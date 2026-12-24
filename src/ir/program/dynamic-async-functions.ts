@@ -109,9 +109,17 @@ const awaitClosure =
     ];
   };
 
-/** `IR_DYN_ASYNC_START(coroutine)`: AsyncFunctionStart (§27.7.5.1) with a new promise of %Promise%, its answer. */
-export function asyncFunctionStart(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
-  const [coroutine] = instr.args as [IrValueId];
+/** `IR_DYN_ASYNC_START(coroutine)`: {@link startCoroutine}. */
+export const asyncFunctionStart = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  startCoroutine(b, instr, instr.args[0]!, instr.result!);
+
+/** AsyncFunctionStart (§27.7.5.1) of `coroutine` with a new promise of %Promise%, into `result`. */
+export function startCoroutine(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  coroutine: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
   const [promise, absent, state] = [b.fresh(), b.fresh(), b.fresh()];
   const resolving = createResolvingFunctions(b, instr, promise);
   return [
@@ -120,6 +128,21 @@ export function asyncFunctionStart(b: ObjectStaticBuilders, instr: Call): IrInst
     ...vectorOf(b, [coroutine, resolving.resolve, resolving.reject], state),
     b.intrinsic(instr, "js.value.undefined", [], absent),
     ...resume(b, instr, state, RESUME_MODE.next, absent),
+    carried(promise, result),
+  ];
+}
+
+/**
+ * `IR_DYN_ASYNC_REJECTED(error)`: the promise EvaluateAsyncFunctionBody (§15.8.4) and EvaluateAsyncConciseBody (§15.9.3)
+ * reject where FunctionDeclarationInstantiation threw `error`.
+ */
+export function asyncFunctionRejected(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const promise = b.fresh();
+  const { instrs, reject } = createResolvingFunctions(b, instr, promise);
+  return [
+    realmCall("js.object.create-promise", [], promise),
+    ...instrs,
+    ...callWith(b, instr, reject, instr.args[0]!),
     carried(promise, instr.result!),
   ];
 }
