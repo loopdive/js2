@@ -66,7 +66,6 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%IteratorPrototype%": [symbolMethod("IteratorPrototype")("dispose", 0, ["GetMethod", "Call"])],
   "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
   "%Number%": [globalFunction("parseFloat", 1), globalFunction("parseInt", 2)],
-  "%RegExp%": [method("RegExp")(["escape", 1, ["EncodeForRegExpEscape"]])],
   "%Symbol.prototype%": [symbolMethod("Symbol.prototype", false)("toPrimitive", 1, ["ThisSymbolValue"])],
 };
 

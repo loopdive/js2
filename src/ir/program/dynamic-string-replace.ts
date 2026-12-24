@@ -10,7 +10,6 @@ import { identityTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import {
-  NO_EXEC_RESULT,
   OTHER_PROTOTYPE,
   builtinExec,
   byGlobal,
@@ -24,7 +23,7 @@ import {
   type Unsupported,
 } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, holdsRegExpExec, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
+import { holdsFamily, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
 import { CARRIER, numberConst } from "./dynamic-value-types.js";
 import { callsReplacers, functionReplacement } from "./regexp-function-replace.js";
 import { replaceMatches } from "./regexp-symbol-replace.js";
@@ -105,9 +104,8 @@ function bySearchValue(
  * (#7700) The realm RegExp `regexp`'s @@replace (§22.2.6.11). ToString(this) and IsCallable of the replacement come
  * first. A string replacement is ToString, the flags read ({@link ownProtocol}) and the realm's search loop: from 0
  * for a global RegExp, whose `lastIndex` the spec neither reads nor converts, else from ToNumber(lastIndex). (#8347) A
- * function replacement runs the specification's steps ({@link replaceMatches}); it needs the realm's `exec`, which a
- * program whose RegExp literals may need indices withholds, and an argument list ({@link callsReplacers}): elsewhere it
- * is the abort.
+ * function replacement runs the specification's steps ({@link replaceMatches}); it needs an argument list
+ * ({@link callsReplacers}): elsewhere it is the abort.
  */
 const regexpReplace =
   (b: ObjectStaticBuilders, call: BuiltinCall, method: string, regexp: IrValueId, unsupported: Unsupported): Arm =>
@@ -132,7 +130,6 @@ const regexpReplace =
     ];
     const functional = (replaceValue: IrValueId): Arm => {
       if (!callsReplacers(b.program)) return unsupported("with a function replacement");
-      if (!holdsRegExpExec(b.program.objects)) return unsupported(`with a function replacement, ${NO_EXEC_RESULT}`);
       return replaceMatches(b, instr, regexp, subject, functionReplacement(b, instr, method, replaceValue));
     };
     const conversion = argumentString(b, instr, receiver, subject);

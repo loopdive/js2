@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { dynamicImportHelper } from "../../shared/contracts/dynamic-import-helper.js";
+import { COLLECTION_FILL_ALGORITHMS } from "./dynamic-collections.js";
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
 import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./dynamic-proxy.js";
 import { throughProxies } from "./proxy-target-checks.js";
@@ -127,11 +128,19 @@ import {
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
 } from "../../shared/contracts/dynamic-for-of-helper.js";
 import {
+  IR_DYN_ASYNC_RESOURCE_ADD,
   IR_DYN_RESOURCES_DISPOSE,
   IR_DYN_RESOURCES_DISPOSE_THROW,
   IR_DYN_RESOURCE_ADD,
+  IR_DYN_SUPPRESSED_ERROR,
 } from "../../shared/contracts/dynamic-disposal-helper.js";
-import { dynamicResourceAdd, dynamicResourcesDispose, dynamicResourcesDisposeThrow } from "./dynamic-dispose.js";
+import {
+  dynamicAsyncResourceAdd,
+  dynamicResourceAdd,
+  dynamicResourcesDispose,
+  dynamicResourcesDisposeThrow,
+  dynamicSuppressedError,
+} from "./dynamic-dispose.js";
 import {
   dynamicIteratorClose,
   dynamicIteratorCloseThrow,
@@ -339,6 +348,8 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_SYNC_ITERATOR_CALL, dynamicSyncIteratorCall],
   [IR_DYN_ITERATOR_LACKS_METHOD, dynamicIteratorLacksMethod],
   [IR_DYN_RESOURCE_ADD, dynamicResourceAdd],
+  [IR_DYN_ASYNC_RESOURCE_ADD, dynamicAsyncResourceAdd],
+  [IR_DYN_SUPPRESSED_ERROR, dynamicSuppressedError],
   [IR_DYN_RESOURCES_DISPOSE, dynamicResourcesDispose],
   [IR_DYN_RESOURCES_DISPOSE_THROW, dynamicResourcesDisposeThrow],
   [IR_DYN_STRING_CALL, dynamicStringCall],
@@ -381,6 +392,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
   ...OBJECT_OPERATION_ALGORITHMS,
   ...MEMBER_ACCESS_ALGORITHMS,
+  ...COLLECTION_FILL_ALGORITHMS,
 ]);
 
 // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
