@@ -18,14 +18,15 @@ import {
   type IteratorObjectKind,
 } from "./builtin-prototype-keys.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
-import { createDataElement, emptyArray } from "./dynamic-array-like.js";
+import { emptyArray } from "./dynamic-array-like.js";
+import { createIndex } from "./dynamic-index-operations.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { doneResult, iterResult } from "./dynamic-generators.js";
 import { successor } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { i32Const, type Arm } from "./dynamic-value-chains.js";
-import { CARRIER, booleanConst, booleanOf, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, booleanConst, booleanOf, nullConst, numberConst } from "./dynamic-value-types.js";
 
 const [NEXT] = ITERATOR_OBJECT_METHODS;
 
@@ -74,9 +75,9 @@ function kindResult(b: ObjectStaticBuilders, kind: IterationKind, key: Arm, valu
       ...value(second),
       ...emptyArray(b, r),
       numberConst(0, zero),
-      ...createDataElement(b, r, zero, first),
+      createIndex(r, zero, first),
       numberConst(1, one),
-      ...createDataElement(b, r, one, second),
+      createIndex(r, one, second),
     ];
   };
 }
@@ -118,13 +119,14 @@ function stepValue(
   };
 }
 
+/** The object and the index slot of the iterator object `receiver` written. */
+export const advanceIterator = (receiver: IrValueId, object: IrValueId, index: IrValueId): IrInstr =>
+  realmCall("js.object.iterator-advance", [receiver, object, index]);
+
 /** The steps that make the iterator `receiver` an exhausted one. */
 export function exhaust(b: ObjectStaticBuilders, receiver: IrValueId, index: IrValueId): IrInstr[] {
   const none = b.fresh();
-  return [
-    { kind: "const", value: { kind: "null", ty: CARRIER }, result: none, resultType: CARRIER },
-    realmCall("js.object.iterator-advance", [receiver, none, index]),
-  ];
+  return [nullConst(none), advanceIterator(receiver, none, index)];
 }
 
 /** CreateIterResultObject(`undefined`, true) into `result`. */
@@ -144,8 +146,6 @@ export function iteratorObjectNext(
   result: IrValueId,
 ): IrInstr[] {
   const { instr, receiver } = call;
-  const advance = (object: IrValueId, index: IrValueId): IrInstr =>
-    realmCall("js.object.iterator-advance", [receiver, object, index]);
   const step =
     (object: IrValueId): Arm =>
     (r) => {
@@ -156,7 +156,7 @@ export function iteratorObjectNext(
           next.end === undefined ? [following, successor(b, next.position, following)] : [next.end, []];
         return [
           ...past,
-          advance(object, end),
+          advanceIterator(receiver, object, end),
           ...stepValue(b, source, instr, receiver, object, next.position, end)(value),
           booleanConst(false, done),
           ...iterResult(b, instr, value, done, s),

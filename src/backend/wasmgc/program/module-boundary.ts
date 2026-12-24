@@ -16,8 +16,9 @@
 // calls units directly and never passes an entry. The writers below are the readers' template: a reader accepts a
 // body only when rebuilding it from the functions it calls gives the same instructions.
 import { walkInstructionDag, walkInstructions } from "../../../wasm/model/instruction-walk.js";
-import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   ExportableReservation,
   FunctionReservation,
@@ -195,16 +196,16 @@ export function moduleGuardHolds(module: PhysicalModuleStorage, receipt: ModuleB
   );
 }
 
-function freshState(): Instr[] {
+function freshState(): NeutralInstr[] {
   return [{ op: "i32.const", value: FRESH }];
 }
 
-function closedBody(): Instr[] {
+function closedBody(): NeutralInstr[] {
   return [{ op: "unreachable" }];
 }
 
-function startupBody(calls: readonly FuncHandle[], refs: GuardRefs | undefined): Instr[] {
-  const body = calls.map((funcIdx): Instr => ({ op: "call", funcIdx }));
+function startupBody(calls: readonly FuncHandle[], refs: GuardRefs | undefined): NeutralInstr[] {
+  const body = calls.map((funcIdx): NeutralInstr => ({ op: "call", funcIdx }));
   if (!refs) return body;
   return [
     { op: "global.get", index: refs.state },
@@ -218,15 +219,15 @@ function startupBody(calls: readonly FuncHandle[], refs: GuardRefs | undefined):
   ];
 }
 
-function entryBody(unit: FuncHandle, arity: number, refs: GuardRefs): Instr[] {
+function entryBody(unit: FuncHandle, arity: number, refs: GuardRefs): NeutralInstr[] {
   return [
     ...closedUnless(refs, EVALUATED),
-    ...Array.from({ length: arity }, (_, index): Instr => ({ op: "local.get", index })),
+    ...Array.from({ length: arity }, (_, index): NeutralInstr => ({ op: "local.get", index })),
     { op: "call", funcIdx: unit },
   ];
 }
 
-function closedUnless(refs: GuardRefs, state: number): Instr[] {
+function closedUnless(refs: GuardRefs, state: number): NeutralInstr[] {
   return [
     { op: "global.get", index: refs.state },
     { op: "i32.const", value: state },
@@ -235,7 +236,7 @@ function closedUnless(refs: GuardRefs, state: number): Instr[] {
   ];
 }
 
-function setState(refs: GuardRefs, state: number): Instr[] {
+function setState(refs: GuardRefs, state: number): NeutralInstr[] {
   return [
     { op: "i32.const", value: state },
     { op: "global.set", index: refs.state },
@@ -257,7 +258,7 @@ function definedFunction(module: PhysicalModuleStorage, index: number): WasmFunc
   return module.functions[index - importCount(module, "func")];
 }
 
-function setsGlobal(body: Instr[], index: number): boolean {
+function setsGlobal(body: WasmFunction["body"], index: number): boolean {
   let sets = false;
   walkInstructionDag(body, (instruction) => {
     if (instruction.op === "global.set" && instruction.index === index) sets = true;
@@ -265,7 +266,7 @@ function setsGlobal(body: Instr[], index: number): boolean {
   return sets;
 }
 
-function calledFunctions(body: Instr[]): FuncHandle[] {
+function calledFunctions(body: WasmFunction["body"]): FuncHandle[] {
   const calls: FuncHandle[] = [];
   walkInstructions(body, (instruction) => {
     if (instruction.op === "call") calls.push(instruction.funcIdx);
@@ -273,6 +274,6 @@ function calledFunctions(body: Instr[]): FuncHandle[] {
   return calls;
 }
 
-function sameBody(fn: WasmFunction, body: Instr[]): boolean {
+function sameBody(fn: WasmFunction, body: NeutralInstr[]): boolean {
   return fn.locals.length === 0 && matchesPhysicalDataSnapshot(fn.body, capturePhysicalDataSnapshot(body));
 }

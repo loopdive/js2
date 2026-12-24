@@ -12,6 +12,10 @@ import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 
 const isLibDeclaration = (declaration: ts.Declaration): boolean => declaration.getSourceFile().hasNoDefaultLib;
 
+/** The declarations `checker` finds of the member `name` names: none where its receiver is untyped. */
+const memberDeclarations = (checker: ts.TypeChecker, name: ts.Node): readonly ts.Declaration[] =>
+  checker.getSymbolAtLocation(name)?.declarations ?? [];
+
 /**
  * (#8588) Whether `checker` resolves the member `name` names to a property only the program declares, none of the
  * lib's: `programObjects`' `declaresMember`. An untyped receiver resolves no property, a string or a union with one
@@ -20,8 +24,26 @@ const isLibDeclaration = (declaration: ts.Declaration): boolean => declaration.g
 export const declaresMemberOf =
   (checker: ts.TypeChecker) =>
   (name: ts.Node): boolean => {
-    const declarations = checker.getSymbolAtLocation(name)?.declarations ?? [];
+    const declarations = memberDeclarations(checker, name);
     return declarations.length > 0 && !declarations.some(isLibDeclaration);
+  };
+
+/** The interfaces that declare the members of an iterator and of %Iterator%. */
+const ITERATOR_INTERFACES: ReadonlySet<string> = new Set(["Iterator", "IteratorObject", "IteratorConstructor"]);
+/**
+ * (#8361) Whether the member `name` names may be one of an iterator's or of %Iterator%'s: not where `checker` finds it
+ * declared by another type (an Array's `concat`, a String's, a property of the program's). Where the value is an
+ * iterator all the same, its call aborts: by name where the program holds the built-in caller, else by a bare
+ * `unreachable`.
+ */
+const mayReadIteratorMember =
+  (checker: ts.TypeChecker) =>
+  (name: ts.Node): boolean => {
+    const declarations = memberDeclarations(checker, name);
+    return (
+      declarations.length === 0 ||
+      declarations.some(({ parent }) => ts.isInterfaceDeclaration(parent) && ITERATOR_INTERFACES.has(parent.name.text))
+    );
   };
 
 /**
@@ -35,6 +57,13 @@ export const mayReadRootOf =
     const { expression } = name.parent as ts.PropertyAccessExpression | ts.ElementAccessExpression;
     return !holdsItsType(checker, expression) || !hasOwnMember(checker, expression, name);
   };
+
+/** What `programObjects` asks `checker` of a member name. */
+export const memberOwnersOf = (checker: ts.TypeChecker) => ({
+  declaresMember: declaresMemberOf(checker),
+  mayReadRoot: mayReadRootOf(checker),
+  mayReadIteratorMember: mayReadIteratorMember(checker),
+});
 
 /** Whether every value of `receiver`'s type has the member `name` names before Object.prototype. */
 function hasOwnMember(checker: ts.TypeChecker, receiver: ts.Expression, name: ts.Node): boolean {

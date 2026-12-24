@@ -133,7 +133,8 @@ fs.writeFileSync(args[args.indexOf("-o") + 1], Buffer.concat([input, section]));
   }, 60_000);
 
   it("returns the refusal instead of a binary when the Prepared path refuses the program", async () => {
-    const js = `export const enabled = true;\n${SUM}`;
+    // A SyntaxError in every engine, so no later feature makes it compile.
+    const js = `import { missing } from "./bench.mjs";\n${SUM}`;
     const build = await compilePreparedBenchmark(typedEntryProgram(js, [{ name: "sum", arity: 1 }]), {
       target: "standalone",
     });
@@ -143,7 +144,7 @@ fs.writeFileSync(args[args.indexOf("-o") + 1], Buffer.concat([input, section]));
       compilerPath: PREPARED_COMPILER_PATH,
     });
     if (build.ok) return;
-    expect(build.error).toContain("top-level global storage");
+    expect(build.error).toContain("import of missing resolves to no binding");
   }, 60_000);
 
   it("treats a function body the path could not lower as a refusal and names it", async () => {

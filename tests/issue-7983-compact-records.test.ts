@@ -13,8 +13,6 @@ import * as binaryEmitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
-import { SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
-import { CACHED_INDEX_KEY_LIMIT } from "../src/runtime/wasmgc/values/string-index-key-body.js";
 import { HASHED_STRING_HASH_FIELD } from "../src/runtime/wasmgc/values/string-layouts.js";
 import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record-layout.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
@@ -40,6 +38,17 @@ const setup = `
 `;
 // Request an extensible ordinary carrier only for the positive subtype fixtures.
 const withWrapper = setup + `note(read(new String("probe")));\n`;
+// (#8482) A program with a collection has a wider ordinary object, whose records are compact too.
+const withMap = setup + `var map = new Map(); map.set("probe", 3); note(map.get("probe"));\n`;
+
+// Only a program that names many properties gets the layout of receivers and the passes that build on it.
+const withLayout = `
+  var wide = {};
+  ${Array.from({ length: 132 }, (_, i) => `wide.k${i} = ${i};`).join("\n")}
+  Entry.prototype.readLayout = function () {
+    return this.label + this.amount + this.done + this.a + this.b + this.c + this.d + this.e + this.f + this.g;
+  };
+`;
 
 const mutations = `
   var wide = createEntry(13);
@@ -321,6 +330,13 @@ function counter(mod: WasmModule, name: string) {
   return { index, increment };
 }
 
+/** Runs the program of `mod`, whose exports answer what its counters hold afterwards. */
+function runInstrumented(mod: WasmModule) {
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod))));
+  (exports.__module_init as () => void)();
+  return { exports, count: (name: string): number => (exports[name] as WebAssembly.Global).value };
+}
+
 // Count value accesses only before the first transition. Copying or clearing the slots
 // inside the materializer must never make an all-fallback execution pass this check.
 function observeInlineAccesses(captured: WasmModule) {
@@ -417,21 +433,19 @@ function observeInlineAccesses(captured: WasmModule) {
     }
   };
   for (const [i, fn] of mod.functions.entries()) if (fn !== materialize) probe(fn.body, i);
-  const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
-  const { exports } = new WebAssembly.Instance(wasm);
-  (exports.__module_init as () => void)();
+  const { count } = runInstrumented(mod);
   return {
-    reads: (exports.reads as WebAssembly.Global).value,
-    groupedReads: (exports.groupedReads as WebAssembly.Global).value,
-    writes: (exports.writes as WebAssembly.Global).value,
-    attempts: (exports.attempts as WebAssembly.Global).value,
-    triples: (exports.triples as WebAssembly.Global).value,
-    groups: (exports.groups as WebAssembly.Global).value,
-    pairWrites: (exports.pairWrites as WebAssembly.Global).value,
-    avoided: (exports.avoided as WebAssembly.Global).value,
-    searched: (exports.searched as WebAssembly.Global).value,
-    transitions: (exports.transitions as WebAssembly.Global).value,
-    tails: (exports.tails as WebAssembly.Global).value,
+    reads: count("reads"),
+    groupedReads: count("groupedReads"),
+    writes: count("writes"),
+    attempts: count("attempts"),
+    triples: count("triples"),
+    groups: count("groups"),
+    pairWrites: count("pairWrites"),
+    avoided: count("avoided"),
+    searched: count("searched"),
+    transitions: count("transitions"),
+    tails: count("tails"),
   };
 }
 
@@ -488,35 +502,42 @@ it("checks both data slots and preserves ordered effects without a compact carri
   expect(callsFrom(captured, "swap").has(replace)).toBe(true);
 }, 180_000);
 
-it("preserves ordinary record behavior across aliases, growth, reflection and inherited writes", async () => {
-  expect(nativeStringLiteralHash("1fuolpc")).toBe(nativeStringLiteralHash("0egfk4u"));
-  const first = nativeStringLiteralHash("candidateKey");
-  const displaced = nativeStringLiteralHash("probe");
-  expect(first).not.toBe(displaced);
-  expect(first & 255).toBe(displaced & 255);
-  const { captured } = await run(mutations);
-  checkAllocationSites(captured);
-  checkHashReads(captured);
-  // The ninth property is read on both sides of adding the tenth. Only the first
-  // read should still hit the compact tail before the dictionary takes over.
-  const observed = observeInlineAccesses(captured);
-  expect(observed.reads).toBe(1);
-  const pair = captured.functions.find((fn) => fn.name === "readPair");
-  expect(pair?.locals.filter((local) => local.name === "readGroupOwner")).toHaveLength(1);
-  // Only the two calls on the original layout can read both slots directly.
-  expect(observed.groupedReads).toBe(4);
-  expect(observed.writes).toBeGreaterThanOrEqual(6);
-  expect(observed.transitions).toBeGreaterThan(0);
-  // All five calls in swap must attempt a paired replacement. Only the first can
-  // commit both private slots. A null previous value is the miss sentinel.
-  expect(observed.attempts).toBe(5);
-  expect(observed.pairWrites).toBe(2);
-  expect(observed.triples).toBeGreaterThanOrEqual(3);
-  // Only the first Flags allocation can commit the five private slots.
-  expect(observed.groups).toBe(5);
-  expect(observed.avoided).toBeGreaterThan(0);
-  expect(observed.searched).toBeGreaterThan(0);
-}, 180_000);
+it.each([
+  ["a wrapper", withWrapper],
+  ["a Map", withMap],
+])(
+  "beside %s, preserves record behavior across aliases, growth, reflection and inherited writes",
+  async (_, prelude) => {
+    expect(nativeStringLiteralHash("1fuolpc")).toBe(nativeStringLiteralHash("0egfk4u"));
+    const first = nativeStringLiteralHash("candidateKey");
+    const displaced = nativeStringLiteralHash("probe");
+    expect(first).not.toBe(displaced);
+    expect(first & 255).toBe(displaced & 255);
+    const { captured } = await run(mutations, undefined, prelude);
+    checkAllocationSites(captured);
+    checkHashReads(captured);
+    // The ninth property is read on both sides of adding the tenth. Only the first
+    // read should still hit the compact tail before the dictionary takes over.
+    const observed = observeInlineAccesses(captured);
+    expect(observed.reads).toBe(1);
+    const pair = captured.functions.find((fn) => fn.name === "readPair");
+    expect(pair?.locals.filter((local) => local.name === "readGroupOwner")).toHaveLength(1);
+    // Only the two calls on the original layout can read both slots directly.
+    expect(observed.groupedReads).toBe(4);
+    expect(observed.writes).toBeGreaterThanOrEqual(6);
+    expect(observed.transitions).toBeGreaterThan(0);
+    // All five calls in swap must attempt a paired replacement. Only the first can
+    // commit both private slots. A null previous value is the miss sentinel.
+    expect(observed.attempts).toBe(5);
+    expect(observed.pairWrites).toBe(2);
+    expect(observed.triples).toBeGreaterThanOrEqual(3);
+    // Only the first Flags allocation can commit the five private slots.
+    expect(observed.groups).toBe(5);
+    expect(observed.avoided).toBeGreaterThan(0);
+    expect(observed.searched).toBeGreaterThan(0);
+  },
+  180_000,
+);
 
 it("moves the seventh value only when the eighth own property is added", async () => {
   const { captured } = await run(`
@@ -553,28 +574,28 @@ it("moves the seventh value only when the eighth own property is added", async (
 
 it("localizes a repeated literal slot read and rechecks the live receiver and key", async () => {
   const { captured } = await run(`
-    function readAgain(o) { return o.amount; }
-    function computed(o, key) { return o[key]; }
+    function amount(o, again) { return again ? amount(o) : o.amount; }
+    function computed(o, key, again) { return again ? computed(o, key) : o[key]; }
     function Same(n) { this.label = "same"; this.amount = n; this.done = false; }
     function Changed(n) { this.label = "changed"; this.done = true; this.amount = n; }
     function same(n) { return new Same(n); }
     function changed(n) { return new Changed(n); }
     var item = createEntry(7);
-    note(read(item)); note(readAgain(item)); note(readAgain(same(19)));
-    note(read(changed(25)));
+    note(amount(item)); note(amount(item)); note(amount(same(19)));
+    note(amount(changed(25)));
     note(computed(item, "done"));
-    note(readAgain({ amount: 37 }));
+    note(amount({ amount: 37 }));
     Object.defineProperty(item, "amount", { configurable: true, get: function () {
       note(this.label);
       return 43;
     }});
-    note(read(item)); note(readAgain(Object.create(item)));
+    note(amount(item)); note(amount(Object.create(item)));
     delete item.amount;
     Object.defineProperty(Entry.prototype, "amount", {
       configurable: true, get: function () { note(this === item); return 53; }
     });
-    note(readAgain(item)); delete Entry.prototype.amount;
-    item.amount = 61; note(readAgain(item));
+    note(amount(item)); delete Entry.prototype.amount;
+    item.amount = 61; note(amount(item));
   `);
   const slot = captured.functions.findIndex((fn) => fn.name === "__read_compact_slot_1");
   const fused = captured.functions.findIndex((fn) => fn.name === "__get_with_property_read_base");
@@ -584,7 +605,7 @@ it("localizes a repeated literal slot read and rechecks the live receiver and ke
   const mod = structuredClone(captured);
   const hits = counter(mod, "compactSlotHits"),
     misses = counter(mod, "compactSlotMisses");
-  for (const name of ["read", "readAgain", "computed"]) {
+  for (const name of ["amount", "computed"]) {
     expect(callsFrom(mod, name).has(slot), name).toBe(false);
     const fn = mod.functions.find((fn) => fn.name === name);
     if (!fn) throw new Error("Missing read caller " + name);
@@ -600,7 +621,7 @@ it("localizes a repeated literal slot read and rechecks the live receiver and ke
         fast?.op !== "block" ||
         fast.body[1]?.op !== "ref.test" ||
         fast.body.at(-1)?.op !== "br" ||
-        fallback?.op !== "call" ||
+        (fallback?.op !== "call" && fallback?.op !== "return_call") ||
         absoluteFuncIndex(mod, fallback.funcIdx) !== fused
       )
         return;
@@ -612,11 +633,9 @@ it("localizes a repeated literal slot read and rechecks the live receiver and ke
     });
     expect(guards, name).toBe(localized ? 1 : 0);
   }
-  const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
-  const { exports } = new WebAssembly.Instance(wasm);
-  (exports.__module_init as () => void)();
-  expect((exports.compactSlotHits as WebAssembly.Global).value).toBe(3);
-  expect((exports.compactSlotMisses as WebAssembly.Global).value).toBeGreaterThanOrEqual(6);
+  const { count } = runInstrumented(mod);
+  expect(count("compactSlotHits")).toBe(3);
+  expect(count("compactSlotMisses")).toBeGreaterThanOrEqual(6);
 }, 180_000);
 
 it("keeps live values and enumeration order through profiled reads and materialization", async () => {
@@ -629,7 +648,7 @@ it("keeps live values and enumeration order through profiled reads and materiali
     var item = createEntry(10), alias = item, total = 0;
     item.a = 1; item.b = 2; item.c = 3; item.d = 4; item.e = 5; item.f = 6;
     var plain = { amount: 3 };
-    function mixed(o) { return o.amount; }
+    function mixed(o, again) { return again ? mixed(o) : o.amount; }
     for (var j = 0; j < 256; j++) total += mixed(plain);
     for (var i = 0; i < 32; i++) {
       alias.amount = i;
@@ -663,11 +682,7 @@ it("keeps live values and enumeration order through profiled reads and materiali
 
 it("reuses a two-parent absence proof and retires it before inherited mutations", async () => {
   const body = `
-    var wide = {};
-    ${Array.from({ length: 132 }, (_, i) => `wide.k${i} = ${i};`).join("\n")}
-    Entry.prototype.readLayout = function () {
-      return this.label + this.amount + this.done + this.a + this.b + this.c + this.d + this.e + this.f + this.g;
-    };
+    ${withLayout}
     function readMissing(o) { return o.absent; }
     function createWithTail(n) {
       var o = createEntry(n), next = n + 1;
@@ -786,11 +801,9 @@ it("reuses a two-parent absence proof and retires it before inherited mutations"
   observeRows(shared.body, sharedRow, "cachedSharedRows");
   verifyKeyGuard(absent.body);
   expect(negativeHit).toBe(true);
-  const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
-  const { exports } = new WebAssembly.Instance(wasm);
-  (exports.__module_init as () => void)();
-  expect((exports.cachedRows as WebAssembly.Global).value).toBeGreaterThan(0);
-  expect((exports.cachedSharedRows as WebAssembly.Global).value).toBeGreaterThan(0);
+  const { count } = runInstrumented(mod);
+  expect(count("cachedRows")).toBeGreaterThan(0);
+  expect(count("cachedSharedRows")).toBeGreaterThan(0);
 }, 180_000);
 
 it("constructs an initialized record on a cached parent hit and runs the live suffix once", async () => {
@@ -871,247 +884,17 @@ it("constructs an initialized record on a cached parent hit and runs the live su
     );
     if (!initializer) throw new Error("Missing original initializer");
     initializer.body.unshift(...counter(mod, "initializedNormally").increment);
-    const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
-    const { exports } = new WebAssembly.Instance(wasm);
-    (exports.__module_init as () => void)();
+    const { exports, count } = runInstrumented(mod);
     expect((exports.result as () => number)()).toBe(expected);
-    const checks = (exports.constructorKeyChecks as WebAssembly.Global).value;
+    const checks = count("constructorKeyChecks");
     expect(checks).toBeGreaterThan(0);
     expect(checks).toBeLessThan(4);
-    expect((exports.constructedDirectly as WebAssembly.Global).value).toBe(4);
-    expect((exports.initializedNormally as WebAssembly.Global).value).toBe(3);
+    expect(count("constructedDirectly")).toBe(4);
+    expect(count("initializedNormally")).toBe(3);
   } finally {
     spy.mockRestore();
   }
 }, 60_000);
-
-const arraySetup = `
-    var wide = {};
-    ${Array.from({ length: 132 }, (_, i) => `wide.k${i} = ${i};`).join("\n")}
-    Entry.prototype.readLayout = function () {
-      return this.label + this.amount + this.done + this.a + this.b + this.c + this.d + this.e + this.f + this.g;
-    };
-    note(createEntry(4).readLayout());
-`;
-
-it("preserves short arrays across overflow, aliases and reentrant prototype mutation", async () => {
-  const { captured } = await run(`
-    ${arraySetup}
-    var warm = [];
-    for (var j = 0; j < 8; ++j) warm.push(j);
-    var a = [], alias = a;
-    note(a.push(null)); note(a.push(void 0)); note(a.push(a)); note(a.push(4));
-    // No read may force a dictionary before this append crosses the inline boundary.
-    note(alias.push(5)); note(a[3]); note(a[4]); note(a.length);
-    keys(alias); note(alias[2] === alias); note(alias[0] === null); note(alias.hasOwnProperty("1"));
-
-    var short = [];
-    short.push(11); short.push(22);
-    var length = Object.getOwnPropertyDescriptor(short, "length");
-    note(length.value); note(length.writable); note(length.enumerable); note(length.configurable);
-    short.length = 1; note(short.hasOwnProperty("1")); note(short.push(99)); note(short[1]);
-
-    var b = [], calls = 0;
-    b.push(3);
-    Object.defineProperty(Array.prototype, "1", {
-      configurable: true, set: function(x) { calls++; this[0] = x; }
-    });
-    var result = b.push(37);
-    delete Array.prototype["1"];
-    note(calls); note(b[0]); note(result); note(b.hasOwnProperty("1")); note(b.length);
-
-    var c = [], original = Array.prototype.push;
-    c.push(7);
-    Object.defineProperty(Array.prototype, "push", {
-      configurable: true, get: function() { calls++; this[0] = 9; return original; }
-    });
-    var size = c.push(8);
-    Object.defineProperty(Array.prototype, "push", {configurable: true, writable: true, value: original});
-    note(size); note(c[0]); note(c[1]); note(calls);
-
-    var d = [];
-    d.push(21);
-    Object.defineProperty(d, "length", {writable: false});
-    try { d.push(1); } catch (e) { note(e instanceof TypeError); }
-    note(d.length); note(d[0]);
-  `);
-  const mod = structuredClone(captured);
-  const materialize = mod.functions.find((f) => f.name === "__materialize_packed");
-  const push = mod.functions.find((f) => f.name.endsWith("source-objects:js.object.try-array-push-one"));
-  const fast = push?.body[0];
-  if (!materialize || fast?.op !== "block") throw new Error("Missing packed array implementation");
-  const ret = fast.body.findIndex((op) => op.op === "return");
-  expect(ret).toBeGreaterThan(0);
-  fast.body.splice(ret, 0, ...counter(mod, "packedHits").increment);
-  materialize.body.unshift(...counter(mod, "expansions").increment);
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod))));
-  (exports.__module_init as () => void)();
-  expect((exports.packedHits as WebAssembly.Global).value).toBeGreaterThanOrEqual(6);
-  expect((exports.expansions as WebAssembly.Global).value).toBeGreaterThanOrEqual(5);
-}, 180_000);
-
-it("keeps a dense stack through repeated appends and pops and resumes at the first observable operation", async () => {
-  const { captured } = await run(`
-    ${arraySetup}
-    var warm=[];for(var j=0;j<8;++j) warm.push(j);
-    function Cursor() {this.group=[1];}
-    Cursor.prototype.peek = function(){return this.group[this.group.length - 1];};
-    var cursor=new Cursor();note(cursor.peek());cursor.group.push(41);note(cursor.peek());note(cursor.group.pop());note(cursor.peek());
-    cursor.group.push(null); note(cursor.peek() === null);
-    var reads = 0, other = new Cursor();
-    Object.defineProperty(other, "group", {get: function() { reads++; return reads === 1 ? [12, 14] : [21]; }});
-    note(other.peek()); note(reads);
-    var a=[42], alias=a;note(a.push(3));note(a.pop());note(a.pop());note(a.length);note(a.push(void 0));note(a.push(null));note(a.pop());note(a.pop());
-    note(a.length);note(alias.hasOwnProperty("0"));
-    var gap=new Array(1);note(gap.length);note(gap.hasOwnProperty("0"));note(gap.push("x"));note(gap[1]);note(gap.length);
-    var big=[0];for(var k=1;k<18;k++)note(big.push(k));note(big[0]);note(big[15]);note(big[16]);note(big[17]);note(big.length);
-    var c=[5];c.push(6);c.push(c);note(c.pop()===c);keys(c);note(c[1]);note(c.length);
-    var d=[1], hits=0;Object.defineProperty(Array.prototype,"1",{configurable:true,set:function(x){hits++;this[0]=x;}});
-    note(d.push(8)); delete Array.prototype["1"];note(hits);note(d[0]);note(d.length);note(d.hasOwnProperty("1"));
-    var f=[1];f.push(2);Object.defineProperty(f,"1",{get:function(){hits++;return 13;},configurable:true});
-    note(f.pop());note(hits);note(f.length);
-    var frozen=[1];frozen.push(2);Object.defineProperty(frozen,"length",{writable:false});
-    try { frozen.push(9); } catch(e) {note(e instanceof TypeError);}
-    note(frozen.length);note(frozen[1]);
-    var replaced=[1],original=Array.prototype.pop;
-    Object.defineProperty(Array.prototype,"pop",{configurable:true,get:function(){hits++;this[0]=99;return original;}});
-    var popped=replaced.pop();
-    Object.defineProperty(Array.prototype,"pop",{configurable:true,writable:true,value:original});
-    note(popped);note(hits);note(replaced.length);
-  `);
-  const mod = structuredClone(captured);
-  const vector = indexPhysicalTypes(mod.types).entries.find(({ definition }) => definition.name === "$ArrayElements");
-  if (!vector) throw Error("missing array vector");
-  const sites = [
-    ["try-array-push-one", "array.set"],
-    ["try-array-pop", "array.set"],
-    ["array-define", "array.new_default"],
-    ["try-array-tail-read", "array.get"],
-  ] as const;
-  for (const [name, op] of sites) {
-    const targets = mod.functions.filter((f) => f.name.endsWith(name) || f.name.endsWith(name + "__views"));
-    expect(targets.length, name).toBeGreaterThan(0);
-    const witness = counter(mod, name);
-    function inject(xs: Instr[]) {
-      for (let j = xs.length - 1; j >= 0; --j) {
-        const item = xs[j]!;
-        if (item.op === op && item.typeIdx === vector!.typeIndex) xs.splice(j, 0, ...witness.increment);
-        else walkChildren(item, inject);
-      }
-    }
-    for (const target of targets) inject(target.body);
-  }
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod))));
-  (exports.__module_init as () => void)();
-  for (const [name] of sites)
-    expect((exports[name] as WebAssembly.Global).value, name).toBeGreaterThanOrEqual(
-      name === "try-array-tail-read" ? 3 : 1,
-    );
-}, 180_000);
-
-it("shares only a contiguous missing index range for the live Array.push prototype pair", async () => {
-  const body = `
-    ${arraySetup}
-    var gap = new Array(6);
-    note(gap.push(50));
-    var a = [], b = [];
-    note(a.push(1)); note(a.push(2)); note(a.push(3));
-    note(b.push(4)); note(b.push(5));
-    var root = Object.prototype, arrayParent = Array.prototype, seen = 0;
-    Object.defineProperty(arrayParent, "1", {
-      configurable: true, set: function(n) { seen += n; }
-    });
-    var c = new Array(1);
-    note(c.push(11)); note(c.hasOwnProperty("1")); note(seen);
-    delete arrayParent["1"];
-    Object.defineProperty(root, "2", { configurable: true, value: 17, writable: false });
-    try { new Array(2).push(13); } catch (e) { note(e instanceof TypeError); }
-    delete root["2"];
-    Object.defineProperty(arrayParent, "2", { configurable: true, value: 19, writable: false });
-    try { new Array(2).push(23); } catch (e) { note(e instanceof TypeError); }
-    delete arrayParent["2"];
-    Object.defineProperty(root, "0", {
-      configurable: true, set: function(n) { seen += n; }
-    });
-    note([].push(29)); note(seen);
-    delete root["0"];
-    note([].push(31)); note([].push(37));
-    var alternate = Object.create({ set 0(n) { seen += n; } });
-    alternate.length = 0;
-    note(Array.prototype.push.call(alternate, 41)); note(seen);
-  `;
-  const { captured } = await run(body);
-  const mod = structuredClone(captured);
-  const frontier = mod.globals.findIndex(({ name }) => name === "arrayPushAbsentEnd");
-  expect(frontier).toBeGreaterThanOrEqual(0);
-  const push = mod.functions.find(({ name }) => name.endsWith("source-objects:js.object.try-array-push-one"));
-  const packed = push?.body[0];
-  const proof = push?.body[1];
-  if (packed?.op !== "block") throw new Error("Missing packed guard");
-  if (proof?.op !== "block") throw new Error("Missing guarded ArrayPush");
-  const probe = counter(mod, "pushProbes").increment;
-  const hit = counter(mod, "pushProofHits").increment;
-  // Both representations can probe the prototype chain before a successful push.
-  for (const path of [packed, proof]) {
-    const guard = path.body.findIndex((op) => op.op === "global.get" && op.index === frontier);
-    const branch = path.body[guard + 2];
-    if (guard < 0 || branch?.op !== "if" || branch.else?.length) throw new Error("Missing index-range guard");
-    branch.then.unshift(...probe);
-    branch.else = [...hit];
-  }
-  function runCounted() {
-    const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
-    const { exports } = new WebAssembly.Instance(wasm);
-    (exports.__module_init as () => void)();
-    return [(exports.pushProofHits as WebAssembly.Global).value, (exports.pushProbes as WebAssembly.Global).value];
-  }
-  // The inherited setter at index zero causes both guards to probe before
-  // the general operation invokes the setter once.
-  expect(runCounted()).toEqual([3, 10]);
-
-  // Change the real Array.prototype link in the witness while leaving the
-  // warmed frontier intact. The original live link guard must still miss.
-  const link = proof.body.findIndex(
-    (op, i) =>
-      op.op === "global.get" &&
-      proof.body[i + 1]?.op === "ref.cast" &&
-      proof.body[i + 2]?.op === "local.tee" &&
-      proof.body[i + 3]?.op === "ref.eq",
-  );
-  const parent = proof.body[link];
-  const cast = proof.body[link + 1];
-  if (parent?.op !== "global.get" || cast?.op !== "ref.cast") throw new Error("Missing Array.prototype link");
-  push!.body.unshift(
-    { op: "local.get", index: 1 },
-    { op: "ref.test", typeIdx: SMALL_INTEGER },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index: 1 },
-        { op: "ref.cast", typeIdx: SMALL_INTEGER },
-        { op: "i31.get_s" },
-        { op: "i32.const", value: 37 },
-        { op: "i32.eq" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [
-            parent,
-            cast,
-            { op: "ref.null", typeIdx: cast.typeIdx },
-            {
-              op: "struct.set",
-              typeIdx: cast.typeIdx,
-              fieldIdx: OBJECT_FIELD.proto,
-            },
-          ],
-        },
-      ],
-    },
-  );
-  expect(runCounted()).toEqual([2, 10]);
-}, 180_000);
 
 it("uses the guarded compact append for a single literal write and resumes the original setter on misses", async () => {
   const { captured } = await run(`
@@ -1157,10 +940,8 @@ it("uses the guarded compact append for a single literal write and resumes the o
   const hits = counter(mod, "singleHits");
   expect(prefix.body.at(-1)?.op).toBe("return");
   prefix.body.splice(-1, 0, ...hits.increment);
-  const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
-  const { exports } = new WebAssembly.Instance(wasm);
-  (exports.__module_init as () => void)();
-  expect((exports.singleHits as WebAssembly.Global).value).toBe(2);
+  const { count } = runInstrumented(mod);
+  expect(count("singleHits")).toBe(2);
 }, 180_000);
 
 it("replaces an initialized compact field across calls and rechecks the live record on each store", async () => {
@@ -1212,11 +993,9 @@ it("replaces an initialized compact field across calls and rechecks the live rec
   expect(prefix.body.at(-1)?.op).toBe("return");
   prefix.body.splice(-1, 0, ...hits.increment);
   store.body.splice(1, 0, ...misses.increment);
-  const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
-  const { exports } = new WebAssembly.Instance(wasm);
-  (exports.__module_init as () => void)();
-  expect((exports.compactStoreHits as WebAssembly.Global).value).toBe(2);
-  expect((exports.compactStoreMisses as WebAssembly.Global).value).toBe(6);
+  const { count } = runInstrumented(mod);
+  expect(count("compactStoreHits")).toBe(2);
+  expect(count("compactStoreMisses")).toBe(6);
 }, 180_000);
 
 it("uses the selected constructor's empty-layout ordinals for guarded receiver appends", async () => {
@@ -1247,10 +1026,8 @@ it("uses the selected constructor's empty-layout ordinals for guarded receiver a
     prefix.body.splice(-1, 0, ...hits.increment);
     return name;
   });
-  const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
-  const { exports } = new WebAssembly.Instance(wasm);
-  (exports.__module_init as () => void)();
-  expect(hitCounters.map((name) => (exports[name] as WebAssembly.Global).value)).toEqual([1, 1, 1, 1]);
+  const { count } = runInstrumented(mod);
+  expect(hitCounters.map(count)).toEqual([1, 1, 1, 1]);
 }, 180_000);
 
 it("directly allocates shared field values in a nested no-argument construction", async () => {
@@ -1317,11 +1094,9 @@ it("directly allocates shared field values in a nested no-argument construction"
     const make = fast.body.findIndex((op) => op.op === "struct.new");
     expect(make).toBeGreaterThanOrEqual(0);
     fast.body.splice(make, 0, ...counter(mod, "sharedConstructorHits").increment);
-    const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
-    const { exports } = new WebAssembly.Instance(wasm);
-    (exports.__module_init as () => void)();
+    const { exports, count } = runInstrumented(mod);
     expect((exports.result as () => number)()).toBe(expected);
-    expect((exports.sharedConstructorHits as WebAssembly.Global).value).toBe(2);
+    expect(count("sharedConstructorHits")).toBe(2);
   } finally {
     spy.mockRestore();
   }
@@ -1329,11 +1104,7 @@ it("directly allocates shared field values in a nested no-argument construction"
 
 it("reuses a compact append proof only in the live parent generation", async () => {
   const { captured } = await run(`
-    var wide = {};
-    ${Array.from({ length: 132 }, (_, i) => `wide.k${i} = ${i};`).join("\n")}
-    Entry.prototype.readLayout = function () {
-      return this.label + this.amount + this.done + this.a + this.b + this.c + this.d + this.e + this.f + this.g;
-    };
+    ${withLayout}
     function OtherEntry(n) { this.label = "new"; this.amount = n; this.done = false; }
     function createOtherEntry(n) { return new OtherEntry(n); }
     function receiver(other, n) { return other ? createOtherEntry(n) : createEntry(n); }
@@ -1376,12 +1147,10 @@ it("reuses a compact append proof only in the live parent generation", async () 
     const branch = guard.body[cold];
     if (branch?.op !== "if" || branch.else?.length) throw new Error("Missing append witness branch");
     guard.body[cold] = { ...branch, else: counter(mod, "appendWitnessHits").increment };
-    const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
-    const { exports } = new WebAssembly.Instance(wasm);
-    (exports.__module_init as () => void)();
+    const { count } = runInstrumented(mod);
     return {
-      fast: (exports.appendWitnessHits as WebAssembly.Global).value,
-      generation: (exports.appendGeneration as WebAssembly.Global).value,
+      fast: count("appendWitnessHits"),
+      generation: count("appendGeneration"),
     };
   }
   expect(hits(1).fast).toBeGreaterThan(0);
@@ -1389,6 +1158,95 @@ it("reuses a compact append proof only in the live parent generation", async () 
   // from before retirement or an uninitialized shape can authorize a write.
   expect(hits(-1)).toEqual({ fast: 0, generation: 0 });
 }, 180_000);
+
+// A correct answer alone also admits a run that takes the ordinary way every time. Each of these functions answers from
+// its first block, and goes on behind that block where it cannot.
+function shortcutCounts(captured: WasmModule, ...names: string[]) {
+  const mod = structuredClone(captured);
+  for (const name of names) {
+    const fn = mod.functions.find((fn) => fn.name.endsWith(name));
+    const shortcut = fn?.body[0];
+    if (shortcut?.op !== "block") throw new Error("Missing shortcut of " + name);
+    shortcut.body.unshift(...counter(mod, name + " tries").increment);
+    fn!.body.splice(1, 0, ...counter(mod, name + " misses").increment);
+  }
+  const { count } = runInstrumented(mod);
+  return Object.fromEntries(
+    names.map((name) => {
+      const misses = count(name + " misses");
+      return [name, { hits: count(name + " tries") - misses, misses }];
+    }),
+  );
+}
+
+it("beside compact records, keeps an array dense until something asks for the property of an element", async () => {
+  const sizes = [4, 5, 12, 13, 61];
+  const { captured } = await run(`
+    ${withLayout}
+    note(createEntry(4).readLayout());
+    function Cursor(group) { this.group = group; }
+    Cursor.prototype.peek = function () { return this.group[this.group.length - 1]; };
+    function filled(n) {
+      var a = [];
+      for (var i = 0; i < n; ++i) a.push(i * 3);
+      return a;
+    }
+    function check(n) {
+      var a = filled(n), sum = 0;
+      for (var i = 0; i < n; ++i) sum += a[i];
+      note(sum); note(new Cursor(a).peek()); note(a.pop());
+      a[n - 1] = a; note(new Cursor(a).peek() === a); note(a.length);
+    }
+    ${sizes.map((n) => `check(${n});`).join("\n")}
+
+    var a = filled(8), alias = a;
+    Object.defineProperty(Array.prototype, "8", {
+      configurable: true, set: function (x) { note(this === a); this[3] = x; }
+    });
+    note(alias.push(77)); delete Array.prototype["8"];
+    note(a[3]); note(a.length); note(a.hasOwnProperty("8"));
+    a.length = 8; note(a.push(78)); note(a[8]);
+    note(a.hasOwnProperty("1")); note(a.push(79)); note(a[3]); note(new Cursor(a).peek()); note(a.pop()); keys(a);
+  `);
+  const elements = sizes.reduce((sum, size) => sum + size);
+  const names = ["try-array-push-one", "try-array-pop", "try-array-tail-read", "get-index", "set-index"];
+  expect(shortcutCounts(captured, ...names)).toEqual({
+    // The setter on the prototype takes 77, and `hasOwnProperty` comes before 79.
+    "try-array-push-one": { hits: elements + 9, misses: 2 },
+    "try-array-pop": { hits: sizes.length, misses: 1 },
+    "try-array-tail-read": { hits: 2 * sizes.length, misses: 1 },
+    // `keys` reads nine names. The ordinary ways of the pop and the read at the end read by the index.
+    "get-index": { hits: elements + 11, misses: 3 },
+    // So do the two pushes write.
+    "set-index": { hits: sizes.length + 1, misses: 2 },
+  });
+}, 180_000);
+
+it("looks for an index on the prototypes again only after one of them got a new key", async () => {
+  const { captured } = await run(`
+    var a = [], b = [], c = [1], root = Object.prototype, parent = Array.prototype, seen = 0;
+    note(a.push(1)); note(a.push(2)); note(a.push(3)); note(b.push(4)); note(b.push(5));
+    Object.defineProperty(parent, "1", { configurable: true, set: function (n) { seen += n; } });
+    note(c.push(11)); note(c.hasOwnProperty("1")); note(seen);
+    delete parent["1"];
+    c = [1]; note(c.push(12)); note(c.push(13)); keys(c);
+    Object.defineProperty(root, "0", { configurable: true, value: 17, writable: false });
+    try { a = []; a.push(29); } catch (e) { note(e instanceof TypeError); }
+    delete root["0"];
+    a = []; note(a.push(31)); note(a.push(37)); keys(a);
+  `);
+  const mod = structuredClone(captured);
+  const chain = mod.functions.find(({ name }) => name.endsWith(":dense:index-free-chain"))!;
+  // The last `if` answers from the number of keys the prototypes had at the last search.
+  const remembered = chain.body.map(({ op }) => op).lastIndexOf("if");
+  expect(remembered).toBeGreaterThan(0);
+  chain.body.splice(remembered + 1, 0, ...counter(mod, "searches").increment);
+  chain.body.unshift(...counter(mod, "questions").increment);
+  const { count } = runInstrumented(mod);
+  // The two pushes that meet a property ask twice, and what they find is not remembered.
+  expect(count("questions")).toBe(13);
+  expect(count("searches")).toBe(7);
+}, 60_000);
 
 it("reads live Array methods before arguments and falls back once on unsafe descriptors", async () => {
   const { captured } = await run(`
@@ -1407,181 +1265,26 @@ it("reads live Array methods before arguments and falls back once on unsafe desc
     }});
     note(add(a, 5)); delete a.push;
     Object.defineProperty(parent, "pop", { configurable:true, get:function() {
-      note("parent"); return prior;
+      note("parent"); this[this.length - 1] = 71; return prior;
     }});
-    note(remove(a)); delete parent.pop;
+    note(remove(a)); note(a.length); delete parent.pop;
     note(typeof a.pop);
     Object.defineProperty(parent, "pop", { configurable:true, writable:true, value:prior });
     note(add(a, 8)); note(remove(a));
+    Object.defineProperty(a, "pop", { configurable:true, get:function() { note(this === a); throw 83; }});
+    try { remove(a); } catch (e) { note(e); }
+    delete a.pop; note(remove(a));
+    // The compiler knows that this one is an array.
+    (function () {
+      var local = [1, 2], same = local;
+      note(local.push(3)); same.push = replacement; note(local.push(4)); delete same.push; note(local.pop()); keys(same);
+    })();
     Object.freeze(a);
     note(a.push === original); note(a.pop === prior);
     note(add({ length: 7, push: replacement }, 11));
   `);
-  const mod = structuredClone(captured);
-  const read = mod.functions.find(({ name }) => name === "__read_array_method");
-  const block = read?.body[0];
-  if (!read || block?.op !== "block" || block.body.at(-1)?.op !== "return") throw Error("missing array method read");
-  block.body.splice(-1, 0, ...counter(mod, "arrayMethodHits").increment);
-  read.body.splice(1, 0, ...counter(mod, "arrayMethodMisses").increment);
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod))));
-  (exports.__module_init as () => void)();
-  expect((exports.arrayMethodHits as WebAssembly.Global).value).toBeGreaterThan(0);
-  expect((exports.arrayMethodMisses as WebAssembly.Global).value).toBeGreaterThan(0);
+  const { __read_array_method: reads } = shortcutCounts(captured, "__read_array_method");
+  // The five rounds and the pop after them, before anything touches the methods.
+  expect(reads!.hits).toBeGreaterThanOrEqual(11);
+  expect(reads!.misses).toBeGreaterThan(0);
 }, 60_000);
-
-const growingArrays = `
-  ${arraySetup}
-  function filled(n) {
-    var a = [];
-    for (var i = 0; i < n; ++i) a.push(i * 3);
-    if (a.length !== n) throw 72;
-    return a;
-  }
-`;
-
-// A correct Node result alone also admits a run that always materializes.
-// Count fallthroughs of the packed guard, including helpers with several returns.
-function packedGuardCounts(captured: WasmModule, ...names: string[]) {
-  const mod = structuredClone(captured);
-  const packed = indexPhysicalTypes(mod.types).entries.find((t) => t.definition.name === "$PackedArray");
-  if (!packed) throw new Error("Missing packed array type");
-  for (const name of names) {
-    const fn = mod.functions.find((f) => f.name.endsWith(name));
-    const guard = fn?.body.find(
-      (op) =>
-        op.op === "block" && op.body.some((child) => child.op === "ref.test" && child.typeIdx === packed.typeIndex),
-    );
-    if (!fn || guard?.op !== "block") throw new Error("Missing packed guard for " + name);
-    guard.body.unshift(...counter(mod, name + "Attempts").increment);
-    fn.body.splice(fn.body.indexOf(guard) + 1, 0, ...counter(mod, name + "Misses").increment);
-  }
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod))));
-  (exports.__module_init as () => void)();
-  return names.map((name) => {
-    const attempts = (exports[name + "Attempts"] as WebAssembly.Global).value as number;
-    const misses = (exports[name + "Misses"] as WebAssembly.Global).value as number;
-    return { name, hits: attempts - misses, misses };
-  });
-}
-
-it("keeps all elements through packed vector growth, prototype changes and table conversion", async () => {
-  const limit = CACHED_INDEX_KEY_LIMIT;
-  const sizes = [4, 5, 8, 9, 16, 17, 31, 32, 63, 64, 65, 128, 257, limit - 1, limit, limit + 1];
-  const { captured } = await run(`
-    ${growingArrays}
-    function check(n) {
-      var a = filled(n), sum = 0;
-      note(a.length);
-      for (var i = 0; i < n; ++i) sum = sum + +a[i];
-      note(sum);
-      var names = Object.keys(a);
-      note(names.length);
-      for (var j = 0; j < n; ++j) {
-        if (names[j] !== "" + j || a[j] !== j * 3) throw 71;
-      }
-      note(a.pop()); note(a.push(99)); note(a[n - 1]);
-    }
-    ${sizes.map((n) => `check(${n});`).join("\n")}
-    var a = filled(8), alias = a, seen = 0;
-    Object.defineProperty(Array.prototype, "8", {
-      configurable: true, set: function(x) { ++seen; note(this === a); this[3] = x; }
-    });
-    var len = alias.push(77);
-    delete Array.prototype["8"];
-    note(seen); note(a[3]); note(len); note(a.length); note(a.hasOwnProperty("8"));
-    var b = filled(17); b.push(b); b.push(null); b.push(void 0);
-    note(b[17] === b); note(b[18] === null); note(b.hasOwnProperty("19"));
-    delete b[8]; b[8] = 42; note(b[8]); note(b[9]); keys(b);
-    b.length = 4; note(b[4]); note(b[3]); note(b.length);
-    var c = filled(32); Object.defineProperty(c, "length", {writable: false});
-    try { c.push(4); } catch (e) { note(e instanceof TypeError); }
-    note(c.length); note(c[31]);
-  `);
-  // Only the overflow, the post-enumeration pushes, the setter and the
-  // nonwritable length miss. The last three arrays fill 8, 20 and 32 slots.
-  const appendCount = sizes.reduce((sum, size) => sum + Math.min(size, limit), 0);
-  const [push, get] = packedGuardCounts(captured, "js.object.try-array-push-one", "source-objects:js.object.get");
-  expect(push).toMatchObject({ hits: appendCount + 8 + 20 + 32, misses: sizes.length + 3 });
-  expect(get!.hits).toBeGreaterThanOrEqual(sizes.length - 1);
-}, 180_000);
-
-it("distinguishes exact packed indices from holes, fractional and out-of-range keys", async () => {
-  const { captured } = await run(`
-    ${growingArrays}
-    function pick(a, start, count) {
-      for (var i = +start; count > 0; i--) {
-        note(a[i]);
-        count--;
-      }
-    }
-    pick(filled(4), 3, 4); pick(filled(9), 8, 9); pick([71], -0, 1);
-    pick(filled(6), -0, 1); pick(filled(6), -1, 1); pick(filled(6), 0.5, 1);
-    pick(filled(6), NaN, 1); pick(filled(6), Infinity, 1);
-    pick(filled(6), 4294967296, 1); pick(filled(6), 6, 1);
-    var sparse = filled(9), gap = new Array(1), seen = 0;
-    delete sparse[7];
-    Object.defineProperty(Array.prototype, "7", {
-      configurable: true, get: function() { ++seen; note(this === sparse); return 99; }
-    });
-    pick(sparse, 8, 3); delete Array.prototype["7"]; note(seen);
-    pick(gap, 0, 1); note(gap.length); note(gap.hasOwnProperty("0"));
-  `);
-  // Four inline, nine spilled and two negative-zero reads succeed. The six
-  // other numeric keys, three sparse reads and the initial hole fall through.
-  expect(packedGuardCounts(captured, "js.object.try-array-index-read")).toMatchObject([{ hits: 15, misses: 10 }]);
-}, 180_000);
-
-it("reads live push and pop methods on grown arrays before evaluating arguments", async () => {
-  const { captured } = await run(`
-    ${growingArrays}
-    function add(a, n) { return a.push(n); }
-    function remove(a) { return a.pop(); }
-    function replacement(v) { note(this === a); return this.length + v + 10; }
-    var a = filled(9), alias = a, parent = Array.prototype, push = parent.push, pop = parent.pop;
-    function change() { parent.push = replacement; return 13; }
-    note(a.push(change())); note(a[9]); note(add(alias, 2));
-    parent.push = push;
-    var seen = 0;
-    Object.defineProperty(parent, "pop", { configurable: true, get: function() {
-      ++seen; note(this === a); this[9] = 71; return pop;
-    }});
-    note(remove(alias)); note(seen); note(a.length);
-    Object.defineProperty(parent, "pop", { configurable: true, writable: true, value: pop });
-    var b = filled(9);
-    b.push = replacement; note(add(b, 3)); delete b.push;
-    Object.defineProperty(b, "pop", { configurable: true, get: function() {
-      ++seen; note(this === b); throw 83;
-    }});
-    try { remove(b); } catch (e) { note(e); }
-    delete b.pop; note(remove(b)); note(b.length); note(seen);
-    var c = filled(8);
-    Object.defineProperty(parent, "push", { configurable: true, get: function() {
-      ++seen; note(this === c); return push;
-    }});
-    note(add(c, 17)); note(c[8]); note(seen);
-    Object.defineProperty(parent, "push", { configurable: true, writable: true, value: push });
-    var d = filled(8);
-    delete parent.pop; note(typeof d.pop);
-    Object.defineProperty(parent, "pop", { configurable: true, writable: true, value: pop });
-    note(remove(d));
-
-    // A local array reaches the plain Get signature used for known objects.
-    function direct() {
-      var item = [];
-      for (var k = 0; k < 9; ++k) item.push(k);
-      var same = item;
-      Object.defineProperty(parent, "pop", { configurable: true, get: function() {
-        ++seen; note(this === same); this[8] = 87; return pop;
-      }});
-      note(item.pop()); note(seen);
-      Object.defineProperty(parent, "pop", { configurable: true, writable: true, value: pop });
-      item.push = replacement;
-      note(item.push(7)); note(item.length);
-    }
-    direct();
-  `);
-  for (const { name, hits, misses } of packedGuardCounts(captured, "__packed_method_get", "__read_array_method")) {
-    expect(hits, name).toBeGreaterThan(0);
-    expect(misses, name).toBeGreaterThanOrEqual(2);
-  }
-}, 180_000);

@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { slotSsaOf } from "./slot-ssa.js";
 import { rawPredecessorCounts } from "./dominance.js";
 import {
   asValueId,
@@ -32,7 +31,7 @@ export function planInlineCfg(callee: IrFunction, limit: number, rename: Rename)
     callee.resultTypes.length !== 1 ||
     !resultType ||
     blocks.length > limit + 1 ||
-    blocks.some((block, i) => block.id !== i || block.instrs.length > limit)
+    blocks.some((block, i) => block.id !== i)
   )
     return;
 
@@ -125,16 +124,5 @@ export function planInlineCfg(callee: IrFunction, limit: number, rename: Rename)
 
   const body = visit(entry, new Map());
   if (!body || body.values.length !== 1 || visited.size !== blocks.length) return;
-  if (callee.slots?.length) {
-    // Inlined slots last for the caller's activation. A repeated call site
-    // must not observe a slot left by its previous invocation.
-    const slots = slotSsaOf(callee, { cfg: true });
-    if (!slots) return;
-    const writes = new Set(slots.reaching.values());
-    for (const def of writes) {
-      if (def.kind === "entry" || def.kind === "unknown") return;
-      if (def.kind === "merge") for (const input of def.inputs) writes.add(input);
-    }
-  }
   return { instrs: body.instrs, returnValue: body.values[0]! };
 }

@@ -9,10 +9,8 @@ import { loweringTrace } from "../../../src/ir/lowering/lowering-trace.ts";
 import type { PreparedIrProgram } from "../../../src/ir/program/prepared-contracts.ts";
 import { ts as api } from "../../../src/ts-api.ts";
 import { type CheckerView, prepareProgram } from "../prepare-program.mts";
+import { OBJECT } from "./analysis/known.mts";
 import { isTruth, valueSources } from "./operators.mts";
-
-/** An object whose properties are not told apart. */
-export const OBJECT = "Record<string, any>";
 
 /** A type name, or undefined where the IR holds the value as the general JavaScript value. */
 type HeldType = string | undefined;

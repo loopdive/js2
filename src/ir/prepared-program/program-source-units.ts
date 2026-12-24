@@ -52,6 +52,7 @@ import type { AbortBodies } from "../control-flow/abort-bodies.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import { sourceCallableUnit, type FunctionValueGlobal } from "../functions/function-declaration-values.js";
+import { readsInnerClassName } from "../classes/class-binding-reads.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
 import { classInitializerCode, classInitializerOf } from "../classes/class-initializer-units.js";
 import {
@@ -123,8 +124,9 @@ export interface SourceUnitLowering {
     | "privateEvalSites"
     | "syntaxErrorEvalSites"
     | "syntaxErrorFunctionSites"
-    | "guardedCalls"
+    | "guardedSites"
     | "functionSites"
+    | "knownFunctionSites"
     | "completionSources"
     | "lexicalBlockEvalSources"
     | "publishingEvalSources"
@@ -168,11 +170,11 @@ function lowerUnitOnce(
 ): LoweredSourceUnit {
   const { input, identity, dynamicContracts } = lowering;
   const source = identity.sourceFileBySourceId.get(unit.sourceId)!;
-  // A home as this unit reads it.
-  const unitBinding = (global: SourceUnitLowering["globals"][number]): ModuleBindingGlobal => ({
+  // A home as this unit reads it; `initialized`: the read comes after the binding's initialization.
+  const unitBinding = (global: SourceUnitLowering["globals"][number], initialized = false): ModuleBindingGlobal => ({
     ...global.binding,
     ownerUnitId: unit.id,
-    ...(lowering.postStartupUnits.has(unit.id) ? { omitTdzReadCheck: true as const } : {}),
+    ...(initialized || lowering.postStartupUnits.has(unit.id) ? { omitTdzReadCheck: true as const } : {}),
   });
   const resolveBinding = (node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined => {
     const shorthand = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
@@ -211,7 +213,8 @@ function lowerUnitOnce(
     if (!global) return undefined;
     if (writeValue && !global.identity.mutable)
       demoteToLegacy("type-resolution-unsupported", `write to immutable module binding ${node.text}`);
-    return unitBinding(global);
+    const inner = declarations.some((home) => home && readsInnerClassName(input.checker, node, home));
+    return unitBinding(global, inner);
   };
   const resolver: IrFromAstResolver = {
     sourceClosureInvocation: (expression) => lowering.closureInvocations.get(expression),
@@ -223,7 +226,7 @@ function lowerUnitOnce(
         declaration && isResolvedBinding(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
       return global && unitBinding(global);
     },
-    defaultExportHome: (statement) => {
+    declarationHome: (statement) => {
       const global = lowering.globalByDeclaration.get(statement);
       return global && unitBinding(global);
     },
@@ -308,10 +311,19 @@ function lowerUnitOnce(
       if (ts.isCallExpression(site) && syntaxErrorEvalSites.has(site)) return "Invalid eval source";
       return syntaxErrorFunctionSites.has(site) ? "Invalid function source" : undefined;
     },
-    guardFunctionCall: (site) => lowering.literalCode.guardedCalls?.has(site) === true,
-    literalFunctionUnit: (site) => {
-      const source = lowering.literalCode.functionSites.get(site);
-      return source && sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(source));
+    literalFunction: (site) => {
+      const { functionSites, knownFunctionSites, guardedSites } = lowering.literalCode;
+      const source = functionSites.get(site);
+      const sources = source ? [{ pieces: undefined, source }] : knownFunctionSites?.get(site);
+      return (
+        sources && {
+          guarded: !source || guardedSites?.has(site) === true,
+          candidates: sources.map(({ pieces, source }) => ({
+            pieces,
+            unit: sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(source)),
+          })),
+        }
+      );
     },
     sourceCallableUnit: (declaration) => sourceCallableUnit(identity, lowering.signatures, declaration),
     annexBBlockFunctionHomes: (declaration) => lowering.blockFunctionHomes?.homesOf(declaration),
@@ -511,7 +523,7 @@ function prepareSourceBuiltinResolvers(
           ...objectCreate.resolver(roots),
           resolveVecForElement: logicalNumberVector,
           elementExists: provenance.numberVectors.hasElement,
-          isNumberVector: provenance.numberVectors.isVector,
+          numberVectors: provenance.numberVectors,
           // The lane capabilities this path binds, through the backend legality rule; every other one stays
           // unanswered. (#7354 T) The native number formatter (Str2-c): a `+` of a string and a number converts the
           // number like a template does. (#7375) ToNumber of a boxed boolean / string compound right-hand side.

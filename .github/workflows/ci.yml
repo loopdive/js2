@@ -53,12 +53,16 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          # Only HEAD's tree and its first parent feed the artifact classifier.
+          # Only HEAD's tree and its first parent (in the queue: main's tip, which
+          # it fetches) feed the artifact classifier.
           # Equivalence and the issue suites all wait for this job.
           fetch-depth: 2
       - name: Classify and validate an npm-compat artifact-only change
         id: npm_compat
-        run: node scripts/check-npm-compat-promotion.mjs --base HEAD^ --github-output "$GITHUB_OUTPUT"
+        env:
+          # (#6763) Empty outside the merge queue, where HEAD^ is the base.
+          QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: node scripts/check-npm-compat-promotion.mjs --base HEAD^ --queue-base-ref "$QUEUE_BASE_REF" --github-output "$GITHUB_OUTPUT"
       - name: Is the root suite's known-failures baseline seeded? (#8546)
         id: root_suite
         run: if [ -f scripts/issue-tests-baseline.json ]; then echo "seeded=true" >> "$GITHUB_OUTPUT"; fi
@@ -113,7 +117,10 @@ jobs:
 
       - name: Classify and validate an npm-compat artifact-only change
         id: npm_compat
-        run: node scripts/check-npm-compat-promotion.mjs --base HEAD^ --github-output "$GITHUB_OUTPUT"
+        env:
+          # (#6763) Empty outside the merge queue, where HEAD^ is the base.
+          QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: node scripts/check-npm-compat-promotion.mjs --base HEAD^ --queue-base-ref "$QUEUE_BASE_REF" --github-output "$GITHUB_OUTPUT"
 
       - name: Skip explicit base-ancestry check (handled by simulated merge / queue)
         if: steps.npm_compat.outputs.only != 'true' && github.event_name == 'merge_group'
@@ -1185,15 +1192,14 @@ jobs:
             exit 1
           fi
           echo "All equivalence shards passed their local baseline gates."
-      # #6785 — the gate script and baseline need only node builtins; the
+      # #6785 — the gate script needs only node builtins and its own modules; the
       # equivalence directory lets the merge name a test file that exists but
       # reached no shard's report.
       - uses: actions/checkout@v5
         with:
           sparse-checkout: |
-            scripts/equivalence-gate.mjs
-            scripts/equivalence-baseline.json
-            tests/equivalence/
+            /scripts/
+            /tests/equivalence/
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v7
         with:

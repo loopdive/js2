@@ -10,12 +10,7 @@ import {
 } from "./prepared-call-effects.js";
 import { preparedReturnFacts, type PreparedResult } from "./prepared-return-facts.js";
 import { preparedGuardedExits, type PreparedGuardedExit } from "./prepared-guarded-exits.js";
-import {
-  preparedArrayTailRead,
-  preparedFieldRegions,
-  preparedFieldCarry,
-  type PreparedFieldCarry,
-} from "./prepared-field-regions.js";
+import { preparedFieldRegions, preparedFieldCarry, type PreparedFieldCarry } from "./prepared-field-regions.js";
 import { irValueTypes } from "./value-types.js";
 import { preparedCallFrequencies, type PreparedCallFrequency } from "./prepared-call-frequency.js";
 import { preparedTrialCost, type PreparedTrialCost } from "./prepared-trial-cost.js";
@@ -51,9 +46,6 @@ export interface PreparedCallEdge {
   /** Candidate only on the matching conditional arm. Recheck receiver, data
    * method, target, realm readiness and live own data before forwarding. */
   readonly conditionalRead?: { readonly key: string };
-  /** Only on the exact guarded target and non-null tail hit. Never
-   * weakens summary effects, which include arbitrary accessors on miss. */
-  readonly arrayTailRead?: NonNullable<ReturnType<typeof preparedArrayTailRead>>;
   readonly guardedExits: readonly PreparedGuardedExit[];
 }
 
@@ -209,7 +201,6 @@ export function preparedCallPlan(functions: readonly IrFunction[], heat?: Prepar
   const guardedExits = new Map(
     functions.map((fn) => [fn, preparedGuardedExits(fn, fields.get(fn)!.regions, types.get(fn)!)]),
   );
-  const arrayTails = new Map(functions.map((fn) => [fn, preparedArrayTailRead(fn)]));
   const resolved = [...targets].flatMap(([call, site]) =>
     ambiguous.has(call) ? [] : [{ ...site, call, caller: owners.get(call)! }],
   );
@@ -234,13 +225,11 @@ export function preparedCallPlan(functions: readonly IrFunction[], heat?: Prepar
         ? preparedFieldCarry(fields.get(caller)!.transfers.get(call), fields.get(site.target)!.prefix)
         : undefined;
     const key = site.kind === "guarded" ? fields.get(caller)!.conditionalSources.get(call) : undefined;
-    const arrayTailRead = site.kind === "guarded" ? arrayTails.get(site.target) : undefined;
     const fieldValues = carry?.sharedFields.filter((field) => field.value !== undefined).length ?? 0;
     edges.set(call, {
       ...site,
       guardedExits: guardedExits.get(site.target)!,
       carry,
-      ...(arrayTailRead && { arrayTailRead }),
       ...(key !== undefined && key === fields.get(site.target)!.conditionalKey && { conditionalRead: { key } }),
       frequency,
       integerContext,

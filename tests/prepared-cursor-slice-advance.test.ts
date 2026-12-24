@@ -6,7 +6,9 @@ import type { ValType } from "../src/ir/types.js";
 import { planCursorSliceAdvance } from "../src/ir/strings/cursor-slice-advance.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { ts } from "../src/ts-api.js";
+import { laneOptions } from "./helpers/backend-parity.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
+import { compileDeferredModule } from "./helpers/prepared-node-agreement.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { neutralModule } from "./helpers/neutral-programs.js";
 
@@ -89,6 +91,30 @@ it("keeps method lookup after commit and resumes either source operation once on
     expect((exports["run" + row] as () => number)(), "variant " + row).toBe(expected);
   }
 }, 60_000);
+
+it.each(["wasmgc", "linear"] as const)(
+  "compiles a program that slices nowhere else (%s)",
+  async (backend) => {
+    const source = `
+    function Parser(input) { this.input = input; this.pos = 0; this.value = null; }
+    Parser.prototype.finishOp = function(type, size) {
+      var str = this.input.slice(this.pos, this.pos + size);
+      this.pos += size;
+      return this.finishToken(type, str);
+    };
+    Parser.prototype.finishToken = function(type, value) { this.value = value; return type; };
+    export function run(size: number): number {
+      var p: any = new Parser("a+b");
+      p.finishOp(1, size);
+      return p.value.length * 10 + p.pos;
+    }`;
+    const { binary } = await compileDeferredModule(source, laneOptions(backend));
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource));
+    (exports.__module_init as () => void)();
+    expect((exports.run as (size: number) => number)(2)).toBe(22);
+  },
+  60_000,
+);
 
 it("moves only the checked miss and rejects local live-outs and escaping branches", () => {
   const carrier: ValType = { kind: "anyref" };

@@ -238,7 +238,7 @@ function definedFact({ types, definitions, prepared }: FlowBody, i: IrInstr): Fa
 /** Connects the results that forward another value: a choice, a conversion, a slot read or a direct call. */
 function forwardedResults(graph: KindGraph, body: FlowBody, { carrier, connect }: BodyEdges) {
   const { fn, types, offset, prepared } = body;
-  const reaching = prepared && fn.slots?.length ? slotSsaOf(fn, { cfg: true })?.reaching : undefined;
+  const reaching = prepared && fn.slots?.length ? slotSsaOf(fn)?.reaching : undefined;
   if (prepared && reaching) aliasSlotReads(fn, types, reaching, prepared.aliases);
   const slots = prepared && reaching && slotNodes(graph, offset, prepared.fresh);
   const choose = (target: number, condition: IrValueId, whenTrue: IrValueId, whenFalse: IrValueId) => {

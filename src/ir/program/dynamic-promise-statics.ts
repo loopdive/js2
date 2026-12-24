@@ -1,13 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8091) The statics of %Promise% (§27.2.4): `resolve`, `reject`, (#8420) `try` and the combinators `all`,
- * `allSettled`, (#8096) `any` and `race`, each over NewPromiseCapability of its `this`
- * (`dynamic-promise-capability.ts`), and the [[Call]] of the combinators' element functions.
+ * (#8091) The statics of %Promise% (§27.2.4): `resolve`, `reject`, (#8420) `try`, (#8586) `withResolvers` and the
+ * combinators `all`, `allSettled`, (#8096) `any`, `race` and (#8586) `allKeyed` and `allSettledKeyed`, each over
+ * NewPromiseCapability of its `this` (`dynamic-promise-capability.ts`), and the [[Call]] of the combinators' element
+ * functions.
  *
  * A combinator iterates its argument by `forEachIterated` (a default iterator's indices or, #8097, a program
- * iterator's protocol). GetPromiseResolve, GetIterator and every step run inside one IR `try` whose catch rejects the
- * capability (IfAbruptRejectPromise); a step's throw first closes the iterator (IteratorClose where [[Done]] is false),
- * one of `next` or of its answer does not.
+ * iterator's protocol), a keyed one the argument's own enumerable properties (`forEachEnumerableOwn`).
+ * GetPromiseResolve, GetIterator and every step run inside one IR `try` whose catch rejects the capability
+ * (IfAbruptRejectPromise); a step's throw first closes the iterator (IteratorClose where [[Done]] is false), one of
+ * `next` or of its answer does not.
  *
  * `all`, `allSettled` and `any` collect into a realm array (CreateDataProperty per element, so no setter of
  * %Array.prototype% runs), which is the result (`any`'s AggregateError's `errors`) once [[RemainingElements]] reaches
@@ -17,14 +19,19 @@
  * (`js.object.promise-record-set`).
  */
 import {
+  ITERATING_COMBINATORS,
+  KEYED_COMBINATORS,
+  KEYED_ELEMENT_FUNCTIONS,
   NATIVE_PROMISE_STATICS,
   PROMISE_ABSTRACT_FUNCTIONS,
   PROMISE_STATE,
-  type PromiseAbstractFunction,
+  type AbstractFunction,
 } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
-import { createDataElement, emptyArray } from "./dynamic-array-like.js";
+import { createDataProperty, emptyArray } from "./dynamic-array-like.js";
+import { forEachEnumerableOwn } from "./dynamic-copy-properties.js";
+import { createIndex } from "./dynamic-index-operations.js";
 import { aggregateError } from "./dynamic-error-constructors.js";
 import { forEachIterated } from "./dynamic-for-of.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -48,10 +55,10 @@ import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dyna
 
 type Algorithm = PromiseAlgorithm["algorithm"];
 type Static = (typeof NATIVE_PROMISE_STATICS)[number];
-type Combinator = Extract<Static, "all" | "allSettled" | "any" | "race">;
+type CombinatorName = (typeof ITERATING_COMBINATORS | typeof KEYED_COMBINATORS)[number];
 
-/** The elements of an element function's record. */
-const ELEMENT = Object.freeze({ alreadyCalled: 0, index: 1, values: 2, capability: 3, remaining: 4 } as const);
+/** The elements of an element function's record; `place` is where its value goes in `values` ({@link Collection}). */
+const ELEMENT = Object.freeze({ alreadyCalled: 0, place: 1, values: 2, capability: 3, remaining: 4 } as const);
 
 /** The promise of `capability` into `result`, after `field` is called with `argument`. */
 function settledCapability(
@@ -128,6 +135,23 @@ const reject: Algorithm = (b, { instr, receiver, args }, result) => {
   ];
 };
 
+/** (#8586) §27.2.4.9 Promise.withResolvers(): a new promise of `this`'s capability and its functions, as an object. */
+const withResolvers: Algorithm = (b, { instr, receiver }, result) => {
+  const capability = b.fresh();
+  const fields = (["promise", "resolve", "reject"] as const).map(
+    (name) => [name, capabilityOf(b, capability, name)] as const,
+  );
+  return [
+    ...newPromiseCapability(b, instr, receiver, capability),
+    ...fields.flatMap(([, field]) => field.instrs),
+    ...dataObject(
+      b,
+      fields.map(([name, { value }]) => [name, value] as const),
+      result,
+    ),
+  ];
+};
+
 /**
  * (#8420) §27.2.4.8 Promise.try(callback, ...args): C's capability, resolved with what Call(callback, undefined, args)
  * returns or rejected with what it throws, its TypeError for a value that is not callable included. A throw of the
@@ -190,6 +214,34 @@ function countRemaining(
   ];
 }
 
+/**
+ * (#8586) How a collecting combinator keeps its values: `define` puts one at its `place` in the object `create` makes
+ * (CreateDataProperty, so no setter runs), and an element record holds that place as the carrier `box` makes.
+ */
+interface Collection {
+  readonly create: (b: ObjectStaticBuilders, values: IrValueId) => IrInstr[];
+  readonly define: (b: ObjectStaticBuilders, values: IrValueId, place: IrValueId, value: IrValueId) => IrInstr[];
+  readonly box: (b: ObjectStaticBuilders, instr: IrInstr, place: IrValueId, result: IrValueId) => IrInstr;
+  readonly unbox: (b: ObjectStaticBuilders, instr: IrInstr, place: IrValueId, result: IrValueId) => IrInstr;
+}
+/** An Array, by the Number of the element. */
+const LIST: Collection = {
+  create: emptyArray,
+  define: (_b, values, place, value) => [createIndex(values, place, value)],
+  box: (b, instr, place, result) => b.intrinsic(instr, "js.number.box", [place], result),
+  unbox: (b, instr, place, result) => b.intrinsic(instr, "js.number.unbox", [place], result),
+};
+/**
+ * CreateKeyedPromiseCombinatorResultObject's object without a prototype, by property key. It is made before the first
+ * step, not of a list of keys after the last: no program code reaches it until the capability resolves with it.
+ */
+const KEYED: Collection = {
+  create: (_b, values) => [realmCall("js.object.create-null", [], values)],
+  define: createDataProperty,
+  box: (_b, _instr, place, result) => carried(place, result),
+  unbox: (_b, _instr, place, result) => carried(place, result),
+};
+
 /** What an element record and a collecting combinator share: the collected values, the capability and the counter. */
 interface Collected {
   readonly values: IrValueId;
@@ -224,21 +276,55 @@ type Handler =
   | "resolve"
   | "reject"
   | {
-      readonly kind: PromiseAbstractFunction;
+      readonly fn: AbstractFunction;
       readonly settled?: readonly [status: string, key: string];
       /** (#8096) Its last call rejects with an AggregateError of the values instead of resolving with them. */
       readonly aggregate?: true;
     };
 type ElementFunction = Exclude<Handler, string>;
+const FULFILLED = ["fulfilled", "value"] as const;
+const REJECTED = ["rejected", "reason"] as const;
 
-const HANDLERS: Readonly<Record<Combinator, readonly Handler[]>> = {
-  all: [{ kind: "allResolveElement" }, "reject"],
-  allSettled: [
-    { kind: "allSettledResolveElement", settled: ["fulfilled", "value"] },
-    { kind: "allSettledRejectElement", settled: ["rejected", "reason"] },
-  ],
-  any: ["resolve", { kind: "anyRejectElement", aggregate: true }],
-  race: ["resolve", "reject"],
+/** What sets one combinator apart: what it visits, `then`'s two arguments and, but for `race`, where its values go. */
+interface Combinator {
+  readonly visit: typeof forEachIterated;
+  readonly handlers: readonly Handler[];
+  readonly collection?: Collection;
+}
+
+const COMBINATORS: Readonly<Record<CombinatorName, Combinator>> = {
+  all: {
+    visit: forEachIterated,
+    handlers: [{ fn: PROMISE_ABSTRACT_FUNCTIONS.allResolveElement }, "reject"],
+    collection: LIST,
+  },
+  allKeyed: {
+    visit: forEachEnumerableOwn,
+    handlers: [{ fn: KEYED_ELEMENT_FUNCTIONS.allKeyedResolveElement }, "reject"],
+    collection: KEYED,
+  },
+  allSettled: {
+    visit: forEachIterated,
+    handlers: [
+      { fn: PROMISE_ABSTRACT_FUNCTIONS.allSettledResolveElement, settled: FULFILLED },
+      { fn: PROMISE_ABSTRACT_FUNCTIONS.allSettledRejectElement, settled: REJECTED },
+    ],
+    collection: LIST,
+  },
+  allSettledKeyed: {
+    visit: forEachEnumerableOwn,
+    handlers: [
+      { fn: KEYED_ELEMENT_FUNCTIONS.allSettledKeyedResolveElement, settled: FULFILLED },
+      { fn: KEYED_ELEMENT_FUNCTIONS.allSettledKeyedRejectElement, settled: REJECTED },
+    ],
+    collection: KEYED,
+  },
+  any: {
+    visit: forEachIterated,
+    handlers: ["resolve", { fn: PROMISE_ABSTRACT_FUNCTIONS.anyRejectElement, aggregate: true }],
+    collection: LIST,
+  },
+  race: { visit: forEachIterated, handlers: ["resolve", "reject"] },
 };
 
 /** The value of `handler` in a step: the capability's function, or a new element function over `record`. */
@@ -251,27 +337,28 @@ function handlerOf(
 ): { readonly value: IrValueId; readonly instrs: IrInstr[] } {
   if (typeof handler === "string") return capabilityOf(b, capability, handler);
   const fn = b.fresh();
-  return { value: fn, instrs: promiseFunction(b, instr, handler.kind, [record], fn) };
+  return { value: fn, instrs: promiseFunction(b, instr, handler.fn, [record], fn) };
 }
 
 /**
  * The element record of one step of PerformPromiseAll / AllSettled / (#8096) Any (§27.2.4.1.1, §27.2.4.2.1 steps
- * 4.d-k, §27.2.4.3.1 steps 8.d-k) into `record`: `undefined` appended at `index`, a fresh [[AlreadyCalled]],
+ * 4.d-k, §27.2.4.3.1 steps 8.d-k) into `record`: `undefined` appended at `place`, a fresh [[AlreadyCalled]],
  * [[RemainingElements]] up by one.
  */
 function elementRecord(
   b: ObjectStaticBuilders,
   instr: IrInstr,
+  collection: Collection,
   state: Collected,
-  index: IrValueId,
+  place: IrValueId,
   record: IrValueId,
 ): IrInstr[] {
   const [absent, alreadyCalled, boxed, count] = Array.from({ length: 4 }, b.fresh);
   return [
     b.intrinsic(instr, "js.value.undefined", [], absent),
-    ...createDataElement(b, state.values, index, absent),
+    ...collection.define(b, state.values, place, absent),
     ...vectorOf(b, [absent], alreadyCalled, 0),
-    b.intrinsic(instr, "js.number.box", [index], boxed),
+    collection.box(b, instr, place, boxed),
     ...vectorOf(b, [alreadyCalled, boxed, state.values, state.capability, state.remaining], record),
     ...countRemaining(b, instr, state.remaining, 1, count),
   ];
@@ -281,13 +368,14 @@ function elementRecord(
  * §27.2.4.1 Promise.all, §27.2.4.2 Promise.allSettled, (#8096) §27.2.4.3 Promise.any and §27.2.4.5 Promise.race:
  * C's capability (its TypeError throws), then inside IfAbruptRejectPromise GetPromiseResolve(C) and each value's
  * Invoke(C.resolve(value), "then", …); `all` and `allSettled` resolve with their values once every element is
- * settled, `any` throws its AggregateError once every element is rejected.
+ * settled, `any` throws its AggregateError once every element is rejected. (#8586) await-dictionary's Promise.allKeyed
+ * and Promise.allSettledKeyed are `all` and `allSettled` over an object's own enumerable properties, by their keys.
  */
-function combinator(name: Combinator): Algorithm {
+function combinator(name: CombinatorName): Algorithm {
+  const { visit, handlers: kinds, collection } = COMBINATORS[name];
   return (b, { instr, receiver: ctor, args }, result) => {
-    const iterable = operand(b, instr, args[0]);
+    const source = operand(b, instr, args[0]);
     const [capability, promiseResolve, values, one, boxed, remaining] = Array.from({ length: 6 }, b.fresh);
-    const collecting = name !== "race";
     const read = getNamedOf(b, ctor, "resolve", promiseResolve);
     const callable = b.callable(instr, promiseResolve);
     const state = { values, capability, remaining };
@@ -296,12 +384,12 @@ function combinator(name: Combinator): Algorithm {
       const error = b.fresh();
       return [...aggregateError(b, list, error), { kind: "throw", value: error, result: null, resultType: null }];
     };
-    const step = (value: IrValueId, index: IrValueId): IrInstr[] => {
+    const step = (value: IrValueId, place: IrValueId): IrInstr[] => {
       const [next, record] = [b.fresh(), b.fresh()];
-      const handlers = HANDLERS[name].map((handler) => handlerOf(b, instr, handler, capability, record));
+      const handlers = kinds.map((handler) => handlerOf(b, instr, handler, capability, record));
       return [
         ...callbackCall(b, instr, `Promise.${name}`, promiseResolve, ctor, [value], next),
-        ...(collecting ? elementRecord(b, instr, state, index, record) : []),
+        ...(collection ? elementRecord(b, instr, collection, state, place, record) : []),
         ...handlers.flatMap(({ instrs }) => instrs),
         ...invokeThen(
           b,
@@ -314,21 +402,21 @@ function combinator(name: Combinator): Algorithm {
       ];
     };
     const perform: Arm = (r) => [
-      ...(collecting
+      ...(collection
         ? [
-            ...emptyArray(b, values),
+            ...collection.create(b, values),
             numberConst(1, one),
             b.intrinsic(instr, "js.number.box", [one], boxed),
             ...vectorOf(b, [boxed], remaining),
           ]
         : []),
-      ...forEachIterated(b, instr, iterable.value, `Promise.${name}`, step),
-      ...(collecting ? settleWhenDone(b, instr, state, done) : []),
+      ...visit(b, instr, source.value, `Promise.${name}`, step),
+      ...(collection ? settleWhenDone(b, instr, state, done) : []),
       b.intrinsic(instr, "js.value.undefined", [], r),
     ];
     const promise = capabilityOf(b, capability, "promise");
     return [
-      ...iterable.instrs,
+      ...source.instrs,
       ...newPromiseCapability(b, instr, ctor, capability),
       attempt(
         b,
@@ -377,27 +465,29 @@ function settledObject(
 
 /**
  * The [[Call]] of an element function (§27.2.4.1.2, §27.2.4.2.2-3, (#8096) §27.2.4.3.2) on its record and its
- * argument `x`: once only, the element (`x`, or allSettled's object) stored at its index, then [[RemainingElements]]
- * down by one.
+ * argument `x`: once only, the element (`x`, or allSettled's object) stored at its place in the `collection`, then
+ * [[RemainingElements]] down by one.
  */
-function elementFunction({ settled, aggregate }: ElementFunction): Algorithm {
+function elementFunction({ settled, aggregate }: ElementFunction, collection: Collection): Algorithm {
   return (b, { instr, args }, result) => {
     const [record, x] = args as [IrValueId, IrValueId];
     const alreadyCalled = argumentOf(b, record, ELEMENT.alreadyCalled);
+    const boxed = argumentOf(b, record, ELEMENT.place);
     const values = argumentOf(b, record, ELEMENT.values);
     const capability = argumentOf(b, record, ELEMENT.capability);
     const remaining = argumentOf(b, record, ELEMENT.remaining);
-    const [claimed, index, element] = Array.from({ length: 3 }, b.fresh);
+    const [claimed, place, element] = Array.from({ length: 3 }, b.fresh);
     return [
       ...alreadyCalled.instrs,
       realmCall("js.object.promise-claim", [alreadyCalled.value], claimed),
       statementIf(claimed, [
-        ...numberOf(b, instr, record, ELEMENT.index, index),
+        ...boxed.instrs,
+        collection.unbox(b, instr, boxed.value, place),
         ...values.instrs,
         ...capability.instrs,
         ...remaining.instrs,
         ...(settled ? settledObject(b, settled, x, element) : [carried(x, element)]),
-        ...createDataElement(b, values.value, index, element),
+        ...collection.define(b, values.value, place, element),
         ...settleWhenDone(
           b,
           instr,
@@ -416,15 +506,29 @@ function elementFunction({ settled, aggregate }: ElementFunction): Algorithm {
 
 const STATIC_ALGORITHMS: Readonly<Record<Static, Algorithm>> = {
   all: combinator("all"),
+  allKeyed: combinator("allKeyed"),
   allSettled: combinator("allSettled"),
+  allSettledKeyed: combinator("allSettledKeyed"),
   any: combinator("any"),
   race: combinator("race"),
   reject,
   resolve,
   try: tryCall,
+  withResolvers,
 };
 
-/** The statics' algorithms and the element functions'. */
+/** The [[Call]]s of the element functions of the combinators `names`. */
+const elementAlgorithms = (names: readonly CombinatorName[]): readonly PromiseAlgorithm[] =>
+  names.flatMap((name) => {
+    const { handlers, collection } = COMBINATORS[name];
+    return handlers.flatMap((handler) =>
+      typeof handler === "string" || collection === undefined
+        ? []
+        : [{ id: handler.fn.id, algorithm: elementFunction(handler, collection) }],
+    );
+  });
+
+/** The statics' algorithms and the iterating combinators' element functions'. */
 export const PROMISE_STATIC_ALGORITHMS: readonly PromiseAlgorithm[] = [
   ...NATIVE_PROMISE_STATICS.map(
     (name): PromiseAlgorithm => ({
@@ -434,13 +538,8 @@ export const PROMISE_STATIC_ALGORITHMS: readonly PromiseAlgorithm[] = [
       algorithm: STATIC_ALGORITHMS[name],
     }),
   ),
-  ...Object.values(HANDLERS)
-    .flat()
-    .filter((handler): handler is ElementFunction => typeof handler !== "string")
-    .map(
-      (handler): PromiseAlgorithm => ({
-        id: PROMISE_ABSTRACT_FUNCTIONS[handler.kind].id,
-        algorithm: elementFunction(handler),
-      }),
-    ),
+  ...elementAlgorithms(ITERATING_COMBINATORS),
 ];
+
+/** (#8586) The keyed combinators' element functions, for a program that names one (`RealmFamily` `keyedPromise`). */
+export const KEYED_ELEMENT_ALGORITHMS = elementAlgorithms(KEYED_COMBINATORS);

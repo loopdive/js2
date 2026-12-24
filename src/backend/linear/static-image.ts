@@ -25,6 +25,8 @@ export interface Constant {
 /** Address zero is null. The three words behind it are the block of the region of a call from the host (#8531). */
 export const CALL_REGION = 4;
 const FIRST_ADDRESS = 16;
+/** More zeros than another segment's header has bytes. */
+const SPLITTING_ZEROS = 64;
 
 export class StaticImage {
   readonly #types: DeclaredTypes;
@@ -45,11 +47,25 @@ export class StaticImage {
   get end(): number {
     return this.#end;
   }
+  /** The bytes that are not zero, as memory is already. */
   segments(): { offset: number; bytes: Uint8Array }[] {
-    if (this.#end === FIRST_ADDRESS) return [];
-    return [
-      { offset: FIRST_ADDRESS, bytes: new Uint8Array(this.#view.buffer, FIRST_ADDRESS, this.#end - FIRST_ADDRESS) },
-    ];
+    const image = new Uint8Array(this.#view.buffer, 0, this.#end);
+    const segments: { offset: number; bytes: Uint8Array }[] = [];
+    let offset = FIRST_ADDRESS;
+    let end = FIRST_ADDRESS;
+    const close = (): void => {
+      if (end > offset) segments.push({ offset, bytes: image.subarray(offset, end) });
+    };
+    for (let at = FIRST_ADDRESS; at < image.length; at++) {
+      if (image[at] === 0) continue;
+      if (at - end >= SPLITTING_ZEROS) {
+        close();
+        offset = at;
+      }
+      end = at + 1;
+    }
+    close();
+    return segments;
   }
 
   /** What a global of `type` starts with. `sourceType` is the type its initializer gives the value. */

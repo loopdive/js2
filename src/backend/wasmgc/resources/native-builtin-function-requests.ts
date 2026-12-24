@@ -99,6 +99,8 @@ export interface NativeBuiltinFunctionRequirement {
   readonly properties?: readonly NativeBuiltinProperty[];
   /** (#7350 B3a) A family member the catalog models only as an identity (`NativeRealmIntrinsic.identityOnly`). */
   readonly identityOnly?: true;
+  /** (#8812) With `identityOnly`: string keys the program names that the member is known not to own initially. */
+  readonly ownMisses?: readonly string[];
   /** (#7580) A family member holding a property no program may change (`NativeRealmIntrinsic.fixed`). */
   readonly fixed?: true;
 }
@@ -230,6 +232,7 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
             "aliases",
             "properties",
             "identityOnly",
+            "ownMisses",
             "fixed",
           ].includes(key),
       )
@@ -415,6 +418,12 @@ export function nativeBuiltinFunctionRequestDependencies(
   requireNativeBuiltinFunctionRequests(tx, pack);
   return owners.get(pack)!.dependencies;
 }
+
+/** The types of the program's strings. */
+export const stringLayout = (
+  tx: PhysicalModuleReservations,
+  { requests }: { readonly requests: NativeBuiltinFunctionRequests },
+) => nativeBuiltinFunctionRequestDependencies(tx, requests).strings.layout;
 
 interface PublicOwner {
   readonly tx: PhysicalModuleReservations;

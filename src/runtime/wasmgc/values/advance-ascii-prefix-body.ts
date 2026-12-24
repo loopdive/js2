@@ -26,10 +26,7 @@ import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-in
 import { BUILTIN_REALM_INITIALIZED, type BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
-import {
-  maskOwnDataEntryFlags,
-  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
-} from "./ordinary-object-descriptor-common.js";
+import { maskOwnDataEntryFlags } from "./ordinary-object-descriptor-common.js";
 import {
   NATIVE_STR_FIELD_DATA,
   NATIVE_STR_FIELD_LEN,

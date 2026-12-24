@@ -1,7 +1,8 @@
 ---
 id: 8362
 title: "Reuse guarded method targets across a Prepared receiver region"
-status: in-progress
+status: done
+completed: 2026-12-23
 sprint: current
 created: 2026-12-21
 priority: high
@@ -38,3 +39,5 @@ A checked dispatch prefix now lends its receiver and immediate parent proof to l
 On the pinned runtime-input parse against a04138587d0e, instrumented O4 counted 56,214 fewer descriptor-flag reads and 56,212 fewer conditional operations. The initial prototype added 41,891 function-field reads. The continuation check reduced that increase to two. The final hinted module shrank from 2,190,811 to 2,190,367 bytes. These counts do not establish a speedup.
 
 Nine focused tests passed, including forced prefix rejection, getters, preservation of a skipped call, mutation and shared control flow. Both the original and optimized standalone module matched 23 ASTs, 41,890 tokens, two API cases and three changes of input. Broader ordinary callers remain outside this change. Require a separate proof of writer coverage before extending the optimization.
+
+Covered by `tests/issue-8102-prepared-method-regions.test.ts`. Landed with the combined Acorn stack of #7682.

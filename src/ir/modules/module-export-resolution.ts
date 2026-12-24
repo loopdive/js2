@@ -2,6 +2,9 @@
 
 import { ts } from "../../ts-api.js";
 import { occurrenceIsWriteTarget } from "../../shared/binding-writes.js";
+import { functionLikeReferencesOwnThis } from "../../shared/body-references-own-this.js";
+import { callReadsBinding } from "./module-binding-script-var.js";
+import { moduleRequests, type RequestsModule } from "./module-requests.js";
 
 /**
  * (#8093) Export resolution over the program's own modules (§16.2.1.6.3 ResolveExport), the one answer the call graph,
@@ -37,7 +40,8 @@ export interface ModuleExports {
   namespaceMember(access: ts.PropertyAccessExpression): ExportResolution | undefined;
   /**
    * (#8162) Whether `reference`, a namespace import, is read as its object, and not only as the base of a member read
-   * (or call) that names an export. A write or a delete of a member asks the object, whose answer is a TypeError.
+   * that names an export or a call that needs no receiver (`callsWithReceiver`). A write or a delete of a member asks
+   * the object, whose answer is a TypeError.
    */
   readsNamespaceObject(reference: ts.Identifier): boolean;
   /** An import binding's resolution, for an import of a program module. */
@@ -54,7 +58,8 @@ export interface ModuleExports {
   /**
    * `module`'s initializer runs before any other module's code that reads its bindings: it is on no import cycle and
    * no module on one imports it, directly or not, so its own prologue may create them. A module that imports no other
-   * counts too, although one on a cycle may import it: this path evaluates it before every module that does (#8616).
+   * counts too, although one on a cycle may import it: it runs before every module that does, and a read by a function
+   * such a module's own imports called earlier is refused (#8828, `early-module-reads.ts`).
    */
   initializesBeforeItsReaders(module: ts.SourceFile): boolean;
   /** Whether `module` imports itself, so that code of it may read its bindings under other names. */
@@ -97,7 +102,8 @@ export function createModuleExports(
     return resolution;
   };
   let graph: ImportGraph | undefined;
-  const imports = (): ImportGraph => (graph ??= importGraph(sourceFiles, moduleOf, resolvedDependencies));
+  const imports = (): ImportGraph =>
+    (graph ??= importGraph(sourceFiles, moduleOf, moduleRequests(checker), resolvedDependencies));
   let early: ReadonlySet<ts.SourceFile> | undefined;
   const importsOf = (module: ts.SourceFile): readonly ts.SourceFile[] => imports().get(module)!;
   const mayRunBeforeItsImports = (module: ts.SourceFile): boolean =>
@@ -121,7 +127,11 @@ export function createModuleExports(
       if (!ts.isPropertyAccessExpression(access) || access.expression !== reference) return true;
       const member = namespaceMember(access);
       if (member === undefined || !isResolvedBinding(member)) return true;
-      return occurrenceIsWriteTarget(access, false) || ts.isDeleteExpression(access.parent);
+      return (
+        occurrenceIsWriteTarget(access, false) ||
+        ts.isDeleteExpression(access.parent) ||
+        callsWithReceiver(checker, access, member)
+      );
     },
     importBinding(binding) {
       const declaration = ts.isImportClause(binding) ? binding.parent : binding.parent.parent.parent;
@@ -136,30 +146,55 @@ export function createModuleExports(
   };
 }
 
+/**
+ * (#8879) Whether `access`, a member of a namespace that names the export `member`, is called with the namespace object
+ * as `this` (§13.3.6.1 EvaluateCall). Only a function declaration can do without, called directly: one that reads no
+ * `this` and whose binding nothing else is written to.
+ */
+function callsWithReceiver(
+  checker: ts.TypeChecker,
+  access: ts.PropertyAccessExpression,
+  member: ts.Declaration,
+): boolean {
+  const call = access.parent;
+  if (!ts.isCallExpression(call) || call.expression !== access) return false;
+  return (
+    !ts.isFunctionDeclaration(member) ||
+    ts.isOptionalChain(call) ||
+    functionLikeReferencesOwnThis(member) ||
+    callReadsBinding(checker, member)
+  );
+}
+
 function importedName(binding: ts.ImportClause | ts.ImportSpecifier): string {
   return ts.isImportClause(binding) ? "default" : (binding.propertyName ?? binding.name).text;
 }
 
-/** The program module an `import` or `export … from` declaration names. */
-function importedModule(moduleOf: ModuleOf, statement: ts.Statement): ts.SourceFile | undefined {
-  return ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)
+/** The program module `statement` requests, an `import` or `export … from` declaration. */
+function importedModule(
+  moduleOf: ModuleOf,
+  requestsModule: RequestsModule,
+  statement: ts.Statement,
+): ts.SourceFile | undefined {
+  return (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) && requestsModule(statement)
     ? moduleOf(statement.moduleSpecifier)
     : undefined;
 }
 
 type ResolvedDependencies = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
-/** The program modules each module imports or re-exports from, itself included. */
+/** The program modules each module requests (`moduleRequests`), itself included. */
 type ImportGraph = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
 type ModuleOf = (specifier: ts.Expression | undefined) => ts.SourceFile | undefined;
 
 function importGraph(
   sourceFiles: readonly ts.SourceFile[],
   moduleOf: ModuleOf,
+  requestsModule: RequestsModule,
   resolvedDependencies: ResolvedDependencies | undefined,
 ): ImportGraph {
   return new Map(
     sourceFiles.map((source) => {
-      const imported = source.statements.map((statement) => importedModule(moduleOf, statement));
+      const imported = source.statements.map((statement) => importedModule(moduleOf, requestsModule, statement));
       const edges = [...imported, ...(resolvedDependencies?.get(source) ?? [])];
       return [source, edges.filter((edge) => edge !== undefined)];
     }),

@@ -50,6 +50,10 @@ function program(tx: PhysicalModuleReservations): void {
     ["spend", spend],
     ["link two new boxes", [...created, ...created, setNext]],
     [
+      "put a new box in a new list at a proven index",
+      [...newList, constant(0), ...created, { op: "sequence.set", type: boxes, inBounds: true }],
+    ],
+    [
       "store a number whose low word is a high address",
       [
         ...spend,
@@ -125,16 +129,17 @@ describe.each([
     expect(memory.buffer.byteLength).toBe(size);
   });
 
-  it.each(["link two new boxes", "store a number whose low word is a high address"])(
-    "is given back when it has to %s",
-    (name) => {
-      const exports = start();
-      exports[name]!(100_000);
-      const size = exports.memory.buffer.byteLength;
-      for (let i = 0; i < 100; i++) exports[name]!(100_000);
-      expect(exports.memory.buffer.byteLength).toBe(size);
-    },
-  );
+  it.each([
+    "link two new boxes",
+    "put a new box in a new list at a proven index",
+    "store a number whose low word is a high address",
+  ])("is given back when it has to %s", (name) => {
+    const exports = start();
+    exports[name]!(100_000);
+    const size = exports.memory.buffer.byteLength;
+    for (let i = 0; i < 100; i++) exports[name]!(100_000);
+    expect(exports.memory.buffer.byteLength).toBe(size);
+  });
 
   it("is zero when it is handed out again", () => {
     const { spend, fresh } = start();

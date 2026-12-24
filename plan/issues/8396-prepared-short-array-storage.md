@@ -1,7 +1,8 @@
 ---
 id: 8396
 title: "Keep short standalone arrays inline until a dictionary is required"
-status: in-progress
+status: wont-fix
+completed: 2026-12-24
 sprint: current
 created: 2026-12-22
 priority: high
@@ -11,7 +12,7 @@ reasoning_effort: high
 task_type: performance
 area: ir
 goal: performance
-related: [7682, 7983, 8362]
+related: [7682, 7983, 8362, 8536]
 assignee: "ttraenkler/codex"
 ---
 
@@ -50,3 +51,15 @@ Separate heap runs measured 8.61 to 7.93 MB allocated per parse and 5.70 to 5.41
 Both raw and optimized binaries passed 23 exact AST comparisons, 41,890 tokens, two API cases and three runtime input switches with zero imports. All 47 pinned Test262 push and pop files reached verified IR on both revisions. Both had 46 passes and the same unsupported string receiver in `push/throws-with-string-receiver.js`. This is a scoped comparison. The JS host target was removed in #8057. Four sample compiles produced the same rejection on both revisions and identical default standalone bytes.
 
 Adversarial review identified that enumeration forced a dictionary before the overflow assertion. The revised test performs the fifth push first and checks both boundary values. The code shares the live prototype checks and uses one canonical type scan.
+
+Covered by `tests/issue-7983-compact-records.test.ts`. Landed with the combined Acorn stack of #7682.
+
+## Superseded on 24 December 2026
+
+This storage never reached main. The dense arrays of #8536 landed first. They keep the elements
+of an array in a sequence on both backends, so the packed arrays of WasmGC and the passes tied to
+their layout were removed when #7682's stack took over main.
+
+Acorn 8.16.0 parsing its own source without a profile, Node 25.9.0 on x64, CPU time per parse, median
+of four groups of 16 blocks: 20.5 ms with the packed arrays and 21.1 ms with the dense ones on
+WasmGC. The module is 6 % smaller (1,828,730 against 1,952,251 bytes).

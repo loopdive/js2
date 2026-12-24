@@ -16,9 +16,9 @@ import {
   type ChainBuilders,
   type conversionBuilders,
 } from "./dynamic-value-chains.js";
-import { ADD_ROLE, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { ADD_ROLE, sharesConverting, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { booleanOf, CARRIER, F64, carried } from "./dynamic-value-types.js";
-import { numbersOrShared, sharesOperators, type OperatorCall, type OperatorExpansion } from "./shared-operator-site.js";
+import { numbersOrShared, type OperatorCall, type OperatorExpansion } from "./shared-operator-site.js";
 import { SHARED_ADDITION_HELPER } from "./to-primitive-variants.js";
 
 /** What a `+` answers, where the program holds the kind. */
@@ -149,7 +149,7 @@ export function additionBuilder(
       branch(strings, text("string", "string"), beside, instr.result!, CARRIER),
     ];
   };
-  const sharing = sharesOperators(program);
+  const sharing = sharesConverting(program);
   /** (#8474) The `+` at a site: where both operands may be Numbers and one may be more, the shared function has the rest. */
   const site = (instr: OperatorCall): IrInstr[] => {
     const held = instr.args.map((operand) => kinds.kindsOf(operand));
@@ -160,7 +160,8 @@ export function additionBuilder(
       instr.result!,
       SUM_KINDS.filter((kind) => kind !== "bigint" || builders.admitted.includes(kind)),
     );
-    return numbersOrShared(builders, instr, SHARED_ADDITION_HELPER, (r) => numberSum(instr, instr.args, r));
+    const ofNumbers: Arm = (r) => numberSum(instr, instr.args, r);
+    return numbersOrShared(builders, instr, instr.args, SHARED_ADDITION_HELPER, ofNumbers, instr.result!, CARRIER);
   };
   const expansions = new Map<string, OperatorExpansion>([
     [IR_DYN_ADD_FN, site],

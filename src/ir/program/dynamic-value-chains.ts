@@ -10,11 +10,9 @@ import { mapNestedBuffers, type IrFunction, type IrInstr, type IrValueId } from 
 import type { IrType } from "../core/types.js";
 import { analyzePreparedValues, preparedCarrier, preparedTagProbe, type KnownKinds } from "./prepared-value-flow.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
-import { gap } from "./dynamic-value-gap.js";
 import { ordinaryToPrimitive, type ToPrimitiveBuilders } from "./ordinary-to-primitive.js";
 import {
   NUMBER_FALLBACK_HELPER,
-  sharedConversionCall,
   askedHint,
   toPrimitiveHelper,
   toPrimitiveVariant,
@@ -22,9 +20,19 @@ import {
   type ToPrimitiveHint,
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
+import { sharedCall } from "./shared-function-family.js";
 import { hasBrand, objectRoot, realmCall, typeErrorThen, whereInherits } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, I32, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
-import { functionValueOperand } from "./function-value-projection.js";
+import {
+  BOOLEAN,
+  CARRIER,
+  F64,
+  I32,
+  STRING,
+  booleanConst,
+  carried,
+  numberConst,
+  statementIf,
+} from "./dynamic-value-types.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests, functionMethodTest, tagAnswer } from "./dynamic-builtin-methods.js";
@@ -42,7 +50,6 @@ import {
   TYPEOF_NAME,
   holdsFamily,
   holdsRealmObject,
-  namesUnheldSymbol,
   objectKinds,
   isSymbolKind,
   type CarrierKind,
@@ -70,6 +77,22 @@ export const i32Const = (value: number, result: IrValueId): IrInstr => ({
   result,
   resultType: I32,
 });
+
+/** The instructions that test a value for an `i32` code, and the Boolean they answer. */
+export type CodeTest = (code: number) => { readonly instrs: IrInstr[]; readonly is: IrValueId };
+
+/** `arm` of the case whose code `test` holds, each case's arm guarded by its code; the last one unguarded. */
+export function byCode<K>(
+  cases: readonly (readonly [K, number])[],
+  test: CodeTest,
+  arm: (key: K) => IrInstr[],
+): IrInstr[] {
+  const [last, ...rest] = [...cases].reverse();
+  return rest.reduce<IrInstr[]>((otherwise, [key, code]) => {
+    const { instrs, is } = test(code);
+    return [...instrs, statementIf(is, arm(key), otherwise)];
+  }, arm(last![0]));
+}
 
 /** Compute return and SSA facts together on the whole legalized Prepared IR.
  * A nominal unit reference is an exact call; a prototype method name or a
@@ -340,11 +363,14 @@ export function chainBuilders(
     if (resultType === BOOLEAN) return booleanConst(false, result);
     return resultType.kind === "val" && resultType.val.kind === "f64" ? numberConst(0, result) : i32Const(0, result);
   };
-  /** (#8039) {@link abort}, its unread answer of `resultType` into `result`. */
+  /**
+   * (#8039) {@link abort}, its unread answer of `resultType` into `result`. (#8415) A scalar one leaves the abort's own
+   * answer unread, as a carrier: a generator's frame cannot hold the text.
+   */
   const abortAs = (instr: IrInstr, reason: string, result: IrValueId, resultType: IrType): IrInstr[] => {
     if (resultType.kind === "string") return abortText(instr, reason, result);
     if (resultType.kind !== "val" || resultType.val.kind === "externref") return abort(instr, reason, result);
-    return [...abortText(instr, reason, fresh()), unreadAnswer(instr, result, resultType)];
+    return [...abort(instr, reason, fresh()), unreadAnswer(instr, result, resultType)];
   };
   /**
    * (#8039) The abort of an operation whose site does not answer a proxy: a site answers one only where it says so
@@ -522,7 +548,9 @@ export function conversionBuilders(
     const unknownText: Arm = (r) => builders.abort(instr, SOURCE_TEXT[hint === "number" ? "default" : hint], r);
     // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
     const sourceText: Arm = (r) =>
-      hint === "number" ? boxedNaN(instr, r) : functionSourceText({ fresh, branch, text }, value, unknownText)(r);
+      hint === "number"
+        ? boxedNaN(instr, r)
+        : functionSourceText({ fresh, branch, text, program }, value, unknownText)(r);
     const b = {
       carrier: CARRIER,
       fresh,
@@ -569,15 +597,10 @@ export function conversionBuilders(
       ? exoticToPrimitive(builders, program, instr, value, askedHint(hint), primitives, ordinary, result)
       : ordinary(result);
   };
-  /**
-   * The primitive of `value` under `variant`, a carrier into `result`: the shared helper's call, or its body. Where
-   * the realm holds no `Symbol` the body leaves `@@toPrimitive` unread, so a program that names `Symbol` otherwise (a
-   * binding of its own) refuses here, in the converting function.
-   */
+  /** The primitive of `value` under `variant`, a carrier into `result`: the shared helper's call, or its body. */
   const toPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
-    if (namesUnheldSymbol(program.objects)) gap("ToPrimitive of an object in a program that names 'Symbol'");
     if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
-    return [sharedConversionCall(instr, toPrimitiveHelper(variant), [value], result, CARRIER)];
+    return [sharedCall(instr, toPrimitiveHelper(variant), [value], result, CARRIER)];
   };
   const toStringArm = (
     instr: IrInstr,
@@ -655,11 +678,10 @@ export function conversionBuilders(
       held,
     );
   // The lifted continuation is shared only by sites with exactly these possible slow kinds.
-  // Leave Symbol protocol checks and shadowed-Symbol refusals in the converting function.
+  // Leave Symbol protocol checks in the converting function.
   const slowNumberKinds = admitted.filter((kind) => TO_NUMBER_ARM[kind] !== "unbox");
   const shareNumber =
     program.sharedToPrimitive &&
-    !program.objects.namesSymbol &&
     !admitted.includes("symbol") &&
     slowNumberKinds.includes("function") &&
     slowNumberKinds.includes("object");
@@ -702,7 +724,7 @@ export function conversionBuilders(
           !converted.every((kind, i) => kind === slowNumberKinds[i])
         )
           return convert(r);
-        return [sharedConversionCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)];
+        return [sharedCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)];
       };
       return [...anyKind(instr, primitives, value, cond), branch(cond, (r) => unbox(value, r), fallback, result, F64)];
     }

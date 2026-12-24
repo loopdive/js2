@@ -2,10 +2,6 @@
 <html lang="en">
   <head>
     <style>
-      .t262-ir-pending #compat-pass-rate,
-      .t262-ir-pending #compat-pass-rate-label,
-      .t262-ir-pending #feature-coverage,
-      .t262-ir-pending #feature-coverage-label,
       .t262-ir-pending .conformance-diagrams,
       .t262-ir-pending .edition-timeline-section,
       .t262-ir-pending .feat-tables {
@@ -415,34 +411,6 @@
         line-height: 1.72;
       }
 
-      .stats-grid {
-        display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        border: 1px solid var(--line);
-      }
-
-      .stat-item {
-        padding: 56px 34px;
-        border-right: 1px solid var(--line);
-      }
-
-      .stat-item:last-child {
-        border-right: none;
-      }
-
-      .stat-number {
-        font-size: 70px;
-        line-height: 1;
-        letter-spacing: -0.05em;
-        font-weight: 700;
-        margin-bottom: 8px;
-      }
-
-      .stat-label {
-        font-size: 14px;
-        color: var(--fg-faint);
-      }
-
       /* Conformance diagrams */
       .conformance-path-comparison {
         margin-top: 56px;
@@ -553,61 +521,22 @@
         line-height: 1.72;
         color: var(--fg-faint);
       }
-      .host-bench-sources-footnote {
-        grid-column: 1 / -1;
-        margin-top: -8px;
-        padding-top: 8px;
-        border-top: 1px solid var(--fg-faintest, rgba(255, 255, 255, 0.08));
-      }
-      .host-bench-sources-footnote > summary {
-        cursor: pointer;
-        list-style: none;
-        color: var(--fg-faint, rgba(255, 255, 255, 0.55));
-        font-family: var(--mono, ui-monospace, monospace);
-        font-size: 11px;
-        letter-spacing: 0.05em;
-        padding: 4px 0;
-      }
-      .host-bench-sources-footnote > summary::-webkit-details-marker {
-        display: none;
-      }
-      .host-bench-sources-footnote > summary::before {
-        content: "+ ";
-        color: var(--fg-soft, rgba(255, 255, 255, 0.75));
-      }
-      .host-bench-sources-footnote[open] > summary::before {
-        content: "− ";
-      }
-      .host-bench-sources-footnote > summary:hover {
-        color: var(--fg);
-      }
-      .host-bench-sources-footnote .host-bench-section-desc {
-        max-width: 780px;
-        margin: 8px 0 16px;
+      #conformance-ir-provenance {
+        margin: 12px 0 0;
         font-size: 13px;
-        line-height: 1.5;
+        color: var(--fg-faint);
       }
-      .host-bench-source-list {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 12px;
+
+      .feat-tables-disclosure {
+        margin-top: 40px;
       }
-      .host-bench-source-list .bench-test-group {
-        grid-column: auto;
-        margin: 0;
-        padding: 12px;
-      }
-      .host-bench-source-list .bench-test-title {
-        font-size: 11px;
-        line-height: 1.35;
-      }
-      .host-bench-source-list .bench-test-desc {
-        margin-bottom: 8px;
-        font-size: 12px;
-        line-height: 1.4;
-      }
-      .host-bench-source-list .bench-test-source summary {
-        font-size: 10px;
+      .feat-tables-disclosure > summary {
+        cursor: pointer;
+        padding: 18px 0;
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+        font-size: 17px;
+        font-weight: 600;
       }
 
       .diagram-title {
@@ -688,9 +617,6 @@
         .edition-chart {
           grid-column: span 1;
         }
-        .host-bench-source-list {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
       }
 
       @media (max-width: 720px) {
@@ -702,9 +628,6 @@
       @media (max-width: 440px) {
         #conformance-donut-slot {
           padding-top: 0;
-        }
-        .host-bench-source-list {
-          grid-template-columns: 1fr;
         }
       }
 
@@ -1083,13 +1006,11 @@
 
       @media (max-width: 1120px) {
         .features-grid,
-        .stats-grid,
         .link-grid {
           grid-template-columns: repeat(2, 1fr);
         }
 
-        .features-grid .feature-card:nth-child(2n),
-        .stats-grid .stat-item:nth-child(2n) {
+        .features-grid .feature-card:nth-child(2n) {
           border-right: none;
         }
       }
@@ -1139,19 +1060,16 @@
 
       @media (max-width: 720px) {
         .features-grid,
-        .stats-grid,
         .link-grid {
           grid-template-columns: 1fr;
         }
 
-        .feature-card,
-        .stat-item {
+        .feature-card {
           border-right: none;
           border-bottom: 1px solid var(--line);
         }
 
-        .feature-card:last-child,
-        .stat-item:last-child {
+        .feature-card:last-child {
           border-bottom: none;
         }
 
@@ -1774,51 +1692,32 @@
             flexible dependency management.
           </p>
           <p>
-            The project is motivated by the idea that JavaScript, despite being a dynamic language, can be compiled
-            efficiently ahead of time without limiting it to an incompatible subset or shipping a full JS engine inside
-            every module. Whether that idea holds up at scale is an open question the project is testing.
-          </p>
-          <p>
             <strong>
               This is an early-stage research prototype and technical demo, not a production-ready compiler.
             </strong>
             Expect rough edges, incomplete language and standard-library coverage, and breaking changes between
-            versions. The goals below describe where the project is headed, not what it delivers today.
+            versions.
           </p>
-          <p>
-            The JavaScript host is optional. Standalone mode compiles to pure WebAssembly with no JS runtime and now
-            tracks a few points behind the host-backed path; closing that gap is under active work. Both figures are in
-            the compatibility report below.
-          </p>
-          <p>The project is guided by the following goals:</p>
         </div>
         <div class="features-grid">
           <article class="feature-card">
             <div class="feature-icon"><img src="./javascript-logo-white.svg" alt="JavaScript logo" /></div>
             <h3>JS Ecosystem Compatibility</h3>
             <p>
-              The goal is to compile existing code without rewriting it into a restricted subset &mdash; staying
-              compatible with the full JS ecosystem, the web, and npm, and accessing Web APIs without glue code.
-            </p>
-            <p>
-              The compiler is built to consume and AOT-compile JavaScript from npm packages, lowering host API and
-              native-addon references to imports satisfied by the host runtime. The resulting modules depend on a
-              compatible host environment &mdash; the Web, Node, or Deno &mdash; or an API-compatible WASI port if
-              provided by the consumer.
+              The goal is to compile existing JavaScript and npm packages as they are, without rewriting them into a
+              restricted subset.
             </p>
           </article>
           <article class="feature-card">
             <div class="feature-icon"><img src="./wasm-logo-white.svg" alt="WebAssembly logo" /></div>
             <h3>No Embedded Runtime</h3>
             <p>
-              Deploy compiled JavaScript modules in standalone WebAssembly runtimes such as Wasmtime. Code known at
-              compile time is translated directly to WebAssembly — no embedded JS engine or interpreter — keeping
-              modules small and fast. Only code generated at runtime (
+              Modules run in standalone WebAssembly runtimes such as Wasmtime, with no JavaScript host and no engine
+              inside. Only code generated at runtime (
               <code>eval</code>
               /
               <code>new Function</code>
-              ) falls back to a small interpreter, linked in as a separate zero-import provider module so standalone
-              builds need no JS host for it.
+              ) needs a small interpreter, linked in as a separate module.
             </p>
           </article>
           <article class="feature-card">
@@ -1850,25 +1749,6 @@
             Which JS language features compile today and which are still on the roadmap, derived from Test262 pass rates
             and known compiler limitations.
           </p>
-          <p class="feat-tables-note">
-            Each edition's
-            <span class="feat-tables-note-mono">pass / total</span>
-            covers every Test262 test in that edition. A row is scored one of two ways: by the tests'
-            <span class="feat-tables-note-mono">features:</span>
-            tags, which makes it a
-            <strong>subset</strong>
-            of its section (rows then
-            <em>overlap</em>
-            — a test can carry several tags); or, where the feature predates those tags, by the test paths the row links
-            to, which are
-            <strong>not</strong>
-            confined to the section it is displayed under. So a row can sit below a header and still disagree with it —
-            the two count different populations. The
-            <span class="feat-tables-note-mono">≤ES3 / Core</span>
-            section shows no rate at all: editions come from test frontmatter, ES1–ES3 predate every marker Test262 has,
-            and the files with no marker are unclassified residue rather than "the ES3 tests". ES2016+ membership syncs
-            from TC39's finished-proposals record on every build.
-          </p>
           <div class="compatibility-report-actions">
             <span class="compatibility-report-label">Compatibility Test Report:</span>
             <a class="btn-outline" id="conformance-report-link" href="./benchmarks/report.html">ECMAScript</a>
@@ -1878,27 +1758,6 @@
             </a>
           </div>
         </div>
-        <!-- <div class="stats-grid">
-          <div class="stat-item">
-            <div class="stat-number" id="compat-pass-rate">40.8%</div>
-            <div class="stat-label" id="compat-pass-rate-label">compatible with the official ECMAScript Test Suite</div>
-          </div>
-          <div class="stat-item">
-            <div class="stat-number">17.5k+</div>
-            <div class="stat-label">test262 passes in the default official scope</div>
-          </div>
-          <div class="stat-item">
-            <div class="stat-number">43k</div>
-            <div class="stat-label">standardized ECMAScript feature tests tracked (no proposals)</div>
-          </div>
-          <div class="stat-item">
-            <div class="stat-number" id="feature-coverage">33%</div>
-            <div class="stat-label" id="feature-coverage-label">
-              JavaScript feature areas implemented (&gt;50% tests passing)
-            </div>
-          </div>
-        </div> -->
-
         <!-- Both compiler paths' pass rates for the scope in view, in either
              view; its buttons pick the path of the diagrams below (#7656). -->
         <t262-path-comparison
@@ -1958,24 +1817,45 @@
           ></t262-edition-timeline>
         </div>
 
-        <div class="feat-tables" id="feat-tables">
-          <div class="feat-panel">
-            <div class="feat-section expanded">
-              <div class="feat-edition">ES3 / Core</div>
-              <div class="feat-row" data-t262-paths="language/types,language/literals">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">Primitive types (string, number, boolean, null, undefined)</span>
-                <span class="feat-desc">All primitive value types and coercion</span>
+        <details class="feat-tables-disclosure">
+          <summary>All language features, edition by edition</summary>
+          <p class="feat-tables-note">
+            Each edition's
+            <span class="feat-tables-note-mono">pass / total</span>
+            covers every Test262 test in that edition. A row is scored one of two ways: by the tests'
+            <span class="feat-tables-note-mono">features:</span>
+            tags, which makes it a
+            <strong>subset</strong>
+            of its section (rows then
+            <em>overlap</em>
+            — a test can carry several tags); or, where the feature predates those tags, by the test paths the row links
+            to, which are
+            <strong>not</strong>
+            confined to the section it is displayed under. So a row can sit below a header and still disagree with it —
+            the two count different populations. The
+            <span class="feat-tables-note-mono">≤ES3 / Core</span>
+            section shows no rate at all: editions come from test frontmatter, ES1–ES3 predate every marker Test262 has,
+            and the files with no marker are unclassified residue rather than "the ES3 tests". ES2016+ membership syncs
+            from TC39's finished-proposals record on every build.
+          </p>
+          <div class="feat-tables" id="feat-tables">
+            <div class="feat-panel">
+              <div class="feat-section expanded">
+                <div class="feat-edition">ES3 / Core</div>
+                <div class="feat-row" data-t262-paths="language/types,language/literals">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">Primitive types (string, number, boolean, null, undefined)</span>
+                  <span class="feat-desc">All primitive value types and coercion</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const s = "hello";
 const n = 42;
 const b = true;
 const x = null;</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $__module_init
   string.const "hello"
   global.set $s
@@ -1983,26 +1863,26 @@ const x = null;</pre
   global.set $n
   i32.const 1           ;; true
   global.set $b)</pre
-                  >
-                </details>
-              </div>
-              <div
-                class="feat-row"
-                data-t262-paths="language/expressions/addition,language/expressions/subtraction,language/expressions/multiplication,language/expressions/division,language/expressions/modulus,language/expressions/bitwise-and,language/expressions/bitwise-or,language/expressions/bitwise-xor,language/expressions/bitwise-not,language/expressions/left-shift,language/expressions/right-shift,language/expressions/unsigned-right-shift,language/expressions/equals,language/expressions/does-not-equals,language/expressions/strict-equals,language/expressions/strict-does-not-equals,language/expressions/less-than,language/expressions/less-than-or-equal,language/expressions/greater-than,language/expressions/greater-than-or-equal,language/expressions/logical-and,language/expressions/logical-or,language/expressions/logical-not,language/expressions/unary-plus,language/expressions/unary-minus,language/expressions/conditional,language/expressions/grouping,language/expressions/postfix-increment,language/expressions/postfix-decrement,language/expressions/prefix-increment,language/expressions/prefix-decrement,language/expressions/in,language/expressions/void,language/expressions/concatenation,language/expressions/relational"
-              >
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Operators (arithmetic, comparison, logical, bitwise)</span>
-                <span class="feat-desc">All standard operators including ternary</span>
+                    >
+                  </details>
+                </div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="language/expressions/addition,language/expressions/subtraction,language/expressions/multiplication,language/expressions/division,language/expressions/modulus,language/expressions/bitwise-and,language/expressions/bitwise-or,language/expressions/bitwise-xor,language/expressions/bitwise-not,language/expressions/left-shift,language/expressions/right-shift,language/expressions/unsigned-right-shift,language/expressions/equals,language/expressions/does-not-equals,language/expressions/strict-equals,language/expressions/strict-does-not-equals,language/expressions/less-than,language/expressions/less-than-or-equal,language/expressions/greater-than,language/expressions/greater-than-or-equal,language/expressions/logical-and,language/expressions/logical-or,language/expressions/logical-not,language/expressions/unary-plus,language/expressions/unary-minus,language/expressions/conditional,language/expressions/grouping,language/expressions/postfix-increment,language/expressions/postfix-decrement,language/expressions/prefix-increment,language/expressions/prefix-decrement,language/expressions/in,language/expressions/void,language/expressions/concatenation,language/expressions/relational"
+                >
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Operators (arithmetic, comparison, logical, bitwise)</span>
+                  <span class="feat-desc">All standard operators including ternary</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const sum = a + b;
 const eq = x === y;
 const ok = a &gt; 0 &amp;&amp; b &gt; 0;
 const bits = n | 0xFF;</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $example (param f64 f64)
     (result f64)
   local.get 0
@@ -2011,80 +1891,80 @@ const bits = n | 0xFF;</pre
 )
 ;; x === y → f64.eq (or ref.eq)
 ;; n | 0xFF → i32.or</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/expressions/typeof,language/expressions/instanceof">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">typeof / instanceof</span>
-                <span class="feat-desc">Runtime type checking operators</span>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/expressions/typeof,language/expressions/instanceof">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">typeof / instanceof</span>
+                  <span class="feat-desc">Runtime type checking operators</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 typeof x === "string";
 obj instanceof Array;</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 ;; typeof x === "string"
 ;; compiles to tag check on struct
 local.get $x
 ref.test (ref $String)
 ;; instanceof → ref.test</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/expressions/delete">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">delete operator</span>
-                <span class="feat-desc">Remove object properties</span>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/expressions/delete">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">delete operator</span>
+                  <span class="feat-desc">Remove object properties</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const obj = { a: 1, b: 2 };
 delete obj.b;</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 ;; delete obj.b
 local.get $obj
 ref.null extern
 struct.set $Obj $b</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/expressions/comma">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">Comma operator</span>
-                <span class="feat-desc">Evaluate expressions left to right</span>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/expressions/comma">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">Comma operator</span>
+                  <span class="feat-desc">Evaluate expressions left to right</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>const x = (1, 2, 3); // x === 3</pre>
-                  <pre class="wat">
+                  <details>
+                    <summary></summary>
+                    <pre>const x = (1, 2, 3); // x === 3</pre>
+                    <pre class="wat">
 f64.const 1
 drop
 f64.const 2
 drop
 f64.const 3</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/statements/labeled">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">Labeled statements (break / continue)</span>
-                <span class="feat-desc">Named loop targets for break and continue</span>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/statements/labeled">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">Labeled statements (break / continue)</span>
+                  <span class="feat-desc">Named loop targets for break and continue</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 outer: for (let i = 0; i &lt; 3; i++) {
   for (let j = 0; j &lt; 3; j++) {
     if (j === 1) continue outer;
   }
 }</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (block $outer
   (loop $outer_loop
     (block $inner
@@ -2094,100 +1974,100 @@ outer: for (let i = 0; i &lt; 3; i++) {
       ))
     br $outer_loop
   ))</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/statements/for-in">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">for-in</span>
-                <span class="feat-desc">Iterate over object property names</span>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/statements/for-in">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">for-in</span>
+                  <span class="feat-desc">Iterate over object property names</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 for (const key in obj) {
   console.log(key);
 }</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 local.get $obj
 call $Object.keys
 local.set $keys
 ;; iterate keys array</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/arguments-object" data-sloppy>
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">arguments object (full)</span>
-                <span class="feat-desc">Legacy arguments — partial, rest params preferred</span>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/arguments-object" data-sloppy>
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">arguments object (full)</span>
+                  <span class="feat-desc">Legacy arguments — partial, rest params preferred</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 function legacy() {
   return arguments.length;
 }
 // prefer rest params: (...args)</pre
-                  >
-                  <div class="feat-explain">
-                    Rest parameters (...args) are the preferred form and are fully compiled; the legacy full arguments
-                    object is the more limited path.
-                  </div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/eval-code,built-ins/eval">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">eval()</span>
-                <span class="feat-desc">
-                  Dynamic code evaluation — constant strings compiled away, else interpreted
-                </span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                    <div class="feat-explain">
+                      Rest parameters (...args) are the preferred form and are fully compiled; the legacy full arguments
+                      object is the more limited path.
+                    </div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/eval-code,built-ins/eval">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">eval()</span>
+                  <span class="feat-desc">
+                    Dynamic code evaluation — constant strings compiled away, else interpreted
+                  </span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 eval("1 + 2");    // constant: parsed and spliced at compile time
 eval(readLine()); // dynamic: runs on the embedded interpreter</pre
-                  >
-                  <div class="feat-explain">
-                    A compile-time-constant source string is parsed and spliced inline, so it costs nothing at runtime.
-                    A source string only known at runtime falls back to a WasmGC-native interpreter linked in as a
-                    zero-import provider module, so it works in standalone Wasm with no JS host. A JS host, when
-                    present, can serve the same call by recompiling through js2wasm instead.
-                  </div>
-                </details>
+                    >
+                    <div class="feat-explain">
+                      A compile-time-constant source string is parsed and spliced inline, so it costs nothing at
+                      runtime. A source string only known at runtime falls back to a WasmGC-native interpreter linked in
+                      as a zero-import provider module, so it works in standalone Wasm with no JS host. A JS host, when
+                      present, can serve the same call by recompiling through js2wasm instead.
+                    </div>
+                  </details>
+                </div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="language/statements/with,annexB/language/statements/with"
+                  data-sloppy
+                >
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">with statement</span>
+                  <span class="feat-desc">Dynamic scope extension</span>
+                  <details>
+                    <summary></summary>
+                    <pre>with (obj) { x; }</pre>
+                    <div class="feat-explain">Disallowed in strict mode. All modules run strict.</div>
+                  </details>
+                </div>
               </div>
-              <div
-                class="feat-row"
-                data-t262-paths="language/statements/with,annexB/language/statements/with"
-                data-sloppy
-              >
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">with statement</span>
-                <span class="feat-desc">Dynamic scope extension</span>
-                <details>
-                  <summary></summary>
-                  <pre>with (obj) { x; }</pre>
-                  <div class="feat-explain">Disallowed in strict mode. All modules run strict.</div>
-                </details>
-              </div>
-            </div>
-            <div class="feat-section expanded">
-              <div class="feat-edition">ES5</div>
-              <div
-                class="feat-row"
-                data-t262-paths="language/statements/let,language/statements/const,language/statements/variable,language/block-scope"
-              >
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Variables (var, let, const)</span>
-                <span class="feat-desc">Block-scoped and function-scoped variable declarations</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+              <div class="feat-section expanded">
+                <div class="feat-edition">ES5</div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="language/statements/let,language/statements/const,language/statements/variable,language/block-scope"
+                >
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Variables (var, let, const)</span>
+                  <span class="feat-desc">Block-scoped and function-scoped variable declarations</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 let count = 1;
 const name = "hello";
 var legacy = true;</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $__module_init
   (local $count f64)
   (local $name externref)
@@ -2198,45 +2078,45 @@ var legacy = true;</pre
   local.set $name
   i32.const 1
   local.set $legacy)</pre
-                  >
-                </details>
-              </div>
-              <div
-                class="feat-row"
-                data-t262-paths="language/statements/function,language/function-code,built-ins/Function"
-              >
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Functions &amp; closures</span>
-                <span class="feat-desc">Named functions, expressions, and lexical closures</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                  </details>
+                </div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="language/statements/function,language/function-code,built-ins/Function"
+                >
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Functions &amp; closures</span>
+                  <span class="feat-desc">Named functions, expressions, and lexical closures</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 function greet(name) {
   return "Hi " + name;
 }
 
 const add = (a, b) =&gt; a + b;</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $greet (param (ref null $str))
     (result (ref null $str))
   string.const "Hi "
   local.get 0         ;; name
   string.concat
   return)</pre
-                  >
-                </details>
-              </div>
-              <div
-                class="feat-row"
-                data-t262-paths="language/statements/if,language/statements/switch,language/statements/while,language/statements/do-while,language/statements/for,language/statements/break,language/statements/continue,language/statements/return"
-              >
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Control flow</span>
-                <span class="feat-desc">Branching, loops, and switch statements</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                  </details>
+                </div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="language/statements/if,language/statements/switch,language/statements/while,language/statements/do-while,language/statements/for,language/statements/break,language/statements/continue,language/statements/return"
+                >
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Control flow</span>
+                  <span class="feat-desc">Branching, loops, and switch statements</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 if (x &gt; 0) {
   handle();
 } else {
@@ -2246,8 +2126,8 @@ if (x &gt; 0) {
 for (let i = 0; i &lt; 10; i++) {
   process(i);
 }</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $test (param f64)
     (result f64)
   local.get 0
@@ -2256,16 +2136,16 @@ for (let i = 0; i &lt; 10; i++) {
   (if (result f64)
     (then local.get 0 return)
     (else local.get 0 f64.neg return)))</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/statements/try">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">try / catch / finally</span>
-                <span class="feat-desc">Exception handling with optional finally block</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/statements/try">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">try / catch / finally</span>
+                  <span class="feat-desc">Exception handling with optional finally block</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 try {
   riskyOp();
 } catch (e) {
@@ -2273,8 +2153,8 @@ try {
 } finally {
   cleanup();
 }</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $safe (result f64)
   (try
     (do call $riskyOp)
@@ -2282,39 +2162,39 @@ try {
       local.set $e
       f64.const -1
       return)))</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/statements/throw">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">throw</span>
-                <span class="feat-desc">Throw custom and built-in error objects</span>
-                <details>
-                  <summary></summary>
-                  <pre>throw new Error("something went wrong");</pre>
-                  <pre class="wat">
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/statements/throw">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">throw</span>
+                  <span class="feat-desc">Throw custom and built-in error objects</span>
+                  <details>
+                    <summary></summary>
+                    <pre>throw new Error("something went wrong");</pre>
+                    <pre class="wat">
 (func $__module_init
   i32.const 1
   string.const "something went wrong"
   struct.new $Error
   throw 0)</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/expressions/object,built-ins/Object">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Objects</span>
-                <span class="feat-desc">Literals, property access, methods, and shorthand syntax</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/expressions/object,built-ins/Object">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Objects</span>
+                  <span class="feat-desc">Literals, property access, methods, and shorthand syntax</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const obj = {
   name: "js2wasm",
   version: 1,
   greet() { return this.name; }
 };</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (type $obj (struct
   (field $__tag i32)
   (field $name externref)
@@ -2325,21 +2205,21 @@ const obj = {
   local.get 0
   struct.get $obj $name
   return)</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="built-ins/String,built-ins/StringIteratorPrototype">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Strings</span>
-                <span class="feat-desc">String methods, concatenation, and manipulation</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/String,built-ins/StringIteratorPrototype">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Strings</span>
+                  <span class="feat-desc">String methods, concatenation, and manipulation</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 "hello".toUpperCase();   // "HELLO"
 "a,b,c".split(",");
 "hello".slice(1, 3);      // "el"</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $__module_init
   ;; "hello".toUpperCase()
   string.const "hello"
@@ -2348,21 +2228,21 @@ const obj = {
   string.const "hello"
   i32.const 1  i32.const 3
   string.substring)</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="built-ins/Number,built-ins/Math">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">Numbers</span>
-                <span class="feat-desc">Math operations, parseInt, Number methods</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/Number,built-ins/Math">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">Numbers</span>
+                  <span class="feat-desc">Math operations, parseInt, Number methods</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 Math.max(1, 2);
 parseInt("42");
 (3.14).toFixed(1);</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $__module_init
   (local $a f64) (local $b f64)
   f64.const 1
@@ -2372,111 +2252,113 @@ parseInt("42");
   local.get $a  local.get $b
   f64.max
   drop)</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="built-ins/JSON">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">JSON</span>
-                <span class="feat-desc">Parse and stringify JSON data</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/JSON">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">JSON</span>
+                  <span class="feat-desc">Parse and stringify JSON data</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const obj = JSON.parse('{"a": 1}');
 const str = JSON.stringify({ a: 1 });</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $__module_init
   global.get 0
   call $JSON.parse
   global.set $obj)</pre
-                  >
-                </details>
-              </div>
-              <div
-                class="feat-row"
-                data-t262-paths="built-ins/Error,built-ins/NativeErrors,built-ins/AggregateError,built-ins/SuppressedError"
-              >
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Error types</span>
-                <span class="feat-desc">Error, TypeError, RangeError, SyntaxError and more</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                  </details>
+                </div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="built-ins/Error,built-ins/NativeErrors,built-ins/AggregateError,built-ins/SuppressedError"
+                >
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Error types</span>
+                  <span class="feat-desc">Error, TypeError, RangeError, SyntaxError and more</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 throw new TypeError("expected string");
 throw new RangeError("out of bounds");</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $__module_init
   i32.const 2
   string.const "expected string"
   struct.new $TypeError
   throw 0)</pre
-                  >
-                </details>
-              </div>
-              <div
-                class="feat-row"
-                data-t262-paths="built-ins/Array,built-ins/ArrayIteratorPrototype,language/expressions/array"
-              >
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Arrays</span>
-                <span class="feat-desc">Array methods and iteration helpers</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                  </details>
+                </div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="built-ins/Array,built-ins/ArrayIteratorPrototype,language/expressions/array"
+                >
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Arrays</span>
+                  <span class="feat-desc">Array methods and iteration helpers</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const doubled = [1, 2,
   3].map(x =&gt; x * 2);
 const sum = arr.reduce((a,
   b) =&gt; a + b, 0);
 const found = arr.find(x =&gt; x &gt; 5);</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $__module_init
   ;; [1, 2, 3].map(x =&amp;gt; x...
   f64.const 1  f64.const 2  f64.const 3
   array.new_fixed 3
   ref.func $callback
   call $__arr_map</pre
-                  >
-                  <div class="feat-explain">
-                    Most built-in methods work. Some iterator edge cases and sparse array handling incomplete.
-                  </div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="built-ins/RegExp,built-ins/RegExpStringIteratorPrototype">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">Regular expressions</span>
-                <span class="feat-desc">Pattern matching and string search</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                    <div class="feat-explain">
+                      Most built-in methods work. Some iterator edge cases and sparse array handling incomplete.
+                    </div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/RegExp,built-ins/RegExpStringIteratorPrototype">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">Regular expressions</span>
+                  <span class="feat-desc">Pattern matching and string search</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 /hello/i.test("Hello World");
 "abc123".match(/\d+/);</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $__module_init
   global.get $re
   string.const "Hello World"
   call $regexp_test)</pre
-                  >
-                  <div class="feat-explain">Basic patterns work; named groups and lookbehind are the harder cases.</div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/expressions/property-accessors">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">Property accessors (get / set)</span>
-                <span class="feat-desc">Getter and setter property definitions</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                    <div class="feat-explain">
+                      Basic patterns work; named groups and lookbehind are the harder cases.
+                    </div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/expressions/property-accessors">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">Property accessors (get / set)</span>
+                  <span class="feat-desc">Getter and setter property definitions</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const obj = {
   _v: 0,
   get value() { return this._v; },
   set value(v) { this._v = v; }
 };</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $get_value (param (ref null $obj))
     (result f64)
   local.get 0
@@ -2487,45 +2369,45 @@ const obj = {
   local.get 0
   local.get 1
   struct.set $obj $_v)</pre
-                  >
-                  <div class="feat-explain">
-                    Basic get/set accessors work; Object.defineProperty covers the common descriptors.
-                  </div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="built-ins/Object/defineProperty">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Object.defineProperty (full)</span>
-                <span class="feat-desc">Full property descriptor configuration</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                    <div class="feat-explain">
+                      Basic get/set accessors work; Object.defineProperty covers the common descriptors.
+                    </div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/Object/defineProperty">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Object.defineProperty (full)</span>
+                  <span class="feat-desc">Full property descriptor configuration</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 Object.defineProperty(obj, "x", {
   enumerable: false,
   writable: false
 });</pre
-                  >
-                  <div class="feat-explain">Property descriptor system not yet fully emitted in Wasm structs.</div>
-                </details>
+                    >
+                    <div class="feat-explain">Property descriptor system not yet fully emitted in Wasm structs.</div>
+                  </details>
+                </div>
               </div>
-            </div>
-            <div class="feat-section expanded">
-              <div class="feat-edition">ES2015</div>
-              <div
-                class="feat-row"
-                data-t262-paths="language/expressions/arrow-function,language/expressions/async-arrow-function"
-              >
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Arrow functions</span>
-                <span class="feat-desc">Concise function syntax with lexical this</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+              <div class="feat-section expanded">
+                <div class="feat-edition">ES2015</div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="language/expressions/arrow-function,language/expressions/async-arrow-function"
+                >
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Arrow functions</span>
+                  <span class="feat-desc">Concise function syntax with lexical this</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const add = (a, b) =&gt; a + b;
 const square = x =&gt; x * x;
 const greet = () =&gt; "hello";</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $add (param f64 f64)
     (result f64)
   local.get 0
@@ -2537,78 +2419,78 @@ const greet = () =&gt; "hello";</pre
   local.get 0
   local.get 0
   f64.mul)</pre
-                  >
-                </details>
-              </div>
-              <div
-                class="feat-row"
-                data-t262-paths="language/expressions/template-literal,language/expressions/tagged-template"
-              >
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Template literals</span>
-                <span class="feat-desc">String interpolation with backtick syntax</span>
-                <details>
-                  <summary></summary>
-                  <pre>const msg = `Hello ${name}, you are ${age}!`;</pre>
-                  <pre class="wat">
+                    >
+                  </details>
+                </div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="language/expressions/template-literal,language/expressions/tagged-template"
+                >
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Template literals</span>
+                  <span class="feat-desc">String interpolation with backtick syntax</span>
+                  <details>
+                    <summary></summary>
+                    <pre>const msg = `Hello ${name}, you are ${age}!`;</pre>
+                    <pre class="wat">
 (func $__module_init
   string.const "Hello "
   local.get $name
   string.concat
   string.const "!"
   string.concat)</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/destructuring">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">Destructuring</span>
-                <span class="feat-desc">Extract values from arrays and objects</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/destructuring">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">Destructuring</span>
+                  <span class="feat-desc">Extract values from arrays and objects</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const { name, age } = person;
 const [first, ...rest] = items;
 const { a: x = 0 } = opts;</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 ;; typed object → direct struct ...
 (func $__module_init
   local.get $obj
   struct.get $Obj $a     ;; a
   local.get $obj
   struct.get $Obj $b)    ;; b</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/rest-parameters">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">Spread / rest operators</span>
-                <span class="feat-desc">Expand iterables and collect arguments</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/rest-parameters">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">Spread / rest operators</span>
+                  <span class="feat-desc">Expand iterables and collect arguments</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const merged = [...a, ...b];
 const clone = { ...original };
 function sum(...args) { }</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $__module_init
   ;; [...arr, 4]
   f64.const 1  f64.const 2  f64.const 3
   f64.const 4
   array.new_fixed $f64arr 4)</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/statements/function/default-parameter">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">Default parameters</span>
-                <span class="feat-desc">Fallback values for function parameters</span>
-                <details>
-                  <summary></summary>
-                  <pre>function greet(name = "world") { }</pre>
-                  <pre class="wat">
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/statements/function/default-parameter">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">Default parameters</span>
+                  <span class="feat-desc">Fallback values for function parameters</span>
+                  <details>
+                    <summary></summary>
+                    <pre>function greet(name = "world") { }</pre>
+                    <pre class="wat">
 (func $greet (param externref)
     (result externref)
   local.get 0
@@ -2618,36 +2500,36 @@ function sum(...args) { }</pre
     local.set 0))
   local.get 0
   return)</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/computed-property-names">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Computed property names</span>
-                <span class="feat-desc">Dynamic property keys in object literals</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/computed-property-names">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Computed property names</span>
+                  <span class="feat-desc">Dynamic property keys in object literals</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const key = "id";
 const obj = { [key]: 42 };</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $__module_init
   ;; { [key]: 42 }
   global.get $key          ;; "id"
   f64.const 42
   struct.new $obj)</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/statements/for-of">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">for-of</span>
-                <span class="feat-desc">Iterate over iterable objects</span>
-                <details>
-                  <summary></summary>
-                  <pre>for (const item of iterable) { }</pre>
-                  <pre class="wat">
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/statements/for-of">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">for-of</span>
+                  <span class="feat-desc">Iterate over iterable objects</span>
+                  <details>
+                    <summary></summary>
+                    <pre>for (const item of iterable) { }</pre>
+                    <pre class="wat">
 (func $__module_init
   ;; for (const x of arr)
   local.get $arr
@@ -2658,26 +2540,26 @@ const obj = { [key]: 42 };</pre
     array.get $data
     ;; ... process x
     br_if $for_of))</pre
-                  >
-                </details>
-              </div>
-              <div
-                class="feat-row"
-                data-t262-paths="language/statements/generators,language/expressions/generators,language/expressions/yield,built-ins/GeneratorFunction,built-ins/GeneratorPrototype"
-              >
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Generators (function*, yield)</span>
-                <span class="feat-desc">Pausable functions that produce sequences</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                  </details>
+                </div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="language/statements/generators,language/expressions/generators,language/expressions/yield,built-ins/GeneratorFunction,built-ins/GeneratorPrototype"
+                >
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Generators (function*, yield)</span>
+                  <span class="feat-desc">Pausable functions that produce sequences</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 function* range(n) {
   for (let i = 0; i &lt; n; i++) {
     yield i;
   }
 }</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $range (param f64)
     (result (ref $Gen))
   ;; yield values into WasmGC array
@@ -2694,19 +2576,19 @@ function* range(n) {
     )))
   local.get $buf
   struct.new $Generator)</pre
-                  >
-                </details>
-              </div>
-              <div
-                class="feat-row"
-                data-t262-paths="language/expressions/class,language/statements/class,language/expressions/super,language/expressions/new,language/expressions/new.target"
-              >
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Classes</span>
-                <span class="feat-desc">Class declarations with inheritance</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                  </details>
+                </div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="language/expressions/class,language/statements/class,language/expressions/super,language/expressions/new,language/expressions/new.target"
+                >
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Classes</span>
+                  <span class="feat-desc">Class declarations with inheritance</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 class Animal {
   constructor(name) {
     this.name = name;
@@ -2717,8 +2599,8 @@ class Animal {
 }
 
 class Dog extends Animal { }</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (type $Animal (struct
   (field $__tag i32)
   (field $name externref)))
@@ -2728,29 +2610,29 @@ class Dog extends Animal { }</pre
   struct.new $Animal
   local.get 0
   struct.set $Animal $name)</pre
-                  >
-                  <div class="feat-explain">
-                    Constructor, methods, extends, super work. Dynamic prototype lookup is partial.
-                  </div>
-                </details>
-              </div>
-              <div
-                class="feat-row"
-                data-t262-paths="built-ins/Map,built-ins/Set,built-ins/MapIteratorPrototype,built-ins/SetIteratorPrototype"
-              >
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Map / Set</span>
-                <span class="feat-desc">Key-value and unique-value collections</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                    <div class="feat-explain">
+                      Constructor, methods, extends, super work. Dynamic prototype lookup is partial.
+                    </div>
+                  </details>
+                </div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="built-ins/Map,built-ins/Set,built-ins/MapIteratorPrototype,built-ins/SetIteratorPrototype"
+                >
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Map / Set</span>
+                  <span class="feat-desc">Key-value and unique-value collections</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const m = new Map();
 m.set("key", 42);
 
 const s = new Set([1, 2, 3]);
 s.has(2); // true</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $__module_init
   call $Map_new
   global.set $m
@@ -2758,22 +2640,22 @@ s.has(2); // true</pre
   string.const "key"
   f64.const 42
   call $Map_set)</pre
-                  >
-                  <div class="feat-explain">Core operations work. Some iteration edge cases incomplete.</div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="built-ins/Symbol">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-host">host</span>
-                <span class="feat-name">Symbol</span>
-                <span class="feat-desc">Unique, immutable primitive identifiers</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                    <div class="feat-explain">Core operations work. Some iteration edge cases incomplete.</div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/Symbol">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-host">host</span>
+                  <span class="feat-name">Symbol</span>
+                  <span class="feat-desc">Unique, immutable primitive identifiers</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const id = Symbol("id");
 obj[id] = 42;</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $__module_init
   global.get $nextId
   i32.const 1
@@ -2781,28 +2663,28 @@ obj[id] = 42;</pre
   global.set $nextId
   global.get $nextId
   global.set $id)</pre
-                  >
-                  <div class="feat-explain">
-                    Creation and basic use work. Well-known symbols (Symbol.iterator) partial.
-                  </div>
-                </details>
-              </div>
-              <div
-                class="feat-row"
-                data-t262-paths="built-ins/TypedArray,built-ins/TypedArrayConstructors,built-ins/ArrayBuffer,built-ins/DataView,built-ins/Uint8Array"
-              >
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-host">host</span>
-                <span class="feat-name">TypedArray / ArrayBuffer</span>
-                <span class="feat-desc">Binary data buffers and typed views</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                    <div class="feat-explain">
+                      Creation and basic use work. Well-known symbols (Symbol.iterator) partial.
+                    </div>
+                  </details>
+                </div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="built-ins/TypedArray,built-ins/TypedArrayConstructors,built-ins/ArrayBuffer,built-ins/DataView,built-ins/Uint8Array"
+                >
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-host">host</span>
+                  <span class="feat-name">TypedArray / ArrayBuffer</span>
+                  <span class="feat-desc">Binary data buffers and typed views</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const buf = new ArrayBuffer(16);
 const view = new Int32Array(buf);
 view[0] = 42;</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $__module_init
   i32.const 16
   call $ArrayBuffer_new
@@ -2812,152 +2694,152 @@ view[0] = 42;</pre
   i32.const 0
   f64.const 42
   call $TypedArray_set)</pre
-                  >
-                  <div class="feat-explain">Int8 through Float64 arrays work. BigInt64Array not yet.</div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/module-code,language/import,language/export">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Modules (import / export)</span>
-                <span class="feat-desc">ES module system for code organization</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                    <div class="feat-explain">Int8 through Float64 arrays work. BigInt64Array not yet.</div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/module-code,language/import,language/export">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Modules (import / export)</span>
+                  <span class="feat-desc">ES module system for code organization</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 import { foo } from "./mod";
 export function bar() { return 1; }</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $bar (export "bar")
     (result f64)
   f64.const 1
   return)</pre
-                  >
-                  <div class="feat-explain">Static imports work. Dynamic import() not yet.</div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="built-ins/Proxy,built-ins/Reflect">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Proxy / Reflect</span>
-                <span class="feat-desc">Object behavior interception and reflection</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                    <div class="feat-explain">Static imports work. Dynamic import() not yet.</div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/Proxy,built-ins/Reflect">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Proxy / Reflect</span>
+                  <span class="feat-desc">Object behavior interception and reflection</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 Reflect.get(obj, "k");      // works
 new Proxy(t, handler);      // trap dispatch not yet</pre
-                  >
-                  <div class="feat-explain">
-                    Reflect is largely supported. Proxy trap interception needs runtime dispatch, so handler traps don't
-                    compile ahead of time yet.
-                  </div>
-                </details>
+                    >
+                    <div class="feat-explain">
+                      Reflect is largely supported. Proxy trap interception needs runtime dispatch, so handler traps
+                      don't compile ahead of time yet.
+                    </div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/Promise">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Promise .then / .catch / .finally</span>
+                  <span class="feat-desc">Promise chaining and error handling</span>
+                  <details>
+                    <summary></summary>
+                    <pre>Promise.resolve(1).then(v => v + 1);</pre>
+                    <div class="feat-explain">
+                      Promise construction, Promise.resolve/all/race and chained .then/.catch/.finally callbacks all run
+                      on a Wasm-native microtask queue — a standalone build of this compiles to a module with no imports
+                      at all. The remaining gaps are unsettled-rejection and ordering edge cases.
+                    </div>
+                  </details>
+                </div>
               </div>
-              <div class="feat-row" data-t262-paths="built-ins/Promise">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Promise .then / .catch / .finally</span>
-                <span class="feat-desc">Promise chaining and error handling</span>
-                <details>
-                  <summary></summary>
-                  <pre>Promise.resolve(1).then(v => v + 1);</pre>
-                  <div class="feat-explain">
-                    Promise construction, Promise.resolve/all/race and chained .then/.catch/.finally callbacks all run
-                    on a Wasm-native microtask queue — a standalone build of this compiles to a module with no imports
-                    at all. The remaining gaps are unsettled-rejection and ordering edge cases.
-                  </div>
-                </details>
-              </div>
-            </div>
-            <div class="feat-section expanded">
-              <div class="feat-edition">ES2017</div>
-              <div
-                class="feat-row"
-                data-t262-paths="built-ins/AsyncFunction,built-ins/AsyncGeneratorFunction,built-ins/AsyncGeneratorPrototype,built-ins/AsyncIteratorPrototype,built-ins/AsyncFromSyncIteratorPrototype"
-              >
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">async / await</span>
-                <span class="feat-desc">Asynchronous functions with synchronous-style syntax</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+              <div class="feat-section expanded">
+                <div class="feat-edition">ES2017</div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="built-ins/AsyncFunction,built-ins/AsyncGeneratorFunction,built-ins/AsyncGeneratorPrototype,built-ins/AsyncIteratorPrototype,built-ins/AsyncFromSyncIteratorPrototype"
+                >
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">async / await</span>
+                  <span class="feat-desc">Asynchronous functions with synchronous-style syntax</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 await fetchValue();          // works on a JS host
 await import("./module");    // dynamic import not yet</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $fetchData (result f64)
   f64.const 42
   call $Promise.resolve
   call $__await
   return)</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="built-ins/Object/entries,built-ins/Object/values">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Object.entries / values</span>
-                <span class="feat-desc">Extract entries or values from objects</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/Object/entries,built-ins/Object/values">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Object.entries / values</span>
+                  <span class="feat-desc">Extract entries or values from objects</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 Object.entries({ a: 1, b: 2 });
 // [["a", 1], ["b", 2]]
 
 Object.values({ x: 10 });
 // [10]</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $__module_init
   f64.const 1  f64.const 2
   struct.new $obj
   extern.convert_any
   call $Object.entries)</pre
-                  >
-                </details>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/SharedArrayBuffer,built-ins/Atomics">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-host">host</span>
+                  <span class="feat-name">SharedArrayBuffer / Atomics</span>
+                  <span class="feat-desc">Shared memory and atomic operations</span>
+                  <details>
+                    <summary></summary>
+                    <pre>new SharedArrayBuffer(1024);</pre>
+                    <div class="feat-explain">Requires shared Wasm linear memory.</div>
+                  </details>
+                </div>
               </div>
-              <div class="feat-row" data-t262-paths="built-ins/SharedArrayBuffer,built-ins/Atomics">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-host">host</span>
-                <span class="feat-name">SharedArrayBuffer / Atomics</span>
-                <span class="feat-desc">Shared memory and atomic operations</span>
-                <details>
-                  <summary></summary>
-                  <pre>new SharedArrayBuffer(1024);</pre>
-                  <div class="feat-explain">Requires shared Wasm linear memory.</div>
-                </details>
-              </div>
-            </div>
-            <div class="feat-section expanded">
-              <div class="feat-edition">ES2018</div>
-              <div class="feat-row" data-t262-paths="language/expressions/object/spread">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Object spread / rest</span>
-                <span class="feat-desc">Object spread in literals and rest in destructuring</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+              <div class="feat-section expanded">
+                <div class="feat-edition">ES2018</div>
+                <div class="feat-row" data-t262-paths="language/expressions/object/spread">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Object spread / rest</span>
+                  <span class="feat-desc">Object spread in literals and rest in destructuring</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const clone = { ...original,
   extra: 1 };
 const { a, ...rest } = obj;</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $__module_init
   ;; { ...original, extra: 2 }
   local.get $original
   struct.get $Obj $x
   f64.const 2
   struct.new $Clone)</pre
-                  >
-                </details>
-              </div>
-              <div
-                class="feat-row"
-                data-t262-paths="built-ins/AsyncGeneratorFunction,built-ins/AsyncGeneratorPrototype,built-ins/AsyncIteratorPrototype,built-ins/AsyncFromSyncIteratorPrototype,language/expressions/async-generator,language/statements/async-generator"
-              >
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Async iteration (for-await-of)</span>
-                <span class="feat-desc">Iterate over async data sources</span>
-                <details>
-                  <summary></summary>
-                  <pre>for await (const chunk of stream) { }</pre>
-                  <pre class="wat">
+                    >
+                  </details>
+                </div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="built-ins/AsyncGeneratorFunction,built-ins/AsyncGeneratorPrototype,built-ins/AsyncIteratorPrototype,built-ins/AsyncFromSyncIteratorPrototype,language/expressions/async-generator,language/statements/async-generator"
+                >
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Async iteration (for-await-of)</span>
+                  <span class="feat-desc">Iterate over async data sources</span>
+                  <details>
+                    <summary></summary>
+                    <pre>for await (const chunk of stream) { }</pre>
+                    <pre class="wat">
 (func $process (param externref)
   local.get 0
   call $__iterator
@@ -2967,21 +2849,21 @@ const { a, ...rest } = obj;</pre
     call $__iterator_next
     ;; ... process chunk
     br_if $for_await))</pre
-                  >
-                  <div class="feat-explain">Basic patterns work. Some async generator edge cases incomplete.</div>
-                </details>
+                    >
+                    <div class="feat-explain">Basic patterns work. Some async generator edge cases incomplete.</div>
+                  </details>
+                </div>
               </div>
-            </div>
-            <div class="feat-section expanded">
-              <div class="feat-edition">ES2020</div>
-              <div class="feat-row" data-t262-paths="language/expressions/optional-chaining">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Optional chaining (?.)</span>
-                <span class="feat-desc">Safe property access on nullable values</span>
-                <details>
-                  <summary></summary>
-                  <pre>const name = user?.profile?.name;</pre>
-                  <pre class="wat">
+              <div class="feat-section expanded">
+                <div class="feat-edition">ES2020</div>
+                <div class="feat-row" data-t262-paths="language/expressions/optional-chaining">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Optional chaining (?.)</span>
+                  <span class="feat-desc">Safe property access on nullable values</span>
+                  <details>
+                    <summary></summary>
+                    <pre>const name = user?.profile?.name;</pre>
+                    <pre class="wat">
 (func $test (param externref)
     (result externref)
   local.get 0
@@ -2990,17 +2872,17 @@ const { a, ...rest } = obj;</pre
     (then ref.null extern)
     (else local.get 0
           call $__extern_get_name)))</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/expressions/coalesce">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">Nullish coalescing (??)</span>
-                <span class="feat-desc">Default values for null or undefined</span>
-                <details>
-                  <summary></summary>
-                  <pre>const val = input ?? "default";</pre>
-                  <pre class="wat">
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/expressions/coalesce">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">Nullish coalescing (??)</span>
+                  <span class="feat-desc">Default values for null or undefined</span>
+                  <details>
+                    <summary></summary>
+                    <pre>const val = input ?? "default";</pre>
+                    <pre class="wat">
 (func $test (param f64)
     (result f64)
   local.get 0        ;; x
@@ -3008,35 +2890,35 @@ const { a, ...rest } = obj;</pre
   (if (result f64)
     (then f64.const 0)
     (else local.get 0)))</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="built-ins/global,built-ins/globalThis">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">globalThis</span>
-                <span class="feat-desc">Universal global object reference</span>
-                <details>
-                  <summary></summary>
-                  <pre>globalThis.console;</pre>
-                  <pre class="wat">
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/global,built-ins/globalThis">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">globalThis</span>
+                  <span class="feat-desc">Universal global object reference</span>
+                  <details>
+                    <summary></summary>
+                    <pre>globalThis.console;</pre>
+                    <pre class="wat">
 (func $__module_init
   call $__get_globalThis
   global.set $g)</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="built-ins/BigInt">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-host">host</span>
-                <span class="feat-name">BigInt</span>
-                <span class="feat-desc">Arbitrary precision integer arithmetic</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/BigInt">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-host">host</span>
+                  <span class="feat-name">BigInt</span>
+                  <span class="feat-desc">Arbitrary precision integer arithmetic</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const big = 9007199254740993n;
 const sum = big + 1n;</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $__module_init
   i64.const 9007199254740993
   global.set $big
@@ -3044,55 +2926,55 @@ const sum = big + 1n;</pre
   i64.const 1
   i64.add
   global.set $sum)</pre
-                  >
-                  <div class="feat-explain">Basic arithmetic works. BigInt typed arrays not yet.</div>
-                </details>
+                    >
+                    <div class="feat-explain">Basic arithmetic works. BigInt typed arrays not yet.</div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/expressions/dynamic-import">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-host">host</span>
+                  <span class="feat-name">Dynamic import()</span>
+                  <span class="feat-desc">Load modules at runtime on demand</span>
+                  <details>
+                    <summary></summary>
+                    <pre>const mod = await import("./module"); // not yet</pre>
+                    <div class="feat-explain">Requires a runtime module loader.</div>
+                  </details>
+                </div>
               </div>
-              <div class="feat-row" data-t262-paths="language/expressions/dynamic-import">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-host">host</span>
-                <span class="feat-name">Dynamic import()</span>
-                <span class="feat-desc">Load modules at runtime on demand</span>
-                <details>
-                  <summary></summary>
-                  <pre>const mod = await import("./module"); // not yet</pre>
-                  <div class="feat-explain">Requires a runtime module loader.</div>
-                </details>
+              <div class="feat-section expanded">
+                <div class="feat-edition">ES2021</div>
+                <div class="feat-row" data-t262-paths="built-ins/WeakRef,built-ins/FinalizationRegistry">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-host">host</span>
+                  <span class="feat-name">WeakRef / FinalizationRegistry</span>
+                  <span class="feat-desc">Weak references and GC callbacks</span>
+                  <details>
+                    <summary></summary>
+                    <pre>const r = new WeakRef(obj); // constructs; deref()/cleanup need host GC</pre>
+                    <div class="feat-explain">
+                      Constructors and the basic API compile. GC-observable behavior (deref timing, FinalizationRegistry
+                      callbacks) depends on host GC hooks not yet exposed by standard WasmGC.
+                    </div>
+                  </details>
+                </div>
               </div>
-            </div>
-            <div class="feat-section expanded">
-              <div class="feat-edition">ES2021</div>
-              <div class="feat-row" data-t262-paths="built-ins/WeakRef,built-ins/FinalizationRegistry">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-host">host</span>
-                <span class="feat-name">WeakRef / FinalizationRegistry</span>
-                <span class="feat-desc">Weak references and GC callbacks</span>
-                <details>
-                  <summary></summary>
-                  <pre>const r = new WeakRef(obj); // constructs; deref()/cleanup need host GC</pre>
-                  <div class="feat-explain">
-                    Constructors and the basic API compile. GC-observable behavior (deref timing, FinalizationRegistry
-                    callbacks) depends on host GC hooks not yet exposed by standard WasmGC.
-                  </div>
-                </details>
-              </div>
-            </div>
-            <div class="feat-section expanded">
-              <div class="feat-edition">ES2022</div>
-              <div class="feat-row" data-t262-paths="language/statements/class/fields">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Class fields (public, private, static)</span>
-                <span class="feat-desc">Declarative field syntax in classes</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+              <div class="feat-section expanded">
+                <div class="feat-edition">ES2022</div>
+                <div class="feat-row" data-t262-paths="language/statements/class/fields">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Class fields (public, private, static)</span>
+                  <span class="feat-desc">Declarative field syntax in classes</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 class Counter {
   count = 0;
   #secret = 42;
   static instances = 0;
 }</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (type $Counter (struct
   (field $__tag i32)
   (field $count f64)))
@@ -3102,17 +2984,17 @@ class Counter {
   i32.const 0     ;; __tag
   f64.const 0     ;; count = 0
   struct.new $Counter)</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="built-ins/Error/cause">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">Error.cause</span>
-                <span class="feat-desc">Chain errors with a cause property</span>
-                <details>
-                  <summary></summary>
-                  <pre>throw new Error("fail", { cause: origErr });</pre>
-                  <pre class="wat">
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/Error/cause">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">Error.cause</span>
+                  <span class="feat-desc">Chain errors with a cause property</span>
+                  <details>
+                    <summary></summary>
+                    <pre>throw new Error("fail", { cause: origErr });</pre>
+                    <pre class="wat">
 (func $fail
   i32.const 1
   string.const "root"
@@ -3121,20 +3003,20 @@ class Counter {
   string.const "fail"
   struct.new $ErrorCause
   throw 0)</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="built-ins/Array/prototype/at,built-ins/String/prototype/at">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Array.at / String.at</span>
-                <span class="feat-desc">Relative indexing with negative support</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/Array/prototype/at,built-ins/String/prototype/at">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Array.at / String.at</span>
+                  <span class="feat-desc">Relative indexing with negative support</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 [1, 2, 3].at(-1);  // 3
 "hello".at(0);      // "h"</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (func $__module_init
   ;; [1,2,3].at(-1)
   local.get $arr
@@ -3142,35 +3024,35 @@ class Counter {
   local.get $len
   i32.add
   array.get $data)         ;; → 3</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/module-code/top-level-await">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Top-level await</span>
-                <span class="feat-desc">Await at module scope without async wrapper</span>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/module-code/top-level-await">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Top-level await</span>
+                  <span class="feat-desc">Await at module scope without async wrapper</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const data = await fetch(url);
 export { data };</pre
-                  >
-                  <div class="feat-explain">Requires a module-level async execution model.</div>
-                </details>
+                    >
+                    <div class="feat-explain">Requires a module-level async execution model.</div>
+                  </details>
+                </div>
               </div>
-            </div>
-            <div class="feat-section expanded">
-              <div class="feat-edition">ES2016</div>
-              <div class="feat-row" data-t262-paths="built-ins/Array/prototype/includes">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">Array.prototype.includes</span>
-                <span class="feat-desc">Check if array contains a value</span>
+              <div class="feat-section expanded">
+                <div class="feat-edition">ES2016</div>
+                <div class="feat-row" data-t262-paths="built-ins/Array/prototype/includes">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">Array.prototype.includes</span>
+                  <span class="feat-desc">Check if array contains a value</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>[1, 2, 3].includes(2); // true</pre>
-                  <pre class="wat">
+                  <details>
+                    <summary></summary>
+                    <pre>[1, 2, 3].includes(2); // true</pre>
+                    <pre class="wat">
 ;; linear scan over WasmGC array
 local.get $arr
 struct.get $Vec $data
@@ -3180,360 +3062,367 @@ struct.get $Vec $data
   f64.eq
   br_if $found
   br $scan)</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/expressions/exponentiation">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">Exponentiation operator (**)</span>
-                <span class="feat-desc">Power operator as infix syntax</span>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/expressions/exponentiation">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">Exponentiation operator (**)</span>
+                  <span class="feat-desc">Power operator as infix syntax</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>const sq = 2 ** 10; // 1024</pre>
-                  <pre class="wat">
+                  <details>
+                    <summary></summary>
+                    <pre>const sq = 2 ** 10; // 1024</pre>
+                    <pre class="wat">
 f64.const 2
 f64.const 10
 call $Math.pow</pre
-                  >
-                </details>
+                    >
+                  </details>
+                </div>
               </div>
-            </div>
-            <div class="feat-section expanded">
-              <div class="feat-edition">ES2019</div>
-              <div class="feat-row" data-t262-paths="language/statements/try/optional-catch-binding">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">Optional catch binding</span>
-                <span class="feat-desc">Omit the error parameter in catch</span>
+              <div class="feat-section expanded">
+                <div class="feat-edition">ES2019</div>
+                <div class="feat-row" data-t262-paths="language/statements/try/optional-catch-binding">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">Optional catch binding</span>
+                  <span class="feat-desc">Omit the error parameter in catch</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 try { riskyOp(); }
 catch { handleError(); }</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 (try
   (do call $riskyOp)
   (catch_all
     call $handleError))</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="built-ins/Array/prototype/flat,built-ins/Array/prototype/flatMap">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-host">host</span>
-                <span class="feat-name">Array.prototype.flat / flatMap</span>
-                <span class="feat-desc">Flatten nested arrays</span>
+                    >
+                  </details>
+                </div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="built-ins/Array/prototype/flat,built-ins/Array/prototype/flatMap"
+                >
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-host">host</span>
+                  <span class="feat-name">Array.prototype.flat / flatMap</span>
+                  <span class="feat-desc">Flatten nested arrays</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 [[1, 2], [3]].flat();
 // → [1, 2, 3]</pre
-                  >
-                  <div class="feat-explain">
-                    Basic flat() works via host import. Deep flattening and flatMap partial.
-                  </div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="built-ins/Object/fromEntries">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-host">host</span>
-                <span class="feat-name">Object.fromEntries</span>
-                <span class="feat-desc">Create object from key-value pairs</span>
+                    >
+                    <div class="feat-explain">
+                      Basic flat() works via host import. Deep flattening and flatMap partial.
+                    </div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/Object/fromEntries">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-host">host</span>
+                  <span class="feat-name">Object.fromEntries</span>
+                  <span class="feat-desc">Create object from key-value pairs</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const obj = Object.fromEntries(
   [["a", 1], ["b", 2]]
 );</pre
-                  >
-                  <div class="feat-explain">Uses host import to construct object from entries array.</div>
-                </details>
+                    >
+                    <div class="feat-explain">Uses host import to construct object from entries array.</div>
+                  </details>
+                </div>
               </div>
-            </div>
-            <div class="feat-section expanded">
-              <div class="feat-edition">ES2023</div>
-              <div
-                class="feat-row"
-                data-t262-paths="built-ins/Array/prototype/findLast,built-ins/Array/prototype/findLastIndex"
-              >
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-host">host</span>
-                <span class="feat-name">Array.findLast / findLastIndex</span>
-                <span class="feat-desc">Search arrays from the end</span>
+              <div class="feat-section expanded">
+                <div class="feat-edition">ES2023</div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="built-ins/Array/prototype/findLast,built-ins/Array/prototype/findLastIndex"
+                >
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-host">host</span>
+                  <span class="feat-name">Array.findLast / findLastIndex</span>
+                  <span class="feat-desc">Search arrays from the end</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 [1, 2, 3,
   2].findLast(x =&gt; x === 2);
 // → 2 (last match)</pre
-                  >
-                  <div class="feat-explain">Iterates WasmGC array from end. Callback via host import.</div>
-                </details>
-              </div>
-              <div
-                class="feat-row"
-                data-t262-paths="built-ins/Array/prototype/toSorted,built-ins/Array/prototype/toReversed,built-ins/Array/prototype/toSpliced"
-              >
-                <span class="feat-badge none">✗</span>
-                <span class="feat-host">host</span>
-                <span class="feat-name">Change array by copy (toSorted, toReversed, toSpliced)</span>
-                <span class="feat-desc">Immutable array transformations</span>
+                    >
+                    <div class="feat-explain">Iterates WasmGC array from end. Callback via host import.</div>
+                  </details>
+                </div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="built-ins/Array/prototype/toSorted,built-ins/Array/prototype/toReversed,built-ins/Array/prototype/toSpliced"
+                >
+                  <span class="feat-badge none">✗</span>
+                  <span class="feat-host">host</span>
+                  <span class="feat-name">Change array by copy (toSorted, toReversed, toSpliced)</span>
+                  <span class="feat-desc">Immutable array transformations</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const sorted = arr.toSorted();
 const rev = arr.toReversed();</pre
-                  >
-                  <div class="feat-explain">
-                    Immutable array operations require allocating and copying into a new array.
-                  </div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/comments/hashbang,language/source-text">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Hashbang (#!) comments</span>
-                <span class="feat-desc">Unix shebang line support</span>
+                    >
+                    <div class="feat-explain">
+                      Immutable array operations require allocating and copying into a new array.
+                    </div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/comments/hashbang,language/source-text">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Hashbang (#!) comments</span>
+                  <span class="feat-desc">Unix shebang line support</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 #!/usr/bin/env node
 console.log("hello");</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 ;; hashbang stripped at parse time
 ;; no Wasm output for comments</pre
-                  >
-                </details>
+                    >
+                  </details>
+                </div>
               </div>
-            </div>
-            <div class="feat-section expanded">
-              <div class="feat-edition">ES2024</div>
-              <div class="feat-row" data-t262-paths="built-ins/Promise/withResolvers">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-host">host</span>
-                <span class="feat-name">Promise.withResolvers</span>
-                <span class="feat-desc">Create Promise with external resolve/reject</span>
+              <div class="feat-section expanded">
+                <div class="feat-edition">ES2024</div>
+                <div class="feat-row" data-t262-paths="built-ins/Promise/withResolvers">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-host">host</span>
+                  <span class="feat-name">Promise.withResolvers</span>
+                  <span class="feat-desc">Create Promise with external resolve/reject</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const { promise, resolve, reject }
   = Promise.withResolvers();</pre
-                  >
-                  <div class="feat-explain">Static Promise helper; the standalone path needs a host import.</div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="built-ins/ArrayBuffer/prototype/resize">
-                <span class="feat-badge none">✗</span>
-                <span class="feat-host">host</span>
-                <span class="feat-name">Resizable ArrayBuffer</span>
-                <span class="feat-desc">Growable and shrinkable buffers</span>
+                    >
+                    <div class="feat-explain">Static Promise helper; the standalone path needs a host import.</div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/ArrayBuffer/prototype/resize">
+                  <span class="feat-badge none">✗</span>
+                  <span class="feat-host">host</span>
+                  <span class="feat-name">Resizable ArrayBuffer</span>
+                  <span class="feat-desc">Growable and shrinkable buffers</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const buf = new ArrayBuffer(8,
   { maxByteLength: 16 });
 buf.resize(16);</pre
-                  >
-                  <div class="feat-explain">Growable buffers require linear-memory integration.</div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="built-ins/RegExp/unicodeSets">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">RegExp v flag</span>
-                <span class="feat-desc">Set notation in character classes</span>
+                    >
+                    <div class="feat-explain">Growable buffers require linear-memory integration.</div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/RegExp/unicodeSets">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">RegExp v flag</span>
+                  <span class="feat-desc">Set notation in character classes</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>/[\p{Letter}--[a-z]]/v.test("A");</pre>
-                  <div class="feat-explain">
-                    Unicode set notation in character classes. Requires updated regex host.
-                  </div>
-                </details>
+                  <details>
+                    <summary></summary>
+                    <pre>/[\p{Letter}--[a-z]]/v.test("A");</pre>
+                    <div class="feat-explain">
+                      Unicode set notation in character classes. Requires updated regex host.
+                    </div>
+                  </details>
+                </div>
               </div>
-            </div>
-            <div class="feat-section expanded">
-              <div class="feat-edition">ES2025</div>
-              <div
-                class="feat-row"
-                data-t262-paths="built-ins/Set/prototype/union,built-ins/Set/prototype/intersection,built-ins/Set/prototype/difference,built-ins/Set/prototype/symmetricDifference,built-ins/Set/prototype/isSubsetOf,built-ins/Set/prototype/isSupersetOf,built-ins/Set/prototype/isDisjointFrom"
-              >
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Set methods (union, intersection, difference)</span>
-                <span class="feat-desc">Built-in set operations</span>
+              <div class="feat-section expanded">
+                <div class="feat-edition">ES2025</div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="built-ins/Set/prototype/union,built-ins/Set/prototype/intersection,built-ins/Set/prototype/difference,built-ins/Set/prototype/symmetricDifference,built-ins/Set/prototype/isSubsetOf,built-ins/Set/prototype/isSupersetOf,built-ins/Set/prototype/isDisjointFrom"
+                >
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Set methods (union, intersection, difference)</span>
+                  <span class="feat-desc">Built-in set operations</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const a = new Set([1, 2, 3]);
 const b = new Set([2, 3, 4]);
 a.union(b); // {1,2,3,4}</pre
-                  >
-                  <div class="feat-explain">
-                    ES2025 Set methods, compiled natively — no host import is involved, and a standalone build emits a
-                    module with no imports.
-                  </div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="built-ins/Iterator">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-host">host</span>
-                <span class="feat-name">Iterator helpers (map, filter, take)</span>
-                <span class="feat-desc">Lazy iterator transformations</span>
+                    >
+                    <div class="feat-explain">
+                      ES2025 Set methods, compiled natively — no host import is involved, and a standalone build emits a
+                      module with no imports.
+                    </div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/Iterator">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-host">host</span>
+                  <span class="feat-name">Iterator helpers (map, filter, take)</span>
+                  <span class="feat-desc">Lazy iterator transformations</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 function* nums() { yield 1; yield 2; yield 3; }
 nums().filter(x =&gt; x &gt; 1)
       .take(1)
       .toArray();</pre
-                  >
-                  <div class="feat-explain">Lazy iterator protocol. Requires iterator helper host imports.</div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="built-ins/RegExp/named-groups">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">RegExp duplicate named groups</span>
-                <span class="feat-desc">Same group name in alternatives</span>
+                    >
+                    <div class="feat-explain">Lazy iterator protocol. Requires iterator helper host imports.</div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="built-ins/RegExp/named-groups">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">RegExp duplicate named groups</span>
+                  <span class="feat-desc">Same group name in alternatives</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 /(?&lt;v&gt;a)|(?&lt;v&gt;b)/.exec("b");
 // v === "b"</pre
-                  >
-                  <div class="feat-explain">Same named group in alternatives. Requires regex engine update.</div>
-                </details>
+                    >
+                    <div class="feat-explain">Same named group in alternatives. Requires regex engine update.</div>
+                  </details>
+                </div>
               </div>
-            </div>
-            <div class="feat-section expanded">
-              <div class="feat-edition">ES2026</div>
-              <div class="feat-row" data-t262-paths="">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Error.isError</span>
-                <span class="feat-desc">Cross-realm-safe branded check for Error objects</span>
+              <div class="feat-section expanded">
+                <div class="feat-edition">ES2026</div>
+                <div class="feat-row" data-t262-paths="">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Error.isError</span>
+                  <span class="feat-desc">Cross-realm-safe branded check for Error objects</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 Error.isError(new TypeError("boom")); // true
 Error.isError({ name: "TypeError" }); // false</pre
-                  >
-                  <div class="feat-explain">
-                    Brand check, not a shape check — a plain object that looks like an error is rejected.
-                  </div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Upsert (Map.getOrInsert)</span>
-                <span class="feat-desc">Insert-if-absent then read, in one Map lookup</span>
+                    >
+                    <div class="feat-explain">
+                      Brand check, not a shape check — a plain object that looks like an error is rejected.
+                    </div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Upsert (Map.getOrInsert)</span>
+                  <span class="feat-desc">Insert-if-absent then read, in one Map lookup</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const counts = new Map&lt;string, number&gt;();
 counts.getOrInsert("a", 0);</pre
-                  >
-                  <div class="feat-explain">Replaces the has/get/set dance with a single lookup.</div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-host">host</span>
-                <span class="feat-name">Array.fromAsync</span>
-                <span class="feat-desc">Build an array from an async iterable</span>
+                    >
+                    <div class="feat-explain">Replaces the has/get/set dance with a single lookup.</div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-host">host</span>
+                  <span class="feat-name">Array.fromAsync</span>
+                  <span class="feat-desc">Build an array from an async iterable</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>const rows = await Array.fromAsync(stream); // not yet</pre>
-                  <div class="feat-explain">
-                    Compiles, but the returned promise resolves to an empty array — async iteration drain is not wired
-                    up.
-                  </div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="">
-                <span class="feat-badge none">✗</span>
-                <span class="feat-name">Math.sumPrecise</span>
-                <span class="feat-desc">Exactly-rounded sum of a list of numbers</span>
+                  <details>
+                    <summary></summary>
+                    <pre>const rows = await Array.fromAsync(stream); // not yet</pre>
+                    <div class="feat-explain">
+                      Compiles, but the returned promise resolves to an empty array — async iteration drain is not wired
+                      up.
+                    </div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="">
+                  <span class="feat-badge none">✗</span>
+                  <span class="feat-name">Math.sumPrecise</span>
+                  <span class="feat-desc">Exactly-rounded sum of a list of numbers</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>const total = Math.sumPrecise([0.1, 0.2, 0.3]); // not yet</pre>
-                  <div class="feat-explain">
-                    Compiles, but throws
-                    <code>sumPrecise is not a function</code>
-                    — the runtime helper is not implemented.
-                  </div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-host">host</span>
-                <span class="feat-name">Iterator sequencing (Iterator.concat)</span>
-                <span class="feat-desc">Concatenate iterators lazily</span>
+                  <details>
+                    <summary></summary>
+                    <pre>const total = Math.sumPrecise([0.1, 0.2, 0.3]); // not yet</pre>
+                    <div class="feat-explain">
+                      Compiles, but throws
+                      <code>sumPrecise is not a function</code>
+                      — the runtime helper is not implemented.
+                    </div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-host">host</span>
+                  <span class="feat-name">Iterator sequencing (Iterator.concat)</span>
+                  <span class="feat-desc">Concatenate iterators lazily</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>const all = Iterator.concat(a.values(), b.values()).toArray(); // not yet</pre>
-                  <div class="feat-explain">
-                    Compiles, but yields an empty sequence — Iterator.concat is not implemented in the runtime.
-                  </div>
-                </details>
-              </div>
-              <div
-                class="feat-row"
-                data-t262-paths="built-ins/Uint8Array/fromBase64,built-ins/Uint8Array/prototype/toBase64"
-              >
-                <span class="feat-badge none">✗</span>
-                <span class="feat-name">Uint8Array to/from Base64</span>
-                <span class="feat-desc">Base64 and hex codecs on Uint8Array</span>
+                  <details>
+                    <summary></summary>
+                    <pre>const all = Iterator.concat(a.values(), b.values()).toArray(); // not yet</pre>
+                    <div class="feat-explain">
+                      Compiles, but yields an empty sequence — Iterator.concat is not implemented in the runtime.
+                    </div>
+                  </details>
+                </div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="built-ins/Uint8Array/fromBase64,built-ins/Uint8Array/prototype/toBase64"
+                >
+                  <span class="feat-badge none">✗</span>
+                  <span class="feat-name">Uint8Array to/from Base64</span>
+                  <span class="feat-desc">Base64 and hex codecs on Uint8Array</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>const bytes = Uint8Array.fromBase64("SGVsbG8="); // not yet</pre>
-                  <div class="feat-explain">
-                    Compiles, but throws
-                    <code>fromBase64 is not a function</code>
-                    — the codec is not reachable at runtime.
-                  </div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">JSON.parse source text access</span>
-                <span class="feat-desc">Preserve exact number source through parse/stringify</span>
+                  <details>
+                    <summary></summary>
+                    <pre>const bytes = Uint8Array.fromBase64("SGVsbG8="); // not yet</pre>
+                    <div class="feat-explain">
+                      Compiles, but throws
+                      <code>fromBase64 is not a function</code>
+                      — the codec is not reachable at runtime.
+                    </div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">JSON.parse source text access</span>
+                  <span class="feat-desc">Preserve exact number source through parse/stringify</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>const big = JSON.rawJSON("12345678901234567890"); // not yet</pre>
-                  <div class="feat-explain">Compiles, but JSON.stringify of a rawJSON box returns undefined.</div>
-                </details>
+                  <details>
+                    <summary></summary>
+                    <pre>const big = JSON.rawJSON("12345678901234567890"); // not yet</pre>
+                    <div class="feat-explain">Compiles, but JSON.stringify of a rawJSON box returns undefined.</div>
+                  </details>
+                </div>
               </div>
-            </div>
-            <div class="feat-section expanded" data-sloppy>
-              <div class="feat-edition">Legacy / Deprecated</div>
-              <div class="feat-row" data-t262-paths="language/statements/variable,language/statements/var" data-sloppy>
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">var hoisting</span>
-                <span class="feat-desc">Function-scoped variable declarations hoisted to top</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+              <div class="feat-section expanded" data-sloppy>
+                <div class="feat-edition">Legacy / Deprecated</div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="language/statements/variable,language/statements/var"
+                  data-sloppy
+                >
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">var hoisting</span>
+                  <span class="feat-desc">Function-scoped variable declarations hoisted to top</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 console.log(x); // undefined
 var x = 5;</pre
-                  >
-                  <pre class="wat">
+                    >
+                    <pre class="wat">
 ;; var hoisted to function scope
 (local $x f64)
 f64.const 0
@@ -3541,171 +3430,172 @@ local.set $x
 ;; ... later
 f64.const 5
 local.set $x</pre
-                  >
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="language/arguments-object/callee" data-sloppy>
-                <span class="feat-badge none">✗</span>
-                <span class="feat-name">arguments.callee</span>
-                <span class="feat-desc">Reference to currently executing function</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="language/arguments-object/callee" data-sloppy>
+                  <span class="feat-badge none">✗</span>
+                  <span class="feat-name">arguments.callee</span>
+                  <span class="feat-desc">Reference to currently executing function</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 function f() {
   return arguments.callee;
 }</pre
-                  >
-                  <div class="feat-explain">Forbidden in strict mode. All modules run strict.</div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="annexB/language/expressions/object/__proto__">
-                <span class="feat-badge none">✗</span>
-                <span class="feat-name">__proto__ accessor</span>
-                <span class="feat-desc">Legacy prototype chain manipulation</span>
-                <details>
-                  <summary></summary>
-                  <pre>obj.__proto__ = parent;</pre>
-                  <div class="feat-explain">
-                    For dynamic prototype assignment, use Object.create() or class extends.
-                  </div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="annexB/built-ins/String/prototype/substr">
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">String.prototype.substr</span>
-                <span class="feat-desc">Deprecated substring extraction</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                    <div class="feat-explain">Forbidden in strict mode. All modules run strict.</div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="annexB/language/expressions/object/__proto__">
+                  <span class="feat-badge none">✗</span>
+                  <span class="feat-name">__proto__ accessor</span>
+                  <span class="feat-desc">Legacy prototype chain manipulation</span>
+                  <details>
+                    <summary></summary>
+                    <pre>obj.__proto__ = parent;</pre>
+                    <div class="feat-explain">
+                      For dynamic prototype assignment, use Object.create() or class extends.
+                    </div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="annexB/built-ins/String/prototype/substr">
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">String.prototype.substr</span>
+                  <span class="feat-desc">Deprecated substring extraction</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 "hello".substr(1, 3); // "ell"
 // use .slice() or .substring()</pre
-                  >
-                  <div class="feat-explain">Deprecated. Use .slice() which is fully supported.</div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="annexB/language/literals/numeric" data-sloppy>
-                <span class="feat-badge none">✗</span>
-                <span class="feat-name">Octal literals (0777)</span>
-                <span class="feat-desc">Legacy octal number syntax</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                    <div class="feat-explain">Deprecated. Use .slice() which is fully supported.</div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="annexB/language/literals/numeric" data-sloppy>
+                  <span class="feat-badge none">✗</span>
+                  <span class="feat-name">Octal literals (0777)</span>
+                  <span class="feat-desc">Legacy octal number syntax</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const n = 0777;
 const ok = 0o777;</pre
-                  >
-                  <div class="feat-explain">Legacy octal forbidden in strict mode. ES2015 0o prefix works.</div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="annexB/built-ins/escape,annexB/built-ins/unescape">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">escape() / unescape()</span>
-                <span class="feat-desc">Deprecated string encoding globals</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                    <div class="feat-explain">Legacy octal forbidden in strict mode. ES2015 0o prefix works.</div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="annexB/built-ins/escape,annexB/built-ins/unescape">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">escape() / unescape()</span>
+                  <span class="feat-desc">Deprecated string encoding globals</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 escape("hello world");
 // use encodeURIComponent()</pre
-                  >
-                  <div class="feat-explain">Deprecated globals. Use encodeURIComponent / decodeURIComponent.</div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="annexB/built-ins/Function/prototype/caller" data-sloppy>
-                <span class="feat-badge none">✗</span>
-                <span class="feat-name">Function.prototype.caller</span>
-                <span class="feat-desc">Access calling function reference</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                    <div class="feat-explain">Deprecated globals. Use encodeURIComponent / decodeURIComponent.</div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="annexB/built-ins/Function/prototype/caller" data-sloppy>
+                  <span class="feat-badge none">✗</span>
+                  <span class="feat-name">Function.prototype.caller</span>
+                  <span class="feat-desc">Access calling function reference</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 function f() {
   return f.caller;
 }</pre
-                  >
-                  <div class="feat-explain">Forbidden in strict mode. Not available in Wasm.</div>
-                </details>
-              </div>
-              <div
-                class="feat-row"
-                data-t262-paths="annexB/built-ins/String/prototype/anchor,annexB/built-ins/String/prototype/big,annexB/built-ins/String/prototype/blink,annexB/built-ins/String/prototype/bold,annexB/built-ins/String/prototype/fixed,annexB/built-ins/String/prototype/fontcolor,annexB/built-ins/String/prototype/fontsize,annexB/built-ins/String/prototype/italics,annexB/built-ins/String/prototype/link,annexB/built-ins/String/prototype/small,annexB/built-ins/String/prototype/strike,annexB/built-ins/String/prototype/sub,annexB/built-ins/String/prototype/sup"
-              >
-                <span class="feat-badge full">✓</span>
-                <span class="feat-name">HTML string methods (.bold(), .anchor())</span>
-                <span class="feat-desc">Deprecated HTML wrapper string methods</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                    <div class="feat-explain">Forbidden in strict mode. Not available in Wasm.</div>
+                  </details>
+                </div>
+                <div
+                  class="feat-row"
+                  data-t262-paths="annexB/built-ins/String/prototype/anchor,annexB/built-ins/String/prototype/big,annexB/built-ins/String/prototype/blink,annexB/built-ins/String/prototype/bold,annexB/built-ins/String/prototype/fixed,annexB/built-ins/String/prototype/fontcolor,annexB/built-ins/String/prototype/fontsize,annexB/built-ins/String/prototype/italics,annexB/built-ins/String/prototype/link,annexB/built-ins/String/prototype/small,annexB/built-ins/String/prototype/strike,annexB/built-ins/String/prototype/sub,annexB/built-ins/String/prototype/sup"
+                >
+                  <span class="feat-badge full">✓</span>
+                  <span class="feat-name">HTML string methods (.bold(), .anchor())</span>
+                  <span class="feat-desc">Deprecated HTML wrapper string methods</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 "text".bold();   // deprecated
 "text".anchor("name");</pre
-                  >
-                  <div class="feat-explain">Deprecated Annex B legacy HTML-wrapper string methods.</div>
-                </details>
-              </div>
-              <div class="feat-row" data-t262-paths="annexB/built-ins/RegExp/legacy-accessors">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">RegExp.$1 static properties</span>
-                <span class="feat-desc">Legacy RegExp match result globals</span>
-                <details>
-                  <summary></summary>
-                  <pre>
+                    >
+                    <div class="feat-explain">Deprecated Annex B legacy HTML-wrapper string methods.</div>
+                  </details>
+                </div>
+                <div class="feat-row" data-t262-paths="annexB/built-ins/RegExp/legacy-accessors">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">RegExp.$1 static properties</span>
+                  <span class="feat-desc">Legacy RegExp match result globals</span>
+                  <details>
+                    <summary></summary>
+                    <pre>
 /(\d+)/.exec("abc123");
 RegExp.$1; // "123" — deprecated</pre
-                  >
-                  <div class="feat-explain">Legacy static properties. Use match result array instead.</div>
-                </details>
+                    >
+                    <div class="feat-explain">Legacy static properties. Use match result array instead.</div>
+                  </details>
+                </div>
               </div>
-            </div>
-            <div class="feat-section expanded">
-              <div class="feat-edition">Proposals</div>
-              <div class="feat-row" data-t262-paths="built-ins/Temporal">
-                <span class="feat-badge partial">⚠</span>
-                <span class="feat-name">Temporal</span>
-                <span class="feat-desc">Modern date and time API</span>
+              <div class="feat-section expanded">
+                <div class="feat-edition">Proposals</div>
+                <div class="feat-row" data-t262-paths="built-ins/Temporal">
+                  <span class="feat-badge partial">⚠</span>
+                  <span class="feat-name">Temporal</span>
+                  <span class="feat-desc">Modern date and time API</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 const now = Temporal.Now.instant();
 const date = Temporal.PlainDate
   .from("2026-04-06");</pre
-                  >
-                  <div class="feat-explain">Stage 3 proposal. Large API surface — not yet in scope.</div>
-                </details>
-              </div>
-              <div class="feat-row">
-                <span class="feat-badge none">✗</span>
-                <span class="feat-name">Decorators</span>
-                <span class="feat-desc">Class and method metadata annotations</span>
+                    >
+                    <div class="feat-explain">Stage 3 proposal. Large API surface — not yet in scope.</div>
+                  </details>
+                </div>
+                <div class="feat-row">
+                  <span class="feat-badge none">✗</span>
+                  <span class="feat-name">Decorators</span>
+                  <span class="feat-desc">Class and method metadata annotations</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 @logged
 class MyClass {
   @bound method() { }
 }</pre
-                  >
-                  <div class="feat-explain">Stage 3 proposal. Requires compile-time decorator application.</div>
-                </details>
-              </div>
-              <div class="feat-row">
-                <span class="feat-badge none">✗</span>
-                <span class="feat-name">Pattern matching</span>
-                <span class="feat-desc">Structural matching expressions</span>
+                    >
+                    <div class="feat-explain">Stage 3 proposal. Requires compile-time decorator application.</div>
+                  </details>
+                </div>
+                <div class="feat-row">
+                  <span class="feat-badge none">✗</span>
+                  <span class="feat-name">Pattern matching</span>
+                  <span class="feat-desc">Structural matching expressions</span>
 
-                <details>
-                  <summary></summary>
-                  <pre>
+                  <details>
+                    <summary></summary>
+                    <pre>
 match (value) {
   when ({ x, y }): return x + y;
   when (String): return value.length;
   default: return 0;
 }</pre
-                  >
-                  <div class="feat-explain">Stage 1 proposal. Structural pattern matching not yet in scope.</div>
-                </details>
+                    >
+                    <div class="feat-explain">Stage 1 proposal. Structural pattern matching not yet in scope.</div>
+                  </details>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        </details>
       </section>
 
       <hr class="divider" />
@@ -3726,115 +3616,8 @@ match (value) {
           </p>
         </div>
 
-        <div class="host-bench-group">
-          <h3 class="host-bench-title">JavaScript host</h3>
-          <p class="host-bench-subcopy">
-            Speedup of JS²-compiled WebAssembly relative to the same source running as JavaScript in V8 (Node.js) — bars
-            extending past the JS baseline mean Wasm is faster. The left chart pins both runtimes to their baseline
-            tier, the no-optimizing-JIT path that matters for cold starts and multi-tenant edge runtimes; the right
-            chart is the production setup with both full optimizing pipelines. These benchmarks run in a JS host
-            (Wasmtime/WASI figures are in the section below). Source footnotes are available below the charts. Use
-            &ldquo;Run Browser Benchmark&rdquo; to measure live in your browser, including additional DOM benchmarks.
-          </p>
-          <div class="conformance-diagrams">
-            <div class="diagram-panel">
-              <perf-benchmark-chart
-                src="./benchmarks/results/playground-benchmark-sidebar-no-jit.json"
-                mode="perf"
-                title="cold speed"
-                baseline-label="JS"
-                legend="Baseline tiers only — V8 Liftoff for Wasm (no TurboFan), V8 Ignition for JS (jitless). Bars show speedup over the cold-jitless JS runtime."
-              ></perf-benchmark-chart>
-            </div>
-            <div class="diagram-panel">
-              <perf-benchmark-chart
-                src="./benchmarks/results/playground-benchmark-sidebar.json"
-                mode="perf"
-                rerun-src="./benchmarks/results/loadtime-benchmarks.json"
-                rerun-label="Run Browser Benchmark"
-                title="warm speed"
-                baseline-label="JS"
-                legend="Production tiers enabled — V8 TurboFan for JS, Liftoff→TurboFan for Wasm. Bars show speedup over the warm/hot JS runtime."
-              ></perf-benchmark-chart>
-            </div>
-            <details class="host-bench-sources-footnote">
-              <summary>Source footnotes · fib · loop · string · array</summary>
-              <p class="host-bench-section-desc">
-                Each source is the measured kernel taken verbatim from
-                <code>website/playground/examples/benchmarks/</code>
-                . The files also export a
-                <code>main()</code>
-                for the playground card; that scaffolding is compiled but not timed.
-              </p>
-              <div class="host-bench-source-list">
-                <div class="bench-test-group" data-test="fib">
-                  <h4 class="bench-test-title">fib — fib(30)</h4>
-                  <p class="bench-test-desc">Recursive — pure i32/f64 math, no host calls.</p>
-                  <details class="bench-test-source">
-                    <summary>Show source</summary>
-                    <pre class="how-code js">
-export function fib(n: number): number {
-  if (n &lt;= 1) return n;
-  return fib(n - 1) + fib(n - 2);
-}
-
-export function bench_fib(): number {
-  return fib(30);
-}</pre
-                    >
-                  </details>
-                </div>
-                <div class="bench-test-group" data-test="loop">
-                  <h4 class="bench-test-title">loop — 1M Int32 sum</h4>
-                  <p class="bench-test-desc">Tight i32 loop with explicit | 0 wrap, no allocations.</p>
-                  <details class="bench-test-source">
-                    <summary>Show source</summary>
-                    <pre class="how-code js">
-export function bench_loop(): number {
-  let s = 0;
-  for (let i = 0; i &lt; 1000000; i++) s = (s + i) | 0;
-  return s;
-}</pre
-                    >
-                  </details>
-                </div>
-                <div class="bench-test-group" data-test="string">
-                  <h4 class="bench-test-title">string — concat 1k</h4>
-                  <p class="bench-test-desc">wasm:js-string concat per iteration.</p>
-                  <details class="bench-test-source">
-                    <summary>Show source</summary>
-                    <pre class="how-code js">
-export function bench_string(): number {
-  let str = "";
-  for (let i = 0; i &lt; 1000; i++) str = str + "abcde";
-  return str.length;
-}</pre
-                    >
-                  </details>
-                </div>
-                <div class="bench-test-group" data-test="array">
-                  <h4 class="bench-test-title">array — fill+sum 10k</h4>
-                  <p class="bench-test-desc">Wasm GC array — push / get loop.</p>
-                  <details class="bench-test-source">
-                    <summary>Show source</summary>
-                    <pre class="how-code js">
-export function bench_array(): number {
-  const arr: number[] = [];
-  for (let i = 0; i &lt; 10000; i++) arr.push(i);
-  let total = 0;
-  for (let i = 0; i &lt; arr.length; i++) total = total + arr[i];
-  return total;
-}</pre
-                    >
-                  </details>
-                </div>
-              </div>
-            </details>
-          </div>
-        </div>
-
         <div class="host-bench-group" id="wasmtime-bench-group">
-          <h3 class="host-bench-title">WASI host</h3>
+          <h3 class="host-bench-title">In Wasmtime, without a JavaScript engine</h3>
           <p class="host-bench-subcopy">
             Per-request cost of running the same JavaScript programs (source shown inline below) across four execution
             models on edge:
@@ -4162,13 +3945,7 @@ export function run(n) {
           <h2>Compiled ahead of time, no interpreter.</h2>
           <p>
             Write regular JavaScript. The compiler produces a .wasm binary that runs in any WebAssembly host with GC
-            support &mdash; browser, server, edge. No interpreter embedded; garbage collection is handled by the host
-            via WasmGC. When deployed with explicit imports, the module boundary can reduce ambient access and limit
-            supply-chain attack surface.
-          </p>
-          <p>
-            The goal is full compatibility with the JavaScript and npm ecosystem, plus a module security and module
-            composition layer around compiled units.
+            support &mdash; browser, server, edge. Garbage collection is handled by the host via WasmGC.
           </p>
           <p>
             The compiler is being built around a typed intermediate representation (IR) &mdash; a single checked layer
@@ -4236,100 +4013,13 @@ export function run() {
             <span class="how-code-label">app.wat</span>
           </div>
         </div>
-        <div class="how-step" style="margin-top: 48px">
-          <h3 class="how-step-title">Using DOM and JS APIs</h3>
-          <p class="how-sub">
-            DOM access and browser APIs compile to typed host imports. The compiler generates the bindings &mdash; you
-            just write normal JavaScript.
-          </p>
-          <div class="how-sidebyside">
-            <div class="how-step">
-              <h3 class="how-step-title">
-                <span>JavaScript</span>
-                <span class="how-step-size" id="how-dom-js-size">(0.1 KB gzipped)</span>
-              </h3>
-              <pre class="how-code js">
-const el = document.createElement("div");
-el.textContent = "Hello from Wasm";
-document.body.appendChild(el);</pre
-              >
-              <span class="how-code-label">dom.js</span>
-            </div>
-            <div class="how-arrow">
-              <svg width="40" height="16" viewBox="0 0 40 16">
-                <path d="M0 8h32m0 0l-6-5m6 5l-6 5" stroke="rgba(255,255,255,0.25)" stroke-width="1.5" fill="none" />
-              </svg>
-              <span class="how-arrow-label">compile</span>
-            </div>
-            <div class="how-step">
-              <h3 class="how-step-title">
-                <span>WebAssembly</span>
-                <span class="how-step-size" id="how-dom-wasm-size"></span>
-              </h3>
-              <pre class="how-code wat">
-(import "env" "global_document"
-  (func $doc (result externref)))
-(import "env" "Document_createElement"
-  (func $createElement
-    (param externref externref externref)
-    (result externref)))
-(import "env" "Element_set_textContent"
-  (func $setTC (param externref externref)))
-(import "env" "Node_appendChild"
-  (func $appendChild
-    (param externref externref)
-    (result externref)))
-(import "env" "Document_get_body"
-  (func $getBody (param externref)
-    (result externref)))
-
-(func $__module_init
-  call $doc
-  string.const "div"
-  call $createElement
-  local.tee $el
-  string.const "Hello from Wasm"
-  call $setTC
-  call $doc
-  call $getBody
-  local.get $el
-  call $appendChild
-  drop)</pre
-              >
-              <span class="how-code-label">dom.wat</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="how-step" style="margin-top: 56px">
-          <h3 class="how-step-title">Compile and run</h3>
-          <pre class="how-code js">
-// Compile from JavaScript source
-import { compile } from "js2wasm";
-import { buildImports } from "js2wasm/runtime";
-
-const result = await compile(sourceCode, {
-  fileName: "app.js"
-});
-
-// Instantiate the compiled module
-const imports = buildImports(
-  result.imports, undefined, result.stringPool
-);
-const { instance } = await WebAssembly
-  .instantiate(result.binary, imports);
-console.log(instance.exports.run()); // &rarr; 55</pre
-          >
-          <span class="how-code-label">run.ts</span>
-          <p class="how-sub" style="margin-top: 12px">
-            <code>compile()</code>
-            produces a
-            <code>.wasm</code>
-            binary and import manifest. Use
-            <code>buildImports()</code>
-            to create the host import object, then instantiate with the standard WebAssembly API.
-          </p>
-        </div>
+        <p class="how-sub" style="margin-top: 48px">
+          The
+          <a href="./getting-started/">getting-started guide</a>
+          shows how to compile and run a module. The
+          <a href="./docs/adr/">architecture decisions</a>
+          explain the choices behind the compiler.
+        </p>
       </section>
 
       <hr class="divider" />
@@ -4357,8 +4047,8 @@ console.log(instance.exports.run()); // &rarr; 55</pre
                   <sup>2</sup>
                   is an early-stage research prototype and technical demo, not a production-ready compiler. It is under
                   active development with incomplete language and standard-library coverage, known bugs, and breaking
-                  changes between versions. Treat it as something to explore and experiment with &mdash; not to deploy
-                  in production.
+                  changes between versions, and there is no credible date for a production release yet. Treat it as
+                  something to explore and experiment with &mdash; not to deploy in production.
                 </p>
               </div>
             </details>
@@ -4387,41 +4077,9 @@ console.log(instance.exports.run()); // &rarr; 55</pre
                   can potentially achieve near-native performance without depending on a JIT or shipping a full engine
                   or interpreter, while starting at ~100 bytes.
                 </p>
-                <h3>Runtime overhead</h3>
                 <p>
-                  In constrained environments — serverless, embedded, or multi-tenant — a JS host can be prohibitively
-                  heavy. JIT-disabled engines typically run an order of magnitude or more slower; bundled interpreters
-                  add megabytes of dead weight per module. On desktop, shipping a full runtime like Electron adds 100
-                  MB+. WebAssembly modules pay none of these costs.
-                </p>
-                <h3>Dependency management</h3>
-                <p>
-                  NPM dependencies are fragile: upgrading one package often cascades across the project, taking weeks,
-                  breaking things loudly, or introducing silent bugs — and version conflicts can block upgrades
-                  entirely. WebAssembly modules declare explicit imports satisfied per-module, so versions don't need to
-                  stay in lockstep across the project.
-                </p>
-                <h3>Supply chain attacks</h3>
-                <p>
-                  95% of JS code is third-party. A single malicious or buggy dependency can compromise the entire
-                  process — exfiltrating data or, in Node.js, accessing the filesystem. Isolation techniques exist but
-                  are rarely used due to overhead and complexity. High-profile incidents have hit cornerstone packages
-                  like
-                  <a href="https://github.com/axios/axios/issues/10636">axios</a>
-                  and
-                  <a
-                    href="https://semgrep.dev/blog/2025/chalk-debug-and-color-on-npm-compromised-in-new-supply-chain-attack/"
-                  >
-                    chalk
-                  </a>
-                  . JS engines also present a large attack surface: despite decades of hardening, zero-days are found
-                  continuously, and AI-assisted vulnerability research is accelerating the pace (Anthropic's Glasswing
-                  found
-                  <a href="https://blog.mozilla.org/en/firefox/ai-security-zero-day-vulnerabilities/">
-                    271 vulnerabilities in Firefox
-                  </a>
-                  ). Electron apps must manually patch engine CVEs indefinitely. WebAssembly uses a simpler,
-                  deny-by-default model: capabilities are granted explicitly, limiting blast radius significantly.
+                  Modules also declare their imports explicitly, so a dependency reaches files, the network or globals
+                  only if the host grants it. That limits what a malicious or buggy package can do.
                 </p>
               </div>
             </details>
@@ -4443,18 +4101,6 @@ console.log(instance.exports.run()); // &rarr; 55</pre
                     excluded, custom APIs are introduced, or the language is designed around Wasm from the start.
                   </li>
                 </ul>
-                <p>
-                  JavaScript is the most widely used programming language. It is easy to use, familiar to millions, and
-                  with NPM has the largest ecosystem in the world. It runs everywhere from browsers (e.g. Chrome,
-                  Firefox, Safari) to servers (e.g. Node, Deno, Bun) and even on desktop (Electron), mobile, or embedded
-                  devices.
-                </p>
-                <p>
-                  While it is not a perfect language &mdash; its legacy and dynamic nature make it hard to optimize
-                  &mdash; it simply is what everyone uses, and changing the language &mdash; even slightly &mdash; would
-                  break compatibility with existing codebases and fragment the ecosystem. We think choosing the right
-                  tool for the job should not require switching languages or porting code.
-                </p>
               </div>
             </details>
 
@@ -4473,9 +4119,8 @@ console.log(instance.exports.run()); // &rarr; 55</pre
                   <strong>not</strong>
                   cover Web APIs, Node.js or other host behavior, or whether an arbitrary real-world npm package runs
                   unchanged. A high pass rate is necessary but not sufficient for &ldquo;runs real JavaScript.&rdquo;
-                  Second, the figure is measured on the standalone path (pure Wasm, no JS host). A JavaScript
-                  environment runs the same native semantic core and adds only the value adapter, explicit capabilities
-                  and named accelerators. Check the per-feature report before relying on anything specific.
+                  Second, a feature can pass most of its tests and still miss the case your code needs. Check the
+                  per-feature report before relying on anything specific.
                 </p>
               </div>
             </details>
@@ -4503,80 +4148,15 @@ console.log(instance.exports.run()); // &rarr; 55</pre
             </details>
             <details>
               <summary>
-                <span class="approach-faq-question">
-                  Why not just extend an existing typed JavaScript/TypeScript subset language?
-                </span>
-              </summary>
-              <div class="approach-faq-answer">
-                <p>
-                  Typed JS/TS subset languages compile to small, fast Wasm precisely
-                  <em>because</em>
-                  they deliberately exclude full ECMAScript: dynamic semantics are dropped by design and the static type
-                  system becomes the contract. That is a sound engineering choice, but it is a different goal. Extending
-                  one toward full backwards compatibility would mean re-adding the dynamic semantics it was built to
-                  avoid &mdash; you would be fighting the language's own design. We are targeting existing JavaScript
-                  semantics as the north star instead, so that existing code and npm packages are the input, not a
-                  rewrite into a new dialect.
-                </p>
-              </div>
-            </details>
-            <details>
-              <summary>
-                <span class="approach-faq-question">What is the realistic timeline to production-ready?</span>
-              </summary>
-              <div class="approach-faq-answer">
-                <p>
-                  Honestly: unknown. This is research-stage work, and a credible production date would be a guess
-                  dressed up as a commitment. The viability of the core bet &mdash; full ECMAScript backwards
-                  compatibility, AOT-compiled to WasmGC, with no bundled runtime &mdash; is still being established. The
-                  conformance and benchmark trends are public so progress can be judged from data rather than promises.
-                  Until those tell a clearly different story, treat the project as something to evaluate and experiment
-                  with, not to deploy.
-                </p>
-              </div>
-            </details>
-            <details>
-              <summary>
-                <span class="approach-faq-question">Do you plan to support all dynamic parts of the language?</span>
-              </summary>
-              <div class="approach-faq-answer">
-                <p>
-                  We are intending to push the boundaries of what is possible here. The assumption is most code today is
-                  actually using very little of the dynamic features, so the goal is to isolate the cost of dynamic
-                  language features to the code paths that actually need them. We aim for a seamless experience so the
-                  user does not have to think about if code falls within a supported subset. Dynamic features may
-                  require guards, boxed representations, host fallbacks, or separately compiled units. You can track our
-                  progress in the ECMAScript compatibility reports.
-                </p>
-              </div>
-            </details>
-            <details>
-              <summary>
-                <span class="approach-faq-question">How do you support host APIs like the DOM?</span>
-              </summary>
-              <div class="approach-faq-answer">
-                <p>
-                  We see these as platform APIs, imported through safe adapters from the host in a browser or Node.js
-                  environment, or polyfilled (e.g. via WASI). In browsers we auto-generate adapters for Web APIs and JS
-                  builtins from their TypeScript definitions. Alternative implementations — e.g. in standalone mode —
-                  can be provided by swapping the import:
-                  <a href="https://edgejs.org/">Edge.js</a>
-                  , for example, emulates Node.js APIs on WASIX.
-                </p>
-              </div>
-            </details>
-            <details>
-              <summary>
                 <span class="approach-faq-question">Do modules require a JS host to run?</span>
               </summary>
               <div class="approach-faq-answer">
                 <p>
-                  Currently, yes &mdash; compiled modules still rely on a JavaScript host and on the host's WebAssembly
-                  GC support to run, and standalone (pure-Wasm, no-JS) execution is still incomplete. This is not a
-                  fixed design constraint: reducing the dependency on the JS host and on host-provided GC is an explicit
-                  goal that is actively being worked on, and the requirement is expected to shrink over time. Standalone
-                  mode already runs a growing subset of programs as pure WebAssembly with no JS runtime &mdash; you can
-                  track progress in the ECMAScript compatibility reports.
+                  No. The compiler emits pure WebAssembly with no JavaScript runtime, so a module runs in any runtime
+                  that supports WebAssembly GC: browsers, Node.js or Wasmtime. Files, the network and the DOM are
+                  reached through imports that the host provides; with
+                  <code>--target wasi</code>
+                  the module reads and writes through WASI.
                 </p>
               </div>
             </details>
@@ -4594,24 +4174,7 @@ console.log(instance.exports.run()); // &rarr; 55</pre
                   directly.
                 </p>
                 <p>
-                  WasmGC is the initial target, but it is not the only possible backend &mdash; support for compiling to
-                  linear memory may potentially be added in the future for runtimes without GC support.
-                </p>
-              </div>
-            </details>
-            <details>
-              <summary>
-                <span class="approach-faq-question">What are your guiding principles?</span>
-              </summary>
-              <div class="approach-faq-answer">
-                <p>
-                  Architecture Decision Records document the non-obvious choices behind JS
-                  <sup>2</sup>
-                  &mdash; why WasmGC over linear memory, why ahead-of-time compilation over a JIT, how closures and
-                  objects are laid out, and how the compiler keeps JavaScript semantics auditable as it grows.
-                </p>
-                <p>
-                  <a class="btn-solid" href="./docs/adr/">Architecture Decisions</a>
+                  A second backend that compiles to linear memory, for runtimes without GC support, is in development.
                 </p>
               </div>
             </details>
@@ -4703,19 +4266,14 @@ console.log(instance.exports.run()); // &rarr; 55</pre
           return;
         }
         node.hidden = false;
-        const filename = mode === "host" ? "test262-ir-report.json" : "test262-standalone-ir-report.json";
         if (!measured) {
           node.textContent = `IR requested · ${mode} · unmeasured`;
           return;
         }
-        window.t262ViewState.showIrProvenance(
-          node,
-          (report ? window.t262ViewState.irMeasurementLabel(report, mode) : `IR requested · ${mode} · measured`) +
-            ` · benchmarks/results/${filename}`,
-          mode === "host"
-            ? "./benchmarks/results/test262-editions.json"
-            : "./benchmarks/results/test262-standalone-editions.json",
-        );
+        // The report page carries the full provenance; a visitor here needs the date and the commit.
+        node.textContent = report
+          ? `Measured ${String(report.timestamp).slice(0, 10)} at commit ${String(report.baseline_sha).slice(0, 9)}.`
+          : "";
       };
       if (IR_SELECTED) {
         const view = window.t262ViewState.read();
@@ -4728,10 +4286,6 @@ console.log(instance.exports.run()); // &rarr; 55</pre
           badge.dataset.glyph = "–";
           badge.title = "IR feature data is unmeasured.";
         });
-        const coverage = document.getElementById("feature-coverage");
-        if (coverage) coverage.textContent = "Unmeasured";
-        const coverageLabel = document.getElementById("feature-coverage-label");
-        if (coverageLabel) coverageLabel.textContent = "IR feature coverage is unmeasured.";
         const showUnmeasured = () => {
           const message = document.createElement("div");
           message.className = "conformance-unavailable";
@@ -5368,28 +4922,6 @@ console.log(instance.exports.run()); // &rarr; 55</pre
           if (d) d.toggleAttribute("open");
         });
       });
-
-      (async function hydrateCompatibilityStat() {
-        const rateEl = document.getElementById("compat-pass-rate");
-        const labelEl = document.getElementById("compat-pass-rate-label");
-        if (!rateEl || !labelEl) return;
-        try {
-          if (window.__conformanceHeadlineHydrated) return;
-          // #3071 — same-origin first, raw.githubusercontent fallback.
-          const report = await fetchTest262ReportJson();
-          if (window.__conformanceHeadlineHydrated) return;
-          // Use strict-mode summary (tests compatible with ES modules) when available
-          const s = report?.strict_summary ?? report?.summary;
-          const pass = Number(s?.pass ?? 0);
-          const total = Number(s?.total ?? 0);
-          if (!Number.isFinite(pass) || !Number.isFinite(total) || total <= 0) return;
-          const pct = ((pass / total) * 100).toFixed(1);
-          rateEl.textContent = `${pct}%`;
-          labelEl.textContent = "compatible with the official ECMAScript Test Suite (strict mode)";
-        } catch {
-          // Keep the build-time fallback when the report file is unavailable.
-        }
-      })();
 
       // Conformance diagrams are now rendered by <t262-donut> and <t262-edition-bars> web components.
 
@@ -6417,36 +5949,6 @@ console.log(instance.exports.run()); // &rarr; 55</pre
         window.updateEditionPassBars = updateEditionPassBars;
       })();
 
-      (async function hydrateFeatureCoverage() {
-        const coverageEl = document.getElementById("feature-coverage");
-        const labelEl = document.getElementById("feature-coverage-label");
-        if (!coverageEl || !labelEl) return;
-        try {
-          // #3071 — same-origin first, raw.githubusercontent fallback.
-          const report = await fetchTest262ReportJson();
-          const categories = report?.categories;
-          if (!Array.isArray(categories) || categories.length === 0) return;
-
-          let implemented = 0;
-          let total = 0;
-          for (const cat of categories) {
-            const t = Number(cat?.total ?? 0);
-            const s = Number(cat?.skip ?? 0);
-            const p = Number(cat?.pass ?? 0);
-            const effective = t - s;
-            if (effective <= 0) continue;
-            total++;
-            if (p / effective > 0.5) implemented++;
-          }
-          if (total <= 0) return;
-          const pct = Math.round((implemented / total) * 100);
-          coverageEl.textContent = `${pct}%`;
-          labelEl.textContent = `JavaScript feature areas implemented (${implemented}/${total} with >50% tests passing)`;
-        } catch {
-          // Keep the build-time fallback when the report file is unavailable.
-        }
-      })();
-
       // #1201 — hydrate feature rows with live test262 pass counts.
       // #1327 — also append "View test results →" link to the expanded
       // feature body, deep-linking into the feature-report page.
@@ -6828,28 +6330,13 @@ console.log(instance.exports.run()); // &rarr; 55</pre
           const resp = await fetch("./benchmarks/results/size-benchmarks.json");
           if (!resp.ok) return;
           const data = await resp.json();
-          const { fib, dom } = data.howItWorks ?? {};
-          const el = (id) => document.getElementById(id);
+          const fib = data.howItWorks?.fib;
           const formatKb = (bytes) => `${(bytes / 1024).toFixed(1)} KB`;
           const setSize = (id, bytes) => {
-            const node = el(id);
-            if (!node || typeof bytes !== "number") return;
-            node.textContent = `(${formatKb(bytes)} gzipped)`;
+            if (typeof bytes === "number") document.getElementById(id).textContent = `(${formatKb(bytes)} gzipped)`;
           };
-          // (#8054) A snippet paused until an issue lands has no Wasm figure, so say why there is none. The static
-          // Wasm size is empty: the older compiler's figure would not describe the Prepared path.
-          const setSnippetSizes = (row, jsId, wasmId) => {
-            if (!row) return;
-            if (typeof row.pausedUntil === "string") {
-              const node = el(wasmId);
-              if (node) node.textContent = `(size paused until ${row.pausedUntil})`;
-              return;
-            }
-            setSize(jsId, row.jsSizeGzip);
-            setSize(wasmId, row.wasmSizeGzip);
-          };
-          setSnippetSizes(fib, "how-fib-js-size", "how-fib-wasm-size");
-          setSnippetSizes(dom, "how-dom-js-size", "how-dom-wasm-size");
+          setSize("how-fib-js-size", fib?.jsSizeGzip);
+          setSize("how-fib-wasm-size", fib?.wasmSizeGzip);
         } catch {
           /* keep static fallbacks */
         }

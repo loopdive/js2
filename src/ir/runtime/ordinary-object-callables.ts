@@ -3,6 +3,7 @@
 import { ASCII_TOKEN_REGION_BITMAP, ASCII_TOKEN_REGION_PARAMETERS } from "../../shared/contracts/ascii-token-region.js";
 import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../shared/contracts/ascii-word-entry.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
+import { scopeScanGuardParameters } from "../../shared/contracts/scope-scan-guard.js";
 import {
   FRESH_RECORD_OPERANDS,
   SHARED_RECORD_INITIALIZER,
@@ -74,6 +75,13 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7934) The realm's interned well-known Symbol of an id (`WELL_KNOWN_SYMBOL_IDS`).
   "js.object.well-known-symbol": declaration("js.object.well-known-symbol", [I32], [EXTERNAL]),
   "js.object.get": declaration("js.object.get", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#8552) Get, HasProperty, Set, CreateDataProperty and Delete of ToString(index), the object being the receiver. The
+  // index is an integral Number from 0 to 2^53 - 1; -0 is the key "0".
+  "js.object.get-index": declaration("js.object.get-index", [EXTERNAL, FLAGS], [EXTERNAL]),
+  "js.object.has-index": declaration("js.object.has-index", [EXTERNAL, FLAGS], [BOOLEAN]),
+  "js.object.set-index": declaration("js.object.set-index", [EXTERNAL, FLAGS, EXTERNAL], [BOOLEAN]),
+  "js.object.create-index": declaration("js.object.create-index", [EXTERNAL, FLAGS, EXTERNAL], []),
+  "js.object.delete-index": declaration("js.object.delete-index", [EXTERNAL, FLAGS], [BOOLEAN]),
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-shift": declaration("js.object.try-array-shift", [EXTERNAL], [EXTERNAL]),
@@ -85,31 +93,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   "js.object.try-scope-scan-guard": declaration(
     "js.object.try-scope-scan-guard",
-    [
-      EXTERNAL,
-      EXTERNAL,
-      EXTERNAL,
-      EXTERNAL,
-      EXTERNAL,
-      EXTERNAL,
-      EXTERNAL,
-      EXTERNAL,
-      EXTERNAL,
-      I32,
-      EXTERNAL,
-      EXTERNAL,
-      EXTERNAL,
-      EXTERNAL,
-      EXTERNAL,
-      EXTERNAL,
-      I32,
-      EXTERNAL,
-      EXTERNAL,
-      EXTERNAL,
-    ],
+    scopeScanGuardParameters(EXTERNAL, I32),
     [BOOLEAN],
   ),
-  "js.object.try-array-index-read": declaration("js.object.try-array-index-read", [EXTERNAL, FLAGS], [EXTERNAL]),
   "js.object.try-element-field-read": declaration("js.object.try-element-field-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-read-string-prototype-data": declaration(
     "js.object.try-read-string-prototype-data",
@@ -152,6 +138,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-range-error": declaration("js.object.create-range-error", [EXTERNAL], [EXTERNAL]),
   // (#7354 O3) OrdinarySet (§10.1.9.2): the original receiver beside the object whose chain it walks, as Get's.
   "js.object.set": declaration("js.object.set", [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL], [BOOLEAN]),
+  // (#8860) Its operands with a primitive receiver, whose chain starts at the object.
+  "js.object.set-primitive": declaration(
+    "js.object.set-primitive",
+    [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL],
+    [BOOLEAN],
+  ),
   [SHARED_RECORD_INITIALIZER]: freshRecordDeclaration(SHARED_RECORD_INITIALIZER),
   [DISTINCT_RECORD_INITIALIZER]: freshRecordDeclaration(DISTINCT_RECORD_INITIALIZER),
   // (#7354 G1, #7352) Whether an object carries the realm brand `selector` (`REALM_BRAND`): [[ErrorData]]
@@ -168,12 +160,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8297) ToDateString of a time value (Date.prototype.toString's string), and Date.parse's time value of a string.
   "js.object.date-to-string": declaration("js.object.date-to-string", [FLAGS], [EXTERNAL]),
   "js.object.date-parse": declaration("js.object.date-parse", [EXTERNAL], [FLAGS]),
-  // (#8713) The ISO text of a valid time's fields, in `Date.UTC`'s argument order.
-  "js.object.date-iso-string": declaration(
-    "js.object.date-iso-string",
-    DATE_UTC_DEFAULTS.map(() => FLAGS),
-    [EXTERNAL],
-  ),
+  // (#8713) The ISO text of a valid time value.
+  "js.object.date-iso-string": declaration("js.object.date-iso-string", [FLAGS], [EXTERNAL]),
   // (#7932) The buffer family. `to-index` is ToIndex of a Number (§7.1.22), the RangeError included. A view is created
   // to its buffer's end from a checked offset, then narrowed by `data-view-length`; `data-view-get` / `-set` take the
   // view, a checked index, (the value,) ToBoolean of littleEndian and the element type's position in
@@ -199,7 +187,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.buffer-slice-length": declaration("js.object.buffer-slice-length", [EXTERNAL], [FLAGS]),
   "js.object.buffer-slice-copy": declaration("js.object.buffer-slice-copy", [EXTERNAL, EXTERNAL, FLAGS, FLAGS], []),
   "js.object.detach-array-buffer": declaration("js.object.detach-array-buffer", [EXTERNAL], []),
-  // (#7978) A TypedArray of a checked length and element type (its position in `TYPED_ARRAY_ELEMENTS`), or a view on
+  // (#7978) A TypedArray of a checked length and element type (its position in `realmArrayElements`), or a view on
   // a buffer from a checked offset whose window `typed-array-length` sets (NaN: to the buffer's end); `typed-array-set`
   // writes a converted Number at an index, nothing where it is out of range.
   "js.object.create-typed-array": declaration("js.object.create-typed-array", [FLAGS, I32], [EXTERNAL]),
@@ -221,6 +209,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.typed-array-byte-offset": declaration("js.object.typed-array-byte-offset", [EXTERNAL, FLAGS], [FLAGS]),
   // (#8168) IsTypedArrayOutOfBounds: its buffer is detached.
   "js.object.typed-array-out-of-bounds": declaration("js.object.typed-array-out-of-bounds", [EXTERNAL], [BOOLEAN]),
+  // (#8653) `typed-array-set` of a value converted by the TypedArray's [[ContentType]]: a Number or a BigInt.
+  "js.object.typed-array-set-converted": declaration(
+    "js.object.typed-array-set-converted",
+    [EXTERNAL, FLAGS, EXTERNAL],
+    [],
+  ),
   // (#8332) A Uint8Array's text forms (`UINT8_ARRAY_TEXT_ALPHABETS`, `LAST_CHUNK_HANDLINGS`): the decoding of a String
   // under an alphabet and a last-chunk mode, as the count of its bytes below a maximum (-1 for a SyntaxError) and as
   // their write into a Uint8Array, answering the code units read; the encoding, with `omitPadding`.
@@ -252,9 +246,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.view-tracks-length": declaration("js.object.view-tracks-length", [EXTERNAL], [BOOLEAN]),
   "js.object.view-fixed-length": declaration("js.object.view-fixed-length", [EXTERNAL], [BOOLEAN]),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
-  // index of the live entry whose key is SameValue to one (-1 for none), the next live index at or after one (-1 at
-  // the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry for -1), and
-  // the removal of one entry or of all.
+  // index of the live entry whose key is SameValue to one (negative for none), the next live index at or after one (-1
+  // at the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry where the
+  // search for the key answered a negative one), and the removal of one entry or of all.
   "js.object.create-collection": declaration("js.object.create-collection", [I32], [EXTERNAL]),
   "js.object.collection-find": declaration("js.object.collection-find", [EXTERNAL, EXTERNAL], [FLAGS]),
   "js.object.collection-next": declaration("js.object.collection-next", [EXTERNAL, FLAGS], [FLAGS]),
@@ -287,6 +281,10 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL, I32],
     [EXTERNAL],
   ),
+  // (#8361) A new iterator helper object over a state, of the kind `selector`.
+  "js.object.create-iterator-helper": declaration("js.object.create-iterator-helper", [EXTERNAL, I32], [EXTERNAL]),
+  // (#8371) Iterator.from's wrapper over a record.
+  "js.object.create-iterator-wrapper": declaration("js.object.create-iterator-wrapper", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.iterator-object": declaration("js.object.iterator-object", [EXTERNAL], [EXTERNAL]),
   "js.object.iterator-index": declaration("js.object.iterator-index", [EXTERNAL], [FLAGS]),
   "js.object.iterator-kind": declaration("js.object.iterator-kind", [EXTERNAL], [I32]),
@@ -309,6 +307,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.proxy-create": declaration("js.object.proxy-create", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.proxy-target": declaration("js.object.proxy-target", [EXTERNAL], [EXTERNAL]),
   "js.object.proxy-handler": declaration("js.object.proxy-handler", [EXTERNAL], [EXTERNAL]),
+  "js.object.create-linked": declaration("js.object.create-linked", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.proxy-link": declaration("js.object.proxy-link", [EXTERNAL], [EXTERNAL]),
   "js.object.proxy-revoke": declaration("js.object.proxy-revoke", [EXTERNAL, EXTERNAL], []),
   "js.object.proxy-callable": declaration("js.object.proxy-callable", [EXTERNAL], [BOOLEAN]),
   // (#8385) An object's private elements by the class evaluation, its record, that gave them: whether a value has them,
@@ -397,7 +397,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // data, or thisXValue where the method is a held wrapper prototype's `valueOf` / `toString`.
   "js.object.create-wrapper": declaration("js.object.create-wrapper", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.wrapper-data": declaration("js.object.wrapper-data", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
-  "js.object.number-format-exact": declaration("js.object.number-format-exact", [FLAGS, I32, I32], [EXTERNAL]),
+  "js.object.number-format-exact": declaration("js.object.number-format-exact", [FLAGS, FLAGS, FLAGS], [EXTERNAL]),
   // (#8803) ToString's text of a finite number, rewritten as toExponential() writes it.
   "js.object.number-exponential-shortest": declaration("js.object.number-exponential-shortest", [EXTERNAL], [EXTERNAL]),
   "js.object.scan-ascii-word": declaration(
@@ -621,6 +621,15 @@ const ACCESSOR_DEFINING: ReadonlySet<string> = new Set<OrdinaryObjectRuntimeFeat
   "js.object.descriptors-define",
 ]);
 export const definesAccessors = (symbol: string): boolean => ACCESSOR_DEFINING.has(symbol);
+
+/** The operations that answer a new object. (`js.object.create-index` creates a property of an object it is given.) */
+const OBJECT_CREATING: ReadonlySet<string> = new Set(
+  Object.values(DECLARATIONS)
+    .filter(({ feature, results }) => feature.startsWith("js.object.create-") && results.length > 0)
+    .map(({ feature }) => feature),
+);
+export const createsObject = (feature: string | undefined): boolean =>
+  feature !== undefined && OBJECT_CREATING.has(feature);
 
 /** Exact semantic binding only; neither display names nor runtime aliases qualify. */
 export function irOrdinaryObjectCallableDeclaration(ref: IrFuncRef): IrRuntimeCallableDeclaration | undefined {

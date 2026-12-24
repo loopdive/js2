@@ -7,7 +7,7 @@ import {
   localTee as tee,
   recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { isLocalAccess, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -35,8 +35,7 @@ function localWrites(ops: NeutralInstr[], index: number) {
   return count;
 }
 
-/** Every native flags writer must either identify its own owner or prove
- * that it is operating on a native Array, which never holds this marker. */
+/** Every native flags writer must identify its own owner. */
 export function cursorDescriptorWriters(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlots) {
   const known = slots.descriptorWriters;
   if (!known) return;
@@ -63,28 +62,6 @@ export function cursorDescriptorWriters(mod: PhysicalModuleStorage<NeutralInstr>
       )
         return;
       owners.set(index, owner.index);
-    } else if (index === known.pop) {
-      const body = fn.body[0];
-      if (body?.op !== "block" || body.blockType.kind !== "empty") return;
-      const at = body.body.findIndex((op, i, ops) => {
-        const owner = local(ops[i - 3]);
-        const getFlags = ops[i - 2],
-          inverse = ops[i + 1],
-          exit = ops[i + 2];
-        return (
-          op.op === "i32.and" &&
-          owner !== undefined &&
-          getFlags?.op === "record.get" &&
-          getFlags.type === slots.object &&
-          getFlags.field === OBJECT_FIELD.flags &&
-          literal(ops[i - 1]) === flags.arrayExotic &&
-          inverse?.op === "i32.eqz" &&
-          exit?.op === "br_if" &&
-          exit.depth === 0 &&
-          localWrites(fn.body, owner) === 1
-        );
-      });
-      if (at < 0 || body.body.slice(at + 3).filter((op) => writesDescriptorFlags(op, slots)).length !== writes) return;
     } else return;
   }
   return owners;

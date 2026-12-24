@@ -51,6 +51,8 @@ import type {
 import type { TopLevelThisPlan } from "./functions/this-binding.js";
 import type { ClassValueResolver } from "./classes/class-values.js";
 import type { VectorNumberResolver } from "./dynamic/vector-number-uses.js";
+import type { VectorMethodResolver } from "./arrays/vector-method-lowering.js";
+import type { NumberBufferResolver } from "./arrays/number-buffer-lowering.js";
 import type { MayBeBigInt } from "./numeric/i32-pure-bitwise.js";
 
 export interface IrImportedOptionalParamPlan {
@@ -118,7 +120,8 @@ export interface IrDirectCallSignature extends IrClosureSignature {
   readonly leadingFunctionObject?: true;
   /**
    * (#8167) A derived class's constructor takes its frame as leading parameters before `params`: the heritage, the
-   * object `new` made and the record of its `this` binding (`derived-constructors.ts`). Only its trampoline calls it.
+   * object `new` made, its `new.target` and the record of its `this` binding (`derived-constructors.ts`). Only its
+   * trampoline calls it.
    */
   readonly leadingDerivedFrame?: true;
   /**
@@ -1018,8 +1021,7 @@ export interface IrFromAstResolver
   preparedRealmLiteral?(literal: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression): boolean;
   /** (#8382) The array surely has the element when `access` is evaluated. */
   elementExists?(access: ts.ElementAccessExpression): boolean;
-  /** (#8655) `name` holds a proven number vector (#8369): no code sets its `length`, so its elements are all in memory. */
-  isNumberVector?(name: ts.Identifier): boolean;
+  readonly numberVectors?: VectorMethodResolver["numberVectors"] & NumberBufferResolver["numberVectors"];
   /**
    * #3787 checker identity for the global String constructor. JavaScript
    * inputs compiled without lib declarations may leave the identifier

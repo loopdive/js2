@@ -3,6 +3,12 @@
 export const SCOPE_SCAN_GUARD = "js.object.try-scope-scan-guard";
 const HINT = "scope-scan-guard:";
 
+const PARAMETERS = 20;
+/** The first mask and the second one are integers, every other parameter is a value. */
+const INTEGERS: readonly number[] = [9, 16];
+export const scopeScanGuardParameters = <T>(value: T, integer: T): T[] =>
+  Array.from({ length: PARAMETERS }, (_, index) => (INTEGERS.includes(index) ? integer : value));
+
 /** The source hints identify candidate code. Only live private closure tags
  * authorize skipping any work. The strings are backend metadata, not literals. */
 export function scopeScanGuardHint(targets: readonly string[]): string {

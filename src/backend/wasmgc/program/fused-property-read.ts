@@ -31,9 +31,7 @@ import { forwardI32SwitchCalls } from "./i32-switch-calls.js";
 import { outlineBuiltinArms } from "./cold-branches.js";
 import { inlineProfiledMethods } from "./profiled-method-inlining.js";
 import { inlineGuardedMethods, type InlinedGuardSite } from "./inline-guarded-methods.js";
-import { stackTail } from "./packed-arrays.js";
 import { specializeArrayMethodReads } from "./array-method-reads.js";
-import { inlineGuardedArrayTails } from "./inline-array-tail.js";
 import { forwardAsciiWordValues } from "./ascii-word-values.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { localGet as local } from "../../../runtime/wasmgc/values/emit-idioms.js";
@@ -107,7 +105,7 @@ function preparePropertyReads<
       slots.numbers && slots.probes?.length
         ? fusePropertyConsumers(closed, slots.numbers, slots.probes, layout?.object, rewriteChildren)
         : closed;
-    const receivers = receiverReads(consumed, layout, undefined, !!layout?.arrayPush);
+    const receivers = receiverReads(consumed, layout);
     layout = receivers?.slots ?? layout;
     const outlined = outlineBackwardArrayScans(
       outlineCursorSliceMisses(
@@ -315,12 +313,7 @@ export function fusePropertyReads<
     : emitted;
   // Fingerprint the actual uninstrumented module. Only the remaining original
   // owners contribute profiling sites, never the appended layout helpers.
-  const receivers = receiverReads(
-    consumed,
-    layout,
-    helper,
-    (compactRecordParentCache && !!layout?.records) || !!layout?.arrayPush,
-  );
+  const receivers = receiverReads(consumed, layout, helper, compactRecordParentCache && !!layout?.records);
   layout = receivers?.slots ?? layout;
   const fused = receivers?.module ?? consumed;
   const result = layout?.records
@@ -469,34 +462,17 @@ export function fusePropertyReads<
   const withSlots = result.specializeReads?.(complete, (target) => profiledHelpers?.add(target)) ?? complete;
   const arrayScan = layout?.cursor?.arrayScan;
   const sliceAdvance = layout?.cursor?.sliceAdvance;
-  const arrayTail = layout?.cursor?.arrayTail;
   const wordDispatch = layout?.cursor?.wordDispatch;
   const projectedDispatch = wordDispatch === undefined ? undefined : moved?.cursors.get(wordDispatch);
   const inlineSites = (module: M) => {
-    let checkedDispatch: number | undefined;
     const source = result.inlineSites?.(module) ?? module;
-    const tails = inlineGuardedArrayTails(
-      source,
-      layout,
-      receivers?.tailLayout && { ...receivers.tailLayout, packed: result.compactFields?.layout.packed },
-      moved?.direct,
-      arrayTail === undefined ? undefined : moved?.cursors.get(arrayTail),
-      projectedDispatch,
-      (target) => {
-        checkedDispatch = target;
-      },
-      inlineHeat,
-      moved && receivers
-        ? { misses: receivers.argumentsLayout.misses, prove: () => moved.receiverPairs(source) }
-        : undefined,
-    );
     const outlined = outlineBackwardArrayScans(
       outlineCursorSliceMisses(
         specializeScopeScanGuards(
           forwardAsciiWordValues(
-            outlineScannerDispatchMisses(tails, [wordDispatch, projectedDispatch, checkedDispatch]),
+            outlineScannerDispatchMisses(source, [wordDispatch, projectedDispatch]),
             moved?.wordValues,
-            [projectedDispatch, checkedDispatch],
+            [projectedDispatch],
             layout,
           ),
           layout,
@@ -514,19 +490,7 @@ export function fusePropertyReads<
     const proven = inlineHeat && new WeakMap<NeutralInstr, InlinedGuardSite>();
     const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat);
     const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);
-    const resultArray = specializeArrayMethodReads(
-      outlineBuiltinArms(inlined, builtinIdentity),
-      layout,
-      helper,
-      slots.get,
-      result.compactFields?.layout.packed?.type,
-    );
-    const p = result.compactFields?.layout.packed;
-    if (!layout || arrayTail === undefined || !p) return resultArray;
-    const functions = [...resultArray.functions];
-    const tailBody = moved?.cursors.get(arrayTail) ?? arrayTail;
-    functions[tailBody] = stackTail(functions[tailBody]!, layout, p);
-    return { ...resultArray, functions };
+    return specializeArrayMethodReads(outlineBuiltinArms(inlined, builtinIdentity), layout, helper);
   };
   const projectKeys = (m: M) =>
     layout && inlineHeat?.size ? liveDataKeys(inlineSites(m), layout.propEntry, layout.hashedString) : inlineSites(m);

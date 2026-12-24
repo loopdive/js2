@@ -659,7 +659,8 @@ it("probes only live own computed data and preserves coercions and inherited rea
     body.split("\n", 1)[0]!.includes("source-objects:js.object.try-read-own-data"),
   );
   const fallback = functions.findIndex((body) => body.split("\n", 1)[0]!.includes("source-objects:js.object.unheld"));
-  const read = functions.find((body) => body.startsWith("$get "))!;
+  // The one function every computed read calls.
+  const read = functions.find((body) => body.startsWith("$__member_get "))!;
   expect(native).toBeGreaterThanOrEqual(0);
   expect(fallback).toBeGreaterThanOrEqual(0);
   expect(read).toMatch(new RegExp(`call ${native}\\s*$`, "m"));

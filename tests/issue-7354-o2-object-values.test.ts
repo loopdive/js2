@@ -203,6 +203,7 @@ describe("#7354 O2 — what a program's source allows its objects", () => {
       regexpUnbuiltMatchParts: new Set(),
       onlyRegExpPatterns: false,
       mayHoldStringObjects: false,
+      lazyIteratorNames: new Set(),
       mathOwnProperties: false,
       mutableObjectStatics: false,
       setsPrototypeOf: false,

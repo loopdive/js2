@@ -27,7 +27,8 @@
 import { NON_ENUMERABLE_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmConstructorId, type RealmConstructor } from "./builtin-prototype-keys.js";
-import { createDataElement, emptyArray } from "./dynamic-array-like.js";
+import { emptyArray } from "./dynamic-array-like.js";
+import { createIndex } from "./dynamic-index-operations.js";
 import { forEachIterated } from "./dynamic-for-of.js";
 import { hasProperty, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { objectOperation } from "./dynamic-object-operations.js";
@@ -164,9 +165,7 @@ function ownErrors(
   return [
     ...source.instrs,
     ...emptyArray(b, list),
-    ...forEachIterated(b, instr, source.value, "AggregateError", (value, index) =>
-      createDataElement(b, list, index, value),
-    ),
+    ...forEachIterated(b, instr, source.value, "AggregateError", (value, index) => [createIndex(list, index, value)]),
     ...defineOwn(b, error, "errors", list),
   ];
 }

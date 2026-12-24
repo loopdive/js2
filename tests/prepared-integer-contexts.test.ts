@@ -70,39 +70,40 @@ it("rejects interior negative zero in products across a select", () => {
   const caller = finish(b, b.emitCall(irUnitFuncRef(inc), [product], f64));
   expect(edges(caller, inc)[0]?.args).toEqual([undefined]);
 });
-it.each([true, false])("joins loop-carried block arguments and slot writes (growing=%s)", (growing) => {
+it.each([true, false])("joins loop-carried block arguments (growing=%s)", (growing) => {
   const inc = increment(),
     b = new IrFunctionBuilder(ids.next("loop"), [f64]);
-  const slot = b.declareSlot("home", { kind: "f64" });
   const cond = b.addParam("repeat", i32);
   b.openBlock();
-  const initial = lit(b, 2),
-    head = b.reserveBlockId(),
+  const head = b.reserveBlockId(),
     exit = b.reserveBlockId();
-  b.emitSlotWrite(slot, initial);
-  b.terminate({ kind: "br", branch: { target: head, args: [initial] } });
+  b.terminate({ kind: "br", branch: { target: head, args: [lit(b, 2)] } });
   b.openReservedBlock(head, [f64]);
-  const index = b.blockArg(0),
-    saved = b.emitSlotRead(slot);
-  const step = (v: IrValueId) => (growing ? b.emitBinary("f64.add", v, lit(b, 1), f64) : lit(b, 5));
-  b.emitSlotWrite(slot, step(saved));
+  const index = b.blockArg(0);
+  const next = growing ? b.emitBinary("f64.add", index, lit(b, 1), f64) : lit(b, 5);
   b.terminate({
     kind: "br_if",
     condition: cond,
-    ifTrue: { target: head, args: [step(index)] },
+    ifTrue: { target: head, args: [next] },
     ifFalse: { target: exit, args: [] },
   });
   b.openReservedBlock(exit);
-  b.emitCall(irUnitFuncRef(inc), [index], f64);
-  const caller = finish(b, b.emitCall(irUnitFuncRef(inc), [saved], f64));
-  expect(edges(caller, inc).map((edge) => edge?.result)).toEqual(
-    growing
-      ? [undefined, undefined]
-      : [
-          { min: 3, max: 6 },
-          { min: 3, max: 6 },
-        ],
+  const caller = finish(b, b.emitCall(irUnitFuncRef(inc), [index], f64));
+  expect(edges(caller, inc)[0]?.result).toEqual(growing ? undefined : { min: 3, max: 6 });
+});
+it.each([true, false])("joins loop-carried slot writes (growing=%s)", (growing) => {
+  const inc = increment(),
+    b = new IrFunctionBuilder(ids.next("loop"), [f64]);
+  const slot = b.declareSlot("home", { kind: "f64" });
+  const condValue = b.addParam("repeat", i32);
+  b.openBlock();
+  b.emitSlotWrite(slot, lit(b, 2));
+  const body = b.collectBodyInstrs(() =>
+    b.emitSlotWrite(slot, growing ? b.emitBinary("f64.add", b.emitSlotRead(slot), lit(b, 1), f64) : lit(b, 5)),
   );
+  b.emitWhileLoop({ cond: [], condValue, body });
+  const caller = finish(b, b.emitCall(irUnitFuncRef(inc), [b.emitSlotRead(slot)], f64));
+  expect(edges(caller, inc)[0]?.result).toEqual(growing ? undefined : { min: 3, max: 6 });
 });
 it("distinguishes signed i32 overflow and unsigned Number shift from saturation", () => {
   const inc = increment(),

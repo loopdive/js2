@@ -32,6 +32,7 @@ import {
   verifyIrFunction,
   type IrFuncRef,
   type IrFunction,
+  type IrInstr,
   type IrType,
   type IrValueId,
 } from "../../src/ir/index.js";
@@ -690,6 +691,29 @@ describe("#1167b — inlineSmall (unit)", () => {
     expect(registry.resolve(donorAllocation)?.origin).toEqual(donorSite);
   });
 
+  it("copies a function whose own call was replaced with a live allocation site for that call", () => {
+    const registry = new AllocSiteRegistry();
+    const build = (name: string, body: (builder: IrFunctionBuilder) => IrValueId): IrFunction => {
+      const builder = new IrFunctionBuilder(irIdentities.next(name), [STRING], false, registry);
+      builder.openBlock();
+      builder.terminate({ kind: "return", values: [body(builder)] });
+      return builder.finish();
+    };
+    const callOf = (callee: IrFunction) => (builder: IrFunctionBuilder) =>
+      builder.emitCall(irUnitFuncRef(callee), [], STRING)!;
+    const text = build("text", (builder) => builder.emitStringConst("chosen"));
+    const middle = build("middle", callOf(text));
+    const outer = build("outer", callOf(middle));
+    const replaced = [middle, outer].map((fn) => fn.blocks[0]!.instrs[0]!.alloc!);
+
+    const [, copied, chained] = inlineSmall({ functions: [text, middle, outer] }, registry).functions;
+    expect(copied!.blocks[0]!.instrs[0]).toMatchObject({ kind: "string.const" });
+    const call = chained!.blocks[0]!.instrs[0]!;
+    expect(call.kind).toBe("call");
+    expect(registry.resolve(call.alloc!)).not.toBeNull();
+    expect(replaced.map((site) => registry.resolve(site))).toEqual([null, null]);
+  });
+
   it("counts both arms against the callee size budget", () => {
     const base = makeStructuredAbsCallee();
     const block = base.blocks[0]!;
@@ -706,15 +730,16 @@ describe("#1167b — inlineSmall (unit)", () => {
               ...branch,
               else: [
                 ...branch.else,
-                { kind: "const", value: { kind: "f64", value: 1 }, result: id(7), resultType: F64 },
-                { kind: "binary", op: "f64.add", lhs: id(5), rhs: id(7), result: id(8), resultType: F64 },
+                { kind: "unary", op: "f64.neg", rand: id(5), result: id(7), resultType: F64 },
+                { kind: "unary", op: "f64.abs", rand: id(7), result: id(8), resultType: F64 },
+                { kind: "binary", op: "f64.add", lhs: id(5), rhs: id(8), result: id(9), resultType: F64 },
               ],
-              elseValue: id(8),
+              elseValue: id(9),
             },
           ],
         },
       ],
-      valueCount: 9,
+      valueCount: 10,
     };
     expect(verifyIrFunction(oversized)).toEqual([]);
     const caller = makeRunCaller(oversized);
@@ -1140,17 +1165,10 @@ describe("#1167b — inlineSmall (unit)", () => {
   });
 
   it("skips callees larger than the instruction budget", () => {
-    // Build a callee with > 10 instrs: 11 const instructions feeding a binop.
-    // The simplest way is to chain 12 consts + 11 binaries, but we only need
-    // > 10 so 11 instrs total suffices.
-    const instrs = [];
+    // One more than the budget; the constant they start from does not count.
+    const instrs: IrInstr[] = [{ kind: "const", value: { kind: "f64", value: 1 }, result: id(0), resultType: F64 }];
     for (let i = 0; i < 11; i++) {
-      instrs.push({
-        kind: "const" as const,
-        value: { kind: "f64" as const, value: i },
-        result: id(i),
-        resultType: F64,
-      });
+      instrs.push({ kind: "unary", op: "f64.neg", rand: id(i), result: id(i + 1), resultType: F64 });
     }
     const large: IrFunction = {
       ...irIdentities.next("large"),
@@ -1162,11 +1180,11 @@ describe("#1167b — inlineSmall (unit)", () => {
           blockArgs: [],
           blockArgTypes: [],
           instrs,
-          terminator: { kind: "return", values: [id(0)] },
+          terminator: { kind: "return", values: [id(11)] },
         },
       ],
       exported: false,
-      valueCount: 11,
+      valueCount: 12,
     };
     const caller: IrFunction = {
       ...irIdentities.next("run"),

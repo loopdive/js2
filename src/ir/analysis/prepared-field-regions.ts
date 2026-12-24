@@ -52,58 +52,6 @@ function named<S extends string>(
   return i?.kind === "call" && i.target.binding.kind === "intrinsic" && i.target.binding.symbol === name;
 }
 
-/** Successful arm of lowerArrayTailRead, after dynamic legalization. The
- * intrinsic checks the ordinary receiver, its own array field, live length
- * and last own data element. A null result is a miss, including JS null.
- * The miss arm may have arbitrary effects and stays in the original method. */
-export function preparedArrayTailRead(fn: IrFunction) {
-  const block = fn.blocks[0];
-  if (
-    !block ||
-    fn.blocks.length !== 1 ||
-    fn.params.length !== 1 ||
-    fn.params[0]?.type.kind !== "closure" ||
-    fn.asyncPlan ||
-    (fn.funcKind && fn.funcKind !== "regular")
-  )
-    return;
-  const ops = block.instrs;
-  const [receiver, owner, key, literal, probe, miss, branch] = ops;
-  if (
-    ops.length !== 7 ||
-    !named(receiver, IR_CLOSURE_RECEIVER) ||
-    receiver.args.length !== 0 ||
-    owner?.kind !== "coerce.to_externref" ||
-    owner.value !== receiver.result ||
-    key?.kind !== "string.const" ||
-    literal?.kind !== "coerce.to_externref" ||
-    literal.value !== key.result ||
-    !named(probe, "js.object.try-array-tail-read") ||
-    probe.args.length !== 2 ||
-    probe.args[0] !== owner.result ||
-    probe.args[1] !== literal.result ||
-    miss?.kind !== "unary" ||
-    miss.op !== "ref.is_null" ||
-    miss.rand !== probe.result ||
-    branch?.kind !== "if" ||
-    branch.cond !== miss.result ||
-    branch.else.length !== 1
-  )
-    return;
-  const result = branch.else[0];
-  const exit = block.terminator;
-  if (
-    result?.kind !== "coerce.to_externref" ||
-    result.value !== probe.result ||
-    result.result !== branch.elseValue ||
-    exit.kind !== "return" ||
-    exit.values.length !== 1 ||
-    exit.values[0] !== branch.result
-  )
-    return;
-  return { key: key.value, probe, branch };
-}
-
 function transparent(op: IrInstr) {
   switch (op.kind) {
     case "const":

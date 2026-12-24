@@ -2,10 +2,11 @@
 import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
-import { arrayLikeObject, indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { arrayLikeObject, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { indexLoop, readSlot } from "./dynamic-index-loop.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentCount, argumentOf, closureCall, getNamed, realmCall } from "./dynamic-realm-calls.js";
+import { argumentCount, argumentOf, closureCall, getNamed } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, numberConst, statementIf } from "./dynamic-value-types.js";
 import { appendText, emptyText } from "./slot-instrs.js";
 
@@ -23,7 +24,7 @@ export function stringRaw(b: ObjectStaticBuilders, instr: Call, vector: IrValueI
     return [...b.stringOf(instr, value, text), ...appendText(b, instr, output, text)];
   };
   const visit = (index: IrValueId): IrInstr[] => {
-    const [nonfirst, present, substitution, key, segment] = Array.from({ length: 5 }, b.fresh);
+    const [nonfirst, present, substitution, segment] = Array.from({ length: 4 }, b.fresh);
     return [
       { kind: "binary", op: "f64.gt", lhs: index, rhs: zero, result: nonfirst, resultType: BOOLEAN },
       statementIf(nonfirst, [
@@ -33,8 +34,7 @@ export function stringRaw(b: ObjectStaticBuilders, instr: Call, vector: IrValueI
           ...append(substitution),
         ]),
       ]),
-      ...indexKey(b, index, key),
-      realmCall("js.object.get", [segments, key, segments], segment),
+      ...getIndex(b, segments, index, segment),
       ...append(segment),
     ];
   };

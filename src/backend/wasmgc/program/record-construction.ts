@@ -395,11 +395,13 @@ function keepsReceiver(ops: NeutralInstr[], receiver: number, answer: number, ch
   );
 }
 
-function ordinaryConstruction(body: NeutralInstr[], at: number, checks: Guards, target: Target) {
-  const branch = body[at],
-    loaded = body[at - 2],
-    test = body[at - 1];
-  if (branch?.op !== "if" || branch.blockType.kind !== "val" || branch.blockType.type.kind !== "anyref") return;
+/** `new fn(…)` at `start`: the arm of a constructor, behind the test for a function where the IR has not decided it. */
+function ordinaryConstruction(body: NeutralInstr[], start: number, checks: Guards, target: Target) {
+  const [loaded, test, branch] = body.slice(start, start + 3);
+  if (loaded?.op !== "local.get" || branch?.op !== "if") return;
+  if (branch.blockType.kind !== "val" || branch.blockType.type.kind !== "anyref") return;
+  if (target(test) === checks.constructible) return { fn: loaded.index, b: branch.then };
+  if (target(test) !== checks.isFunction) return;
   let ops = branch.then;
   if (checks.closureLayout !== undefined && target(ops[1]) === checks.closureLayout) {
     const [arg, , layout, choice, save, result] = ops;
@@ -420,15 +422,12 @@ function ordinaryConstruction(body: NeutralInstr[], at: number, checks: Guards, 
   }
   const [fn, check, call, save, result] = ops;
   if (
-    fn?.op !== "local.get" ||
-    target(check) !== checks.constructible ||
-    call?.op !== "if" ||
-    !((ops.length === 5 && reload(save, result)) || ops.length === 3)
+    local(fn, loaded.index) &&
+    target(check) === checks.constructible &&
+    call?.op === "if" &&
+    ((ops.length === 5 && reload(save, result)) || ops.length === 3)
   )
-    return;
-  if (test?.op === "i32.const" && test.value === 1) return { start: at - 1, fn: fn.index, b: call.then };
-  if (local(loaded, fn.index) && target(test) === checks.isFunction)
-    return { start: at - 2, fn: fn.index, b: call.then };
+    return { fn: loaded.index, b: call.then };
 }
 
 function invocation(
@@ -567,13 +566,12 @@ export function specializeConstructors(
       memo.set(ops, body);
       for (let i = 0; i < ops.length; i++) {
         const op = ops[i]!;
-        const at = op.op === "i32.const" ? i + 1 : op.op === "local.get" ? i + 2 : -1;
-        const tail = ordinaryConstruction(ops, at, s.construction!, target);
-        if (tail?.start !== i) {
+        const tail = ordinaryConstruction(ops, i, s.construction!, target);
+        if (!tail) {
           body.push(rewriteChildren(op, rewrite));
           continue;
         }
-        const end = at + 1;
+        const end = i + 3;
         const terminal = ops === f.body && end === ops.length - 1 && ops[end]?.op === "return";
         const edge = invocation(tail, s, getter, sites.factory, target);
         const fallback = ops.slice(i, end);
@@ -593,7 +591,7 @@ export function specializeConstructors(
               { op: "if", blockType: { kind: "val", type: anyref }, then: fallback, else: [get(tmp)] },
             );
             changed = true;
-            i = at;
+            i = end - 1;
             continue;
           }
         }

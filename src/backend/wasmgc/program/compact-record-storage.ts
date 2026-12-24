@@ -10,10 +10,10 @@ import {
   recordGet,
   recordSet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import type { Packed } from "./packed-arrays.js";
 import { findVacantPropertySlot } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import { emptyOptionalFields } from "../../../runtime/wasmgc/values/ordinary-object-storage-bodies.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
 import { ANY_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -35,12 +35,12 @@ const inlineSlots = recordSlots.slice(0, inlineWidth);
 const tailSlots = recordSlots.slice(lastInline);
 
 export interface RecordLayout extends NativeReceiverSlots {
-  readonly packed?: Packed;
   readonly tail: number;
   readonly shape: number;
   readonly emptyShape: number;
   readonly transition: number;
   readonly record: number;
+  /** How many fields the ordinary object has; the record's own come after them. */
   readonly offset: number;
   readonly appendWitness?: true;
 }
@@ -159,6 +159,7 @@ export function allocateRecord(
     n(0),
     n(0),
     n(initial?.values.length ?? 0),
+    ...emptyOptionalFields(d.offset),
     ...(initial
       ? [get(initial.shape), { op: "object.non_null" } as const]
       : [{ op: "global.get", index: d.emptyShape } as const]),
@@ -247,18 +248,7 @@ export function mapRead(d: RecordLayout, expand: number, base: number, table: nu
           op: "if",
           blockType: { kind: "val", type: nullableRef(d.propMap) },
           then: [get(base), { op: "object.as", type: d.record }, { op: "call", funcIdx: expand }],
-          else: d.packed
-            ? [
-                get(base),
-                { op: "object.is", type: d.packed.type },
-                {
-                  op: "if",
-                  blockType: { kind: "val", type: nullableRef(d.propMap) },
-                  then: [get(base), { op: "object.as", type: d.packed.type }, { op: "call", funcIdx: d.packed.expand }],
-                  else: [get(table)],
-                },
-              ]
-            : [get(table)],
+          else: [get(table)],
         },
       ],
       else: [get(table)],

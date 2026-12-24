@@ -66,7 +66,7 @@ describe("#8833 the legacy lane on push runs one at a time", () => {
     expect(names(passed)).toEqual(names(shards.slice(shards.indexOf("    inputs:\n"), shards.indexOf("\nenv:\n"))));
   });
 
-  it("push measures the completed editions on 8 runners, the daily run everything on 40", () => {
+  it("push measures the completed editions on 8 runners, the daily run everything on 20", () => {
     expect(legacyPlan("push")).toMatchObject({
       scope: "completed",
       max_parallel: "8",
@@ -74,7 +74,7 @@ describe("#8833 the legacy lane on push runs one at a time", () => {
     expect(legacyPlan("schedule")).toMatchObject({
       scope: "full",
       chunks: "102",
-      max_parallel: "40",
+      max_parallel: "20",
     });
   });
 

@@ -26,15 +26,8 @@ import { stringIteratorNext } from "./dynamic-string-iterators.js";
 import { regexpStringIteratorNext } from "./regexp-string-iterator.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { doneResult, generatorMethod } from "./dynamic-generators.js";
-import {
-  attempt,
-  callbackCall,
-  getNamed,
-  namedKey,
-  operand,
-  realmCall,
-  typeErrorAnswer,
-} from "./dynamic-realm-calls.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
+import { attempt, callbackCall, namedKey, operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, holdsIteratorPrototype, type LegalizationProgram } from "./dynamic-value-kinds.js";
@@ -101,7 +94,7 @@ function inPlaceMethods(b: ObjectStaticBuilders, name: ProtocolMethod): readonly
  * Call(`method`, `iterator`, `args`) of the protocol's `name`: a built-in of {@link inPlaceMethods} runs in place where
  * `method` is it, as (#8401) one of `further` does, any other method through the caller.
  */
-function protocolCall(
+export function protocolCall(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   what: string,
@@ -171,12 +164,12 @@ export function recordOf(b: ObjectStaticBuilders, iterator: Arm): RecordRead {
 /** The record of `iterator` as its own iterator (§27.1.2.1 %IteratorPrototype%[@@iterator] returns `this`). */
 export function selfIterator(b: ObjectStaticBuilders, iterator: IrValueId): RecordRead {
   const next = b.fresh();
-  const read = getNamed(b, iterator, "next", next);
+  const read = getNamedOf(b, iterator, "next", next);
   return { record: { iterator, next }, instrs: [...read.instrs, read.get] };
 }
 
 /** `steps`, and where they throw, `close` before the error is rethrown (IfAbruptCloseIterator, §7.4.13). */
-function closingOnThrow(b: ObjectStaticBuilders, what: string, close: IrInstr[], steps: IrInstr[]): IrInstr {
+export function closingOnThrow(b: ObjectStaticBuilders, what: string, close: IrInstr[], steps: IrInstr[]): IrInstr {
   return attempt(b, `${what} step error`, steps, (error) => [
     ...close,
     { kind: "throw", value: error, result: null, resultType: null },
@@ -199,7 +192,7 @@ export function closeIterator(
   completion: CloseCompletion,
 ): IrInstr[] {
   const [method, absent, answer] = [b.fresh(), b.fresh(), b.fresh()];
-  const read = getNamed(b, iterator, "return", method);
+  const read = getNamedOf(b, iterator, "return", method);
   const call = protocolCall(b, instr, what, "return", method, iterator, [], answer);
   const close = [
     ...read.instrs,
@@ -276,7 +269,7 @@ export function iteratorStep(
   proceed: IrValueId,
 ): IrInstr[] {
   const [called, done, truthy] = [b.fresh(), b.fresh(), b.fresh()];
-  const readDone = getNamed(b, answer, "done", done);
+  const readDone = getNamedOf(b, answer, "done", done);
   return [
     ...protocolCall(b, instr, what, "next", next, iterator, [], called),
     ...requireObject(b, instr, called, "Iterator result is not an object", answer),
@@ -284,6 +277,23 @@ export function iteratorStep(
     readDone.get,
     b.intrinsic(instr, "js.value.to_boolean", [done], truthy),
     { kind: "unary", op: "i32.eqz", rand: truthy, result: proceed, resultType: BOOLEAN },
+  ];
+}
+
+/** {@link iteratorStep}, then `proceeds` with the `value` of its answer, or `ends` where the iterator is done. */
+export function iteratorStepValue(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  record: IteratorRecord,
+  proceeds: (value: IrValueId) => IrInstr[],
+  ends: IrInstr[] = [],
+): IrInstr[] {
+  const [answer, proceed, value] = [b.fresh(), b.fresh(), b.fresh()];
+  const read = getNamedOf(b, answer, "value", value);
+  return [
+    ...iteratorStep(b, instr, what, record, answer, proceed),
+    statementIf(proceed, [...read.instrs, read.get, ...proceeds(value)], ends),
   ];
 }
 
@@ -305,7 +315,7 @@ export function forEachIteratorValue(
   const answerSlot = b.slot(`${what} iterator result`, { kind: "externref" });
   const countSlot = b.slot(`${what} index`, { kind: "f64" });
   const [zero, answer, proceed, current, value, index, following] = Array.from({ length: 7 }, b.fresh);
-  const readValue = getNamed(b, current, "value", value);
+  const readValue = getNamedOf(b, current, "value", value);
   const advance: Arm = (r) => [...iteratorStep(b, instr, what, record, answer, r), writeSlot(answerSlot, answer)];
   const loop = (cond: IrInstr[], steps: IrInstr[]): IrInstr[] => [
     numberConst(0, zero),
@@ -394,7 +404,7 @@ export function iteratorMethodCall(
     };
   if (name === "next") return call(record.next)(result);
   const [method, absent] = [b.fresh(), b.fresh()];
-  const read = getNamed(b, record.iterator, name, method);
+  const read = getNamedOf(b, record.iterator, name, method);
   return [
     ...read.instrs,
     read.get,

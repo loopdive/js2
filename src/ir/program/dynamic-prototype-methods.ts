@@ -1,23 +1,31 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { LazyIteratorKind, LazyIteratorMethod } from "../../runtime/contracts/iterator-objects.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { DISPOSABLE_STACK_METHODS, DISPOSABLE_STACK_PROTOTYPE } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
-import { EAGER_ITERATOR_HELPERS, ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
+import { ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
 import { collectionMethod } from "./dynamic-collections.js";
 import { weakHolderMethod } from "./dynamic-weak-holders.js";
 import { generatorMethod } from "./dynamic-generators.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
-import { iteratorHelper } from "./dynamic-iterator-helpers.js";
+import { iteratorConcat } from "./dynamic-iterator-concat.js";
+import { HELPER_METHODS } from "./dynamic-lazy-iterators.js";
+import { WRAPPER_METHODS, iteratorFrom } from "./dynamic-iterator-from.js";
+import { iteratorHelper, type Helper } from "./dynamic-iterator-helper-calls.js";
+import { helperKinds, reachesLazyIterator } from "./dynamic-iterator-helper-object.js";
+import { EAGER_HELPERS } from "./dynamic-iterator-helpers.js";
+import { LAZY_HELPERS } from "./dynamic-lazy-helpers.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { REVOKER_ID } from "../../shared/contracts/proxy.js";
 import { revocable, revokeProxy } from "./dynamic-proxy-revocable.js";
 import { AWAIT_ALGORITHMS } from "./dynamic-async-functions.js";
 import { ASYNC_GENERATOR_ALGORITHMS, asyncGeneratorMethod } from "./dynamic-async-generators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
+import { KEYED_ELEMENT_ALGORITHMS } from "./dynamic-promise-statics.js";
 import { bufferSlice } from "./dynamic-buffer-slice.js";
 import { bufferResize, bufferTransfer, dataViewMethod, type ByteBuffer } from "./dynamic-buffer.js";
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
@@ -46,6 +54,8 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
   ITERATOR_PROTOTYPE_ITERATOR_ID,
+  LAZY_ITERATOR_METHODS,
+  lazyIteratorMethodId,
   HAS_INSTANCE_ID,
   STRING_ITERATOR_ID,
   BIGINT_ID,
@@ -101,7 +111,6 @@ import {
   conversionMethods,
   functionMethodTest,
   identityRung,
-  identityTest,
   localeStringRungs,
   numberMethodRung,
   type Algorithm,
@@ -125,7 +134,7 @@ import {
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
 import { isArray } from "./dynamic-array-species.js";
-import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
   holdsFamily,
@@ -136,6 +145,7 @@ import {
   namesUnheldSymbol,
   readsSymbolKey,
   type LegalizationProgram,
+  type ProgramObjects,
 } from "./dynamic-value-kinds.js";
 import { objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
@@ -145,6 +155,7 @@ import { arrayReduce } from "./dynamic-array-reduce.js";
 import { DOWN, UP } from "./dynamic-index-loop.js";
 import { arraySlice } from "./dynamic-array-slice.js";
 import { arrayFrom, arrayOf } from "./dynamic-array-from.js";
+import { arrayFromAsync } from "./dynamic-array-from-async.js";
 import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin, arrayToLocaleString } from "./dynamic-array-join.js";
 import { jsonStringify } from "./dynamic-json-format.js";
@@ -168,6 +179,7 @@ import { arraySplice } from "./dynamic-array-splice.js";
 import { arraySort, arrayToSorted } from "./dynamic-array-sort.js";
 import { disposableStackMethod } from "./dynamic-disposable-stacks.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
+import { iteratorConstructorRungs } from "./dynamic-iterator-constructor.js";
 import { OBJECT_ACCESSOR_ALGORITHMS } from "./dynamic-legacy-accessors.js";
 import { errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
 import {
@@ -188,6 +200,8 @@ export interface BuiltinRung {
   readonly thisless?: boolean;
   /** (#8071) The realm itself calls it through a value (a job calls a thenable's `then`), whatever the source reads. */
   readonly realmCalls?: boolean;
+  /** (#8624) No receiver but a string or a String object finds it under its name. */
+  readonly ofString?: true;
   /** (#8142) It has a [[Construct]], which `new` through a value answers (`dynamic-held-constructors.ts`). */
   readonly constructible?: true;
   readonly ids: readonly string[];
@@ -224,6 +238,35 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   ),
 ]);
 
+/** (#8358) The rung of the %IteratorPrototype% helper `name`, answered at the sites `named` tells. */
+const iteratorHelperRung = (name: string, helper: Helper, named: Pick<BuiltinRung, "name">): BuiltinRung =>
+  identityRung(
+    realmMethodId("IteratorPrototype", name),
+    (b, call, r) => iteratorHelper(b, name, helper, call, r),
+    named,
+  );
+
+/**
+ * (#8361, #8371) The rungs of the methods making an iterator over others that the source may reach, and of the methods of
+ * what they make. They have no name, so only the realm's caller holds their bodies: `concat`, `map` and `from` are most
+ * often an Array's, whose sites would each hold one.
+ */
+function lazyIteratorRungs(objects: ProgramObjects): BuiltinRung[] {
+  const [kinds, wraps] = [helperKinds(objects), reachesLazyIterator(objects, "from")];
+  const methodsOf = (kind: LazyIteratorKind, algorithms: Readonly<Record<LazyIteratorMethod, Algorithm>>) =>
+    LAZY_ITERATOR_METHODS.map((name) => identityRung(lazyIteratorMethodId(kind, name), algorithms[name], {}));
+  return [
+    ...kinds.map((kind) =>
+      kind === "concat"
+        ? identityRung(realmMethodId("Iterator", kind), iteratorConcat, {})
+        : iteratorHelperRung(kind, LAZY_HELPERS[kind], {}),
+    ),
+    ...(kinds.length > 0 ? methodsOf("helper", HELPER_METHODS) : []),
+    ...(wraps ? [identityRung(realmMethodId("Iterator", "from"), iteratorFrom, {})] : []),
+    ...(wraps ? methodsOf("wrapper", WRAPPER_METHODS) : []),
+  ];
+}
+
 /** RegExp.prototype's methods under a well-known symbol, by the symbol. */
 const REGEXP_SYMBOL_ALGORITHMS: Readonly<Record<RegExpSymbolMethod["name"], Algorithm>> = {
   split: regexpSymbolSplit,
@@ -240,13 +283,13 @@ const REGEXP_SYMBOL_ALGORITHMS: Readonly<Record<RegExpSymbolMethod["name"], Algo
 export const heldAsValue = (program: LegalizationProgram, rung: Pick<BuiltinRung, "name" | "realmCalls">): boolean =>
   rung.name === undefined || rung.realmCalls === true || program.objects.methodValues.has(rung.name);
 
-function uncoerced(value: IrValueId, definitions: ReadonlyMap<IrValueId, IrInstr>): IrValueId {
+export function uncoerced(value: IrValueId, definitions: ReadonlyMap<IrValueId, IrInstr>): IrValueId {
   const definition = definitions.get(value);
   return definition?.kind === "coerce.to_externref" ? definition.value : value;
 }
 
 /** The name `call` calls, when it is `o.m(…)`: the dispatcher's call of a [[Get]] of a constant key on its receiver. */
-function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInstr>): string | undefined {
+export function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInstr>): string | undefined {
   const callee = definitions.get(uncoerced(call.args[1]!, definitions));
   if (callee?.kind !== "dyn.member_get" || callee.recv !== uncoerced(call.args[0]!, definitions)) return undefined;
   return constantKeyOf(definitions, callee.key);
@@ -293,8 +336,8 @@ const bufferSliceRung = (name: ByteBuffer): BuiltinRung =>
     name: "slice",
   });
 
-/** (#8083) Array's statics: IsArray reads no `this`, `from` and `of` construct theirs. */
-const ARRAY_STATIC_ALGORITHMS = { isArray, from: arrayFrom, of: arrayOf };
+/** (#8083) Array's statics: IsArray reads no `this`, the others construct theirs. */
+const ARRAY_STATIC_ALGORITHMS = { isArray, from: arrayFrom, of: arrayOf, fromAsync: arrayFromAsync };
 
 /** (#8098) %TypedArray%'s statics, each constructing its result from its `this`. */
 const TYPED_ARRAY_STATIC_ALGORITHMS = { from: typedArrayFrom, of: typedArrayOf };
@@ -392,7 +435,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(objects.wrappers.has("String")
       ? BUILTIN_RUNG_NAMES.string.map((name) =>
-          identityRung(wrapperMethodId("String", name), (b, call, r) => stringMethod(b, call, name, r), { name }),
+          identityRung(wrapperMethodId("String", name), (b, call, r) => stringMethod(b, call, name, r), {
+            name,
+            ofString: true,
+          }),
         )
       : []),
     ...(holdsFamily(program, "date")
@@ -457,6 +503,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     // (#8142) The wrapper constructors called through a value (`[].map(String)`).
     ...heldConstructorRungs(program),
+    ...iteratorConstructorRungs(program),
     // (#7732) `BigInt` called through a value (`var f = BigInt; f(s)`).
     ...(holdsFamily(program, "bigint")
       ? [
@@ -576,13 +623,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         ]
       : []),
     ...heldIteratorNexts(program).map(([id, next]) => identityRung(id, next, { name: "next" })),
+    ...(holdsFamily(program, "lazyIterator") ? lazyIteratorRungs(objects) : []),
     // (#8358) %IteratorPrototype%'s helpers.
     ...(reachesIteratorPrototype(program)
-      ? EAGER_ITERATOR_HELPERS.map((name) =>
-          identityRung(realmMethodId("IteratorPrototype", name), (b, call, r) => iteratorHelper(b, name, call, r), {
-            name,
-          }),
-        )
+      ? Object.entries(EAGER_HELPERS).map(([name, helper]) => iteratorHelperRung(name, helper, { name }))
       : []),
     // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`, where the source spells its key.
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
@@ -619,6 +663,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     // (#8333) Await's closures, which the start of an async function creates.
     ...(holdsFamily(program, "asyncFunction")
       ? AWAIT_ALGORITHMS.map(({ id, algorithm }) => identityRung(id, algorithm, {}))
+      : []),
+    // (#8586) The keyed combinators' element functions, which those create.
+    ...(holdsFamily(program, "keyedPromise")
+      ? KEYED_ELEMENT_ALGORITHMS.map(({ id, algorithm }) => identityRung(id, algorithm, {}))
       : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {
       const native = nativeObjectStatic(value)?.name;
@@ -665,10 +713,16 @@ export function dynamicPrototypeMethodCall(
   const call: BuiltinCall = { instr, callee, receiver, args, radix, detached: name === undefined };
   const atSite = (rung: BuiltinRung): boolean =>
     call.detached ? rung.thisless === true && heldAsValue(b.program, rung) : rung.name === name;
+  // (#8624) A direct string call leaves the site to the receivers that are no string.
+  const readsStringMethod =
+    b.program.stringMethodsArePristine !== true ||
+    b.kinds.kindsOf(receiver).includes("string") ||
+    b.program.objects.mayHoldStringObjects;
+  const held = heldBuiltinRungs(b.program).filter(atSite);
   const tests = [
     ...charCodeSiteTests(b, call, name),
-    ...heldBuiltinRungs(b.program)
-      .filter(atSite)
+    ...held
+      .filter((rung) => rung.ofString !== true || readsStringMethod || heldAsValue(b.program, rung))
       .map((rung) => () => rung.test(b, call)),
   ];
   // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
@@ -695,7 +749,8 @@ export function dynamicPrototypeMethodCall(
   if (
     tests.length === 0 &&
     (b.program.objects.functions ||
-      ![...b.program.objects.staticValues].some((value) => nativeObjectStatic(value) === undefined))
+      (held.length === 0 &&
+        ![...b.program.objects.staticValues].some((value) => nativeObjectStatic(value) === undefined)))
   )
     return undefined;
   const otherwise = (r: IrValueId): IrInstr[] => {

@@ -7,14 +7,12 @@
  */
 import {
   FUNCTION_PROTOTYPE_ID,
-  GLOBAL_OBJECT_ID,
   OBJECT_PROTOTYPE_ID,
   type NativeRealmIntrinsic,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import type { NativeRealmDescription } from "../../../ir/program/native-realm-requirements.js";
 import type {
   NativeBuiltinFunctionRequirements,
-  NativeBuiltinObject,
   NativeBuiltinProperty,
 } from "../resources/native-builtin-function-requests.js";
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "../../../runtime/contracts/well-known-symbols.js";

@@ -8,6 +8,7 @@ import {
 } from "../compiler/realm-library-supply.js";
 import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
+import { numberParameters } from "../ir/functions/number-parameters.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import {
   multiFileScriptKind,
@@ -419,6 +420,16 @@ function adapterRefusal(entryFile: string, code: string, detail: string, message
     { severity: "error", code, message, file: entryFile, line: 1, column: 1 },
   ]);
 }
+/** (#8930) The places a fixed-width number type cannot be given to. */
+function fixedWidthRefusal(refusals: readonly ts.Diagnostic[]): CompileResult {
+  const errors = refusals.map(({ file, start, messageText }): CompileError => {
+    const { line, character } = file!.getLineAndCharacterOfPosition(start!);
+    const message = ts.flattenDiagnosticMessageText(messageText, "\n");
+    const place = { file: file!.fileName, line: line + 1, column: character + 1 };
+    return { severity: "error", code: "prepared-fixed-width-type", message, ...place };
+  });
+  return failed({ kind: "adapter-unsupported", detail: errors[0]!.message }, errors);
+}
 /** Compile a source graph with its analysis; `added` are the entry's literal dynamic-code texts it holds. */
 type GraphCompile = (
   graph: Record<string, string>,
@@ -427,9 +438,9 @@ type GraphCompile = (
 ) => CompileResult;
 /**
  * (#7363, #7487) The compile of `files` plus one script per qualifying literal dynamic-code site of the entry
- * (`<eval:N>.js`, `<function:N>.js`) that succeeds, trying every text first and then the eval texts alone; otherwise
- * the compile of `files` with `without`, its analysis, where every site keeps its refusal at select. The second try
- * keeps a failing `Function` text from taking the eval texts with it: a program never fares worse than with its eval
+ * (`<eval:N>.js`, `<function:N>.js`) that succeeds, trying every text first, then the ones that are no candidates
+ * (#8907), and then the eval texts alone; otherwise the compile of `files` with `without`, its analysis, where every
+ * site keeps its refusal at select. A candidate is a guess, so it takes no other text with it. The last try keeps a failing `Function` text from taking the eval texts with it: a program never fares worse than with its eval
  * texts alone (#7363). A failure with texts falls back this way, whatever its cause: a text the IR cannot lower fails
  * the program even where its site never runs, and so does (#7363 A4, #7487) a site refused at select for a global
  * `eval` or `Function` that may not be pristine, which a site in dead code must not do either. When every try fails,
@@ -443,10 +454,13 @@ function withLiteralDynamicCodeSources(
   options: Test262CompileOptions,
   compileGraph: GraphCompile,
 ): CompileResult {
-  const evalTexts = texts.filter(({ kind }) => kind !== "function");
-  const tries = evalTexts.length > 0 && evalTexts.length < texts.length ? [texts, evalTexts] : [texts];
+  const literalTexts = texts.filter(({ pieces }) => !pieces);
+  const evalTexts = literalTexts.filter(({ kind }) => kind !== "function");
+  const tries = [texts, literalTexts, evalTexts].filter(
+    (tried, index, all) => tried.length > 0 && tried.length !== all[index - 1]?.length,
+  );
   const failures: CompileResult[] = [];
-  for (const added of tries.filter((tried) => tried.length > 0)) {
+  for (const added of tries) {
     const joined = joinLiteralDynamicCodeSources(files, without, added, analyze, options, compileGraph);
     if (joined?.success) return joined;
     if (joined) failures.push(joined);
@@ -534,6 +548,9 @@ function present(
         // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
         jsDocIsComment: standalone,
         requireIsOrdinary: standalone,
+        // (#8886) An unannotated parameter is the dynamic value there, unless every call passes a number.
+        numberParameters: standalone ? numberParameters : undefined,
+        fixedWidthTypes: standalone,
         moduleGoal: options.moduleGoal,
         // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
         platform: options.platform ?? (standalone ? "none" : undefined),
@@ -632,6 +649,7 @@ function presentAnalyzed(
     );
   const conflict = libraryConflict(analyzed.checker, analyzed.sourceFiles, analyzed.entryFile, scriptGoal);
   if (conflict !== undefined) return adapterRefusal(entryFile, "prepared-realm-library-global-redeclared", conflict);
+  if (analyzed.fixedWidthRefusals?.length) return fixedWidthRefusal(analyzed.fixedWidthRefusals);
   const literalDynamicCodeSources =
     added.length === 0
       ? []

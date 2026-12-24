@@ -46,6 +46,22 @@ it("runs a custom species with the flags and lastIndex of the specification", as
   `);
 }, 600000);
 
+it("constructs a species that is a proxy, or throws where its target is no constructor", async () => {
+  await agrees(`
+    var out = "";
+    function split(species) {
+      var re = /b/, ctor = {};
+      ctor[Symbol.species] = species;
+      re.constructor = ctor;
+      try { out += re[Symbol.split]("abab").join() + "|"; } catch (e) { out += (e instanceof TypeError) + "|"; }
+    }
+    function Matcher(rx, flags) { out += flags; return new RegExp(rx, flags); }
+    split(new Proxy(Matcher, {}));
+    split(new Proxy(Matcher, { construct: function (target, args) { out += args.length; return new target(args[0], args[1]); } }));
+    split(new Proxy(() => 1, {}));
+  `);
+}, 600000);
+
 it("copies the RegExp before the limit's conversion can change it", async () => {
   await agrees(`
     var split = RegExp.prototype[Symbol.split], rx = /b/, out = "";

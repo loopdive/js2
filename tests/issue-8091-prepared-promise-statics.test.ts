@@ -93,9 +93,17 @@ Promise.race.call(P, [7, "s", true]);`),
 );
 
 it(
-  "a String's code points (#8097: no lowering yet) are the run-time abort by name",
+  "a string typed as one iterates in a direct call",
+  async () =>
+    printsAsNode(`Promise.all("ab").then(function (v) { print(v.length + v[0] + v[1]); });
+Promise.race("ab").then(function (v) { print(v); });`),
+  SLOW,
+);
+
+it(
+  "a string by a spelling the source walk does not read is the run-time abort by name (#8586)",
   async () => {
-    await abortsAtRunTime(`var p = Promise.all("ab");`, runnerOptions(), "Promise.all over a string");
+    await abortsAtRunTime(`var p = Promise["all"]("ab");`, runnerOptions(), "Promise.all over a string");
   },
   SLOW,
 );
