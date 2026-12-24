@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8358) What every iterator helper of %IteratorPrototype% (§27.1.4) starts with, in the dynamic-value legalization: its
- * `this`, which must be an Object ({@link iteratorHelper}), the check of its callback ({@link overCallback}) and
- * GetIteratorDirect ({@link direct}). The helpers: `dynamic-iterator-helpers.ts`, `dynamic-lazy-iterators.ts`.
+ * `this`, which must be an Object ({@link iteratorHelper}), the checks of its arguments ({@link afterChecks}, a callback's
+ * {@link overCallback}) and GetIteratorDirect ({@link direct}). The helpers: `dynamic-iterator-helpers.ts`,
+ * `dynamic-lazy-helpers.ts`, `dynamic-iterator-buffers.ts`.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
@@ -47,10 +48,30 @@ export function direct(
   return (r) => [...instrs, ...consume(record)(r)];
 }
 
-/**
- * A helper whose first argument is a callback, then {@link direct}: one that is not callable closes the iterator, whose
- * `next` is not read, and is the TypeError.
- */
+/** A check of a helper's argument: where `cond` does not hold, the call is `error` of `message`. */
+export interface ArgumentCheck {
+  readonly instrs: IrInstr[];
+  readonly cond: IrValueId;
+  readonly error: typeof typeErrorAnswer;
+  readonly message: string;
+}
+
+/** `then` where each of `checks` holds, in order; one that fails closes the iterator, whose `next` is not read. */
+export const afterChecks = (
+  b: ObjectStaticBuilders,
+  { instr, what, iterator }: HelperCall,
+  checks: readonly ArgumentCheck[],
+  then: Arm,
+): Arm =>
+  checks.reduceRight<Arm>((next, { instrs, cond, error, message }) => {
+    const failed: Arm = (r) => [
+      ...closeIterator(b, instr, what, iterator, "throw"),
+      ...error(b, instr, `${what} ${message}`, r),
+    ];
+    return (r) => [...instrs, b.branch(cond, next, failed, r, CARRIER)];
+  }, then);
+
+/** A helper whose first argument is a callback, which must be callable, then {@link direct}. */
 export const overCallback =
   (
     consume: (
@@ -62,25 +83,19 @@ export const overCallback =
   ): Helper =>
   (b, call) =>
   (r) => {
-    const { instr, what, iterator } = call;
+    const { instr, what } = call;
     const callback = operand(b, instr, call.args[0]);
-    const callable = b.callable(instr, callback.value);
+    const isCallable = { error: typeErrorAnswer, message: "callback is not a function" };
     const absent = b.fresh();
-    const invalid: Arm = (s) => [
-      ...closeIterator(b, instr, what, iterator, "throw"),
-      ...typeErrorAnswer(b, instr, `${what} callback is not a function`, s),
-    ];
     return [
       ...callback.instrs,
       b.intrinsic(instr, "js.value.undefined", [], absent),
-      ...callable.instrs,
-      b.branch(
-        callable.cond,
+      ...afterChecks(
+        b,
+        call,
+        [{ ...b.callable(instr, callback.value), ...isCallable }],
         direct(b, call, consume(b, call, visitor(b, instr, what, callback.value, absent), callback.value)),
-        invalid,
-        r,
-        CARRIER,
-      ),
+      )(r),
     ];
   };
 

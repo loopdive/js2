@@ -70,19 +70,32 @@ const STRICT_INDEX: Match = {
 };
 
 /**
- * (#8122) includes': every element, a hole read as `undefined` (no HasProperty), SameValueZero to the search element
- * (§7.2.11): strictly equal, or SameValue, which adds the one pair `===` misses (NaN, NaN) and no other, as SameValue's
- * one pair `===` holds and it does not (+0, -0) is `===`'s. The answer is whether one is.
+ * SameValueZero(`left`, `right`) (§7.2.11): strictly equal, or SameValue, which adds the one pair `===` misses (NaN,
+ * NaN) and no other, as SameValue's one pair `===` holds and it does not (+0, -0) is `===`'s.
+ */
+export function sameValueZero(
+  b: Pick<ObjectStaticBuilders, "fresh" | "intrinsic">,
+  instr: IrInstr,
+  left: IrValueId,
+  right: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const [equal, same] = [b.fresh(), b.fresh()];
+  return [
+    b.intrinsic(instr, "js.value.strict_eq", [left, right], equal),
+    realmCall("js.object.same-value", [left, right], same),
+    booleanOf("i32.or", equal, same, result),
+  ];
+}
+
+/**
+ * (#8122) includes': every element, a hole read as `undefined` (no HasProperty), {@link sameValueZero} to the search
+ * element. The answer is whether one is.
  */
 const SAME_VALUE_ZERO: Match = {
   matches: (b, instr, object, index, element, found) => {
-    const [value, equal, same] = Array.from({ length: 3 }, b.fresh);
-    return [
-      ...getIndex(b, object, index, value),
-      b.intrinsic(instr, "js.value.strict_eq", [value, element], equal),
-      realmCall("js.object.same-value", [value, element], same),
-      booleanOf("i32.or", equal, same, found),
-    ];
+    const value = b.fresh();
+    return [...getIndex(b, object, index, value), ...sameValueZero(b, instr, value, element, found)];
   },
   answer: (b, instr, hit, _index, result) => [b.intrinsic(instr, "js.boolean.box", [hit], result)],
   miss: (b, instr, result) => boxedBoolean(b, instr, (no) => [booleanConst(false, no)], result),

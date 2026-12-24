@@ -109,6 +109,47 @@ function elementToLocaleString(b: ObjectStaticBuilders, instr: Call, receiver: I
   ];
 }
 
+/** Array.prototype.join's separator as a String into `result`: "," where it is missing or `undefined`. */
+export function separatorText(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  separator: IrValueId | undefined,
+  result: IrValueId,
+): IrInstr[] {
+  const absent = (r: IrValueId) => [b.text(",", r)];
+  if (separator === undefined) return absent(result);
+  const missing = b.holds(instr, separator, ["undefined"]);
+  return [...missing.instrs, b.branch(missing.cond, absent, (r) => b.stringOf(instr, separator, r), result)];
+}
+
+/** Where a join has come to: the slot it accumulates in, the separator's text, the element's index and the constant 0. */
+export interface JoinStep {
+  readonly output: number;
+  readonly separator: IrValueId;
+  readonly index: IrValueId;
+  readonly zero: IrValueId;
+}
+
+/** One element of a join, which `read` defines: the separator before every one but the first, then its text, if any. */
+export function joinElement(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  { output, separator, index, zero }: JoinStep,
+  element: IrValueId,
+  read: IrInstr[],
+  convert = (value: IrValueId, text: IrValueId) => b.stringOf(instr, value, text),
+): IrInstr[] {
+  const [nonfirst, text] = [b.fresh(), b.fresh()];
+  const absent = b.holds(instr, element, ["undefined", "null"]);
+  return [
+    { kind: "binary", op: "f64.gt", lhs: index, rhs: zero, result: nonfirst, resultType: BOOLEAN },
+    statementIf(nonfirst, appendText(b, instr, output, separator)),
+    ...read,
+    ...absent.instrs,
+    statementIf(absent.cond, [], [...convert(element, text), ...appendText(b, instr, output, text)]),
+  ];
+}
+
 /** Length is snapshotted before separator conversion. Every index uses ordinary Get, including holes. */
 function joinElements(
   b: ObjectStaticBuilders,
@@ -117,34 +158,18 @@ function joinElements(
   object: IrValueId,
   separator: IrValueId | undefined,
   result: IrValueId,
-  convert = (element: IrValueId, text: IrValueId) => b.stringOf(instr, element, text),
+  convert?: (element: IrValueId, text: IrValueId) => IrInstr[],
 ): IrInstr[] {
-  const [length, separatorText, zero] = Array.from({ length: 3 }, b.fresh);
+  const [length, text, zero] = Array.from({ length: 3 }, b.fresh);
   const output = b.slot(`${METHOD} output`, { kind: "externref" });
-  const append = (text: IrValueId) => appendText(b, instr, output, text);
-  const defaultSeparator = (r: IrValueId) => [b.text(",", r)];
-  const separatorConversion = () => {
-    if (separator === undefined) return defaultSeparator(separatorText);
-    const missing = b.holds(instr, separator, ["undefined"]);
-    return [
-      ...missing.instrs,
-      b.branch(missing.cond, defaultSeparator, (r) => b.stringOf(instr, separator, r), separatorText),
-    ];
-  };
   const visit = (index: IrValueId): IrInstr[] => {
-    const [nonfirst, element, elementText] = Array.from({ length: 3 }, b.fresh);
-    const absent = b.holds(instr, element, ["undefined", "null"]);
-    return [
-      { kind: "binary", op: "f64.gt", lhs: index, rhs: zero, result: nonfirst, resultType: BOOLEAN },
-      statementIf(nonfirst, append(separatorText)),
-      ...getIndex(b, object, index, element),
-      ...absent.instrs,
-      statementIf(absent.cond, [], [...convert(element, elementText), ...append(elementText)]),
-    ];
+    const element = b.fresh();
+    const read = getIndex(b, object, index, element);
+    return joinElement(b, instr, { output, separator: text, index, zero }, element, read, convert);
   };
   return [
     ...lengthOf(object, length),
-    ...separatorConversion(),
+    ...separatorText(b, instr, separator, text),
     numberConst(0, zero),
     ...emptyText(b, output),
     ...indexLoop(b, `${METHOD} index`, zero, length, visit),

@@ -13,11 +13,13 @@ import { LAZY_ITERATOR_OBJECTS } from "./builtin-prototype-keys.js";
 import { createArrayIterator } from "./dynamic-array-iterators.js";
 import type { Iterated } from "./dynamic-for-of.js";
 import { advanceIterator } from "./dynamic-iterator-objects.js";
-import { recordOf, type RecordRead } from "./dynamic-iterator-protocol.js";
+import { iteratorStep, recordOf, type IteratorRecord, type RecordRead } from "./dynamic-iterator-protocol.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentOf, vectorOf } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import type { ProgramObjects } from "./dynamic-value-kinds.js";
+import { statementIf } from "./dynamic-value-types.js";
 
 /** One `next` of a helper object, whose loop runs steps until one yields a value or finishes. */
 export interface HelperStep {
@@ -30,6 +32,8 @@ export interface HelperStep {
   readonly inner: number;
   /** The step yields `value`. */
   readonly settle: (value: IrValueId) => IrInstr[];
+  /** The step yields `value`, after which the object is completed: the iterator below is done. */
+  readonly settleLast: (value: IrValueId) => IrInstr[];
   /** The step ends the iteration. */
   readonly finish: () => IrInstr[];
 }
@@ -73,3 +77,43 @@ export const openedPair =
   (b: ObjectStaticBuilders, iterable: IrValueId): Iterated =>
   (_values, _family, read) =>
     pairOf(b, read?.() ?? recordOf(b, (r) => createArrayIterator(b, iterable, "values", r)));
+
+/**
+ * (#8371) A new helper object of `kind` over the iterator of `record`: its source is the argument vector « iterator,
+ * next, …`held` ».
+ */
+export const overRecord =
+  (
+    b: ObjectStaticBuilders,
+    instr: IrInstr,
+    kind: HelperObjectKind,
+    { iterator, next }: IteratorRecord,
+    held: readonly IrValueId[],
+    count?: IrValueId,
+  ): Arm =>
+  (r) => {
+    const source = b.fresh();
+    return [...vectorOf(b, [iterator, next, ...held], source), ...helperObject(b, instr, kind, source, count)(r)];
+  };
+
+/** Get(`answer`, "value") of an iterator result, for `then`. */
+export function withValue(
+  b: ObjectStaticBuilders,
+  answer: IrValueId,
+  then: (value: IrValueId) => IrInstr[],
+): IrInstr[] {
+  const value = b.fresh();
+  const read = getNamedOf(b, answer, "value", value);
+  return [...read.instrs, read.get, ...then(value)];
+}
+
+/** A step of the iterator below: `proceeds` with its iterator result where that is not done, else `ends`. */
+export function stepBelow(
+  { b, instr, what, finish }: HelperStep,
+  record: IteratorRecord,
+  proceeds: (answer: IrValueId) => IrInstr[],
+  ends: IrInstr[] = finish(),
+): IrInstr[] {
+  const [answer, proceed] = [b.fresh(), b.fresh()];
+  return [...iteratorStep(b, instr, what, record, answer, proceed), statementIf(proceed, proceeds(answer), ends)];
+}

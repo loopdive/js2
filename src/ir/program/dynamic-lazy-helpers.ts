@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8371) The lazy helpers of %IteratorPrototype% (§27.1.4: `map`, `filter`, `take`, `drop`, `flatMap`) in the
+ * (#8371) The lazy helpers of %IteratorPrototype% (§27.1.4: `map`, `filter`, `take`, `drop`, `flatMap`;
+ * `dynamic-iterator-buffers.ts`: `chunks`, `windows`) in the
  * dynamic-value legalization. Each answers a helper object (`dynamic-iterator-helper-object.ts`) whose source is the
  * argument vector « iterator, next, callback » and whose count is that of the values its callback has seen, or what
  * remains of a limit; {@link LAZY_PULLS} is what its `next` does with the iterator below it.
@@ -9,38 +10,20 @@ import type { LazyIteratorHelper } from "../../shared/contracts/iterator-members
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { INDEX, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { flattenable } from "./dynamic-iterator-from.js";
-import { direct, overCallback, visitor, type Helper } from "./dynamic-iterator-helper-calls.js";
-import { helperObject, recordIn, type HelperStep } from "./dynamic-iterator-helper-object.js";
-import { closeIterator, closingOnThrow, iteratorStep, type IteratorRecord } from "./dynamic-iterator-protocol.js";
+import { chunks, pullChunk, pullWindow, windows } from "./dynamic-iterator-buffers.js";
+import { naturalOrInfinite } from "./dynamic-iterator-counts.js";
+import { afterChecks, direct, overCallback, visitor, type Helper } from "./dynamic-iterator-helper-calls.js";
+import { overRecord, recordIn, stepBelow, withValue, type HelperStep } from "./dynamic-iterator-helper-object.js";
+import { closeIterator, closingOnThrow } from "./dynamic-iterator-protocol.js";
 import { truncatedNumber } from "./dynamic-number-steps.js";
-import { getNamedOf } from "./dynamic-object-operations.js";
-import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentOf, operand, rangeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
-import type { Arm } from "./dynamic-value-chains.js";
-import { CARRIER, F64, booleanOf, numberConst, statementIf } from "./dynamic-value-types.js";
-
-/** A new helper object of `name` over `record`: a callback's helper with `callback`, a limit's with `remaining`. */
-function overRecord(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  name: LazyIteratorHelper,
-  { iterator, next }: IteratorRecord,
-  { callback, remaining }: { readonly callback?: IrValueId; readonly remaining?: IrValueId },
-): Arm {
-  return (r) => {
-    const source = b.fresh();
-    return [
-      ...vectorOf(b, [iterator, next, ...(callback === undefined ? [] : [callback])], source),
-      ...helperObject(b, instr, name, source, remaining)(r),
-    ];
-  };
-}
+import { argumentOf, operand } from "./dynamic-realm-calls.js";
+import { F64, booleanOf, numberConst, statementIf } from "./dynamic-value-types.js";
 
 const lazyOverCallback = (name: LazyIteratorHelper): Helper =>
   overCallback(
     (b, { instr }, _visit, callback) =>
       (record) =>
-        overRecord(b, instr, name, record, { callback }),
+        overRecord(b, instr, name, record, [callback]),
   );
 
 /**
@@ -54,31 +37,20 @@ const lazyOverLimit =
     const { instr, what, iterator } = call;
     const limit = operand(b, instr, call.args[0]);
     const slot = b.slot(`${what} limit`, INDEX);
-    const [converted, remaining, zero, most, unlimited] = Array.from({ length: 5 }, b.fresh);
-    const [positive, safe, infinite, bounded, valid] = Array.from({ length: 5 }, b.fresh);
-    const close = (): IrInstr[] => closeIterator(b, instr, what, iterator, "throw");
+    const [converted, remaining] = [b.fresh(), b.fresh()];
     return [
       ...limit.instrs,
-      closingOnThrow(b, what, close(), [
+      closingOnThrow(b, what, closeIterator(b, instr, what, iterator, "throw"), [
         ...truncatedNumber(b, instr, limit.value, converted),
         writeSlot(slot, converted),
       ]),
       readSlot(slot, remaining),
-      numberConst(0, zero),
-      numberConst(Number.MAX_SAFE_INTEGER, most),
-      numberConst(Infinity, unlimited),
-      booleanOf("f64.le", zero, remaining, positive),
-      booleanOf("f64.le", remaining, most, safe),
-      booleanOf("f64.eq", remaining, unlimited, infinite),
-      booleanOf("i32.or", safe, infinite, bounded),
-      booleanOf("i32.and", positive, bounded, valid),
-      b.branch(
-        valid,
-        direct(b, call, (record) => overRecord(b, instr, name, record, { remaining })),
-        (s) => [...close(), ...rangeErrorAnswer(b, instr, `${what} limit is out of range`, s)],
-        r,
-        CARRIER,
-      ),
+      ...afterChecks(
+        b,
+        call,
+        [naturalOrInfinite(b, remaining, "limit")],
+        direct(b, call, (record) => overRecord(b, instr, name, record, [], remaining)),
+      )(r),
     ];
   };
 
@@ -89,24 +61,9 @@ export const LAZY_HELPERS: Readonly<Record<LazyIteratorHelper, Helper>> = {
   take: lazyOverLimit("take"),
   drop: lazyOverLimit("drop"),
   flatMap: lazyOverCallback("flatMap"),
+  chunks,
+  windows,
 };
-
-/** Get(`answer`, "value") of an iterator result, for `then`. */
-function withValue(b: ObjectStaticBuilders, answer: IrValueId, then: (value: IrValueId) => IrInstr[]): IrInstr[] {
-  const value = b.fresh();
-  const read = getNamedOf(b, answer, "value", value);
-  return [...read.instrs, read.get, ...then(value)];
-}
-
-/** A step of the iterator below: `proceeds` with its iterator result where that is not done, else the end. */
-function stepBelow(
-  { b, instr, what, finish }: HelperStep,
-  record: IteratorRecord,
-  proceeds: (answer: IrValueId) => IrInstr[],
-): IrInstr[] {
-  const [answer, proceed] = [b.fresh(), b.fresh()];
-  return [...iteratorStep(b, instr, what, record, answer, proceed), statementIf(proceed, proceeds(answer), finish())];
-}
 
 type Pull = (step: HelperStep, source: IrValueId) => IrInstr[];
 
@@ -189,4 +146,6 @@ export const LAZY_PULLS: Readonly<Record<LazyIteratorHelper, Pull>> = {
     const record = b.fresh();
     return [...flattenable(b, instr, what, mapped, false, record), writeSlot(inner, record)];
   }),
+  chunks: pullChunk,
+  windows: pullWindow,
 };

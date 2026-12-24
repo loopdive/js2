@@ -21354,7 +21354,17 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-iterator-buffers.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-iterator-concat.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-iterator-counts.ts",
       "state": "clean",
       "layer": "ir-program"
     },

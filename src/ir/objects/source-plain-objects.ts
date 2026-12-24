@@ -964,7 +964,7 @@ function reserveImplicitFamilies(
 /**
  * (#8361, #8371) A lazy iterator helper or a static of %Iterator% makes an iterator over one the source holds. The
  * statics and `flatMap` iterate objects, which an array answers with an array iterator and a String object with a string
- * iterator; Iterator.from takes a string too. `names` keeps the statics only where the source reaches %Iterator%.
+ * iterator; Iterator.from takes a string too, and `chunks` and `windows` yield arrays. `names` keeps the statics only where the source reaches %Iterator%.
  */
 function holdLazyIterators(
   realmFamilies: Set<RealmFamily>,
@@ -975,6 +975,7 @@ function holdLazyIterators(
   if (!reachesIterator) ITERATOR_STATICS.forEach(([name]) => names.delete(name));
   if (names.size === 0 || !holdsIteratorFamily(realmFamilies)) return;
   realmFamilies.add("lazyIterator");
+  if (names.has("chunks") || names.has("windows")) realmFamilies.add("array");
   if (![...ITERATOR_STATICS.map(([name]) => name), "flatMap"].some((name) => names.has(name))) return;
   realmFamilies.add("array").add("arrayIterator");
   if (stringObjects || names.has("from")) realmFamilies.add("stringIterator");

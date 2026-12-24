@@ -14,7 +14,7 @@ export const ITERATOR_STATICS: readonly Member[] = [
 ];
 
 /** (#8371) The helpers that answer an iterator over theirs. */
-export const LAZY_ITERATOR_HELPERS = ["map", "filter", "take", "drop", "flatMap"] as const;
+export const LAZY_ITERATOR_HELPERS = ["map", "filter", "take", "drop", "flatMap", "chunks", "windows"] as const;
 export type LazyIteratorHelper = (typeof LAZY_ITERATOR_HELPERS)[number];
 /**
  * (#8361) What makes an iterator helper object (`dynamic-lazy-iterators.ts`), by the name of the method; a kind's index
@@ -24,9 +24,21 @@ export const HELPER_OBJECT_KINDS = ["concat", ...LAZY_ITERATOR_HELPERS] as const
 export type HelperObjectKind = (typeof HELPER_OBJECT_KINDS)[number];
 
 /** The helpers that consume their iterator before they answer. */
-export const EAGER_ITERATOR_HELPERS = ["every", "find", "forEach", "reduce", "some", "toArray"] as const;
+export const EAGER_ITERATOR_HELPERS = [
+  "every",
+  "find",
+  "forEach",
+  "includes",
+  "join",
+  "reduce",
+  "some",
+  "toArray",
+] as const;
 export type EagerIteratorHelper = (typeof EAGER_ITERATOR_HELPERS)[number];
-/** (#8121) %IteratorPrototype%'s methods (§27.1.4.2-13); each takes one argument but `toArray`. */
+/**
+ * (#8121) %IteratorPrototype%'s methods (§27.1.4.2-13), and (#9039) those of the proposals `includes`, `join` and
+ * chunking (`chunks`, `windows`); each takes one argument but `toArray`.
+ */
 export const ITERATOR_HELPERS: readonly Member[] = [...EAGER_ITERATOR_HELPERS, ...LAZY_ITERATOR_HELPERS]
   .sort()
   .map((name): Member => [name, name === "toArray" ? 0 : 1, ["GetIteratorDirect"]]);
