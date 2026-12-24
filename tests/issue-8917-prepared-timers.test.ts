@@ -68,3 +68,19 @@ setTimeout(() => console.log("80"), 80);`,
     "standalone",
   );
 }, 240_000);
+
+it("gives a callback its timer, waits once for a refreshed interval, and leaves a cleared timer cleared", async () => {
+  await printsAsNode(
+    {
+      "main.mjs": `let count = 0;
+const every = setInterval(() => { count++; if (count === 1) every.refresh(); }, 40);
+setTimeout(() => { clearInterval(every); console.log("count " + count); }, 220);
+setInterval(function () { console.log("own " + typeof this); clearInterval(this); }, 10);
+const cleared = setTimeout(() => console.log("never"), 20);
+clearTimeout(cleared); cleared.refresh();
+let again = 2;
+setTimeout(function () { console.log("again " + again); if (again-- > 0) this.refresh(); }, 30);`,
+    },
+    "standalone",
+  );
+}, 240_000);

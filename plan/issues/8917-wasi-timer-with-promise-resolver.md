@@ -81,4 +81,6 @@ names no timer is byte-identical.
   program does not really wait (#8920 connects a clock). An exception thrown in
   a callback, like every unhandled rejection, ends silently. A timer has no
   numeric id, and `setImmediate` is absent. An async `main` on linear memory is
-  refused (`coerce.to_externref`), with or without timers.
+  refused (`coerce.to_externref`), with or without timers. An `unref`ed timer
+  that shares its deadline with the last awaited one does not run, and a program
+  that replaces `Promise.prototype.then` gets no timers.

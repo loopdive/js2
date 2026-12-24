@@ -21,13 +21,13 @@ const libraryFileName = ({ name }: RealmLibrary): string => `<realm-library:${na
 /** The supplies whose library a source of the program or a literal dynamic-code text of it names. */
 export function demandedLibraries(
   supplies: readonly RealmLibrarySupply[],
-  { checker, sourceFiles }: MultiTypedAST,
+  { checker, sourceFiles, entryFile }: MultiTypedAST,
   scriptGoal: boolean,
   dynamicCodeTexts: readonly string[],
 ): readonly RealmLibrarySupply[] {
   const texts = dynamicCodeTexts.map((text) => ts.createSourceFile("code.js", text, ts.ScriptTarget.Latest, true));
   return supplies.filter(({ library }) =>
-    sourceFiles.some((source) => namesLibrary(checker, source, texts, scriptGoal, library)),
+    sourceFiles.some((source) => namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library)),
   );
 }
 
