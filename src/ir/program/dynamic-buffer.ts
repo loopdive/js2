@@ -4,7 +4,7 @@
  * (#8365) `new SharedArrayBuffer(…)` and `new DataView(…)` with the realm's constructor as callee (§25.1.4.1,
  * §25.2.3.1, §25.3.2.1), and DataView.prototype's accessors by the callee's identity (GetViewValue and SetViewValue,
  * §25.3.1.5-6); (#8168) the host's DetachArrayBuffer entry; (#8571) ArrayBuffer.prototype's transfers (§25.1.6.7-8)
- * and (#8692) resize (§25.1.6.5).
+ * and (#8692) resize (§25.1.6.5), (#8929) and SharedArrayBuffer.prototype's grow (§25.2.5.3).
  *
  * This module writes the steps that can run the program's code, in the specification's order (ToNumber of an index, a
  * length or a value, ToBoolean of `littleEndian`); the realm's bodies own every step on the internal slots, the
@@ -16,9 +16,9 @@ import {
   BUFFER_CREATION,
   DATA_VIEW_ACCESSES,
   SHARED_BUFFER_CREATION,
-  BUFFER_RESIZE_METHOD,
+  BUFFER_RESIZE_METHODS,
   MAX_BYTE_LENGTH_KEY,
-  RESIZABLE_BUFFER_CONTRACT,
+  VARYING_BUFFER_CREATION,
   type BufferTransferMethod,
   type DataViewMethod,
   type RealmConstructor,
@@ -43,15 +43,23 @@ import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js"
 import { CARRIER, F64, booleanConst, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /**
- * The buffers that own their bytes: each constructor's brand, the contract that creates its objects, and what
- * its form of varying length is called.
+ * The buffers that own their bytes: each constructor's brand, the contract that creates its objects, what its form of
+ * varying length is called, and the contracts that create and resize an object of that form.
  */
 export const BYTE_BUFFERS = {
-  ArrayBuffer: { brand: REALM_BRAND.arrayBuffer, create: BUFFER_CREATION.ArrayBuffer, varying: "resizable" },
+  ArrayBuffer: {
+    brand: REALM_BRAND.arrayBuffer,
+    create: BUFFER_CREATION.ArrayBuffer,
+    varying: "resizable",
+    createVarying: VARYING_BUFFER_CREATION.ArrayBuffer,
+    resize: "js.object.resize-array-buffer",
+  },
   SharedArrayBuffer: {
     brand: REALM_BRAND.sharedArrayBuffer,
     create: SHARED_BUFFER_CREATION.SharedArrayBuffer,
     varying: "growable",
+    createVarying: VARYING_BUFFER_CREATION.SharedArrayBuffer,
+    resize: "js.object.grow-shared-array-buffer",
   },
 } as const;
 export type ByteBuffer = keyof typeof BYTE_BUFFERS;
@@ -93,8 +101,7 @@ export function unlessUndefined(
 
 /**
  * `new ArrayBuffer(length, options)` or its shared sibling: an options object may ask for a buffer of varying length
- * (GetArrayBufferMaxByteLengthOption, §25.1.3.7), (#8692) which only an ArrayBuffer has, in a program that spells the
- * option.
+ * (GetArrayBufferMaxByteLengthOption, §25.1.3.7), (#8692) in a program that spells the option.
  */
 function byteBuffer(
   b: ObjectStaticBuilders,
@@ -114,8 +121,8 @@ function byteBuffer(
   const object = options === undefined ? undefined : holdsObject(b, instr, options);
   if (object === undefined || object.known === false) return create(result);
   const varies: Arm = (r) =>
-    name === "ArrayBuffer" && b.program.objects.resizableBuffers
-      ? resizableBuffer(b, instr, byteLength, options!, allocate, r)
+    b.program.objects.resizableBuffers
+      ? varyingBuffer(b, instr, name, byteLength, options!, allocate, r)
       : b.abort(instr, `${name} options (a ${varying} buffer)`, r);
   return [...object.instrs, b.branch(object.cond, varies, create, result, CARRIER)];
 }
@@ -132,10 +139,11 @@ function optionalIndex(
   return valueUnlessUndefined(b, instr, value, { absent, present }, result, F64);
 }
 
-/** (#8692) An ArrayBuffer of `byteLength` under the maximum the object `options` names, or of a fixed length. */
-function resizableBuffer(
+/** (#8692) A buffer of `byteLength` under the maximum the object `options` names, or of a fixed length. */
+function varyingBuffer(
   b: ObjectStaticBuilders,
   instr: RealmConstruction,
+  name: ByteBuffer,
   byteLength: IrValueId | undefined,
   options: IrValueId,
   allocate: Allocation,
@@ -151,7 +159,7 @@ function resizableBuffer(
     // §25.1.3.1 step 3 precedes the read of newTarget's `prototype`. False for a maximum of NaN.
     booleanOf("f64.lt", maximum, length, above),
     statementIf(above, rangeError({ ...b, carrier: CARRIER }, "Array buffer allocation failed")),
-    ...allocate((made) => [realmCall(RESIZABLE_BUFFER_CONTRACT, [length, maximum], made)])(result),
+    ...allocate((made) => [realmCall(BYTE_BUFFERS[name].createVarying, [length, maximum], made)])(result),
   ];
 }
 
@@ -237,22 +245,27 @@ export function bufferTransfer(
 }
 
 /**
- * (#8692) `resize(newLength)` on the call's receiver (§25.1.6.5): the TypeError for a buffer of a fixed length, before
- * ToIndex of the length, whose conversion may detach the buffer.
+ * (#8692) `resize(newLength)` on the call's receiver (§25.1.6.5), (#8929) or a shared buffer's `grow` (§25.2.5.3): the
+ * TypeError for a buffer of a fixed length, before ToIndex of the length, whose conversion may detach the buffer.
  */
-export function bufferResize(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+export function bufferResize(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  name: ByteBuffer,
+  result: IrValueId,
+): IrInstr[] {
   const { instr, receiver, args } = call;
-  const resize: Arm = (r) => {
+  const { brand, resize } = BYTE_BUFFERS[name];
+  const resized: Arm = (r) => {
     const byteLength = b.fresh();
     return [
       realmCall("js.object.require-resizable-array-buffer", [receiver]),
       ...toIndex(b, instr, args[0], byteLength),
-      realmCall("js.object.resize-array-buffer", [receiver, byteLength]),
+      realmCall(resize, [receiver, byteLength]),
       b.intrinsic(instr, "js.value.undefined", [], r),
     ];
   };
-  const { brand } = BYTE_BUFFERS.ArrayBuffer;
-  return requireReceiverBrand(b, call, brand, "ArrayBuffer", BUFFER_RESIZE_METHOD, resize, result);
+  return requireReceiverBrand(b, call, brand, name, BUFFER_RESIZE_METHODS[name], resized, result);
 }
 
 /** `new` of the realm's buffer constructor `ctor`; its call without `new` is the TypeError. */
