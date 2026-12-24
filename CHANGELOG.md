@@ -7,7 +7,13 @@
 - Parsed JSON typed with an `interface` behaves as in JavaScript: a missing number is
   `undefined`, `null` stays `null`, and a callback with a typed parameter works
   (default path).
-- With `ir: true`, `console.log` prints objects, arrays, maps, sets and dates as Node does.
+- `console.log` prints objects, arrays, maps, sets, dates and `%s` / `%d` formats as
+  Node does, on both paths. It printed `[object Object]`, or `[object]` under WASI. A
+  program that prints such values grows by about 340 KB (240 KB with `-O3`) and takes
+  some seconds longer to compile. Classes, typed arrays, error stacks and symbol keys
+  are still shortened on the default path.
+- Under WASI, `console.log("caught: " + e.message)` and other text that is known only
+  at run time print the text instead of `[object]`.
 
 ## v0.72.0 - 2026-12-24
 
@@ -68,12 +74,6 @@ and call host APIs from the compiled code, stay on 0.71.0 or use the branch
   type is wrong: a missing member is `undefined`, `null` stays `null`, and
   `JSON.stringify` keeps members that the type does not name. Arrays of objects
   trapped, and optional numbers were `NaN`.
-- `console.log` prints objects, arrays, maps, sets, dates and `%s` / `%d` formats as
-  Node does. It printed `[object Object]`, or `[object]` under WASI. A program that
-  prints such values grows by about 340 KB (240 KB with `-O3`) and takes some seconds
-  longer to compile.
-- Under WASI, `console.log("caught: " + e.message)` and other text that is known only
-  at run time print the text instead of `[object]`.
 - `Object.keys`, `for…in` and spread see the properties of an object that is typed
   with an `interface` and passed on as `any`.
 
@@ -104,10 +104,12 @@ Sources: v0.71.0 from its release notes (snapshot `35d7edf5`), the new figures f
 
 ### Known limits
 
-- **Printed objects are shortened in places.** `console.log` prints a class as a
-  function, a typed array as an array, an `ArrayBuffer` without its bytes, an error
-  without its stack, and no symbol keys. A program that replaces `console.log` or
-  names a variable `console` still prints `[object Object]`.
+- **`--target wasi` prints `[object]`** when `console.log` gets a value whose
+  static type is not a plain string, number or boolean, for example
+  `console.log("caught: " + e.message)`. A few programs that printed correctly
+  with 0.71.0 are affected
+  ([issue 7172](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7172-wasi-console-log-join-object)).
+  Assigning the text to a `const` first avoids it in this example.
 - **The default path still gives wrong answers for some everyday programs**, and
   `ir: true` gets them right:
   - `list.push(...more)` on an array of numbers loses elements, and on an array of
