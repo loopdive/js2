@@ -46,4 +46,5 @@ Acceptance:
 
 - The order of the built-in names is the table's; `NaN`, `Infinity` and `undefined` come after the script's
   declarations. The specification leaves the order of the built-ins open.
-- `Reflect.ownKeys` and `Object.getOwnPropertySymbols` of the global object stay the run-time abort.
+- `Reflect.ownKeys` and `Object.getOwnPropertySymbols` of the global object stay the run-time abort, and so do
+  the names of a global object with an array index as a key.
