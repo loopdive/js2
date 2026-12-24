@@ -363,7 +363,6 @@
         "src/backend/wasmgc/resources/native-errors.ts",
         "src/backend/wasmgc/resources/native-values.ts",
         "src/backend/wasmgc/resources/native-string-number.ts",
-        "src/backend/wasmgc/resources/native-json-reviver.ts",
         "src/backend/wasmgc/resources/native-decimal-binary64.ts",
         "src/backend/wasmgc/resources/native-json-parse.ts",
         "src/backend/wasmgc/resources/native-string-flatten.ts",
@@ -528,7 +527,7 @@
         "src/runtime/wasmgc/values/decimal-fast-binary64.ts",
         "src/runtime/wasmgc/values/decimal-to-binary64.ts",
         "src/runtime/wasmgc/values/json-parse-string.ts",
-        "src/runtime/wasmgc/values/json-reviver-bodies.ts",
+        "src/runtime/wasmgc/values/json-record-bodies.ts",
         "src/runtime/wasmgc/values/json-parse-bodies.ts",
         "src/runtime/wasmgc/values/primitive-layouts.ts",
         "src/runtime/wasmgc/values/number-bodies.ts",
@@ -2218,6 +2217,14 @@
   ],
   "moves": [
     {
+      "from": "src/backend/wasmgc/resources/native-json-reviver.ts",
+      "to": "src/backend/wasmgc/resources/native-json-parse.ts"
+    },
+    {
+      "from": "src/runtime/wasmgc/values/json-reviver-bodies.ts",
+      "to": "src/runtime/wasmgc/values/json-record-bodies.ts"
+    },
+    {
       "from": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
       "to": "src/stdlib/number/exact-decimal.ts"
     },
@@ -3674,11 +3681,6 @@
       "layer": "backend-wasmgc"
     },
     {
-      "path": "src/backend/wasmgc/resources/native-json-reviver.ts",
-      "state": "clean",
-      "layer": "backend-wasmgc"
-    },
-    {
       "path": "src/backend/wasmgc/resources/native-decimal-binary64.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -3824,7 +3826,7 @@
       "layer": "native-runtime"
     },
     {
-      "path": "src/runtime/wasmgc/values/json-reviver-bodies.ts",
+      "path": "src/runtime/wasmgc/values/json-record-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -22590,6 +22592,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-json-parse.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-raw-json.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -22795,6 +22802,11 @@
     },
     {
       "path": "src/shared/contracts/regexp-line-terminator.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/json-parse-record.ts",
       "state": "clean",
       "layer": "foundation"
     },
