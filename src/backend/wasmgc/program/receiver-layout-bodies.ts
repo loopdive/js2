@@ -47,6 +47,8 @@ export interface NativeReceiverSlots {
       readonly isUndefined: number;
       readonly primitive: ReadonlySet<number>;
     };
+    /** The function objects of source closures. `match` answers `source` for exactly these. */
+    readonly closure?: { readonly root: number; readonly match: number; readonly source: number };
     readonly copy?: number;
     readonly copyFour?: number;
     readonly replace?: number;
@@ -87,6 +89,8 @@ export interface NativeReceiverSlots {
   readonly createWithPrototype: number;
   readonly findOwn: number;
   readonly receiver?: number;
+  /** The receiver of sloppy code (`sloppy-receiver-prologue.ts`), if the module holds any. */
+  readonly sloppyReceiver?: number;
   readonly state: number;
   readonly initialize: number;
   readonly object: number;

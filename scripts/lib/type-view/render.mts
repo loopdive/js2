@@ -5,8 +5,8 @@
 import type ts from "typescript";
 import { annotateSource } from "../../../src/ir/text/annotate-source.ts";
 import { ts as api } from "../../../src/ts-api.ts";
-import type { Open } from "./analysis/known.mts";
-import { isFunction } from "./analysis/source-index.mts";
+import type { Open } from "../../../src/ir/analysis/object-flow/known.ts";
+import { isFunction } from "../../../src/ir/analysis/object-flow/source-index.ts";
 import { isShownByFile, type Spot, typeName, type TypeView } from "./spots.mts";
 
 const LEGEND = "//| A type without a note is proven by the compiler alone.\n";

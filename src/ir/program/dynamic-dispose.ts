@@ -5,6 +5,7 @@
  * `[method, this, previous, ...arguments]`, `previous` the resources before it. {@link addDisposableResource} adds a
  * value's own `@@dispose`, {@link resource} any other call; {@link disposeResources} calls each alike.
  */
+import { RESOURCE } from "../../shared/contracts/dynamic-disposal-helper.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { suppressedError } from "./dynamic-error-constructors.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
@@ -17,9 +18,6 @@ import { objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, statementIf } from "./dynamic-value-types.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
-
-/** Where a resource holds what: its arguments follow. */
-const RESOURCE = { method: 0, self: 1, previous: 2, arguments: 3 } as const;
 
 /** The resources of a new DisposeCapability. */
 export const noResources = (result: IrValueId): IrInstr => ({
@@ -39,40 +37,84 @@ export const resource = (
   result: IrValueId,
 ): IrInstr[] => vectorOf(b, [method, self, previous, ...args], result);
 
-/**
- * The method of CreateDisposableResource(`value`, sync-dispose) for a `value` that is neither `undefined` nor `null`:
- * its `@@dispose` (GetDisposeMethod), read once, into `result`; a TypeError where `value` is no Object, or the method
- * is missing or not callable.
- */
-function disposeMethodOf(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
-  const invalid =
-    (message: string): Arm =>
-    (r) =>
-      typeErrorAnswer(b, instr, message, r);
-  const objects = objectKinds(b.kinds.kindsOf(value));
-  const lookup: Arm = (r) => {
-    const [object, key, method] = [b.fresh(), b.fresh(), b.fresh()];
-    b.kinds.learn(object, objects);
-    b.kinds.learn(key, ["symbol"]);
-    const site = { instr, recv: object, key, wellKnown: "dispose", mode: { kind: "read" } } as const;
-    const read = computedMemberAccess(b.memberAccess, site, method);
+const invalidResource =
+  (b: ObjectStaticBuilders, instr: IrInstr, message: string): Arm =>
+  (r) =>
+    typeErrorAnswer(b, instr, message, r);
+
+/** Get(`object`, @@`name`) of a resource into `method`. */
+function readDisposer(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  name: "dispose" | "asyncDispose",
+  method: IrValueId,
+): IrInstr[] {
+  const key = b.fresh();
+  b.kinds.learn(key, ["symbol"]);
+  const site = { instr, recv: object, key, wellKnown: name, mode: { kind: "read" } } as const;
+  return [...wellKnownSymbol(b, name, key), ...computedMemberAccess(b.memberAccess, site, method)];
+}
+
+/** `method`, which `object` holds at @@`name`; a TypeError where it is not callable. */
+const callableDisposer =
+  (b: ObjectStaticBuilders, instr: IrInstr, name: string, method: IrValueId): Arm =>
+  (r) => {
     const callable = b.callable(instr, method);
+    const invalid = invalidResource(b, instr, `Property [Symbol.${name}] of the resource is not a function`);
+    return [...callable.instrs, b.branch(callable.cond, (s) => [carried(method, s)], invalid, r, CARRIER)];
+  };
+
+/** GetDisposeMethod(`object`, sync-dispose): its `@@dispose`, read once; a TypeError where it is missing. */
+const syncDisposer =
+  (b: ObjectStaticBuilders, instr: IrInstr) =>
+  (object: IrValueId): Arm =>
+  (r) => {
+    const method = b.fresh();
+    return [...readDisposer(b, instr, object, "dispose", method), ...callableDisposer(b, instr, "dispose", method)(r)];
+  };
+
+/**
+ * GetDisposeMethod(`object`, async-dispose): its `@@asyncDispose`, or its `@@dispose` where that is `undefined` or `null`,
+ * after `standsIn` has run.
+ */
+const asyncDisposer =
+  (b: ObjectStaticBuilders, instr: IrInstr, standsIn: (object: IrValueId) => IrInstr[]) =>
+  (object: IrValueId): Arm =>
+  (r) => {
+    const [method, missing] = [b.fresh(), b.fresh()];
     return [
-      carried(value, object),
-      ...wellKnownSymbol(b, "dispose", key),
-      ...read,
-      ...callable.instrs,
+      ...readDisposer(b, instr, object, "asyncDispose", method),
+      ...b.anyKind(instr, ["undefined", "null"], method, missing),
       b.branch(
-        callable.cond,
-        (s) => [carried(method, s)],
-        invalid("Property [Symbol.dispose] of the resource is not a function"),
+        missing,
+        (s) => [...standsIn(object), ...syncDisposer(b, instr)(object)(s)],
+        callableDisposer(b, instr, "asyncDispose", method),
         r,
         CARRIER,
       ),
     ];
   };
+
+/**
+ * The method of CreateDisposableResource(`value`) for a `value` that is neither `undefined` nor `null`: what `disposer`
+ * answers for it, into `result`; a TypeError where `value` is no Object.
+ */
+function disposeMethodOf(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  disposer: (object: IrValueId) => Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const objects = objectKinds(b.kinds.kindsOf(value));
+  const lookup: Arm = (r) => {
+    const object = b.fresh();
+    b.kinds.learn(object, objects);
+    return [carried(value, object), ...disposer(object)(r)];
+  };
   const object = b.holds(instr, value, objects);
-  const noObject = invalid("A disposable resource must be an object, null or undefined");
+  const noObject = invalidResource(b, instr, "A disposable resource must be an object, null or undefined");
   return [
     ...object.instrs,
     b.branch(
@@ -101,7 +143,7 @@ export function addDisposableResource(
   const method = b.fresh();
   return [
     ...absent.instrs,
-    statementIf(absent.cond, [], [...disposeMethodOf(b, instr, value, method), ...add(method)]),
+    statementIf(absent.cond, [], [...disposeMethodOf(b, instr, value, syncDisposer(b, instr), method), ...add(method)]),
   ];
 }
 
@@ -208,6 +250,37 @@ export function dynamicResourceAdd(b: ObjectStaticBuilders, instr: Call): IrInst
     readSlot(all, instr.result!, CARRIER),
   ];
 }
+
+/**
+ * `IR_DYN_ASYNC_RESOURCE_ADD(resources, value)`: AddDisposableResource(`value`, async-dispose), whose answer is the
+ * resources with `value`'s. One of `undefined` or `null` has no method, and its disposal only awaits.
+ */
+export function dynamicAsyncResourceAdd(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [resources, value] = instr.args as [IrValueId, IrValueId];
+  const drops = b.slot("drops the disposer's answer", VALUE);
+  const [none, dropped] = [b.fresh(), b.fresh()];
+  const absent = b.holds(instr, value, ["undefined", "null"]);
+  const method = b.fresh();
+  const disposer = asyncDisposer(b, instr, (object) => [writeSlot(drops, object)]);
+  return [
+    noResources(none),
+    writeSlot(drops, none),
+    ...absent.instrs,
+    b.branch(
+      absent.cond,
+      (r) => [carried(none, r)],
+      (r) => disposeMethodOf(b, instr, value, disposer, r),
+      method,
+      CARRIER,
+    ),
+    readSlot(drops, dropped, CARRIER),
+    ...resource(b, resources, method, value, [none, dropped], instr.result!),
+  ];
+}
+
+/** `IR_DYN_SUPPRESSED_ERROR(error, suppressed)`: a new SuppressedError of both. */
+export const dynamicSuppressedError = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  suppressedError(b, instr.args[0]!, instr.args[1]!, instr.result!);
 
 /** `IR_DYN_RESOURCES_DISPOSE(resources)`: DisposeResources of a normal completion. */
 export const dynamicResourcesDispose = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>

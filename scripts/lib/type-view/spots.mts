@@ -5,11 +5,17 @@
 // them erased and none of TypeScript's types.
 import { stripTypeScriptTypes } from "node:module";
 import type ts from "typescript";
+import { type SealedLayouts, sealedLayouts } from "../../../src/ir/analysis/object-flow/sealed-layouts.ts";
 import { ts as api } from "../../../src/ts-api.ts";
-import type { Known } from "./analysis/known.mts";
-import { contradicts, knownTypes } from "./analysis/known-types.mts";
+import { isNumber, type Known, map } from "../../../src/ir/analysis/object-flow/known.ts";
+import { contradicts, knownTypes } from "../../../src/ir/analysis/object-flow/known-types.ts";
 import { type Observation, observeTypes, typeIn } from "./observe.mts";
-import { type Binding, type FunctionNode, isBinding, isFunction } from "./analysis/source-index.mts";
+import {
+  type Binding,
+  type FunctionNode,
+  isBinding,
+  isFunction,
+} from "../../../src/ir/analysis/object-flow/source-index.ts";
 import { withoutTypeScriptTypes } from "./without-typescript.mts";
 
 export type Evidence =
@@ -42,6 +48,8 @@ export interface TypeView {
   readonly spots: readonly Spot[];
   /** The functions the compiler cannot lower, by their start, with its reason. */
   readonly refused: ReadonlyMap<number, string>;
+  /** What each constructor makes, for a compiler that uses all that is known. */
+  readonly layouts: SealedLayouts["all"];
 }
 
 export function viewTypes(fileName: string, text: string): TypeView {
@@ -50,10 +58,11 @@ export function viewTypes(fileName: string, text: string): TypeView {
   const written = observeTypes(fileName, text);
   const inferred = hasAnnotations ? observeTypes(fileName, erased) : written;
   const bare = observeTypes(fileName, erased, withoutTypeScriptTypes);
-  const known = knownTypes(bare.source, bare.checker, bare);
+  const known = knownTypes(bare.source, bare.checker, (node) => typeIn(bare, node));
   const annotations = annotationsOf(written.source);
 
-  const spotOf = (kind: Spot["kind"], node: Spot["node"], what: Known): Spot => {
+  const spotOf = (kind: Spot["kind"], node: Spot["node"], found: Known): Spot => {
+    const what = withoutInt32(found);
     const annotation = kind === "expression" ? undefined : annotations.get(annotationKey(node));
     const given = (types: Observation): string | undefined => {
       const type = typeIn(types, node);
@@ -86,7 +95,7 @@ export function viewTypes(fileName: string, text: string): TypeView {
     api.forEachChild(node, visit);
   };
   visit(bare.source);
-  return { spots, refused: written.refused };
+  return { spots, refused: written.refused, layouts: sealedLayouts(known).all };
 }
 
 const hasResult = (fn: FunctionNode): boolean => !api.isConstructorDeclaration(fn) && !api.isSetAccessorDeclaration(fn);
@@ -96,6 +105,9 @@ const isAny = ({ kind }: ts.TypeNode): boolean =>
 
 /** The file shows the type too, without the evidence it is held for. */
 export const isShownByFile = ({ known, kind, type }: Spot): boolean => !known.open && typeName(known, kind) === type;
+
+/** The same without telling int32 from other numbers. */
+const withoutInt32 = (known: Known): Known => map(known, (type) => (isNumber(type) ? "number" : type));
 
 export function typeName({ types }: Known, kind: Spot["kind"]): string {
   const names = [...new Set([...types].map((type) => (typeof type === "string" ? type : type.name)))].sort(

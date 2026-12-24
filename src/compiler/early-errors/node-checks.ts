@@ -6,14 +6,20 @@
 // Extracted verbatim — the only changes are threading an EarlyErrorContext and
 // importing the shared predicate / rule helpers, so behaviour is identical.
 import { isPrivateNamePosition } from "../../shared/private-names.js";
+import { containsArguments, isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { ts, forEachChild } from "../../ts-api.js";
-import { isResourceDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import {
+  isAwaitUsingDeclarationList,
+  isResourceDeclarationList,
+  isVarDeclarationList,
+} from "../../shared/var-declaration-lists.js";
 import type { EarlyErrorContext } from "./context.js";
+import { refuseMisplacedAwait } from "./misplaced-await.js";
+import { registerModuleNameChecks } from "./module-names.js";
 import { registerRequiredSyntaxChecks } from "./required-syntax.js";
 import {
   collectBindingNames,
   collectBindingNamesWithDuplicateCheck,
-  containsArguments,
   getMemberName,
   hasAsyncModifier,
   hasNewTargetEnvironment,
@@ -34,9 +40,6 @@ import {
   isInsideGeneratorParams,
   isInsideIteration,
   isInsideMethod,
-  isInsideAnyFunction,
-  isInsideNestedFunction,
-  isPropertyKeyName,
   isInvalidAssignmentTarget,
   isStatementPosition,
   isStrictMode,
@@ -532,6 +535,7 @@ on([ts.SyntaxKind.SourceFile, ts.SyntaxKind.Block], (ctx, node) => {
 });
 
 registerRequiredSyntaxChecks(on);
+registerModuleNameChecks(on);
 
 // Check 'with' statement — SyntaxError in strict mode (all modules are strict)
 on([ts.SyntaxKind.WithStatement], (ctx, node) => {
@@ -1661,38 +1665,7 @@ on([ts.SyntaxKind.AwaitExpression], (ctx, node) => {
         }
       }
     }
-    // ES spec: ClassStaticBlockBody: "It is a Syntax Error if ContainsAwait
-    // of ClassStaticBlockStatementList is true." This means a real AwaitExpression
-    // (not just the identifier 'await') inside a static block is always invalid,
-    // even if the static block is nested inside an async function.
-    if (isInsideClassStaticBlock(node)) {
-      ctx.addError(node, "'await' is not allowed in class static initialization blocks");
-    }
-    // ES spec: AwaitExpression is only valid in async functions or module top-level.
-    // In module context, TypeScript may produce AwaitExpression for `await 1` inside
-    // a regular (non-async) function. That's a SyntaxError per ES spec because the
-    // function uses [~Await] formal parameters/body.
-    // NOTE: We use isInsideNestedFunction (not isInsideAnyFunction) to avoid false
-    // positives from the test262 runner, which wraps module code in
-    // `export function test() { ... }`. Code at "module top level" in tests thus
-    // appears inside test() (1 function deep). Real nested functions like
-    // `function fn() { await 0; }` inside the wrapper are 2+ levels deep.
-    // See the same trade-off comment at line ~1492 (import/export in invalid positions).
-    // (#6491 r2) …and the depth-2 heuristic above is exactly what hid the four
-    // `module-code/top-level-await/syntax/early-does-not-propagate-to-fn-*`
-    // rows: `function fn() { await 0; }` at a MODULE's top level is ONE
-    // function deep, so the guard that exists to tolerate the synthetic
-    // `export function test() { … }` wrapper skipped it. Under an EXPLICIT
-    // module goal that wrapper is not in play (those rows are assembled as real
-    // top-level module code), and the spec rule is unconditional: a
-    // non-async function's body and parameters are [~Await], so an
-    // AwaitExpression anywhere inside one is a SyntaxError no matter how deep
-    // it sits. Top-level `await` with NO enclosing function stays legal — that
-    // is top-level await, which is the point of these rows' fixture.
-    const insideNonAsyncFunction = ctx.moduleGoal ? isInsideAnyFunction(node) : isInsideNestedFunction(node);
-    if (!isInsideAsyncFunction(node) && !isInsideClassStaticBlock(node) && insideNonAsyncFunction) {
-      ctx.addError(node, "'await' expressions are only allowed in async functions");
-    }
+    refuseMisplacedAwait(ctx, node, "'await'");
   }
 });
 
@@ -1779,36 +1752,6 @@ on(
     }
   },
 );
-
-// ── Escaped reserved/contextual keywords in export/import ──────
-// ES spec: It is a SyntaxError if the source text of an IdentifierName
-// in keyword position contains a UnicodeEscapeSequence.
-// Covers: `export { x \u0061s y }`, `export { x as \u0064efault }`,
-//         `export {} \u0066rom "./x"`, etc.
-on([ts.SyntaxKind.ExportDeclaration, ts.SyntaxKind.ImportDeclaration], (ctx, node) => {
-  if (ts.isExportDeclaration(node) || ts.isImportDeclaration(node)) {
-    const nodeStart = node.getStart(ctx.sourceFile);
-    const nodeText = ctx.sourceFile.text.substring(nodeStart, node.end);
-    if (nodeText.includes("\\u")) {
-      ctx.addError(node, "Keyword must not contain escaped characters");
-    }
-  }
-});
-
-on([ts.SyntaxKind.ExportSpecifier], (ctx, node) => {
-  if (ts.isExportSpecifier(node)) {
-    // Check the exported name and the local name for escaped keywords
-    const checkEscape = (n: ts.Identifier | ts.StringLiteral) => {
-      const s = n.getStart(ctx.sourceFile);
-      const raw = ctx.sourceFile.text.substring(s, s + n.text.length + 10);
-      if (raw.includes("\\u")) {
-        ctx.addError(n, "Keyword must not contain escaped characters");
-      }
-    };
-    checkEscape(node.name);
-    if (node.propertyName) checkEscape(node.propertyName);
-  }
-});
 
 // ── import/export in invalid positions ──────────────────────────
 // NOTE: These checks are intentionally REMOVED (#952).
@@ -2175,7 +2118,7 @@ on([ts.SyntaxKind.VariableStatement], (ctx, node) => {
       ctx.addError(node, "Using declarations cannot appear directly in switch case/default statement lists");
     }
     if (ts.isSourceFile(parent) && !ts.isExternalModule(parent)) {
-      const isAwaitUsing = (node.declarationList.flags & ts.NodeFlags.AwaitUsing) === ts.NodeFlags.AwaitUsing;
+      const isAwaitUsing = isAwaitUsingDeclarationList(node.declarationList);
       ctx.addError(
         node,
         isAwaitUsing
@@ -2192,6 +2135,7 @@ on([ts.SyntaxKind.VariableStatement], (ctx, node) => {
 // Each binding must also have an initializer (using is always IsConstantDeclaration), which a for-of head has none of.
 on([ts.SyntaxKind.VariableDeclarationList], (ctx, node) => {
   if (!ts.isVariableDeclarationList(node) || !isResourceDeclarationList(node)) return;
+  if (isAwaitUsingDeclarationList(node)) refuseMisplacedAwait(ctx, node, "'await using'");
   const bindsElements = ts.isForOfStatement(node.parent) || ts.isForInStatement(node.parent);
   for (const decl of node.declarations) {
     if (!ts.isIdentifier(decl.name)) {

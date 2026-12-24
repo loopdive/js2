@@ -171,9 +171,8 @@ Object.defineProperty(own, k, { value: 31 });
 var out = e.message + ":" + String(get(own, k));`,
     ],
     [
-      "the Error constructor's V8 statics",
-      `function get(r, k) { return r[k]; }
-var out = typeof get(Error, "captureStackTrace") + typeof get(Error, "stackTraceLimit");`,
+      "the Error constructor's V8 static that the realm does not hold",
+      `function get(r, k) { return r[k]; } var out = typeof get(Error, "prepareStackTrace");`,
     ],
     [
       "a write of an error's V8 stack",

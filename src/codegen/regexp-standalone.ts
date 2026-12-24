@@ -55,11 +55,10 @@ import {
 } from "./native-regex.js";
 import { buildIndexedAnchoredLiteralAltProgram } from "./regex-anchored-alt-index.js";
 import type { CompiledRegex } from "../regexp-compiler/bytecode.js";
-import { compilePattern } from "../regexp-compiler/compile.js";
 import {
-  compileStaticRegExpPair,
-  compileStaticRegExpPairNoHostCheck,
-  staticRegExpPairEngineCompiles,
+  compileNumberedRegExpPair,
+  compileNumberedRegExpPairNoHostCheck,
+  numberedRegExpPairEngineCompiles,
   staticRegExpPairSyntaxError,
 } from "../regexp-compiler/static-pair.js";
 import { pushRegexI32Array } from "./regex/wasm-array-literal.js";
@@ -244,7 +243,7 @@ export function usesNativeRegExpProvider(ctx: CodegenContext): boolean {
 
 function reportStandaloneRegExpUnsupported(ctx: CodegenContext, node: ts.Node | undefined, detail: string): void {
   // invariant (producer-promise): the IR's `extern.regex` wrapper (`ensureIrRegExpLiteralHelper`) has no source
-  // node, and selection admitted only a pattern `staticRegExpPairCompiles` accepts — #7106 lever R.
+  // node, and selection admitted only a pattern `numberedRegExpPairCompiles` accepts — #7106 lever R.
   if (node === undefined) throw new Error(`standalone RegExp wrapper reached an unsupported ${detail}`);
   reportError(
     ctx,
@@ -642,7 +641,7 @@ interface FoldWidening {
 const widenedFoldCompilable = new Map<string, boolean>();
 
 /**
- * (#5404) {@link staticRegExpPairEngineCompiles} for the gate on a widened fold
+ * (#5404) {@link numberedRegExpPairEngineCompiles} for the gate on a widened fold
  * (see {@link FoldWidening}), memoised: every lowering query re-folds the same
  * composed pattern and trial-compiles it again, and the polyfill composes a
  * dozen grammars out of shared fragments.
@@ -651,7 +650,7 @@ function nativeRegExpPatternCompiles(pattern: string, flags: string): boolean {
   const key = `${flags}\0${pattern}`;
   const memo = widenedFoldCompilable.get(key);
   if (memo !== undefined) return memo;
-  const ok = staticRegExpPairEngineCompiles(pattern, flags);
+  const ok = numberedRegExpPairEngineCompiles(pattern, flags);
   widenedFoldCompilable.set(key, ok);
   return ok;
 }
@@ -949,7 +948,7 @@ function compileStaticStandaloneRegExp(
   flags: string,
   node: ts.Node | undefined,
 ): CompiledRegex | null {
-  const build = compileStaticRegExpPair(pattern, flags);
+  const build = compileNumberedRegExpPair(pattern, flags);
   if ("program" in build) return build.program;
   reportStandaloneRegExpUnsupported(ctx, node, build.refusal);
   return null;
@@ -970,13 +969,16 @@ export function staticRegExpGroupMeta(
   expr: ts.Expression,
 ): { groupNames: ReadonlyMap<string, number>; flags: number; nGroups: number } | null {
   const meta = staticRegExpPatternFlags(ctx, expr);
-  if (meta === null) return null;
+  return meta === null ? null : numberedGroupMeta(meta.pattern, meta.flags);
+}
+
+function numberedGroupMeta(pattern: string, flags: string): ReturnType<typeof staticRegExpGroupMeta> {
   try {
     // No u/v host verdict: legacy reads a host-invalid u/v pair's groups too, and dropping them changes output.
-    const build = compileStaticRegExpPairNoHostCheck(meta.pattern, meta.flags);
+    const build = compileNumberedRegExpPairNoHostCheck(pattern, flags);
     if (!("program" in build)) return null;
-    const { groupNames, flags, nGroups } = build.program;
-    return { groupNames, flags, nGroups };
+    const { groupNames, flags: flagBits, nGroups } = build.program;
+    return { groupNames, flags: flagBits, nGroups };
   } catch {
     return null;
   }
@@ -986,12 +988,7 @@ export function staticRegExpGroupNames(ctx: CodegenContext, expr: ts.Expression)
   const full = staticRegExpGroupMeta(ctx, expr);
   if (full !== null) return full.groupNames;
   const pattern = staticRegExpPatternFlags(ctx, expr, 0, true)?.pattern;
-  if (pattern === undefined) return null;
-  try {
-    return compilePattern(pattern, 0).groupNames;
-  } catch {
-    return null;
-  }
+  return pattern === undefined ? null : (numberedGroupMeta(pattern, "")?.groupNames ?? null);
 }
 
 /**
@@ -2465,7 +2462,7 @@ function emitFiniteRegExpPatternDispatch(
     { op: "local.get", index: flagsLocal },
     { op: "call", funcIdx: dynamicCompilerIdx },
   ];
-  const supported = candidates.filter((candidate) => staticRegExpPairEngineCompiles(candidate, flags));
+  const supported = candidates.filter((candidate) => numberedRegExpPairEngineCompiles(candidate, flags));
   for (let index = supported.length - 1; index >= 0; index--) {
     const candidate = supported[index]!;
     const savedBody = fctx.body;

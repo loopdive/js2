@@ -595,6 +595,8 @@ export interface IrFromAstResolver
     VectorNumberResolver {
   /** Exact complete-source proof of a local closure's primordial call/apply member. */
   sourceClosureInvocation?(expression: ts.CallExpression): SourceClosureInvocationPlan | undefined;
+  /** (#8894) The program's function for the `import()` calls of the source that holds `call`, one of them. */
+  importCall?(call: ts.CallExpression): IrFuncRef | undefined;
   /** Exact higher-order parameter certified by the complete source invocation proof. */
   sourceClosureCallableParameter?(node: ts.FunctionTypeNode): boolean;
   /** (#7106 A2c) The runtime-eval function a certified global eval calls; absent: no provider (#7363, Prepared). */

@@ -28,16 +28,17 @@ interface Helper {
   keys: Map<number, number | null>;
 }
 
-// Match the registered native receiver only. Before context forwarding it
-// loads the current receiver with no argument; the explicit form takes one
-// local. Neither ABI licenses substituting the argument for the call result.
+// Match the registered receiver functions only: the strict one, or the sloppy one that a program without receiver
+// layouts can have (`sloppy-receiver-prologue.ts`). Before context forwarding the strict one loads the current receiver
+// with no argument; the explicit form takes one local. Neither ABI licenses substituting the argument for the call
+// result.
 export function receiverPrologue(
   mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   types = indexPhysicalTypes(mod.types).entries,
 ) {
-  const target = slots.receiver;
-  const fn = target !== undefined && !mod.imports.length ? mod.functions[target] : undefined;
+  const strict = slots.receiver;
+  const fn = strict !== undefined && !mod.imports.length ? mod.functions[strict] : undefined;
   const sig = fn && types[fn.typeIdx]?.definition;
   if (
     sig?.kind !== "func" ||
@@ -52,8 +53,10 @@ export function receiverPrologue(
     if (arity === 1 && body[0]?.op !== "local.get") return;
     const call = body[arity],
       save = body[arity + 1];
-    if (call?.op === "call" && physicalFunctionIndex(mod, call.funcIdx) === target && save?.op === "local.set")
-      return { index: save.index, end: arity + 2 };
+    if (call?.op !== "call" || save?.op !== "local.set") return;
+    const target = physicalFunctionIndex(mod, call.funcIdx);
+    const sloppy = target === slots.sloppyReceiver;
+    if (sloppy || target === strict) return { index: save.index, end: arity + 2, sloppy };
   };
 }
 

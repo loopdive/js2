@@ -4,38 +4,14 @@
  * call gives a number is one. Each program runs on both backends against the same source in the JS engine. The second
  * table holds programs that see more of the array than its numbers, which keep the realm's.
  */
-import { createContext, runInContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { compileMulti } from "../src/test262/test262-prepared-entry.js";
-import { laneOptions } from "./helpers/backend-parity.js";
 import type { Backend } from "./helpers/neutral-programs.js";
-import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
-
-async function build(source: string, backend: Backend) {
-  await yieldToRpc();
-  const result = await compileMulti({ "main.js": source }, "main.js", {
-    ...laneOptions(backend),
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    wholeProgram: { kind: "prepared-program-required", version: 1 },
-  });
-  if (!result.success) throw new Error(result.errors.map(({ message }) => message).join("\n"));
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
-  (exports.__module_init as (() => void) | undefined)?.();
-  // Only a realm that makes a typed array or an array has its methods.
-  return {
-    value: (exports.run as () => number)(),
-    bytes: result.binary.length,
-    realm: ["BYTES_PER_ELEMENT", "Array.prototype."].some((name) => Buffer.from(result.binary).includes(name)),
-  };
-}
-
-const expected = (source: string): number =>
-  Number(runInContext(`"use strict";\n${source.replace(/export /g, "")}\nrun()`, createContext({})));
-
-type Program = readonly [module: string, body: string];
-const sourceOf = ([module, body]: Program): string =>
-  `let started = 0;\n${module}\nstarted++;\nfunction body() { ${body} }\nexport function run() { return +body(); }`;
+import {
+  buildNumberProgram as build,
+  expectedNumber as expected,
+  type NumberProgram as Program,
+  numberProgramSource as sourceOf,
+} from "./helpers/number-programs.js";
 
 const BUFFERS: Record<string, Program> = {
   "stores wrap to a signed byte": [
@@ -166,7 +142,7 @@ const REALM: Record<string, Program> = {
     `X[1] = 5; return sum(X);`,
   ],
   "it has another name": [`const X = new Int32Array(4); const Y = X;`, `Y[1] = 5; return X[1] * 1;`],
-  "a method": [`const X = new Int32Array(4);`, `X.fill(3); return X[1] * 1;`],
+  "a method": [`const X = new Int32Array(4);`, `X[0] = 3; X.reverse(); return X[3] * 1;`],
   "a key that may be a string": [`const X = new Int32Array(4); const k = ["length"];`, `return X[k[0]];`],
   "a store at a missing element": [
     `const X = new Int32Array(4); const Y = new Int32Array(2);`,

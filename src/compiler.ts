@@ -570,11 +570,21 @@ export function sourceFailsCompileGates(
   options: CompileOptions,
 ): boolean {
   return (
+    sourceFailsToParse(source, ast, options) ||
+    ast.diagnostics.some((d) => d.file === source && isHardTypeScriptDiagnostic(d, ast.checker))
+  );
+}
+
+/** The gates that answer a SyntaxError of the language (§16.1.5, §16.2.1.7.1 ParseModule), not one of TypeScript. */
+export function sourceFailsToParse(
+  source: ts.SourceFile,
+  ast: Pick<MultiTypedAST, "syntacticDiagnostics">,
+  options: CompileOptions,
+): boolean {
+  return (
     ast.syntacticDiagnostics.some(
       (d) => d.category === 1 && d.file === source && !TOLERATED_SYNTAX_CODES.has(d.code),
-    ) ||
-    ast.diagnostics.some((d) => d.file === source && isHardTypeScriptDiagnostic(d, ast.checker)) ||
-    sourceEarlyErrors(source, options).some((error) => error.severity !== "warning")
+    ) || sourceEarlyErrors(source, options).some((error) => error.severity !== "warning")
   );
 }
 
@@ -1167,7 +1177,11 @@ function runPipeline(input: PipelineInput): CompileResult {
  * abort-body policy (#7354 U, `ir/control-flow/abort-bodies.ts`) and records its functions.
  */
 export function runPreparedIrPipelinePresentation(
-  input: PipelineInput & Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources">,
+  input: PipelineInput &
+    Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources"> & {
+      /** (#8894) The modules an `import()` of a single-source program may load. */
+      readonly importableModules?: readonly ts.SourceFile[];
+    },
   unlowerableBodies?: AbortBodies,
 ): PreparedIrPipelinePresentationResult {
   const snapshot = { ...input, options: freezePreparedIrValue(input.options) as CompileOptions };
@@ -1204,18 +1218,19 @@ export function runPreparedIrPipelinePresentation(
   const backendOptions = preparedBackendOptions(options, targetProfile.backend, target);
   const prepared = prepareIrProgramPresentation({
     preparation: {
-      // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names and the sources of its
-      // literal dynamic-code sites.
+      // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names, the modules it may
+      // import and the sources of its literal dynamic-code sites.
       sourceFiles: multiAst?.sourceFiles ?? [
         entryAst.sourceFile,
         ...snapshot.userSourceFiles.filter(isLibrarySource),
+        ...(snapshot.importableModules ?? []),
         ...(snapshot.literalDynamicCodeSources ?? []).map((row) => row.source),
       ],
       entrySource: entryAst.sourceFile,
       checker: entryAst.checker,
       policy: preparedPresentationPolicy(backendOptions.backend, target),
       deferTopLevelInit: options.deferTopLevelInit === true,
-      ...preparedSourceOptions(options, backendOptions),
+      ...preparedSourceOptions(options, backendOptions, entryAst.sourceFile),
       unlowerableBodies,
       literalDynamicCodeSources: snapshot.literalDynamicCodeSources,
     },

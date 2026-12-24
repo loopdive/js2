@@ -1,23 +1,44 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { ANY_OBJECT, COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { closedScalarInterface, projectionRewriter } from "./closed-projection.js";
-import { preservesProjectedTypeIdentities } from "./canonical-gc-types.js";
+import { closedScalarInterface } from "./closed-projection.js";
+import { retypeCode, retypeDefinition } from "./retype-module.js";
+import { keepsTypeIdentities } from "./type-identities.js";
 
 const EQ: ValType = { kind: "eqref" };
 const carrier = (heap: number) => heap === COMPARABLE_OBJECT || heap === ANY_OBJECT;
 
-/** In a closed module the general GC hierarchy can only receive local GC structs,
- * arrays, i31s or null. Function and exception references are disjoint, and the
- * extern conversion would be the only way to manufacture another anyref. */
+/** The operands and the comparison of `value is comparable or null ? value === other : ...`, whose test always holds.
+ * Only a straight line is inlined, so no branch loses its target, and the consumed load has no effect. */
+function certainComparison(op: NeutralInstr, out: readonly NeutralInstr[]): NeutralInstr[] | undefined {
+  const test = out.at(-1);
+  if (
+    op.op !== "if" ||
+    op.blockType.kind !== "val" ||
+    op.blockType.type.kind !== "i32" ||
+    test?.op !== "object.is" ||
+    !test.nullable ||
+    !carrier(test.type) ||
+    out.at(-2)?.op !== "local.get"
+  )
+    return;
+  const [left, right, same, more] = op.then;
+  return left?.op === "local.get" && right?.op === "local.get" && same?.op === "object.same" && !more
+    ? op.then
+    : undefined;
+}
+
+/**
+ * Type every JavaScript value of a closed module `eqref` instead of `anyref`, and drop the tests that then always hold.
+ * (#8871) The general GC hierarchy can only receive the module's own structs, arrays and i31s, or null. Function and
+ * exception references are disjoint, and the extern conversion would be the only way to manufacture another anyref. An
+ * engine cannot tell from `anyref`, so each `ref.test` of a type with subtypes first asked whether the reference is a
+ * Wasm object at all. The passes before this one recognize the carrier by its kind `anyref`.
+ */
 export function projectClosedEqref<M extends PhysicalModuleStorage<NeutralInstr>>(mod: M): M {
   const boundary = closedScalarInterface(mod);
   if (!boundary) return mod;
-  const { publicTypes, functionType } = boundary;
-  const addressTaken = new Set<number>();
   let eligible = true;
   let changed = false;
   function value(t: ValType): ValType {
@@ -31,90 +52,25 @@ export function projectClosedEqref<M extends PhysicalModuleStorage<NeutralInstr>
     changed = true;
     return EQ;
   }
-  function definition(t: TypeDef): TypeDef {
-    switch (t.kind) {
-      case "func":
-        return { ...t, params: t.params.map(value), results: t.results.map(value) };
-      case "array":
-        return { ...t, element: value(t.element) };
-      case "struct":
-        return { ...t, fields: t.fields.map((f) => ({ ...f, type: value(f.type) })) };
-      case "sub":
-        return { ...t, type: definition(t.type) as typeof t.type };
-      case "rec":
-        return { ...t, types: t.types.map(definition) };
-    }
-  }
 
-  const types = mod.types.map(definition);
+  const types = mod.types.map((type) => retypeDefinition(type, value));
   if (!eligible) return mod;
-  const roots = [
-    ...mod.functions.map((f) => f.body),
-    ...mod.globals.map((g) => g.init),
-    ...mod.elements.map((e) => e.offset),
-  ];
-  const seen = new WeakSet<NeutralInstr[]>();
-  for (const root of roots)
-    walkInstructionDag(
-      root,
-      (op) => {
-        if (op.op === "value.to_object" || op.op === "value.from_object" || op.op === "value.null") eligible = false;
-        if (op.op === "function.value") addressTaken.add(functionType(op.function));
-      },
-      seen,
-    );
-  if (!eligible) return mod;
-  for (const { funcIndices } of mod.elements) for (const index of funcIndices) addressTaken.add(functionType(index));
-
-  const body = projectionRewriter((current, child) => {
-    const out: NeutralInstr[] = [];
-    for (const instruction of current) {
-      let op = instruction;
-      // A projected eqref always passes the nullable test. Only inline
-      // a straight-line comparison, so no branch loses its target. The
-      // consumed operand must itself be a removable, effect-free load.
-      const test = out.at(-1);
-      if (
-        op.op === "if" &&
-        op.blockType.kind === "val" &&
-        op.blockType.type.kind === "i32" &&
-        test?.op === "object.is" &&
-        test.nullable &&
-        out.at(-2)?.op === "local.get"
-      ) {
-        const yes = child(op.then);
-        if (
-          yes.length === 3 &&
-          yes[0]?.op === "local.get" &&
-          yes[1]?.op === "local.get" &&
-          yes[2]?.op === "object.same"
-        ) {
-          changed = true;
-          out.splice(-2, 2, ...yes);
-          continue;
-        }
-      }
-      if ("blockType" in op && op.blockType.kind === "val")
-        op = { ...op, blockType: { kind: "val", type: value(op.blockType.type) } };
-      if ((op.op === "object.as" || (op.op === "object.is" && !op.nullable)) && carrier(op.type)) {
-        changed = true;
-        if (op.op === "object.is") out.push({ op: "object.is_null" }, { op: "i32.eqz" });
-        else if (op.op === "object.as" && !op.nullable) out.push({ op: "object.non_null" });
-      } else if (op.op === "object.null" && (op.type ?? ANY_OBJECT) === ANY_OBJECT) {
-        changed = true;
-        out.push({ op: "object.null", type: COMPARABLE_OBJECT });
-      } else out.push(rewriteChildren(op, child));
+  const code = retypeCode(mod, value, (op, out) => {
+    const comparison = certainComparison(op, out);
+    if (comparison) out.splice(-2, 2, ...comparison);
+    else if (op.op === "object.is" && !op.nullable && carrier(op.type))
+      out.push({ op: "object.is_null" }, { op: "i32.eqz" });
+    else if (op.op === "object.as" && carrier(op.type)) {
+      if (!op.nullable) out.push({ op: "object.non_null" });
+    } else if (op.op === "object.null" && (op.type ?? ANY_OBJECT) === ANY_OBJECT)
+      out.push({ op: "object.null", type: COMPARABLE_OBJECT });
+    else {
+      if (op.op === "value.to_object" || op.op === "value.from_object" || op.op === "value.null") eligible = false;
+      out.push(op);
+      return;
     }
-    return out;
+    changed = true;
   });
-  const functions = mod.functions.map((f) => ({
-    ...f,
-    locals: f.locals.map((local) => ({ ...local, type: value(local.type) })),
-    body: body(f.body),
-  }));
-  const globals = mod.globals.map((g) => ({ ...g, type: value(g.type), init: body(g.init) }));
-  const elements = mod.elements.map((e) => ({ ...e, offset: body(e.offset) }));
-  if (!eligible || !changed || !preservesProjectedTypeIdentities(mod.types, types, publicTypes, addressTaken))
-    return mod;
-  return { ...mod, types, functions, globals, elements };
+  if (!eligible || !changed || !keepsTypeIdentities(mod, types, boundary.publicTypes)) return mod;
+  return { ...mod, types, ...code };
 }
