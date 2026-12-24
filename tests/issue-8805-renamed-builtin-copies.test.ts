@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import ts from "typescript";
-import { renamedBuiltinNames } from "../src/ir/objects/renamed-builtin-names.js";
+import { listedBuiltinNames } from "../src/ir/objects/renamed-builtin-names.js";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -137,7 +137,7 @@ it(
 
 it("takes the name behind a prefix, and nothing of a built-in's own name", () => {
   const names = (source: string) => [
-    ...renamedBuiltinNames([ts.createSourceFile("a.js", source, ts.ScriptTarget.Latest, true)]),
+    ...listedBuiltinNames([ts.createSourceFile("a.js", source, ts.ScriptTarget.Latest, true)], false),
   ];
   expect(
     names(

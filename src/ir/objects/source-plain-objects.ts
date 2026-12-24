@@ -270,6 +270,22 @@ function isWrittenObject(node: ts.Identifier): boolean {
 const namedConstructor = (callee: ts.Expression): RealmConstructor | undefined =>
   ts.isIdentifier(callee) ? realmConstructorId(callee.text) : undefined;
 
+/**
+ * The built-in whose objects `node` may make with another prototype: the {@link newTargetCallee} is spelled like it and
+ * `mayHold` it, as the global or, (#8983) where the source reads that off the global object by name, as a local
+ * (`const { Map } = primordials`). `Reflect.construct(RegExp, …)` is not served.
+ */
+function newTargetConstructor(
+  node: ts.Node,
+  mayHold: (name: ts.Identifier) => boolean,
+): HeritageConstructor | undefined {
+  const callee = newTargetCallee(node);
+  if (callee === undefined || !ts.isIdentifier(callee)) return undefined;
+  const builtin = namedConstructor(callee);
+  if (builtin === undefined || !isHeritageConstructor(builtin) || !mayHold(callee)) return undefined;
+  return builtin.family === "regexp" && ts.isCallExpression(node) ? undefined : builtin;
+}
+
 /** Whether `ctor` runs GetIterator on an argument. */
 const iteratesArgument = (ctor: RealmConstructor | undefined): boolean =>
   ctor?.family === "collection" || isTypedArrayFamily(ctor?.family) || ctor?.name === "AggregateError";
@@ -302,10 +318,6 @@ const newTargetCallee = (node: ts.Node): ts.Expression | undefined =>
 /** (#8167) Whether the class has a heritage other than `null`. */
 const derives = (node: ts.ClassLikeDeclaration): boolean =>
   (classHeritage(node)?.kind ?? ts.SyntaxKind.NullKeyword) !== ts.SyntaxKind.NullKeyword;
-
-/** Whether `node` makes `builtin`'s objects with another prototype: `Reflect.construct(RegExp, …)` is not served. */
-const takesNewTarget = (node: ts.Node, builtin: RealmConstructor): builtin is HeritageConstructor =>
-  isHeritageConstructor(builtin) && (builtin.family !== "regexp" || !ts.isCallExpression(node));
 
 /** The constructor whose object `node` may make from an argument: a `new`'s, or a {@link newTargetCallee}. */
 const argumentConstructor = (node: ts.Node): ts.Expression | undefined =>
@@ -755,9 +767,8 @@ export function programObjects(
       delegatesYield ||= isSyncDelegation(node);
     }
     derivedClasses ||= ts.isClassLike(node) && derives(node);
-    const callee = newTargetCallee(node);
-    const builtin = callee && ts.isIdentifier(callee) ? realmRead(callee)?.ctor : undefined;
-    if (builtin && takesNewTarget(node, builtin)) newTargetConstructors.add(builtin);
+    const builtin = newTargetConstructor(node, (name) => readsGlobal(name.text) || realmRead(name) !== undefined);
+    if (builtin) newTargetConstructors.add(builtin);
     if (ts.isRegularExpressionLiteral(node))
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
     const use = ctor && constructorUse(node as ts.Identifier, read?.member);
