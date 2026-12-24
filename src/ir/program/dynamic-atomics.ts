@@ -118,6 +118,15 @@ function revalidate(b: ObjectStaticBuilders, { typedArray, index }: AtomicElemen
   ];
 }
 
+/**
+ * The arguments of the function `name` on an element, after (#4365) the host's other agents ran ({@link letAgentsRun}):
+ * an atomic operation is where they may.
+ */
+function elementArguments(b: ObjectStaticBuilders, instr: IrInstr, name: AtomicsMethod, args: readonly IrValueId[]) {
+  const padded = paddedArguments(b, instr, args, ATOMICS_METHODS[name].length);
+  return { instrs: [...letAgentsRun(b, instr), ...padded.instrs], values: padded.values };
+}
+
 /** The function `name`: `steps` over the element its first two arguments name and the arguments after them. */
 const onElement =
   (
@@ -131,7 +140,7 @@ const onElement =
     elements: readonly ElementConstructor[] = INTEGER_ELEMENTS,
   ): Algorithm =>
   (b, { instr, args }, result) => {
-    const padded = paddedArguments(b, instr, args, ATOMICS_METHODS[name].length);
+    const padded = elementArguments(b, instr, name, args);
     const [typedArray, requested, ...operands] = padded.values as [IrValueId, IrValueId, ...IrValueId[]];
     return [
       ...padded.instrs,
@@ -304,7 +313,7 @@ function toTimeout(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, re
 const doWait =
   (name: "wait" | "waitAsync", { answer, suspend }: WaitMode): Algorithm =>
   (b, { instr, args }, result) => {
-    const padded = paddedArguments(b, instr, args, ATOMICS_METHODS[name].length);
+    const padded = elementArguments(b, instr, name, args);
     const [typedArray, requested, value, limit] = padded.values as [IrValueId, IrValueId, IrValueId, IrValueId];
     const onIndex =
       (type: IrValueId, index: IrValueId) =>
@@ -375,7 +384,7 @@ const notify = onElement(
 const pause: Algorithm = (b, { instr }, result) => [b.intrinsic(instr, "js.value.undefined", [], result)];
 
 /** The functions of the Atomics object, by name. */
-const ALGORITHMS: Readonly<Record<AtomicsMethod, Algorithm>> = {
+export const ATOMICS_ALGORITHMS: Readonly<Record<AtomicsMethod, Algorithm>> = {
   add: readModifyWrite("add", "add"),
   and: readModifyWrite("and", "and"),
   compareExchange,
@@ -391,11 +400,3 @@ const ALGORITHMS: Readonly<Record<AtomicsMethod, Algorithm>> = {
   waitAsync: doWait("waitAsync", promised),
   xor: readModifyWrite("xor", "xor"),
 };
-
-/** (#4365) Each function, where the host runs other agents, lets them run first: an atomic operation is where they may. */
-export const ATOMICS_ALGORITHMS = Object.fromEntries(
-  Object.entries(ALGORITHMS).map(([name, algorithm]): [string, Algorithm] => [
-    name,
-    (b, call, result) => [...letAgentsRun(b, call.instr), ...algorithm(b, call, result)],
-  ]),
-) as Readonly<Record<AtomicsMethod, Algorithm>>;

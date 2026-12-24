@@ -23650,6 +23650,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/test262-agent-entries.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/ir/program/dynamic-agent-waiters.ts",
       "state": "clean",
       "layer": "ir-program"

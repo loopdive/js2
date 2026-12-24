@@ -4,10 +4,11 @@
 // run by the host's scheduler (tests/test262-agent-runtime.js) over the realm's waiters. Each Test262 file gets the
 // verdict Node gives with real agents (worker threads, tests/helpers/test262-node-agents.cjs).
 
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/test262/test262-prepared-entry.js";
@@ -57,6 +58,13 @@ describe("#4365 agent texts as programs with numeric holes", () => {
     expect(programs("`var yield = 1;`")).toBe(0);
     expect(programs("`function f() { return this; } f();`")).toBe(1);
   });
+
+  it("refuses a text that names a binding of the main program or the global object", () => {
+    expect(programs("`$262.agent.report(typeof secret);`")).toBe(0);
+    expect(programs("`globalThis.fromAgent = 1;`")).toBe(0);
+    expect(programs("`var s = new Int32Array(4); $262.agent.report(s.length);`")).toBe(1);
+    expect(programs("`label: for (const k of [1]) { $262.agent.report({ k, v: k }.v); break label; }`")).toBe(1);
+  });
 });
 
 /** The verdict of `body` on the Prepared path: `pass`, or `fail` with the message of what it threw. */
@@ -81,11 +89,15 @@ async function preparedVerdict(body: string): Promise<string> {
   return printed.find((line) => line.startsWith("fail ")) ?? "pass";
 }
 
-/** The verdict of `body` on Node with worker-thread agents. */
-function nodeVerdict(name: string, body: string): string {
+/** The verdict of `body` on Node with worker-thread agents, run apart so that the worker stays responsive. */
+async function nodeVerdict(name: string, body: string): Promise<string> {
   const file = join(scratch, name.replaceAll("/", "_"));
   writeFileSync(file, body);
-  return execFileSync(process.execPath, [NODE_AGENTS, file], { encoding: "utf8", timeout: 60_000 }).trim();
+  const { stdout } = await promisify(execFile)(process.execPath, [NODE_AGENTS, file], {
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  return stdout.trim();
 }
 
 const verdict = (line: string) => (line === "pass" ? "pass" : "fail");
@@ -105,9 +117,39 @@ describe("#4365 Atomics agent tests agree with Node", () => {
   for (const [name, change] of cases) {
     it(name, { timeout: 120_000 }, async () => {
       const body = change(readFileSync(join(ATOMICS, name.split(" ")[0]!), "utf8"));
-      const expected = nodeVerdict(name, body);
+      const expected = await nodeVerdict(name, body);
       expect(verdict(await preparedVerdict(body))).toBe(verdict(expected));
       expect(verdict(expected)).toBe(name.includes("(") ? "fail" : "pass");
     });
   }
+});
+
+describe("#4365 the host's agents", () => {
+  const AGENT_THROWS = [
+    "/*---",
+    "includes: [atomicsHelper.js]",
+    "features: [Atomics, SharedArrayBuffer]",
+    "---*/",
+    "const i32a = new Int32Array(new SharedArrayBuffer(16));",
+    "$262.agent.start(`throw new TypeError('from the agent');`);",
+    "assert.throws(TypeError, function () { Atomics.load(i32a, 0); });",
+  ].join("\n");
+
+  it("keep what an agent throws out of the main program, as Node does", { timeout: 120_000 }, async () => {
+    expect(verdict(await nodeVerdict("agent-throws.js", AGENT_THROWS))).toBe("fail");
+    expect(await preparedVerdict(AGENT_THROWS)).toContain("no exception was thrown");
+  });
+
+  it("let no time pass for a NaN or a negative number of milliseconds", { timeout: 120_000 }, async () => {
+    const body = [
+      "/*---\nfeatures: [Atomics]\n---*/",
+      "assert.sameValue(typeof Atomics.waitAsync, 'function');",
+      "assert.sameValue(__js2wasm_agent_clock(5), 5);",
+      "assert.sameValue(__js2wasm_agent_clock(NaN), 5);",
+      "assert.sameValue(__js2wasm_agent_clock(-3), 5);",
+      "assert.sameValue(__js2wasm_agent_clock(2), 7);",
+    ].join("\n");
+    expect(await preparedVerdict(body)).toBe("pass");
+    expect(await preparedVerdict(body.replace("), 7)", "), 9)"))).toContain("Expected SameValue");
+  });
 });

@@ -2,9 +2,10 @@
 // assembly adds this file, after the runtime shim and before the includes, to a test whose body uses `$262.agent`,
 // together with `__js2wasm_agent_programs`: the agent texts the body starts, compiled ahead as generator functions
 // (test262-agent-programs.ts). Every Atomics call of an agent yields, and so does each poll of a wait, so an
-// agent runs only when the main program lets it: at `broadcast`, `getReport`, `sleep` and every Atomics call of its
-// own (`__js2wasm_agent_scheduler`). Running other agents at an atomic operation is one interleaving of the memory
-// model. All agents share the main program's realm.
+// agent runs only when the main program lets it: at `broadcast`, `getReport`, `sleep` and each of its own calls of an
+// Atomics function on an element (`__js2wasm_agent_scheduler`). Running other agents at an atomic operation is one
+// interleaving of the memory model. All agents share the main program's realm and scope; an agent text that names a binding it does not declare
+// and no fresh realm has, or `globalThis`, has no program (test262-agent-programs.ts).
 //
 // The waits are the realm's waiter list (`Atomics.waitAsync`, src/ir/program/dynamic-agent-waiters.ts): a notify of
 // any agent wakes them in their order, and `__js2wasm_agent_woken` reads the outcome. Time is the waiters' clock: it
@@ -34,6 +35,7 @@
   var STEPS = 10000000;
   var agents = [];
   var reports = [];
+  var thrown = [];
   var running = false;
   var idle = 0;
   var steps = 0;
@@ -43,7 +45,8 @@
   }
 
   // The value of a hole's text `piece`, or undefined where it is none of the literals a hole reads as: the canonical
-  // string of a non-negative finite Number, or a non-negative BigInt's followed by `n`.
+  // string of a non-negative finite Number, or a non-negative BigInt's followed by `n`. A substitution prints a BigInt
+  // without its `n`; the `n` comes from a string, as in wait/bigint/value-not-equal.js (`value = "42n"`).
   function literal(piece) {
     if (piece.charAt(0) === "-") return undefined;
     if (piece.charAt(piece.length - 1) !== "n") {
@@ -116,14 +119,16 @@
     return agent;
   }
 
-  // One step of `agent`: whether it went on.
+  // One step of `agent`: whether it went on. What an agent throws ends that agent only, as an agent of a real host
+  // runs on a thread of its own; the hang guard names it.
   function step(agent) {
     var next;
     try {
       next = agent.steps.next();
     } catch (error) {
       agent.steps = null;
-      throw error;
+      thrown.push(String(error));
+      return true;
     }
     if (next.done) agent.steps = null;
     return next.value !== BLOCKED;
@@ -149,7 +154,11 @@
       running = false;
     }
     idle = moved || reports.length !== reported ? 0 : idle + 1;
-    if (idle > IDLE_TURNS) throw new Error("$262.agent: no agent can go on");
+    if (idle > IDLE_TURNS) {
+      throw new Error(
+        "$262.agent: no agent can go on" + (thrown.length > 0 ? "; agents threw " + thrown.join(", ") : ""),
+      );
+    }
   }
 
   __js2wasm_agent_scheduler(turn);

@@ -8,10 +8,10 @@ import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { demoteToLegacy } from "../outcomes.js";
-import { AGENT_ENTRY_ALGORITHMS } from "../program/dynamic-agent-waiters.js";
 import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
 import { HAS_SLOT_ENTRY, SLOT_ENTRY, slotHelper } from "../program/dynamic-internal-slots.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
+import { AGENT_ENTRIES } from "../../shared/contracts/test262-agent-entries.js";
 import { ts } from "../../ts-api.js";
 
 /** An argument as a carrier. */
@@ -52,7 +52,7 @@ const ENTRIES: ReadonlyMap<string, Entry> = new Map([
   [DETACH_ARRAY_BUFFER_ENTRY, detachArrayBuffer],
   [HAS_SLOT_ENTRY, internalSlot(HAS_SLOT_ENTRY)],
   [SLOT_ENTRY, internalSlot(SLOT_ENTRY)],
-  ...AGENT_ENTRY_ALGORITHMS.map(([name]) => [name, agentEntry(name)] as const),
+  ...Object.values(AGENT_ENTRIES).map((name) => [name, agentEntry(name)] as const),
 ]);
 
 /**
