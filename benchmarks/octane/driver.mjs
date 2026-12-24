@@ -16,6 +16,8 @@
 // for the node / Porffor lanes.
 import { readFileSync } from "node:fs";
 
+import ts from "typescript";
+
 import { cachePath, MANIFEST } from "./fetch.mjs";
 
 const BASE_PRELUDE = "var alert; var print = function () {}; var performance = { now: function () { return 0; } };";
@@ -65,6 +67,24 @@ const typedExports = (epilogue) =>
     .replace("octane_teardown()", "octane_teardown(): number");
 
 /**
+ * Leave out every top-level function that a later one of the same name replaces: the last one counts in a script
+ * (§16.1.7), and in the module that the driver's `export` makes of it the second one is a SyntaxError.
+ */
+function withoutReplacedFunctions(source) {
+  const file = ts.createSourceFile("driver.js", source, ts.ScriptTarget.Latest);
+  const functions = file.statements.filter(ts.isFunctionDeclaration);
+  const last = new Map(functions.map((declaration) => [declaration.name.text, declaration]));
+  let kept = "";
+  let end = 0;
+  for (const declaration of functions) {
+    if (last.get(declaration.name.text) === declaration) continue;
+    kept += source.slice(end, declaration.getStart(file));
+    end = declaration.end;
+  }
+  return kept + source.slice(end);
+}
+
+/**
  * Build the driver source for one benchmark.
  * @param {string} bench manifest benchmark key
  * @param {{ tamper?: boolean, typed?: boolean }} [opts] `typed` annotates the two exports, which makes the driver a
@@ -84,7 +104,7 @@ export function buildDriver(bench, opts = {}) {
     parts.push(meta.tamper);
   }
   parts.push(opts.typed ? typedExports(EPILOGUE) : EPILOGUE);
-  return parts.join("\n");
+  return withoutReplacedFunctions(parts.join("\n"));
 }
 
 /** Plain-script form of a driver (no `export`), exposing `globalThis.__octane_run` / `__octane_teardown`. */
