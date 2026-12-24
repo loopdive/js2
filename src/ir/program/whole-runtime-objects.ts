@@ -47,6 +47,7 @@ const FAMILIES: Readonly<Record<RealmFamily, true>> = {
   regexpStringIterator: true,
   weakHolder: true,
   disposableStack: true,
+  asyncDisposableStack: true,
   globalFunction: true,
   keyedPromise: true,
   bigintArray: true,
