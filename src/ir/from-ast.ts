@@ -358,6 +358,7 @@ import {
   captureParameterType,
   isCapturedByOrdinaryDescriptor,
   lowerClosureCaptureBindings,
+  onlyNamesakesWritten,
   sharedStorageOf,
   type NestedCapture,
 } from "./functions/closure-captures.js";
@@ -4896,12 +4897,9 @@ function bindLocalName(
   // (#8489) A local the functions inside share is bound as they need it, in a loop body once per iteration.
   if (bindSharedLocal(declaration, name, () => value, cx, stringEncoding)) return;
   if (bindOrdinaryDescriptorCapture(declaration, name, value, inferred, cx)) return;
-  // Slice 6 part 2 (#1181): mutable `let` bindings whose name is
-  // reassigned anywhere in the function body bind as a `slot`
-  // ScopeBinding instead of `local`. The slot is a Wasm-local that
-  // survives across for-of iterations, and reads/writes go through
-  // `slot.read` / `slot.write` instead of carrying the SSA value
-  // through the scope.
+  // Slice 6 part 2 (#1181): mutable `let` bindings whose name is reassigned anywhere in the function body bind as a
+  // `slot` ScopeBinding instead of `local`. The slot is a Wasm-local that survives across for-of iterations, and
+  // reads/writes go through `slot.read` / `slot.write` instead of carrying the SSA value through the scope.
   //
   // Logical string, dynamic, and vector values use resolver-selected
   // backend storage while identifier reads retain their logical IR type.
@@ -4932,11 +4930,13 @@ function bindLocalName(
     }
     // (#7014) No slot representation (`let a = { x: 1 }; a = { x: 2 }`): an
     // SSA `local` here made the later write an untyped invariant that failed
-    // the compile once #5163 (7e0180ea63) claimed mutating statements. Demote.
-    demoteToLegacy(
-      "body-shape-rejected",
-      `ir/from-ast: mutable binding '${name}' (${describeIrType(inferred)}) has no slot representation in ${cx.funcName}`,
-    );
+    // the compile once #5163 (7e0180ea63) claimed mutating statements. Demote,
+    // (#9113) unless the name's writes all reach namesakes: that is an SSA local.
+    if (!onlyNamesakesWritten(declaration.name, cx))
+      demoteToLegacy(
+        "body-shape-rejected",
+        `ir/from-ast: mutable binding '${name}' (${describeIrType(inferred)}) has no slot representation in ${cx.funcName}`,
+      );
   }
   cx.scope.set(name, { kind: "local", value, type: inferred, ...(stringEncoding ? { stringEncoding } : {}) });
 }
