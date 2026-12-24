@@ -7,8 +7,8 @@
  * HasProperty, Function.prototype.apply's argument list and call, `new`'s [[Construct]], (#8005) the member access of
  * a computed key (`computedMemberAccess`: [[Get]], [[Set]], [[Delete]]) and the realm's own-key list. Where Reflect
  * answers the operation's Boolean and the realm's operation throws instead (`js.object.descriptor-define`), a case
- * that could answer `false` is the run-time abort except for array length. The functions that are not native (`REFLECT_METHODS`) have no
- * algorithm here: a call of one is the realm's named abort.
+ * that could answer `false` is the run-time abort where `ordinaryDefine` does not settle it. The functions that are not
+ * native (`REFLECT_METHODS`) have no algorithm here: a call of one is the realm's named abort.
  */
 import { preventExtensionsOf } from "./dynamic-typed-array-resize.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -16,23 +16,22 @@ import { REFLECT_METHODS, type NativeReflectMethod } from "../../shared/contract
 import { PROXY_TRAPS, type ProxyTrap } from "../../shared/contracts/proxy.js";
 import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import { constructBuiltin } from "./dynamic-builtin-construction.js";
+import { describedBy, ordinaryDefine } from "./dynamic-define-property.js";
+import { toPropertyDescriptor } from "./dynamic-descriptor-objects.js";
 import {
-  describedBy,
   hasProperty,
-  isLengthKey,
   objectStatic,
-  ordinaryDefine,
   ownPropertyKeys,
   paddedArguments,
   toPropertyKey,
-  withProxies,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
+import { withProxies } from "./proxy-dispatch.js";
 import { ordinarySetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { reflectConstruct } from "./dynamic-function-operations.js";
 import { withArgumentList } from "./dynamic-function-methods.js";
-import { argumentCount, callWithList, realmCall, realmConstructorOf, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
+import { argumentCount, callWithList, realmConstructorOf, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { BOOLEAN, CARRIER, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds } from "./dynamic-value-kinds.js";
 import { proxyConstruct } from "./dynamic-proxy-invocation.js";
@@ -172,34 +171,14 @@ export function constructSpread(b: ObjectStaticBuilders, instr: Extract<IrInstr,
 const defineProperty: Steps = (b, { instr }, target, operands, result) => {
   const [key, attributes] = operands as [IrValueId, IrValueId];
   const property = b.fresh();
-  const defined: Arm = (s) => boxedBoolean(b, instr, (t) => [booleanConst(true, t)], s);
-  const ordinary = (object: IrValueId): Arm => {
-    const arrayResult: Arm = (r) => {
-      const same = b.fresh();
+  const ordinary = (object: IrValueId): Arm =>
+    describedBy(b, instr, attributes, (r) => {
+      const fields = b.fresh();
       return [
-        ...isLengthKey(b, property, same),
-        b.branch(
-          same,
-          (s) =>
-            boxedBoolean(
-              b,
-              instr,
-              (t) => [realmCall("js.object.reflect-array-length", [object, property, attributes], t)],
-              s,
-            ),
-          (s) => b.abort(instr, "Reflect.defineProperty where [[DefineOwnProperty]] may answer false", s),
-          r,
-          CARRIER,
-        ),
+        ...toPropertyDescriptor(b, attributes, fields),
+        ...ordinaryDefine(b, instr, object, property, fields, key)(r),
       ];
-    };
-    return describedBy(
-      b,
-      instr,
-      attributes,
-      ordinaryDefine(b, instr, object, property, attributes, defined, key, arrayResult),
-    );
-  };
+    });
   const proxied =
     (proxies: ProxyArms, proxy: IrValueId): Arm =>
     (r) =>
