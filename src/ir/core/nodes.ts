@@ -1877,6 +1877,8 @@ export interface IrSlotDef {
   readonly index: number;
   readonly name: string;
   readonly type: ValType;
+  /** (#9045) The type a reference slot names, whose index the lowering resolves. */
+  readonly typeRef?: IrTypeRef;
   /**
    * (#7291) A `let s = ""` owned-append builder: its writes are only the
    * empty initializer and `s + rhs` owned appends (the verifier holds the

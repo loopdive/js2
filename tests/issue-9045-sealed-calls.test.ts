@@ -1,0 +1,215 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * #9045: a call whose function the facts know goes to a body with typed `this`, parameters and result. Each program
+ * runs with such calls, without them, and in the JS engine; the three answers are the same.
+ */
+import { describe, expect, it, vi } from "vitest";
+import type * as Facts from "../src/ir/classes/sealed-facts.js";
+import { answerOf, engineAnswerOf } from "./helpers/prepared-answer.js";
+
+const direct = vi.hoisted(() => ({ areOn: true, calls: [] as string[] }));
+vi.mock("../src/ir/classes/sealed-facts.js", async (original) => {
+  const actual = await original<typeof Facts>();
+  const sealedFacts: typeof Facts.sealedFacts = (source, known) => {
+    const facts = actual.sealedFacts(source, known);
+    if (!direct.areOn) return { ...facts, calls: new Map() };
+    direct.calls = [...new Set([...facts.calls.keys()].map(({ expression }) => expression.getText()))].sort();
+    return facts;
+  };
+  return { ...actual, sealedFacts };
+});
+
+/** The program answers as in the JS engine, with the calls of `calls` direct and with none. */
+async function check(source: string, calls: readonly string[]) {
+  const expected = engineAnswerOf(source);
+  direct.areOn = true;
+  const typed = await answerOf(source);
+  expect(typed.answer).toBe(expected);
+  expect(direct.calls).toEqual([...calls].sort());
+  direct.areOn = false;
+  expect((await answerOf(source)).answer).toBe(expected);
+}
+
+const POINT = `
+function P(x, y) { this.x = x; this.y = y; this.next = null; }
+P.prototype.add = function (o) { return new P(this.x + o.x, this.y + o.y); };
+P.prototype.dot = function (o) { return this.x * o.x + this.y * o.y; };
+P.prototype.move = function (dx) { this.x += dx; };
+P.prototype.link = function (p) { this.next = p; return this; };
+P.prototype.sum = function () { return this.next == null ? this.x : this.x + this.next.sum(); };
+`;
+const REPORT = `
+var out = [];
+function t(f) { try { out.push(String(f())); } catch (e) { out.push(e instanceof TypeError ? "TypeError" : "other " + e); } }
+`;
+
+describe("#9045 direct calls on instances of sealed constructors", { timeout: 120_000 }, () => {
+  it("passes instances and numbers and gives them back", async () => {
+    await check(
+      `${POINT} function test() { var p = new P(3, 4), q = new P(1, 2), s = 0;
+        q.link(p).move(5);
+        for (var i = 0; i < 10; i++) { s += p.dot(q); q = q.add(p); }
+        return [s, q.x, q.y, q.sum(), p.link(q).sum()].join(); }`,
+      ["q.link", "q.link(p).move", "p.dot", "q.add", "q.sum", "p.link", "p.link(q).sum", "this.next.sum"],
+    );
+  });
+
+  it("throws the TypeError for null and undefined before the arguments run", async () => {
+    await check(
+      `${POINT}${REPORT} var log = ""; function n(v) { log += v; return v; }
+      function H() { this.p = null; this.u = undefined; }
+      function test() { var h = new H(), p = new P(1, 2);
+        t(function () { return h.p.dot(n(1)); });
+        t(function () { return h.u.dot(n(2)); });
+        t(function () { h.p = p; h.u = p; return h.p.dot(p) + h.u.dot(p); });
+        t(function () { return p.next.dot(p); });
+        return out.join(" ") + log; }`,
+      ["h.p.dot", "h.u.dot"],
+    );
+  });
+
+  it("evaluates the receiver, the arguments and the call in order", async () => {
+    await check(
+      `${POINT} var log = "", one; function n(v) { log += v; return v; } function at(v) { log += v; return one; }
+      function test() { one = new P(1, 1);
+        at("a").move(n(2)); at("b").move(n(3), n(4)); at("c").move();
+        return log + one.x; }`,
+      ['at("a").move', 'at("b").move', 'at("c").move'],
+    );
+  });
+
+  it("gives undefined for a missing argument", async () => {
+    await check(
+      `function A(v) { this.v = v; }
+      A.prototype.set = function (a, b) { this.v = typeof a + typeof b + (b === undefined) + (b === null); return b; };
+      function test() { var a = new A(""), r = a.set(1), s = a.v; a.set(1, 2, 3); a.v += s; a.set(); s += a.v;
+        a.set(1, null); return s + a.v + r; }`,
+      ["a.set"],
+    );
+  });
+
+  it("does not call directly what can change", async () => {
+    await check(
+      `${POINT} function test() { var p = new P(1, 2), s = p.dot(p);
+        P.prototype.dot = function (o) { return -1; }; return s + "," + p.dot(p) + "," + p.sum(); }`,
+      ["p.sum"],
+    );
+    await check(
+      `${POINT}${REPORT} function test() { var p = new P(1, 2); 
+        t(function () { return p.late(1); });
+        P.prototype.late = function (a) { return a + this.x; };
+        t(function () { return p.late(1); });
+        P.prototype.late = 5;
+        t(function () { return p.late(1); });
+        return out.join(" "); }`,
+      [],
+    );
+  });
+
+  it("answers a call by other means as well as a direct one", async () => {
+    await check(
+      `${POINT} function test() { var p = new P(1, 2), q = new P(3, 4), f = P.prototype.dot, b = P.prototype.dot.bind(p);
+        return [p.dot(q), f.call(p, q), f.apply(q, [q]), b(q), P.prototype.dot.length, typeof f,
+          p.dot === f, [q, p].map(P.prototype.dot, p).join("/")].join(); }`,
+      ["p.dot"],
+    );
+  });
+
+  it("does not type what a primitive or the global object can reach as this", async () => {
+    await check(
+      `var g = 7;
+      function A(v) { this.v = v; }
+      A.prototype.get = function () { return typeof this + (this === undefined); };
+      function test() { var a = new A(1), f = A.prototype.get; return a.get() + f() + f.call(3) + f.call("s"); }`,
+      [],
+    );
+  });
+
+  it("keeps null, undefined and the types of values apart", async () => {
+    await check(
+      `${POINT}${REPORT} P.prototype.pick = function (k) { if (k === 0) return null; if (k === 1) return this; };
+      P.prototype.some = function (k) { if (k) return this; return undefined; };
+      P.prototype.kind = function (v) { return typeof v; };
+      P.prototype.same = function (a, b) { return a === b; };
+      P.prototype.mixed = function (k) { return k ? 1 : "s"; };
+      P.prototype.is = function (k) { return k > 1; };
+      P.prototype.none = function () {};
+      function test() { var p = new P(1, 2);
+        for (var i = 0; i < 3; i++) { var v = p.pick(i);
+          out.push(typeof v, v === null, v === undefined, v == null, v === p, v ? 1 : 0, !v, String(v === p.pick(i))); }
+        out.push(p.some(1) === p, p.some(0) === undefined, p.some(0) === null, typeof p.some(0));
+        out.push(p.kind(1), p.kind("a"), p.kind(p), p.kind(null), p.kind(), p.kind(true));
+        out.push(p.same(p, p), p.same(p, null), p.same(null, undefined), p.same(NaN, NaN), p.same(0, -0));
+        out.push(p.mixed(1) + 1, p.mixed(0) + 1, p.is(1), p.is(2) === true, typeof p.is(2), p.is(2) + 1);
+        out.push(p.none(), typeof p.none(), p.none() === undefined, 1 / p.same.length);
+        return out.join(" "); }`,
+      ["p.pick", "p.some", "p.kind", "p.same", "p.mixed", "p.is", "p.none"],
+    );
+  });
+
+  it("lets the body store in its parameters and locals", async () => {
+    await check(
+      `${POINT} P.prototype.last = function (p, n) { while (n > 0 && p.next !== null) { p = p.next; n = n - 1; } n = n + 0.5;
+        var r = p; r = r.next; if (r === null) r = "end"; return n + typeof r; };
+      P.prototype.retype = function (a) { var s = this.x; s = s + a; a = "t"; s = s + a; return s; };
+      P.prototype.hoist = function (k) { if (k) { var u = this.x; } return typeof u; };
+      function test() { var a = new P(1, 0), b = new P(2, 0), c = new P(3, 0); a.link(b); b.link(c);
+        return [a.last(a, 9), a.last(a, 2), a.retype(4), a.hoist(0), a.hoist(1)].join(); }`,
+      ["a.link", "b.link", "a.last", "a.retype", "a.hoist"],
+    );
+  });
+
+  it("recurses, also through a strict tail call", async () => {
+    await check(
+      `"use strict"; function N(v) { this.v = v; }
+      N.prototype.fib = function (n) { return n < 2 ? n : this.fib(n - 1) + this.fib(n - 2); };
+      N.prototype.down = function (n) { if (n === 0) return this.v; return this.down(n - 1); };
+      N.prototype.even = function (n) { return n === 0 ? true : this.odd(n - 1); };
+      N.prototype.odd = function (n) { return n === 0 ? false : this.even(n - 1); };
+      function test() { var n = new N(5); return [n.fib(12), n.down(1000), n.even(1001), n.odd(7)].join(); }`,
+      ["this.fib", "this.down", "this.odd", "this.even", "n.fib", "n.down", "n.even", "n.odd"],
+    );
+  });
+
+  it("lets exceptions through, with finally and catch in the body", async () => {
+    await check(
+      `${POINT}${REPORT} P.prototype.fail = function (k) { try { if (k) throw new TypeError("k"); return this.x; }
+        finally { this.x += 10; } };
+      P.prototype.guard = function (k) { try { return this.fail(k); } catch (e) { return -this.x; } };
+      function test() { var p = new P(1, 2);
+        t(function () { return p.fail(0); }); t(function () { return p.fail(1); });
+        t(function () { return p.guard(1); }); t(function () { return p.guard(0); });
+        return out.join(" ") + p.x; }`,
+      ["p.fail", "p.guard", "this.fail"],
+    );
+  });
+
+  it("leaves getters, arguments, eval-like uses and closures of a call to the generic call", async () => {
+    await check(
+      `${POINT} P.prototype.count = function () { return arguments.length; };
+      P.prototype.dflt = function (a, b) { return (function () { return a + b; })(); };
+      Object.defineProperty(P.prototype, "got", { get: function () { return function () { return 4; }; } });
+      function test() { var p = new P(1, 2), k = "sum"; return [p.count(1, 2), p.dflt(1, 2), p[k](), p["sum"]()].join(); }`,
+      [],
+    );
+    await check(
+      `${POINT} P.prototype.count = function () { return arguments.length; };
+      P.prototype.arrow = function (a) { var f = () => this.x + a; return f(); };
+      function test() { var p = new P(1, 2); return [p.count(1, 2), p.arrow(5), p["sum"]()].join(); }`,
+      ["p.arrow", 'p["sum"]'],
+    );
+  });
+
+  it("keeps a script's vars properties of the global object where a function gets that object", async () => {
+    await check(
+      `var g = 1; function self() { return this; } ${POINT}
+      function test() { var p = new P(1, 2); self().g = 5; return [g, p.sum(), self().out === undefined].join(); }`,
+      ["p.sum"],
+    );
+    await check(
+      `var g = 1; function plain() { return this.g; } ${POINT} P.prototype.via = function () { return plain(); };
+      function test() { var p = new P(1, 2); g = 6; return p.via(); }`,
+      ["p.via"],
+    );
+  });
+});

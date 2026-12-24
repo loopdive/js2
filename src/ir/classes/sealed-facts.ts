@@ -8,7 +8,13 @@ import { ts as api } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
-import { type SealedLayout, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
+import {
+  type FieldType,
+  type SealedLayout,
+  type SealedLayouts,
+  sealedLayouts,
+} from "../analysis/object-flow/sealed-layouts.js";
+import { type SealedCall, sealedCalls } from "./sealed-callables.js";
 import { functionAround, generalUses, spelledKey } from "./general-uses.js";
 
 /** A constructor function whose instances are structs. */
@@ -34,7 +40,11 @@ export interface SealedFacts {
   readonly constructors: readonly SealedConstructor[];
   readonly accesses: ReadonlyMap<ts.Node, SealedAccess>;
   readonly constructions: ReadonlyMap<ts.Node, SealedConstructor>;
-  /** Whether every call of the function has an object as `this`. */
+  readonly calls: ReadonlyMap<ts.CallExpression, SealedCall>;
+  typeOf(expression: ts.Expression): FieldType;
+  /** What the local holds, over all its stores. */
+  typeOfLocal(local: ts.VariableDeclaration): FieldType;
+  /** Whether every call of the function has an object as `this`; so has one that nothing calls. */
   receivesObject(fn: ts.Node): boolean;
 }
 
@@ -58,7 +68,8 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     !madeOtherwise.has(instance) && !uses.has(instance) && !nodes.newTargets.has(instance.origin.at as ts.Node);
 
   const constructors = new Map<AbstractObject, Mutable>();
-  for (const [instance, layout] of layoutsByInstance(known))
+  const layouts = sealedLayouts(known);
+  for (const [instance, layout] of layoutsByInstance(known, layouts))
     if (canBeStruct(instance) && isPlainConstructor(instance, known))
       constructors.set(instance, { layout, hasOnePrototype: hasOnePrototype(instance, known), keptKeys: new Set() });
 
@@ -78,6 +89,12 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
       mayBeNullish: open !== undefined || [...types].some(isNullish),
     });
   }
+  const receivesObject = (fn: ts.Node): boolean => {
+    const selves = flow.contexts.each(fn, () =>
+      flow.functions.isReached(fn) ? flow.functions.activation(fn).self : only(),
+    );
+    return selves.every(({ types, open }) => !open && [...types].every((type) => typeof type !== "string"));
+  };
   return {
     constructors: [...constructors.values()],
     accesses,
@@ -87,15 +104,10 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
         return maker ? [[node, maker] as const] : [];
       }),
     ),
-    receivesObject: (fn) => {
-      const selves = flow.contexts.each(fn, () =>
-        flow.functions.isReached(fn) ? flow.functions.activation(fn).self : only(),
-      );
-      return (
-        selves.some(({ types }) => types.size > 0) &&
-        selves.every(({ types, open }) => !open && [...types].every((type) => typeof type !== "string"))
-      );
-    },
+    calls: sealedCalls(nodes.calls, known, layouts, accesses, receivesObject),
+    typeOf: layouts.typeOf,
+    typeOfLocal: (local) => layouts.typeOfValue(known.declared(local)),
+    receivesObject,
   };
 }
 
@@ -107,6 +119,7 @@ const isOnly = ({ types, open }: Known, object: AbstractObject | undefined): boo
 interface Places {
   readonly accesses: readonly (ts.PropertyAccessExpression | ts.ElementAccessExpression)[];
   readonly constructions: readonly ts.NewExpression[];
+  readonly calls: readonly ts.CallExpression[];
   /** The functions that read `new.target`: the constructor's body runs as a call. */
   readonly newTargets: ReadonlySet<ts.Node>;
 }
@@ -114,26 +127,30 @@ interface Places {
 function placesIn(source: ts.SourceFile): Places {
   const accesses: Places["accesses"][number][] = [];
   const constructions: ts.NewExpression[] = [];
+  const calls: ts.CallExpression[] = [];
   const newTargets = new Set<ts.Node>();
   const visit = (node: ts.Node): void => {
     if (api.isPropertyAccessExpression(node) || api.isElementAccessExpression(node)) accesses.push(node);
     else if (api.isNewExpression(node)) constructions.push(node);
+    else if (api.isCallExpression(node)) calls.push(node);
     else if (api.isMetaProperty(node) && node.keywordToken === api.SyntaxKind.NewKeyword)
       newTargets.add(functionAround(node)!);
     api.forEachChild(node, visit);
   };
   visit(source);
-  return { accesses, constructions, newTargets };
+  return { accesses, constructions, calls, newTargets };
 }
 
 /**
  * The layouts with the object of the analysis they describe. A function that a helper makes once per call has several
  * and gets none: its body is one unit, so its places could not tell the structs apart.
  */
-function layoutsByInstance(known: KnownTypes): ReadonlyMap<AbstractObject, SealedLayout> {
-  const { flow } = known;
+function layoutsByInstance(
+  { flow }: KnownTypes,
+  { all }: Pick<SealedLayouts, "all">,
+): ReadonlyMap<AbstractObject, SealedLayout> {
   const byDeclaration = new Map<ts.Node, SealedLayout | undefined>();
-  for (const verdict of sealedLayouts(known).all) {
+  for (const verdict of all) {
     const isOnlyOne = !byDeclaration.has(verdict.declaration);
     byDeclaration.set(verdict.declaration, isOnlyOne && "fields" in verdict ? verdict : undefined);
   }

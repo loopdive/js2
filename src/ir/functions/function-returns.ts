@@ -41,6 +41,20 @@ const PASSES_RIGHT: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.CommaToken,
 ]);
 
+/** Whether a `return` gives the result of `call` as it is, the other side of {@link hasTailCall}. */
+export function isReturnedCall(call: ts.CallExpression): boolean {
+  let value: ts.Expression = call;
+  for (let { parent } = value; ; { parent } = value) {
+    if (ts.isReturnStatement(parent)) return true;
+    const passes =
+      ts.isParenthesizedExpression(parent) ||
+      (ts.isConditionalExpression(parent) && parent.condition !== value) ||
+      (ts.isBinaryExpression(parent) && parent.right === value && PASSES_RIGHT.has(parent.operatorToken.kind));
+    if (!passes) return false;
+    value = parent as ts.Expression;
+  }
+}
+
 /** Only an unconditional exit of this list. Nested control flow owns its own continuation. */
 export const directFunctionExit = (statement: ts.Statement): boolean =>
   ts.isReturnStatement(statement) || ts.isThrowStatement(statement);

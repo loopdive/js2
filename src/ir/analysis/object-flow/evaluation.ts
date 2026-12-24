@@ -72,11 +72,12 @@ export class Evaluation {
     /** Narrows what flows to `node` to what the compiler proves. */
     private readonly refine: (node: ts.Node, value: Known) => Known,
     names: (flow: ProgramFlow) => Names,
+    /** Whether an `export` makes the file a module, whose code is strict. */
+    private readonly inferModuleStrict: boolean,
   ) {
-    this.flow = new ProgramFlow(source, this.valueOf, (at, index, value) => {
-      const spelled = (at as Partial<ts.CallExpression>).arguments?.[index];
-      return this.#keys(spelled, value);
-    });
+    const keysAt = (at: ts.Node, index: number, value: Known) =>
+      this.#keys((at as Partial<ts.CallExpression>).arguments?.[index], value);
+    this.flow = new ProgramFlow(source, this.valueOf, keysAt, inferModuleStrict);
     this.names = names(this.flow);
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);
@@ -222,7 +223,7 @@ export class Evaluation {
 
   self(node: ts.Node): Known {
     if (this.place.own) return this.place.own.self;
-    return api.isExternalModule(this.source) ? UNDEFINED : open("the global object", node);
+    return this.inferModuleStrict && api.isExternalModule(this.source) ? UNDEFINED : open("the global object", node);
   }
 
   #identifier(node: ts.Identifier): Known {

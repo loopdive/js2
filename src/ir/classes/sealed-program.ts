@@ -13,7 +13,9 @@ import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/fu
 import { createIrBindingId } from "../identity-values.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
-import { type SealedConstructor, sealedFacts } from "./sealed-facts.js";
+import { irUnitFuncRef } from "../callable-bindings.js";
+import { sealedCallSites } from "./sealed-calls.js";
+import { type SealedConstructor, type SealedFacts, sealedFacts } from "./sealed-facts.js";
 import { type SealedHomes, sealedSites, type SealedSites } from "./sealed-instances.js";
 import { sealedShapes } from "./sealed-shapes.js";
 
@@ -32,20 +34,27 @@ export interface SealedProgramStorage {
 }
 
 /**
- * Undefined where no constructor is sealed; the storage is then as it was. The analysis reads one file and takes it for
- * the whole program, so a program of several, or one that imports, has none.
+ * What is known of the program's sealed constructors; undefined where it has none. The analysis reads one file and
+ * takes it for the whole program, so a program of several, or one that imports, has none.
  */
-export function prepareSealedProgram(
+export function sealedProgramFacts(
   sources: readonly ts.SourceFile[],
   checker: ts.TypeChecker,
-  identity: IrPlanningIdentityContext,
-  storage: SealedProgramStorage,
-): SealedProgram | undefined {
+  isScript: boolean,
+): SealedFacts | undefined {
   const [source] = sources;
   // The analysis takes about as long as checking the types, so a program without a `new` does without it.
   if (!source || sources.length > 1 || !/\bnew\b/.test(source.text) || /\bimport\b/.test(source.text)) return undefined;
-  const facts = sealedFacts(source, knownTypes(source, checker, { isCompiled: true }));
-  if (facts.constructors.length === 0) return undefined;
+  const facts = sealedFacts(source, knownTypes(source, checker, { isCompiled: true, isScript }));
+  return facts.constructors.length > 0 ? facts : undefined;
+}
+
+export function prepareSealedProgram(
+  facts: SealedFacts,
+  identity: IrPlanningIdentityContext,
+  storage: SealedProgramStorage,
+  isStrict: (code: ts.FunctionLikeDeclaration) => boolean,
+): SealedProgram {
   const unitOf = ({ layout }: SealedConstructor): IrUnitId => identity.unitIdByDeclaration.get(layout.declaration)!;
   const homes = new Map<SealedConstructor, ReadonlyMap<string, IrGlobalRef>>();
   if (!storage.onlySpelledGlobals)
@@ -66,8 +75,13 @@ export function prepareSealedProgram(
     prototype: (maker) => homes.get(maker)?.get("prototype"),
     inherited: (maker, key) => homes.get(maker)?.get(`prototype.${key}`),
   };
+  const shapes = sealedShapes(facts.constructors, unitOf);
+  const targetOf = (fn: ts.Node) => {
+    const unitId = identity.unitIdByDeclaration.get(fn)!;
+    return irUnitFuncRef({ unitId, name: identity.unitByUnitId.get(unitId)!.displayName });
+  };
   return {
-    sites: sealedSites(facts, sealedShapes(facts.constructors, unitOf), sealedHomes),
+    sites: sealedSites(facts, shapes, sealedHomes, sealedCallSites(facts.calls, shapes, targetOf, isStrict)),
     receivesObject: (unitId) => {
       const declaration = identity.declarationByUnitId.get(unitId);
       return declaration !== undefined && facts.receivesObject(declaration);

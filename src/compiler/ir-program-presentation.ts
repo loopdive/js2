@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { isInstanceViewed } from "../ir/core/frame-forms.js";
 import { isAsyncFunction } from "../ir/async/generator-selection.js";
 import {
   createsFunctionObjects,
@@ -515,7 +516,8 @@ function checkAbiExports(
   const native = nativeDynamicLane(capture.backend);
   const dynamic = (type: IrType | undefined) => native && type?.kind === "val" && type.val.kind === "externref";
   const carried = (type: IrType) => (type.kind === "val" && numeric(type.val)) || dynamic(type);
-  const inCall = (type: IrType) => type.kind === "string" || carried(type);
+  // (#9045) A direct call passes a sealed instance as the reference it is; the function object's entry never does.
+  const inCall = (type: IrType) => type.kind === "string" || carried(type) || (native && isInstanceViewed(type));
   for (const entry of program.abi.entries) {
     const { plan, contract } = entry;
     if (contract.kind === "callable") {

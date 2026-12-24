@@ -47,6 +47,7 @@ export interface SealedLayouts {
   /** The one function of the file that a call runs. */
   target(call: ts.CallExpression): ts.Node | undefined;
   typeOf(expression: ts.Expression): FieldType;
+  typeOfValue(value: Known): FieldType;
 }
 
 /** Objects that the language makes with more than a prototype and properties. */
@@ -138,6 +139,7 @@ export function sealedLayouts(known: KnownTypes): SealedLayouts {
       return isDeclared ? (fn.origin.at as ts.Node) : undefined;
     },
     typeOf: (expression) => typeOf(known.expression(expression)),
+    typeOfValue: typeOf,
   };
 }
 

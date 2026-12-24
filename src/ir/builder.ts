@@ -260,7 +260,8 @@ export class IrFunctionBuilder {
     return cur.blockArgs[slot];
   }
 
-  terminate(terminator: IrTerminator): void {
+  terminate(given: IrTerminator): void {
+    const terminator = given.kind === "return" ? this.convertedReturn(given) : given;
     const cur = this.requireBlock();
     this.finished.push({
       id: cur.id,
@@ -270,6 +271,12 @@ export class IrFunctionBuilder {
       terminator: loweringTrace.placed(terminator),
     });
     this.current = null;
+  }
+
+  private convertedReturn(terminator: Extract<IrTerminator, { kind: "return" }>): IrTerminator {
+    const [given = null] = terminator.values;
+    const value = this.returned(given);
+    return value === given ? terminator : { ...terminator, values: value === null ? [] : [value] };
   }
 
   // --- instructions -------------------------------------------------------
@@ -584,7 +591,26 @@ export class IrFunctionBuilder {
     const result = this.freshValue(toType);
     const alloc = this.allocId("box", toType);
     this.pushInstr({ kind: "box", value, toType, result, resultType: toType, alloc });
+    this.noteBox(result, value);
     return result;
+  }
+
+  private readonly boxOperands = new Map<IrValueId, IrValueId>();
+
+  /** (#9045) The value that the dynamic `box` was made of, which is in scope wherever `box` is. */
+  boxOperand(box: IrValueId): IrValueId | undefined {
+    return this.boxOperands.get(box);
+  }
+
+  noteBox(box: IrValueId, operand: IrValueId): void {
+    this.boxOperands.set(box, operand);
+  }
+
+  private returned = (value: IrValueId | null): IrValueId | null => value;
+
+  /** (#9045) Every later return gives what `convert` makes of its value: the function's result, or null for none. */
+  convertReturns(convert: (value: IrValueId | null) => IrValueId | null): void {
+    this.returned = convert;
   }
 
   /**
@@ -1721,7 +1747,7 @@ export class IrFunctionBuilder {
    * the slot's stable index, usable with `slot.read` / `slot.write`.
    * `type` must be a primitive ValType (no struct refs in slice 6).
    */
-  declareSlot(name: string, type: ValType, role: Pick<IrSlotDef, "stringBuilder"> = {}): number {
+  declareSlot(name: string, type: ValType, role: Pick<IrSlotDef, "stringBuilder" | "typeRef"> = {}): number {
     const index = this.slotDefs.length;
     this.slotDefs.push({ index, name, type, ...role });
     return index;
@@ -2097,7 +2123,8 @@ export class IrFunctionBuilder {
    * `IrInstrEarlyReturn` for the soundness scope (no try/finally, no
    * iterator-protocol for-of, no generators — selector/from-ast enforced).
    */
-  emitEarlyReturn(value: IrValueId | null): void {
+  emitEarlyReturn(given: IrValueId | null): void {
+    const value = this.returned(given);
     this.pushInstr({ kind: "early.return", value, result: null, resultType: null });
   }
 

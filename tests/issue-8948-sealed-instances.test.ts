@@ -3,10 +3,9 @@
  * #8948: the instances of a sealed constructor are structs with typed fields. Each program runs with the
  * analysis, without it, and in the JS engine; the three answers are the same.
  */
-import { createContext, runInContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import type * as Facts from "../src/ir/classes/sealed-facts.js";
-import { compile } from "../src/test262/test262-prepared-entry.js";
+import { answerOf, engineAnswerOf, unitsOf } from "./helpers/prepared-answer.js";
 
 const structs = vi.hoisted(() => ({ areOn: true, names: [] as string[], lies: false }));
 vi.mock("../src/ir/classes/sealed-facts.js", async (original) => {
@@ -25,37 +24,14 @@ vi.mock("../src/ir/classes/sealed-facts.js", async (original) => {
   return { ...actual, sealedFacts };
 });
 
-const OPTIONS = {
-  fileName: "sealed.ts",
-  allowJs: true,
-  skipSemanticDiagnostics: true,
-  target: "standalone",
-  wholeProgram: { kind: "prepared-program-required", version: 1 },
-} as const;
-
-/** The program's `test()` gives a string; the module answers it one unit at a time. */
-const READER = `
-var __text;
-export function unit(i: number): number { if (i === 0) __text = String(test()); return i < __text.length ? __text.charCodeAt(i) : -1; }`;
-
-async function run(source: string): Promise<{ answer: string; binary: Uint8Array }> {
-  const result = await compile(source + READER, { ...OPTIONS } as never);
-  expect(result.success, result.success ? "" : JSON.stringify(result.errors)).toBe(true);
-  const { exports } = (await WebAssembly.instantiate(result.binary as BufferSource, {})).instance;
-  const unit = exports.unit as (i: number) => number;
-  let answer = "";
-  for (let i = 0, code = unit(0); code >= 0; code = unit(++i)) answer += String.fromCharCode(code);
-  return { answer, binary: result.binary };
-}
-
 /** The program answers as in the JS engine, with the instances of `sealed` as structs and with none. */
 async function check(source: string, sealed: readonly string[]) {
   structs.names = [];
-  const expected = String(runInContext(`${source}\ntest()`, createContext({})));
+  const expected = engineAnswerOf(source);
   structs.areOn = false;
-  const generic = await run(source);
+  const generic = await answerOf(source);
   structs.areOn = true;
-  const typed = await run(source);
+  const typed = await answerOf(source);
   expect(structs.names).toEqual(sealed);
   expect(generic.answer).toBe(expected);
   expect(typed.answer).toBe(expected);
@@ -317,15 +293,13 @@ function test() {
   it("ends the program where a receiver is not what the analysis says", async () => {
     structs.areOn = true;
     structs.lies = true;
-    const result = await compile(
-      `${POINT} function get(o) { return o.x; } function test() { var o = { x: "wrong" }; return get(new P(1, 2)) + get(o); }${READER}`,
-      { ...OPTIONS } as never,
+    const { unit } = await unitsOf(
+      `${POINT} function get(o) { return o.x; } function test() { var o = { x: "wrong" }; return get(new P(1, 2)) + get(o); }`,
     );
     structs.lies = false;
-    const { exports } = (await WebAssembly.instantiate(result.binary as BufferSource, {})).instance;
-    expect(() => (exports.unit as (i: number) => number)(0)).toThrow(WebAssembly.RuntimeError);
+    expect(() => unit(0)).toThrow(WebAssembly.RuntimeError);
     try {
-      (exports.unit as (i: number) => number)(0);
+      unit(0);
     } catch (error) {
       expect((error as Error).stack).toContain("__js_value_unsupported");
     }

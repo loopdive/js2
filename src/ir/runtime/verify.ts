@@ -2170,8 +2170,10 @@ function checkRoadmapCarrierRule(instr: RoadmapCarrierInstr, blockId: number, ct
     }
     case "coerce.from_externref": {
       // (#8348) The externref view a native frame holds, back to the reference: nothing else has this view.
+      // (#9045) A reference to a sealed instance is one already, and this only proves it more exactly.
       const from = valKindOf(typeOf, instr.value);
-      if (from !== null && from !== "externref")
+      const operand = typeOf.get(instr.value);
+      if (from !== null && from !== "externref" && !(operand && isInstanceViewed(operand)))
         roadmapError(ctx, blockId, `coerce.from_externref operand must be externref, got ${from}`);
       if (instr.resultType && !isFrameViewed(instr.resultType) && !isInstanceViewed(instr.resultType))
         roadmapError(ctx, blockId, `coerce.from_externref to ${instr.resultType.kind}, which has no frame view`);

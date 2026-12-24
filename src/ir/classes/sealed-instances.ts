@@ -2,19 +2,33 @@
 /**
  * (#8948) The operations on instances of sealed constructors (`sealed-shapes.ts`), site by site: `new F(…)` allocates
  * F's struct, and a member access of an instance reads or writes its slot. Outside this module an instance is a
- * dynamic value and a field a number, a Boolean, a string or a dynamic value; no reference to a struct leaves it.
+ * dynamic value and a field a number, a Boolean, a string or a dynamic value (`sealed-values.ts`).
  *
  * A receiver that is none of the site's constructors takes the generic operation, which is what throws the TypeError
  * for null and undefined. Where the facts exclude every other receiver, one that is there all the same ends the program
  * in the run-time abort (`js.value.unsupported`): a claim that does not hold gives no wrong answer.
  */
 import ts from "typescript";
-import { irDynamic, irTypeEquals, irTypeIsBoolean, irVal, type IrClassShape, type IrType } from "../core/types.js";
+import { irDynamic, irTypeEquals, irVal, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrValueId } from "../core/nodes.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
+import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
+import type { SealedCallSites } from "./sealed-calls.js";
 import type { SealedAccess, SealedConstructor, SealedFacts } from "./sealed-facts.js";
+import { localStorage } from "./sealed-locals.js";
+import {
+  boxed,
+  emptyContent,
+  fromContent,
+  instanceOf,
+  intoContent,
+  isInstance,
+  provenInstance,
+  unboxed,
+  valueType,
+} from "./sealed-values.js";
 import {
   PROTOTYPE_SLOT,
   slotOf,
@@ -30,57 +44,12 @@ interface Slot {
   readonly storage: SlotStorage;
 }
 
-/** What a site's value is outside its slot: the slot's own type, or the dynamic value. */
-const valueType = (storage: SlotStorage): IrType =>
-  storage.kind === "dynamic" || storage.kind === "reference" ? irDynamic() : storage.type;
-
 const namedKey = (builder: IrFunctionBuilder, key: string): IrValueId =>
   builder.emitBox(builder.emitStringConst(key), irDynamic(JS_TAG_IDS.String));
 
-const boxed = (builder: IrFunctionBuilder, value: IrValueId): IrValueId => {
-  const type = builder.typeOf(value);
-  if (type.kind === "dynamic") return value;
-  if (type.kind === "string") return builder.emitBox(value, irDynamic(JS_TAG_IDS.String));
-  return builder.emitBox(value, irDynamic(irTypeIsBoolean(type) ? JS_TAG_IDS.Boolean : undefined));
-};
-
-/** `value` as `type`, the inverse of {@link boxed}. */
-function unboxed(builder: IrFunctionBuilder, value: IrValueId, type: IrType): IrValueId {
-  if (type.kind === "dynamic" || builder.typeOf(value).kind !== "dynamic") return value;
-  if (type.kind === "string") return builder.emitDynToString(value);
-  return irTypeIsBoolean(type) ? builder.emitDynTruthy(value) : builder.emitUnbox(value, JS_TAG_IDS.NumberF64);
-}
-
-/** A slot's content as the site's value. A null reference is the field's own nullish value. */
-function fromSlot(builder: IrFunctionBuilder, instance: IrValueId, key: string, storage: SlotStorage): IrValueId {
-  const content = builder.emitClassGet(instance, slotOf(key), storage.type);
-  if (storage.kind === "dynamic") return builder.emitBox(content, irDynamic());
-  if (storage.kind !== "reference") return content;
-  if (storage.absent !== "undefined") return builder.emitBox(content, irDynamic());
-  return builder.emitIfElseValue(
-    builder.emitRefIsNull(content),
-    () => builder.emitDynUndefined(),
-    () => builder.emitBox(content, irDynamic()),
-    irDynamic(),
-  );
-}
-
-/** A site's value as what the slot stores. */
-function intoSlot(builder: IrFunctionBuilder, value: IrValueId, storage: SlotStorage): IrValueId {
-  if (storage.kind !== "reference") {
-    return storage.kind === "dynamic"
-      ? builder.emitCoerceToExternref(boxed(builder, value))
-      : unboxed(builder, value, storage.type);
-  }
-  const reference = () => builder.emitFrameHeld(value, storage.type);
-  if (storage.absent !== "undefined") return reference();
-  return builder.emitIfElseValue(
-    builder.emitTagTest(value, JS_TAG_IDS.Undefined),
-    () => builder.emitConst({ kind: "null", ty: storage.type }, storage.type),
-    reference,
-    storage.type,
-  );
-}
+/** A slot's content as the site's value. */
+const fromSlot = (builder: IrFunctionBuilder, instance: IrValueId, key: string, storage: SlotStorage): IrValueId =>
+  fromContent(builder, builder.emitClassGet(instance, slotOf(key), storage.type), storage);
 
 /** What a slot holds before the constructor's body runs. Only a slot that can be read before its store has a say. */
 function initialContent(
@@ -88,19 +57,7 @@ function initialContent(
   { field, storage }: SealedSlot,
   readPrototype: (key: string) => IrValueId,
 ): IrValueId {
-  if (field.isInherited) return intoSlot(builder, readPrototype(field.name), storage);
-  switch (storage.kind) {
-    case "f64":
-      return builder.emitConst({ kind: "f64", value: 0 }, storage.type);
-    case "boolean":
-      return builder.emitConst({ kind: "bool", value: false }, storage.type);
-    case "string":
-      return builder.emitStringConst("");
-    case "reference":
-      return builder.emitConst({ kind: "null", ty: storage.type }, storage.type);
-    case "dynamic":
-      return builder.emitCoerceToExternref(builder.emitDynUndefined());
-  }
+  return field.isInherited ? intoContent(builder, readPrototype(field.name), storage) : emptyContent(builder, storage);
 }
 
 /** The globals that keep what no instance can see change: a constructor's `prototype`, a value found on it. */
@@ -176,8 +133,8 @@ export class SealedMember {
       }
       const own = () => into(alternative.read());
       if (this.isLast(index)) return own();
-      const isInstance = builder.emitClassInstanceOf(receiver, alternative.shape);
-      return builder.emitIfElseValue(isInstance, own, () => from(index + 1), result);
+      const isOwn = isInstance(builder, receiver, alternative.shape);
+      return builder.emitIfElseValue(isOwn, own, () => from(index + 1), result);
     };
     return from(0);
   }
@@ -219,14 +176,14 @@ export class SealedMember {
         return;
       }
       const own = () => {
-        const content = intoSlot(builder, value, slot.storage);
+        const content = intoContent(builder, value, slot.storage);
         builder.emitClassSet(this.instanceAt(builder, receiver, slot.shape, index), slotOf(key), content);
       };
       if (this.isLast(index)) {
         own();
         return;
       }
-      const cond = builder.emitClassInstanceOf(receiver, slot.shape);
+      const cond = isInstance(builder, receiver, slot.shape);
       const then = builder.collectBodyInstrs(own);
       builder.emitIfStmt({ cond, then, else: builder.collectBodyInstrs(() => from(index + 1)) });
     };
@@ -263,20 +220,6 @@ export class SealedMember {
   }
 }
 
-const instanceOf = (builder: IrFunctionBuilder, value: IrValueId, shape: IrClassShape): IrValueId =>
-  builder.emitFrameHeld(value, { kind: "class", shape });
-
-/** `value`, which the facts say is an instance of `shape`. Where it is none, the program ends here. */
-function provenInstance(builder: IrFunctionBuilder, value: IrValueId, shape: IrClassShape): IrValueId {
-  const checked = builder.emitIfElseValue(
-    builder.emitClassInstanceOf(value, shape),
-    () => value,
-    () => builder.emitBox(builder.emitIntrinsic("js.value.unsupported", []), irDynamic()),
-    irDynamic(),
-  );
-  return instanceOf(builder, checked, shape);
-}
-
 const prototypeOfInstance = (builder: IrFunctionBuilder, instance: IrValueId, header: IrClassShape): IrValueId =>
   builder.emitBox(builder.emitClassGet(instance, PROTOTYPE_SLOT, header.fields[0]!.type), irDynamic());
 
@@ -285,9 +228,16 @@ const prototypeSlot = (builder: IrFunctionBuilder, value: IrValueId, header: IrC
 
 /** What the lowering of one source asks about its sites. */
 export interface SealedSites {
+  readonly calls: SealedCallSites;
   member(access: ts.Node): SealedMember | undefined;
-  /** Whether `expr` reads a field, so that its value can have a type that the checker does not know. */
-  readsField(expr: ts.Expression): boolean;
+  /** The primitive type that every value of `expr` has by the facts, also where the checker says `any`. */
+  primitiveOf(expr: ts.Expression): Primitive | undefined;
+  /** Whether every value of `expr` is an int32, and none is -0. */
+  isInt32(expr: ts.Expression): boolean;
+  /** Whether the local starts with a value of one proven type and later gets another, so only the dynamic value fits. */
+  changesType(local: ts.VariableDeclaration): boolean;
+  /** What the slot of a reassigned local holds, where the facts give all its values one type (`sealed-locals.ts`). */
+  localStorage(local: ts.VariableDeclaration | ts.BindingElement): SlotStorage | undefined;
   /** The constructor's shape where `expr` makes an instance of a sealed constructor. */
   construction(expr: ts.NewExpression): SealedConstructionSite | undefined;
   /**
@@ -302,22 +252,36 @@ export interface SealedSites {
   ): IrValueId;
 }
 
-export function sealedSites(facts: SealedFacts, shapes: SealedShapes, homes: SealedHomes): SealedSites {
+type Primitive = "number" | "boolean" | "string";
+
+const primitiveOf = ({ kind, nullable }: FieldType): Primitive | undefined => {
+  if (nullable !== "never" || kind === "dynamic" || kind === "instance") return undefined;
+  return kind === "int32" ? "number" : kind;
+};
+
+export function sealedSites(
+  facts: SealedFacts,
+  shapes: SealedShapes,
+  homes: SealedHomes,
+  calls: SealedCallSites,
+): SealedSites {
   const { accesses, constructions } = facts;
-  const isField = ({ key, receivers }: SealedAccess): boolean =>
-    receivers.every((maker) => shapes.of.get(maker)!.slots.has(key));
   return {
+    calls,
     member(node) {
       const access = accesses.get(node);
       return access && new SealedMember(access, shapes, homes);
     },
-    readsField(expr) {
-      const reads = (node: ts.Node): boolean => {
-        const access = accesses.get(node);
-        return (access !== undefined && isField(access)) || ts.forEachChild(node, reads) === true;
-      };
-      return reads(expr);
+    primitiveOf: (expr) => primitiveOf(facts.typeOf(expr)),
+    isInt32(expr) {
+      const { kind, nullable } = facts.typeOf(expr);
+      return kind === "int32" && nullable === "never";
     },
+    changesType(local) {
+      const first = local.initializer && primitiveOf(facts.typeOf(local.initializer));
+      return first !== undefined && first !== primitiveOf(facts.typeOfLocal(local));
+    },
+    localStorage: (local) => localStorage(local, facts, shapes),
     construction(node) {
       const maker = constructions.get(node);
       return maker && { ...shapes.of.get(maker)!, prototypeHome: homes.prototype(maker) };

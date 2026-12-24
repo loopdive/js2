@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { type DynamicImports, programDynamicImports } from "../modules/dynamic-imports.js";
-import { prepareSealedProgram } from "../classes/sealed-program.js";
+import { prepareSealedProgram, sealedProgramFacts } from "../classes/sealed-program.js";
 import { librariesFirst, ownSources } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { isStaticElement } from "../../shared/class-syntax.js";
@@ -1377,7 +1377,11 @@ export function prepareIrProgramSources(
     const readBaseOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const readBase = readBaseOrigin && { unitId: createDerivedIrUnitId(readBaseOrigin), name: "__property_read_base" };
+    const sealedFacts = nativeDynamicLane(input.policy)
+      ? sealedProgramFacts(ownSources(sourceFiles), input.checker, input.entrySourceGoal === "script")
+      : undefined;
     const contractOptions = {
+      receivesObject: sealedFacts?.receivesObject,
       literalCode: code,
       imports,
       numberFormatOwner: entryId,
@@ -1506,7 +1510,9 @@ export function prepareIrProgramSources(
       globalById.set(global.binding.globalRef.binding.bindingId, global);
     const onlySpelledGlobals = sourceMapRequest !== undefined;
     const storage = { startup, globals: globalById, onlySpelledGlobals };
-    const sealed = prepareSealedProgram(own, input.checker, identity, storage);
+    const isStrict = (code: ts.FunctionLikeDeclaration) =>
+      dynamicContracts.codeStrictness(code).functionCodeStrict === true;
+    const sealed = sealedFacts && prepareSealedProgram(sealedFacts, identity, storage, isStrict);
     const globals = [...globalById.values()];
     const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles, identity, diagnostic);
     const closureCallableParameters = new Set(

@@ -719,6 +719,8 @@ function physicalSignatureConverter(
   stringTypes: NativeStringLiteralTypeReservations | undefined,
   formatterScratch: NonNullable<PhysicalSetupPlan["nativeStrings"]>["formatterScratch"],
   reservations: PhysicalModuleReservations,
+  /** The structs are reserved after the last type that another resource makes: asked only for a finished signature. */
+  structOf: SealedClassTypes["structOf"],
   sourceClosures?: NativeSourceClosureEmission,
 ) {
   const physicalSignature = (signature: {
@@ -727,6 +729,7 @@ function physicalSignatureConverter(
   }) => {
     const convert = (types: readonly PhysicalSignatureType[]): ValType[] =>
       types.map((type) => {
+        if (type.kind === "sealed-instance") return { kind: "ref_null", typeIdx: structOf(type.classId) };
         if (type.kind === "closure" || type.kind === "callable" || type.kind === "boxed") {
           const value = sourceClosures && nativeSourceClosureValueType(reservations, sourceClosures, type);
           if (!value) emissionFailed("logical callable signature has no accepted source type owner");
@@ -1206,6 +1209,7 @@ function materializePhysicalProgram(
     stringTypes,
     native?.formatterScratch,
     reservations,
+    (classId) => classes!.structOf(classId),
     sourceClosures,
   );
 

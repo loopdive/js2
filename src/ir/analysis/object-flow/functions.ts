@@ -3,7 +3,6 @@
 // (#8869) The functions and classes of a file as objects, and what reaches each of them over all its calls.
 import type ts from "typescript";
 import { suspends } from "../loop-counter.js";
-import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE } from "./clock.js";
 import { fieldsFromTheStart, isFieldOfThis, type NewObject, type Start } from "./constructor-fields.js";
@@ -109,7 +108,7 @@ export class Functions {
   }
 
   #run(fn: FunctionNode, self: Known, args: Arguments): Known {
-    const isBoxed = !isStrictContext(fn) && [...self.types].some(isPrimitive);
+    const isBoxed = !this.flow.isStrict(fn) && [...self.types].some(isPrimitive);
     this.enter(fn, isBoxed ? join(only(...objectsOf(self)), open("this of a sloppy function", fn)) : self, args);
     return this.resultOf(fn);
   }

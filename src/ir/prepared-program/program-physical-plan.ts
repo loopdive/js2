@@ -75,7 +75,7 @@ import {
 import { nativeStringTypeKeys } from "../../backend/wasmgc/resources/native-string-literals.js";
 import { collectNativeStringValueDemands, ownsNativeStrings } from "../program/native-string-value-demands.js";
 import { numberFormatRadixSupportDeclarations, numberFormatSetupAssociations } from "../program/formatter-support.js";
-import type { IrBindingId, IrUnitId } from "../identity.js";
+import type { IrBindingId, IrClassId, IrUnitId } from "../identity.js";
 import type { IrFunction, IrType, IrInstrIntrinsic } from "../nodes.js";
 import type { IrPreparationFailure } from "../outcomes.js";
 import {
@@ -111,7 +111,9 @@ import {
 /** Vector/string carriers stay logical until the consumer reserves their shared types. */
 export type PhysicalSignatureType =
   | ValType
-  | Extract<IrType, { kind: "vec" | "string" | "support-ref" | "closure" | "callable" | "boxed" }>;
+  | Extract<IrType, { kind: "vec" | "string" | "support-ref" | "closure" | "callable" | "boxed" }>
+  /** (#9045) A nullable reference to a sealed instance. */
+  | { readonly kind: "sealed-instance"; readonly classId: IrClassId };
 
 export interface NativeStringValueAbiBinding {
   readonly resourceKey: string;
@@ -903,6 +905,10 @@ function physicalSignatureConverter(
   return (types: readonly IrType[], where: string, unitId?: IrUnitId): PhysicalSignatureType[] => {
     const out: PhysicalSignatureType[] = [];
     for (const type of types) {
+      if (type.kind === "val" && type.typeRef?.binding.kind === "class") {
+        out.push({ kind: "sealed-instance", classId: type.typeRef.binding.classId });
+        continue;
+      }
       const cellInner = nativeRefCellScalarInner(type);
       if (
         type.kind === "boxed" &&

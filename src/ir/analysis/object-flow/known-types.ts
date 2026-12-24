@@ -23,6 +23,7 @@ export interface KnownTypes {
 export interface Assumptions {
   readonly proven?: (node: ts.Node) => string | undefined;
   readonly isCompiled?: boolean;
+  readonly isScript?: boolean;
 }
 
 /** The compiler holds the value as such a type for a reason of its own where the file shows another one. */
@@ -33,13 +34,14 @@ export const contradicts = (type: string, { types, open }: Known): boolean =>
  * `proven`: the type that something else proves for a node, without TypeScript's types and without annotations.
  * (#8948) `isCompiled`: the file is compiled as a program of its own, so nobody calls a function that it neither calls
  * nor exports, as others may in a library, and what it exports as a function can only be called.
+ * (#9045) `isScript`: an `export` does not make the file's code strict.
  */
 export function knownTypes(
   source: ts.SourceFile,
   checker: ts.TypeChecker,
-  { proven, isCompiled = false }: Assumptions = {},
+  { proven, isCompiled = false, isScript = false }: Assumptions = {},
 ): KnownTypes {
-  const index = indexSource(source, checker);
+  const index = indexSource(source, checker, !isScript);
   const refine = (node: ts.Node, value: Known): Known => {
     const type = proven?.(node);
     if (type === undefined) return value;
@@ -53,6 +55,7 @@ export function knownTypes(
     checker,
     refine,
     (flow) => new Names(flow, checker, index, refine, isCompiled),
+    !isScript,
   );
   const { flow, names } = evaluation;
   const functions = index.nodes.filter(isFunction);

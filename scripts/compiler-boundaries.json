@@ -2661,6 +2661,38 @@
       "nextBoundary": "The sealed constructors of a program (#8948): sites and prototype globals; moves with program-source.ts."
     },
     {
+      "path": "src/ir/classes/sealed-callables.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9045",
+      "nextBoundary": "The calls with one known function (#9045), from the object flow; moves with sealed-facts.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-calls.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9045",
+      "nextBoundary": "The typed bodies and entries of sealed programs (#9045); moves with sealed-instances.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-locals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9045",
+      "nextBoundary": "The typed slots of locals in sealed programs (#9045); moves with sealed-instances.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9045",
+      "nextBoundary": "The two forms of a value in sealed programs (#9045); moves with sealed-instances.ts."
+    },
+    {
       "path": "src/ir/classes/sealed-facts.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

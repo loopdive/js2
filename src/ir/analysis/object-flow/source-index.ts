@@ -49,17 +49,17 @@ const isBlockFunction = (fn: ts.FunctionDeclaration): boolean => annexBDeclaring
  * Whether declarations of one name in one function are one binding at run time but not one symbol of the checker: a
  * function next to anything else, or two parameters. In sloppy code the function of a block is such a pair by itself.
  */
-function isAmbiguous(declarations: readonly ts.Declaration[]): boolean {
+function isAmbiguous(declarations: readonly ts.Declaration[], inferModuleStrict: boolean): boolean {
   const functions = declarations.filter(api.isFunctionDeclaration);
   return (
     (functions.length > 0 && declarations.length > 1) ||
     declarations.filter(api.isParameter).length > 1 ||
-    functions.some((fn) => isBlockFunction(fn) && !isStrictContext(fn))
+    functions.some((fn) => isBlockFunction(fn) && !isStrictContext(fn, inferModuleStrict))
   );
 }
 
 /** Every declaration and store of a file. */
-function collect(source: ts.SourceFile, checker: ts.TypeChecker) {
+function collect(source: ts.SourceFile, checker: ts.TypeChecker, inferModuleStrict: boolean) {
   const stores = new Map<ts.Symbol, IdentifierWrite[]>();
   /** The functions whose parameters may change through `arguments`. */
   const aliased = new Set<ts.Node>();
@@ -91,7 +91,7 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker) {
       api.isIdentifier(node) &&
       node.text === "arguments" &&
       own &&
-      !isStrictContext(own) &&
+      !isStrictContext(own, inferModuleStrict) &&
       !isTypePosition(node) &&
       mayWriteArguments(node)
     )
@@ -104,7 +104,8 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker) {
     api.forEachChild(node, (child) => visit(child, own));
   };
   visit(source, undefined);
-  const ambiguous = new Set([...shared.values()].flatMap((names) => [...names.values()].filter(isAmbiguous).flat()));
+  const declared = [...shared.values()].flatMap((names) => [...names.values()]);
+  const ambiguous = new Set(declared.filter((each) => isAmbiguous(each, inferModuleStrict)).flat());
   return { nodes, declarations, stores, members, ambiguous, aliased, hasExports };
 }
 
@@ -125,8 +126,8 @@ function mayWriteArguments(node: ts.Identifier): boolean {
   return !(callee && api.isPropertyAccessExpression(callee) && /^(call|apply)$/.test(callee.name.text));
 }
 
-export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
-  const { ambiguous, ...index } = collect(source, checker);
+export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, inferModuleStrict: boolean) {
+  const { ambiguous, ...index } = collect(source, checker, inferModuleStrict);
   const isScript = !api.isExternalModule(source);
   /** Code can reach a name, or run a function, that the file does not spell out there. */
   const isDynamic =

@@ -8,6 +8,7 @@
  * test that rules out every other kind proves the last one (`complement`), and a chain over all kinds may leave the
  * last kind untested (`KIND_ORDER`).
  */
+import { isInstanceViewed } from "../core/frame-forms.js";
 import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
 import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
@@ -576,8 +577,9 @@ export function carrierKindOf(
   if (isArrayLiteralCall(definition) || definition?.kind === "dyn.global_object") return "object";
   if (type?.kind === "dynamic") return type.tag === JS_TAG_IDS.Function ? "function" : "dynamic";
   if (type?.kind === "string") return type.kind;
-  // (#8948) A sealed instance is an object. What its slot holds on the carrier, or as a nullable reference, is any value.
+  // (#8948) A sealed instance is an object. A nullable reference to one, and what its slot holds on the carrier, is any value.
   if (type?.kind === "class") return "object";
+  if (type && isInstanceViewed(type)) return "dynamic";
   if (definition?.kind === "class.get" && type?.kind === "val" && type.val.kind !== "f64") return "dynamic";
   if (type?.kind === "callable") return "function";
   if ((type?.kind === "val" && type.val.kind === "f64") || produced("js.number.box")) return "number";

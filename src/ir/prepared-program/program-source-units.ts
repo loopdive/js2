@@ -6,7 +6,6 @@
 import { importCallHelper } from "../../shared/contracts/dynamic-import-helper.js";
 import { type DynamicImports, isImportCall } from "../modules/dynamic-imports.js";
 import { type ImportCallPlan, liftDynamicImport } from "../modules/import-call-lowering.js";
-import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { SealedSites } from "../classes/sealed-instances.js";
 import type { SealedProgram } from "../classes/sealed-program.js";
 import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
@@ -163,12 +162,7 @@ function sealedResolver(
   return {
     sealedSites,
     closureCodeStrictness,
-    // The first value's proven type says nothing about the later ones.
-    localNeedsDynamicCarrier: (local) =>
-      localNeedsDynamicCarrier?.(local) === true ||
-      (local.initializer !== undefined &&
-        sealedSites.readsField(local.initializer) &&
-        declarationBindingWritten(local)),
+    localNeedsDynamicCarrier: (local) => localNeedsDynamicCarrier?.(local) === true || sealedSites.changesType(local),
   };
 }
 

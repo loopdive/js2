@@ -39,6 +39,14 @@ export interface ScriptVarPropertyInput {
   readonly libraryNames: readonly string[];
   /** (#8813) Some call reaches the sloppy function without a receiver: its `this` is the global object there. */
   readonly receivesGlobalObject: (fn: ts.Node) => boolean;
+  /** (#9045) Every call passes an object that the program makes. */
+  readonly receivesObject: (fn: ts.Node) => boolean;
+}
+
+/** The function whose `this`, which `node` is, may be the global object. */
+function unboundThisBinder(node: ts.Node, receivesObject: (fn: ts.Node) => boolean) {
+  const fn = globalFunctionThisBinder(node);
+  return fn && !receivesObject(fn) ? fn : undefined;
 }
 
 /** Connect var declarations to their property on the one fresh Script realm. */
@@ -53,6 +61,7 @@ export function scriptVarProperties({
   evalGlobalNames,
   libraryNames,
   receivesGlobalObject,
+  receivesObject,
 }: ScriptVarPropertyInput) {
   const declarations = new Set<ts.VariableDeclaration>();
   const names = new Set<string>();
@@ -98,14 +107,14 @@ export function scriptVarProperties({
       isScriptThis(node) || readsGlobalThisObject(node, globals.isPristineGlobal);
     const mayBeGlobalObject = (node: ts.Expression) => {
       if (isGlobalObject(node)) return true;
-      const fn = globalFunctionThisBinder(node);
+      const fn = unboundThisBinder(node, receivesObject);
       return fn !== undefined && receivesGlobalObject(fn);
     };
     const visit = (node: ts.Node): void => {
       const globalObject = ts.isExpression(node) && isGlobalObject(node);
       if (
         !globalEscapes &&
-        (globalObject || globalFunctionThisBinder(node) !== undefined) &&
+        (globalObject || unboundThisBinder(node, receivesObject) !== undefined) &&
         globalObjectEscapesAt(node as ts.Expression, globals.isPristineGlobal)
       )
         globalEscapes = true;

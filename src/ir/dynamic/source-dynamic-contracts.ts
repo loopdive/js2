@@ -697,6 +697,7 @@ export function programDynamicContracts(
     identity,
     propertyReadBase,
     moduleExports,
+    receivesObject = () => false,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly imports?: DynamicImports;
@@ -705,6 +706,8 @@ export function programDynamicContracts(
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
     readonly propertyReadBase?: IrFunctionIdentity;
     readonly moduleExports: ModuleExports;
+    /** (#9045) Every call of the function is known and passes an object that the program makes. */
+    readonly receivesObject?: (fn: ts.Node) => boolean;
   },
 ): ProgramDynamicContracts {
   const { checker } = input;
@@ -763,6 +766,7 @@ export function programDynamicContracts(
         evalGlobalNames,
         libraryNames: libraryGlobals(sourceFiles),
         receivesGlobalObject,
+        receivesObject,
       })
     : undefined;
   const closureIsDynamic = closureContract(policy);

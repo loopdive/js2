@@ -63,6 +63,7 @@ import {
   type IrFunction,
   type IrGlobalRef,
   type IrInstr,
+  type IrSlotDef,
   type IrType,
   type IrValueId,
   asVal,
@@ -180,6 +181,16 @@ export function projectIrFunctionSignatureWithConverter<S, Slot>(
 /** A type whose Wasm carrier only the resolver knows, so a null of it is lowered on that carrier. */
 const hasResolvedCarrier = (type: IrType): boolean =>
   type.kind === "vec" || type.kind === "dynamic" || (type.kind === "val" && type.typeRef !== undefined);
+
+/** The local of a slot. A reference slot names its type (`typeRef`), whose index is known only now. */
+function slotTypes(
+  { type: val, typeRef }: IrSlotDef,
+  resolver: Parameters<typeof lowerIrTypeToValType>[1],
+  fn: string,
+) {
+  const logicalType: IrType = { kind: "val", val, ...(typeRef && { typeRef }) };
+  return { type: lowerIrTypeToValType(logicalType, resolver, fn), logicalType };
+}
 
 /**
  * #1584 (a0-tail): the real lowering, generic over the emitter sink `S`. With
@@ -714,7 +725,7 @@ export function lowerIrFunctionBody<S, Slot>(
   const slotBase = func.params.length + locals.length;
   const slotDefs = func.slots ?? [];
   for (const slot of slotDefs) {
-    locals.push({ name: `$slot_${slot.name}`, type: slot.type, logicalType: { kind: "val", val: slot.type } });
+    locals.push({ name: `$slot_${slot.name}`, ...slotTypes(slot, resolver, func.name) });
   }
   const slotWasmIdx = (slotIndex: number): number => slotBase + slotIndex;
 
