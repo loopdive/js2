@@ -881,9 +881,10 @@ New issues:
   9 names, 172 on `ctor`. Direct successor to #1524 (`done`): `ctors is not
   defined` is gone, but the family now fails one layer later at dependency
   injection. Most names are callback *parameters*, not globals.
-- [#4365](../4365-test262-262-agent-missing-atomics.md) — **NEW.** `$262.agent`
-  is `null`, so all **112 Atomics agent tests** die at `__module_init()` on
-  `.bind`. Successor to #4020/#4170 (both closed, see below).
+- [#4365](../4365-test262-262-agent-missing-atomics.md) — **done 2026-12-24.**
+  `$262.agent` on the Prepared path: 59 of the 109 agent files pass. The 50
+  whose agents call `Atomics.waitAsync` are
+  [#9146](../9146-test262-agent-wait-async.md).
 - [#4366](../4366-standalone-array-host-helper-leak.md) — **NEW.** Standalone
   array host-helper leak (`__js_array_new` / `__js_array_push` /
   `__array_concat_any`) — **542 standalone fails**, of which **195 already pass
