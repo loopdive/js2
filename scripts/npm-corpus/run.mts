@@ -1,0 +1,115 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * Popular npm packages on the Prepared standalone path: every call of `packages.mjs`, compared with Node.
+ *
+ *   node scripts/npm-corpus/install.mjs
+ *   npx tsx scripts/npm-corpus/run.mts --out .tmp/npm-corpus-run.jsonl
+ *     [--packages a,b,c] [--jobs N] [--timeout-s S] [--compare OLD.jsonl]
+ *
+ * One JSONL row per package. A second call with the same `--out` measures only what is missing. `--compare` lists the
+ * calls whose verdict differs from another run and exits with 1 if one was lost.
+ */
+import { writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+import { childLoop, errorText, readRows, runPool } from "../ir-census/pool.mts";
+import { refusalOf, trapOf } from "../ir-census/prepared-outcome.mts";
+import { loadToolchain, PREPARED_JS_OPTIONS, type Toolchain } from "../ir-census/prepared-toolchain.mts";
+import { readThrownValue } from "../lib/wasm-exn-render.mjs";
+import { compileInput, expectedTexts, installProblem, packageNames, writeProgram } from "./program.mts";
+import { lostCalls, renderSummary, type Row } from "./summary.mts";
+
+const SELF = fileURLToPath(import.meta.url);
+const REPO_ROOT = resolve(dirname(SELF), "../..");
+
+const OPTIONS = {
+  out: { type: "string" },
+  packages: { type: "string" },
+  jobs: { type: "string", default: "2" },
+  "timeout-s": { type: "string", default: "180" },
+  compare: { type: "string" },
+} as const;
+
+type Compiled = Awaited<ReturnType<Toolchain["entry"]["compileMulti"]>>;
+type NumberFunction = (value: number) => number;
+
+/** What call `index` gives in an instance of its own: its text, or how it stopped. */
+function runCall(tools: Toolchain, compiled: Compiled, index: number): { text: string } | { stopped: string } {
+  let instance: WebAssembly.Instance | undefined;
+  try {
+    instance = tools.runtime.instantiatePreparedArtifact(compiled).instance;
+    const { __module_init, prepare, at } = instance.exports as Record<string, NumberFunction>;
+    (__module_init as unknown as (() => void) | undefined)?.();
+    const length = prepare!(index);
+    return { text: String.fromCharCode(...Array.from({ length }, (_, position) => at!(position))) };
+  } catch (error) {
+    const { abort, trapFrame } = trapOf(tools.entry, compiled, instance, error);
+    if (abort) return { stopped: `aborted: ${abort.detail}` };
+    return { stopped: trapFrame ? `${errorText(error)} in ${trapFrame}` : readThrownValue(error, { instance }).text };
+  }
+}
+
+async function measure(tools: Toolchain, name: string): Promise<Row> {
+  const { calls, path } = writeProgram(name);
+  const expected = expectedTexts(path, calls);
+  const input = compileInput(path);
+  const started = performance.now();
+  const compiled = await tools.entry.compileMulti(input.files, input.entry, {
+    ...PREPARED_JS_OPTIONS,
+    projectResolutions: input.projectResolutions,
+  });
+  const compileMs = Math.round(performance.now() - started);
+  if (!compiled.success) {
+    const { detail = "refused without a detail", line } = refusalOf(tools.entry, compiled);
+    const file = compiled.errors.find((error) => error.severity === "error")?.file;
+    return {
+      file: name,
+      compileMs,
+      refusal: { detail, file, line },
+      calls: calls.map((call) => ({ call, ok: false })),
+    };
+  }
+  const results = calls.map((call, index) => {
+    const result = runCall(tools, compiled, index);
+    if ("stopped" in result) return { call, ok: false, stopped: result.stopped };
+    return result.text === expected[index]
+      ? { call, ok: true }
+      : { call, ok: false, expected: expected[index], got: result.text };
+  });
+  return { file: name, compileMs, calls: results };
+}
+
+async function main(): Promise<void> {
+  const { values } = parseArgs({ options: OPTIONS });
+  if (!values.out) throw new Error("--out is required");
+  const problem = installProblem();
+  if (problem) throw new Error(`${problem}\nrun: node scripts/npm-corpus/install.mjs`);
+  const out = resolve(values.out);
+  const names = values.packages?.split(",") ?? packageNames();
+  const list = `${out}.files.txt`;
+  writeFileSync(list, `${names.join("\n")}\n`);
+  await runPool({
+    files: list,
+    out,
+    jobs: Number(values.jobs),
+    timeoutMs: Number(values["timeout-s"]) * 1000,
+    child: ["--max-old-space-size=4096", SELF, "--child"],
+    cwd: REPO_ROOT,
+    recycleAfter: 15,
+  });
+  const rows = readRows<Row>(out);
+  console.log(renderSummary(rows));
+  if (values.compare === undefined) return;
+  const lost = lostCalls(readRows<Row>(resolve(values.compare)), rows);
+  console.log(`\nlost against ${values.compare}: ${lost.length}${lost.map((call) => `\n  ${call}`).join("")}`);
+  if (lost.length > 0) process.exitCode = 1;
+}
+
+if (process.argv[2] === "--child") {
+  const tools = await loadToolchain(REPO_ROOT);
+  await childLoop((name) => measure(tools, name));
+} else {
+  await main();
+}
