@@ -31,6 +31,8 @@ export interface NestedStackificationInput {
   readonly effects: Map<IrInstr, IrEffects>;
 }
 
+type TreeInput = Pick<NestedStackificationInput, "crossBlock" | "needsLocal" | "anchorEager" | "definitions">;
+
 export interface NestedPlacementInput {
   readonly crossBlock: Set<IrValueId>;
   readonly needsLocal: Set<IrValueId>;
@@ -116,7 +118,7 @@ export function stackifyMovableNestedValues(input: NestedStackificationInput): v
       candidate.result === null ||
       crossBlock.has(candidate.result) ||
       anchorEager.has(candidate.result) ||
-      ((totalUses.get(candidate.result) ?? 0) === 0 && isSideEffecting(candidate));
+      ((totalUses.get(candidate.result) ?? 0) === 0 && isSideEffecting(candidate, effects));
     while (!isInPlace(terminalConsumer)) {
       if (terminalConsumer.result === null || !effectsArePure(effectsOf(terminalConsumer, effects))) break;
       const nextUses = usePoints.get(terminalConsumer.result);
@@ -141,5 +143,28 @@ export function stackifyMovableNestedValues(input: NestedStackificationInput): v
     if (!canRunInside(effectsOf(def, effects), terminalConsumer)) continue;
     crossBlock.delete(value);
     needsLocal.delete(value);
+  }
+}
+
+const MAX_TREE_DEPTH = 500;
+
+/**
+ * Stores a value where it is defined once the tree that its use would emit gets too deep: the emission recurses, and a
+ * long row of `s = s + x` is one tree (#9053). That is between the value's operands and its use, so it reorders nothing.
+ */
+export function splitDeepTrees(
+  { crossBlock, needsLocal, anchorEager, definitions }: TreeInput,
+  usesOf: (instr: IrInstr) => readonly IrValueId[],
+): void {
+  const depths = new Map<IrValueId, number>();
+  for (const [value, def] of definitions) {
+    if (crossBlock.has(value) || anchorEager.has(value)) continue;
+    const depth = 1 + usesOf(def).reduce((deepest, use) => Math.max(deepest, depths.get(use) ?? 0), 0);
+    if (depth < MAX_TREE_DEPTH) {
+      depths.set(value, depth);
+      continue;
+    }
+    crossBlock.add(value);
+    needsLocal.add(value);
   }
 }

@@ -140,6 +140,10 @@ programs written by hand, and 4,300 random programs whose claims were checked wh
   constructors and objects with functions, and exports called with missing, fractional and other arguments. A function
   with dynamic parameters or results is no Wasm function to the host, only an opaque value. A program that imports
   itself could do more with its exports, and gets no structs.
+- **Found later, in the review of #9045, and fixed here:** a wrong result. `var s = 1; function P(x) { this.x = x; }
+  globalThis.s = "q"; new P(s).x` in a script with an `export` gave NaN, because the `export` made the analysis take the
+  file for a module, whose `var`s are no properties of the global object. The analysis now gets `isScript`, and each use
+  of the global object opens the names it can reach. An exported variable is open too, since the host can store in it.
 - **Rebutted:** `sealed-instances.ts` (343 lines) stays one module, since conversion, access and `new` share the slots;
   `read` and `write` walk the receivers alike, but one gives a value and the other none; `placesIn` and `generalUses`
   walk the source once each, 10 to 30 ms together and only after the analysis.
@@ -157,3 +161,24 @@ programs written by hand, and 4,300 random programs whose claims were checked wh
 - **Sites.** `lowerDynamicMemberCall`, `nativeClosureCall`, `callFunctionObject` and `lowerDynamicConstruct` call the
   typed body. `provenInstance`, `fromSlot`, `intoSlot` and `valueType` pass a typed instance on without a cast.
 - **Entry.** The function value keeps its dynamic entry, which casts once and calls the typed body.
+
+## On top of PR 8393 (2026-12-24)
+
+CPU time per run (thread time), 2026-12-24, node 22.24, box at load 11 to 18. The base is PR 8393 (`1ac3cbc587`) with main
+`6e2e6a5932`. The variants alternate inside one process, 5 processes; "Ratio" is the median of the ratios of medians. The base
+against a copy of itself gives 0.996 to 1.026.
+
+| Bench | PR 8393, min / median ms | With the structs | Ratio | Ratio, O4 | Bytes |
+|---|--:|--:|--:|--:|--:|
+| richards | 1.08 / 1.79 | 0.58 / 1.01 | 0.562 | 0.591 | 324,747 → 301,758 |
+| deltablue | 1.90 / 3.49 | 1.41 / 2.72 | 0.777 | 0.780 | 410,914 → 388,805 |
+| crypto | 73.5 / 91.7 | 70.1 / 88.3 | 0.947 | | 365,145 → 367,573 |
+| raytrace | 50.2 / 81.3 | 52.0 / 81.1 | 1.013 | 0.986 | 248,554 → 257,293 |
+
+splay is too noisy to compare. Acorn keeps its bytes. With #9008 and #8878 as well: richards 0.544, deltablue 0.675,
+raytrace 0.839.
+
+`IrFromAstResolver` lives in `ast-lowering-plans.ts` since PR 8393, and `sealedSites` with it.
+
+PR 8393 brought the audit of #9067 to `knownTypes`. Its assumptions are now one object, `{ proven, isCompiled, isScript,
+audit }`, and `scripts/npm-globals/audit-source.mts` passes `{ audit }`.

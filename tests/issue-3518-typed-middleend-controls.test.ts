@@ -62,13 +62,13 @@ afterEach(() => {
 
 describe("resolved middle-end controls and historical compatibility", () => {
   it.each([undefined, "", "0", "off", "false", "TRUE", "1", "true", "poison"])(
-    "resolves exactly the historical five switches for %s",
+    "resolves exactly five switches, value numbering on by default (#9051), for %s",
     (value) => {
       for (const name of envNames) vi.stubEnv(name, value);
       const controls = resolveIrPreparationControlsFromEnv();
       const bool = value === "1" || value === "true";
       expect(controls).toEqual({
-        gvnMode: value === "poison" ? "poison" : bool ? "on" : "off",
+        gvnMode: value === "poison" ? "poison" : ["0", "off", "false"].includes(value ?? "") ? "off" : "on",
         ownership: bool,
         escape: bool,
         verifyIntermediateAllocations: bool,

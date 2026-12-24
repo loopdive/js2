@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
 import type { EarlyErrorContext } from "./context.js";
+import { isInsideAsyncFunction, LINE_TERMINATOR } from "./predicates.js";
 
 export type RegisterCheck = (
   kinds: readonly ts.SyntaxKind[],
@@ -46,6 +47,18 @@ export function registerRequiredSyntaxChecks(on: RegisterCheck): void {
     }
   });
 
+  // (#9032) §12.10.1: a field needs its `;` where the next element is on its line. TypeScript's 1435 for it is tolerated.
+  on([ts.SyntaxKind.ClassDeclaration, ts.SyntaxKind.ClassExpression], (ctx, node) => {
+    const { members } = node as ts.ClassLikeDeclaration;
+    const text = ctx.sourceFile.text;
+    members.forEach((field, index) => {
+      const next = members[index + 1];
+      if (!next || !ts.isPropertyDeclaration(field) || text[field.end - 1] === ";") return;
+      if (!LINE_TERMINATOR.test(text.slice(field.end, next.getStart(ctx.sourceFile))))
+        ctx.addError(next, "A class field must end with a semicolon or a line break");
+    });
+  });
+
   // (#6864) Parentheses require an expression, even when TS1109 is tolerated.
   on([ts.SyntaxKind.ParenthesizedExpression], (ctx, node) => {
     if (ts.isParenthesizedExpression(node) && nodeIsParserSynthesizedMissing(node.expression)) {
@@ -76,10 +89,25 @@ export function registerRequiredSyntaxChecks(on: RegisterCheck): void {
   });
 
   // (#8972) `await: 1` in a module parses as an `await` without its operand, followed by a label without its name.
+  // In a script outside an async function, `await` is a name, which the parser does not always see.
   const { DeleteExpression, TypeOfExpression, VoidExpression, AwaitExpression } = ts.SyntaxKind;
   on([DeleteExpression, TypeOfExpression, VoidExpression, AwaitExpression], (ctx, node) => {
+    if (node.kind === AwaitExpression && ctx.scriptGoal && !isInsideAsyncFunction(node)) return;
     const { expression } = node as ts.DeleteExpression | ts.TypeOfExpression | ts.VoidExpression | ts.AwaitExpression;
     if (nodeIsParserSynthesizedMissing(expression)) ctx.addError(node, "Expression expected after unary operator");
+  });
+
+  // §15.7: a FieldDefinition ends with a semicolon, which only a line terminator or the end of the class inserts (§12.10).
+  on([ts.SyntaxKind.PropertyDeclaration], (ctx, node) => {
+    if (!ts.isClassLike(node.parent)) return;
+    const { text } = ctx.sourceFile;
+    const next = node.parent.members[node.parent.members.indexOf(node as ts.PropertyDeclaration) + 1];
+    if (
+      next &&
+      text[node.end - 1] !== ";" &&
+      !/[\n\r\u2028\u2029]/.test(text.slice(node.end, next.getStart(ctx.sourceFile)))
+    )
+      ctx.addError(next, "';' or a line terminator expected after a class field");
   });
 
   // A line terminator prevents a postfix update. The next statement can start
@@ -101,8 +129,16 @@ export function registerRequiredSyntaxChecks(on: RegisterCheck): void {
     ts.SyntaxKind.InstanceOfKeyword,
   ]);
 
+  on([ts.SyntaxKind.PropertyAccessExpression], (ctx, node) => {
+    if (nodeIsParserSynthesizedMissing((node as ts.PropertyAccessExpression).expression))
+      ctx.addError(node, "Expression expected before a property access");
+  });
+
   on([ts.SyntaxKind.BinaryExpression], (ctx, node) => {
-    if (!ts.isBinaryExpression(node) || !nodeIsParserSynthesizedMissing(node.left)) return;
+    if (!ts.isBinaryExpression(node)) return;
+    // `3 + yield 4` parses as `3 +` without its operand and a statement `yield 4`.
+    if (nodeIsParserSynthesizedMissing(node.right)) ctx.addError(node, "Expression expected after binary operator");
+    if (!nodeIsParserSynthesizedMissing(node.left)) return;
     const operator = node.operatorToken.kind;
     if (
       (ts.isExpressionStatement(node.parent) && binaryOnlyExpressionStarts.has(operator)) ||

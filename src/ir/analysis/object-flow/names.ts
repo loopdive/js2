@@ -6,7 +6,7 @@ import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
-import { join, type Known, NONE, open, UNDEFINED } from "./known.js";
+import { From, join, type Known, NONE, open, UNDEFINED } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { type indexSource, isBinding, isStoredByTopStatement } from "./source-index.js";
@@ -27,6 +27,8 @@ export class Names {
   /** Those of them that code reads before. */
   readonly #readBefore = new Set<ts.Symbol>();
   readonly #atTop = new Map<string, ts.Symbol>();
+  /** Those of them that are properties of the global object. */
+  readonly #properties = new Map<string, ts.Symbol>();
 
   constructor(
     private readonly flow: ProgramFlow,
@@ -40,12 +42,15 @@ export class Names {
       const symbol = name && api.isIdentifier(name) ? checker.getSymbolAtLocation(name) : undefined;
       if (!symbol) continue;
       if (index.isAtTop(declaration)) this.#atTop.set(symbol.name, symbol);
+      if (index.isGlobalProperty(declaration)) this.#properties.set(symbol.name, symbol);
       const hidden = index.hiddenName(declaration);
       if (hidden) {
         this.#hidden.set(symbol, BEFORE_THE_FILE);
         this.#start(symbol, open(hidden, declaration));
-      } else if (index.isReachedOutside(declaration))
+      } else if (index.isExported(declaration)) {
         this.#hidden.set(symbol, index.isOnlyExported(declaration) ? AFTER_THE_FILE : BEFORE_THE_FILE);
+        this.export(symbol, declaration);
+      }
       const variable = api.isBindingElement(declaration)
         ? api.walkUpBindingElementsAndPatterns(declaration)
         : declaration;
@@ -73,7 +78,9 @@ export class Names {
 
   read(symbol: ts.Symbol | undefined, at: ts.Identifier): Known {
     const declaration = symbol?.valueDeclaration;
-    if (!symbol || !declaration) return open("global or imported name", at);
+    // The checker takes a name that holds what `require` gives for an import.
+    if (!symbol || !declaration)
+      return join(symbol ? this.#cell(symbol) : NONE, open("global or imported name", at, From.host));
     const first = this.#vars.get(symbol);
     const isBefore = first !== undefined && this.flow.clock.isBefore(first, at);
     if (isBefore) this.#readBefore.add(symbol);
@@ -115,8 +122,29 @@ export class Names {
     return this.index.aliased.has(fn);
   }
 
+  /** (#9045) A compiled program exports a variable as a global, in which the host can store. */
+  export(symbol: ts.Symbol | undefined, at: ts.Node): void {
+    const declaration = symbol?.valueDeclaration;
+    if (this.isCompiled && declaration && isBinding(declaration)) this.#start(symbol, open("exported variable", at));
+  }
+
+  /**
+   * (#9045) Code at `at` can read and store the global object's property `name`, or each one where that is undefined.
+   * What the names hold from then on goes to that code in the next round.
+   */
+  reachAsProperty(name: string | undefined, at: ts.Node): void {
+    const reached = name === undefined ? [...this.#properties.values()] : [this.#properties.get(name)];
+    for (const symbol of reached) {
+      if (!symbol || this.#hidden.get(symbol) === BEFORE_THE_FILE) continue;
+      this.#hidden.set(symbol, BEFORE_THE_FILE);
+      this.#start(symbol, open("property of the global object", at));
+      this.flow.growth.count++;
+    }
+  }
+
   /** The file stores in a global name that it does not declare. */
   writeGlobal(name: string, value: Known): void {
+    this.flow.audit?.change(this.flow.builtIns.globalObject(this.flow.at), name, this.flow.at);
     this.flow.outside.handOut(value);
     this.#globalWrites.add(name);
   }

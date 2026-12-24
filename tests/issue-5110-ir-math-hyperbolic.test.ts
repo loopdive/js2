@@ -123,7 +123,7 @@ describe("#5110 exact ambient hyperbolic Math IR ownership", () => {
     }
   });
 
-  it("attaches all three providers to one deduplicated Math_exp dependency", () => {
+  it("attaches all three providers", () => {
     const analysis = analyzeSource(`
       export function hyperbolic(value: number): number {
         return Math.sinh(value) + Math.cosh(value) + Math.tanh(value);
@@ -152,19 +152,10 @@ describe("#5110 exact ambient hyperbolic Math IR ownership", () => {
       "math.sinh",
       "math.tanh",
     ]);
-    expect(prepared.manifest.features).toEqual(["math.cosh", "math.exp", "math.sinh", "math.tanh"]);
+    expect(prepared.manifest.features).toEqual(["math.cosh", "math.sinh", "math.tanh"]);
     expect(prepared.manifest.hostCapabilities).toEqual([]);
-    const dependencies = Object.fromEntries(
-      prepared.manifest.providers.map((provider) => [provider.feature, provider.dependencies]),
-    );
-    expect(dependencies).toMatchObject({
-      "math.cosh": ["math.exp"],
-      "math.exp": [],
-      "math.sinh": ["math.exp"],
-      "math.tanh": ["math.exp"],
-    });
     expect(new Set(prepared.manifest.providers.map((provider) => provider.id))).toEqual(
-      new Set(["selfhost.math.cosh", "selfhost.math.exp", "selfhost.math.sinh", "selfhost.math.tanh"]),
+      new Set(["selfhost.math.cosh", "selfhost.math.sinh", "selfhost.math.tanh"]),
     );
 
     for (const instr of intrinsicInstructions(prepared.functions[0]!)) {

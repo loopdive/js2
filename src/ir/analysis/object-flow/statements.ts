@@ -80,9 +80,11 @@ export class Statements {
 
   #if(node: ts.IfStatement): void {
     this.evaluation.expression(node.expression);
+    const holds = this.evaluation.decided(node.expression);
     const store = storeWhereMissing(node);
-    if (!store || store.canRun(this.evaluation.valueOf(store.tested))) this.statement(node.thenStatement);
-    if (node.elseStatement) this.statement(node.elseStatement);
+    if (holds !== false && (!store || store.canRun(this.evaluation.valueOf(store.tested))))
+      this.statement(node.thenStatement);
+    if (holds !== true && node.elseStatement) this.statement(node.elseStatement);
   }
 
   #exports({ exportClause, moduleSpecifier }: ts.ExportDeclaration): void {
@@ -90,6 +92,7 @@ export class Statements {
     for (const { propertyName, name } of exportClause.elements) {
       const local = propertyName ?? name;
       const symbol = this.checker.getExportSpecifierLocalTargetSymbol(local.parent as ts.ExportSpecifier);
+      this.evaluation.names.export(symbol, local);
       this.evaluation.flow.outside.handOut(this.evaluation.names.read(symbol, local as ts.Identifier));
     }
   }

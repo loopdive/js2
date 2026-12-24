@@ -4,7 +4,7 @@ import type { IntrinsicSignature, IntrinsicUse, IntrinsicVerificationFailure } f
 import { INTRINSIC_DEFINITIONS, isIntrinsicId } from "../core/intrinsics.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
 import type { IrInstr, IrInstrIntrinsic, IrValueId } from "../core/nodes.js";
-import { effectsArePure, effectsOf } from "./effects.js";
+import { effectsOf, touchesNothing } from "./effects.js";
 
 /**
  * Opaque proof that effect classification came from the existing `effectsOf`
@@ -12,10 +12,10 @@ import { effectsArePure, effectsOf } from "./effects.js";
  * The future intrinsic IR node can use this seam once M1 owns nodes/effects.
  */
 export class IntrinsicEffectEvidence {
-  readonly #pure: boolean;
+  readonly #touchesNothing: boolean;
 
   private constructor(instruction: IrInstr) {
-    this.#pure = effectsArePure(effectsOf(instruction));
+    this.#touchesNothing = touchesNothing(effectsOf(instruction));
     Object.freeze(this);
   }
 
@@ -23,8 +23,9 @@ export class IntrinsicEffectEvidence {
     return new IntrinsicEffectEvidence(instruction);
   }
 
+  /** Whether it touches nothing. The run-time abort is pure in this sense: all it does is end the program. */
   isPure(): boolean {
-    return this.#pure;
+    return this.#touchesNothing;
   }
 }
 
