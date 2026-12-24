@@ -122,7 +122,7 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
 }
 
 /** `v++`, `--v`. */
-export function isUpdate(node: ts.Node): boolean {
+export function isUpdate(node: ts.Node): node is ts.PrefixUnaryExpression | ts.PostfixUnaryExpression {
   return (
     ts.isPostfixUnaryExpression(node) ||
     (ts.isPrefixUnaryExpression(node) &&

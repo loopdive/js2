@@ -7,6 +7,7 @@
 // stays typed (the least fixpoint over the locals), and one dynamic source in it widens all of it.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compile, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
+import * as sharedLocals from "../src/wasm/physical/shared-locals.js";
 import {
   abortBodies,
   agreesWithNode,
@@ -19,6 +20,9 @@ afterEach(() => vi.restoreAllMocks());
 
 // A script the checker does not type-check, as the test262 runner compiles one: `var val = void 0; val = 1` is valid.
 const script = (): Test262CompileOptions => ({ ...preparedOptions(), skipSemanticDiagnostics: true });
+
+// (#7682) The dynamic carrier as a closed module emits it: `projectClosedEqref` narrows its `anyref`.
+const DYNAMIC = "eqref";
 
 // The stored value is read back through `show`, so a run where it is not of the initial type is visible in `out`.
 const SHOW = `var out = "";
@@ -119,10 +123,14 @@ function bools(y) { var bNaN = false; bNaN = isNaN(y); var cAnd = true; cAnd = b
 function post() { var iPost = 0, jPost = 0; jPost = iPost++; return iPost + jPost; }
 out += len() + "," + bools(NaN) + "," + bools(2) + "," + post();`;
 
-/** The slot types of the function-level locals `names` in `body` (WAT), in declaration order. */
-async function slots(body: string, names: readonly string[]): Promise<string[]> {
+/**
+ * The Wasm type of each named local. (#8757) The emitted module lets locals share a slot, which has the name of the first
+ * one, so this reads them before they do.
+ */
+async function slots(body: string, names: readonly string[], options = script()): Promise<string[]> {
+  vi.spyOn(sharedLocals, "shareLocals").mockImplementation((mod) => mod);
   await yieldToRpc();
-  const result = await compile(body, { ...script(), emitWat: true } as Test262CompileOptions);
+  const result = await compile(body, { ...options, emitWat: true } as Test262CompileOptions);
   const found = [...(result.wat ?? "").matchAll(/\(local \$\$slot_(\w+) (\w+)\)/g)];
   return found.filter(([, slot]) => names.includes(slot!)).map(([, slot, type]) => `${slot}:${type}`);
 }
@@ -177,23 +185,16 @@ describe("#7687 a local's storage is the join of its stores", () => {
   }
 
   it("a copy cycle of typed values keeps its locals unboxed; one dynamic source widens the cycle", async () => {
-    const slots = async (fed: string) => {
-      await yieldToRpc();
-      const result = await compile(`var s = { v: 3 };\n${CYCLE(fed)}\nvar r = f(10, s);`, {
-        ...preparedOptions(),
-        emitWat: true,
-      } as Test262CompileOptions);
-      return [...(result.wat ?? "").matchAll(/\(local \$\$slot_([ab]) (\w+)\)/g)].map(
-        ([, slot, type]) => `${slot}:${type}`,
-      );
-    };
-    expect(await slots("t")).toEqual(["a:f64", "b:f64"]);
-    expect(await slots("t + s.v")).toEqual(["a:eqref", "b:eqref"]);
+    const cycle = (fed: string) =>
+      slots(`var s = { v: 3 };\n${CYCLE(fed)}\nvar r = f(10, s);`, ["a", "b"], preparedOptions());
+    expect(await cycle("t")).toEqual(["a:f64", "b:f64"]);
+    expect(await cycle("t + s.v")).toEqual([`a:${DYNAMIC}`, `b:${DYNAMIC}`]);
   }, 120_000);
 
   it("keeps locals stored typed values typed, a cycle through a script var too", async () => {
-    expect(await slots(TYPED_STORES, ["nLen", "bNaN", "cAnd", "iPost", "jPost"])).toEqual([
+    expect(await slots(TYPED_STORES, ["nLen", "mNext", "bNaN", "cAnd", "iPost", "jPost"])).toEqual([
       "nLen:i32",
+      "mNext:i32",
       "bNaN:i32",
       "cAnd:i32",
       "iPost:i32",
@@ -215,9 +216,9 @@ describe("#7687 a local's storage is the join of its stores", () => {
 
   it("widens a local stored a member of this, a call through this, or a member of such a local", async () => {
     expect(await slots(THIS_MEMBERS, ["useStrict", "chunkStart", "viaS"])).toEqual([
-      "useStrict:eqref",
-      "chunkStart:eqref",
-      "viaS:eqref",
+      `useStrict:${DYNAMIC}`,
+      `chunkStart:${DYNAMIC}`,
+      `viaS:${DYNAMIC}`,
     ]);
   }, 120_000);
 

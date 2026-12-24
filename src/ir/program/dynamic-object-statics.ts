@@ -25,7 +25,7 @@ import {
 import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
 import { withProxies } from "./proxy-dispatch.js";
 import { proxyIntegrity } from "./proxy-integrity.js";
-import { proxyDescriptor, proxyKeyList } from "./proxy-key-lists.js";
+import { proxyDescriptor, proxyKeyList, proxyOwnsProperty } from "./proxy-key-lists.js";
 import { ownKeyListOf, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import { NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
@@ -421,6 +421,7 @@ const PROXY_ANSWERS = [
   "getOwnPropertyNames",
   "getOwnPropertySymbols",
   "keys",
+  "hasOwn",
   "freeze",
   "seal",
 ] as const satisfies readonly NativeObjectStatic[];
@@ -478,6 +479,15 @@ function proxyStatic(
     case "freeze":
     case "seal":
       return (r) => [...prevented(r), ...proxyIntegrity(b, instr, proxies, proxy, name === "freeze")];
+    case "hasOwn":
+      return (r) => {
+        const [operand] = operands as readonly [IrValueId];
+        const key = b.fresh();
+        return [
+          ...toPropertyKey(b, instr, operand, key),
+          ...proxyOwnsProperty(b, instr, proxies, proxy, key, false)(r),
+        ];
+      };
     case "getOwnPropertyDescriptor":
       return (r) => {
         // The arguments are padded to the static's `length`, 2.

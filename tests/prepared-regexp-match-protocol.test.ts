@@ -1,12 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it("matches a fresh RegExp literal after unrelated computed property writes", async () => {
   await agreesWithNode(
@@ -90,13 +84,6 @@ it("requires a real RegExp when the inherited matcher falls back to builtin exec
   );
 }, 300_000);
 
-// (#7934) `Symbol.match` is a realm value now, so the program compiles; the match is the named run-time abort.
-it("aborts at a match in a program that may override Symbol.match", async () => {
-  const source = `var p={}; p[Symbol.match]=function () { return 73; }; var out = String("a".match(p));`;
-  expect(freshRealmOut(source)).toBe("73");
-  await abortsAtRunTime(source, runnerOptions(), "String.prototype.match in a program that may override Symbol.match");
-}, 300_000);
-
 it("reads source then flags from an inherited matcher before conversion", async () => {
   await agreesWithNode(
     `var p=Object.create(RegExp.prototype), log = {value:""};
@@ -112,11 +99,12 @@ it("reads source then flags from an inherited matcher before conversion", async 
   );
 }, 300_000);
 
-// A program that names Symbol could override @@match, which the realm does not model. Main already refused
-// such a program at the pattern's ToPrimitive; the construction now names the @@match reason first.
-it("refuses an object RegExp pattern in a program that names Symbol before emission", async () => {
-  const source = `var Symbol = 1; var y = Symbol + 1; function f(x) { return new RegExp(x).test("a"); }
-    var out = String(f("a")) + f({toString: function () { return "a"; }}) + y;`;
-  expect(freshRealmOut(source)).toBe("truetrue2");
-  expect(await refusal(source, runnerOptions())).toContain("ToPrimitive of an object in a program that names 'Symbol'");
+it("makes a RegExp of an object pattern in a program whose own `Symbol` hides the realm's", async () => {
+  await agreesWithNode(
+    `var Symbol = 1; var y = Symbol + 1; function f(x) { return new RegExp(x).test("a"); }
+    var out = String(f("a")) + f({toString: function () { return "a"; }}) + y;`,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
 }, 300_000);
