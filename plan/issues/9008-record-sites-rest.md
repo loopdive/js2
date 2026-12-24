@@ -107,3 +107,19 @@ tables, records as prototypes, up to 40 fields, `Reflect.set` with a receiver, s
 change and read again, against node. The differences are refusals and run-time aborts that main has too: four programs by hand,
 seven random ones. The second generator (329 of the 719) finds a program for each of these mutations: no count test and no
 parent test in `sameChain`, no prototype test in `readSite`, `emptyShape` in place of `leftShape`.
+
+## On top of PR 8393 (2026-12-24)
+
+CPU time per run (thread time), 2026-12-24, node 22.24, box at load 11 to 18. The base is PR 8393 (`1ac3cbc587`) with main
+`6e2e6a5932`. The variants alternate inside one process, 5 processes; "Ratio" is the median of the ratios of medians. The base
+against a copy of itself gives 0.996 to 1.026.
+
+| Bench | PR 8393, min / median ms | This change | Ratio | Ratio, O4 | Bytes |
+|---|--:|--:|--:|--:|--:|
+| richards | 1.08 / 1.79 | 1.12 / 1.80 | 1.017 | 0.958 | 324,747 → 301,465 |
+| deltablue | 1.90 / 3.49 | 1.97 / 3.20 | 1.000 | 0.961 | 410,914 → 373,512 |
+| raytrace | 50.2 / 81.3 | 41.9 / 69.1 | 0.850 | 0.868 | 248,554 → 429,259 |
+
+crypto keeps its bytes. splay is too noisy to compare (284,060 → 268,499 bytes). The gain in time is raytrace's; the
+other two get smaller. PR 8393 keeps its new record passes to modules with receiver layouts, this change concerns those
+without, so nothing of it became redundant.
