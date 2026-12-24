@@ -278,8 +278,8 @@ function checkAllocationSites(mod: WasmModule) {
     ["createReordered", true],
     ["inherit", false],
     ["createOther", false],
-    // `make` constructs a value: the shared function allocates for it (#8585).
-    ["__construct:1", false],
+    // `make` constructs a value: the shared function allocates for it (#8585), a record for any constructor (#8857).
+    ["__construct:1", true],
   ] as const) {
     const calls = callsFrom(mod, name);
     expect(calls.has(compact), name).toBe(selected);
@@ -471,8 +471,9 @@ it.each([
     expect(observed.reads).toBe(1);
     const pair = captured.functions.find((fn) => fn.name === "readPair");
     expect(pair?.locals.filter((local) => local.name === "readGroupOwner")).toHaveLength(1);
-    // Only the two calls on the original layout can read both slots directly.
-    expect(observed.groupedReads).toBe(4);
+    // The two calls on the original layout read both slots as a group. The reordered one misses the group, and each
+    // of its two sites finds the slot (#8857).
+    expect(observed.groupedReads).toBe(6);
     expect(observed.writes).toBeGreaterThanOrEqual(6);
     expect(observed.transitions).toBeGreaterThan(0);
     // All five calls in swap must reach the pair probe. Only the first can
@@ -531,7 +532,8 @@ it("keeps live values and enumeration order through profiled reads and materiali
     var item = createEntry(10), alias = item, total = 0;
     item.a = 1; item.b = 2; item.c = 3; item.d = 4; item.e = 5; item.f = 6;
     var plain = { amount: 3 };
-    function mixed(o) { return o.amount; }
+    // The loop keeps the compiler from inlining the one site into each caller.
+    function mixed(o) { for (;;) return o.amount; }
     for (var j = 0; j < 256; j++) total += mixed(plain);
     for (var i = 0; i < 32; i++) {
       alias.amount = i;
@@ -547,10 +549,10 @@ it("keeps live values and enumeration order through profiled reads and materiali
   const training = await run(body, { mode: "instrument" });
   const profile = collectPropertyReadProfile(training.instance);
   expect(profile.moduleSha256).toBe(regular.digest);
-  // Only mixed has 259 calls. Ordinary data and the materialized record hit;
-  // the inline receiver and the final accessor must take the complete read.
-  const mixed = profile.sites.findIndex(([calls]) => calls === 259);
-  expect(profile.sites[mixed]).toEqual([259, 257]);
+  // Only mixed has 258 calls. Ordinary data and the materialized record hit; the final accessor must take the complete
+  // read. The compact record never reaches the call: the site itself answers (#8857).
+  const mixed = profile.sites.findIndex(([calls]) => calls === 258);
+  expect(profile.sites[mixed]).toEqual([258, 257]);
   expect(hotOwnDataSites(profile, regular.digest).has(mixed)).toBe(true);
   const optimized = await run(body, { mode: "use", profile });
   expect(optimized.digest).not.toBe(regular.digest);
@@ -562,3 +564,13 @@ it("keeps live values and enumeration order through profiled reads and materiali
     expect(observed.transitions).toBe(1);
   }
 }, 180_000);
+
+// (#8857) Unknown constructors elsewhere say nothing against the records of a large strict one.
+it("keeps the records of a known constructor beside more unknown ones", { timeout: 60_000 }, async () => {
+  const unknown = `(function () { function a() {} function b() {} function c() {}
+    new a(); new b(); new c(); new a(); new b(); new c(); })();`;
+  const pair = `function pair(o) { var a = o.label, b = o.amount; note(a); note(b); } pair(createEntry(4));`;
+  const result = await compileAfterRpc(`${withWrapper}${pair}\n${unknown}`, { ...runnerOptions(), emitWat: true });
+  expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+  expect(result.wat).toContain("__create_compact_record");
+});
