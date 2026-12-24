@@ -321,7 +321,7 @@ async function planMeasurement(event, day, inputs = {}) {
 test("every scheduled (daily) run has exactly the full IR standalone cell and never Host", async () => {
   const full = {
     run: true,
-    cells: [{ compilerPath: "ir", target: "standalone", scope: "full", edition: "", chunks: 102 }],
+    cells: [{ compilerPath: "ir", target: "standalone", scope: "full", edition: "", chunks: 240 }],
     promotion: false,
   };
   for (let day = 0; day < 7; day++) assert.deepEqual(await selectMeasurement("schedule", day), full);
@@ -329,15 +329,15 @@ test("every scheduled (daily) run has exactly the full IR standalone cell and ne
   assert.equal(outputs.artifact, "test262-ir-standalone-measurement");
   assert.deepEqual(
     JSON.parse(outputs.matrix),
-    Array.from({ length: 102 }, (_, i) => i + 1),
+    Array.from({ length: 240 }, (_, i) => i + 1),
   );
-  // The daily full run is throttled so the merge queue keeps runners.
-  assert.equal(outputs.max_parallel, "20");
+  // A short burst (#9061) that leaves runners to the short jobs of the merge queue.
+  assert.equal(outputs.max_parallel, "100");
 });
-test("a full measurement dispatch leaves the merge queue as many runners as the daily run (#8913)", async () => {
+test("a full measurement dispatch is as wide as the daily run (#9061)", async () => {
   const dispatch = { MEASUREMENT: "true", COMPILER_PATH: "ir", MEASUREMENT_TARGET: "standalone" };
   const { outputs } = await planMeasurement("workflow_dispatch", 1, dispatch);
-  assert.equal(outputs.max_parallel, "20");
+  assert.equal(outputs.max_parallel, "100");
   assert.equal(outputs.artifact, "test262-ir-standalone-measurement");
 });
 test("a full run takes the gated editions from the queue's measurement of the same commit (#9061)", async () => {
@@ -346,25 +346,17 @@ test("a full run takes the gated editions from the queue's measurement of the sa
   for (const event of ["schedule", "workflow_dispatch"]) {
     const reused = await plan(event, { QUEUE_RUN: "42", QUEUE_INPUTS: "true" });
     assert.deepEqual([reused.scope, reused.editions, reused.reuse_run], ["full", "rest", "42"]);
-    assert.ok(Number(reused.chunks) < 102);
+    assert.ok(Number(reused.chunks) < 240);
     // No measurement of this commit, or one of other inputs: measure the whole corpus.
     for (const inputs of [
       { QUEUE_RUN: "", QUEUE_INPUTS: "true" },
       { QUEUE_RUN: "42", QUEUE_INPUTS: "false" },
     ]) {
       const whole = await plan(event, inputs);
-      assert.deepEqual([whole.editions, whole.reuse_run, whole.chunks], ["", "", "102"]);
+      assert.deepEqual([whole.editions, whole.reuse_run, whole.chunks], ["", "", "240"]);
     }
   }
   assert.equal((await plan("merge_group", { RUN_SHARDS: "true" })).editions, "gated");
-});
-test("a full run takes 40 runners only when the merge queue is idle (#9061)", async () => {
-  for (const [QUEUE_IDLE, expected] of [
-    ["true", "40"],
-    ["false", "20"],
-    ["", "20"],
-  ])
-    assert.equal((await planMeasurement("schedule", 1, { QUEUE_IDLE })).outputs.max_parallel, expected);
 });
 test("every merge to main measures only the configured current edition, under its own artifact name", async () => {
   const { edition, chunks } = JSON.parse(currentEdition);

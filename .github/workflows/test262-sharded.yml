@@ -1297,7 +1297,7 @@ jobs:
     #     `test262-ir-standalone-edition-measurement`. A queue run measures the
     #     exact tree that lands, so the push after it reuses that artifact and
     #     runs nothing.
-    #   schedule (daily) / workflow_dispatch → the full corpus, 102 shards
+    #   schedule (daily) / workflow_dispatch → the full corpus, 240 shards
     #     (1,414 runner-minutes on 2026-12-24); uploaded as
     #     `test262-ir-standalone-measurement`. When the queue measured the same
     #     commit, the shards run only the other editions and the merge job adds
@@ -1368,20 +1368,6 @@ jobs:
             --jq "[.artifacts[] | select(.expired == false and .workflow_run.head_sha == \"${GITHUB_SHA}\")][0].workflow_run.id // empty" \
             2>/dev/null || true)
           echo "run=$RUN" >> "$GITHUB_OUTPUT"
-      - name: Is the merge queue idle? (#9061)
-        id: queue
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # An API error reads as busy: the queue comes first.
-          BUSY=0
-          for status in queued in_progress; do
-            COUNT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/test262-sharded.yml/runs?event=merge_group&status=$status&per_page=1" \
-              --jq .total_count 2>/dev/null || echo 1)
-            BUSY=$((BUSY + ${COUNT:-1}))
-          done
-          echo "idle=$([ "$BUSY" -eq 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - name: Select automatic or explicit measurement
         id: plan
         env:
@@ -1393,7 +1379,6 @@ jobs:
           MEASUREMENT_TARGET: ${{ inputs.measurement_target }}
           RUN_SHARDS: ${{ steps.batch.outputs.neutral == 'true' && 'false' || needs.changes.outputs.run_shards }}
           QUEUE_RUN: ${{ steps.probe.outputs.run }}
-          QUEUE_IDLE: ${{ steps.queue.outputs.idle }}
           # What the queue measures; a full run with other inputs reuses none of it.
           QUEUE_INPUTS: ${{ github.event_name != 'workflow_dispatch' || (inputs.include_proposals && inputs.eval_engine == 'quickjs') }}
         run: |
@@ -1420,18 +1405,18 @@ jobs:
             throw new Error('scripts/test262-current-edition.json needs an edition and a positive chunk count');
           const scope = perMerge ? 'edition' : 'full';
           const reuseRun = scope === 'full' && process.env.QUEUE_INPUTS === 'true' ? process.env.QUEUE_RUN ?? '' : '';
-          // (#9061) The gated editions are 262 of a full run's 1,414 runner-minutes, so 84 shards hold the rest.
-          const chunks = scope === 'edition' ? current.chunks : reuseRun ? 84 : 102;
+          // (#9061) About six minutes a shard: an entry of the merge queue that starts during a full run gets its
+          // runners that soon. The gated editions are 262 of the 1,414 runner-minutes. GitHub allows 256 jobs.
+          const chunks = scope === 'edition' ? current.chunks : reuseRun ? 200 : 240;
           const editions = scope === 'edition' ? 'gated' : reuseRun ? 'rest' : '';
           const edition = scope === 'edition' ? current.edition : '';
           const artifact = scope === 'edition' ? 'test262-ir-standalone-edition-measurement' : 'test262-ir-standalone-measurement';
           const cells = run ? [{ compilerPath: 'ir', target: 'standalone', scope, edition, chunks }] : [];
           console.log(JSON.stringify({ run, cells, promotion: false }));
           const matrix = JSON.stringify(Array.from({ length: chunks }, (_, i) => i + 1));
-          // A full run gates no merge: with the legacy matrix (also 20) it leaves two thirds of
-          // the ~120 runners to the queue (#8913). The edition run is what the queue waits for.
-          // With an idle queue 40 still leave room for the 80 shards of the next group (#9061).
-          const maxParallel = scope === 'edition' ? chunks : process.env.QUEUE_IDLE === 'true' ? 40 : 20;
+          // A full run costs the queue the same runner-minutes at any width, so it is a short burst (#9061).
+          // It leaves 20 of the ~120 runners to the short jobs the queue also waits for.
+          const maxParallel = scope === 'edition' ? chunks : 100;
           const { appendFileSync } = await import('node:fs');
           appendFileSync(process.env.GITHUB_OUTPUT,
             `run=${run}\nscope=${scope}\nedition=${edition}\nchunks=${chunks}\nmatrix=${matrix}\nmax_parallel=${maxParallel}\neditions=${editions}\nreuse_run=${reuseRun}\nartifact=${artifact}\n`);
@@ -1443,7 +1428,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         # max_parallel: on push 8, so the lane that follows every merge leaves the
         # ~120 runners to the merge queue (#8833). A full run starts 20 of these
-        # and 20 full IR shards together (#8913).
+        # beside its IR shards (#8913).
         run: |
           if [ "$EVENT_NAME" = push ]; then
             scope=completed
@@ -1474,7 +1459,7 @@ jobs:
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      # Full scope: 20 or 40 (see the plan); edition scope: all chunks at once.
+      # Full scope: 100 (see the plan); edition scope: all chunks at once.
       max-parallel: ${{ fromJSON(needs.compiler-path-measurement-plan.outputs.max_parallel) }}
       matrix:
         chunk: ${{ fromJSON(needs.compiler-path-measurement-plan.outputs.matrix) }}
