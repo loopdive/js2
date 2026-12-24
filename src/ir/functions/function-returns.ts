@@ -70,11 +70,6 @@ function declaresBinding(node: ts.Node, alreadyBound?: (declaration: ts.Variable
   );
 }
 
-/** An empty (§14.4) or a `debugger` statement (§14.16, where no debugger listens): it runs nothing and completes empty. */
-export function isInertStatement(statement: ts.Statement): boolean {
-  return ts.isEmptyStatement(statement) || ts.isDebuggerStatement(statement);
-}
-
 /**
  * Prepared tails that already use the ordinary statement emitter before their implicit return. A `var` tail only in a
  * regular function; a `let`/`const` tail in any; a resource (`using`) tail in none: its disposal is not lowered.

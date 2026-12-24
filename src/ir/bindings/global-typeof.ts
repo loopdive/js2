@@ -2,7 +2,8 @@
 
 /**
  * from-ast's half of the `typeof <global>` fold proof (`realm/ambient-typeof.ts`): the tag of a global whose value is
- * known when the program is compiled, spelled by its bare name or (#8754) as a member of the global object; and the tag that the type of a lowered operand settles.
+ * known when the program is compiled, spelled by its bare name or (#8754) as a member of the global object; and the tag
+ * that the type of a lowered operand settles.
  */
 import ts from "typescript";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";

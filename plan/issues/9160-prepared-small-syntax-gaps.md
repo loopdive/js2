@@ -31,8 +31,8 @@ Three small gaps made four ES2015 files fail on the Prepared path (census of mai
 
 - `realm/builtin-global-binding.ts`, `hasBinding`: ask `identifierValueSymbol`, as the rest of the file does.
   `getSymbolAtLocation` answers a shorthand name with the property's own symbol, so the name looked bound.
-- `functions/function-returns.ts`: `isInertStatement` is one predicate for the statements that run nothing. Both places
-  in `from-ast.ts` that asked for an empty statement ask it.
+- `shared/inert-statement.ts`: `isInertStatement` is one predicate for the statements that run nothing. Both places in
+  `from-ast.ts` that asked for an empty statement ask it, and so does `runsNothing` in `analysis/first-evaluation.ts`.
 - `staticTypeOfFor`: a closure is a `"function"`. It moves from `from-ast.ts` to `bindings/global-typeof.ts`, which holds the
   other `typeof` tags known at compile time.
 
