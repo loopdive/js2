@@ -61,6 +61,7 @@ on main with this change and PRs 8827, 8832 and 8835 (2026-12-24).
 Checks: 805 byte-identity rows equal; 170 test262 files (class heritage, `Reflect.construct`, property descriptors of the
 collections) with the same verdict on both trees, 120 pass; a review of 148 programs found no wrong answer.
 
-A program that lists own keys, names a collection and passes on such a `value` grows: from 147 KB to 271 KB for a loop
+A program that lists the keys of an unnamed object is 22 KB smaller than with #8927 alone, whose held [[Prototype]] brought
+Object.prototype's whole row. One that lists own keys, names a collection and passes on such a `value` grows: from 147 KB to 271 KB for a loop
 over the own keys of a Map. Still a named stop: a built-in under another name (`{ Map: M }`), and other spellings of the
 descriptor's value (`const { value } = …`, a call on the read itself).
