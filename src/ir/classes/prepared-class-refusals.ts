@@ -36,6 +36,7 @@ import {
   isErasedField,
   isStaticElement,
 } from "../../shared/class-syntax.js";
+import { rejectsLiteralEvalText } from "../eval/literal-dynamic-code.js";
 import { refersToPrivateName } from "../../shared/private-names.js";
 import type { IrClassId } from "../identity.js";
 import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
@@ -249,10 +250,13 @@ function fieldRefusal(field: ts.PropertyDeclaration): string | undefined {
 const declaresResources = (node: ts.Node): boolean =>
   ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.Using) !== 0;
 
+/** A direct `eval` that may run its text. (#8949) One whose text PerformEval rejects throws the SyntaxError anywhere. */
+const runsEvalText = (node: ts.Node): boolean => isDirectEvalCall(node) && !rejectsLiteralEvalText(node);
+
 /** What the code of an initializer (`where`) has no lowering for: a `super` property (the home object), a direct `eval`. */
 function initializerRefusal(code: ts.Node, where: string): string | undefined {
   if (anyNode(code, (node) => node.kind === ts.SyntaxKind.SuperKeyword)) return `a \`super\` reference in ${where}`;
-  return anyNode(code, isDirectEvalCall) ? `a direct \`eval\` call in ${where}` : undefined;
+  return anyNode(code, runsEvalText) ? `a direct \`eval\` call in ${where}` : undefined;
 }
 
 /**
@@ -273,7 +277,7 @@ function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
     !materializesStableArguments(member, true)
   )
     return "an `arguments` use";
-  return holds(member, isDirectEvalCall) ? "a direct `eval` call" : undefined;
+  return holds(member, runsEvalText) ? "a direct `eval` call" : undefined;
 }
 
 /** Whether the member's code, nested functions and arrows included (a nested class's not), holds a node `test` accepts. */

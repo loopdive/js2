@@ -8,6 +8,8 @@
 import { ts } from "../typescript.js";
 import { isUseStrictDirectiveExpression } from "../../shared/use-strict-directive.js";
 import { isNewTargetMeta } from "../../shared/new-target-reads.js";
+import { containsArguments } from "../../shared/identifier-positions.js";
+import { privateNameDeclaration, refersToPrivateName } from "../../shared/private-names.js";
 
 const STRICT_RESERVED_WORDS = new Set([
   "implements",
@@ -32,16 +34,26 @@ const STRICT_BINDING_NAMES = new Set(["eval", "arguments"]);
  * - `superProperty` — direct eval inside a method / accessor / constructor
  *   (a function with a [[HomeObject]]).
  * - `superCall` — direct eval inside a derived-class constructor.
+ * - `arguments` — (#8949) anywhere but in a direct eval inside a class field's initializer (§19.2.1.1 step 11.d).
+ * - `declaresPrivateName` — (#8949) a class around the direct eval declares the name (AllPrivateIdentifiersValid).
  *
- * Indirect eval never licenses any of them.
+ * Indirect eval licenses `arguments` alone.
  */
 export interface EvalCallerCapabilities {
   newTarget: boolean;
   superProperty: boolean;
   superCall: boolean;
+  arguments: boolean;
+  declaresPrivateName(name: ts.PrivateIdentifier): boolean;
 }
 
-const NO_CAPABILITIES: EvalCallerCapabilities = { newTarget: false, superProperty: false, superCall: false };
+const NO_CAPABILITIES: EvalCallerCapabilities = {
+  newTarget: false,
+  superProperty: false,
+  superCall: false,
+  arguments: true,
+  declaresPrivateName: () => false,
+};
 
 /**
  * The goal a Script text is checked under: whether it starts strict, and what its caller licenses. A Script that is
@@ -62,6 +74,10 @@ export function staticEarlyError(sourceFile: ts.SourceFile, goal: StaticEarlyErr
 
   const metaError = evalMetaPropertyEarlyError(sourceFile, caller);
   if (metaError !== undefined) return metaError;
+  if (!caller.arguments && containsArguments(sourceFile))
+    return "'arguments' is not allowed in eval code of a class field initializer";
+  if (refersToPrivateName(sourceFile, (name) => !privateNameDeclaration(name) && !caller.declaresPrivateName(name)))
+    return "a private name in eval code is declared by no class around it";
 
   const visit = (node: ts.Node): void => {
     if (error !== undefined) return;
@@ -208,21 +224,23 @@ function isMetaOpaqueFunctionForm(node: ts.Node): boolean {
  */
 export function evalCallerCapabilities(callSite: ts.Node, directEval: boolean): EvalCallerCapabilities {
   if (!directEval) return NO_CAPABILITIES;
+  const none: EvalCallerCapabilities = {
+    ...NO_CAPABILITIES,
+    declaresPrivateName: (name) => privateNameDeclaration(name, callSite) !== undefined,
+  };
   for (let cur: ts.Node | undefined = callSite; cur && !ts.isSourceFile(cur); cur = cur.parent) {
     if (ts.isArrowFunction(cur)) continue;
-    if (ts.isMethodDeclaration(cur) || ts.isGetAccessorDeclaration(cur) || ts.isSetAccessorDeclaration(cur)) {
-      return { newTarget: true, superProperty: true, superCall: false };
-    }
-    if (ts.isPropertyDeclaration(cur)) return { newTarget: true, superProperty: true, superCall: false };
-    if (ts.isConstructorDeclaration(cur)) {
-      return { newTarget: true, superProperty: true, superCall: constructorIsDerived(cur) };
-    }
-    if (ts.isFunctionDeclaration(cur) || ts.isFunctionExpression(cur)) {
-      return { newTarget: true, superProperty: false, superCall: false };
-    }
+    // The code around the class evaluates an element's computed key.
+    if (ts.isComputedPropertyName(cur) && ts.isClassElement(cur.parent)) cur = cur.parent;
+    else if (ts.isPropertyDeclaration(cur)) return { ...none, newTarget: true, superProperty: true, arguments: false };
+    else if (ts.isMethodDeclaration(cur) || ts.isAccessor(cur) || ts.isClassStaticBlockDeclaration(cur))
+      return { ...none, newTarget: true, superProperty: true };
+    else if (ts.isConstructorDeclaration(cur))
+      return { ...none, newTarget: true, superProperty: true, superCall: constructorIsDerived(cur) };
+    else if (ts.isFunctionDeclaration(cur) || ts.isFunctionExpression(cur)) return { ...none, newTarget: true };
   }
-  // Reached Script/Module top level: global code licenses none of the three.
-  return NO_CAPABILITIES;
+  // Reached Script/Module top level: global code licenses neither `new.target` nor `super`.
+  return none;
 }
 
 function constructorIsDerived(ctor: ts.ConstructorDeclaration): boolean {

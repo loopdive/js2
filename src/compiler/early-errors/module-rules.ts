@@ -5,9 +5,10 @@
 // yield/await identifiers, HTML close comments, and duplicate class
 // constructors. Extracted verbatim from detectEarlyErrors; the only change is
 // threading an EarlyErrorContext and importing the shared predicate helpers.
+import { isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import type { EarlyErrorContext } from "./context.js";
-import { findInnermostNodeAtPosition, isInYieldParamContext, isPropertyKeyName, isStrictMode } from "./predicates.js";
+import { findInnermostNodeAtPosition, isInYieldParamContext, isStrictMode } from "./predicates.js";
 
 /**
  * `export default const/var/let` — always a SyntaxError.

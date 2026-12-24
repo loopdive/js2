@@ -6,6 +6,7 @@
 // Extracted verbatim — the only changes are threading an EarlyErrorContext and
 // importing the shared predicate / rule helpers, so behaviour is identical.
 import { isPrivateNamePosition } from "../../shared/private-names.js";
+import { containsArguments, isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import { isResourceDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { EarlyErrorContext } from "./context.js";
@@ -13,7 +14,6 @@ import { registerRequiredSyntaxChecks } from "./required-syntax.js";
 import {
   collectBindingNames,
   collectBindingNamesWithDuplicateCheck,
-  containsArguments,
   getMemberName,
   hasAsyncModifier,
   hasNewTargetEnvironment,
@@ -36,7 +36,6 @@ import {
   isInsideMethod,
   isInsideAnyFunction,
   isInsideNestedFunction,
-  isPropertyKeyName,
   isInvalidAssignmentTarget,
   isStatementPosition,
   isStrictMode,

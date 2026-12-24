@@ -13748,6 +13748,14 @@
       "nextBoundary": "AST-only tests for the nodes that open a function's scope or a scope for `var` (#8760), shared by the codegen front end, the Annex B rules and the IR's scope analyses; moves with the AST inventory to frontend/ts."
     },
     {
+      "path": "src/shared/identifier-positions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "AST-only classifiers of where an identifier stands (#8949), shared by the early errors of a source and of an eval text; moves with class-syntax.ts."
+    },
+    {
       "path": "src/shared/private-names.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
