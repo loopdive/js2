@@ -4,6 +4,7 @@ import type { FuncTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/mod
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { localGet as get, i32Const as bit } from "../../../runtime/wasmgc/values/emit-idioms.js";
 
 export interface NativeNumberSlots {
   readonly methodIdentity?: {
@@ -11,6 +12,7 @@ export interface NativeNumberSlots {
     readonly getters: ReadonlySet<number>;
   };
   readonly isNumber: number;
+  readonly i31Difference?: number;
   readonly boxNumber?: number;
   readonly unboxNumber: number;
   readonly boxedNumber: number;
@@ -25,13 +27,14 @@ export function registerNumberSlots(types: readonly TypeDef[], slots: NativeNumb
   slotsByTypes.set(types, slots);
 }
 
+export function registeredI31Difference(types: readonly TypeDef[]): number | undefined {
+  return slotsByTypes.get(types)?.i31Difference;
+}
+
 export function copyNumberSlots(original: readonly TypeDef[], copy: readonly TypeDef[]): void {
   const slots = slotsByTypes.get(original);
   if (slots) registerNumberSlots(copy, slots);
 }
-
-const get = (index: number): PlainInstr => ({ op: "local.get", index });
-const bit = (value: number): PlainInstr => ({ op: "i32.const", value });
 
 /** Classify the immutable carrier without running coercion. The payload is
  * meaningful only on a hit. It preserves NaN, infinities and the sign of zero. */
@@ -101,40 +104,61 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
 
   const call = directCallMatcher(closed);
   const boxer = slots.boxNumber === undefined ? undefined : signature(slots.boxNumber);
+  const boxNumber = slots.boxNumber;
   const canBox =
+    boxNumber !== undefined &&
     boxer?.params.length === 1 &&
     boxer.params[0]?.kind === "f64" &&
     boxer.results.length === 1 &&
     boxer.results[0]?.kind === "anyref";
-  const target = closed.functions.length;
-  let needed = false;
+  const helpers: WasmFunction<NeutralInstr>[] = [];
+  const types: FuncTypeDef[] = [];
+  function helper(name: string, type: FuncTypeDef, body: NeutralInstr[]) {
+    const index = closed.functions.length + helpers.length;
+    helpers.push({ name, typeIdx: entries.length + types.length, exported: false, locals: [], body });
+    types.push(type);
+    return index;
+  }
+  let projection: number | undefined;
+  let signedBox: number | undefined;
   return {
     signature,
-    isBox: (op?: NeutralInstr) => canBox && slots.boxNumber !== undefined && call(op, slots.boxNumber),
+    isBox: (op?: NeutralInstr) => canBox && call(op, boxNumber),
+    boxSignedI32: (): NeutralInstr => {
+      if (!canBox) throw new Error("Missing native Number boxer");
+      const result = boxer.results[0]!;
+      signedBox ??= helper("__box_signed_i32", { kind: "func", params: [{ kind: "i32" }], results: [result] }, [
+        get(0),
+        bit(0x40000000),
+        { op: "i32.add" },
+        bit(-0x80000000),
+        { op: "i32.lt_u" },
+        {
+          op: "if",
+          blockType: { kind: "val", type: result },
+          then: [get(0), { op: "integer.box" }],
+          else: [get(0), { op: "f64.convert_i32_s" }, { op: "call", funcIdx: boxNumber }],
+        },
+      ]);
+      return { op: "call", funcIdx: signedBox };
+    },
     isNumber: (op?: NeutralInstr) => call(op, slots.isNumber),
     isUnbox: (op?: NeutralInstr) => call(op, slots.unboxNumber),
     isPrimitiveTest: (op: NeutralInstr) =>
       op.op === "object.is_null" || (op.op === "call" && primitive.has(physicalFunctionIndex(closed, op.funcIdx))),
     test: (): PlainInstr => ({ op: "call", funcIdx: slots.isNumber }),
+    projector: () => projection,
     project: (): NeutralInstr => {
-      needed = true;
-      return { op: "call", funcIdx: target };
+      projection ??= helper(
+        "__project_number",
+        { kind: "func", params: [{ kind: "anyref" }], results: [{ kind: "i32" }, { kind: "f64" }] },
+        projectionBody(slots.boxedNumber),
+      );
+      return { op: "call", funcIdx: projection };
     },
     finish(functions: WasmFunction<NeutralInstr>[]): M {
-      if (!needed) return { ...closed, functions };
-      const type: FuncTypeDef = {
-        kind: "func",
-        params: [{ kind: "anyref" }],
-        results: [{ kind: "i32" }, { kind: "f64" }],
-      };
-      functions.push({
-        name: "__project_number",
-        typeIdx: entries.length,
-        exported: false,
-        locals: [],
-        body: projectionBody(slots.boxedNumber),
-      });
-      return { ...closed, functions, types: [...closed.types, type] };
+      if (!helpers.length) return { ...closed, functions };
+      return { ...closed, functions: [...functions, ...helpers], types: [...closed.types, ...types] };
     },
   };
 }

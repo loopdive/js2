@@ -3,7 +3,7 @@ id: 7566
 title: "Correct math library: self-hosted Math.* bodies that agree with node bit for bit"
 status: in-progress
 created: 2026-11-27
-updated: 2026-11-27
+updated: 2026-12-24
 priority: high
 feasibility: hard
 reasoning_effort: high
@@ -330,11 +330,11 @@ One issue per PR. #7566 is slice 1. **Eleven more ids are needed** (slices 2 to 
 
 `src/stdlib/math/inverse-trig.ts`, about 230 lines. Shared criteria. This completes the ES5 members.
 
-### Slice 5 — `expm1`, `log1p`, `log2`, `log10`, `cbrt` (M, new id)
+### Slice 5 — `expm1`, `log1p`, `log2`, `log10`, `cbrt` (M, #8996, landed)
 
 `src/stdlib/math/exp-log-es2015.ts`, about 290 lines. Shared criteria.
 
-### Slice 6 — `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` (M, new id)
+### Slice 6 — `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` (M, #8996, landed)
 
 `src/stdlib/math/hyperbolic.ts`, about 190 lines; depends on slice 5 (`expm1`, `log1p`). Shared criteria. After this
 slice `src/stdlib/math.ts` is empty and is deleted.

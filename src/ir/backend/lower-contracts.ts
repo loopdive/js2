@@ -18,7 +18,7 @@ import type {
 import type { IrNumberBuffer } from "../core/number-buffers.js";
 import type { IrStringConcatMode, IrStringEncoding } from "../string-runtime.js";
 import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
-import type { FuncTypeDef, Instr, ValType, WasmFunction } from "../types.js";
+import type { FuncTypeDef, ValType, WasmFunction } from "../types.js";
 import type { StringBuilderLowering } from "../../backend/wasmgc/lowering/wasm-string-builder.js";
 import type {
   IrBoxedLowering,
@@ -48,6 +48,9 @@ export interface IrLowerResolver {
   resolveFunc(ref: IrFuncRef): number;
   /** Exact post-call carrier adaptation for a provider with a legacy ABI. */
   callResultAdapter?(ref: IrFuncRef): "native-string-from-externref" | undefined;
+  /** Record semantic ToBoolean sites only for an explicitly selected profile build. */
+  readonly truthProfileUnit?: string;
+  readonly callTargetProfileUnit?: string;
   /** A selected call whose physical provider can supply its constant realm value directly. */
   constantRealmIntrinsic?(call: IrInstrCall): readonly LoweredInstr[] | undefined;
   resolveGlobal(ref: IrGlobalRef): number;

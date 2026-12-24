@@ -464,6 +464,8 @@ function formatInstr(instr: Instr, _depth: number): string {
       return `br ${instr.depth}`;
     case "br_if":
       return `br_if ${instr.depth}`;
+    case "br_on_non_null":
+      return `br_on_non_null ${instr.depth}`;
     case "br_table":
       return `br_table ${[...instr.targets, instr.defaultDepth].join(" ")}`;
     case "call":
@@ -481,6 +483,8 @@ function formatInstr(instr: Instr, _depth: number): string {
       return `struct.set ${instr.typeIdx} ${instr.fieldIdx}`;
     case "array.new":
       return `array.new ${instr.typeIdx}`;
+    case "array.new_data":
+      return `array.new_data ${instr.typeIdx} ${instr.dataIdx}`;
     case "array.new_fixed":
       return `array.new_fixed ${instr.typeIdx} ${instr.length}`;
     case "array.new_default":
@@ -513,6 +517,8 @@ function formatInstr(instr: Instr, _depth: number): string {
       return "any.convert_extern";
     case "extern.convert_any":
       return "extern.convert_any";
+    case "ref.test_null.eq":
+      return "ref.test (ref null eq)";
     case "ref.test":
       return `ref.test (ref ${instr.typeIdx})`;
     case "ref.func":
