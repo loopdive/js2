@@ -100,10 +100,10 @@ export function Number_fractionLimbs(work: unknown, fraction: number): number {
   let rest = fraction;
   while (rest > 0) {
     rest = rest * 65536;
-    const limb = Math.floor(rest);
+    const limb = rest | 0;
     Text_set(work, count, limb);
     rest = rest - limb;
-    count = count + 1;
+    count = (count + 1) | 0;
   }
   return count;
 }
@@ -155,10 +155,10 @@ const ROUND_UP: LibraryFunction = {
   callees: [TEXT_GET, TEXT_SET],
   source: `
 export function Number_roundUp(work: unknown, last: number): number {
-  let at = last;
+  let at = last | 0;
   while (Text_get(work, at) === ${code("9")}) {
     Text_set(work, at, ${code("0")});
-    at = at - 1;
+    at = (at - 1) | 0;
   }
   Text_set(work, at, (Text_get(work, at) | ${code("0")}) + 1);
   return at;

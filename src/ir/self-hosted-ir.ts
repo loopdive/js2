@@ -21,9 +21,8 @@ import { irSupportRef } from "./core/types.js";
 import { irVal, type IrFunction, type IrType } from "./nodes.js";
 import { IrInvariantError } from "./outcomes.js";
 import { deadCode } from "./passes/dead-code.js";
-import { forwardInt32Words } from "./passes/forward-int32-words.js";
 import { libraryWords } from "./passes/library-words.js";
-import { narrowCounters } from "./passes/narrow-counters.js";
+import { narrowIntegers } from "./passes/narrow-integers.js";
 import {
   BOOLEAN_BOUNDARY_POLICY_DISABLED,
   EXTERN_IS_UNDEFINED_POLICY_DISABLED,
@@ -258,9 +257,8 @@ export function buildSelfHostedIr(def: SelfHostedFuncDef, unitId: IrUnitId, from
     resolver: fromAst ?? (def.dialect === "native-strings" ? NATIVE_STRINGS_FROMAST_RESOLVER : undefined),
   });
   // The passes of a program do not see a library function, so its int32 steps (the calendar's) get theirs here.
-  const forwarded = deadCode(forwardInt32Words(def.words === undefined ? ir : libraryWords(ir, def.words)));
-  // The comparisons and steps that see only words are words, too.
-  const template = selfHostedTemplate(def.words === undefined ? forwarded : deadCode(narrowCounters(forwarded)));
+  const words = def.words === undefined ? ir : libraryWords(ir, def.words);
+  const template = selfHostedTemplate(deadCode(narrowIntegers([words])[0]!));
   if (def.memoKey !== undefined) irCache.set(def.memoKey, { fingerprint: fingerprint!, template });
   return materializeSelfHostedIr(template, unitId);
 }

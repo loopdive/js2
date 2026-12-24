@@ -3,18 +3,20 @@
  * The walk over a source's own enumerable properties, written once ({@link copyOwnEnumerable}), and the
  * operations that are that walk with a different store: CopyDataProperties (§7.3.26; an object spread and an object
  * rest element, `COPY_DATA_PROPERTIES_HELPER`), which defines each property on its target, `Object.assign`
- * (§20.1.2.1), which sets it, and (#8507) `Object.entries` and `Object.values` (EnumerableOwnProperties, §7.3.23),
- * which append it to a list. Every step is the realm's own operation in the specification's order: ToObject of the
- * source, [[OwnPropertyKeys]] once, then per key [[GetOwnProperty]], [[Get]] and the store, a proxy's by its traps. A
- * source the realm cannot list (a TypedArray) is that operation's run-time abort.
+ * (§20.1.2.1), which sets it, (#8507) `Object.entries` and `Object.values` (EnumerableOwnProperties, §7.3.23), which
+ * append it to a list, and (#8586) a keyed Promise combinator, which takes it as an element. Every step is the realm's
+ * own operation in the specification's order: ToObject of the source, [[OwnPropertyKeys]] once, then per key
+ * [[GetOwnProperty]], [[Get]] and the store, a proxy's by its traps. A source the realm cannot list (a TypedArray) is
+ * that operation's run-time abort.
  */
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayOfValues } from "./dynamic-array-constructors.js";
-import { appendAt, emptyArray, indexKey } from "./dynamic-array-like.js";
+import { appendAt, createDataProperty, emptyArray } from "./dynamic-array-like.js";
+import { indexKey } from "./dynamic-index-operations.js";
 import { INDEX, forEachArgument, indexLoop, writeSlot } from "./dynamic-index-loop.js";
+import type { ValueStep } from "./dynamic-iterator-protocol.js";
 import { computedMemberAccess } from "./dynamic-member-access.js";
 import { toObjectOrThrow } from "./dynamic-object-constructors.js";
 import { objectStatic, ownPropertyKeys, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -35,10 +37,9 @@ type Store = (key: IrValueId, value: IrValueId) => IrInstr[];
  */
 export function dynamicCopyDataProperties(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [target, source, ...excluded] = instr.args as [IrValueId, IrValueId, ...IrValueId[]];
-  return copyOwnEnumerable(b, instr, source, { keys: "js.object.own-keys", excluded }, (key, value) => {
-    const word = b.fresh();
-    return [numberConst(FULL_DATA_DESCRIPTOR, word), realmCall("js.object.define-data", [target, key, value, word])];
-  });
+  return copyOwnEnumerable(b, instr, source, { keys: "js.object.own-keys", excluded }, (key, value) =>
+    createDataProperty(b, target, key, value),
+  );
 }
 
 /**
@@ -49,7 +50,7 @@ export function dynamicCopyDataProperties(b: ObjectStaticBuilders, instr: Call):
 export function objectAssign(
   b: ObjectStaticBuilders,
   call: Pick<BuiltinCall, "args" | "argumentVector">,
-  instr: Call,
+  instr: IrInstr,
   result: IrValueId,
 ): IrInstr[] {
   const { args, argumentVector } = call;
@@ -83,7 +84,7 @@ export function objectAssign(
  */
 export function objectPropertyList(
   b: ObjectStaticBuilders,
-  instr: Call,
+  instr: IrInstr,
   name: "entries" | "values",
   value: IrValueId,
   result: IrValueId,
@@ -111,8 +112,34 @@ export function objectPropertyList(
   );
 }
 
+/**
+ * (#8586) `step` with the value and the key of each own enumerable property of `source`, Symbols included, for `what`,
+ * whose TypeError a `source` that is no object is.
+ */
+export function forEachEnumerableOwn(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  source: IrValueId,
+  what: string,
+  step: ValueStep,
+): IrInstr[] {
+  const held = objectKinds(b.kinds.kindsOf(source));
+  return b.answeringProxies.splitKinds(
+    instr,
+    source,
+    (kind) => IS_OBJECT[kind],
+    (r) => [
+      ...copyOwnEnumerable(b, instr, source, { keys: "js.object.own-keys", held }, (key, value) => step(value, key)),
+      b.intrinsic(instr, "js.value.undefined", [], r),
+    ],
+    () => (r) => typeErrorAnswer(b, instr, `${what} called on non-object`, r),
+    b.fresh(),
+    CARRIER,
+  );
+}
+
 /** The own enumerable properties of a string's wrapper (§10.4.3), read off the string `value`: its code units. */
-function forEachCodeUnit(b: ObjectStaticBuilders, instr: Call, value: IrValueId, store: Store): IrInstr[] {
+function forEachCodeUnit(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, store: Store): IrInstr[] {
   const [text, subject, zero, length] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
   const visit = (index: IrValueId): IrInstr[] => {
     const [key, unit] = [b.fresh(), b.fresh()];
@@ -149,7 +176,7 @@ interface Walk {
  */
 function copyOwnEnumerable(
   b: ObjectStaticBuilders,
-  instr: Call,
+  instr: IrInstr,
   source: IrValueId,
   { keys: contract, excluded = [], held = b.kinds.kindsOf(source) }: Walk,
   store: Store,
@@ -181,7 +208,7 @@ const propertyKeyKinds = (b: ObjectStaticBuilders): readonly CarrierKind[] =>
   b.admitted.filter((kind) => kind === "string" || isSymbolKind(kind));
 
 /** The property keys of `excluded`, converted once, and a step that runs only for a key that is none of them. */
-function keyFilter(b: ObjectStaticBuilders, instr: Call, excluded: readonly IrValueId[]) {
+function keyFilter(b: ObjectStaticBuilders, instr: IrInstr, excluded: readonly IrValueId[]) {
   const names = excluded.map(() => b.fresh());
   names.forEach((name) => b.kinds.learn(name, propertyKeyKinds(b)));
   const isExcluded = (key: IrValueId): Arm =>
@@ -207,7 +234,7 @@ function keyFilter(b: ObjectStaticBuilders, instr: Call, excluded: readonly IrVa
 /** Steps 4.c.i-ii of one key: its own descriptor, then its value and `store` where that descriptor is enumerable. */
 function storeIfEnumerable(
   b: ObjectStaticBuilders,
-  instr: Call,
+  instr: IrInstr,
   from: IrValueId,
   key: IrValueId,
   store: Store,
@@ -242,7 +269,7 @@ function storeIfEnumerable(
  */
 function copySource(
   b: ObjectStaticBuilders,
-  instr: Call,
+  instr: IrInstr,
   source: IrValueId,
   held: readonly CarrierKind[],
   from: IrValueId,
@@ -264,7 +291,7 @@ function copySource(
 }
 
 /** The own-key list `contract` of what {@link copySource} answered, as a realm array: none for `undefined`. */
-function copySourceKeys(b: ObjectStaticBuilders, instr: Call, from: IrValueId, contract: OwnKeyListContract): Arm {
+function copySourceKeys(b: ObjectStaticBuilders, instr: IrInstr, from: IrValueId, contract: OwnKeyListContract): Arm {
   const object = b.fresh();
   b.kinds.learn(object, objectKinds(b.kinds.kindsOf(from)));
   return (keys) =>

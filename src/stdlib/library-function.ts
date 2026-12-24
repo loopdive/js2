@@ -4,11 +4,7 @@ import type { TextOperation } from "./text.js";
 
 export const F64: ValType = { kind: "f64" };
 export const I32: ValType = { kind: "i32" };
-/**
- * An integer within int32 range: the source of a function sees a number, and its callers pass an i32. A function that
- * takes, answers or passes one promises the range for every operand of its bitwise operators, too: `| 0` drops a
- * fraction there and does not wrap, and `>>>` is refused (`src/ir/passes/library-words.ts`).
- */
+/** An integer within int32 range: the source of a function sees a number, and its callers pass an i32. */
 export const INT32 = { kind: "int32" } as const;
 /** A finished text: a primitive string as the realm's rows carry it. */
 export const TEXT: ValType = { kind: "externref" };

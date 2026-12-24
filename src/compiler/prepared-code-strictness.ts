@@ -55,7 +55,8 @@ export function preparedSourceOptions(
     scriptGoal,
     inferModuleStrictArguments,
     wit,
-  }: Pick<CompileOptions, "scriptGoal" | "inferModuleStrictArguments" | "wit">,
+    omitFunctionSource,
+  }: Pick<CompileOptions, "scriptGoal" | "inferModuleStrictArguments" | "wit" | "omitFunctionSource">,
   lane: Parameters<typeof exportCarrierProjection>[0],
 ) {
   const entrySourceGoal = preparedEntrySourceGoal({ scriptGoal, inferModuleStrictArguments });
@@ -63,6 +64,7 @@ export function preparedSourceOptions(
   return {
     entrySourceGoal,
     codeStrictness: preparedCodeStrictness(inferModuleStrictArguments),
+    omitsFunctionSource: omitFunctionSource === true,
     ...(exportCarriers ? { exportCarrierProjection: exportCarriers } : {}),
   };
 }

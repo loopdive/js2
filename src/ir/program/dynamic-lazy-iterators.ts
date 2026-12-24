@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8361) %IteratorHelperPrototype%'s `next` and `return` (§27.1.2.1) in the dynamic-value legalization, over the state
- * `dynamic-iterator-helper-object.ts` keeps. What a kind does where it has no inner iterator is its row of {@link PULLS}.
- * `return` closes the inner iterator only: a kind that holds another one open needs a row of its own there.
+ * `dynamic-iterator-helper-object.ts` keeps. What a kind does where it has no inner iterator is its row of {@link PULLS};
+ * (#8371) every kind but `concat` holds the iterator below it open, which {@link closeBelow} closes.
  */
 import type { LazyIteratorMethod } from "../../runtime/contracts/iterator-objects.js";
 import { HELPER_OBJECT_KINDS, type HelperObjectKind } from "../../shared/contracts/iterator-members.js";
@@ -13,9 +13,10 @@ import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { iterResult } from "./dynamic-generators.js";
 import { INDEX, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { openNext } from "./dynamic-iterator-concat.js";
-import { recordIn, type HelperStep } from "./dynamic-iterator-helper-object.js";
+import { helperKinds, recordIn, type HelperStep } from "./dynamic-iterator-helper-object.js";
+import { LAZY_PULLS } from "./dynamic-lazy-helpers.js";
 import { advanceIterator, exhausted } from "./dynamic-iterator-objects.js";
-import { closeIterator, closingOnThrow, iteratorStepValue } from "./dynamic-iterator-protocol.js";
+import { closeIterator, closingOnThrow, iteratorStepValue, type CloseCompletion } from "./dynamic-iterator-protocol.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentOf, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
 import { byCode, i32Const, type Arm, type CodeTest } from "./dynamic-value-chains.js";
@@ -24,36 +25,65 @@ import { BOOLEAN, CARRIER, booleanConst, booleanOf, nullConst, statementIf } fro
 /** What a helper object of each kind does with its `source` where it has no inner iterator. */
 const PULLS: Readonly<Record<HelperObjectKind, (step: HelperStep, source: IrValueId) => IrInstr[]>> = {
   concat: openNext,
+  ...LAZY_PULLS,
 };
 
-/** The {@link PULLS} row of the kind the selector `kind` names; the last one unguarded. */
-function pull(step: HelperStep, kind: IrValueId, source: IrValueId): IrInstr[] {
-  const { b } = step;
-  const test: CodeTest = (value) => {
+/** Whether the selector `kind` names the kind of the selector it is given. */
+const kindTest =
+  (b: ObjectStaticBuilders, kind: IrValueId): CodeTest =>
+  (value) => {
     const [code, is] = [b.fresh(), b.fresh()];
     return { instrs: [i32Const(value, code), booleanOf("i32.eq", kind, code, is)], is };
   };
-  return byCode(
-    HELPER_OBJECT_KINDS.map((name, selector) => [name, selector] as const),
-    test,
+
+/** The {@link PULLS} row of the kind the selector `kind` names; the last one unguarded. */
+const pull = (step: HelperStep, kind: IrValueId, source: IrValueId): IrInstr[] =>
+  byCode(
+    helperKinds(step.b.program.objects).map((name) => [name, HELPER_OBJECT_KINDS.indexOf(name)] as const),
+    kindTest(step.b, kind),
     (name) => PULLS[name](step, source),
   );
+
+/** The close of the iterator below a helper object, which every kind but `concat` has. */
+function closeBelow(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  { kind, source }: Pick<Resumed, "kind" | "source">,
+  completion: CloseCompletion,
+): IrInstr[] {
+  const kinds = helperKinds(b.program.objects);
+  if (kinds.every((name) => name === "concat")) return [];
+  const { instrs, record } = recordIn(b, source);
+  const close = [...instrs, ...closeIterator(b, instr, what, record.iterator, completion)];
+  if (!kinds.includes("concat")) return close;
+  const { instrs: test, is } = kindTest(b, kind)(HELPER_OBJECT_KINDS.indexOf("concat"));
+  return [...test, statementIf(is, [], close)];
+}
+
+/** `steps` over the inner iterator; what they throw closes the iterator below too. */
+function overInner(b: ObjectStaticBuilders, instr: IrInstr, what: string, held: Resumed, steps: IrInstr[]): IrInstr[] {
+  const close = closeBelow(b, instr, what, held, "throw");
+  return close.length === 0 ? steps : [closingOnThrow(b, `${what} inner`, close, steps)];
 }
 
 /** `then` where `inner` is a record. */
 function whereOpen(b: ObjectStaticBuilders, instr: IrInstr, inner: IrValueId, then: IrInstr[]): IrInstr[] {
   const none = b.fresh();
-  return [...b.anyKind(instr, ["null"], inner, none), statementIf(none, [], then)];
+  return [...b.anyKind(instr, ["undefined", "null"], inner, none), statementIf(none, [], then)];
 }
 
 /** The next value of the inner iterator, if there is one; it is dropped once it is done. */
-function innerStep({ b, instr, inner, settle }: HelperStep, what: string): IrInstr[] {
+function innerStep({ b, instr, what, inner, settle }: HelperStep, resumed: Resumed): IrInstr[] {
   const [held, none] = [b.fresh(), b.fresh()];
   const { instrs, record } = recordIn(b, held);
   const drop = [nullConst(none), writeSlot(inner, none)];
   return [
     readSlot(inner, held, CARRIER),
-    ...whereOpen(b, instr, held, [...instrs, ...iteratorStepValue(b, instr, what, record, settle, drop)]),
+    ...whereOpen(b, instr, held, [
+      ...instrs,
+      ...overInner(b, instr, what, resumed, iteratorStepValue(b, instr, what, record, settle, drop)),
+    ]),
   ];
 }
 
@@ -61,6 +91,7 @@ function innerStep({ b, instr, inner, settle }: HelperStep, what: string): IrIns
 interface Resumed {
   readonly inner: IrValueId;
   readonly source: IrValueId;
+  readonly kind: IrValueId;
   readonly count: IrValueId;
   readonly suspend: (inner: IrValueId, count: IrValueId) => IrInstr[];
   readonly complete: IrInstr;
@@ -79,18 +110,19 @@ function resume(
 ): Arm {
   return (r) => {
     const [inner, source] = [argumentOf(b, state, 0), argumentOf(b, state, 1)];
-    const [count, executes, completed] = [b.fresh(), b.fresh(), b.fresh()];
+    const [kind, count, executes, completed] = Array.from({ length: 4 }, b.fresh);
     const complete = advanceIterator(receiver, completed, count);
     const suspend = (held: IrValueId, following: IrValueId): IrInstr[] => {
       const next = b.fresh();
       return [...vectorOf(b, [held, source.value], next), advanceIterator(receiver, next, following)];
     };
-    const { steps, answer } = run({ inner: inner.value, source: source.value, count, suspend, complete }, what);
+    const { steps, answer } = run({ inner: inner.value, source: source.value, kind, count, suspend, complete }, what);
     return [
       ...inner.instrs,
       ...source.instrs,
       b.intrinsic(instr, "js.value.undefined", [], executes),
       nullConst(completed),
+      realmCall("js.object.iterator-kind", [receiver], kind),
       realmCall("js.object.iterator-index", [receiver], count),
       advanceIterator(receiver, executes, count),
       closingOnThrow(b, what, [complete], steps),
@@ -145,6 +177,7 @@ function stepSlots(b: ObjectStaticBuilders, instr: IrInstr, what: string) {
   const step: HelperStep = {
     b,
     instr,
+    what,
     count: b.slot(`${what} count`, INDEX),
     inner: b.slot(`${what} inner`, VALUE),
     settle: (answer) => end(answer, false),
@@ -158,10 +191,11 @@ function stepSlots(b: ObjectStaticBuilders, instr: IrInstr, what: string) {
 
 /** %IteratorHelperPrototype%.next: steps until one settles, then the helper object is suspended, or completed. */
 function helperNext(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const { instr, receiver } = call;
-  const run = ({ inner, source, count, suspend, complete }: Resumed, what: string) => {
+  const { instr } = call;
+  const run = (resumed: Resumed, what: string) => {
+    const { inner, source, kind, count, suspend, complete } = resumed;
     const { step, settled, done, value } = stepSlots(b, instr, what);
-    const [kind, no, before, unsettled, within] = Array.from({ length: 5 }, b.fresh);
+    const [no, none, before, unsettled, within] = Array.from({ length: 5 }, b.fresh);
     const loop: IrInstr = {
       kind: "while.loop",
       cond: [
@@ -170,7 +204,7 @@ function helperNext(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueI
       ],
       condValue: unsettled,
       body: [
-        ...innerStep(step, what),
+        ...innerStep(step, resumed),
         readSlot(settled, within, BOOLEAN),
         statementIf(within, [], pull(step, kind, source)),
       ],
@@ -178,11 +212,13 @@ function helperNext(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueI
       resultType: null,
     };
     const steps = [
-      realmCall("js.object.iterator-kind", [receiver], kind),
       booleanConst(false, no),
       writeSlot(settled, no),
       writeSlot(step.count, count),
-      writeSlot(step.inner, inner),
+      // Once started, no inner iterator is `null`.
+      nullConst(none),
+      writeSlot(step.inner, none),
+      ...whereOpen(b, instr, inner, [writeSlot(step.inner, inner)]),
       loop,
     ];
     const answer: Arm = (r) => {
@@ -201,13 +237,24 @@ function helperNext(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueI
   return helperMethod(b, call, "next", run, result);
 }
 
-/** %IteratorHelperPrototype%.return: the inner iterator is closed, and the helper object is completed. */
+/**
+ * %IteratorHelperPrototype%.return: the inner iterator is closed, then the one below, and the helper object is completed;
+ * one that has not started already is while the iterator below closes.
+ */
 function helperReturn(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr } = call;
-  const run = ({ inner, complete }: Resumed, what: string) => {
+  const run = (resumed: Resumed, what: string) => {
+    const { inner, complete } = resumed;
     const { instrs, record } = recordIn(b, inner);
+    const unstarted = b.fresh();
+    const closeInner = closeIterator(b, instr, what, record.iterator, "normal");
     return {
-      steps: whereOpen(b, instr, inner, [...instrs, ...closeIterator(b, instr, what, record.iterator, "normal")]),
+      steps: [
+        ...b.anyKind(instr, ["undefined"], inner, unstarted),
+        statementIf(unstarted, [complete]),
+        ...whereOpen(b, instr, inner, [...instrs, ...overInner(b, instr, what, resumed, closeInner)]),
+        ...closeBelow(b, instr, what, resumed, "normal"),
+      ],
       answer: ((r) => [complete, ...exhausted(b, instr, r)]) as Arm,
     };
   };

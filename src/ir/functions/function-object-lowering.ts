@@ -13,7 +13,7 @@ import { asciiPrefixMethodIdentity } from "../analysis/ascii-prefix-loop.js";
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
 import { ts } from "../../ts-api.js";
 import { countedArguments, hasSpreadArgument } from "./counted-arguments.js";
-import { isAsyncGeneratorFunction, isGeneratorFunction } from "../async/generator-selection.js";
+import { isAsyncFunction, isAsyncGeneratorFunction, isGeneratorFunction } from "../async/generator-selection.js";
 import { emitNullishTest } from "../control-flow/logical-select.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "../ast-lowering-plans.js";
@@ -26,7 +26,10 @@ import {
   FUNCTION_CONSTRUCTOR_KIND,
   type FunctionConstructorKind,
 } from "../../shared/contracts/function-constructor-kind.js";
-import { IR_DYN_ASYNC_GENERATOR_FUNCTION } from "../../shared/contracts/async-function-helper.js";
+import {
+  IR_DYN_ASYNC_FUNCTION,
+  IR_DYN_ASYNC_GENERATOR_FUNCTION,
+} from "../../shared/contracts/async-function-helper.js";
 import { findConstructorImplementation } from "../../shared/class-syntax.js";
 import {
   IR_DYN_CALL_ARGUMENT_FN,
@@ -268,7 +271,9 @@ export function emitFunctionObjectInit(
     !identity &&
     (ts.isFunctionExpression(fn) ||
       ts.isArrowFunction(fn) ||
-      (ts.isFunctionDeclaration(fn) && fn.body && !fn.modifiers?.length)) &&
+      (ts.isFunctionDeclaration(fn) &&
+        fn.body &&
+        (fn.modifiers ?? []).every((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword))) &&
     fn.pos >= 0 &&
     (fn.flags & ts.NodeFlags.JavaScriptFile) !== 0
       ? sourceTextUnder(fn, name)
@@ -291,7 +296,12 @@ export function emitFunctionObjectInit(
     ],
     null,
   );
-  if (isAsyncGeneratorFunction(fn)) builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_GENERATOR_FUNCTION), [object], null);
+  const kind = isAsyncGeneratorFunction(fn)
+    ? IR_DYN_ASYNC_GENERATOR_FUNCTION
+    : isAsyncFunction(fn)
+      ? IR_DYN_ASYNC_FUNCTION
+      : undefined;
+  if (kind) builder.emitCall(irRuntimeFuncRef(kind), [object], null);
 }
 
 /**

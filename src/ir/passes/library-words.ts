@@ -1,134 +1,79 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { LibraryWords, WordSignature } from "../../frontend/builtins/contracts.js";
+import type { LibraryWords } from "../../frontend/builtins/contracts.js";
 import {
   asValueId,
-  forEachInstrDeep,
   mapNestedBuffers,
-  type IrBinop,
   type IrFunction,
   type IrInstr,
-  type IrInstrBinary,
   type IrInstrCall,
   type IrSiteId,
   type IrValueId,
 } from "../core/nodes.js";
-import { asVal, irVal, type IrType } from "../core/types.js";
-import { WORD_OPERATORS } from "./narrow-bitwise-results.js";
+import { irVal } from "../core/types.js";
 
 const F64 = irVal({ kind: "f64" });
 const I32 = irVal({ kind: "i32" });
-const isNumber = (type: IrType): boolean => asVal(type)?.kind === "f64";
-
-/** The operators that compute the word of their f64 result from the words of its operands, all within int32 range. */
-const WORD_ARITHMETIC: Partial<Record<IrBinop, IrBinop>> = {
-  "f64.add": "i32.add",
-  "f64.sub": "i32.sub",
-  "f64.mul": "i32.mul",
-};
 
 /**
- * The source of a library function (`src/stdlib/`) promises what no program does: the numbers `words` names and every
- * operand of a bitwise operator are within int32 range. This pass therefore passes the former as i32, and takes the
- * word of an operand without ToInt32: by i32 arithmetic where it is a sum, a difference or a product of integers, else
- * by one truncation. `forwardInt32Words` then drops the conversions that meet.
+ * Passes the int32 numbers that the signatures of a library function (`src/stdlib/`) and of its callees name as i32,
+ * where its source has f64: each is widened where it enters the function, and `ToInt32` of it leaves. `narrowIntegers`
+ * then computes with the i32, and drops the conversions that meet.
  */
 export function libraryWords(fn: IrFunction, words: LibraryWords): IrFunction {
-  const definitionOf = new Map<IrValueId, IrInstr>();
-  const numbers = new Set(fn.params.filter(({ type }) => isNumber(type)).map(({ value }) => value));
-  const collect = (instr: IrInstr): void => {
-    if (instr.result === null) return;
-    if (isNumber(instr.resultType!)) numbers.add(instr.result);
-    definitionOf.set(instr.result, instr);
-  };
-  for (const block of fn.blocks) for (const root of block.instrs) forEachInstrDeep(root, collect);
-
   let { valueCount } = fn;
   const fresh = (): IrValueId => asValueId(valueCount++);
-  /** The words this pass has widened a number from. */
-  const wordOf = new Map<IrValueId, IrValueId>();
-  const constantOf = (number: IrValueId): number | undefined => {
-    const definition = definitionOf.get(number);
-    if (definition?.kind !== "const") return undefined;
-    return definition.value.kind === "f64" || definition.value.kind === "i32" ? definition.value.value : undefined;
-  };
-  /** Whether `number` is an integer whose word needs no truncation. */
-  const isInteger = (number: IrValueId): boolean => {
-    if (wordOf.has(number) || Number.isInteger(constantOf(number))) return true;
-    const definition = definitionOf.get(number);
-    return definition?.kind === "unary" ? definition.op === "f64.convert_i32_s" : isWordArithmetic(definition);
-  };
-  const isWordArithmetic = (instr: IrInstr | undefined): instr is IrInstrBinary =>
-    instr?.kind === "binary" && instr.op in WORD_ARITHMETIC && isInteger(instr.lhs) && isInteger(instr.rhs);
-  /** The instructions that define `result`, the word of `number`. */
-  const define = (number: IrValueId, result: IrValueId, site?: IrSiteId): IrInstr[] => {
-    const word = { result, resultType: I32, site };
-    const value = constantOf(number);
-    if (value !== undefined) return [{ kind: "const", value: { kind: "i32", value: Math.trunc(value) }, ...word }];
-    const definition = definitionOf.get(number);
-    if (!isWordArithmetic(definition)) return [{ kind: "unary", op: "i32.trunc_sat_f64_s", rand: number, ...word }];
-    const { definitions, taken } = withWords([definition.lhs, definition.rhs], () => true, site);
-    const [lhs, rhs] = taken as [IrValueId, IrValueId];
-    return [...definitions, { kind: "binary", op: WORD_ARITHMETIC[definition.op]!, lhs, rhs, ...word }];
-  };
-  const widening = (rand: IrValueId, result: IrValueId, site?: IrSiteId): IrInstr => {
-    wordOf.set(result, rand);
-    return { kind: "unary", op: "f64.convert_i32_s", rand, result, resultType: F64, site };
-  };
-  /** `operands` with a word for each number that `takes` it as one, and the instructions that define those words. */
-  const withWords = (operands: readonly IrValueId[], takes: (index: number) => boolean, site?: IrSiteId) => {
-    const definitions: IrInstr[] = [];
-    const taken = operands.map((operand, index) => {
-      if (!takes(index) || !numbers.has(operand)) return operand;
-      const known = wordOf.get(operand);
-      if (known !== undefined) return known;
-      const word = fresh();
-      definitions.push(...define(operand, word, site));
-      return word;
+  const widened = (rand: IrValueId, result: IrValueId, site?: IrSiteId): IrInstr => ({
+    kind: "unary",
+    op: "f64.convert_i32_s",
+    rand,
+    result,
+    resultType: F64,
+    site,
+  });
+  /** `numbers` with a word for each that `isWord`, and the conversions that define those words. */
+  const asWords = (numbers: readonly IrValueId[], isWord: (index: number) => boolean, site?: IrSiteId) => {
+    const conversions: IrInstr[] = [];
+    const values = numbers.map((lhs, index) => {
+      if (!isWord(index)) return lhs;
+      const [rhs, result] = [fresh(), fresh()];
+      conversions.push(
+        { kind: "const", value: { kind: "f64", value: 0 }, result: rhs, resultType: F64, site },
+        { kind: "binary", op: "js.bitor", lhs, rhs, result, resultType: I32, site },
+      );
+      return result;
     });
-    return { definitions, taken };
+    return { conversions, values };
   };
-  const callOverWords = (call: IrInstrCall, { params, result }: WordSignature): IrInstr[] => {
-    const { definitions, taken: args } = withWords(call.args, (index) => params[index]!, call.site);
-    if (!result) return [...definitions, { ...call, args }];
+  const overWords = (call: IrInstrCall): IrInstr[] => {
+    const { params, result } = words.callees.get(call.target.name)!;
+    const { conversions, values: args } = asWords(call.args, (index) => params[index]!, call.site);
+    if (!result) return [...conversions, { ...call, args }];
     const word = fresh();
-    return [...definitions, { ...call, args, result: word, resultType: I32 }, widening(word, call.result!, call.site)];
+    const called: IrInstr = { ...call, args, result: word, resultType: I32 };
+    return [...conversions, called, widened(word, call.result!, call.site)];
   };
-  const operatorOverWords = (operation: IrInstrBinary): IrInstr[] => {
-    const { lhs, rhs, result, resultType, site } = operation;
-    if (operation.op === "js.shr_u") throw new Error(`library function ${fn.name}: >>> answers no int32`);
-    if (operation.op === "js.bitor" && constantOf(rhs) === 0 && numbers.has(lhs)) {
-      if (!isNumber(resultType!)) return define(lhs, result!, site);
-      const word = fresh();
-      return [...define(lhs, word, site), widening(word, result!, site)];
-    }
-    const { definitions, taken } = withWords([lhs, rhs], () => true, site);
-    return [...definitions, { ...operation, lhs: taken[0]!, rhs: taken[1]! }];
-  };
-  const convert = (instr: IrInstr): IrInstr[] => {
-    const callee = instr.kind === "call" ? words.callees.get(instr.target.name) : undefined;
-    if (instr.kind === "call" && callee) return callOverWords(instr, callee);
-    if (instr.kind === "binary" && WORD_OPERATORS.has(instr.op)) return operatorOverWords(instr);
-    if (instr.kind === "early.return" && instr.value !== null) {
-      const { definitions, taken } = withWords([instr.value], () => words.result, instr.site);
-      return [...definitions, { ...instr, value: taken[0]! }];
-    }
-    return [mapNestedBuffers(instr, rewrite)];
-  };
-  const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] => buffer.flatMap(convert);
+  const answered = (values: readonly IrValueId[], site?: IrSiteId) => asWords(values, () => words.result, site);
+  const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
+    buffer.flatMap((instr): IrInstr[] => {
+      if (instr.kind === "call" && words.callees.has(instr.target.name)) return overWords(instr);
+      if (instr.kind !== "early.return" || instr.value === null) return [mapNestedBuffers(instr, rewrite)];
+      const { conversions, values } = answered([instr.value], instr.site);
+      return [...conversions, { ...instr, value: values[0]! }];
+    });
 
   const entry: IrInstr[] = [];
   const params = fn.params.map((param, index) => {
     if (!words.params[index]) return param;
     const value = fresh();
-    entry.push(widening(value, param.value));
+    entry.push(widened(value, param.value));
     return { ...param, value, type: I32 };
   });
   const blocks = fn.blocks.map((block, index) => {
     const instrs = [...(index === 0 ? entry : []), ...rewrite(block.instrs)];
     if (block.terminator.kind !== "return") return { ...block, instrs };
-    const { definitions, taken } = withWords(block.terminator.values, () => words.result, block.terminator.site);
-    return { ...block, instrs: [...instrs, ...definitions], terminator: { ...block.terminator, values: taken } };
+    const { conversions, values } = answered(block.terminator.values, block.terminator.site);
+    return { ...block, instrs: [...instrs, ...conversions], terminator: { ...block.terminator, values } };
   });
   return { ...fn, params, resultTypes: words.result ? [I32] : fn.resultTypes, blocks, valueCount };
 }

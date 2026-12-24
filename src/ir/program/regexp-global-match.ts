@@ -5,6 +5,7 @@ import { getNamed, namedKey, realmCall, typeError } from "./dynamic-realm-calls.
 import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { INDEX, readSlot } from "./dynamic-index-loop.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { appendAt, emptyArray, wherePositive } from "./dynamic-array-like.js";
 import { lengthNumber } from "./dynamic-number-steps.js";
 import { positions, stringLength } from "./string-positions.js";
@@ -108,14 +109,12 @@ export function takeMatch(
   visit: (matched: IrValueId) => IrInstr[],
 ): IrInstr[] {
   const [element, matched, length, none, empty] = Array.from({ length: 5 }, b.fresh);
-  const first = getNamed(b, match, "0", element);
   return [
-    ...first.instrs,
-    first.get,
+    numberConst(0, none),
+    ...getIndex(b, match, none, element),
     ...b.stringOf(instr, element, matched),
     ...visit(matched),
     stringLength(matched, length),
-    numberConst(0, none),
     { kind: "binary", op: "f64.eq", lhs: length, rhs: none, result: empty, resultType: BOOLEAN },
     statementIf(empty, advance(b, instr, regexp, subject, unicode)),
   ];

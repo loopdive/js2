@@ -28,7 +28,7 @@ import {
 } from "../../frontend/builtins/prepare-ordinary-object-access.js";
 import { NUMERIC_OPERATORS } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { ts } from "../../ts-api.js";
-import { realmConstructorId } from "../program/builtin-prototype-keys.js";
+import { isTypedArrayFamily, realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { aliasedSymbolAt } from "../../shared/aliased-symbol.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
@@ -55,6 +55,9 @@ import {
 } from "../modules/module-bindings.js";
 import { answersRealmNumber, realmConstantRead, type RealmGlobals } from "../realm/realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
+import { memberIsRealms, prototypesArePristine } from "../realm/pristine-prototypes.js";
+import { typedNumbers } from "./proven-numbers.js";
+import { remembered } from "./remembered-answers.js";
 import { sourceNumberVectors, type SourceNumberVectors } from "./source-number-vectors.js";
 import { vectorNumberStaysDynamic } from "./vector-number-uses.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
@@ -75,7 +78,24 @@ type Carries = (expression: ts.Expression) => boolean;
  */
 type Question = "may-carry" | "in-function";
 
-export interface SourceDynamicProvenance extends OrdinaryObjectAccess {
+/** (#8624) What the sources leave of the realm's string methods. */
+interface StringMethodFacts {
+  /** No code of the program changes `String.prototype`. */
+  readonly stringMethodsArePristine: () => boolean;
+  /** No object of the program has a member of this name but the ones the realm made. */
+  readonly memberIsRealms: (name: string) => boolean;
+}
+
+const stringMethodFacts = (
+  sourceFiles: readonly ts.SourceFile[],
+  isNumber: (key: ts.Expression) => boolean,
+  dynamicCarrier: boolean,
+): StringMethodFacts => ({
+  stringMethodsArePristine: () => dynamicCarrier && prototypesArePristine("String", sourceFiles, isNumber),
+  memberIsRealms: remembered((name) => memberIsRealms(name, sourceFiles, isNumber)),
+});
+
+export interface SourceDynamicProvenance extends OrdinaryObjectAccess, StringMethodFacts {
   /** The resolver's binding-home options: one classifier answers a `var` and (#7831) a `let`/`const`. */
   readonly bindingHomes: Required<Pick<IrModuleBindingResolverOptions, "scriptVarHome" | "lexicalHome">> &
     Pick<IrModuleBindingResolverOptions, "repeatedGlobals">;
@@ -89,7 +109,7 @@ export interface SourceDynamicProvenance extends OrdinaryObjectAccess {
   readonly mayAnswerBigInt?: (left: ts.Expression, right: ts.Expression) => boolean;
   /** (#7354 L0b, #7687) The resolver's `localNeedsDynamicCarrier` (`source-dynamic-locals.ts`). */
   readonly localNeedsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean;
-  /** (#8369) The program's number vectors: the empty array literals the realm does not own. */
+  /** (#8369) The program's number vectors: the array literals the realm does not own. */
   readonly numberVectors: SourceNumberVectors;
   /** (#8369) The resolver's question about a number out of one (`vector-number-uses.ts`). */
   readonly vectorNumberStaysDynamic: (expression: ts.Expression) => boolean;
@@ -216,7 +236,7 @@ function provenanceWith(
     if (readsScriptVarProperty?.(node)) return true;
     // A pristine TypedArray constructor is a realm function value. Preserve its carrier through local aliases
     // and conditional choices so new receives its arguments through the dispatcher, even with lib overloads.
-    if (dynamicCarrier && realmConstructorId(node.text)?.family === "typedArray" && pristine(node)) return true;
+    if (dynamicCarrier && isTypedArrayFamily(realmConstructorId(node.text)?.family) && pristine(node)) return true;
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
     // A name without a declaration (`arguments`, an absent global) is the dynamic value, on both questions.
     if (declaration === undefined) return true;
@@ -309,7 +329,8 @@ function provenanceWith(
     const node = skipOuterExpressions(expression);
     // An `=` or `,` evaluates to its right operand, even where the checker types an assignment declaration by its left.
     if (yieldsRight(node)) return walk(node.right, question);
-    if (numberVectors.isVector(node) || numberVectors.readsNumber(node)) return false;
+    if (numberVectors.isVector(node) || numberVectors.readsNumber(node) || numberVectors.readsBoolean(node))
+      return false;
     // Object literals and yield both reach the may-carry default. Asking TypeScript
     // for a computed generator method's contextual type can recurse through
     // the yield in its key back into the same object literal.
@@ -378,6 +399,7 @@ function provenanceWith(
             carries: (expression) => valueCarries(expression, "may-carry"),
             otherWrites,
             isHoisted: (declaration) => isHoistedVar(declaration, checker),
+            isPristineGlobal: pristine,
           }
         : undefined,
     );
@@ -410,6 +432,7 @@ function provenanceWith(
     lowersDynamic: (expression) => walk(expression, "in-function"),
     numberVectors,
     vectorNumberStaysDynamic: staysDynamic,
+    ...stringMethodFacts(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier),
     localNeedsDynamicCarrier,
     ...objectAccess,
   };

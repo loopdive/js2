@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { RE_FLAG_U, RE_FLAG_V } from "../../contracts/regexp-bytecode.js";
+import { appendToFreshArray, type FreshArrayAppend } from "./dense-array-bodies.js";
 import {
   RE_FIELD_CLASS_TABLE,
   RE_FIELD_FLAGS,
@@ -18,8 +18,7 @@ interface SplitOperands {
   readonly strings: NativeStringLayout;
   readonly flatten: FuncHandle;
   readonly createArray: FuncHandle;
-  readonly defineData: FuncHandle;
-  readonly indexKey: FuncHandle;
+  readonly arrays: FreshArrayAppend;
 }
 
 export interface RegExpSplitOperands {
@@ -93,12 +92,7 @@ export function buildStringSplitDefinition(
     { op: "value.from_object" },
   ];
   const append = (value: NeutralInstr[]): NeutralInstr[] => [
-    get(ARRAY),
-    get(COUNT),
-    call(d.indexKey),
-    ...value,
-    f64(FULL_DATA_DESCRIPTOR),
-    call(d.defineData),
+    ...appendToFreshArray(d.arrays, [get(ARRAY)], value),
     get(COUNT),
     i32(1),
     { op: "i32.add" },

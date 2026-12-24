@@ -1,10 +1,11 @@
 ---
 id: 8426
 title: "A Symbol key that RegExp.prototype does not own"
-status: ready
+status: done
 sprint: current
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
+completed: 2026-12-24
 priority: medium
 feasibility: medium
 reasoning_effort: medium
@@ -45,3 +46,11 @@ now lists all five Symbol keys of §22.2.6 (`match`, `matchAll`, `replace`, `sea
   answer.
 - Programs without `Symbol`, or without a RegExp, keep their bytes.
 - The yield in test262 is not measured.
+
+## Result
+
+Main fcf705f377 answers the three programs above as node does (measured 2026-12-24). The rule came with
+`src/runtime/contracts/absent-symbols.ts`, not with PR 8503, which was written for this issue and is closed.
+`tests/issue-8426-regexp-symbol-keys.test.ts` holds that PR's tests, and two programs it only described as bugs, which
+main answers too: `concat` and `slice` of an Array whose constructor is a Proxy, and a Symbol-keyed function that
+writes `this`, which crashed the compiler.

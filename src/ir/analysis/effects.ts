@@ -148,6 +148,7 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
     case "class.instanceof": // (#3144) reads the receiver's __tag struct field
     case "vec.get":
     case "vec.len":
+    case "buffer.get":
     case "refcell.get":
     case "closure.cap":
     case "fnctor.get":
@@ -160,6 +161,7 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
     case "refcell.set":
     case "vec.set":
     case "vec.set_length":
+    case "buffer.set":
       fx.writesHeap = true;
       break;
     // #6921 — loose `==` with an Object operand runs ToPrimitive (§7.2.14
@@ -537,7 +539,8 @@ export function isSideEffecting(i: IrInstr, cache: Map<IrInstr, IrEffects> = new
     // slot.read is pure (load a Wasm local) but always-keep to avoid
     // breaking the for-of body's load/use pattern.
     i.kind === "slot.write" ||
-    // Void vector writes must retain their operand definitions, not only the operation.
+    // Void element writes must retain their operand definitions, not only the operation.
+    i.kind === "buffer.set" ||
     i.kind === "vec.set" ||
     i.kind === "vec.set_length" ||
     // #3795: strict dynamic [[Set]] is void-result but its three carrier

@@ -4,8 +4,8 @@ title: "The texts of numbers with a digit count and of dates written in JavaScri
 status: done
 sprint: current
 created: 2026-12-23
-updated: 2026-12-23
-completed: 2026-12-23
+updated: 2026-12-24
+completed: 2026-12-24
 priority: high
 horizon: s
 feasibility: medium
@@ -14,8 +14,8 @@ task_type: refactor
 area: ir, runtime
 language_feature: number, date
 goal: ir-full-coverage
-related: [8297, 8713, 8803, 8845, 8851, 8852]
-depends_on: [8852]
+related: [8297, 8713, 8803, 8845, 8851, 8852, 8891]
+depends_on: [8852, 8891]
 ---
 
 # #8884 — Number and date texts in JavaScript
@@ -31,10 +31,9 @@ A library function could only take and answer f64 numbers. Writing a text needs 
 - **A text buffer.** `src/stdlib/text.ts` declares five operations (new, get, set, copy, text of). The backend puts their
   instructions in the place of the calls (`native-library-rows.ts`), so no source names an instruction of a backend. The
   writers of digits that both users share are library functions of the same module.
-- **int32 numbers without conversions.** A signature marks a number as `INT32`. The new pass
-  `src/ir/passes/library-words.ts` passes such a number as i32 and computes the operands of bitwise operators in i32.
-  It holds a promise only the library makes, so a program's functions never see it, and a library function without
-  `INT32` keeps its bytes. `forwardInt32Words` (#8851) and `narrowCounters` remove what is left.
+- **int32 numbers passed as i32.** A signature marks a number as `INT32`. The new pass `src/ir/passes/library-words.ts`
+  converts such a number where it enters or leaves a function. `narrowIntegers` (#8891) computes with the i32 in between,
+  as in any program. A library function without `INT32` keeps its bytes.
 
 Users: `src/stdlib/number/exact-decimal.ts` and `src/stdlib/date/text.ts`. The civil date of a day number
 (`src/stdlib/date/calendar.ts`) answers one packed word, for the getters and both texts alike; `toISOString` hands over
@@ -49,30 +48,30 @@ new pass and the text operations live in one module each.
 
 ## Result
 
-Node 25, 2026-12-23, standalone Prepared path, base 5bbb7fae629. Best of 14 to 60 interleaved samples per loop on a
+Node 25, 2026-12-24, standalone Prepared path, before is main 685d94bc61f. Best of 60 interleaved samples per loop on a
 shared machine, in ns per call:
 
 | loop | before | after | V8 |
 | --- | ---: | ---: | ---: |
-| `toFixed(2)`, any value | 248 | 145 | 61 |
-| `toFixed(2)`, an integer | 134 | 117 | 50 |
-| `toFixed(20)` | 321 | 207 | 89 |
-| `toFixed(1)` from 1e15 on | 226 | 201 | 71 |
-| `toPrecision(5)` | 234 | 143 | 62 |
-| `toPrecision(50)` of 1e-200 | 13,059 | 2,483 | 1,276 |
-| `toExponential(8)` | 325 | 211 | 64 |
-| `Date.prototype.toString` | 250 | 239 | 544 |
-| `toISOString` | 188 | 150 | 409 |
+| `toFixed(2)`, any value | 215 | 101 | 49 |
+| `toFixed(2)`, an integer | 132 | 81 | 46 |
+| `toFixed(20)` | 307 | 143 | 81 |
+| `toFixed(1)` from 1e15 on | 390 | 216 | 105 |
+| `toPrecision(5)` | 214 | 99 | 53 |
+| `toPrecision(50)` of 1e-200 | 11,586 | 1,816 | 1,099 |
+| `toExponential(8)` | 283 | 144 | 55 |
+| `Date.prototype.toString` | 148 | 144 | 552 |
+| `toISOString` | 112 | 90 | 419 |
 
-`toString` alone varies by 10 % from run to run in both versions; over all runs of the day the two are equal within 4 %.
+The getters and setters of a Date take the same time as before (within 3 %).
 
 | program | before | after |
 | --- | ---: | ---: |
-| `toFixed` | 54,462 B | 56,204 B |
-| `toString` of a date | 73,120 B | 67,625 B |
-| `toISOString` | 75,122 B | 68,079 B |
+| `toFixed` | 54,462 B | 56,988 B |
+| `toString` of a date | 67,988 B | 62,478 B |
+| `toISOString` | 69,514 B | 63,370 B |
 
-After `wasm-opt -O3` and gzip the sizes are within 2 % of each other.
+Compressed (gzip) the first is 3 % larger, the other two are equal.
 
 Checked: 1.28 million random texts and 44 edge values at every digit count against V8, 750,000 random dates of the
 whole time range against V8, no difference; `tests/issue-8884-text-in-js.test.ts`; 332 test262 files of `Date` and
@@ -81,8 +80,9 @@ whole time range against V8, no difference; `tests/issue-8884-text-in-js.test.ts
 Style of a library function that wants i32: no `: number` on a local, `| 0` on initial values and steps, and
 `(a * b + c) | 0` instead of `Math.imul`.
 
-Adversarial review (fresh context, 2026-12-23): no wrong text in 1.6 million probes. Fixed: the cache of compiled
-functions told int32 and f64 signatures not apart, the contract of `INT32` was not written down and `>>>` not refused,
-a fraction passed as int32, an unused callee, three copies of a helper, the seven fields of `toISOString`, a third
-writer of two digits. Not taken: remembering the word of a sum for a second user in the pass (no source has one, and a
-word defined in one branch must not serve another), and inlining what is left for one caller in the frozen compiler.
+Adversarial review (fresh context, 2026-12-23) of the first version: no wrong text in 1.6 million probes. Fixed: the
+cache of compiled functions did not tell int32 from f64 signatures, a fraction was passed as int32, an unused callee,
+three copies of a helper, copies of the accessor of the string types, the seven fields of `toISOString`, a third writer of two digits. That version also promised
+that every operand of a bitwise operator is an int32, which the review found undocumented and wrong for `>>>`; since
+#8891 is on main the promise and its half of the pass are gone, and every operator keeps its meaning. Not taken:
+inlining what is left for one caller in the frozen compiler.

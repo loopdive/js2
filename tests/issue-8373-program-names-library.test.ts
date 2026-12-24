@@ -272,6 +272,25 @@ for (var k in this) if (k === "Toolbox" || k === "x") add(k);`);
   TIMEOUT,
 );
 
+it(
+  "has classes the program's code cannot read, and the program's classes are none of its own (#8825)",
+  async () => {
+    const extended = `${BODY}class Far extends Point { far() { return this.x + 1; } }\nToolbox.Far = Far;\n`;
+    const using = { ...options, realmLibraries: [{ ...supply, text: `${extended}export {};\n` }] };
+    const agree = async (body: string) => {
+      await yieldToRpc();
+      await agreesWithNode(HEAD + body, true, using, (source) => inNode(source, extended));
+    };
+    await agree(`class Far { constructor() { this.own = new.target === Far; } }
+add(new Far().own); add(new Toolbox.Far(2.5).far()); add(new Toolbox.Far(1) instanceof Far);`);
+    await agree(
+      `class Alone {} add(name(function () { Early; })); class Early {} add(typeof Early); add(Toolbox.tag());`,
+    );
+    await agree(`add(eval("new Toolbox.Far(4).far()")); add(Function("return Toolbox.tag()")());`);
+  },
+  TIMEOUT,
+);
+
 it("does not answer a Module's var as a property of the global object", async () => {
   await yieldToRpc();
   const result = await compile(`var x = 1; if (globalThis.x !== undefined) throw 1; export {};`, {

@@ -19,7 +19,7 @@ import type { FuncHandle, ValType } from "../../../wasm/model/instructions.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
-import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
+import { stringLayout } from "./native-builtin-function-requests.js";
 import type {
   NativeSourceObjectDependencies,
   NativeSourceObjectOwnHelper,
@@ -36,18 +36,12 @@ export type LowerLibraryFunction = (
   textBuffer: () => number,
 ) => NeutralFunction;
 
-/** The layout of the module's strings. */
-export const stringsOf = (
-  { kernel }: NativeSourceObjectDependencies,
-  tx: PhysicalModuleReservations,
-): NativeStringLayout => nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
-
 const signatureOf =
   (fn: LibrarySignature) => (dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) => {
     const physical = (type: LibraryType): ValType => {
       if (type.kind === INT32.kind) return I32;
       return type.kind === TEXT_BUFFER.kind
-        ? { kind: "ref", typeIdx: stringsOf(dependencies, tx).nativeStrDataTypeIdx }
+        ? { kind: "ref", typeIdx: stringLayout(tx, dependencies.kernel).nativeStrDataTypeIdx }
         : type;
     };
     return { params: fn.params.map(physical), results: fn.result === null ? [] : [physical(fn.result)] };
@@ -87,10 +81,10 @@ const bodyOf =
       }
       // No function has a negative handle.
       const handle = -1 - fn.callees.indexOf(operation);
-      operations.set(handle, TEXT_OPERATIONS[operation.operation](stringsOf(dependencies, tx)));
+      operations.set(handle, TEXT_OPERATIONS[operation.operation](stringLayout(tx, dependencies.kernel)));
       return handle;
     };
-    const { locals, body } = lower(fn, calleeHandle, () => stringsOf(dependencies, tx).nativeStrDataTypeIdx);
+    const { locals, body } = lower(fn, calleeHandle, () => stringLayout(tx, dependencies.kernel).nativeStrDataTypeIdx);
     const inPlace = (instrs: readonly NeutralInstr[]): NeutralInstr[] =>
       instrs.flatMap(
         (instr) => (instr.op === "call" && operations.get(instr.funcIdx)) || rewriteChildren(instr, inPlace),

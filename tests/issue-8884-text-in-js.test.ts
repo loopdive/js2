@@ -6,8 +6,8 @@ import { expect, it } from "vitest";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { forEachInstrDeep, irVal, type IrFunction, type IrValueId } from "../src/ir/nodes.js";
 import { deadCode } from "../src/ir/passes/dead-code.js";
-import { forwardInt32Words } from "../src/ir/passes/forward-int32-words.js";
 import { libraryWords } from "../src/ir/passes/library-words.js";
+import { narrowIntegers } from "../src/ir/passes/narrow-integers.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { lowerLibraryFunction } from "../src/ir/self-hosted-ir.js";
 import { F64 as NUMBER, INT32 } from "../src/stdlib/library-function.js";
@@ -83,7 +83,7 @@ function operations(build: (b: IrFunctionBuilder, x: IrValueId, y: IrValueId) =>
     [irVal({ kind: "i32" }), irVal({ kind: "i32" })],
     [irVal({ kind: "i32" })],
   ]);
-  return opsOf(deadCode(forwardInt32Words(after)));
+  return opsOf(deadCode(narrowIntegers([after])[0]!));
 }
 function opsOf(fn: IrFunction): string[] {
   const ops: string[] = [];
@@ -93,20 +93,16 @@ function opsOf(fn: IrFunction): string[] {
   return ops;
 }
 
-it("computes the word of a sum of products in i32, and truncates any other number once", () => {
-  expect(operations((b, x, y) => b.emitBinary("f64.add", b.emitBinary("f64.mul", x, y, F64), y, F64))).toEqual([
-    "i32.mul",
+it("computes a sum and a product of int32 numbers in i32", () => {
+  expect(operations((b, x, y) => b.emitBinary("f64.add", b.emitBinary("f64.sub", x, y, F64), y, F64))).toEqual([
+    "i32.sub",
     "i32.add",
-  ]);
-  expect(operations((b, x) => b.emitUnary("f64.floor", x, F64))).toEqual([
-    "f64.convert_i32_s",
-    "f64.floor",
-    "i32.trunc_sat_f64_s",
+    "js.bitor",
   ]);
 });
 
-it("refuses an operator whose result is no int32", () => {
-  expect(() => operations((b, x, y) => b.emitBinary("js.shr_u", x, y, F64))).toThrow(">>> answers no int32");
+it("answers ToInt32 of a number that is computed in f64", () => {
+  expect(operations((b, x) => b.emitUnary("f64.sqrt", x, F64))).toEqual(["f64.convert_i32_s", "f64.sqrt", "js.bitor"]);
 });
 
 it("refuses one name for a function over numbers and one over words", () => {

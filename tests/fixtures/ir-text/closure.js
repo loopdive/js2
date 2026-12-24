@@ -10,12 +10,10 @@ function counter() { //| func @counter() -> externref {
                      //|   %7: f64 = const f64 0
                      //|   %8: i32 = const i32 0
                      //|   %9: bool = const bool false
-                     //|   %10: string = string.const "() => {\n    count += 1;\n    return count;\n  }"
+                     //|   call @js.object.init-function (%4, %6, %7, %8, %9)
+                     //|   %10: callable()->externref = coerce.to_externref %2
                      //|   %11: externref = coerce.to_externref %10
-                     //|   call @js.object.init-source-function (%4, %6, %7, %8, %9, %11)
-                     //|   %12: callable()->externref = coerce.to_externref %2
-                     //|   %13: externref = coerce.to_externref %12
-                     //|   return %13
+                     //|   return %11
                      //| }
                      //| func @counter__closure_0(%0: closure()->externref __self) -> externref {
                      //|   %1: boxed<f64> = closure.cap %0 index=0
@@ -30,10 +28,22 @@ function counter() { //| func @counter() -> externref {
   };
 }
 counter()();         //| func @<module-init>() {
-                     //|   %0: externref = call @counter ()
-                     //|   %1: externref = intrinsic js.value.undefined ()
-                     //|   %2: externref = coerce.to_externref %1
-                     //|   %3: externref = coerce.to_externref %0
-                     //|   %4: externref = call @js.closure.call:0 (%2, %3)
+                     //|   %0: f64 = const f64 0
+                     //|   %1: boxed<f64> = refcell.new %0
+                     //|   %2: closure()->externref = closure.new @counter__closure_0 (%1) captureFieldTypes=[boxed<f64>] signature=closure()->externref
+                     //|   %3: callable()->externref = coerce.to_externref %2
+                     //|   %4: externref = coerce.to_externref %3
+                     //|   %5: string = string.const ""
+                     //|   %6: externref = coerce.to_externref %5
+                     //|   %7: f64 = const f64 0
+                     //|   %8: i32 = const i32 0
+                     //|   %9: bool = const bool false
+                     //|   call @js.object.init-function (%4, %6, %7, %8, %9)
+                     //|   %10: callable()->externref = coerce.to_externref %2
+                     //|   %11: externref = coerce.to_externref %10
+                     //|   %12: externref = intrinsic js.value.undefined ()
+                     //|   %13: externref = coerce.to_externref %12
+                     //|   %14: externref = coerce.to_externref %11
+                     //|   %15: externref = call @js.closure.call:0 (%13, %14)
                      //|   return
                      //| }
