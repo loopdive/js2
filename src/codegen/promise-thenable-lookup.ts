@@ -9,6 +9,7 @@ import {
   buildPromiseThenableLookup,
   type PromiseThenableInventory,
 } from "../runtime/wasmgc/promise/thenable-bodies.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /** Reserve in the scheduler's original order, before publishing the substrate. */
 export function reservePromiseThenableValueHelpers(ctx: CodegenContext): {
@@ -54,12 +55,12 @@ export function finalizePromiseThenableLookup(
 ): void {
   const result = buildPromiseThenableClassifier(inventory);
   predFn.locals = result.locals;
-  predFn.body = result.body;
+  predFn.body = neutralToGc(result.body);
   const lookupIdx = ctx.funcMap.get("__promise_lookup_then");
   const lookupFn = lookupIdx === undefined ? undefined : definedFuncAt(ctx, lookupIdx);
   if (lookupFn) {
     const lookup = buildPromiseThenableLookup(inventory);
     lookupFn.locals = lookup.locals;
-    lookupFn.body = lookup.body;
+    lookupFn.body = neutralToGc(lookup.body);
   }
 }

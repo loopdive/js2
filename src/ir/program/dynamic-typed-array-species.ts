@@ -26,8 +26,8 @@ function unlessAbstract(b: ObjectStaticBuilders, instr: IrInstr, ctor: IrValueId
   return builtinMethodChain(b, [() => identityTest(b, instr, TYPED_ARRAY_ID, ctor, abstract)], otherwise, CARRIER);
 }
 
-/** A length is unboxed. A subarray passes its buffer, boxed byte offset and boxed count. */
-type CreationArguments = IrValueId | readonly [IrValueId, IrValueId, IrValueId];
+/** A length is unboxed. A subarray passes its buffer, boxed byte offset and, unless it follows it, boxed count. */
+type CreationArguments = IrValueId | readonly [IrValueId, IrValueId] | readonly [IrValueId, IrValueId, IrValueId];
 function creation(b: ObjectStaticBuilders, instr: IrInstr, args: CreationArguments): Creation {
   if (typeof args !== "object") return allocated(args);
   return (element) => (r) => fromBuffer(b, instr, element, args, r);

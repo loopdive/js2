@@ -1,11 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8551 — `globalThis[name]` on the Prepared path answers the realm's built-in for every name the realm models, aborts
-// for a global of a standard or a host the realm lacks, and is `undefined` only for a name that is no global. A write
+// for a global it has without a value for it, and is `undefined` for a name it lacks, as a bare read is. A write
 // that would replace such a built-in aborts, since the bare name keeps reading the realm's.
 // Each program compiles once; every case runs in an instance of its own and is compared with node in a fresh realm.
 import { runInThisContext } from "node:vm";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { sourceComputedGlobalReads } from "../src/shared/intrinsic-prototype-writes.js";
 import {
   abortsAtRunTime,
   agreesWithNode,
@@ -17,10 +19,12 @@ import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 
 const SLOW = 300_000;
 const ABORT = "unmodelled:%GlobalObject%";
+/** Globals of the standard that the realm models and node 22 lacks. */
+const NEWER_THAN_NODE_22 = ["SuppressedError", "DisposableStack"];
 const MODELLED = [
   ...["Object", "Function", "Boolean", "Number", "String", "Symbol", "BigInt", "Array", "Date", "RegExp", "Proxy"],
   ...["Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError", "AggregateError"],
-  "SuppressedError",
+  ...NEWER_THAN_NODE_22,
   ...["Map", "Set", "WeakMap", "WeakSet", "Promise", "ArrayBuffer", "DataView", "Int8Array", "Uint8Array"],
   ...["Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array"],
   ...["BigInt64Array", "BigUint64Array", "WeakRef", "FinalizationRegistry"],
@@ -65,8 +69,10 @@ describe("#8551 a computed read of the global object", () => {
     async () => {
       const misses = ["map", "Mapp", " Map", "", "0", "foo"];
       const inherited = ["constructor", "hasOwnProperty", "toString"];
-      const unmodelled = ["Temporal", "Float16Array", "parseInt", "eval", "queueMicrotask", "Iterator"];
-      const names = [...MODELLED, ...misses, ...inherited, ...unmodelled, "DisposableStack"];
+      const unmodelled = ["parseInt", "eval", "Iterator"];
+      // What a bare read of the name finds in a realm without a host, or of an earlier edition.
+      const lacking = ["Temporal", "Float16Array", "queueMicrotask", "process", "window"];
+      const names = [...MODELLED, ...misses, ...inherited, ...unmodelled, ...lacking];
       const run = await moduleRunner(`const first = globalThis["Ma" + "p"];
 const values = [${MODELLED.join()}];
 const names = ${JSON.stringify(names)};
@@ -80,10 +86,10 @@ function answer(index) {
 }`);
       expect(run(names.length)).toBe(1);
       for (const [index, name] of names.entries()) {
-        const absent = [...unmodelled, "DisposableStack"].includes(name);
-        // node 22 lacks SuppressedError, a global of the standard the realm models.
-        const node = name === "SuppressedError" ? 1 : inNode("return globalThis[k] === undefined ? 0 : 1;", name);
-        expect(run(index), name).toBe(absent ? ABORT : node);
+        const node = NEWER_THAN_NODE_22.includes(name)
+          ? 1
+          : inNode("return globalThis[k] === undefined ? 0 : 1;", name);
+        expect(run(index), name).toBe(unmodelled.includes(name) ? ABORT : lacking.includes(name) ? 0 : node);
       }
     },
     SLOW,
@@ -100,7 +106,7 @@ function answer(index) {
   if (index === 1) delete globalThis[k];
   if (index === 2) Object.defineProperty(globalThis, k, { value: 5 });
   if (index === 3) read("globalThis")[k] = 5;
-  if (index === 4) { globalThis[k + "!"] = 5; return read("Map!"); }
+  if (index === 4) { globalThis[k + "!"] = 5; globalThis["pro" + "cess"] = 1; return read("Map!") + read("process"); }
   if (index === 5) return read("own") === undefined ? 1 : 0;
   if (index === 6) return globalThis["n" + "o"] === undefined && undefined !== read("Date") ? 1 : 0;
   if (index === 7) return read("Number")("12") + read("Math").max(3, 4) + read("JSON").parse('{"a":3}').a;
@@ -112,7 +118,7 @@ function answer(index) {
   return 0;
 }`);
       expect([0, 1, 2, 3].map(run)).toEqual([ABORT, ABORT, ABORT, ABORT]);
-      expect([4, 5, 6, 7, 8, 9].map(run)).toEqual([5, 1, 1, 19, 6, 5]);
+      expect([4, 5, 6, 7, 8, 9].map(run)).toEqual([6, 1, 1, 19, 6, 5]);
     },
     SLOW,
   );
@@ -154,6 +160,19 @@ out += read("S" + "et") === Set;`,
     },
     SLOW,
   );
+
+  it("counts no key that spells a name of the program's own", () => {
+    const reads = (source: string) =>
+      sourceComputedGlobalReads(ts.createSourceFile("a.js", source, ts.ScriptTarget.Latest, true)).length;
+    expect(
+      reads(`const S = "__app__", T = Symbol.for("x.y"), U = Symbol(); const V = (3);
+globalThis[S]; globalThis[T]; globalThis[U]; globalThis[V]; globalThis[Symbol.iterator]; globalThis["Map"];`),
+    ).toBe(0);
+    expect(
+      reads(`const S = "Map", R = f(); let T = "__app__"; const U = "own"; function g(U) { globalThis[U]; }
+globalThis[S]; globalThis[R]; globalThis[T]; globalThis[Symbol];`),
+    ).toBe(5);
+  });
 
   it(
     "leaves a parameter named globalThis alone",

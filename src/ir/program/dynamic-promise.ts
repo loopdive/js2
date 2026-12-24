@@ -19,16 +19,18 @@ import {
   speciesConstructor,
 } from "./dynamic-promise-capability.js";
 import { createResolvingFunctions, reactTo, enqueueThenableJob, settlePromise } from "./dynamic-promise-jobs.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import {
   REALM_TYPE_ERROR,
   attempt,
   callbackCall,
-  getNamed,
   operand,
+  ownAllocation,
   realmCall,
   requiresNew,
   typeErrorAnswer,
   vectorOf,
+  type Allocation,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { PROMISE_FINALLY_ALGORITHMS } from "./dynamic-promise-finally.js";
@@ -41,6 +43,7 @@ export function dynamicPromiseConstruction(
   b: ObjectStaticBuilders,
   instr: RealmConstruction,
   args: readonly IrValueId[],
+  allocate: Allocation = ownAllocation,
 ): IrInstr[] {
   const result = instr.result!;
   const withoutNew = requiresNew(b, instr, "Promise", result);
@@ -53,7 +56,7 @@ export function dynamicPromiseConstruction(
     const [promise, absent] = [b.fresh(), b.fresh()];
     const resolving = createResolvingFunctions(b, instr, promise);
     return [
-      realmCall("js.object.create-promise", [], promise),
+      ...allocate((made) => [realmCall("js.object.create-promise", [], made)])(promise),
       ...resolving.instrs,
       b.intrinsic(instr, "js.value.undefined", [], absent),
       attempt(
@@ -78,7 +81,7 @@ function resolveFunction(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, 
   const [claimed, self, message, text, error, then] = Array.from({ length: 6 }, b.fresh);
   const object = holdsObject(b, instr, resolution);
   const callable = b.callable(instr, then);
-  const read = getNamed(b, resolution, "then", then);
+  const read = getNamedOf(b, resolution, "then", then);
   const fulfil = (): IrInstr[] => settlePromise(b, instr, promise, PROMISE_STATE.fulfilled, resolution);
   const adopt: IrInstr[] = [
     ...read.instrs,

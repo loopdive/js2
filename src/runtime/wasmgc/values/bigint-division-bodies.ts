@@ -5,7 +5,8 @@
  * whose operand slots and canonical result these share). The answer is null where the spec throws a RangeError: a
  * zero divisor, a negative exponent.
  */
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   allocate,
   canonicalCarrier,
@@ -46,12 +47,12 @@ const quotientSlots = (types: BigIntCarrierTypes) => {
  * The long division's step at bit `BIT` of `a`: `R = (R << 1) | that bit`, and where `R` reaches `b`, `b` is taken
  * off it and the quotient gets the bit. `R` is one limb longer than `b`, which holds it before the subtraction.
  */
-function divisionStep(types: BigIntCarrierTypes, at: ReturnType<typeof quotientSlots>["at"]): Instr[] {
+function divisionStep(types: BigIntCarrierTypes, at: ReturnType<typeof quotientSlots>["at"]): NeutralInstr[] {
   const b = operandMagnitudes(at).b;
   const r: Magnitude = { limbs: at.R, length: at.LEN_R };
-  const word: Instr[] = [localGet(at.BIT), i32Const(5), { op: "i32.shr_u" }];
-  const within: Instr[] = [localGet(at.BIT), i32Const(31), { op: "i32.and" }];
-  const limb = (array: number): Instr[] => [localGet(array), ...word, { op: "array.get", typeIdx: types.limbs }];
+  const word: NeutralInstr[] = [localGet(at.BIT), i32Const(5), { op: "i32.shr_u" }];
+  const within: NeutralInstr[] = [localGet(at.BIT), i32Const(31), { op: "i32.and" }];
+  const limb = (array: number): NeutralInstr[] => [localGet(array), ...word, { op: "sequence.get", type: types.limbs }];
   return [
     ...limb(at.MAG_A),
     ...within,
@@ -88,7 +89,7 @@ function divisionStep(types: BigIntCarrierTypes, at: ReturnType<typeof quotientS
       ...within,
       { op: "i32.shl" },
       { op: "i32.or" },
-      { op: "array.set", typeIdx: types.limbs },
+      { op: "sequence.set", type: types.limbs },
     ]),
   ];
 }
@@ -100,7 +101,7 @@ function divisionStep(types: BigIntCarrierTypes, at: ReturnType<typeof quotientS
  */
 export function buildBigIntQuotientDefinition(types: BigIntCarrierTypes): BigIntKernelDefinition {
   const { at, locals } = quotientSlots(types);
-  const answer = (array: number, length: number, negative: Instr[]): Instr[] => [
+  const answer = (array: number, length: number, negative: NeutralInstr[]): NeutralInstr[] => [
     localGet(array),
     localSet(at.OUT),
     localGet(length),
@@ -116,14 +117,14 @@ export function buildBigIntQuotientDefinition(types: BigIntCarrierTypes): BigInt
       { op: "i32.eqz" },
       ifEmpty(NO_ANSWER),
       localGet(at.LEN_A),
-      { op: "array.new_default", typeIdx: types.limbs },
+      { op: "sequence.new_default", type: types.limbs },
       localSet(at.Q),
       localGet(at.LEN_B),
       i32Const(1),
       { op: "i32.add" },
       localSet(at.LEN_R),
       localGet(at.LEN_R),
-      { op: "array.new_default", typeIdx: types.limbs },
+      { op: "sequence.new_default", type: types.limbs },
       localSet(at.R),
       localGet(at.LEN_A),
       i32Const(5),
@@ -171,7 +172,7 @@ export function buildBigIntPowerDefinition(types: BigIntCarrierTypes): BigIntKer
   const x: Magnitude = { limbs: at.X, length: at.LEN_X };
   const r: Magnitude = { limbs: at.R, length: at.LEN_R };
   /** `target = p * q`, trimmed. */
-  const product = (target: Magnitude, p: Magnitude, q: Magnitude): Instr[] => [
+  const product = (target: Magnitude, p: Magnitude, q: Magnitude): NeutralInstr[] => [
     ...multiplyMagnitudes(types, at, p, q),
     ...trimLength(types, at.OUT, at.N),
     localGet(at.OUT),
@@ -179,7 +180,7 @@ export function buildBigIntPowerDefinition(types: BigIntCarrierTypes): BigIntKer
     localGet(at.N),
     localSet(target.length),
   ];
-  const baseIsUnit: Instr[] = [
+  const baseIsUnit: NeutralInstr[] = [
     localGet(at.LEN_A),
     i32Const(1),
     { op: "i32.le_u" },
@@ -188,7 +189,7 @@ export function buildBigIntPowerDefinition(types: BigIntCarrierTypes): BigIntKer
     { op: "i64.le_u" },
     { op: "i32.and" },
   ];
-  const exponentIsHuge: Instr[] = [
+  const exponentIsHuge: NeutralInstr[] = [
     localGet(at.LEN_B),
     i32Const(2),
     { op: "i32.gt_u" },
@@ -227,7 +228,7 @@ export function buildBigIntPowerDefinition(types: BigIntCarrierTypes): BigIntKer
       localGet(at.OUT),
       i32Const(0),
       i32Const(1),
-      { op: "array.set", typeIdx: types.limbs },
+      { op: "sequence.set", type: types.limbs },
       localGet(at.OUT),
       localSet(at.R),
       i32Const(1),

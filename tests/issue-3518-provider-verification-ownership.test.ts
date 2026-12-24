@@ -423,7 +423,7 @@ describe("canonical provider identities and catalogs", () => {
         manifest.RUNTIME_FEATURE_SIGNATURES["error.reference.construct"],
       );
       expect(NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS).toHaveLength(5);
-      expect(VECTOR_CALLABLE_RUNTIME_PROVIDERS).toHaveLength(2);
+      expect(VECTOR_CALLABLE_RUNTIME_PROVIDERS).toHaveLength(6);
       // The ordinary-object catalog grows with each object operation the IR admits (#7354 M1 onward), so its
       // providers' positions are read from the catalogs, not counted.
       expect(ORDINARY_OBJECT_RUNTIME_PROVIDERS.length).toBeGreaterThan(0);
@@ -462,7 +462,7 @@ describe("canonical provider identities and catalogs", () => {
         [ORDINARY_OBJECT_RUNTIME_PROVIDERS[0]!, ordinaryObjectProviderMismatch],
       ] as const) {
         expect(callables.semanticCallableProviderMismatch(provider)).toBeUndefined();
-        expect(provider.supportedBackends).toEqual(["wasmgc"]);
+        expect(provider.supportedBackends).toEqual(["linear", "wasmgc"]);
         const altered: RuntimeProviderDefinition = { ...provider, supportedBackends: ["linear"] };
         const mismatch = callables.semanticCallableProviderMismatch(altered);
         expect(typeof mismatch).toBe("string");
@@ -481,13 +481,12 @@ describe("canonical provider identities and catalogs", () => {
       ];
       for (const feature of policyFeatures) {
         expect(callables.semanticCallablePolicyMismatch(feature, nativePolicy)).toBeUndefined();
-        for (const policy of [
-          { ...nativePolicy, target: "host" as const },
-          { ...nativePolicy, backend: "linear" as const },
-        ])
-          expect(callables.semanticCallablePolicyMismatch(feature, policy)).toBe(
-            `${feature} requires standalone WasmGC`,
-          );
+        expect(
+          callables.semanticCallablePolicyMismatch(feature, { ...nativePolicy, backend: "linear" }),
+        ).toBeUndefined();
+        expect(callables.semanticCallablePolicyMismatch(feature, { ...nativePolicy, target: "host" })).toBe(
+          `${feature} requires the standalone target`,
+        );
       }
       const noStringPolicy: RuntimeManifestPolicy = { target: "standalone", backend: "wasmgc" };
       expect(callables.semanticCallablePolicyMismatch("async.native.delay", noStringPolicy)).toBe(
@@ -637,12 +636,17 @@ describe("combined intrinsic verification", () => {
 });
 
 describe("manifest lifecycle and provider graph", () => {
-  it("retains provider-only trig closure, deterministic order and selected object identities", () => {
+  it("retains the dependency closure, deterministic order and selected object identities", () => {
     const builder = new manifest.RuntimeManifestBuilder(nativePolicy);
     addUse(builder);
+    addUse(builder, "math.sinh");
     const frozen = builder.freeze();
-    expect(frozen.features).toEqual(["math.reduce-trig", "math.sin"]);
-    expect(frozen.providers.map((provider) => provider.id)).toEqual(["selfhost.math.reduce-trig", "selfhost.math.sin"]);
+    expect(frozen.features).toEqual(["math.exp", "math.sin", "math.sinh"]);
+    expect(frozen.providers.map((provider) => provider.id)).toEqual([
+      "selfhost.math.exp",
+      "selfhost.math.sin",
+      "selfhost.math.sinh",
+    ]);
     expect(builder.manifest).toBe(frozen);
     expect(frozen.providers).toContain(builder.resolveProvider("math.sin"));
     expect(builder.resolveProvider("math.sin").signature).toBe(INTRINSIC_DEFINITIONS["math.sin"].signature);
@@ -684,13 +688,13 @@ describe("manifest lifecycle and provider graph", () => {
   it("retains declared-cycle ordering and refuses undeclared cycles", () => {
     const build = (cycle?: readonly manifest.RuntimeFeature[]) => {
       const builder = new manifest.RuntimeManifestBuilder(nativePolicy);
-      addUse(builder);
-      builder.addProviderDependency("math.reduce-trig", "math.sin");
+      addUse(builder, "math.sinh");
+      builder.addProviderDependency("math.exp", "math.sinh");
       if (cycle) builder.declareProviderCycle(cycle);
       return builder.freeze();
     };
     expect(() => build()).toThrow(invariant("undeclared-provider-cycle"));
-    expect(build(["math.sin", "math.reduce-trig"])).toEqual(build(["math.reduce-trig", "math.sin"]));
+    expect(build(["math.sinh", "math.exp"])).toEqual(build(["math.exp", "math.sinh"]));
   });
 
   it("retains unavailable-policy refusal and rejects mixed backend projection", () => {

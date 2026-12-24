@@ -1,21 +1,25 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The context-free half of the self-hosted stdlib driver (#3141, #3161): parse a builtin written as TypeScript
- * source, lower it to a verified `IrFunction`, attach the providers of its intrinsics, and lower a Math library
- * function for a module that owns its function space. Nothing here reads a `CodegenContext`, so the Prepared path
+ * source, lower it to a verified `IrFunction`, attach the providers of its intrinsics, and lower a library function
+ * (`src/stdlib/`) for a module that owns its function space. Nothing here reads a `CodegenContext`, so the Prepared path
  * uses it without loading codegen; `codegen/stdlib-selfhost.ts` holds the half that registers the result in one.
  */
 import { buildSelfHostedIrBody } from "../frontend/builtins/build-ir.js";
 import type { SelfHostedFuncDef } from "../frontend/builtins/contracts.js";
 import { VEC_ELEM_SET_PREFIX } from "../shared/contracts/vector-store-helper.js";
+import type { LibrarySignature, LibrarySource } from "../stdlib/library-function.js";
 import type { MathSourceFunction } from "../stdlib/math/index.js";
-import type { WasmFunction } from "../wasm/model/module-records.js";
+import type { NeutralFunction, NeutralInstr } from "../wasm/model/neutral-instructions.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import { createDerivedIrUnitId, createIrSourceId, type IrSyntheticUnitRole, type IrUnitId } from "./identity.js";
 import { prepareIrRuntimeManifest } from "./intrinsic-support.js";
-import { lowerIrFunctionToWasm, type IrLowerResolver } from "./lower.js";
+import { lowerIrFunctionToWasm } from "./lower.js";
 import { irVal, type IrFunction, type IrType } from "./nodes.js";
+import { IrInvariantError } from "./outcomes.js";
+import { deadCode } from "./passes/dead-code.js";
+import { narrowIntegers } from "./passes/narrow-integers.js";
 import {
   BOOLEAN_BOUNDARY_POLICY_DISABLED,
   EXTERN_IS_UNDEFINED_POLICY_DISABLED,
@@ -242,30 +246,38 @@ export function buildSelfHostedIr(def: SelfHostedFuncDef, unitId: IrUnitId, from
     ),
     resolver: fromAst ?? (def.dialect === "native-strings" ? NATIVE_STRINGS_FROMAST_RESOLVER : undefined),
   });
-  const template = selfHostedTemplate(ir);
+  // The passes of a program do not see a library function, so its int32 steps (the calendar's) get theirs here.
+  const template = selfHostedTemplate(deadCode(narrowIntegers([ir])[0]!));
   if (def.memoKey !== undefined) irCache.set(def.memoKey, { fingerprint: fingerprint!, template });
   return materializeSelfHostedIr(template, unitId);
 }
 
-const f64Params = (arity: number): IrType[] => Array.from({ length: arity }, () => F64);
-
-/**
- * The typed def of a Math library source function. Every library function is
- * `(f64, ...) -> f64`, so the def carries no context-relative type and its IR
- * is memoized under the function name.
- */
-export function mathLibraryDef(fn: MathSourceFunction): SelfHostedFuncDef {
+/** The typed def of a library function. It carries no context-relative type, so its IR is memoized under its name. */
+function libraryDef({ name, source, params, callees }: LibrarySource): SelfHostedFuncDef {
+  const signature = (of: LibrarySignature) => ({ params: of.params.map(irVal), returnType: F64 });
   return {
-    name: fn.name,
-    source: fn.source,
-    paramTypes: f64Params(fn.arity),
+    name,
+    source,
+    paramTypes: params.map(irVal),
     returnType: F64,
-    calleeTypes: new Map(
-      fn.callees.map((callee) => [callee.name, { params: f64Params(callee.arity), returnType: F64 }]),
-    ),
-    memoKey: fn.name,
+    calleeTypes: new Map(callees.map((callee) => [callee.name, signature(callee)])),
+    memoKey: name,
   };
 }
+
+/** A Math library source function as a library function: it and its callees are `(f64, ...) -> f64`. */
+export function mathLibrarySource({ name, source, arity, callees }: MathSourceFunction): LibrarySource {
+  const signature = (of: { readonly name: string; readonly arity: number }): LibrarySignature => ({
+    name: of.name,
+    params: Array.from({ length: of.arity }, () => ({ kind: "f64" })),
+  });
+  return { ...signature({ name, arity }), source, callees: callees.map(signature) };
+}
+
+export const mathLibraryDef = (fn: MathSourceFunction): SelfHostedFuncDef => libraryDef(mathLibrarySource(fn));
+
+/** Process-lifetime cache of {@link providerAttachedIr} for the defs `irCache` holds, by target and memoKey. */
+const attachedCache = new Map<string, IrFunction>();
 
 /** A def's IR with the providers of its intrinsics attached: what any resolver can lower. */
 export function providerAttachedIr(
@@ -273,7 +285,11 @@ export function providerAttachedIr(
   target: "wasi" | "standalone",
   fromAst: IrFromAstResolver | undefined,
 ): IrFunction {
+  // Before the cache: it refuses a memoKey used for another source or with a resolver.
   const ir = buildSelfHostedIr(def, createSelfHostedIrUnitId(def.name), fromAst);
+  const key = def.memoKey === undefined ? undefined : `${target}:${def.memoKey}`;
+  const cached = key === undefined ? undefined : attachedCache.get(key);
+  if (cached !== undefined) return cached;
   const prepared = prepareIrRuntimeManifest({
     functions: [ir],
     sourceFile: `<stdlib:${def.name}>`,
@@ -298,21 +314,32 @@ export function providerAttachedIr(
       hostCallbackWrap: HOST_CALLBACK_WRAP_POLICY_DISABLED,
     },
   });
-  return prepared?.functions[0] ?? ir;
+  const attached = prepared?.functions[0] ?? ir;
+  if (key !== undefined) attachedCache.set(key, attached);
+  return attached;
 }
 
 /**
- * Lower a Math library source function for a module that owns its function
- * space itself: `resolver` names the function's callees there. A pure f64
- * body selects the same providers on every target.
+ * The body of a library function written as source, for a module that owns its
+ * function space itself: `calleeHandle` answers the function of a callee by
+ * name. A body reaches nothing else, so every other reference is an invariant
+ * failure. A body over numbers alone selects the same providers on every target
+ * and has no instruction of one backend.
  */
-export function lowerMathLibraryFunction(
-  fn: MathSourceFunction,
-  resolver: IrLowerResolver,
-): Pick<WasmFunction, "locals" | "body"> {
-  const { locals, body } = lowerIrFunctionToWasm(
-    providerAttachedIr(mathLibraryDef(fn), "standalone", undefined),
-    resolver,
-  ).func;
-  return { locals, body };
+export function lowerLibraryFunction(fn: LibrarySource, calleeHandle: (name: string) => number): NeutralFunction {
+  const foreign = (what: string) => (): never => {
+    throw new IrInvariantError(
+      "selection-preparation-mismatch",
+      "resolve",
+      `library function ${fn.name} references a ${what}`,
+    );
+  };
+  const { locals, body } = lowerIrFunctionToWasm(providerAttachedIr(libraryDef(fn), "standalone", undefined), {
+    resolveFunc: ({ name }) => calleeHandle(name),
+    resolveGlobal: foreign("global"),
+    resolveType: foreign("type"),
+    // Only the function's own type, which is dropped here: the module reserved it with the function.
+    internFuncType: () => 0,
+  }).func;
+  return { locals, body: body as NeutralInstr[] };
 }

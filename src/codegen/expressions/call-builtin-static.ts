@@ -167,6 +167,7 @@ import {
   tracesToTypedArrayIntrinsicProto,
 } from "./calls.js";
 import { isGlobalBuiltinIdentifier } from "./global-builtin-identifier.js";
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 
 function classConstructorLength(ctx: CodegenContext, className: string): number {
   const decl = ctx.classDeclarationMap.get(className);
@@ -4283,7 +4284,7 @@ export function tryCompileFromCharCodeFamilyReflective(
         }
       } else if (elemIsF64) {
         const u16Tmp = allocTempLocal(fctx, { kind: "f64" });
-        elemBuf.push(...toUint16Body(u16Tmp));
+        elemBuf.push(...neutralToGc(toUint16Body(u16Tmp)));
         releaseTempLocal(fctx, u16Tmp);
       }
       // i32/i8/i16 fromCharCode: the helper's low-16 mask IS ToUint16.

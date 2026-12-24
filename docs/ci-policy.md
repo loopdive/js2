@@ -533,7 +533,7 @@ Owner decision, 2026-11-26.
   exceptions. A failure is still compared, re-checked and fails the run,
   but it may predate every PR in range, so no PR is labelled: one "no
   earlier measurement: N completed-edition rows fail; not attributed" notice
-  goes to #7526 instead.
+  goes to #8775 instead.
 - The alarm job treats the report as untrusted (on a merge group, the group's
   own scripts wrote it). It acts only on test paths and statuses of the known
   shape, on PR numbers that appear in a first-parent merge subject of main
@@ -553,7 +553,7 @@ Owner decision, 2026-11-26.
   - several all get `post-merge-regression-unattributed` (no bisect in
     phase 1).
   - Each gets one marker-guarded comment with the rows, the run and the 24 h
-    deadline, and #7526 gets one comment per incident
+    deadline, and #8775 gets one comment per incident
     (`scripts/test262-post-merge-alarm.mjs`). The `post-merge test262 alarm
     (#7537)` job posts them. It is the only job with write scopes, and it runs
     no measured code: on a merge group it checks out the base, installs

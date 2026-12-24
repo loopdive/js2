@@ -1,11 +1,11 @@
 [
   {
     "edition": "ES5",
-    "pass": 9029,
+    "pass": 8987,
     "fail": 0,
     "ce": 0,
     "skip": 0,
-    "total": 9029,
+    "total": 8987,
     "pct": 100,
     "features": [
       {
@@ -48,11 +48,11 @@
   },
   {
     "edition": "ES2015",
-    "pass": 11569,
+    "pass": 11594,
     "fail": 124,
     "ce": 11,
     "skip": 0,
-    "total": 11704,
+    "total": 11729,
     "pct": 99,
     "features": [
       {
@@ -808,12 +808,12 @@
   },
   {
     "edition": "ES2017",
-    "pass": 596,
+    "pass": 613,
     "fail": 52,
     "ce": 42,
     "skip": 0,
-    "total": 690,
-    "pct": 86,
+    "total": 707,
+    "pct": 87,
     "features": [
       {
         "name": "async-functions",
@@ -1062,8 +1062,8 @@
   },
   {
     "edition": "ES2018",
-    "pass": 3903,
-    "fail": 530,
+    "pass": 3904,
+    "fail": 529,
     "ce": 390,
     "skip": 0,
     "total": 4823,
@@ -1215,12 +1215,12 @@
       },
       {
         "name": "regexp-lookbehind",
-        "pass": 18,
-        "fail": 1,
+        "pass": 19,
+        "fail": 0,
         "ce": 0,
         "skip": 0,
         "total": 19,
-        "pct": 95
+        "pct": 100
       },
       {
         "name": "regexp-dotall",
@@ -2186,9 +2186,9 @@
   },
   {
     "edition": "ES2022",
-    "pass": 4352,
-    "fail": 1240,
-    "ce": 200,
+    "pass": 4362,
+    "fail": 1241,
+    "ce": 189,
     "skip": 0,
     "total": 5792,
     "pct": 75,
@@ -2240,9 +2240,9 @@
       },
       {
         "name": "class-fields-private",
-        "pass": 952,
+        "pass": 953,
         "fail": 164,
-        "ce": 17,
+        "ce": 16,
         "skip": 0,
         "total": 1133,
         "pct": 84
@@ -2366,12 +2366,12 @@
       },
       {
         "name": "class-static-block",
-        "pass": 47,
-        "fail": 6,
-        "ce": 10,
+        "pass": 56,
+        "fail": 7,
+        "ce": 0,
         "skip": 0,
         "total": 63,
-        "pct": 75
+        "pct": 89
       },
       {
         "name": "Object.hasOwn",
@@ -2465,12 +2465,12 @@
       },
       {
         "name": "class-fields-private-in",
-        "pass": 13,
+        "pass": 14,
         "fail": 3,
-        "ce": 3,
+        "ce": 2,
         "skip": 0,
         "total": 19,
-        "pct": 68
+        "pct": 74
       },
       {
         "name": "object-spread",
@@ -3571,18 +3571,18 @@
   },
   {
     "edition": "ES2026",
-    "pass": 4590,
+    "pass": 4591,
     "fail": 197,
-    "ce": 134,
+    "ce": 133,
     "skip": 0,
     "total": 4921,
     "pct": 93,
     "features": [
       {
         "name": "Temporal",
-        "pass": 4491,
+        "pass": 4492,
         "fail": 106,
-        "ce": 14,
+        "ce": 13,
         "skip": 0,
         "total": 4611,
         "pct": 97
@@ -3789,18 +3789,18 @@
   },
   {
     "edition": "ES2027",
-    "pass": 392,
+    "pass": 393,
     "fail": 356,
-    "ce": 149,
+    "ce": 148,
     "skip": 0,
     "total": 897,
     "pct": 44,
     "features": [
       {
         "name": "explicit-resource-management",
-        "pass": 243,
+        "pass": 244,
         "fail": 99,
-        "ce": 88,
+        "ce": 87,
         "skip": 0,
         "total": 430,
         "pct": 57
@@ -4140,12 +4140,12 @@
       },
       {
         "name": "class-static-block",
-        "pass": 1,
+        "pass": 2,
         "fail": 0,
-        "ce": 1,
+        "ce": 0,
         "skip": 0,
         "total": 2,
-        "pct": 50
+        "pct": 100
       },
       {
         "name": "new.target",
@@ -4304,8 +4304,8 @@
   },
   {
     "edition": "Unclassified (untagged)",
-    "pass": 4734,
-    "fail": 647,
+    "pass": 4739,
+    "fail": 642,
     "ce": 64,
     "skip": 0,
     "total": 5445,

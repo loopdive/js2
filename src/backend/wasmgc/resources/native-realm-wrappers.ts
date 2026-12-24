@@ -5,17 +5,26 @@
  * object layouts, which then take their explicit `extensible` opt-in (a wrapper is a subtype of the ordinary object).
  * A realm that holds no wrapper prototype reserves none of this, and its object type stays final.
  */
+import {
+  PRIMITIVE_OBJECT_CONSTRUCTORS,
+  type PrimitiveObjectConstructor,
+} from "../../../runtime/contracts/primitive-object-constructors.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import {
   NATIVE_WRAPPER_CONSTRUCTORS,
   type NativeRealmIntrinsic,
+  type NativeWrapperConstructor,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import type {
   RealmWrapperKind,
   WrapperRepresentation,
 } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import type { NativeValueReservations } from "./native-values.js";
-import type { NativeObjectLayoutDeclarationPlan, NativeObjectLayoutReservations } from "./native-object-layouts.js";
+import {
+  openObjectTypeKeys,
+  type NativeObjectLayoutDeclarationPlan,
+  type NativeObjectLayoutReservations,
+} from "./native-object-layouts.js";
 import {
   declareNativePrimitiveWrapperLayouts,
   reserveNativePrimitiveWrapperLayouts,
@@ -37,12 +46,23 @@ import {
 } from "./native-string-literals.js";
 import type { NativeSymbolCarrierReservations } from "./native-symbol-carrier.js";
 
-/** The selectors of the wrapper kinds whose prototype the realm holds (its rows `heldRows`). */
-export function heldWrapperKinds(heldRows: readonly NativeRealmIntrinsic[]): readonly number[] {
-  return NATIVE_WRAPPER_CONSTRUCTORS.flatMap((name, selector) =>
-    heldRows.some((row) => row.id === `%${name}.prototype%`) ? [selector] : [],
+/**
+ * The selectors of the wrapper kinds the realm needs: those whose prototype it holds (its rows `heldRows`). (#8752) The
+ * prototypes of Symbol and BigInt also serve a primitive's member access and are no wrappers themselves, so their kinds
+ * are needed only where the program makes objects of primitives (`creates`).
+ */
+export function heldWrapperKinds(heldRows: readonly NativeRealmIntrinsic[], creates: boolean): readonly number[] {
+  return PRIMITIVE_OBJECT_CONSTRUCTORS.flatMap((name, selector) =>
+    (creates || isWrapperConstructor(name)) && heldRows.some((row) => row.id === `%${name}.prototype%`)
+      ? [selector]
+      : [],
   );
 }
+const isWrapperConstructor = (name: PrimitiveObjectConstructor): name is NativeWrapperConstructor =>
+  NATIVE_WRAPPER_CONSTRUCTORS.some((wrapper) => wrapper === name);
+/** The held kinds whose prototype is a wrapper itself, with the realm's own `valueOf` and `toString`. */
+export const converting = (kinds: readonly RealmWrapperKind[]): RealmWrapperKind<NativeWrapperConstructor>[] =>
+  kinds.filter((row): row is RealmWrapperKind<NativeWrapperConstructor> => isWrapperConstructor(row.kind));
 
 export interface NativeRealmWrappers {
   readonly selectors: readonly number[];
@@ -69,8 +89,7 @@ export function reserveNativeRealmWrappers(
   ).any;
   const symbol = dependencies.symbols.types.symbol.key;
   const layoutPlan = declareNativePrimitiveWrapperLayouts(key + ":wrapper-types", {
-    object: dependencies.objects.object.key,
-    propMap: dependencies.objects.propMap.key,
+    ...openObjectTypeKeys(dependencies.objects),
     anyString,
     symbol,
   });
@@ -103,13 +122,15 @@ export function fillNativeRealmWrappers(tx: PhysicalModuleReservations, wrappers
 }
 
 /** How the realm's values represent the primitive a wrapper holds (`SLOT`), physical (fill phase). */
-export function realmWrapperRepresentation(
+function realmWrapperRepresentation(
   values: NativeValueReservations,
+  symbols: NativeSymbolCarrierReservations,
   anyStrTypeIdx: number,
 ): WrapperRepresentation {
   return {
     anyStrTypeIdx,
     boxedBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
+    symbolTypeIdx: symbols.types.symbol.typeIndex,
     boxNumber: values.functions.boxNumber.handle,
     unboxNumber: values.functions.unboxNumber.handle,
     isNumber: values.functions.isNumber.handle,
@@ -119,7 +140,7 @@ export function realmWrapperRepresentation(
 /** The held kinds' types and bodies, physical (fill phase). */
 export function realmWrapperKinds(tx: PhysicalModuleReservations, wrappers: NativeRealmWrappers): RealmWrapperKind[] {
   return wrappers.selectors.map((selector) => {
-    const kind = NATIVE_WRAPPER_CONSTRUCTORS[selector]!;
+    const kind = PRIMITIVE_OBJECT_CONSTRUCTORS[selector]!;
     return {
       kind,
       selector,
@@ -129,3 +150,17 @@ export function realmWrapperKinds(tx: PhysicalModuleReservations, wrappers: Nati
     };
   });
 }
+
+/** The held kinds with how the realm's values represent their primitives. */
+export const realmWrapperOperands = (
+  tx: PhysicalModuleReservations,
+  realm: {
+    readonly values: NativeValueReservations;
+    readonly symbols: NativeSymbolCarrierReservations;
+    readonly wrappers?: NativeRealmWrappers;
+  },
+  anyStrTypeIdx: number,
+): WrapperRepresentation & { readonly kinds: readonly RealmWrapperKind[] } => ({
+  ...realmWrapperRepresentation(realm.values, realm.symbols, anyStrTypeIdx),
+  kinds: realm.wrappers ? realmWrapperKinds(tx, realm.wrappers) : [],
+});

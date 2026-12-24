@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it, expect } from "vitest";
-import { abortsAtRunTime, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 import { runInNewContext, constants } from "node:vm";
 
 it.each([
@@ -10,6 +10,8 @@ it.each([
   "var f=function /* exact */ ( ) { return 1; }; if(String(f)!=='function /* exact */ ( ) { return 1; }') throw 1;",
   "var f=() => 5; if(String(f)!=='() => 5') throw 1;",
   "class C { [function () {}](){return 2;} static [() => 4](){return 3;} } if(new C()['function () {}']()!==2 || C['() => 4']()!==3)throw 1;",
+  // (#8825) A class definition that is the script's only startup work.
+  "class C { [function () { throw 1; }](){} }",
   "var f=function () {}; f.toString=function(){return 'own';}; if(String(f)!=='own')throw 1;",
   "Function.prototype.toString=function(){return 'inherited';}; var f=function () {}; if(String(f)!=='inherited')throw 1;",
   "var n=0; var f=function () {}; f.toString=function(){n++;throw 7;}; try{String(f);throw 2;}catch(e){if(e!==7 || n!==1)throw 3;}",
@@ -23,21 +25,39 @@ it.each([
   180000,
 );
 
-it("refuses a computed function key without a startup unit", async () => {
-  expect(await preparedScriptRefusal("class C { [function(){}](){} }", "test.js", TEST262_SCRIPT)).toContain(
-    "computed function key without an enclosing initializer",
+it("does not assume the standard conversion survives a reflective deletion", async () => {
+  const source = `var f=function(){}; Function.prototype.toString=function(){return 'own';}; Reflect.deleteProperty(Function.prototype,'toString'); if(String(f)!=='[object Function]')throw 1;`;
+  await abortsAtRunTime(source, runnerOptions(), "call through a value of a built-in the realm cannot call", (text) =>
+    runInNewContext(text, constants.DONT_CONTEXTIFY),
   );
-});
-it.each(["delete Function.prototype.toString", "Reflect.deleteProperty(Function.prototype,'toString')"])(
-  "does not assume the standard conversion survives %s",
-  async (deletion) => {
-    const source = `var f=function(){}; Function.prototype.toString=function(){return 'own';}; ${deletion}; if(String(f)!=='[object Function]')throw 1;`;
-    await abortsAtRunTime(
-      source,
-      runnerOptions(),
-      "ToString of a function: its source text, which the closure does not carry",
-      (text) => runInNewContext(text, constants.DONT_CONTEXTIFY),
-    );
+}, 180000);
+
+it("reads the root's toString after a reflective deletion", async () => {
+  await agreesWithNode(
+    "function f(){} Reflect.deleteProperty(Function.prototype,'toString'); var out = typeof f.toString + (f.toString === Object.prototype.toString);",
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180000);
+
+// (#8338) Behind a deleted Function.prototype.toString lies the root's own, which (#8784) a spelled deletion makes the
+// realm hold.
+const DELETED = "function f(){} delete Function.prototype.toString;";
+it.each([
+  "typeof f.toString",
+  "f.toString()",
+  "typeof Math.max.toString",
+  "String(f)",
+  "'' + f + Math.max",
+  "Object.prototype.toString.call(f) + (f < 1)",
+  "String(Number(f))",
+  "String(f < 1) + isNaN(f)",
+  "typeof Object + typeof f.toString + f.toString()",
+])(
+  "answers as node after the deletion: %s",
+  async (value) => {
+    await agreesWithNode(`${DELETED} var out = ${value};`, true, runnerOptions(), freshRealmOut);
   },
   180000,
 );

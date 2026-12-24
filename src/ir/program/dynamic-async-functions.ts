@@ -8,7 +8,8 @@
  * coroutine that completes resolves the promise with its return value; one that throws rejects it.
  */
 import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
-import { AWAIT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
+import { AWAIT_FUNCTIONS, PROMISE_STATE, type AbstractFunction } from "../../shared/contracts/promise-members.js";
+import { ASYNC_FUNCTION_PROTOTYPE_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -16,8 +17,8 @@ import { PROMISE_ID } from "./dynamic-promise-capability.js";
 import { callWith, createResolvingFunctions, promiseFunction, reactTo } from "./dynamic-promise-jobs.js";
 import { promiseResolve } from "./dynamic-promise-statics.js";
 import type { PromiseAlgorithm } from "./dynamic-promise.js";
-import { argumentOf, attempt, realmCall, vectorOf } from "./dynamic-realm-calls.js";
-import { carried, statementIf } from "./dynamic-value-types.js";
+import { argumentOf, attempt, plainError, realmCall, vectorOf } from "./dynamic-realm-calls.js";
+import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 type AwaitClosure = "awaitFulfilled" | "awaitRejected";
@@ -28,15 +29,24 @@ const STATE = Object.freeze({ coroutine: 0, resolve: 1, reject: 2 } as const);
 /** The mode an Await closure resumes its coroutine in: a fulfilment is the `await`'s value, a rejection its throw. */
 const CLOSURE_MODE = Object.freeze({ awaitFulfilled: RESUME_MODE.next, awaitRejected: RESUME_MODE.throw } as const);
 
+/** A closure an Await reacts with: the anonymous built-in and the state it is bound over. */
+export type AwaitReaction = readonly [kind: AbstractFunction, state: readonly IrValueId[]];
+
 /**
- * Await(`value`) of the suspended coroutine of `state` (§27.7.5.3 steps 2-9): a throw of PromiseResolve (a
- * `constructor` getter's) is the `await`'s.
+ * Await(`value`) (§27.7.5.3 steps 2-9), reacting with the closures `fulfilled` and `rejected`: a throw of PromiseResolve
+ * (a `constructor` getter's) is the `await`'s.
  */
-function awaitValue(b: ObjectStaticBuilders, instr: IrInstr, state: IrValueId, value: IrValueId): IrInstr[] {
+export function awaitValue(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  fulfilled: AwaitReaction,
+  rejected: AwaitReaction,
+): IrInstr[] {
   const [ctor, promise, promiseState, absent, onFulfilled, onRejected, reaction] = Array.from({ length: 7 }, b.fresh);
   return [
-    ...promiseFunction(b, instr, AWAIT_FUNCTIONS.awaitFulfilled, [state], onFulfilled),
-    ...promiseFunction(b, instr, AWAIT_FUNCTIONS.awaitRejected, [state], onRejected),
+    ...promiseFunction(b, instr, ...fulfilled, onFulfilled),
+    ...promiseFunction(b, instr, ...rejected, onRejected),
     attempt(
       b,
       "await promise error",
@@ -72,7 +82,17 @@ function resume(b: ObjectStaticBuilders, instr: IrInstr, state: IrValueId, mode:
       [
         ...b.selectorCall("js.object.generator-resume", [coroutine!.value, sent], mode, value),
         realmCall("js.object.generator-done", [coroutine!.value], done),
-        statementIf(done, callWith(b, instr, resolve!.value, value), awaitValue(b, instr, state, value)),
+        statementIf(
+          done,
+          callWith(b, instr, resolve!.value, value),
+          awaitValue(
+            b,
+            instr,
+            value,
+            [AWAIT_FUNCTIONS.awaitFulfilled, [state]],
+            [AWAIT_FUNCTIONS.awaitRejected, [state]],
+          ),
+        ),
       ],
       (error) => callWith(b, instr, reject!.value, error),
     ),
@@ -90,9 +110,17 @@ const awaitClosure =
     ];
   };
 
-/** `IR_DYN_ASYNC_START(coroutine)`: AsyncFunctionStart (§27.7.5.1) with a new promise of %Promise%, its answer. */
-export function asyncFunctionStart(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
-  const [coroutine] = instr.args as [IrValueId];
+/** `IR_DYN_ASYNC_START(coroutine)`: {@link startCoroutine}. */
+export const asyncFunctionStart = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  startCoroutine(b, instr, instr.args[0]!, instr.result!);
+
+/** AsyncFunctionStart (§27.7.5.1) of `coroutine` with a new promise of %Promise%, into `result`. */
+export function startCoroutine(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  coroutine: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
   const [promise, absent, state] = [b.fresh(), b.fresh(), b.fresh()];
   const resolving = createResolvingFunctions(b, instr, promise);
   return [
@@ -101,7 +129,53 @@ export function asyncFunctionStart(b: ObjectStaticBuilders, instr: Call): IrInst
     ...vectorOf(b, [coroutine, resolving.resolve, resolving.reject], state),
     b.intrinsic(instr, "js.value.undefined", [], absent),
     ...resume(b, instr, state, RESUME_MODE.next, absent),
+    carried(promise, result),
+  ];
+}
+
+/** Give the function object `fn` the realm's `id` as its [[Prototype]]. */
+export function linkFunctionPrototype(b: ObjectStaticBuilders, fn: IrValueId, id: string): IrInstr[] {
+  const prototype = b.fresh();
+  return [...b.realmIntrinsic(id, prototype), realmCall("js.object.link-constructor-heritage", [fn, prototype])];
+}
+
+/** `IR_DYN_ASYNC_FUNCTION(function)`: the [[Prototype]] a new async function has (§15.8.2, §15.8.3, §15.9.4). */
+export const asyncFunction = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  linkFunctionPrototype(b, instr.args[0]!, ASYNC_FUNCTION_PROTOTYPE_ID);
+
+/**
+ * `IR_DYN_ASYNC_REJECTED(error)`: the promise EvaluateAsyncFunctionBody (§15.8.4) and EvaluateAsyncConciseBody (§15.9.3)
+ * reject where FunctionDeclarationInstantiation threw `error`.
+ */
+export function asyncFunctionRejected(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const promise = b.fresh();
+  const { instrs, reject } = createResolvingFunctions(b, instr, promise);
+  return [
+    realmCall("js.object.create-promise", [], promise),
+    ...instrs,
+    ...callWith(b, instr, reject, instr.args[0]!),
     carried(promise, instr.result!),
+  ];
+}
+
+/**
+ * `IR_DYN_ASYNC_OUTCOME(promise)`, once no job is left: throw the reason of a rejected promise, and an error for a
+ * pending one, which nothing can settle any more; nothing for a fulfilled one.
+ */
+export function asyncOutcome(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [promise] = instr.args as [IrValueId];
+  const [state, rejected, isRejected, reason, pending, isPending] = Array.from({ length: 6 }, b.fresh);
+  return [
+    realmCall("js.object.promise-state", [promise], state),
+    numberConst(PROMISE_STATE.pending, pending),
+    { kind: "binary", op: "f64.eq", lhs: state, rhs: pending, result: isPending, resultType: BOOLEAN },
+    statementIf(isPending, plainError({ ...b, carrier: CARRIER }, "Unsettled top-level await")),
+    numberConst(PROMISE_STATE.rejected, rejected),
+    { kind: "binary", op: "f64.eq", lhs: state, rhs: rejected, result: isRejected, resultType: BOOLEAN },
+    statementIf(isRejected, [
+      realmCall("js.object.promise-result", [promise], reason),
+      { kind: "throw", value: reason, result: null, resultType: null },
+    ]),
   ];
 }
 

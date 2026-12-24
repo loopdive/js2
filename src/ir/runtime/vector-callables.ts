@@ -4,11 +4,11 @@ import { irCallableBindingKey, irIntrinsicFuncRef } from "../core/callable-bindi
 import { forEachInstrDeep, type IrFunction, type IrValueId, type IrInstr } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
-import { irVecElemSetSymbol } from "../core/vector-runtime.js";
+import { irVecElemSetSymbol, irVecOperationSymbol, type IrVectorOperation } from "../core/vector-runtime.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
-import type { RuntimeFeature, RuntimeProviderDefinition } from "./contracts/manifest.js";
+import { RUNTIME_BACKENDS, type RuntimeFeature, type RuntimeProviderDefinition } from "./contracts/manifest.js";
 import {
   nativeAsyncCallMismatch,
   nativeAsyncCallableValueTypes,
@@ -19,25 +19,57 @@ import {
 export const VECTOR_CALLABLE_ELEMENTS = Object.freeze(["f64", "externref"] as const);
 export type VectorCallableElement = (typeof VECTOR_CALLABLE_ELEMENTS)[number];
 
-function elementSetDeclaration(element: VectorCallableElement): IrRuntimeCallableDeclaration {
-  const elementType: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: element }) });
+/** The vector helpers by operation and element carrier, not a general vector or allocation catalog. */
+export type VectorCallable = "elem-set.f64" | "elem-set.externref" | `${IrVectorOperation}.f64`;
+
+const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
+const F64: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
+const EXTERNREF: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "externref" }) });
+
+const vectorOf = (elementType: IrType): IrType => Object.freeze({ kind: "vec", elementType, nullable: true });
+
+function declaration(
+  callable: VectorCallable,
+  symbol: string,
+  params: readonly IrType[],
+  results: readonly IrType[] = [],
+): IrRuntimeCallableDeclaration {
   return Object.freeze({
-    feature: `js.vector.elem-set.${element}` as const,
-    ref: irIntrinsicFuncRef(irVecElemSetSymbol(elementType)),
-    params: Object.freeze([
-      Object.freeze({ kind: "vec", elementType, nullable: true } as const),
-      Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" } as const) } as const),
-      elementType,
-    ]),
-    results: Object.freeze([]),
+    feature: `js.vector.${callable}` as const,
+    ref: irIntrinsicFuncRef(symbol),
+    params: Object.freeze(params),
+    results: Object.freeze(results),
   });
 }
 
-/** The grow/copy/store helper of each element carrier, not a general vector or allocation catalog. */
+/**
+ * Grow and store of each element carrier. (#8666) `append` stores a number behind the last one if the vector has room,
+ * and answers whether it had. (#8537) The methods that touch a range `[start, end)` of numbers.
+ */
 export const VECTOR_CALLABLE_DECLARATIONS = Object.freeze({
-  f64: elementSetDeclaration("f64"),
-  externref: elementSetDeclaration("externref"),
-} satisfies Record<VectorCallableElement, IrRuntimeCallableDeclaration>);
+  "elem-set.f64": declaration("elem-set.f64", irVecElemSetSymbol(F64), [vectorOf(F64), I32, F64]),
+  "elem-set.externref": declaration("elem-set.externref", irVecElemSetSymbol(EXTERNREF), [
+    vectorOf(EXTERNREF),
+    I32,
+    EXTERNREF,
+  ]),
+  "append.f64": declaration("append.f64", irVecOperationSymbol("append", F64), [vectorOf(F64), F64], [I32]),
+  "slice.f64": declaration("slice.f64", irVecOperationSymbol("slice", F64), [vectorOf(F64), I32, I32], [vectorOf(F64)]),
+  "fill.f64": declaration("fill.f64", irVecOperationSymbol("fill", F64), [vectorOf(F64), F64, I32, I32]),
+  "reverse.f64": declaration("reverse.f64", irVecOperationSymbol("reverse", F64), [vectorOf(F64)]),
+} satisfies Record<VectorCallable, IrRuntimeCallableDeclaration>);
+
+/** Every helper, in the order a plan names them. */
+export const VECTOR_CALLABLES = Object.freeze(Object.keys(VECTOR_CALLABLE_DECLARATIONS) as VectorCallable[]);
+
+export const VECTOR_CALLABLE_ELEMENT: Readonly<Record<VectorCallable, VectorCallableElement>> = Object.freeze({
+  "elem-set.f64": "f64",
+  "elem-set.externref": "externref",
+  "append.f64": "f64",
+  "slice.f64": "f64",
+  "fill.f64": "f64",
+  "reverse.f64": "f64",
+});
 
 const DECLARATIONS: readonly IrRuntimeCallableDeclaration[] = Object.values(VECTOR_CALLABLE_DECLARATIONS);
 
@@ -53,17 +85,17 @@ export function irVectorCallableDeclaration(ref: IrFuncRef): IrRuntimeCallableDe
 
 /** Symbolic resolver obligation only; physical vector/growth resources remain backend-owned. */
 export const VECTOR_CALLABLE_RUNTIME_PROVIDERS: readonly RuntimeProviderDefinition[] = Object.freeze(
-  VECTOR_CALLABLE_ELEMENTS.map((element) =>
+  VECTOR_CALLABLES.map((callable) =>
     Object.freeze({
-      id: `native.js.vector.elem-set.${element}` as const,
-      feature: VECTOR_CALLABLE_DECLARATIONS[element].feature,
+      id: `native.js.vector.${callable}` as const,
+      feature: VECTOR_CALLABLE_DECLARATIONS[callable].feature,
       dependencies: Object.freeze([]),
       hostCapabilities: Object.freeze([]),
       supportedTargets: Object.freeze(["standalone"] as const),
-      supportedBackends: Object.freeze(["wasmgc"] as const),
+      supportedBackends: RUNTIME_BACKENDS,
       implementation: Object.freeze({
         kind: "runtime-callable",
-        symbol: VECTOR_CALLABLE_DECLARATIONS[element].ref.name,
+        symbol: VECTOR_CALLABLE_DECLARATIONS[callable].ref.name,
       } as const),
     }),
   ),
@@ -89,9 +121,7 @@ export function vectorCallablePolicyMismatch(
   policy: RuntimeManifestPolicy,
 ): string | undefined {
   if (!DECLARATIONS.some((declaration) => declaration.feature === feature)) return undefined;
-  return policy.backend === "wasmgc" && policy.target === "standalone"
-    ? undefined
-    : `${feature} requires standalone WasmGC`;
+  return policy.target === "standalone" ? undefined : `${feature} requires the standalone target`;
 }
 
 export class IrVectorCallableError extends Error {

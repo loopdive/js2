@@ -94,7 +94,6 @@ The code this change touches, in a commit of its own (the same bytes):
 - `sort()` without a comparator aborts by name; main's BigInt comparison (`js.object.bigint-compare`) is not used for it yet.
 - Every `Atomics` function (#8540) of a BigInt array but `isLockFree` aborts by name: its steps compute with Numbers.
 - Number arrays: writing a BigInt to one stays main's ToNumber abort.
-- DataView's `getBigInt64` family stays unmodelled.
 - A Script that deletes a built-in global and reads its name afterwards (`delete this.Int8Array; typeof Int8Array`) is
   refused by name for every constructor the realm holds (Int8Array, Date and Map alike). `BigInt64Array` joins them:
   on main it was no global of the realm, so the program compiled and answered `"undefined"`. The fix is a read of the
@@ -103,7 +102,7 @@ The code this change touches, in a commit of its own (the same bytes):
   or a bound function, and any function's beside `delete` or `Reflect`, is the run-time abort by name there and here.
 - A realm constructor written to an element (`a[0] = Array`) aborts, as it does for an Int8Array on main.
 - A program that names neither constructor and computes the key (`globalThis["BigInt" + "64Array"]`) still misses it, as
-  on main; the name is not in the hidden-globals list there, so those programs keep their bytes.
+  on main, and a presence test (`"BigInt64Array" in globalThis`) answers `false`; the name is not in the hidden-globals list there, so those programs keep their bytes.
 - As for the Number arrays on main: `Object.keys`, `getOwnPropertyDescriptor` and `defineProperty` on a TypedArray's
   own elements abort by name.
 - Seen on main, not changed: a program with no source function that calls `BigInt(…)` and converts an unknown value to
@@ -121,3 +120,6 @@ An adversarial review of 1283c727d2 (2026-12-23) found:
 | The rewritten #8004 cases and `BigInt(Symbol())` were not named | Named under Result |
 | `sameContent` was built far from its use | Built where it is used |
 | The test file took 290 s | Its cases are three programs, and the compiler's checks of its own data run on the small programs only: 46 s of tests, 81 s with loading the compiler |
+
+Another of the merge with main 4fab5242a3 (2026-12-23, about 110 programs) found one loss, `BigInt64Array.from("123")`
+aborting; fixed, with a test.

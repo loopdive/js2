@@ -6,7 +6,8 @@
  * constant arrays a carrier holds are built by {@link regExpI32ArrayInstrs}.
  */
 import { REGEXP_I32_ARRAY_CHUNK } from "../../contracts/regexp-bytecode.js";
-import type { Instr, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { ArrayTypeDef, StructTypeDef } from "../../../wasm/model/module-records.js";
 
 export const NATIVE_REGEXP_STRUCT_NAME = "__StandaloneRegExp";
@@ -113,10 +114,10 @@ export function emitNativeRegExpCreation(
   typeIdx: TypeHandle,
   compiled: { readonly flags: number; readonly nGroups: number; readonly nScratch: number },
   output: {
-    emit(...instructions: Instr[]): void;
+    emit(...instructions: NeutralInstr[]): void;
     words(field: "prog" | "class_table"): void;
     source(): boolean;
-    preparedFields?(): readonly Instr[];
+    preparedFields?(): readonly NeutralInstr[];
   },
 ): boolean {
   output.emit({ op: "i32.const", value: compiled.flags }, { op: "i32.const", value: compiled.nGroups });
@@ -126,11 +127,11 @@ export function emitNativeRegExpCreation(
   output.emit(
     { op: "i32.const", value: compiled.nScratch },
     { op: "f64.const", value: 0 },
-    { op: "ref.null.extern" },
+    { op: "value.null" },
     { op: "i32.const", value: 0 },
     { op: "i32.const", value: 0 },
     ...(output.preparedFields?.() ?? []),
-    { op: "struct.new", typeIdx },
+    { op: "record.new", type: typeIdx },
   );
   return true;
 }
@@ -196,19 +197,19 @@ export function regExpI32ArrayInstrs(
   i32ArrayTypeIdx: TypeHandle,
   values: readonly number[],
   scratchLocal?: () => number,
-): Instr[] {
+): NeutralInstr[] {
   // `array.new_fixed` needs at least one operand.
   if (values.length === 0)
     return [
       { op: "i32.const", value: 0 },
-      { op: "array.new_default", typeIdx: i32ArrayTypeIdx },
+      { op: "sequence.new_default", type: i32ArrayTypeIdx },
     ];
   if (values.length <= REGEXP_I32_ARRAY_CHUNK || scratchLocal === undefined)
     return fixedI32Array(i32ArrayTypeIdx, values);
   const local = scratchLocal();
-  const instrs: Instr[] = [
+  const instrs: NeutralInstr[] = [
     { op: "i32.const", value: values.length },
-    { op: "array.new_default", typeIdx: i32ArrayTypeIdx },
+    { op: "sequence.new_default", type: i32ArrayTypeIdx },
     { op: "local.set", index: local },
   ];
   for (let offset = 0; offset < values.length; offset += REGEXP_I32_ARRAY_CHUNK) {
@@ -219,15 +220,15 @@ export function regExpI32ArrayInstrs(
       ...fixedI32Array(i32ArrayTypeIdx, chunk),
       { op: "i32.const", value: 0 },
       { op: "i32.const", value: chunk.length },
-      { op: "array.copy", dstTypeIdx: i32ArrayTypeIdx, srcTypeIdx: i32ArrayTypeIdx },
+      { op: "sequence.copy", to: i32ArrayTypeIdx, from: i32ArrayTypeIdx },
     );
   }
   instrs.push({ op: "local.get", index: local });
   return instrs;
 }
 
-function fixedI32Array(i32ArrayTypeIdx: TypeHandle, values: readonly number[]): Instr[] {
-  const instrs: Instr[] = values.map((value) => ({ op: "i32.const", value: value | 0 }));
-  instrs.push({ op: "array.new_fixed", typeIdx: i32ArrayTypeIdx, length: values.length });
+function fixedI32Array(i32ArrayTypeIdx: TypeHandle, values: readonly number[]): NeutralInstr[] {
+  const instrs: NeutralInstr[] = values.map((value) => ({ op: "i32.const", value: value | 0 }));
+  instrs.push({ op: "sequence.new_fixed", type: i32ArrayTypeIdx, length: values.length });
   return instrs;
 }

@@ -10,8 +10,8 @@ export type {
 } from "../../core/intrinsic-contracts.js";
 
 /**
- * Provider requirements reachable from the thirty-three intrinsic entry points.
- * `math.reduce-trig` is the sole provider-only dependency in this slice.
+ * Provider requirements reachable from the thirty-three intrinsic entry points,
+ * one per entry point.
  */
 export const PURE_MATH_RUNTIME_FEATURES = Object.freeze([
   "math.abs",
@@ -39,7 +39,6 @@ export const PURE_MATH_RUNTIME_FEATURES = Object.freeze([
   "math.max",
   "math.min",
   "math.pow",
-  "math.reduce-trig",
   "math.round",
   "math.sign",
   "math.sin",

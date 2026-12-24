@@ -13,10 +13,31 @@
 
 import { ts } from "../ts-api.js";
 import { ARRAY_UNSCOPABLES } from "./contracts/array-unscopables.js";
+import { opensVarScope } from "./var-scopes.js";
 
 /** A `var` list: not `let`, `const`, `using` or `await using`. */
 export function isVarDeclarationList(list: ts.VariableDeclarationList): boolean {
   return (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const | ts.NodeFlags.Using | ts.NodeFlags.AwaitUsing)) === 0;
+}
+
+/** An `await using` list, whose resources the end of its scope disposes of and awaits. */
+export function isAwaitUsingDeclarationList(list: ts.VariableDeclarationList): boolean {
+  return (list.flags & ts.NodeFlags.AwaitUsing) === ts.NodeFlags.AwaitUsing;
+}
+
+/** A `using` list, whose resources the end of its scope disposes; an `await using` list is none. */
+export function isUsingDeclarationList(list: ts.VariableDeclarationList): boolean {
+  return (list.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Using;
+}
+
+/** A resource list: `using` or `await using`. */
+export function isResourceDeclarationList(list: ts.VariableDeclarationList): boolean {
+  return (list.flags & ts.NodeFlags.Using) !== 0;
+}
+
+/** A list whose bindings are immutable: `const`, `using` or `await using`. */
+export function isConstantDeclarationList(list: ts.VariableDeclarationList): boolean {
+  return (list.flags & (ts.NodeFlags.Const | ts.NodeFlags.Using)) !== 0;
 }
 
 /**
@@ -167,7 +188,7 @@ export function isTopLevelStatementDeclaration(declaration: ts.Node): boolean {
  * `var x;` there is reached again after `x` was written, and must not reset it.
  */
 export function isInLoopOfOwnFunction(node: ts.Node): boolean {
-  for (let cur = node.parent; cur && !ts.isFunctionLike(cur); cur = cur.parent)
+  for (let cur = node.parent; cur && !opensVarScope(cur); cur = cur.parent)
     if (ts.isIterationStatement(cur, false)) return true;
   return false;
 }
@@ -259,7 +280,7 @@ function catchRedeclarationWritesParameter(clause: ts.CatchClause, list: ts.Vari
 export function namesSimpleCatchParameter(name: ts.Identifier): boolean {
   for (
     let child: ts.Node = name, parent = name.parent;
-    parent && !ts.isFunctionLike(parent) && !ts.isClassStaticBlockDeclaration(parent);
+    parent && !opensVarScope(parent);
     child = parent, parent = child.parent
   ) {
     if (ts.isCatchClause(parent) && parent.block === child && simpleCatchParameter(parent)?.text === name.text)
@@ -268,20 +289,19 @@ export function namesSimpleCatchParameter(name: ts.Identifier): boolean {
   return false;
 }
 
-/** A modelled `var` list (`isModuleInitVarList`) has persistent globals; any other `var` still needs hoisting support. */
+/**
+ * A modelled `var` list (`isModuleInitVarList`) has persistent globals; any other `var` still needs hoisting support.
+ * (#8591) So does a resource list outside the Prepared producer, whose lowering disposes one.
+ */
 export function moduleInitContainsNestedVar(statements: readonly ts.Statement[], model: ScriptVarModel): boolean {
   const findVarDecl = (node: ts.Node): boolean => {
-    if (
-      isModuleInitVarList(node, model) ||
-      ts.isFunctionDeclaration(node) ||
-      ts.isFunctionExpression(node) ||
-      ts.isArrowFunction(node) ||
-      ts.isMethodDeclaration(node)
-    ) {
+    if (isModuleInitVarList(node, model) || opensVarScope(node)) {
       return false;
     }
-    if (ts.isVariableDeclarationList(node) && !isLetOrConstDeclarationList(node)) {
-      return true;
+    if (ts.isVariableDeclarationList(node)) {
+      const lexical =
+        model === "with-for-in-of-heads" ? !isVarDeclarationList(node) : isLetOrConstDeclarationList(node);
+      if (!lexical) return true;
     }
     return ts.forEachChild(node, findVarDecl) === true;
   };

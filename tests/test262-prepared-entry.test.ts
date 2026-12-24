@@ -23,7 +23,6 @@ import {
   requiredPreparedFinalArtifactObservation,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
-import { eachWithKnownFailures } from "./helpers/known-failures.js";
 
 const REQUEST = Object.freeze({ kind: "prepared-program-required" as const, version: 1 as const });
 const GRAPH = Object.freeze({
@@ -56,8 +55,7 @@ function forbidDirectGenerators() {
 afterEach(() => vi.restoreAllMocks());
 
 describe("Test262 strict prepared entry", () => {
-  // (#8116) The listed rows passed on the gc target and fail on standalone.
-  eachWithKnownFailures(["standalone", "linear"] as const, (row) => row === "standalone")(
+  it.each(["standalone", "linear"] as const)(
     "prepares the entire unchanged graph for %s and observes actual final artifacts",
     async (target) => {
       const forbidden = forbidDirectGenerators();
@@ -89,7 +87,7 @@ describe("Test262 strict prepared entry", () => {
       if (output.kind !== "artifacts") throw new Error("mandatory genuine prepared artifacts absent");
       const base = requiredPreparedEmission(result);
       expect(base).toBeDefined();
-      expect(base?.target).toBe("host");
+      expect(base?.target).toBe("standalone");
       expect(base?.requestedTarget).toBe(target);
       expect(base?.backend).toBe(target === "linear" ? "linear" : "wasmgc");
       expect(base?.units.sources).toEqual(

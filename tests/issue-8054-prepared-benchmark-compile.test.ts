@@ -140,7 +140,7 @@ describe("#8054 compilePreparedBenchmark", () => {
   }, 60_000);
 
   it("returns the refusal instead of a binary when the Prepared path refuses the program", async () => {
-    const js = `export const enabled = true;\n${SUM}`;
+    const js = `export class Total {}\n${SUM}`;
     const build = await compilePreparedBenchmark(typedEntryProgram(js, [{ name: "sum", arity: 1 }]), {
       target: "standalone",
     });
@@ -150,7 +150,7 @@ describe("#8054 compilePreparedBenchmark", () => {
       compilerPath: PREPARED_COMPILER_PATH,
     });
     if (build.ok) return;
-    expect(build.error).toContain("top-level global storage");
+    expect(build.error).toContain("no class value to export");
   }, 60_000);
 
   it("treats a function body the path could not lower as a refusal and names it", async () => {
@@ -299,14 +299,10 @@ describe("#8054 benchmarks/run.ts lanes", () => {
     expect(results.map((r) => r.strategy)).toEqual(["js", "gc-native", "linear-memory"]);
     expect(results[0]!.compilerPath).toBeUndefined();
     for (const row of results.slice(1)) expect(row.compilerPath).toBe(PREPARED_COMPILER_PATH);
-    // gc-native measures; linear refuses today and records the refusal (#3904) rather than dropping the row.
-    expect(results[1]!.status).toBeUndefined();
-    expect(results[1]!.medianMs).toBeGreaterThan(0);
-    expect(results[2]).toMatchObject({
-      status: "failed",
-      failedPhase: "setup",
-    });
-    expect(results[2]!.error).toMatch(/^refused: /);
+    for (const row of results.slice(1)) {
+      expect(row.status).toBeUndefined();
+      expect(row.medianMs).toBeGreaterThan(0);
+    }
   }, 120_000);
 });
 

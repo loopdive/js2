@@ -6,7 +6,8 @@
  * A body is either dialect source — ordinary TypeScript in the subset the IR
  * front end claims, compiled by the compiler's own pipeline
  * (`src/codegen/stdlib-selfhost.ts`) — or a physical Wasm leaf for what the
- * dialect cannot spell. Both have a pure f64 signature.
+ * dialect cannot spell. Both have a pure f64 signature; a leaf may address the
+ * one piece of module state the library has (`scratch.ts`).
  *
  * Dialect rules for a source body:
  *   - every param and local is annotated `: number`;
@@ -19,18 +20,21 @@
  */
 import { EXACT_MATH_METHODS } from "../../shared/contracts/math-methods.js";
 import type { WasmFunction } from "../../wasm/model/module-records.js";
+import type { NeutralFunction } from "../../wasm/model/neutral-instructions.js";
+import type { TrigStorage } from "../../wasm/physical/trig-storage.js";
 import { LEGACY_CORE_FUNCTIONS, LEGACY_DERIVED_FUNCTIONS } from "../math.js";
 import { MATH_EXP, MATH_LOG } from "./exp-log.js";
 import { INVERSE_TRIG_FUNCTIONS } from "./inverse-trig.js";
 import { MATH_POW } from "./pow.js";
 import { MATH_ROUND, MATH_SIGN } from "./rounding.js";
+import { TRIG_FUNCTIONS } from "./trig.js";
 import { F64_FROM_WORDS, F64_HIGH_PART, F64_HIGH_WORD, F64_SCALE, F64_SIGNIFICAND } from "./words.js";
 
 interface MathLibrarySignature {
   /** Module function name; a `Math.<member>` body is named `Math_<member>`. */
   readonly name: string;
   /** Number of f64 parameters; the result is always one f64. */
-  readonly arity: 1 | 2;
+  readonly arity: 0 | 1 | 2 | 3;
   readonly callees: readonly MathLibraryFunction[];
 }
 
@@ -44,7 +48,12 @@ interface MathWasmFunction extends MathLibrarySignature {
   readonly build: () => Pick<WasmFunction, "locals" | "body">;
 }
 
-export type MathLibraryFunction = MathSourceFunction | MathWasmFunction;
+interface MathStorageFunction extends MathLibrarySignature {
+  /** As `build`, over the trig storage the emitting module holds (`scratch.ts`). */
+  readonly buildOver: (storage: TrigStorage) => NeutralFunction;
+}
+
+export type MathLibraryFunction = MathSourceFunction | MathWasmFunction | MathStorageFunction;
 
 /**
  * Every library function, callees before callers. A module emits its functions
@@ -61,6 +70,7 @@ export const MATH_LIBRARY: readonly MathLibraryFunction[] = [
   MATH_LOG,
   MATH_POW,
   ...INVERSE_TRIG_FUNCTIONS,
+  ...TRIG_FUNCTIONS,
   ...LEGACY_CORE_FUNCTIONS,
   MATH_ROUND,
   MATH_SIGN,
@@ -73,6 +83,8 @@ const MEMBER_PREFIX = "Math_";
 export function mathLibraryMember(fn: MathLibraryFunction): string | undefined {
   return fn.name.startsWith(MEMBER_PREFIX) ? fn.name.slice(MEMBER_PREFIX.length) : undefined;
 }
+
+export { TRIG_STORAGE_CONTENTS } from "./scratch.js";
 
 /** `roots` and everything they call. */
 export function withMathCallees(roots: readonly MathLibraryFunction[]): ReadonlySet<MathLibraryFunction> {

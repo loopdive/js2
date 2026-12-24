@@ -49,7 +49,7 @@ import { encodeTypedPacket, decodeTypedPacket } from "./helpers/typed-program-tr
 const SYMBOL = "__ir_vec_elem_set_externref";
 const FEATURE = "js.vector.elem-set.externref";
 const PROVIDER = "native.js.vector.elem-set.externref";
-const EXTERNREF_DECLARATION = VECTOR_CALLABLE_DECLARATIONS.externref;
+const EXTERNREF_DECLARATION = VECTOR_CALLABLE_DECLARATIONS["elem-set.externref"];
 const POLICY: RuntimeManifestPolicy = { backend: "wasmgc", target: "standalone" };
 const I32: IrType = { kind: "val", val: { kind: "i32" } };
 const EXTERNREF: IrType = { kind: "val", val: { kind: "externref" } };
@@ -141,9 +141,9 @@ function explicit(functions: readonly IrFunction[], policy = POLICY) {
 }
 
 describe("complete canonical vector identity relocation", () => {
-  it("forwards the eight runtime objects of the canonical module through the compatibility facade", () => {
+  it("forwards the nine runtime objects of the canonical module through the compatibility facade", () => {
     expect(Object.keys(compatibility).sort()).toEqual(Object.keys(canonical).sort());
-    expect(Object.keys(canonical)).toHaveLength(8);
+    expect(Object.keys(canonical)).toHaveLength(9);
     for (const key of Object.keys(canonical) as (keyof typeof canonical)[])
       expect(compatibility[key]).toBe(canonical[key]);
   });
@@ -171,13 +171,13 @@ describe("one closed vector declaration and exact occurrences", () => {
     expect(irRuntimeCallableDeclaration(irIntrinsicFuncRef(SYMBOL))).toBe(EXTERNREF_DECLARATION);
     const f64: IrType = { kind: "val", val: { kind: "f64" } };
     const numbers = irIntrinsicFuncRef("__ir_vec_elem_set_f64");
-    expect(VECTOR_CALLABLE_DECLARATIONS.f64).toEqual({
+    expect(VECTOR_CALLABLE_DECLARATIONS["elem-set.f64"]).toEqual({
       feature: "js.vector.elem-set.f64",
       ref: numbers,
       params: [{ kind: "vec", elementType: f64, nullable: true }, I32, f64],
       results: [],
     });
-    expect(irRuntimeCallableDeclaration(numbers)).toBe(VECTOR_CALLABLE_DECLARATIONS.f64);
+    expect(irRuntimeCallableDeclaration(numbers)).toBe(VECTOR_CALLABLE_DECLARATIONS["elem-set.f64"]);
     expect(irVectorCallableDeclaration(irRuntimeFuncRef(SYMBOL))).toBeUndefined();
     expect(irRuntimeCallableHasNoSlot(irIntrinsicFuncRef(SYMBOL))).toBe(false);
     expect(NATIVE_ASYNC_CALLABLE_DECLARATIONS).toHaveLength(6);
@@ -335,28 +335,30 @@ describe("one closed vector declaration and exact occurrences", () => {
 
 describe("exact vector provider and explicit independent manifest demand", () => {
   it("pins the complete dependency-free provider and standalone policy without native strings", () => {
-    expect(VECTOR_CALLABLE_RUNTIME_FEATURES).toEqual([FEATURE, "js.vector.elem-set.f64"]);
-    expect(VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS).toEqual([PROVIDER, "native.js.vector.elem-set.f64"]);
-    expect(VECTOR_CALLABLE_RUNTIME_PROVIDERS).toEqual([
-      {
-        id: "native.js.vector.elem-set.f64",
-        feature: "js.vector.elem-set.f64",
+    const symbols: Record<string, string> = {
+      "elem-set.f64": "__ir_vec_elem_set_f64",
+      "elem-set.externref": SYMBOL,
+      // (#8666) a push while there is room
+      "append.f64": "__ir_vec_append_f64",
+      // (#8537) the methods of a number vector that touch a range of it
+      "slice.f64": "__ir_vec_slice_f64",
+      "fill.f64": "__ir_vec_fill_f64",
+      "reverse.f64": "__ir_vec_reverse_f64",
+    };
+    const features = Object.keys(symbols).map((callable) => `js.vector.${callable}`);
+    expect([...VECTOR_CALLABLE_RUNTIME_FEATURES].sort()).toEqual([...features].sort());
+    expect([...VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS].sort()).toEqual(features.map((id) => `native.${id}`).sort());
+    expect(VECTOR_CALLABLE_RUNTIME_PROVIDERS).toEqual(
+      Object.values(symbols).map((symbol, index) => ({
+        id: `native.${features[index]}`,
+        feature: features[index],
         dependencies: [],
         hostCapabilities: [],
         supportedTargets: ["standalone"],
-        supportedBackends: ["wasmgc"],
-        implementation: { kind: "runtime-callable", symbol: "__ir_vec_elem_set_f64" },
-      },
-      {
-        id: PROVIDER,
-        feature: FEATURE,
-        dependencies: [],
-        hostCapabilities: [],
-        supportedTargets: ["standalone"],
-        supportedBackends: ["wasmgc"],
-        implementation: { kind: "runtime-callable", symbol: SYMBOL },
-      },
-    ]);
+        supportedBackends: ["linear", "wasmgc"],
+        implementation: { kind: "runtime-callable", symbol },
+      })),
+    );
     const builder = new RuntimeManifestBuilder(POLICY);
     builder.requestFeature(FEATURE);
     builder.freeze();
@@ -367,7 +369,7 @@ describe("exact vector provider and explicit independent manifest demand", () =>
   it.each([
     { target: "host", backend: "wasmgc" },
     { target: "wasi", backend: "wasmgc" },
-    { target: "standalone", backend: "linear" },
+    { target: "host", backend: "linear" },
   ] as const)("rejects policy $target/$backend", (policy) => {
     const builder = new RuntimeManifestBuilder(policy);
     builder.requestFeature(FEATURE);

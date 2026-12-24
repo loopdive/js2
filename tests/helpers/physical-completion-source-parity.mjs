@@ -122,7 +122,8 @@ async function execute(program, fixture, deferred) {
     const emitted = consumer.emitAcceptedIrProgram(acceptance);
     const module = emitted.module;
     assert.deepEqual(emitted.emittedUnitIds, selected);
-    assert.equal(module.functions.length, fixture.units + Number(fixture.startup));
+    // (#8016) A deferred start-up also adds `__module_closed` and the entry in front of `read`.
+    assert.equal(module.functions.length, fixture.units + (fixture.startup ? (deferred ? 3 : 1) : 0));
     const imports = {};
     if (fixture.throws && fixture.shared) {
       assert.equal(module.imports.length, 1);

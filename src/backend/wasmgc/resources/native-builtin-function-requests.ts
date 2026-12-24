@@ -99,6 +99,8 @@ export interface NativeBuiltinFunctionRequirement {
   readonly properties?: readonly NativeBuiltinProperty[];
   /** (#7350 B3a) A family member the catalog models only as an identity (`NativeRealmIntrinsic.identityOnly`). */
   readonly identityOnly?: true;
+  /** (#8812) With `identityOnly`: string keys the program names that the member is known not to own initially. */
+  readonly ownMisses?: readonly string[];
   /** (#7580) A family member holding a property no program may change (`NativeRealmIntrinsic.fixed`). */
   readonly fixed?: true;
 }
@@ -230,6 +232,7 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
             "aliases",
             "properties",
             "identityOnly",
+            "ownMisses",
             "fixed",
           ].includes(key),
       )
@@ -286,7 +289,7 @@ function validGlobalKeys(object: NativeBuiltinObject | undefined, keys: GlobalOb
   const stored = keys.declared.flatMap(({ name, state }) => (state === "stored" ? [name] : []));
   return (
     object.identityOnly === true &&
-    [...keys.declared.map(({ name }) => name), ...(keys.realm ?? []), ...(keys.unmodelled ?? [])].every(
+    [...keys.declared.map(({ name }) => name), ...(keys.realm ?? [])].every(
       (name) => typeof name === "string" && name.length > 0,
     ) &&
     new Set(stored).size === stored.length &&
