@@ -82,14 +82,14 @@ class ValueBridge {
     return value;
   }
 
-  /** Names the reason when a program on the IR path reaches an operation that path cannot do: it traps there. */
+  /** Says so when a program on the IR path reaches a gap in that path's own runtime: it traps there. */
   private run(code: Function, ...args: unknown[]): Handle {
     try {
       return code(...args);
     } catch (error) {
-      const site = this.exports.__js_value_unsupported_site?.value;
-      const stopped = site >= 0 || (site !== undefined && String(error).includes("unreachable"));
-      if (!stopped || !(error instanceof WebAssembly.RuntimeError)) throw error;
+      // Only that path's bridge runs the module's jobs.
+      const onIrPath = `${VALUE_BRIDGE_PREFIX}run_jobs` in this.exports;
+      if (!onIrPath || !(error instanceof WebAssembly.RuntimeError) || !/unreachable/i.test(error.message)) throw error;
       throw new Error("The program reached something that the IR path cannot compile yet", { cause: error });
     }
   }

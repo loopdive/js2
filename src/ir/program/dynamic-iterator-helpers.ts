@@ -7,6 +7,7 @@
  */
 import type { EagerIteratorHelper } from "../../shared/contracts/iterator-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { undefinedAnswer } from "./builtin-method-algorithms.js";
 import { emptyArray } from "./dynamic-array-like.js";
 import { createIndex } from "./dynamic-index-operations.js";
 import { readSlot, VALUE, writeSlot } from "./dynamic-index-loop.js";
@@ -95,9 +96,6 @@ const answers =
     const flag = b.fresh();
     return [booleanConst(value, flag), b.intrinsic(instr, "js.boolean.box", [flag], r)];
   };
-const undefinedAnswer =
-  (b: ObjectStaticBuilders, instr: IrInstr): Arm =>
-  (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
 
 const WHETHER_FOUND: SearchAnswer = { found: answers(true), missed: answers(false) };
 
