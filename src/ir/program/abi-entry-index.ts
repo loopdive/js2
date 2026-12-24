@@ -12,17 +12,17 @@ export interface AbiEntryIndex {
 
 const indices = new WeakMap<readonly PreparedIrAbiEntry[], AbiEntryIndex>();
 
-/** (#8962) The lookups of a sealed program's ABI `entries`, built once: its frames, calls and setups ask. */
+/** (#8962) The lookups of a program's ABI `entries`, built once for a sealed program: its frames, calls and setups ask. */
 export function abiEntryIndex(entries: readonly PreparedIrAbiEntry[]): AbiEntryIndex {
-  let index = indices.get(entries);
-  if (!index) {
-    index = {
-      byId: new Map(entries.map((entry) => [entry.plan.id, entry])),
-      callables: rowsByKey(entries, ({ plan, contract }) =>
-        contract.kind === "callable" ? plan.structuralReferenceKey : undefined,
-      ),
-    };
-    indices.set(entries, index);
-  }
+  const known = indices.get(entries);
+  if (known) return known;
+  const index = {
+    byId: new Map(entries.map((entry) => [entry.plan.id, entry])),
+    callables: rowsByKey(entries, ({ plan, contract }) =>
+      contract.kind === "callable" ? plan.structuralReferenceKey : undefined,
+    ),
+  };
+  // An open list can still change, and its planner must see that.
+  if (Object.isFrozen(entries)) indices.set(entries, index);
   return index;
 }

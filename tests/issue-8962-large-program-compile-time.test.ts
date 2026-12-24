@@ -54,4 +54,13 @@ describe("#8962 — abiEntryIndex", () => {
     expect(callables.size).toBe(1);
     expect([...byId.values()]).toEqual(entries);
   });
+
+  it("is kept for a frozen list only, as an open one can still change", () => {
+    const sealed = Object.freeze([entry("a", "callable", "f")]);
+    expect(abiEntryIndex(sealed)).toBe(abiEntryIndex(sealed));
+    const open = [entry("a", "callable", "f")];
+    expect(abiEntryIndex(open).byId.size).toBe(1);
+    open.length = 0;
+    expect(abiEntryIndex(open).byId.size).toBe(0);
+  });
 });
