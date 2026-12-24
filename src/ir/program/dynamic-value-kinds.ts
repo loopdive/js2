@@ -340,21 +340,11 @@ export interface ProgramObjects {
   readonly setsPrototypeOf: boolean;
   /** (#8423) The source spells `compile`: a conversion that runs program code may give a RegExp another matcher. */
   readonly recompilesRegExp?: true;
-  /** (#8692) The source may name an object's `maxByteLength`, the option that makes a buffer resizable (`dynamic-buffer.ts`). */
+  /** (#8692) The source may name an object's `maxByteLength`, the option that makes a buffer resizable or growable (`dynamic-buffer.ts`). */
   readonly resizableBuffers?: true;
-  /** The source literals for which exec cannot yet materialize all requested match properties. */
-  readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
   /** (#8496) Every pattern the source gives `match` or `search` is a RegExp (`regexp-pattern-operands.ts`). */
   readonly onlyRegExpPatterns: boolean;
 }
-export type RegExpMatchPart = "indices";
-
-/**
- * (#7715) Whether the realm's `exec` answers in a program with these objects: it holds RegExp and builds every part
- * of its literals' matches. The `exec` rung and the Array family its result needs both follow it.
- */
-export const holdsRegExpExec = (objects: Pick<ProgramObjects, "realmFamilies" | "regexpUnbuiltMatchParts">): boolean =>
-  objects.realmFamilies.has("regexp") && !objects.regexpUnbuiltMatchParts.has("indices");
 
 /**
  * (#7693) Whether ToObject may box a primitive into `wrapper`'s objects in the program (`undefined`: an object, which
@@ -463,7 +453,6 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   deletes: false,
   createsFromPrototype: false,
   setsPrototypeOf: false,
-  regexpUnbuiltMatchParts: new Set<RegExpMatchPart>(),
 });
 
 /**

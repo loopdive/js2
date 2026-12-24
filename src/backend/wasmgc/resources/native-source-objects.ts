@@ -496,13 +496,21 @@ type Row =
       /** (#7350 B3e) The realm string literals the bound function reads beyond the catalog's (an error's name). */
       readonly literals?: readonly string[];
     };
-/** The realm string literals RegExpBuiltinExec reads: the `lastIndex` key and its errors' messages and name. */
+/** The realm string literals the VM reads: the `lastIndex` key and its errors' messages and name. */
 const REGEXP_MATCH_LITERALS = [
   "lastIndex",
   "Cannot assign to read only property 'lastIndex'",
   "RegExp exceeded the native step budget",
   "RangeError",
 ];
+/** The row of the VM's callable `name`, whose body reads the string literals `more` too. */
+const regexpVmRow = (
+  name: "match" | "exec" | "split" | "global" | "replace",
+  more: readonly string[] = [],
+): Extract<Row, { readonly binds: unknown }> => ({
+  binds: ({ regexpMatch }) => regexpMatch?.[name] ?? fail(`missing RegExp VM ${name}`),
+  literals: [...REGEXP_MATCH_LITERALS, ...more],
+});
 /** (#7574, #7710) The row of an own-key list `contract`, a fresh realm array of the object's keys. */
 const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
@@ -640,26 +648,12 @@ const ROWS = {
       });
     },
   },
-  "js.object.regexp-match": {
-    binds: ({ regexpMatch }) => regexpMatch?.match ?? fail("missing RegExp VM"),
-    literals: REGEXP_MATCH_LITERALS,
-  },
+  "js.object.regexp-match": regexpVmRow("match"),
   // (#7715) The match Array's own keys beyond its indices.
-  "js.object.regexp-exec": {
-    binds: ({ regexpMatch }) => regexpMatch?.exec ?? fail("missing RegExp VM"),
-    literals: [...REGEXP_MATCH_LITERALS, "index", "input", "groups"],
-  },
-  "js.object.regexp-split": {
-    binds: ({ regexpMatch }) => regexpMatch?.split ?? fail("missing RegExp split VM"),
-    literals: REGEXP_MATCH_LITERALS,
-  },
-  "js.object.regexp-global": {
-    binds: ({ regexpMatch }) => regexpMatch?.global ?? fail("missing RegExp VM"),
-  },
-  "js.object.regexp-replace": {
-    binds: ({ regexpMatch }) => regexpMatch?.replace ?? fail("missing RegExp VM"),
-    literals: REGEXP_MATCH_LITERALS,
-  },
+  "js.object.regexp-exec": regexpVmRow("exec", ["index", "input", "groups"]),
+  "js.object.regexp-split": regexpVmRow("split"),
+  "js.object.regexp-global": regexpVmRow("global"),
+  "js.object.regexp-replace": regexpVmRow("replace"),
   // (#7732) The BigInt family's rows over the realm's carriers (`bigint-realm-bodies.ts`).
   "js.object.bigint-from-string": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
