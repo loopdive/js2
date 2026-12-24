@@ -1,14 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8477) The `let`, `const` and (#8925) class bindings a Block or a CaseBlock makes at its entry (§14.2.3 BlockDeclarationInstantiation)
- * because code names them before the declaration ran: a function declaration of the list, or anything that stands before
- * the end of what it declares. Such a binding is a cell of the dynamic value, new at each entry, which the
- * declaration initializes. Any other binding is made where its declaration stands (`shared-bindings.ts`).
+ * (#8477) The `let`, `const`, (#8898) resource and (#8925) class bindings a Block or a CaseBlock makes at its entry
+ * (§14.2.3 BlockDeclarationInstantiation) because code names them before the declaration ran: a function declaration of
+ * the list, or anything that stands before the end of what it declares. Such a binding is a cell of the dynamic value,
+ * new at each entry, which the declaration initializes. Any other binding is made where its declaration stands
+ * (`shared-bindings.ts`).
  */
 import { ts } from "../../ts-api.js";
 import { blockScopeStatements } from "../../shared/annexb-block-functions.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { hasDynamicScope, identifierValueSymbol, stripParens } from "../../shared/binding-writes.js";
+import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { patternLeaves } from "../bindings/binding-pattern-plan.js";
 import { hasNoAnnotation } from "./effective-type-annotations.js";
 import { enclosingFunctionBody } from "./function-declaration-values.js";
@@ -95,9 +97,7 @@ function madeAtEntry(
 function lexicalNames(list: LexicalList): LexicalDeclaration[] {
   return blockScopeStatements(list).flatMap((statement) => {
     if (ts.isClassDeclaration(statement)) return isClassDefinition(statement) ? [statement as LexicalDeclaration] : [];
-    if (!ts.isVariableStatement(statement)) return [];
-    const kind = statement.declarationList.flags & ts.NodeFlags.BlockScoped;
-    if (kind !== ts.NodeFlags.Let && kind !== ts.NodeFlags.Const) return [];
+    if (!ts.isVariableStatement(statement) || isVarDeclarationList(statement.declarationList)) return [];
     return statement.declarationList.declarations.flatMap((declaration) =>
       ts.isIdentifier(declaration.name) ? [declaration as LexicalDeclaration] : [...patternLeaves(declaration.name)],
     );

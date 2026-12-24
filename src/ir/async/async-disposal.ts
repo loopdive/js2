@@ -2,14 +2,21 @@
 //
 // (#8973) The end of a scope with an `await using` on the Prepared path (`dynamic/dynamic-disposal.ts`): DisposeResources
 // run by the scope's own frame, which awaits between the disposals. The resources are the list `program/dynamic-dispose.ts`
-// builds. That module's `disposeResources` is the same operation without awaits: a fix of one belongs in both.
+// builds. (#8898) AsyncDisposableStack.prototype.disposeAsync is a coroutine the program holds once, whose scope is empty.
+// That module's `disposeResources` is the same operation without awaits: a fix of one belongs in both.
 import { IR_DYN_SUPPRESSED_ERROR, RESOURCE } from "../../shared/contracts/dynamic-disposal-helper.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
-import { IR_CLOSURE_ARGUMENT, irClosureMethodReference } from "../core/closure-invocation-callables.js";
-import { irDynamic, irVal, type IrValueId } from "../nodes.js";
+import {
+  IR_CLOSURE_APPLY_ARGUMENTS,
+  IR_CLOSURE_ARGUMENT,
+  IR_CLOSURE_ARGUMENTS,
+} from "../core/closure-invocation-callables.js";
+import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
+import { irDynamic, irVal, type IrFuncRef, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import { eitherIn, flagIn, type EmitAwait } from "./frame-steps.js";
+import { awaitIn, eitherIn, flagIn, type EmitAwait } from "./frame-steps.js";
+import { emitCoroutineStart } from "./generator-closures.js";
 
 const I32 = irVal({ kind: "i32" });
 const F64 = irVal({ kind: "f64" });
@@ -68,8 +75,11 @@ function dispose(parts: DisposalParts, resource: IrValueId): void {
   const { builder, either, trying, needsAwait, hasAwaited, emitAwait, awaitUndefined } = parts;
   const isNull = (index: number): IrValueId => builder.emitRefIsNull(partOf(builder, resource, index));
   const call = (): IrValueId => {
-    const [self, method] = [RESOURCE.self, RESOURCE.method].map((index) => partOf(builder, resource, index));
-    return builder.emitCall(irClosureMethodReference(0), [self!, method!], irDynamic())!;
+    const [method, self] = [RESOURCE.method, RESOURCE.self].map((index) => partOf(builder, resource, index));
+    const start = builder.emitConst({ kind: "f64", value: RESOURCE.asyncArguments }, F64);
+    const none = builder.emitConst({ kind: "null", ty: EXTERNREF }, EXTERNREF);
+    const list = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_ARGUMENTS), [resource, start, none], EXTERNREF)!;
+    return builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_APPLY_ARGUMENTS), [method!, self!, list], irDynamic())!;
   };
   const awaitAnswer = (): void => {
     const answer = call();
@@ -146,3 +156,14 @@ export function disposingAsync(
   const finallyBody = builder.collectBodyInstrs(() => disposeResources(parts, resources));
   builder.emitTry({ body: run, catchClause: { payloadSlot, body: caught }, finallyBody });
 }
+
+/** Lift the coroutine of `disposeAsync` into `host`, whose promise is its answer: `IR_DYN_DISPOSE_ASYNC(resources)`. */
+export const liftDisposeAsync = (host: LiftedFunctionHost): IrFuncRef =>
+  liftFunction(host, "__dispose_async", [["resources", irDynamic()]], [irDynamic()], (builder, [resources]) => {
+    builder.setFuncKind("generator");
+    emitCoroutineStart(builder);
+    const slot = builder.declareSlot("__resources", { kind: "externref" });
+    builder.emitSlotWrite(slot, resources!);
+    disposingAsync(builder, awaitIn({ builder }), slot, () => {});
+    return [builder.emitDynUndefined(JS_TAG_IDS.Undefined)];
+  });

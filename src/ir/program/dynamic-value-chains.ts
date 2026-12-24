@@ -4,6 +4,7 @@
  * (`dynamic-value-legalization.ts`): the kinds a value is proven to hold, the per-kind chains over the carrier, the
  * conversions (ToString, ToNumber). The pass decides which operation to rewrite; these build its replacement.
  */
+import { DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import type { irValueTypes } from "../analysis/value-types.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS, type IntrinsicId } from "../core/intrinsics.js";
@@ -458,7 +459,14 @@ const FUNCTION_WITHOUT_TO_STRING =
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create or setPrototypeOf may leave a chain without the root";
 /** The families whose objects reach the root's `toString` with a tag of their prototype's. */
-const TAGGED_FAMILIES = ["collection", "weakHolder", "buffer", "generator", "promise", "disposableStack"] as const;
+const TAGGED_FAMILIES = [
+  "collection",
+  "weakHolder",
+  "buffer",
+  "generator",
+  "promise",
+  ...DISPOSABLE_STACK_FAMILIES,
+] as const;
 
 /**
  * (#7354 Str2, O2b, F2) The conversions of the dynamic value: ToString (`stringOf`, one arm per kind the value may

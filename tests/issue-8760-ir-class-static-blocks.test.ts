@@ -130,7 +130,6 @@ var out = r.join();`,
 );
 
 it.each([
-  ["a resource", "class C { static { { using d = null; } } }", "has a `using` declaration in a static block"],
   [
     "a super property",
     "class B {} class C extends B { static { super.x = 1; } }",

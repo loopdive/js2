@@ -4544,13 +4544,6 @@ function lowerDeclarationPattern(d: PatternDeclaration, isConst: boolean, cx: Lo
   lowerBindingPattern(pattern, source, isConst, cx);
 }
 
-/** (#8591) Bind a `using` declaration's name to `value`, once it is a resource of the scope around it (§14.3.1.2). */
-function lowerResourceBinding(d: ts.VariableDeclaration, value: IrValueId, cx: LowerCtx): void {
-  const list = d.parent as ts.VariableDeclarationList;
-  disposal.resourceScopeOf(list, cx).add(list, value);
-  bindLocalName(d, (d.name as ts.Identifier).text, value, true, cx);
-}
-
 /**
  * Refuse a declaration of a name the scope already binds: the scope would answer a read before the declaration, or by a
  * closure made before it, with the outer binding.
@@ -4573,9 +4566,14 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     );
   }
   const name = d.name.text;
-  if (disposal.declaresResources(d.parent as ts.VariableDeclarationList, cx)) {
+  const list = d.parent as ts.VariableDeclarationList;
+  if (disposal.declaresResources(list, cx)) {
+    // (#8591) Its name is bound once the value is a resource of the scope around it (§14.3.1.2).
+    const resource = lowerDynamicStoreOperand(d.initializer!, cx);
+    disposal.resourceScopeOf(list, cx).add(list, resource);
+    if (initializeEntryLexical(d, () => resource, cx)) return;
     refuseRedeclaration(d, name, cx);
-    lowerResourceBinding(d, lowerDynamicStoreOperand(d.initializer!, cx), cx);
+    bindLocalName(d, name, resource, true, cx);
     return;
   }
   if (cx.resolver?.ownsEvalVar?.(d)) {
@@ -12232,10 +12230,13 @@ function forOfHeadStore(stmt: ts.ForOfStatement, cx: LowerCtx): (value: IrValueI
       : (value, bodyCx) => lowerDynamicPattern(head, value, varLeafBinder(bodyCx), bodyCx);
   const names = ts.isIdentifier(head) ? [head] : [...patternLeaves(head)].map((leaf) => leaf.name);
   const shadow = forOfShadowNames(head, stmt.expression, names, cx);
-  if (disposal.declaresResources(init, cx)) return (value, bodyCx) => lowerResourceBinding(decl, value, bodyCx);
-  const isConst = (init.flags & ts.NodeFlags.Const) !== 0;
+  const isResource = disposal.declaresResources(init, cx);
+  const isConst = isResource || (init.flags & ts.NodeFlags.Const) !== 0;
   return ts.isIdentifier(head)
-    ? (value, bodyCx) => bindLocalName(decl, head.text, value, isConst, bodyCx)
+    ? (value, bodyCx) => {
+        if (isResource) disposal.resourceScopeOf(init, bodyCx).add(init, value);
+        bindLocalName(decl, head.text, value, isConst, bodyCx);
+      }
     : (value, bodyCx) => {
         for (const id of shadow) bodyCx.scope.delete(id.text);
         lowerBindingPattern(head, value, isConst, bodyCx);

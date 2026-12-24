@@ -157,27 +157,52 @@ it(
   SLOW,
 );
 
-// The scope would answer a read before the declaration, or a closure's, with the outer variable; node reads the inner one.
-const SHADOWING = {
-  "read by a hoisted function": `function f(x) { { using x = null; return String(h()); function h() { return x; } } } f(5);`,
-  "read by a closure made before it": `function f(x) { { var g = function () { return x; }; using x = null; return String(g()); } } f(5);`,
-  "read by its own initializer": `function f(x) { { using x = x; return "no"; } } f(null);`,
-  "read by a declarator before it": `function f(x) { { using y = x, x = null; return "no"; } } f(null);`,
-  "of the script, read before it": `let x = 5; { String(x); using x = null; }`,
-  "of the script's var": `var x = null; { using x = x; }`,
-  "of a catch parameter": `try { throw null; } catch (e) { { using e = e; } }`,
-  "in a loop head": `function f() { let x = null; for (using x = x;;) { return "no"; } } f();`,
-  "inside a loop with a head of that name": `function f() { for (using x = null;;) { using x = x; return "no"; } } f();`,
+// A read before the declaration, or a closure's, names the inner binding.
+const SHADOWING: Record<string, readonly [source: string, expected: string]> = {
+  "read by a hoisted function": [
+    `function f(x) { { using x = null; return String(h()); function h() { return x; } } } var out = f(5);`,
+    "null",
+  ],
+  "read by a closure made before it": [
+    `function f(x) { { var g = function () { return x; }; using x = null; return String(g()); } } var out = f(5);`,
+    "null",
+  ],
+  "read by its own initializer": [
+    `function f(x) { { using x = x; return "no"; } } var out; try { out = f(null); } catch (e) { out = e.name; }`,
+    "ReferenceError",
+  ],
+  "read by a declarator before it": [
+    `function f(x) { { using y = x, x = null; return "no"; } } var out; try { out = f(null); } catch (e) { out = e.name; }`,
+    "ReferenceError",
+  ],
+  "of the script, read before it": [
+    `let x = 5; var out = "no"; try { { String(x); using x = null; } } catch (e) { out = e.name; }`,
+    "ReferenceError",
+  ],
+  "of the script's var": [
+    `var x = null, out = "no"; try { { using x = x; } } catch (e) { out = e.name; }`,
+    "ReferenceError",
+  ],
+  "of a catch parameter": [
+    `var out = "no"; try { try { throw null; } catch (e) { { using e = e; } } } catch (e) { out = e.name; }`,
+    "ReferenceError",
+  ],
+  "inside a loop with a head of that name": [
+    `function f() { for (using x = null;;) { using x = x; return "no"; } } var out; try { out = f(); } catch (e) { out = e.name; }`,
+    "ReferenceError",
+  ],
 };
-for (const [place, source] of Object.entries(SHADOWING))
-  it(
-    `refuses a name that shadows another, ${place}, as it does for const`,
-    async () => {
-      for (const program of [source, source.replaceAll("using", "const")])
-        expect(await refusal(program, runnerOptions())).toMatch(/redeclaration of '[xe]'/);
-    },
-    SLOW,
-  );
+for (const [place, [source, expected]] of Object.entries(SHADOWING))
+  it(`binds a name that shadows another, ${place}, at its block's entry`, async () => answers(source, expected), SLOW);
+it(
+  "refuses a name that shadows another in a loop head, as it does for const",
+  async () => {
+    const source = `function f() { let x = null; for (using x = x;;) { return "no"; } } f();`;
+    for (const program of [source, source.replaceAll("using", "const")])
+      expect(await refusal(program, runnerOptions())).toContain("redeclaration of 'x'");
+  },
+  SLOW,
+);
 it(
   "binds a for-of head that shadows another name for the body, and throws where the iterable reads the name",
   async () => {

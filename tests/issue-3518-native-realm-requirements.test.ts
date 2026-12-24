@@ -639,6 +639,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#8653) the arrays of BigInt elements
       "%BigInt64Array%",
       "%BigUint64Array%",
+      // (#8898) AsyncDisposableStack
+      "%AsyncDisposableStack%",
+      "%AsyncDisposableStack.prototype.adopt%",
+      "%AsyncDisposableStack.prototype.defer%",
+      "%AsyncDisposableStack.prototype.disposeAsync%",
+      "%AsyncDisposableStack.prototype.move%",
+      "%AsyncDisposableStack.prototype.use%",
+      "%get AsyncDisposableStack.prototype.disposed%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

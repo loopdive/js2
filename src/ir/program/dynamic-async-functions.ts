@@ -12,12 +12,14 @@ import { AWAIT_FUNCTIONS, PROMISE_STATE, type AbstractFunction } from "../../sha
 import { ASYNC_FUNCTION_PROTOTYPE_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { PROMISE_ID } from "./dynamic-promise-capability.js";
 import { callWith, createResolvingFunctions, promiseFunction, reactTo } from "./dynamic-promise-jobs.js";
 import { promiseResolve } from "./dynamic-promise-statics.js";
 import type { PromiseAlgorithm } from "./dynamic-promise.js";
 import { argumentOf, attempt, plainError, realmCall, vectorOf } from "./dynamic-realm-calls.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
@@ -143,20 +145,39 @@ export function linkFunctionPrototype(b: ObjectStaticBuilders, fn: IrValueId, id
 export const asyncFunction = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
   linkFunctionPrototype(b, instr.args[0]!, ASYNC_FUNCTION_PROTOTYPE_ID);
 
-/**
- * `IR_DYN_ASYNC_REJECTED(error)`: the promise EvaluateAsyncFunctionBody (§15.8.4) and EvaluateAsyncConciseBody (§15.9.3)
- * reject where FunctionDeclarationInstantiation threw `error`.
- */
-export function asyncFunctionRejected(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+/** A new promise of %Promise% rejected with `error`, into `result`. */
+function rejectedPromise(b: ObjectStaticBuilders, instr: IrInstr, error: IrValueId, result: IrValueId): IrInstr[] {
   const promise = b.fresh();
   const { instrs, reject } = createResolvingFunctions(b, instr, promise);
   return [
     realmCall("js.object.create-promise", [], promise),
     ...instrs,
-    ...callWith(b, instr, reject, instr.args[0]!),
-    carried(promise, instr.result!),
+    ...callWith(b, instr, reject, error),
+    carried(promise, result),
   ];
 }
+
+/**
+ * `IR_DYN_ASYNC_REJECTED(error)`: the promise EvaluateAsyncFunctionBody (§15.8.4) and EvaluateAsyncConciseBody (§15.9.3)
+ * reject where FunctionDeclarationInstantiation threw `error`.
+ */
+export const asyncFunctionRejected = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  rejectedPromise(b, instr, instr.args[0]!, instr.result!);
+
+/** (#8898) `answer`, or where it throws a promise rejected with the error (IfAbruptRejectPromise, §27.2.1.1.1). */
+export const orRejected =
+  (b: ObjectStaticBuilders, instr: IrInstr, answer: Arm): Arm =>
+  (result) => {
+    const slot = b.slot("promise or rejection", VALUE);
+    const written = (arm: Arm): IrInstr[] => {
+      const value = b.fresh();
+      return [...arm(value), writeSlot(slot, value)];
+    };
+    return [
+      attempt(b, "rejection", written(answer), (error) => written((r) => rejectedPromise(b, instr, error, r))),
+      readSlot(slot, result, CARRIER),
+    ];
+  };
 
 /**
  * `IR_DYN_ASYNC_OUTCOME(promise)`, once no job is left: throw the reason of a rejected promise, and an error for a

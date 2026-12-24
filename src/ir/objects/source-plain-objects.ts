@@ -50,6 +50,7 @@ import {
   namesUnheldSymbol,
   type ProgramObjects,
   type RegExpMatchPart,
+  holdsDisposableStacks,
 } from "../program/dynamic-value-kinds.js";
 import { ITERATOR_STATICS } from "../../shared/contracts/iterator-members.js";
 import { parseRegExpLiteralText } from "../../shared/regexp-static.js";
@@ -566,7 +567,8 @@ const IMPLIED_FAMILIES: readonly (readonly [family: RealmFamily, ...implied: Rea
  * The realm family whose value `node`'s syntax makes: (#7579) an array literal makes an array, as `Array(…)` does, and
  * (#8383) a rest parameter; (#8217) a tagged template hands its tag two; (#8334) an object spread or an object rest
  * element lists its source's own keys in one; (#8335) a BigInt literal makes a BigInt, as `BigInt(…)` does, and a
- * RegExp literal a RegExp; (#8591) a `using` declaration reads the method at `Symbol.dispose`.
+ * RegExp literal a RegExp; (#8591) a resource declaration reads the method at `Symbol.dispose`
+ * or `Symbol.asyncDispose`.
  */
 function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | "symbol" | undefined {
   if (ts.isBigIntLiteral(node)) return "bigint";
@@ -866,7 +868,7 @@ export function programObjects(
     present = true;
   }
   // (#8565) A stack's disposal calls each resource's method through the dispatcher, the realm's own included.
-  functions ||= parsesJson || realmFamilies.has("disposableStack");
+  functions ||= parsesJson || holdsDisposableStacks(realmFamilies);
   // (#8249) A with call resolves the callee as a value. Object.prototype.constructor
   // can also yield Object without an explicit escape of the global identifier.
   if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
@@ -960,7 +962,8 @@ const FAILING_COROUTINE: readonly RealmFamily[] = [...ASYNC_FUNCTION_FAMILIES, "
 
 /**
  * What a program reaches without an expression that makes it: a module namespace of `lane` has a symbol key, (#8415)
- * Array.fromAsync, which a program with Arrays `reads`, runs as a coroutine of its own, and (#8586) a keyed Promise
+ * Array.fromAsync, which a program with Arrays `reads`, runs as a coroutine of its own, (#8898) as an
+ * AsyncDisposableStack's disposal does, and (#8586) a keyed Promise
  * combinator resolves with an object without a prototype, whose conversion throws where the root is held.
  */
 function reserveImplicitFamilies(
@@ -969,8 +972,9 @@ function reserveImplicitFamilies(
   reads: (name: string) => boolean,
 ): void {
   if (lane.moduleNamespaces) realmFamilies.add("symbol");
-  if (lane.generatorObjects && realmFamilies.has("array") && reads("fromAsync"))
-    ASYNC_FUNCTION_FAMILIES.forEach((family) => realmFamilies.add(family));
+  const startsCoroutine =
+    (realmFamilies.has("array") && reads("fromAsync")) || realmFamilies.has("asyncDisposableStack");
+  if (lane.generatorObjects && startsCoroutine) ASYNC_FUNCTION_FAMILIES.forEach((family) => realmFamilies.add(family));
   if (realmFamilies.has("promise") && KEYED_COMBINATORS.some(reads)) realmFamilies.add("keyedPromise").add("object");
 }
 

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
+import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { onPreparedDynamicLane } from "../functions/function-object-lowering.js";
 import type { ScopeBinding } from "../from-ast.js";
 
@@ -44,12 +45,7 @@ export function lowerScopedBlock<C extends BlockContext>(
     !ts.isCatchClause(block.parent)
   ) {
     for (const stmt of statements) {
-      if (
-        !ts.isVariableStatement(stmt) ||
-        !(stmt.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) ||
-        stmt.declarationList.flags & ts.NodeFlags.Using
-      )
-        continue;
+      if (!ts.isVariableStatement(stmt) || isVarDeclarationList(stmt.declarationList)) continue;
       for (const d of stmt.declarationList.declarations) {
         if (!ts.isIdentifier(d.name)) continue;
         const name = d.name.text;

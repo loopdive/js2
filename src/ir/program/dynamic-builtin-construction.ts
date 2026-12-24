@@ -260,6 +260,7 @@ function constructed(b: ObjectStaticBuilders, operands: Operands, ctor: Heritage
     case "bigint":
       return over(0);
     case "disposableStack":
+    case "asyncDisposableStack":
       return first(over(0));
   }
 }
