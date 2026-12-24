@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { HELD_OBJECT_STATICS, NATIVE_WRAPPER_CONSTRUCTORS } from "../../runtime/contracts/native-realm-catalog.js";
+import { HELD_OBJECT_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
+import { PRIMITIVE_OBJECT_CONSTRUCTORS } from "../../runtime/contracts/primitive-object-constructors.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import {
@@ -83,7 +84,7 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   queriesOwnKeys: true,
   readsDescriptors: true,
   realmFamilies: new Set(Object.keys(FAMILIES) as RealmFamily[]),
-  wrappers: new Set(NATIVE_WRAPPER_CONSTRUCTORS),
+  wrappers: new Set(PRIMITIVE_OBJECT_CONSTRUCTORS),
   mayHoldStringObjects: true,
   staticValues: new Set(HELD_OBJECT_STATICS),
   prototypeMethodNames: PROTOTYPE_METHOD_NAMES,

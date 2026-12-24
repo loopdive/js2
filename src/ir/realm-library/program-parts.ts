@@ -14,7 +14,10 @@ const librarySources = new WeakMap<ts.SourceFile, RealmLibrary>();
 const compiledGlobals = new WeakMap<ts.SourceFile, readonly string[]>();
 const builtinSources = new WeakSet<ts.SourceFile>();
 
-/** (#8635) `source` runs on a compiled library, which defines the `globals` and may have changed any built-in. */
+/**
+ * (#8635) `source` runs on a compiled library, which defines the `globals` and may have changed any built-in. The second
+ * half is a mark of its own because its readers in `src/shared` and `src/frontend` cannot ask the IR.
+ */
 export function markOnCompiledLibrary(source: ts.SourceFile, globals: readonly string[] = []): void {
   compiledGlobals.set(source, globals);
   markRunsAfterUnseenCode(source);

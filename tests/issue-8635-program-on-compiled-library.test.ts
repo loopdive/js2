@@ -55,6 +55,9 @@ const LIBRARY = `
   String.prototype.trim = () => "trimmed";
   String.prototype.charCodeAt = () => "c";
   Object.prototype.inherited = "inherited";
+  Object.create = () => ({ made: "library" });
+  BigInt.prototype.own = "big";
+  Symbol.prototype.toString = () => "symbol";
   class Bad extends RangeError {}
   Math.max = () => 5;
   Math.L = {
@@ -99,6 +102,8 @@ const CASES: readonly (readonly [string, string])[] = [
   ["' x '.trim() + 'abc'.charCodeAt(0)", "'trimmedc'"],
   ["(() => { const s = 'abc'; let n = 0; for (let i = 0; i < 3; i++) n += s.charCodeAt(i); return n })()", "'0ccc'"],
   ["(() => { const { inherited } = { q: 1 }; return inherited })()", "'inherited'"],
+  ["Object.create(null).made", "'library'"],
+  ["(5n).own + Symbol('k').toString()", "'bigsymbol'"],
   ["(() => { const a = [1, 2]; a.push(3); return a.length + a[2] })()", "6"],
 ];
 

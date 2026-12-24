@@ -1243,7 +1243,9 @@ export function runPreparedIrPipelinePresentation(
   unlowerableBodies?: AbortBodies,
   library?: CompiledLibrary,
 ): PreparedIrPipelinePresentationResult {
-  if (library) for (const source of input.userSourceFiles) markOnCompiledLibrary(source, library.globals);
+  if (library)
+    for (const source of [...input.userSourceFiles, ...(input.importableModules ?? [])])
+      markOnCompiledLibrary(source, library.globals);
   const requested = preparedPipelineRequest(input, unlowerableBodies);
   if (requested.kind !== "request") return requested;
   const { request, targetProfile } = requested;

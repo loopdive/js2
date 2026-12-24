@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../typescript.js";
 import { isCurrentCompilerLibrarySourceFile } from "../../checker/index.js";
+import { runsAfterUnseenCode } from "../../shared/intrinsic-prototype-writes.js";
 
 /** The bounded source form whose argument has no evaluation effects. */
 export function isDirectObjectCreateNullCall(call: ts.CallExpression): boolean {
@@ -144,7 +145,7 @@ export function prepareObjectCreateProof(
     );
   };
   const noEscapes = () => {
-    let valid = true;
+    let valid = !source.files.some(runsAfterUnseenCode);
     const inspect = (node: ts.Node) => {
       // Dynamic constructors can also be obtained without naming Function.
       // This bounded proof excludes constructor extraction and computed keys
