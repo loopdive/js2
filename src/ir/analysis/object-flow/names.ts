@@ -2,18 +2,20 @@
 //
 // (#8869) The values that the names of a file hold.
 import type ts from "typescript";
-import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
+import { isConstantDeclarationList, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { join, type Known, NONE, open, UNDEFINED } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
-import { type indexSource, isBinding, isStoredByTopStatement } from "./source-index.js";
+import { type indexSources, isBinding, isStoredByTopStatement } from "./source-index.js";
 import { runsApart } from "./start-up.js";
 
 const isVar = ({ parent }: ts.VariableDeclaration): boolean =>
   api.isVariableDeclarationList(parent) && isVarDeclarationList(parent);
+const isConstant = ({ parent }: ts.VariableDeclaration): boolean =>
+  api.isVariableDeclarationList(parent) && isConstantDeclarationList(parent);
 
 export class Names {
   readonly #cells = new Map<object, Cell>();
@@ -33,7 +35,7 @@ export class Names {
   constructor(
     private readonly flow: ProgramFlow,
     private readonly checker: ts.TypeChecker,
-    private readonly index: ReturnType<typeof indexSource>,
+    private readonly index: ReturnType<typeof indexSources>,
     private readonly refine: (node: ts.Node, value: Known) => Known,
     private readonly isCompiled: boolean,
   ) {
@@ -97,6 +99,15 @@ export class Names {
 
   isWrittenOnce(symbol: ts.Symbol): boolean {
     return this.index.stores.get(symbol)?.length === 1;
+  }
+
+  /** (#9165) Every read of the name that does not throw finds one value. */
+  isFixed(symbol: ts.Symbol): boolean {
+    const { valueDeclaration: declaration } = symbol;
+    if (!declaration || this.isDynamic) return false;
+    if (api.isVariableDeclaration(declaration)) return isConstant(declaration);
+    const isCode = api.isClassDeclaration(declaration) || api.isFunctionDeclaration(declaration);
+    return isCode && !this.#hidden.has(symbol) && !this.index.stores.has(symbol);
   }
 
   /** Nothing in the loop around `step`, or in another function, stores in the name. */

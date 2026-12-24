@@ -13,6 +13,7 @@ import type {
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { knownTypesWhile } from "../analysis/object-flow/known-types.js";
+import { programModules } from "../analysis/object-flow/program-modules.js";
 import { whileLayoutsArePossible } from "../analysis/object-flow/sealed-layouts.js";
 import { importsFiles } from "../analysis/object-flow/source-index.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
@@ -22,6 +23,7 @@ import type { IrGlobalRef } from "../core/value-references.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
 import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
+import type { ModuleExports } from "../modules/module-export-resolution.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
 import { codeOf, type SealedCallable } from "./sealed-callables.js";
@@ -63,13 +65,11 @@ export interface SealedProgramStorage {
 }
 
 /**
- * Whether the analysis of `source`, which costs about as much as checking its types, can find something: the source makes
- * objects with a constructor of its own, and no other module can get them.
+ * Whether the analysis of a program with `source`, which costs about as much as checking its types, can find something:
+ * the source makes objects with a constructor of the program.
  */
 const mayHaveSealed = (source: ts.SourceFile, checker: ts.TypeChecker): boolean =>
-  !importsFiles(source) &&
-  contains(source, (node) => api.isNewExpression(node) && !isGlobalName(node.expression, source, checker)) &&
-  !contains(source, isImportCall);
+  contains(source, (node) => api.isNewExpression(node) && !isGlobalName(node.expression, source, checker));
 
 const contains = (node: ts.Node, isWanted: (node: ts.Node) => boolean): boolean =>
   isWanted(node) || api.forEachChild(node, (child) => contains(child, isWanted)) === true;
@@ -80,18 +80,24 @@ const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.Ty
   !checker.getSymbolAtLocation(node)?.declarations?.some((declaration) => declaration.getSourceFile() === source);
 
 /**
- * What is known of the program's sealed constructors; undefined where it has none. The analysis reads one file and
- * takes it for the whole program, so a program of several, or one that imports, has none.
+ * What is known of the program's sealed constructors; undefined where it has none. `sources` stand in the order in which
+ * they run. (#9165) Several are analysed together, where the imports between them say all that each gets of the others.
  */
 export function sealedProgramFacts(
   sources: readonly ts.SourceFile[],
-  { checker, entrySourceGoal }: Pick<IrProgramSourceInput, "checker" | "entrySourceGoal">,
+  { checker, entrySource, entrySourceGoal }: Pick<IrProgramSourceInput, "checker" | "entrySource" | "entrySourceGoal">,
+  exports: ModuleExports,
 ): SealedFacts | undefined {
-  const [source, ...others] = sources;
-  if (!source || others.length > 0 || !mayHaveSealed(source, checker)) return undefined;
-  const assumptions = { isCompiled: true, isScript: entrySourceGoal === "script" };
-  const known = knownTypesWhile(whileLayoutsArePossible(), source, checker, assumptions);
-  const facts = known && sealedFacts(source, known);
+  const entry = entrySource ?? sources[0];
+  if (!entry || sources.some((source) => contains(source, isImportCall))) return undefined;
+  if (!sources.some((source) => mayHaveSealed(source, checker))) return undefined;
+  const isScript = entrySourceGoal === "script";
+  const isAlone = sources.length === 1 && !importsFiles(entry);
+  const modules = isAlone || isScript ? undefined : programModules(sources, entry, checker, exports);
+  if (!isAlone && !modules) return undefined;
+  const assumptions = { isCompiled: true, isScript, modules };
+  const known = knownTypesWhile(whileLayoutsArePossible(), entry, checker, assumptions);
+  const facts = known && sealedFacts(known);
   return facts?.constructors.length ? facts : undefined;
 }
 

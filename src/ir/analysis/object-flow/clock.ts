@@ -19,6 +19,21 @@ const LAST = 0.75;
 export class Clock {
   #now = BEFORE_THE_FILE;
   #stores = AFTER_THE_FILE;
+  /** (#9165) The moment at which each file starts. */
+  readonly #starts = new Map<ts.SourceFile, number>();
+
+  /** `sources` run in this order. */
+  constructor(sources: readonly ts.SourceFile[]) {
+    let start = 0;
+    for (const source of sources) {
+      this.#starts.set(source, start);
+      start += source.end + 1;
+    }
+  }
+
+  #startOf(statement: ts.Node): number {
+    return this.#starts.get(statement.getSourceFile())! + statement.pos;
+  }
 
   get now(): number {
     return this.#now;
@@ -48,7 +63,8 @@ export class Clock {
 
   /** `statement` at the top of the file runs, or a function that it calls. */
   during<T>(statement: ts.Node, run: () => T): T {
-    return this.at(statement.pos, run, statement.pos + LAST);
+    const start = this.#startOf(statement);
+    return this.at(start, run, start + LAST);
   }
 
   /** The statement at the top of the file that runs now calls a function with these steps, as the call of this turn. */
@@ -62,8 +78,8 @@ export class Clock {
   /** Whether the code at `read` can run before `declaration`, a `var` of a statement at the top of the file, has stored its value. */
   isBefore(declaration: ts.VariableDeclaration, read: ts.Node): boolean {
     const statement = topStatementOf(declaration);
-    const now = Math.floor(this.#now);
-    if (now !== statement.pos) return now < statement.pos;
+    const [now, start] = [Math.floor(this.#now), this.#startOf(statement)];
+    if (now !== start) return now < start;
     return !(isInside(read, statement) && read.pos >= declaration.end);
   }
 }

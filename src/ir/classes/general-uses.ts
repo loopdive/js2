@@ -57,10 +57,10 @@ export interface GeneralUses {
   isAddend(object: AbstractObject): boolean;
 }
 
-export function generalUses(source: ts.SourceFile, known: KnownTypes): GeneralUses {
+export function generalUses(known: KnownTypes): GeneralUses {
   const uses = new Uses(known);
   uses.ofObjects();
-  uses.visit(source);
+  known.sources.forEach(uses.visit);
   const { addends } = known.flow.conversions;
   return {
     has: (object) => uses.areAll || uses.found.has(object),

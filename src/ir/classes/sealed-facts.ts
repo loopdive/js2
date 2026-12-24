@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8948) What the analysis (`analysis/object-flow/sealed-layouts.ts`) says about the places of one source, for the
+ * (#8948) What the analysis (`analysis/object-flow/sealed-layouts.ts`) says about the places of a program, for the
  * constructors whose instances can be structs: its layouts, without those that a struct cannot stand for. (#9117) A
  * function that has a body for each call of the helper that makes it has a view of its places for each of them.
  */
@@ -65,11 +65,11 @@ export interface SealedFacts extends SealedView {
   receivesObject(fn: ts.Node): boolean;
 }
 
-export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFacts {
+export function sealedFacts(known: KnownTypes): SealedFacts {
   const { flow } = known;
   const { contexts, functions } = flow;
   const layouts = sealedLayouts(known);
-  const places = placesIn(source);
+  const places = placesIn(...known.sources);
 
   /** Whether the callee is one known function, never undefined or null, and no argument is spread. */
   const runsDirectly = (node: ts.NewExpression): boolean =>
@@ -89,7 +89,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
   const madeOtherwise = new Set(
     places.constructions.flatMap((node) => (instanceAt(node) ? [] : objectsOf(known.expression(node)))),
   );
-  const uses = generalUses(source, known);
+  const uses = generalUses(known);
   const receivesObject = (fn: ts.Node): boolean => {
     const selves = contexts.each(fn, () => (functions.isReached(fn) ? functions.activation(fn).self : only()));
     return selves.every(({ types, open }) => !open && [...types].every((type) => typeof type !== "string"));

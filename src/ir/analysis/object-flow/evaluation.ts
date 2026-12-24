@@ -33,6 +33,7 @@ import { keysOfType, textOfConstant } from "./keys.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
 import type { Names } from "./names.js";
+import { isImportBinding, type ProgramModules } from "./program-modules.js";
 import type { Activation } from "./functions.js";
 import { ProgramFlow } from "./program-flow.js";
 import { isBinding, isFunction } from "./source-index.js";
@@ -71,7 +72,9 @@ export class Evaluation {
   place: Place = {};
 
   constructor(
-    private readonly source: ts.SourceFile,
+    /** The file that the host gets the exports of. */
+    readonly entry: ts.SourceFile,
+    private readonly modules: ProgramModules,
     private readonly checker: ts.TypeChecker,
     /** Narrows what flows to `node` to what the compiler proves. */
     private readonly refine: (node: ts.Node, value: Known) => Known,
@@ -80,11 +83,11 @@ export class Evaluation {
   ) {
     const keysAt = (at: ts.Node, index: number, value: Known) =>
       this.#keys((at as Partial<ts.CallExpression>).arguments?.[index], value);
-    this.flow = new ProgramFlow(source, this.valueOf, keysAt, isScript);
+    this.flow = new ProgramFlow(entry, modules.sources, this.valueOf, keysAt, isScript);
     this.names = names(this.flow);
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);
-    this.stores = new Stores(this, source);
+    this.stores = new Stores(this, entry);
   }
 
   /** What the walked code gave `node`: nothing where no value reaches it. */
@@ -99,7 +102,7 @@ export class Evaluation {
   /** One round over all code that is reached so far. */
   round(functions: readonly ts.Node[]): void {
     this.place = {};
-    this.source.statements.forEach(this.statements.atTop);
+    for (const { statements } of this.modules.sources) statements.forEach(this.statements.atTop);
     for (const fn of functions)
       if (isFunction(fn))
         this.flow.contexts.each(fn, () => this.flow.functions.whenReached(fn, () => this.definitions.body(fn)));
@@ -121,7 +124,30 @@ export class Evaluation {
   readonly #resolved = (node: ts.Identifier): ts.Symbol | undefined =>
     node.parent && api.isVariableDeclaration(node.parent)
       ? this.checker.getSymbolAtLocation(node)
-      : (identifierValueSymbol(this.checker, node) ?? this.checker.getSymbolAtLocation(node));
+      : this.imported(identifierValueSymbol(this.checker, node) ?? this.checker.getSymbolAtLocation(node));
+
+  /** (#9165) What an imported name means in the module that declares it. Other names mean themselves. */
+  imported(symbol: ts.Symbol | undefined): ts.Symbol | undefined {
+    const binding = symbol?.declarations?.find(isImportBinding);
+    const declaration = binding && this.modules.bindingOf(binding);
+    if (!declaration) return symbol;
+    if (api.isExportAssignment(declaration)) return this.#defaultName(declaration) ?? symbol;
+    const name = isNameDeclaration(declaration) ? api.getNameOfDeclaration(declaration) : undefined;
+    return name ? this.checker.getSymbolAtLocation(name) : symbol;
+  }
+
+  /** The name whose value `export default` always gives. Another may have a new one by the time of the import. */
+  #defaultName({ expression }: ts.ExportAssignment): ts.Symbol | undefined {
+    const symbol = api.isIdentifier(expression) ? this.symbolOf(expression) : undefined;
+    return symbol && this.names.isFixed(symbol) ? symbol : undefined;
+  }
+
+  /** Code gets the value of `export default` that no import names. */
+  exportDefault(node: ts.ExportAssignment): void {
+    const value = this.expression(node.expression);
+    const isNamed = node.getSourceFile() !== this.entry && !this.modules.isHandedOut(node);
+    if (!isNamed || !this.#defaultName(node)) this.flow.outside.handOut(value);
+  }
 
   /** The keys an expression can spell: none while no value reaches it. */
   keysOf(node: ts.Expression): readonly Key[] {
@@ -261,7 +287,7 @@ export class Evaluation {
     if (GLOBAL_OBJECT.has(node.text)) this.#reachGlobals(node);
     const declaration = symbol?.valueDeclaration;
     // `Object.extend = f` declares `Object` too where the checker has no library.
-    const isDeclared = declaration?.getSourceFile() === this.source && !api.isIdentifier(declaration);
+    const isDeclared = declaration !== undefined && this.#isHere(declaration) && !api.isIdentifier(declaration);
     const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
     if (isWritten) return join(builtIn ?? NONE, open("global name that the file writes", node));
     return builtIn ?? open("global or imported name", node);
@@ -269,7 +295,11 @@ export class Evaluation {
 
   /** The file declares the name; `this.name = v` counts for the checker, but declares a property. */
   isOwn({ declarations }: ts.Symbol): boolean {
-    return declarations?.some((each) => each.getSourceFile() === this.source && isNameDeclaration(each)) ?? false;
+    return declarations?.some((each) => this.#isHere(each) && isNameDeclaration(each)) ?? false;
+  }
+
+  #isHere(declaration: ts.Declaration): boolean {
+    return this.modules.sources.includes(declaration.getSourceFile());
   }
 
   #binary(node: ts.BinaryExpression): Known {
@@ -396,7 +426,7 @@ export class Evaluation {
         const keys = this.nameKeys(property.name);
         const value = api.isPropertyAssignment(property)
           ? this.expression(property.initializer)
-          : this.names.read(this.checker.getShorthandAssignmentValueSymbol(property), property.name);
+          : this.#identifier(property.name);
         this.definitions.define(made, keys, value, true);
       }
     }

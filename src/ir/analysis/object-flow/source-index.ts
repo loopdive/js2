@@ -19,6 +19,7 @@ import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../s
 import { ts as api } from "../../../ts-api.js";
 import { topStatementOf } from "./clock.js";
 import { isStoredBeforeRead } from "./first-store.js";
+import type { ProgramModules } from "./program-modules.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 
 export type FunctionNode = ts.FunctionLikeDeclaration;
@@ -143,7 +144,7 @@ export const importsFiles = ({ statements }: ts.SourceFile): boolean =>
     (each) => api.isImportDeclaration(each) || (api.isExportDeclaration(each) && each.moduleSpecifier !== undefined),
   );
 
-export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean) {
+function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean) {
   const { ambiguous, ...index } = collect(source, checker, isScript);
   /** Code can reach a name, or run a function, that the file does not spell out there. */
   const isDynamic = hasDynamicScope(source) || (isScript && sourceRunsDynamicCode(source)) || index.readsCaller;
@@ -174,11 +175,40 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isSc
       : !isStoredByTopStatement(declaration);
   };
 
-  /** Other code gets it once the file has run; a file that imports others may be in a cycle with them. */
-  const isOnlyExported = (declaration: ts.Declaration): boolean => isExported(declaration) && !importsFiles(source);
-
   const isAtTop = (declaration: ts.Declaration): boolean =>
     varScopeOf(declaration, isScript) === source || !api.findAncestor(declaration.parent, isScope);
 
-  return { ...index, isAtTop, isGlobalProperty, isDynamic, hiddenName, startsUndefined, isExported, isOnlyExported };
+  return { ...index, isAtTop, isGlobalProperty, isDynamic, hiddenName, startsUndefined };
+}
+
+/** (#9165) The same for all files of a program, `entry` alone where nothing is known of others. */
+export function indexSources(
+  entry: ts.SourceFile,
+  checker: ts.TypeChecker,
+  isScript: boolean,
+  modules?: ProgramModules,
+) {
+  const sources = modules?.sources ?? [entry];
+  const bySource = new Map(sources.map((source) => [source, indexSource(source, checker, isScript)]));
+  const all = [...bySource.values()];
+  const indexOf = (node: ts.Node) => bySource.get(node.getSourceFile())!;
+  const isOfEntry = (declaration: ts.Declaration): boolean => declaration.getSourceFile() === entry;
+  return {
+    nodes: all.flatMap(({ nodes }) => nodes),
+    declarations: all.flatMap(({ declarations }) => declarations),
+    stores: new Map(all.flatMap(({ stores }) => [...stores])),
+    aliased: new Set(all.flatMap(({ aliased }) => [...aliased])),
+    hasExports: all.some(({ hasExports }) => hasExports),
+    isDynamic: all.some(({ isDynamic }) => isDynamic),
+    isAtTop: (declaration: ts.Declaration): boolean => indexOf(declaration).isAtTop(declaration),
+    isGlobalProperty: (declaration: ts.Declaration): boolean => indexOf(declaration).isGlobalProperty(declaration),
+    hiddenName: (declaration: ts.Declaration): string | undefined => indexOf(declaration).hiddenName(declaration),
+    startsUndefined: (variable: ts.VariableDeclaration): boolean => indexOf(variable).startsUndefined(variable),
+    /** Code gets it that does not import it by its name. */
+    isExported: (declaration: ts.Declaration): boolean =>
+      isOfEntry(declaration) ? isExported(declaration) : modules!.isHandedOut(declaration),
+    /** Other code gets it once the file has run; a file that imports others may be in a cycle with them. */
+    isOnlyExported: (declaration: ts.Declaration): boolean =>
+      isOfEntry(declaration) && isExported(declaration) && (modules !== undefined || !importsFiles(entry)),
+  };
 }

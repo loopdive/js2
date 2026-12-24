@@ -66,7 +66,7 @@ export class ProgramFlow implements Machine {
   readonly growth = new Growth();
   readonly builtIns: BuiltIns;
   readonly contexts = new Contexts();
-  readonly clock = new Clock();
+  readonly clock: Clock;
   readonly functions = new Functions(this);
   readonly outside: Outside;
   readonly thrown = new Cell(this.growth);
@@ -76,11 +76,13 @@ export class ProgramFlow implements Machine {
 
   constructor(
     private readonly source: ts.SourceFile,
+    sources: readonly ts.SourceFile[],
     /** What the walked code gave an expression. */
     readonly valueAt: (node: ts.Expression) => Known,
     keysAt: BuiltIns["keysAt"],
     private readonly isScript: boolean,
   ) {
+    this.clock = new Clock(sources);
     this.outside = new Outside(this, source);
     this.builtIns = new BuiltIns(this, source, keysAt);
   }

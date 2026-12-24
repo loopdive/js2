@@ -50,8 +50,10 @@ export class Statements {
           this.evaluation.definitions.function(node),
         );
       if (node.body && !node.name) this.evaluation.flow.outside.handOut(this.evaluation.definitions.function(node));
-    } else if (api.isClassDeclaration(node)) this.evaluation.definitions.class(node);
-    else if (api.isVariableDeclaration(node)) {
+    } else if (api.isClassDeclaration(node)) {
+      const made = this.evaluation.definitions.class(node);
+      if (!node.name) this.evaluation.flow.outside.handOut(made);
+    } else if (api.isVariableDeclaration(node)) {
       if (node.initializer) this.evaluation.stores.assign(node.name, this.evaluation.expression(node.initializer));
     } else if (api.isReturnStatement(node))
       this.evaluation.place.fn?.result.add(node.expression ? this.evaluation.expression(node.expression) : UNDEFINED);
@@ -71,8 +73,7 @@ export class Statements {
     } else if (api.isTryStatement(node)) this.#try(node);
     else if (api.isLabeledStatement(node)) this.statement(node.statement);
     else if (api.isExportDeclaration(node)) this.#exports(node);
-    else if (api.isExportAssignment(node))
-      this.evaluation.flow.outside.handOut(this.evaluation.expression(node.expression));
+    else if (api.isExportAssignment(node)) this.evaluation.exportDefault(node);
     else if (api.isBreakOrContinueStatement(node) || api.isImportDeclaration(node)) return;
     else if (api.isExpression(node)) this.evaluation.expression(node);
     else api.forEachChild(node, this.statement);
@@ -85,11 +86,15 @@ export class Statements {
     if (node.elseStatement) this.statement(node.elseStatement);
   }
 
-  #exports({ exportClause, moduleSpecifier }: ts.ExportDeclaration): void {
+  #exports(node: ts.ExportDeclaration): void {
+    const { exportClause, moduleSpecifier } = node;
     if (moduleSpecifier || !exportClause || !api.isNamedExports(exportClause)) return;
+    // (#9165) Another module imports the declaration that the name means.
+    if (node.getSourceFile() !== this.evaluation.entry) return;
     for (const { propertyName, name } of exportClause.elements) {
       const local = propertyName ?? name;
-      const symbol = this.checker.getExportSpecifierLocalTargetSymbol(local.parent as ts.ExportSpecifier);
+      const target = this.checker.getExportSpecifierLocalTargetSymbol(local.parent as ts.ExportSpecifier);
+      const symbol = this.evaluation.imported(target);
       this.evaluation.names.export(symbol, local);
       this.evaluation.flow.outside.handOut(this.evaluation.names.read(symbol, local as ts.Identifier));
     }

@@ -91,7 +91,7 @@ function namesMember(node: ts.Expression): boolean {
 const EMITTED_VALUE = ts.SymbolFlags.Value & ~ts.SymbolFlags.ConstEnum;
 
 /** Whether `symbol` leads to a value, through no `import type` or `export type`. A name nothing declares counts. */
-function namesValue(checker: ts.TypeChecker, symbol: ts.Symbol | undefined): boolean {
+export function namesValue(checker: ts.TypeChecker, symbol: ts.Symbol | undefined): boolean {
   const seen = new Set<ts.Symbol>();
   for (let next = symbol; next && !seen.has(next); next = checker.getImmediateAliasedSymbol(next)) {
     if (next.declarations?.some(ts.isTypeOnlyImportOrExportDeclaration)) return false;
