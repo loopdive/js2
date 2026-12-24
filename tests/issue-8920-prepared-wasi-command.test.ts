@@ -144,6 +144,26 @@ describe.each(["wasmgc", "linear"] as const)("#8920 a WASI command on %s", (back
     expect(bytes.toString()).toBe("true true\ntimed-out true\nearly\nlate k0,k1,k2 true\n");
   });
 
+  it("does not wait for a timer that does not keep the program running", async () => {
+    const source = `setTimeout(() => console.log("never"), 60_000).unref(); setTimeout(() => console.log("30"), 30);`;
+    const { bytes, thrown } = await run(await build(source, backend, "program.js"));
+    expect(thrown).toBeUndefined();
+    expect(bytes.toString()).toBe("30\n");
+  }, 50_000);
+
+  it("prints from many calls without keeping the text, beside functions that end like its own", async () => {
+    const source = `
+      function my__stdout_prepare(n: number): string { return "line " + n; }
+      export function call(n: number): void { console.log(my__stdout_prepare(n)); }
+    `;
+    const CALLS = 20_000;
+    const { bytes, thrown } = await run(await build(source, backend), ({ call }) => {
+      for (let i = 0; i < CALLS; i++) call!(i);
+    });
+    expect(thrown).toBeUndefined();
+    expect(bytes.toString()).toBe(Array.from({ length: CALLS }, (_, i) => `line ${i}\n`).join(""));
+  }, 100_000);
+
   it("waits for a pipe that is full, and stops where the host refuses the text", async () => {
     const text = "abcdefghij".repeat(1000);
     const module = await build(`console.log("abcdefghij".repeat(1000));`, backend);

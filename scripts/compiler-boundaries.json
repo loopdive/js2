@@ -3214,6 +3214,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/utf8-encode-instrs.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-number-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"

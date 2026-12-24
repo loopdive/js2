@@ -70,13 +70,6 @@ export function preparedBackendTarget(target: CompileTarget): "standalone" | "ho
 export const HOST_ACCELERATOR_FAMILIES = ["js-string", "regexp", "date", "intl"] as const;
 export type HostAcceleratorFamily = (typeof HOST_ACCELERATOR_FAMILIES)[number];
 
-/** (#2796) Whether the module body runs from an export. A WASI host starts a Prepared program through one (#8920). */
-export const defersTopLevelInit = (options: {
-  readonly target?: string;
-  readonly environment?: string;
-  readonly deferTopLevelInit?: boolean;
-}): boolean => options.deferTopLevelInit === true || options.target === "wasi" || options.environment === "wasi";
-
 export function ambientPlatformOf(input: {
   platform?: "web" | "node" | "deno";
   emulateNode?: boolean;
@@ -234,6 +227,10 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
     ambientPlatform: input.ambientPlatform ?? ambientPlatformOf(input),
   });
 }
+
+/** (#2796) Whether the module body runs from an export. A WASI host starts a Prepared program through one (#8920). */
+export const defersTopLevelInit = (options: TargetProfileInput & { readonly deferTopLevelInit?: boolean }): boolean =>
+  options.deferTopLevelInit === true || resolveCompileTargetProfile(options).environment === "wasi";
 
 /**
  * (#6979) The last js2wasm release whose compiler accepted a host-semantic

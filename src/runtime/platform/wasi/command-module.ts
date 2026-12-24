@@ -29,6 +29,8 @@ const START_UP = "__module_init";
 const PREPARE = "__stdout_prepare";
 const CHAR = "__stdout_char";
 const CLOSED_EXPORTS: readonly string[] = [START_UP, PREPARE, CHAR];
+/** Where it keeps the text: as it prints, and as `PREPARE` leaves it for `CHAR`. */
+const TEXT = ["__stdout_acc", "__stdout_flat"];
 /** What a WASI host looks for. */
 const START = "_start";
 const MEMORY = "memory";
@@ -172,14 +174,16 @@ class CommandModule {
       { params: [I32], results: [I32] },
       writeBytesBody({ fdWrite: call("fd_write"), pollOneoff: call("poll_oneoff") }),
     );
-    const flushed =
-      globals.push({ name: "__stdout_flushed", type: I32, mutable: true, init: [{ op: "i32.const", value: 0 }] }) - 1;
+    const forget = TEXT.flatMap((name): Instr[] => {
+      const index = position(globals, name)!;
+      return [...globals[index]!.init, { op: "global.set", index }];
+    });
     // Not the exports: on linear memory they are for a caller outside, and a program that waits is still running.
     const [prepare, char] = [PREPARE, CHAR].map((name) => imports.length + position(functions, name)!);
     return this.#define(
       "__stdout_flush",
       { params: [], results: [] },
-      flushBody({ prepare: prepare!, char: char!, writeBytes }, flushed),
+      flushBody({ prepare: prepare!, char: char!, writeBytes }, forget),
     );
   }
 
@@ -227,9 +231,10 @@ class CommandModule {
   }
 }
 
-/** Where the one entry is whose name ends so; undefined when there is none. */
-function position(rows: readonly { readonly name: string }[], nameEnd: string): number | undefined {
-  const found = rows.flatMap(({ name }, at) => (name.endsWith(nameEnd) ? [at] : []));
-  if (found.length > 1) throw new Error(`wasi command: more than one ${nameEnd}`);
+/** Where the one entry of that name is; undefined when there is none. A name that starts with a colon ends a realm's. */
+function position(rows: readonly { readonly name: string }[], sought: string): number | undefined {
+  const isIt = sought.startsWith(":") ? (name: string) => name.endsWith(sought) : (name: string) => name === sought;
+  const found = rows.flatMap(({ name }, at) => (isIt(name) ? [at] : []));
+  if (found.length > 1) throw new Error(`wasi command: more than one ${sought}`);
   return found[0];
 }

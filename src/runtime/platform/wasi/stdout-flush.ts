@@ -14,10 +14,16 @@ import {
   localSet,
   localSlotTable,
   localTee,
-  shifted,
   whileLoopInstrs,
 } from "../../wasmgc/values/emit-idioms.js";
-import { HOST_AREA } from "./host-area.js";
+import {
+  HIGH_SURROGATE,
+  joinSurrogates,
+  LOW_SURROGATE,
+  masked,
+  utf8Sequence,
+} from "../../wasmgc/values/utf8-encode-instrs.js";
+import { HOST_AREA, storeAt } from "./host-area.js";
 import { waitForWrite } from "./host-wait.js";
 
 interface Body {
@@ -32,11 +38,6 @@ const ERRNO_AGAIN = 6;
 const LONGEST = 4;
 const REPLACEMENT = 0xfffd;
 
-const store = (address: number, value: Instr[]): Instr[] => [
-  i32Const(address),
-  ...value,
-  { op: "i32.store", align: 2, offset: 0 },
-];
 const load = (address: number): Instr[] => [i32Const(address), { op: "i32.load", align: 2, offset: 0 }];
 
 /**
@@ -57,9 +58,9 @@ export function writeBytesBody(callees: { fdWrite: number; pollOneoff: number })
         localGet(end),
         { op: "i32.ge_u" },
         { op: "br_if", depth: 1 },
-        ...store(HOST_AREA.vector, [localGet(at.from)]),
-        ...store(HOST_AREA.vector + 4, [localGet(end), localGet(at.from), { op: "i32.sub" }]),
-        ...store(HOST_AREA.word, [i32Const(0)]),
+        ...storeAt("i32.store", HOST_AREA.vector, [localGet(at.from)]),
+        ...storeAt("i32.store", HOST_AREA.vector + 4, [localGet(end), localGet(at.from), { op: "i32.sub" }]),
+        ...storeAt("i32.store", HOST_AREA.word, [i32Const(0)]),
         i32Const(STDOUT),
         i32Const(HOST_AREA.vector),
         i32Const(1),
@@ -91,43 +92,8 @@ export function writeBytesBody(callees: { fdWrite: number; pollOneoff: number })
   };
 }
 
-/** The code point in `point` as UTF-8 at the address in `to`, which moves behind it. */
-function encodePoint(point: number, to: number): Instr[] {
-  const byte = (value: Instr[]): Instr[] => [
-    localGet(to),
-    ...value,
-    { op: "i32.store8", align: 0, offset: 0 },
-    ...increment(to),
-  ];
-  const sequence = (length: number, lead: number): Instr[] =>
-    Array.from({ length }, (_, index) => {
-      const bits = shifted(point, 6 * (length - 1 - index), index === 0 ? 0xff >> (length + 1) : 0x3f);
-      return byte([...bits, i32Const(index === 0 ? lead : 0x80), { op: "i32.or" }]);
-    }).flat();
-  const below = (bound: number, then: Instr[], otherwise: Instr[]): Instr[] => [
-    localGet(point),
-    i32Const(bound),
-    { op: "i32.lt_u" },
-    ifEmpty<Instr>(then, otherwise),
-  ];
-  return below(
-    0x80,
-    byte([localGet(point)]),
-    below(0x800, sequence(2, 0xc0), below(0x10000, sequence(3, 0xe0), sequence(4, 0xf0))),
-  );
-}
-
-/** Whether the code unit in `unit` is one of the 1024 surrogates from `first` on. */
-const isSurrogate = (unit: number, first: number): Instr[] => [
-  localGet(unit),
-  i32Const(-0x400),
-  { op: "i32.and" },
-  i32Const(first),
-  { op: "i32.eq" },
-];
-
-/** `() -> ()`: writes what was printed since the last flush; `flushed` counts the code units already written. */
-export function flushBody(callees: { prepare: number; char: number; writeBytes: number }, flushed: number): Body {
+/** `() -> ()`: writes the text the program keeps, which `forget` then drops. */
+export function flushBody(callees: { prepare: number; char: number; writeBytes: number }, forget: Instr[]): Body {
   const { at, locals } = localSlotTable(0, {
     length: i32Local("length"),
     position: i32Local("position"),
@@ -140,32 +106,26 @@ export function flushBody(callees: { prepare: number; char: number; writeBytes: 
     { op: "call", funcIdx: callees.char },
     localSet(into),
   ];
+  const putByte = (octet: Instr[]): Instr[] => [
+    localGet(at.to),
+    ...octet,
+    { op: "i32.store8", align: 0, offset: 0 },
+    ...increment(at.to),
+  ];
   const start: Instr[] = [i32Const(HOST_AREA.bytes), localSet(at.to)];
   /** Whether the host refused the chunk stays on the stack. */
   const writeChunk: Instr[] = [localGet(at.to), { op: "call", funcIdx: callees.writeBytes }, ...start];
   // Past the end the program answers 0, which is no surrogate.
   const joinPair: Instr[] = [
     ...read(at.next),
-    ...isSurrogate(at.next, 0xdc00),
-    ifEmpty<Instr>([
-      ...increment(at.position),
-      localGet(at.point),
-      i32Const(10),
-      { op: "i32.shl" },
-      localGet(at.next),
-      { op: "i32.add" },
-      i32Const(0x10000 - (0xd800 << 10) - 0xdc00),
-      { op: "i32.add" },
-      localSet(at.point),
-    ]),
+    ...masked(at.next, 0xfc00, LOW_SURROGATE),
+    ifEmpty<Instr>([...increment(at.position), ...joinSurrogates(at.point, at.next, at.point)]),
   ];
   return {
     locals,
     body: [
       { op: "call", funcIdx: callees.prepare },
       localSet(at.length),
-      { op: "global.get", index: flushed },
-      localSet(at.position),
       ...start,
       ...whileLoopInstrs<Instr>([
         localGet(at.position),
@@ -174,16 +134,12 @@ export function flushBody(callees: { prepare: number; char: number; writeBytes: 
         { op: "br_if", depth: 1 },
         ...read(at.point),
         ...increment(at.position),
-        ...isSurrogate(at.point, 0xd800),
+        ...masked(at.point, 0xfc00, HIGH_SURROGATE),
         ifEmpty<Instr>(joinPair),
         // A surrogate that is still alone has no UTF-8 form.
-        localGet(at.point),
-        i32Const(-0x800),
-        { op: "i32.and" },
-        i32Const(0xd800),
-        { op: "i32.eq" },
+        ...masked(at.point, 0xf800, HIGH_SURROGATE),
         ifEmpty<Instr>([i32Const(REPLACEMENT), localSet(at.point)]),
-        ...encodePoint(at.point, at.to),
+        ...utf8Sequence(at.point, putByte),
         localGet(at.to),
         i32Const(HOST_AREA.end - LONGEST),
         { op: "i32.gt_u" },
@@ -192,8 +148,7 @@ export function flushBody(callees: { prepare: number; char: number; writeBytes: 
       ]),
       ...writeChunk,
       { op: "drop" },
-      localGet(at.length),
-      { op: "global.set", index: flushed },
+      ...forget,
     ],
   };
 }

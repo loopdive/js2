@@ -65,7 +65,8 @@ turns it into its backend's form, and for the WASI environment `toWasiCommand`
 
 Rejected: a `fd_write` operation in the IR. Every string-output resource and both lowerings would need a WASI variant,
 where one step behind them is enough. The step works in place, by the walk with which the ordinary pipeline
-renumbers functions for a late import (`src/wasm/physical/live-function-shift.ts`, taken out of `late-imports.ts`).
+renumbers functions for a late import (`src/wasm/physical/live-function-shift.ts`, taken out of `late-imports.ts`). The UTF-8 encoder is the
+one of `encodeURI` (`src/runtime/wasmgc/values/utf8-encode-instrs.ts`).
 
 The environment is its own axis: `target: "wasi"` is WasmGC on WASI, `target: "linear", environment: "wasi"` is linear
 memory on WASI. The Prepared path no longer has a `wasi` pipeline of its own that could refuse programs.
@@ -92,8 +93,9 @@ Open:
 - Input, `process.stdout.write`, `readSync` and `writeSync`; `console.error` on file descriptor 2.
 - `JSON.parse` in a program without top-level code, and text in and out of exports.
 - The CLI switch, and the package's `ir: true` with the WASI target.
-- What is printed is kept for the life of the program, and each hand-over flattens it again: a program that prints from a
-  timer without end grows.
+- On linear memory nothing is freed while `_start` runs, so a program that prints from a timer without end grows. Printed
+  text itself is dropped once it is handed over: 100,000 exported calls that print a line need 48 MB, where they stopped
+  at 4 GB after 12,609 calls before.
 - A timer or a promise reaction that an exported call starts never runs: only `_start` drains the jobs.
 - An exception in a timer callback does not end the program, whose exit code stays 0; node ends it with 1.
 - A trap (not an exception) loses what was printed since the last wait.

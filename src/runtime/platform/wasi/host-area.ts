@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8920) The memory a program shares with its WASI host. On linear memory its objects start behind it. */
+import type { Instr } from "../../../wasm/model/instructions.js";
 import { FIRST_ADDRESS } from "../../../shared/contracts/linear-memory-layout.js";
+import { i32Const } from "../../wasmgc/values/emit-idioms.js";
 
 const VECTOR_BYTES = 8;
 const WORD_BYTES = 8;
@@ -27,3 +29,10 @@ export const HOST_AREA = {
   bytes,
   end: bytes + CHUNK_BYTES,
 } as const;
+
+/** Writes what `value` leaves to `address`. */
+export const storeAt = (op: "i32.store" | "i64.store", address: number, value: Instr[]): Instr[] => [
+  i32Const(address),
+  ...value,
+  { op, align: op === "i32.store" ? 2 : 3, offset: 0 },
+];

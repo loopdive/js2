@@ -71,7 +71,7 @@ export interface Test262CompileOptions extends CompileOptions {
 export interface RequiredPreparedEmissionObservation {
   readonly schema: "test262-required-prepared-emission-v1";
   readonly backend: "wasmgc" | "linear";
-  readonly target: "host" | "standalone" | "wasi";
+  readonly target: ReturnType<typeof preparedBackendTarget>;
   readonly requestedTarget: "gc" | "linear" | "standalone" | "wasi";
   readonly units: {
     readonly sources: readonly { readonly id: string; readonly file: string }[];
