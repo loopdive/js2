@@ -44,9 +44,12 @@ export interface CompiledRegex {
    * the pattern has no `(?<name>…)` groups. The named-group set is statically
    * known at compile time, so the standalone backend materialises the `groups`
    * result object and resolves `$<name>` substitution from this map (no runtime
-   * name→index machinery needed).
+   * name→index machinery needed). (#8847) A repeated name maps to its alias, an
+   * index from `nGroups` on whose two slots lead the scratch slots.
    */
   groupNames: Map<string, number>;
+  /** (#8847) The name of each named group, by its number. */
+  nameOfGroup: ReadonlyMap<number, string>;
 }
 
 /** Parse a JS flags string into the bitfield. Throws on duplicate/unknown. */

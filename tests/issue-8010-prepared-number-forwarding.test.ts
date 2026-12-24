@@ -40,6 +40,36 @@ it.each([-0, 0.125, Infinity, -Infinity, NaN])("returns the original f64 through
   expect(block.terminator).toEqual({ kind: "return", values: [raw] });
 });
 
+it("widens the boolean of a box in a loop, and keeps the box that is stored (#8941)", () => {
+  const b = new IrFunctionBuilder(ids.next("boolean"), [f64]);
+  const flag = b.addParam("flag", irVal({ kind: "i32", boolean: true }));
+  const carrier = b.declareSlot("carrier", { kind: "externref" });
+  const number = b.declareSlot("number", { kind: "f64" });
+  b.openBlock();
+  const boxed = b.emitIntrinsic("js.boolean.box", [flag]);
+  b.emitSlotWrite(carrier, boxed);
+  let unboxed!: IrValueId;
+  const body = b.collectBodyInstrs(() => {
+    unboxed = b.emitIntrinsic("js.number.unbox", [boxed]);
+    b.emitSlotWrite(number, unboxed);
+  });
+  b.emitWhileLoop({ cond: [], condValue: flag, body });
+  b.terminate({ kind: "return", values: [b.emitSlotRead(number)] });
+
+  expect(optimize(b).blocks[0]!.instrs).toMatchObject([
+    { id: "js.boolean.box", result: boxed },
+    { kind: "slot.write", value: boxed },
+    {
+      kind: "while.loop",
+      body: [
+        { kind: "unary", op: "f64.convert_i32_s", rand: flag, result: unboxed },
+        { kind: "slot.write", value: unboxed },
+      ],
+    },
+    { kind: "slot.read" },
+  ]);
+});
+
 it("forwards the correct operand on each branch without replacing the join parameter", () => {
   const b = new IrFunctionBuilder(ids.next("branch"), [f64]);
   const cond = b.addParam("cond", i32);

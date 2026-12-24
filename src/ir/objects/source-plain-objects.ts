@@ -45,15 +45,8 @@ import { computedReadKey } from "../realm/realm-member-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
 import { isImportMeta } from "../../shared/new-target-reads.js";
-import {
-  holdsIteratorFamily,
-  holdsRegExpExec,
-  namesUnheldSymbol,
-  type ProgramObjects,
-  type RegExpMatchPart,
-} from "../program/dynamic-value-kinds.js";
+import { holdsIteratorFamily, namesUnheldSymbol, type ProgramObjects } from "../program/dynamic-value-kinds.js";
 import { ITERATOR_STATICS } from "../../shared/contracts/iterator-members.js";
-import { parseRegExpLiteralText } from "../../shared/regexp-static.js";
 import {
   nativeObjectStaticCall,
   objectTagCallReceiver,
@@ -119,10 +112,6 @@ import { REGEXP_STRING_METHODS } from "../regexp/regexp-pattern-operands.js";
 import { exactKey, keyValues } from "./key-values.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 import { renamedBuiltinNames } from "./renamed-builtin-names.js";
-
-/** The realm's exec result still lacks the match indices requested by a literal's d flag. */
-const unbuiltMatchParts = (text: string): RegExpMatchPart[] =>
-  parseRegExpLiteralText(text).flags.includes("d") ? ["indices"] : [];
 
 /** Unlike a normal member call, super passes the resolved value to a different receiver.
  * A computed key may select any method available on the realm root. */
@@ -670,7 +659,6 @@ export function programObjects(
   let deletes = false;
   let createsFromPrototype = false;
   let setsPrototypeOf = false;
-  const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
   const realmObjects = new Set<RealmObject>();
   let parsesJson = readsGlobal("JSON");
   let argumentLists = readsGlobal("Reflect");
@@ -772,8 +760,6 @@ export function programObjects(
     const callee = newTargetCallee(node);
     const builtin = callee && ts.isIdentifier(callee) ? realmRead(callee)?.ctor : undefined;
     if (builtin && takesNewTarget(node, builtin)) newTargetConstructors.add(builtin);
-    if (ts.isRegularExpressionLiteral(node))
-      unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
     const use = ctor && constructorUse(node as ts.Identifier, read?.member);
     if (ctor !== undefined && use !== undefined) {
       if (ctor.family === "wrapper" || ctor.family === "symbol" || ctor.family === "bigint") wrappers.add(ctor.name);
@@ -881,8 +867,10 @@ export function programObjects(
   if (escapes || [...staticValues].some(makesRealmArray)) realmFamilies.add("array");
   if (heldStatics.has("assign")) wrappers.add("String");
   const symbolMethods = namesSymbol ? regexpSymbolMethods(sourceFiles) : undefined;
-  const mayCallOnString = callsStringMethods || wrappers.has("String");
-  reserveRegExpFamilies(realmFamilies, methodNames.ofRegExp, mayCallOnString, regexpUnbuiltMatchParts, symbolMethods);
+  // A literal key calls a String method too (`s["match"](…)`).
+  const readsPatternMethod = [...REGEXP_STRING_METHODS].some((name) => memberNames.has(name));
+  const mayCallOnString = callsStringMethods || readsPatternMethod || wrappers.has("String");
+  reserveRegExpFamilies(realmFamilies, methodNames.ofRegExp, mayCallOnString, symbolMethods);
   // (#8411) Again, for a RegExp String iterator's `next` read as a value. The first call cannot wait until its family is
   // reserved: a `valueOf` it adds holds the String wrapper, which may reserve the RegExp family above.
   if (realmFamilies.has("regexpStringIterator"))
@@ -936,7 +924,6 @@ export function programObjects(
     createsFromPrototype,
     // A key built at run time names it too, where an object that has it can be read by one.
     setsPrototypeOf: setsPrototypeOf || (computedRead && (escapes || realmFamilies.has("reflect"))),
-    regexpUnbuiltMatchParts,
     onlyRegExpPatterns: readsRegExpPattern(methodNames.ofRegExp) && lane.onlyRegExpPatterns?.() === true,
   };
 }
@@ -1102,11 +1089,10 @@ function reserveRegExpFamilies(
   realmFamilies: Set<RealmFamily>,
   names: ReadonlySet<string>,
   mayCallOnString: boolean,
-  regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>,
   symbolMethods: ReadonlySet<string> | undefined,
 ): void {
   if (mayCallOnString && readsRegExpPattern(names)) realmFamilies.add("regexp");
-  if (!holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) return;
+  if (!realmFamilies.has("regexp")) return;
   const matchesAll = names.has("matchAll") || symbolMethods?.has("matchAll");
   if (names.size > 0 || matchesAll || symbolMethods?.has("split")) realmFamilies.add("array");
   if (matchesAll) realmFamilies.add("regexpStringIterator");
