@@ -14,6 +14,7 @@ import {
   type SealedLayouts,
   sealedLayouts,
 } from "../analysis/object-flow/sealed-layouts.js";
+import { constantVars } from "./constant-vars.js";
 import { type SealedCall, sealedCalls } from "./sealed-callables.js";
 import { functionAround, generalUses, spelledKey } from "./general-uses.js";
 
@@ -44,6 +45,10 @@ export interface SealedFacts {
   typeOf(expression: ts.Expression): FieldType;
   /** What the local holds, over all its stores. */
   typeOfLocal(local: ts.VariableDeclaration): FieldType;
+  /** Whether every read of the local, one before its first store too, finds a number, or every one a Boolean. */
+  holdsScalar(local: ts.VariableDeclaration): boolean;
+  /** The number that every read of the name gives, where it is a constant of the program. */
+  constantOf(name: ts.Identifier): number | undefined;
   /** Whether every call of the function has an object as `this`; so has one that nothing calls. */
   receivesObject(fn: ts.Node): boolean;
 }
@@ -103,6 +108,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     const isNone = !kept.open && kept.types.size > 0 && [...kept.types].every(isNullish);
     return isNone ? "none" : layouts.functionOf(kept);
   };
+  const typeOfLocal = (local: ts.VariableDeclaration): FieldType => layouts.typeOfValue(known.declared(local));
   return {
     constructors: [...constructors.values()],
     accesses,
@@ -114,7 +120,12 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     ),
     calls: sealedCalls(nodes.calls, known, layouts, accesses, methodOf, receivesObject),
     typeOf: layouts.typeOf,
-    typeOfLocal: (local) => layouts.typeOfValue(known.declared(local)),
+    typeOfLocal,
+    holdsScalar(local) {
+      const { kind, nullable } = typeOfLocal(local);
+      return nullable === "never" && (kind === "int32" || kind === "number" || kind === "boolean");
+    },
+    constantOf: constantVars(known, layouts.typeOf),
     receivesObject,
   };
 }

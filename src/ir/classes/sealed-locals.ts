@@ -11,7 +11,7 @@ import type { IrValueId } from "../core/nodes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import type { SealedShapes, SlotStorage } from "./sealed-shapes.js";
-import { fromContent, intoContent, valueType } from "./sealed-values.js";
+import { emptyContent, fromContent, intoContent, valueType } from "./sealed-values.js";
 
 /** What the slot of `local` holds, or undefined where it holds what the lowering gives it. */
 export function localStorage(
@@ -19,26 +19,47 @@ export function localStorage(
   facts: SealedFacts,
   { storageOf }: SealedShapes,
 ): SlotStorage | undefined {
-  if (!api.isVariableDeclaration(local) || !api.isIdentifier(local.name) || local.type || !local.initializer)
-    return undefined;
+  if (!api.isVariableDeclaration(local) || !api.isIdentifier(local.name) || local.type) return undefined;
   const fn = api.findAncestor(local, api.isFunctionLike) as ts.FunctionLikeDeclaration | undefined;
   // The frame of an async function or a generator keeps its slots in the types it knows.
   if (!fn || fn.asteriskToken || fn.modifiers?.length) return undefined;
-  return typed(storageOf(facts.typeOfLocal(local)));
+  const storage = typed(storageOf(facts.typeOfLocal(local)));
+  // `undefined` would be a new instance here, for a name that mostly gets its value later.
+  const isCostly = !local.initializer && storage?.kind === "reference" && storage.absent === "both";
+  return isCostly ? undefined : storage;
 }
 
 /** A string or a dynamic value has a representation of its own already. */
 export const typed = (storage: SlotStorage): SlotStorage | undefined =>
   storage.kind === "string" || storage.kind === "dynamic" ? undefined : storage;
 
-/** Declares the slot of the name and stores its first value. The result is the name's binding. */
-export function declareSealedLocal(builder: IrFunctionBuilder, name: string, content: SlotStorage, value: IrValueId) {
+/** Declares the slot of the name, which `place` gives its first value. The result is the name's binding. */
+function declareSlot(
+  builder: IrFunctionBuilder,
+  name: string,
+  content: SlotStorage,
+  place: (slotIndex: number) => void,
+) {
   const { type } = content;
   const typeRef = type.kind === "val" ? type.typeRef : undefined;
   const slotIndex = builder.declareSlot(name, asVal(type)!, typeRef && { typeRef });
-  writeSealedLocal(builder, slotIndex, content, value);
+  place(slotIndex);
   return { kind: "slot", slotIndex, type: valueType(content), content } as const;
 }
+
+export const declareSealedLocal = (builder: IrFunctionBuilder, name: string, content: SlotStorage, value: IrValueId) =>
+  declareSlot(builder, name, content, (slotIndex) => writeSealedLocal(builder, slotIndex, content, value));
+
+/** The slot of a `var` without an initializer: empty, which is `undefined` where the program can see it. */
+export const declareEmptyLocal = (
+  builder: IrFunctionBuilder,
+  name: string,
+  content: SlotStorage,
+  place: (initialize: () => void) => void,
+) =>
+  declareSlot(builder, name, content, (slotIndex) =>
+    place(() => builder.emitSlotWrite(slotIndex, emptyContent(builder, content))),
+  );
 
 export const readSealedLocal = (builder: IrFunctionBuilder, slotIndex: number, content: SlotStorage): IrValueId =>
   fromContent(builder, builder.emitSlotReadAs(slotIndex, content.type), content);

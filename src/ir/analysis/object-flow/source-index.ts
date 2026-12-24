@@ -22,6 +22,7 @@ import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
 import { topStatementOf } from "./clock.js";
+import { isStoredBeforeRead } from "./first-store.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 
 export type FunctionNode = ts.FunctionLikeDeclaration;
@@ -168,7 +169,7 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, infe
     const list = declaration.parent;
     if (!api.isVariableDeclarationList(list)) return false;
     if (api.isForInStatement(list.parent) || api.isForOfStatement(list.parent)) return isVarDeclarationList(list);
-    if (!declaration.initializer) return true;
+    if (!declaration.initializer) return !isStoredBeforeRead(declaration, checker);
     if (!isVarDeclarationList(list)) return false;
     return api.isIdentifier(declaration.name) && api.findAncestor(declaration, api.isFunctionLike)
       ? isHoistedVar(declaration, checker)

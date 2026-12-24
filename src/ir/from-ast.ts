@@ -236,7 +236,13 @@ import {
   type SealedSignature,
 } from "./classes/sealed-calls.js";
 import type { SealedSites } from "./classes/sealed-instances.js";
-import { declareSealedLocal, readSealedLocal, typed, writeSealedLocal } from "./classes/sealed-locals.js";
+import {
+  declareEmptyLocal,
+  declareSealedLocal,
+  readSealedLocal,
+  typed,
+  writeSealedLocal,
+} from "./classes/sealed-locals.js";
 import type { SlotStorage } from "./classes/sealed-shapes.js";
 import { boxed, knownNullish, unboxed, valueType } from "./classes/sealed-values.js";
 import { staticMemberBindingIsUnsound } from "./classes/class-overrides.js";
@@ -4744,9 +4750,9 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     moduleBinding || sharedStorageOf(d, cx) || !cx.mutatedLets.has(name)
       ? undefined
       : cx.resolver?.sealedSites?.localStorage(d);
-  const widenDynamic =
-    moduleBinding?.type.kind === "dynamic" ||
-    (!content && widensLocalToDynamic(d, cx.resolver, cx.dynamicStringLocals));
+  const widenDynamic = moduleBinding
+    ? moduleBinding.type.kind === "dynamic"
+    : !content && widensLocalToDynamic(d, cx.resolver, cx.dynamicStringLocals);
   const promoteI32Slot =
     annotated === undefined &&
     inferredEmptyArrayHint === undefined &&
@@ -5018,11 +5024,11 @@ function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst:
     cx.scope.set(name, { kind: "local", value: cx.builder.emitDynUndefined(), type: irDynamic() });
     return;
   }
-  bindUndefinedDynamicSlot(
-    name,
-    (initialize) => (isInLoopOfOwnFunction(d) ? cx.builder.emitAtBlockHead(initialize) : initialize()),
-    cx,
-  );
+  const place = (initialize: () => void): void =>
+    isInLoopOfOwnFunction(d) ? cx.builder.emitAtBlockHead(initialize) : initialize();
+  const content = cx.resolver?.sealedSites?.localStorage(d);
+  if (content) cx.scope.set(name, declareEmptyLocal(cx.builder, name, content, place));
+  else bindUndefinedDynamicSlot(name, place, cx);
 }
 
 /** A slot of the dynamic value bound to `name`, `undefined` where `place` emits its first write. */
@@ -5457,8 +5463,12 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     switch (read.kind) {
       case "top-level-function":
         return functionObjects.lowerTopLevelFunctionValue(read.plan, functionObjectLoweringHost(cx));
-      case "module-binding":
-        return lowerResolvedModuleBindingRead(expr.text, read.binding, cx);
+      case "module-binding": {
+        const constant = cx.resolver?.sealedSites?.constantOf(expr);
+        return constant === undefined
+          ? lowerResolvedModuleBindingRead(expr.text, read.binding, cx)
+          : cx.builder.emitConst({ kind: "f64", value: constant }, IR_F64);
+      }
       case "realm-intrinsic":
         return functionObjects.lowerRealmIntrinsicRead(read.id, cx.builder);
       case "global-object":

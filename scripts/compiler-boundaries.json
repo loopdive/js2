@@ -2687,6 +2687,14 @@
       "nextBoundary": "The calls with one known function (#9045), from the object flow; moves with sealed-facts.ts."
     },
     {
+      "path": "src/ir/classes/constant-vars.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9099",
+      "nextBoundary": "The typed bodies and entries of sealed programs (#9099); moves with sealed-instances.ts."
+    },
+    {
       "path": "src/ir/classes/sealed-calls.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13609,6 +13617,14 @@
       "destination": "frontend-ts",
       "owner": "8944",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/first-store.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9099",
+      "nextBoundary": "Object flow over the source, before lowering (#9099); moves with program-source.ts under frontend/ts."
     },
     {
       "path": "src/ir/analysis/object-flow/keys.ts",
