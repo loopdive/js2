@@ -6,7 +6,8 @@ import type { IrVerifyError } from "./verify.js";
 
 /**
  * (#9053) A loop has one entry value and one next value for each parameter, both of the parameter's type, and a
- * parameter stands in the `params` of a loop only. The scope walk checks where the values are defined.
+ * parameter stands in the `params` of a loop only. The scope walk checks that they are defined before
+ * their use, and like for every other value not that each way there defines them.
  */
 export function verifyLoopParameters(
   func: IrFunction,

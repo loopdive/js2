@@ -100,6 +100,22 @@ describe("#9053 slots to values", () => {
     expect(rewritten(f).loops[0]!.nexts).toEqual([second, first]);
   });
 
+  it("adds to the parameters that a loop has", () => {
+    const carried = { kind: "loop.param", name: "p", result: asValueId(70), resultType: F64 } as const;
+    const lists = { params: [carried], inits: [asValueId(1)], nexts: [asValueId(20)] };
+    const [block] = counted(STEP).blocks;
+    const instrs = block!.instrs.map((instr) => (isLoop(instr) ? { ...instr, ...lists } : instr));
+    const [loop] = rewritten(fn(instrs)).loops;
+    expect(loop!.params!.map(({ name }) => name)).toEqual(["p", "s0"]);
+    expect(loop!.nexts).toEqual([loop!.params![1]!.result, 22]);
+  });
+
+  it("follows ten thousand copies", () => {
+    const copies = Array.from({ length: 10_000 }, (_, i) => [read(100 + i, i % 2), write(100 + i, (i + 1) % 2)]).flat();
+    const f = fn([num(1, 0), write(1), ...copies, read(99), bin(98, "f64.add", 99, 99)], 2);
+    expect(rewritten({ ...f, valueCount: 20_000 }).f.blocks[0]!.instrs.at(-1)).toMatchObject({ lhs: 1 });
+  });
+
   it("reads in the condition of a `do … while` what its body defines", () => {
     const f = fn([
       num(1, 0),
@@ -185,6 +201,9 @@ const PROGRAMS: Readonly<Record<string, string>> = {
   assignedInCondition: "let x = 40; let y = 0; while ((y = x / 2) > 3) x = y; return x * 100 + y;",
   assignedBeforeAnd:
     "let x = 40; let y = 0; let i = 0; while ((y = x / 2) > 3 && i++ < 9) x = y; return x * 1000 + y * 100 + i;",
+  // `x * 3` is behind an `if` whose other arm always leaves, and what `d` holds decides that `if` (#9053).
+  decidedByAValue:
+    "let d = 1; d = 0.5; let x = 1; let p = 0; for (let i = 0; i < 3; i++) { p += i; if (d > 0.7) { x = p * 3; } else { if (p > 100) { break; } else { continue; } } p += x; } return p;",
   negativeZero: "let z = 0; for (let i = 0; i < 3; i++) z = -z; return 1 / z;",
   returnInside: "let s = 1; for (let i = 0; i < 100; i++) { s = s * 1.5; if (s > 20) return s + i; } return -1;",
 };

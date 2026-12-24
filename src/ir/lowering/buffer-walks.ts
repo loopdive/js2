@@ -10,30 +10,20 @@ import {
   type IrLabelId,
   type IrValueId,
   directUses,
+  entryUses,
   forEachInstrDeep,
   forEachNestedBuffer,
   regionResults,
 } from "../nodes.js";
 
 /**
- * The uses the lowering counts to decide which values get a Wasm local: `directUses`, except where the emission reads
- * a value at another place or more often than the IR names it.
+ * The uses the lowering counts to decide which values get a Wasm local: `entryUses`, except where the emission reads
+ * a value more often than the IR names it.
  */
 export function collectIrUses(instr: IrInstr): readonly IrValueId[] {
-  switch (instr.kind) {
-    // Its `regionResults` are emission-internal; `collectNestedUses` surfaces them.
-    case "if":
-      return [instr.cond];
-    case "while.loop":
-    case "for.loop":
-      return instr.inits ?? [];
-    // The emission pushes the closure twice: as the implicit `__self` argument and as the source of the funcref. It
-    // needs a local, or its (possibly side-effecting) subtree would be emitted twice.
-    case "closure.call":
-      return [...directUses(instr), instr.callee];
-    default:
-      return directUses(instr);
-  }
+  // The emission pushes the closure twice: as the implicit `__self` argument and as the source of the funcref. It needs
+  // a local, or its (possibly side-effecting) subtree would be emitted twice.
+  return instr.kind === "closure.call" ? [...directUses(instr), instr.callee] : entryUses(instr);
 }
 
 /**
@@ -68,14 +58,14 @@ export function latchBuffer(loop: IrInstrWhileLoop | IrInstrForLoop): readonly I
 export function collectNestedUses(instr: IrInstr): IrValueId[] {
   const uses: IrValueId[] = [];
   forEachNestedBuffer(instr, (buffer) => {
-    for (const use of collectForOfBodyUses(buffer)) uses.push(use);
+    for (const use of collectBufferUses(buffer)) uses.push(use);
   });
   for (const use of regionResults(instr)) uses.push(use);
   return uses;
 }
 
 /** Every value that the instructions of a nested buffer use, at every depth. */
-export function collectForOfBodyUses(body: readonly IrInstr[]): IrValueId[] {
+export function collectBufferUses(body: readonly IrInstr[]): IrValueId[] {
   const uses: IrValueId[] = [];
   for (const instr of body) {
     for (const use of collectIrUses(instr)) uses.push(use);

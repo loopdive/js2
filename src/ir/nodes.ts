@@ -181,6 +181,7 @@ export {
   mapArray,
   mapNestedBuffers,
   directUses,
+  entryUses,
   regionResults,
   collectUses,
   collectTerminatorUses,

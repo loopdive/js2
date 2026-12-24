@@ -76,16 +76,17 @@ class NumberSlot {
   }
 
   seesValuesOnly({ reaching }: SlotSsa): boolean {
-    return this.hasOneType && this.reads.every((read) => this.isValue(reaching.get(read)!));
-  }
-
-  private isValue(def: SlotDef): boolean {
-    const seen = unguarded(def);
-    if (seen.kind !== "merge") return seen.kind === "write";
-    if (!seen.loop) return false;
-    if (this.merges.has(seen)) return true;
-    this.merges.add(seen);
-    return seen.inputs.every((input) => this.isValue(input));
+    if (!this.hasOneType) return false;
+    const seen = this.reads.map((read) => reaching.get(read)!);
+    for (const def of seen) {
+      const value = unguarded(def);
+      if (value.kind === "write") continue;
+      if (value.kind !== "merge" || !value.loop) return false;
+      if (this.merges.has(value)) continue;
+      this.merges.add(value);
+      seen.push(...value.inputs);
+    }
+    return true;
   }
 }
 
@@ -98,6 +99,8 @@ interface Parameter {
 class SlotRewrite {
   /** What a merge stands for that has one value only, because no pass of its loop changes the slot. */
   private readonly single = new Map<SlotMerge, IrValueId | SlotMerge>();
+  /** What each read that a copy stores stands for. */
+  private readonly sources = new Map<IrValueId, IrValueId | SlotMerge>();
   private readonly paramOf = new Map<SlotMerge, IrValueId>();
   private readonly paramsOf = new Map<IrLoop, Parameter[]>();
   /** The value that each read of a slot becomes. */
@@ -147,15 +150,32 @@ class SlotRewrite {
 
   /** The value or the merge that `def` has its number from. */
   private originOf(def: SlotDef): IrValueId | SlotMerge {
-    const seen = unguarded(def);
-    if (seen.kind === "write") {
-      const { value } = seen.write;
-      return this.reads.has(value) ? this.originOf(this.ssa.reaching.get(value)!) : value;
+    let origin = this.sourceOf(def);
+    while (typeof origin !== "number") {
+      const single = this.single.get(origin);
+      if (single === undefined) break;
+      origin = single;
     }
-    const merge = seen as SlotMerge;
-    const origin = this.single.get(merge);
-    if (origin === undefined) return merge;
-    return typeof origin === "number" ? origin : this.originOf(origin);
+    return origin;
+  }
+
+  /** What `def` stands for behind any number of copies from slot to slot. */
+  private sourceOf(def: SlotDef): IrValueId | SlotMerge {
+    const copies: IrValueId[] = [];
+    let source: IrValueId | SlotMerge | undefined;
+    for (let next = unguarded(def); source === undefined; ) {
+      if (next.kind !== "write") {
+        source = next as SlotMerge;
+        break;
+      }
+      const { value } = next.write;
+      source = this.reads.has(value) ? this.sources.get(value) : value;
+      if (source !== undefined) break;
+      copies.push(value);
+      next = unguarded(this.ssa.reaching.get(value)!);
+    }
+    for (const copy of copies) this.sources.set(copy, source!);
+    return source!;
   }
 
   private valueOf(def: SlotDef): IrValueId {
@@ -182,6 +202,11 @@ class SlotRewrite {
 
   private withParameters(loop: IrLoop, params: readonly Parameter[]): IrLoop {
     const carried = (input: 0 | 1): IrValueId[] => params.map(({ merge }) => this.valueOf(merge.inputs[input]!));
-    return { ...loop, params: params.map(({ param }) => param), inits: carried(0), nexts: carried(1) };
+    return {
+      ...loop,
+      params: [...(loop.params ?? []), ...params.map(({ param }) => param)],
+      inits: [...(loop.inits ?? []), ...carried(0)],
+      nexts: [...(loop.nexts ?? []), ...carried(1)],
+    };
   }
 }

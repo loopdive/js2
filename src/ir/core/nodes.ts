@@ -2210,6 +2210,19 @@ export function regionResults(instr: IrInstr): readonly IrValueId[] {
   }
 }
 
+/** The operands of `instr` that it reads before any of its own buffers runs. */
+export function entryUses(instr: IrInstr): readonly IrValueId[] {
+  switch (instr.kind) {
+    case "if":
+      return [instr.cond];
+    case "while.loop":
+    case "for.loop":
+      return instr.inits ?? [];
+    default:
+      return directUses(instr);
+  }
+}
+
 /** The SSA values a block's terminator consumes. */
 export function collectTerminatorUses(block: IrBlock): readonly IrValueId[] {
   const t = block.terminator;
