@@ -48,9 +48,15 @@ export const isNumberFact = (fact: TypeFact): boolean =>
   fact.kind === "number" ||
   (fact.kind === "union" && !fact.nullable && !fact.undefinable && fact.parts.every(isNumberFact));
 
+/** The value is a number for the checker, and does not carry the dynamic value. */
+export const typedNumbers =
+  (oracle: TypeOracle, carries: NumberSources["carries"]) =>
+  (value: ts.Expression): boolean =>
+    isNumberFact(oracle.typeFactOf(value)) && !carries(value);
+
 export function provenNumbers(sources: NumberSources): ProvenNumbers {
   const { oracle, carries, otherWrites, isInitializedLocal, readsNumber, solved } = sources;
-  const isTypedNumber = (value: ts.Expression): boolean => isNumberFact(oracle.typeFactOf(value)) && !carries(value);
+  const isTypedNumber = typedNumbers(oracle, carries);
   // Settled per node: a value in a long sum is asked about once for every operand around it.
   const isNoNumber = solved((node: ts.Expression): boolean => !computesNumber(node));
   const isNumber = (value: ts.Expression): boolean => !isNoNumber(skipOuterExpressions(value));

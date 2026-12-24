@@ -77,6 +77,7 @@ import {
   dynamicMemberDelete,
   dynamicMemberRead,
   dynamicMemberWrite,
+  MEMBER_ACCESS_ALGORITHMS,
   type MemberAccessBuilders,
 } from "./dynamic-member-access.js";
 import { propertyErrorOfHelper, propertyErrorValue } from "./dynamic-property-errors.js";
@@ -135,6 +136,7 @@ import {
   dynamicIteratorValue,
 } from "./dynamic-iterator-record.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
+import { directStringCalls } from "./direct-string-calls.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
 import { dynamicCopyDataProperties } from "./dynamic-copy-properties.js";
@@ -210,6 +212,7 @@ import {
   carrierKindOf,
   holdsFamily,
   objectKinds,
+  sharesConverting,
   type LegalizationProgram,
   type CarrierKind,
 } from "./dynamic-value-kinds.js";
@@ -347,6 +350,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [BIND_THIS_HELPER, (b, call) => sloppyThis(b.functionOperations, call, call.args[0]!, call.result!)],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
   ...OBJECT_OPERATION_ALGORITHMS,
+  ...MEMBER_ACCESS_ALGORITHMS,
 ]);
 
 // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
@@ -363,6 +367,22 @@ const withSense = (
     { kind: "unary", op: "i32.eqz", rand: value, result: instr.result, resultType: instr.resultType },
   ];
 };
+
+/** The `f64` that `value` is the box of, if it is one. */
+function numberInBox(
+  value: IrValueId,
+  types: ReturnType<typeof irValueTypes>,
+  definitions: ReadonlyMap<IrValueId, IrInstr>,
+): IrValueId | undefined {
+  const box = definitions.get(value);
+  if (box?.kind !== "box" || box.toType.kind !== "dynamic") return undefined;
+  const type = types.get(box.value);
+  return type?.kind === "val" &&
+    type.val.kind === "f64" &&
+    carrierKindOf(box.value, types, definitions, box.toType.tag) === "number"
+    ? box.value
+    : undefined;
+}
 
 /**
  * The carrier value of `kind` an entry (a box to the dynamic value, (#7354 Fa) the function-value projection) builds
@@ -430,16 +450,7 @@ export function legalizeDynamicValues(
   const conversions = conversionBuilders(builders, program, (): ObjectStaticBuilders => objectStatics);
   const { stringOf, keyTextOf, toNumber, primitiveOf } = conversions;
   const addition = additionBuilder(builders, conversions, program);
-  const boxedNumber = (value: IrValueId): IrValueId | undefined => {
-    const box = definitions.get(value);
-    if (box?.kind !== "box" || box.toType.kind !== "dynamic") return undefined;
-    const type = types.get(box.value);
-    return type?.kind === "val" &&
-      type.val.kind === "f64" &&
-      carrierKindOf(box.value, types, definitions, box.toType.tag) === "number"
-      ? box.value
-      : undefined;
-  };
+  const boxedNumber = (value: IrValueId) => numberInBox(value, types, definitions);
   const comparisons = comparisonBuilders(builders, conversions, boxedNumber, program);
   const numerics = numericOperatorBuilders(builders, conversions, program);
   // (#7354 O4, O3, #7471) What a member read, write or delete is written with (`dynamic-member-access.ts`).
@@ -450,6 +461,7 @@ export function legalizeDynamicValues(
     definitions,
     kindsOf: kinds.kindsOf,
     propertyReadBase: readBase.target,
+    sharesComputedAccess: sharesConverting(program),
     sharedPropertyErrors: program.sharedToPrimitive === true,
     errors,
     objects: program.objects,
@@ -660,19 +672,21 @@ export function legalizeDynamicValues(
         return instr.kind.startsWith("dyn.") ? gap(instr.kind) : [instr];
     }
   };
-  const lower = (instr: IrInstr): IrInstr[] => expand(mapNestedBuffers(instr, mapBuffer)).map(inCarrierForm);
+  const strings = directStringCalls(objectStatics, fn, definitions, useCounts, expand);
+  const lower = (instr: IrInstr): IrInstr[] =>
+    [...strings.expand(mapNestedBuffers(instr, mapBuffer))].map(inCarrierForm);
   // (#7837, #7794) Own-data groups never begin at a fresh record's initial write, so they take the runs between them.
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
     program.ownDataGroups
-      ? lowerOwnDataGroups(run, memberAccess, lower, useCounts, parameters, isLoopIndex)
+      ? lowerOwnDataGroups(run, memberAccess, lower, useCounts, parameters, isLoopIndex, strings.isCallee)
       : run.flatMap(lower);
   const mapBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     legalizeFreshOrdinaryRecordWrites(buffer, definitions, fresh, lowerRun);
   const legalized: IrFunction = {
     ...inCarrierTypes(fn, mapBuffer),
     valueCount: builders.valueCount(),
-    ...(slots.length > 0 ? { slots } : {}),
+    ...(slots.length > 0 ? { slots: strings.slotTypes(slots) } : {}),
   };
   // Any `dynamic` left (inside a composite type, an async frame, a closure
   // signature) has no carrier on this projection.

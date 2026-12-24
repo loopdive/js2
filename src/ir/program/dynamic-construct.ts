@@ -20,7 +20,8 @@ import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue } from "./dynamic-typed-array.js";
 import { CARRIER, type Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
-import { CONSTRUCT_HELPER, sharedConversionCall, type SharedFunction } from "./to-primitive-variants.js";
+import { sharedCall, type SharedFunction } from "./shared-function-family.js";
+import { CONSTRUCT_HELPER } from "./to-primitive-variants.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 
@@ -51,7 +52,7 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   if (!callsShared(b, args, onlyTypedArray) || (candidate !== undefined && !beyondSource))
     return generalConstruct(b, instr, ofSource);
   const symbol = CONSTRUCT_HELPER + args.length;
-  const shared: Arm = (r) => [sharedConversionCall(instr, symbol, [callee, ...args], r, CARRIER)];
+  const shared: Arm = (r) => [sharedCall(instr, symbol, [callee, ...args], r, CARRIER)];
   if (candidate === undefined) return shared(result);
   // The layout test takes any value, and spares the named function the tests of the realm's constructors.
   return whereSourceClosure(b.functionOperations, callee, ofSource, shared)(result);

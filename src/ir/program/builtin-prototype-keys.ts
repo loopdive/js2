@@ -101,6 +101,7 @@ import {
   REALM_BRAND,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   NATIVE_STRING_PROTOTYPE_ALGORITHMS,
+  type NativeStringPrototypeAlgorithm,
   UNHELD_ACCESS,
   NUMBER_DECIMAL_FORMAT_METHODS,
   NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
@@ -196,6 +197,9 @@ export const objectPrototypeConversion = (name: string): NativeObjectPrototypeCo
 
 export { realmMethodId };
 export const NATIVE_STRING_METHOD_NAMES: ReadonlySet<string> = new Set(NATIVE_STRING_PROTOTYPE_ALGORITHMS);
+/** (#8624) `name` as the name of a String.prototype method the realm runs, if it is one. */
+export const nativeStringMethod = (name: string | undefined): NativeStringPrototypeAlgorithm | undefined =>
+  name !== undefined && NATIVE_STRING_METHOD_NAMES.has(name) ? (name as NativeStringPrototypeAlgorithm) : undefined;
 
 /** (#7354 G1) The catalog ids of `%Error%` and of `Error.prototype.toString`. */
 export const ERROR_ID = "%Error%";

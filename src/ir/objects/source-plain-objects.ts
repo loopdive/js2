@@ -768,6 +768,7 @@ export function programObjects(
       if (read?.member !== undefined && OBJECT_STATIC_NAMES.includes(read.member)) staticValues.add(read.member);
     }
     const objectStatic = ts.isCallExpression(node) ? nativeObjectStaticCall(node, () => true)?.name : undefined;
+    if (objectStatic === "assign" && mayAssignToString(node as ts.CallExpression)) wrappers.add("String");
     present ||= ts.isObjectLiteralExpression(node) || objectStatic !== undefined;
     if (makesRealmArray(objectStatic)) realmFamilies.add("array");
     rootless ||= objectStatic === "groupBy";
@@ -861,6 +862,7 @@ export function programObjects(
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
   if (escapes || [...staticValues].some(makesRealmArray)) realmFamilies.add("array");
+  if (heldStatics.has("assign")) wrappers.add("String");
   const symbolMethods = namesSymbol ? regexpSymbolMethods(sourceFiles) : undefined;
   const mayCallOnString = callsStringMethods || wrappers.has("String");
   reserveRegExpFamilies(realmFamilies, methodNames.ofRegExp, mayCallOnString, regexpUnbuiltMatchParts, symbolMethods);
@@ -1122,6 +1124,17 @@ function objectWraps(node: ts.Identifier): readonly PrimitiveObjectConstructor[]
   if (argument.kind === ts.SyntaxKind.TrueKeyword || argument.kind === ts.SyntaxKind.FalseKeyword)
     return [OBJECT_OF_PRIMITIVE.boolean];
   return PRIMITIVE_OBJECT_CONSTRUCTORS;
+}
+
+/** (#8624) Whether `Object.assign(target, …)` may answer a String object: only syntax tells that `target` is no string. */
+function mayAssignToString({ arguments: [target] }: ts.CallExpression): boolean {
+  return !(
+    target === undefined ||
+    ts.isObjectLiteralExpression(target) ||
+    ts.isArrayLiteralExpression(target) ||
+    ts.isNewExpression(target) ||
+    ts.isFunctionLike(target)
+  );
 }
 
 // Object.prototype.valueOf wraps its receiver and Object(value) can take any primitive.

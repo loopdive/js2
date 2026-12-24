@@ -109,7 +109,8 @@ export function hasDefaultRegExpMatch(
 }
 
 /** Whether IsRegExp may hold of `value`: only of an object, and of none without the RegExp family or Symbol.match. */
-const mayBeRegExp = (b: ObjectStaticBuilders, value: IrValueId): boolean =>
+export const mayBeRegExp = (b: ObjectStaticBuilders, value: IrValueId | undefined): value is IrValueId =>
+  value !== undefined &&
   objectKinds(b.kinds.kindsOf(value)).length > 0 &&
   (mayReplaceSymbolMethod(b.program.objects, "match") || holdsFamily(b.program, "regexp"));
 
@@ -120,7 +121,7 @@ export function requireGlobal(
   method: string,
   regexp: IrValueId | undefined,
 ): IrInstr[] {
-  if (regexp === undefined || !mayBeRegExp(b, regexp)) return [];
+  if (!mayBeRegExp(b, regexp)) return [];
   const [branded, matches, flags, missing, text] = Array.from({ length: 5 }, b.fresh);
   const refuse = (message: string) => typeError({ ...b, carrier: CARRIER }, `${method}: ${message}`);
   const read = getNamed(b, regexp, "flags", flags);
@@ -147,7 +148,7 @@ export function unlessIsRegExp(
   value: IrValueId | undefined,
   plain: Arm,
 ): Arm {
-  if (value === undefined || !mayBeRegExp(b, value)) return plain;
+  if (!mayBeRegExp(b, value)) return plain;
   const regexp: Arm = (r) =>
     typeErrorAnswer(b, instr, `First argument to ${method} must not be a regular expression`, r);
   return (r) => {

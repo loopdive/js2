@@ -81,6 +81,7 @@ import {
   sourceFunctionCallee,
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
+import { remembered } from "./remembered-answers.js";
 import { memberOwnersOf } from "./source-member-owners.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { unsupportedLiteralSuper } from "../objects/literal-super.js";
@@ -563,16 +564,6 @@ export interface DynamicSourceInput {
   };
 }
 
-/** {@link exportsAsValue}, answered once per declaration: the lane asks it at each of its contract queries. */
-function valueExportTest(input: DynamicSourceInput): (fn: ts.FunctionDeclaration) => boolean {
-  const answers = new Map<ts.FunctionDeclaration, boolean>();
-  return (fn) => {
-    let answer = answers.get(fn);
-    if (answer === undefined) answers.set(fn, (answer = exportsAsValue(input.checker, fn, input)));
-    return answer;
-  };
-}
-
 /**
  * The built-ins a read of the global object may answer: (#8551) all where the program reads it by a key it does not
  * spell (`globalThis[name]`), and that object holds each built-in under its name: every property a Script's declarations
@@ -634,7 +625,8 @@ export function programDynamicContracts(
   },
 ): ProgramDynamicContracts {
   const { checker } = input;
-  const exportedAsValue = valueExportTest(input);
+  // The lane asks this of an exported declaration at each of its contract queries: answer once per declaration.
+  const exportedAsValue = remembered((fn: ts.FunctionDeclaration) => exportsAsValue(checker, fn, input));
   const hostCalled = (fn: ts.FunctionDeclaration): boolean =>
     hasModifier(fn, ts.SyntaxKind.ExportKeyword) && exportLeavesProgram(fn, input) && !exportedAsValue(fn);
   const policy: LanePolicy = { ...input.policy, hostCalled };
@@ -781,6 +773,8 @@ export function programDynamicContracts(
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {
       objects,
+      stringMethodsArePristine: provenance.stringMethodsArePristine(),
+      memberIsRealms: provenance.memberIsRealms,
       catches: costs.catches,
       sharedBuiltinCaller: builtinCaller,
       sharedToPrimitive: sharedFunctionOwner !== undefined,

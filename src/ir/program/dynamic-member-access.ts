@@ -63,6 +63,8 @@ import {
 } from "./dynamic-realm-calls.js";
 import { sharedObjectOperation } from "./dynamic-object-operations.js";
 import { gap } from "./dynamic-value-gap.js";
+import { SHARED_MEMBER_ACCESS } from "./dynamic-shared-member-access.js";
+import { sharedCall } from "./shared-function-family.js";
 import { constantIndex, deleteBy, getBy, setBy, whereIndex, type PropertyName } from "./dynamic-index-operations.js";
 import { carried } from "./dynamic-value-types.js";
 import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value-chains.js";
@@ -84,11 +86,12 @@ import {
   type Abort,
 } from "./dynamic-member-reads.js";
 
-/** One of the program's conversions of a dynamic value (`conversionBuilders`). */
 /** The legalization builders a member access is written with. */
 export interface MemberAccessBuilders
   extends PropertyErrorBuilders, Pick<ChainBuilders, "anyKind" | "splitKinds" | "answeringProxies" | "selectorCall"> {
   readonly propertyReadBase?: () => IrFuncRef;
+  /** (#8863) Whether a site calls the shared function of an access by a computed key. */
+  readonly sharesComputedAccess: boolean;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly intrinsic: (
     instr: IrInstr,
@@ -590,13 +593,66 @@ export function dynamicMemberWrite(b: MemberAccessBuilders, member: MemberSet): 
   return [...instrs, ...constantWrite(b, member, constant.name, property)];
 }
 
+/** The well-known symbol the key of `site` is defined as, if any. */
+const wellKnownKeyOf = (b: MemberAccessBuilders, { key, wellKnown }: MemberSite): WellKnownSymbolName | undefined =>
+  wellKnown ?? wellKnownSymbolOf(key, b.definitions, (name) => constantKeyOf(b.definitions, name));
+
+/** The access of `site` by its key as computed, written at the site. */
+const writtenMemberAccess = (b: MemberAccessBuilders, site: MemberSite, result: IrValueId): IrInstr[] =>
+  memberAccess(b, site, computedAccess(b, site), result);
+
+/** (#8863) The modes with a shared function. A read with a Receiver of its own, an answered write and a delete are rare. */
+type SharedMode =
+  | Extract<AccessMode, { kind: "read" }>
+  | { readonly kind: "write"; readonly failure: "ignore" | "throw" };
+const SHARED_MODES: readonly SharedMode[] = [
+  { kind: "read" },
+  { kind: "write", failure: "throw" },
+  { kind: "write", failure: "ignore" },
+];
+const sharedHelperOf = (mode: SharedMode): string =>
+  SHARED_MEMBER_ACCESS.helperOf(mode.kind === "read" ? "get" : `set_${mode.failure}`);
+
 /**
- * The access of `site` by its key as computed (any value, ToPropertyKey at the access), into `result`. (#8005)
- * Reflect.get, Reflect.set and Reflect.deleteProperty are this access of their object target.
+ * Whether the shared functions take the operands of `site`. One of a known kind leaves a short access, which the site
+ * writes: the function would test the kinds again. So does a well-known symbol, which only the site knows, by its
+ * definition.
+ */
+const sharesOperands = (b: MemberAccessBuilders, site: MemberSite): boolean =>
+  b.sharesComputedAccess &&
+  [site.recv, site.key].every((operand) => b.kindsOf(operand).length > 1) &&
+  wellKnownKeyOf(b, site) === undefined;
+
+/**
+ * The access of `site` by its key as computed (any value, ToPropertyKey at the access), into `result`: the program's
+ * shared function's (`dynamic-shared-member-access.ts`), or written at the site. (#8005) Reflect.get, Reflect.set and
+ * Reflect.deleteProperty are this access of their object target.
  */
 export function computedMemberAccess(b: MemberAccessBuilders, site: MemberSite, result: IrValueId): IrInstr[] {
-  return memberAccess(b, site, computedAccess(b, site), result);
+  const { instr, recv, key, mode } = site;
+  const call = (shared: SharedMode, ...value: IrValueId[]) => [
+    sharedCall(instr, sharedHelperOf(shared), [recv, key, ...value], result, b.carrier),
+  ];
+  if (sharesOperands(b, site)) {
+    if (mode.kind === "read" && mode.receiver === undefined) return call(mode);
+    if (mode.kind === "write" && mode.failure !== "answer")
+      return call({ kind: "write", failure: mode.failure }, mode.value);
+  }
+  return writtenMemberAccess(b, site, result);
 }
+
+/** The bodies of the shared accesses, by helper symbol. */
+export const MEMBER_ACCESS_ALGORITHMS = SHARED_MODES.map(
+  (shared) =>
+    [
+      sharedHelperOf(shared),
+      ({ memberAccess: b }: { readonly memberAccess: MemberAccessBuilders }, instr: Call): IrInstr[] => {
+        const [recv, key, value] = instr.args as [IrValueId, IrValueId, IrValueId?];
+        const mode: AccessMode = shared.kind === "read" ? shared : { ...shared, value: value! };
+        return writtenMemberAccess(b, { instr, recv, key, mode }, instr.result!);
+      },
+    ] as const,
+);
 
 /**
  * (#7354 F1b, O1) PutValue of the site's value to `property` through OrdinarySet, into the unread `result`.
@@ -815,8 +871,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
   // A delete and (#8005) Reflect.set answer a Boolean.
   const answersBoolean = deleting || (mode.kind === "write" && mode.failure === "answer");
   const resultType = answersBoolean ? BOOLEAN : b.carrier;
-  const wellKnown =
-    site.wellKnown ?? wellKnownSymbolOf(site.key, b.definitions, (key) => constantKeyOf(b.definitions, key));
+  const wellKnown = wellKnownKeyOf(b, site);
   const unread = (r: IrValueId): IrInstr =>
     answersBoolean ? booleanConst(false, r) : b.intrinsic(instr, "js.value.undefined", [], r);
   /** The key as the one `kind` an arm of its chain holds, so a conversion of it there is that kind's alone. */
