@@ -2655,6 +2655,14 @@
       "nextBoundary": "The front end's questions about the Prepared lane, over the resolver's answer and an IR type; a leaf that is clean once the active ir-core layer lists it."
     },
     {
+      "path": "src/ir/functions/function-source-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "The text a source function keeps, read from its syntax node; moves with from-ast's frontend half."
+    },
+    {
       "path": "src/ir/functions/spread-arguments.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -8651,14 +8659,6 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
-      "path": "src/codegen/host-carrier-to-primitive.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
       "path": "src/codegen/host-fnctor-method-driver.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -14102,6 +14102,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/filling-array-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/index-operation-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -16552,6 +16557,14 @@
       "nextBoundary": "The top-level variable storage plan split out of prepareIrProgramSources (#7609); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/prepared-program/startup-prologues.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8855",
+      "nextBoundary": "The sources whose initializer has a prologue (#8855); moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/realm-library/program-parts.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16880,12 +16893,20 @@
       "nextBoundary": "Separate TypeScript member-name classification from the ordered IR key conversion shared by object and class definitions."
     },
     {
-      "path": "src/ir/objects/literal-super.ts",
+      "path": "src/ir/objects/super-references.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
-      "owner": "8309",
-      "nextBoundary": "Move object method super admission into the frontend while retaining home object lowering in IR core."
+      "owner": "8901",
+      "nextBoundary": "Frontend lowering of a `super` property's reference for literals (#8309) and classes (#8901); moves with class-record.ts."
+    },
+    {
+      "path": "src/ir/objects/super-syntax.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8901",
+      "nextBoundary": "Syntax of `super` (#8901); moves with super-references.ts."
     },
     {
       "path": "src/ir/objects/literal-descriptors.ts",
@@ -21485,6 +21506,30 @@
       "nextBoundary": "Checker-and-source answer who takes a missing element as NaN (#8886); moves with source-number-vectors.ts under frontend/ts."
     },
     {
+      "path": "src/ir/dynamic/missing-numbers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8993",
+      "nextBoundary": "Checker-and-source answer what the NaN in a number may be (#8993); moves with source-number-vectors.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/dynamic/undefined-property.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8993",
+      "nextBoundary": "Checker-and-source answer when a number buffer has a property \"undefined\" (#8993); moves with source-number-buffers.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/reaching-writes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8993",
+      "nextBoundary": "Source answer which writes of a local a read may see (#8993); moves under frontend/ts."
+    },
+    {
       "path": "src/ir/functions/calls-in-sight.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -23855,6 +23900,11 @@
     },
     {
       "path": "src/ir/program/dynamic-agent-waiters.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-atomic-content.ts",
       "state": "clean",
       "layer": "ir-program"
     },
