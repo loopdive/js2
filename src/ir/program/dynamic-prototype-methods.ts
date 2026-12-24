@@ -186,7 +186,7 @@ import {
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
-import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import { REALM_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -520,7 +520,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     // (#8572) The global functions of a string called through a value (`["%41"].map(decodeURI)`).
     ...(holdsFamily(program, "globalFunction")
-      ? HELD_STRING_FUNCTION_NAMES.map((name) =>
+      ? REALM_STRING_FUNCTION_NAMES.map((name) =>
           identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
         )
       : []),

@@ -14,18 +14,13 @@
  *     `f64.floor` intrinsic — the #1371 whitelist — no funcMap dependency).
  *   - Output is built into a scratch i16 buffer through the `__nfd_*`
  *     micro-kernel callees (f64-ABI wrappers over the `$__str_data` array —
- *     see number-format-selfhost.ts), mirroring the deleted hand bodies
- *     op-for-op: LSB-first integer digits, in-place reverse, MSB-first
- *     fractional digits. `__nfd_fin` copies the first `pos` units into a
- *     tight `$NativeString` exactly like the retained `__num_fmt_finalize`.
+ *     see number-format-selfhost.ts). `__nfd_fin` copies its first units into
+ *     a tight `$NativeString` exactly like the retained `__num_fmt_finalize`.
  *   - String LITERALS ("NaN"/"Infinity"/"0") lower via the driver's
  *     emitStringConst (#3256); the legacy `(f64, f64) -> externref` ABI is
  *     preserved by a 4-instr thunk that `extern.convert_any`s the result.
  *   - Non-finite guards use the pilot conventions: `x !== x` for NaN and
  *     magnitude compares against ±MAX_VALUE for ±Infinity.
- *   - The hand body TRAPPED (`unreachable`) for integer parts beyond
- *     MAX_SAFE_INTEGER (#1335 Phase 2 pending) — `__num_fmt_trap()` keeps
- *     that failure class bit-identical.
  *
  * The def is built per-compilation (NO memoKey): the `__nfd_*` callee sigs
  * carry the ctx-bound `$__str_data` typeIdx (the #3161 typed-def rule).
@@ -40,95 +35,136 @@ const STR: IrType = { kind: "string" };
 type Sig = { params: readonly IrType[]; returnType: IrType | null };
 
 /**
- * `Number.prototype.toString(radix)` core (§21.1.3.6, §6.1.6.1.20, §7.1.5) —
- * mirrors the deleted hand `number_toString_radix` step-for-step: non-finite
- * short-circuits, ±0 → "0", radix floor, MAX_SAFE_INTEGER trap parity,
- * LSB-first integer digit loop (q = floor(n/r); digit = n − q·r), '0' pad for
- * pure fractions, '-' before the in-place reverse, then up to 100 MSB-first
- * fractional digits (digit = floor(frac·r)), stopping when the remainder is
- * exhausted. Digit codes: '0'+d below 10, 'a'−10+d from 10 (codes 48/87).
+ * `Number.prototype.toString(radix)` for a radix other than 10 (§6.1.6.1.20, whose digits are up to the engine), with
+ * the digits V8 prints (`DoubleToRadixCString`), compared with Node over 600,000 pairs in #7653:
+ *   - Fraction: digits until the rest is below half the distance to the next double (`delta`), the last one rounded to
+ *     even; a carry may reach the whole part.
+ *   - Whole part: `0` for each digit past the first 53 bits. One more digit may be left above 2^53 - 1, whose remainder
+ *     is taken in two halves so that no product rounds.
+ *
+ * `buf` holds digit values until the last loop turns them into code units: the whole part from `sign`, the fraction
+ * from 60, moved down behind the point. 1,300 units fit 1,024 whole digits, or 1,074 zeros and 53 digits of a fraction.
  */
 const TOSTRING_RADIX_SOURCE = `
 export function __sh_num_toString_radix(value: number, radix: number): string {
   if (value !== value) { return "NaN"; }
   if (value > 1.7976931348623157e308) { return "Infinity"; }
   if (value < -1.7976931348623157e308) { return "-Infinity"; }
-  let neg: boolean = value < 0;
+  if (value === 0) { return "0"; }
+  let sign: number = 0;
   let abs: number = value;
-  if (neg) { abs = 0 - value; }
+  if (value < 0) {
+    sign = 1;
+    abs = 0 - value;
+  }
   let r: number = Math.floor(radix);
-  if (abs === 0) { return "0"; }
-  let intPart: number = Math.floor(abs);
-  let frac: number = abs - intPart;
-  if (intPart > 9007199254740991) { __num_fmt_trap(); }
-  if (frac === 0) {
-    let len: number = 0;
-    let t: number = intPart;
-    while (t > 0) {
-      t = Math.floor(t / r);
-      len = len + 1;
+  let whole: number = Math.floor(abs);
+  let frac: number = abs - whole;
+  if (frac === 0 && whole <= 9007199254740991) {
+    let count: number = sign;
+    let rest: number = whole;
+    while (rest > 0) {
+      rest = Math.floor(rest / r);
+      count = count + 1;
     }
-    if (neg) { len = len + 1; }
-    let ibuf = __nfd_new(len);
-    let p: number = len - 1;
-    let m: number = intPart;
-    while (m > 0) {
-      let iq: number = Math.floor(m / r);
-      let idigit: number = m - iq * r;
-      let icode: number = 48 + idigit;
-      if (idigit >= 10) { icode = 87 + idigit; }
-      __nfd_set(ibuf, p, icode);
-      p = p - 1;
-      m = iq;
+    let text = __nfd_new(count);
+    let at: number = count - 1;
+    while (at >= sign) {
+      let left: number = Math.floor(whole / r);
+      let unit: number = whole - left * r;
+      let code: number = 48 + unit;
+      if (unit >= 10) { code = 87 + unit; }
+      __nfd_set(text, at, code);
+      whole = left;
+      at = at - 1;
     }
-    if (neg) { __nfd_set(ibuf, 0, 45); }
-    return __nfd_fin(ibuf, len);
+    if (sign > 0) { __nfd_set(text, 0, 45); }
+    return __nfd_fin(text, count);
   }
-  let buf = __nfd_new(256);
-  let pos: number = 0;
-  let n: number = intPart;
-  while (n > 0) {
-    let q: number = Math.floor(n / r);
-    let digit: number = n - q * r;
-    let code: number = 48 + digit;
-    if (digit >= 10) { code = 87 + digit; }
-    __nfd_set(buf, pos, code);
-    pos = pos + 1;
-    n = q;
-  }
-  if (pos === 0) {
-    __nfd_set(buf, pos, 48);
-    pos = pos + 1;
-  }
-  if (neg) {
-    __nfd_set(buf, pos, 45);
-    pos = pos + 1;
-  }
-  let i: number = 0;
-  let j: number = pos - 1;
-  while (i < j) {
-    let t: number = __nfd_get(buf, i);
-    __nfd_set(buf, i, __nfd_get(buf, j));
-    __nfd_set(buf, j, t);
-    i = i + 1;
-    j = j - 1;
-  }
+  let size: number = 256;
+  if (whole > 9007199254740991 || abs < 1e-30) { size = 1300; }
+  let buf = __nfd_new(size);
+  let places: number = 0;
   if (frac > 0) {
-    __nfd_set(buf, pos, 46);
-    pos = pos + 1;
-    let k: number = 0;
-    while (frac > 0 && k < 100) {
+    let top: number = 1;
+    while (top * 2 <= abs) { top = top * 2; }
+    while (top > abs) { top = top / 2; }
+    let delta: number = top * 1.1102230246251565e-16;
+    if (delta === 0) { delta = 5e-324; }
+    while (frac >= delta) {
       frac = frac * r;
-      let fdigit: number = Math.floor(frac);
-      frac = frac - fdigit;
-      let fcode: number = 48 + fdigit;
-      if (fdigit >= 10) { fcode = 87 + fdigit; }
-      __nfd_set(buf, pos, fcode);
-      pos = pos + 1;
+      delta = delta * r;
+      let place: number = Math.floor(frac);
+      frac = frac - place;
+      let up: boolean = frac > 0.5;
+      if (frac === 0.5) { up = place - Math.floor(place / 2) * 2 === 1; }
+      if (up && frac + delta > 1) {
+        frac = 0;
+        place = place + 1;
+        while (place === r && places > 0) {
+          places = places - 1;
+          place = __nfd_get(buf, 60 + places) + 1;
+        }
+      }
+      if (place === r) {
+        whole = whole + 1;
+      } else {
+        __nfd_set(buf, 60 + places, place);
+        places = places + 1;
+      }
+    }
+  }
+  let zeros: number = 0;
+  while (whole / r >= 9007199254740992) {
+    whole = whole / r;
+    zeros = zeros + 1;
+  }
+  let len: number = sign;
+  let last: number = -1;
+  if (whole > 9007199254740991) {
+    let q: number = Math.floor(whole / r);
+    let high: number = Math.floor(q / 67108864) * 67108864;
+    last = whole - high * r - (q - high) * r;
+    if (last < 0) { last = last + r; }
+    if (last >= r) { last = last - r; }
+    whole = (whole - last) / r;
+  }
+  let t: number = whole;
+  while (t >= r) {
+    t = Math.floor(t / r);
+    len = len + 1;
+  }
+  let p: number = len;
+  while (p >= sign) {
+    let q: number = Math.floor(whole / r);
+    __nfd_set(buf, p, whole - q * r);
+    whole = q;
+    p = p - 1;
+  }
+  len = len + 1;
+  if (last >= 0) {
+    __nfd_set(buf, len, last);
+    len = len + 1;
+  }
+  let end: number = len + zeros;
+  if (places > 0) {
+    end = end + 1;
+    let k: number = 0;
+    while (k < places) {
+      __nfd_set(buf, end, __nfd_get(buf, 60 + k));
+      end = end + 1;
       k = k + 1;
     }
   }
-  return __nfd_fin(buf, pos);
+  p = sign;
+  while (p < end) {
+    let digit: number = __nfd_get(buf, p);
+    if (digit < 10) { __nfd_set(buf, p, 48 + digit); } else { __nfd_set(buf, p, 87 + digit); }
+    p = p + 1;
+  }
+  if (places > 0) { __nfd_set(buf, len, 46); }
+  if (sign > 0) { __nfd_set(buf, 0, 45); }
+  return __nfd_fin(buf, end);
 }
 `;
 
@@ -142,7 +178,6 @@ export function numToStringRadixDef(bufRef: IrType): SelfHostedFuncDef {
     ["__nfd_get", { params: [bufRef, F64], returnType: F64 }],
     ["__nfd_set", { params: [bufRef, F64, F64], returnType: null }],
     ["__nfd_fin", { params: [bufRef, F64], returnType: STR }],
-    ["__num_fmt_trap", { params: [], returnType: null }],
   ]);
   return {
     name: "__sh_num_toString_radix",

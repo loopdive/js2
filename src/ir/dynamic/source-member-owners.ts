@@ -28,6 +28,17 @@ export const declaresMemberOf =
     return declarations.length > 0 && !declarations.some(isLibDeclaration);
   };
 
+/** Whether one of `declarations` is a member of an interface in `names`. */
+const declaredByInterface = (declarations: readonly ts.Declaration[], names: ReadonlySet<string>): boolean =>
+  declarations.some(({ parent }) => ts.isInterfaceDeclaration(parent) && names.has(parent.name.text));
+
+const NUMBER_INTERFACE: ReadonlySet<string> = new Set(["Number"]);
+/** (#8928) Whether `checker` finds the member `name` names on a number: `programObjects`' `readsNumberMember`. */
+const readsNumberMemberOf =
+  (checker: ts.TypeChecker) =>
+  (name: ts.Node): boolean =>
+    declaredByInterface(memberDeclarations(checker, name), NUMBER_INTERFACE);
+
 /** The interfaces that declare the members of an iterator and of %Iterator%. */
 const ITERATOR_INTERFACES: ReadonlySet<string> = new Set(["Iterator", "IteratorObject", "IteratorConstructor"]);
 /**
@@ -40,10 +51,7 @@ const mayReadIteratorMember =
   (checker: ts.TypeChecker) =>
   (name: ts.Node): boolean => {
     const declarations = memberDeclarations(checker, name);
-    return (
-      declarations.length === 0 ||
-      declarations.some(({ parent }) => ts.isInterfaceDeclaration(parent) && ITERATOR_INTERFACES.has(parent.name.text))
-    );
+    return declarations.length === 0 || declaredByInterface(declarations, ITERATOR_INTERFACES);
   };
 
 /**
@@ -63,6 +71,7 @@ export const memberOwnersOf = (checker: ts.TypeChecker) => ({
   declaresMember: declaresMemberOf(checker),
   mayReadRoot: mayReadRootOf(checker),
   mayReadIteratorMember: mayReadIteratorMember(checker),
+  readsNumberMember: readsNumberMemberOf(checker),
 });
 
 /** Whether every value of `receiver`'s type has the member `name` names before Object.prototype. */

@@ -70,7 +70,7 @@ describe("genuine radix source kernel", () => {
     }
   });
 
-  it.each(["name", "arity", "trap", "order", "signature"] as const)(
+  it.each(["name", "arity", "missing callee", "order", "signature"] as const)(
     "rejects %s corruption after a genuine build",
     (mutation) => {
       const { input } = kernel();
@@ -85,7 +85,7 @@ describe("genuine radix source kernel", () => {
         );
       else {
         const callees = new Map(input.callees);
-        if (mutation === "trap") callees.delete("__num_fmt_trap");
+        if (mutation === "missing callee") callees.delete("__nfd_fin");
         if (mutation === "signature") {
           const entry = callees.get("__nfd_new")!;
           callees.set("__nfd_new", { ...entry, signature: { ...entry.signature, params: [] } });

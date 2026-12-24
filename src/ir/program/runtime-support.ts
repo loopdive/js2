@@ -13,7 +13,7 @@ import type { TypedIrProgramInput } from "./input-contracts.js";
 import type { CompiledRegExpLiteralTable } from "../../runtime/contracts/regexp-bytecode.js";
 import { assertRegExpLiteralSupport, type RegExpLiteralValidationPhase } from "./regexp-literal-support.js";
 
-export type IrFormatterKernelRole = "new" | "get" | "set" | "fin" | "trap";
+export type IrFormatterKernelRole = "new" | "get" | "set" | "fin";
 
 /** A compiler support declaration, distinct from an ordinary source callable. */
 export interface IrRuntimeSupportCallable {
@@ -54,7 +54,6 @@ export interface IrNumberFormatRadixSupport {
     IrRuntimeSupportCallable & { readonly role: "get" },
     IrRuntimeSupportCallable & { readonly role: "set" },
     IrRuntimeSupportCallable & { readonly role: "fin" },
-    IrRuntimeSupportCallable & { readonly role: "trap" },
   ];
   readonly implementation: {
     readonly declaration: IrRuntimeSupportCallable;

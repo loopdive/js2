@@ -57,7 +57,9 @@ import {
   objectTagCallReceiver,
   realmReceiverRead,
   type RealmGlobals,
+  numberStringFunctionCall,
 } from "../realm/realm-static-call.js";
+import { NUMBER_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 import {
   ITERATION_KINDS,
   BUILTIN_RUNG_NAMES,
@@ -272,16 +274,29 @@ const namedConstructor = (callee: ts.Expression): RealmConstructor | undefined =
 const iteratesArgument = (ctor: RealmConstructor | undefined): boolean =>
   ctor?.family === "collection" || isTypedArrayFamily(ctor?.family) || ctor?.name === "AggregateError";
 
-/** (#8572) Whether `node` reads a global function the realm holds, other than to call it (planned without its value). */
-function readsGlobalFunction(node: ts.Node, isPristine: (identifier: ts.Identifier) => boolean): boolean {
-  if (!ts.isIdentifier(node) || heldGlobalFunction(node.text) === undefined || isNonReferenceName(node)) return false;
+const isNumberStringFunctionName = (name: string): boolean =>
+  (NUMBER_STRING_FUNCTION_NAMES as readonly string[]).includes(name);
+
+/**
+ * (#8572) Whether `node` may read a global function the realm holds, other than to call it (planned without its value):
+ * its global name or, (#8928) for the two `Number` holds as well, any other spelling of theirs.
+ */
+function readsGlobalFunction(node: ts.Node, globals: RealmGlobals): boolean {
+  if (ts.isStringLiteralLike(node)) return isNumberStringFunctionName(node.text);
+  if (!ts.isIdentifier(node) || heldGlobalFunction(node.text) === undefined) return false;
+  if (isNonReferenceName(node)) {
+    const call = node.parent.parent;
+    const planned =
+      ts.isCallExpression(call) && numberStringFunctionCall(call, globals.foldsBuiltinMember) !== undefined;
+    return isNumberStringFunctionName(node.text) && !planned;
+  }
   const call = node.parent;
   const planned =
     ts.isCallExpression(call) &&
     call.expression === node &&
     call.questionDotToken === undefined &&
     !call.arguments.some(ts.isSpreadElement);
-  return !planned && isPristine(node);
+  return !planned && globals.isPristineGlobal(node);
 }
 
 /** (#8593) The target `node` names, where it is spelled `Reflect.construct(target, …)`. */
@@ -406,6 +421,23 @@ function readsConversion(
   return isDeleteOperand(access) || mayReadRoot?.(name) !== false;
 }
 
+/**
+ * Whether `access` reads a method that prints a number: (#7007) a decimal format, or (#8928) `toString` called with a
+ * radix, which only a Number's and a BigInt's take, or read off a value the checker types as a number.
+ */
+function printsNumber(
+  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+  name: ts.MemberName | ts.StringLiteralLike,
+  { declaresMember, readsNumberMember }: ProgramLane,
+): boolean {
+  if (isNativeNumberDecimalFormatMethod(name.text)) return !namesOwnKey(name, declaresMember);
+  if (name.text !== "toString") return false;
+  const callee = outermostParenthesized(access);
+  const call = callee.parent;
+  const takesRadix = ts.isCallExpression(call) && call.expression === callee && call.arguments.length > 0;
+  return takesRadix || readsNumberMember?.(name) === true;
+}
+
 /** (#8600) Whether `node` is an element of an object pattern that takes a conversion method off its value. */
 function takesConversion(node: ts.Node): boolean {
   let key: ts.Node | undefined;
@@ -454,6 +486,8 @@ export interface ProgramLane {
   readonly inPlaceFunctions?: (holdsBigInts: boolean) => (fn: ts.Node) => boolean;
   readonly declaresMember?: (name: ts.Node) => boolean;
   readonly globalNames?: "all" | ReadonlySet<string>;
+  /** (#8928) Whether the checker finds a member name on a number. */
+  readonly readsNumberMember?: (name: ts.Node) => boolean;
   readonly mayReadRoot?: (name: ts.MemberName | ts.StringLiteralLike) => boolean;
   readonly moduleNamespaces?: boolean;
   readonly onlyRegExpPatterns?: () => boolean;
@@ -675,7 +709,7 @@ export function programObjects(
   let readsString = readsGlobal("String");
   let conversionPresenceKeys: Set<ts.Node> | undefined;
   let callsStringMethods = false;
-  let readsNumberFormat = false;
+  let printsNumbers = false;
   const realmFamilies = new Set<RealmFamily>();
   const methodNames = methodNameSurvey(realmFamilies);
   const wrappers = new Set<PrimitiveObjectConstructor>();
@@ -746,7 +780,7 @@ export function programObjects(
     }
     const written = writtenFamily(node);
     if (written !== undefined) realmFamilies.add(written);
-    if (readsGlobalFunction(node, globals.isPristineGlobal)) realmFamilies.add("globalFunction");
+    if (readsGlobalFunction(node, globals)) realmFamilies.add("globalFunction");
     if (lane.generatorObjects) {
       coroutineFamilies(node).forEach((family) => realmFamilies.add(family));
       syncGenerators ||= isSyncGeneratorFunction(node);
@@ -806,7 +840,7 @@ export function programObjects(
       if (isLazyIteratorName(member) && lane.mayReadIteratorMember?.(memberKey) !== false)
         lazyIteratorNames.add(member);
       replacesWithFunction ||= takesReplacement(member) && mayReplaceWithFunction(memberRead);
-      readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, lane.declaresMember);
+      printsNumbers ||= printsNumber(memberRead, memberKey, lane);
       if (!isFoldedTagName(memberKey) && readsConversion(memberRead, memberKey, lane.mayReadRoot))
         realmFamilies.add("object");
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
@@ -889,8 +923,8 @@ export function programObjects(
   const reachesIterator = holdsIterators && (memberNames.has("constructor") || computedRead || readsDescriptors);
   if (holdsIterators) holdLazyIterators(realmFamilies, lazyIteratorNames, reachesIterator, mayHoldStringObjects);
   if (callsStringMethods || iteratesString) holdWrapper(wrappers, realmFamilies, "String");
-  // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype.
-  if (readsNumberFormat) holdWrapper(wrappers, realmFamilies, "Number");
+  // Such a method is looked up on the live Number.prototype.
+  if (printsNumbers) holdWrapper(wrappers, realmFamilies, "Number");
   if (namesIterableCollection) holdSetProtocol(realmFamilies, methodValues, memberNames);
   const functionValues = functionsCreated(madeFunctions, lane.inPlaceFunctions?.(realmFamilies.has("bigint")));
   functions ||= functionValues.length > 0;

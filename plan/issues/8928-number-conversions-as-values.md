@@ -1,0 +1,55 @@
+---
+id: 8928
+title: "`parseInt` / `parseFloat` read as values, and `toString` of a number in a program that names no `Number`"
+status: done
+created: 2026-12-24
+updated: 2026-12-24
+completed: 2026-12-24
+priority: high
+feasibility: medium
+reasoning_effort: high
+task_type: bugfix
+area: runtime
+language_feature: Number
+goal: npm-library-support
+sprint: current
+horizon: s
+es_edition: ES5
+related: [7653, 7697, 8186, 8906]
+assignee: "ttraenkler/npm-corpus"
+origin: "#8906's cause table"
+loc-budget-allow:
+  # 2026-12-24: twelve lines of the catalog's own data, the two functions' rows, properties and selectors.
+  - src/runtime/contracts/native-realm-catalog.ts
+---
+
+# #8928 — Number conversions as values
+
+## Problem
+
+Three causes from #8906's corpus stop a package at the same place, a number turned into text or back:
+
+| program | before |
+| --- | --- |
+| `const f = Number.parseInt; f("7")`, `xs.map(parseInt)` | refused or stopped: the realm holds no such function |
+| `(i * 7919).toString(16)` without an array and without `Number` | stops: "needs Number.prototype's properties" |
+| `Math.random().toString(36)` (redux) | stops: a fraction the formatter cannot print (#7653) |
+
+## Implementation Plan
+
+- **One list of functions.** `NUMBER_STRING_FUNCTION_NAMES` joins the URI and Annex B names in
+  `src/shared/contracts/realm-string-functions.ts`; the catalog, the caller, the prototype keys and the requirements
+  read `REALM_STRING_FUNCTION_NAMES`. The separate list of "held" names goes, and so does the special `%Number%` row of
+  `realm-unlisted-members.ts`.
+- **One algorithm.** `heldStringFunction` (`src/ir/program/builtin-method-algorithms.ts`) runs the parsers; the radix
+  takes ToInt32 from `dynamic-number-steps.ts`, where `Atomics`' private copy moves.
+- **Number.prototype held where a number is printed.** `printsNumber` (`src/ir/objects/source-plain-objects.ts`): a
+  `toString` called with a radix, or read off a value the checker types as a number (`readsNumberMember`, next to the
+  other member questions in `source-member-owners.ts`). `o.toString()` of anything else holds nothing new, because the
+  prototype costs about 23 KB.
+- **V8's digits** in the shared formatter: #7653, in the same pull request, because redux needs both.
+
+Acceptance: the cases of `tests/issue-8928-number-conversions-as-values.test.ts` agree with Node; no call of the corpus
+is lost; `String(integer)` is no slower.
+
+Quality: no second list of names, no second ToInt32, no guard in front of the formatter.

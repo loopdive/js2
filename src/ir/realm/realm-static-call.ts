@@ -301,7 +301,7 @@ export function realmMathPlan(
  * (#8826) `Number.parseInt(…)` or `Number.parseFloat(…)` off the unchanged global `Number`: the member is the global
  * function of its name (§21.1.2.12-13), so the call is that function's.
  */
-function numberStringFunctionCall(
+export function numberStringFunctionCall(
   call: ts.CallExpression,
   foldsBuiltinMember: (identifier: ts.Identifier) => boolean,
 ): NumberStringFunctionName | undefined {

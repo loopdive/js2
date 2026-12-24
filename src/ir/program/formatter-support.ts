@@ -51,7 +51,6 @@ export function numberFormatRadixSupportDeclarations(sourceId: IrSourceId): {
       kernel("get", "__nfd_get", [scratch.type, F64], [F64]),
       kernel("set", "__nfd_set", [scratch.type, F64, F64], []),
       kernel("fin", "__nfd_fin", [scratch.type, F64], [STRING]),
-      kernel("trap", "__num_fmt_trap", [], []),
     ] as const,
     implementation: {
       ref: irSupportFuncRef(sourceId, "number-format-radix:body", "__sh_num_toString_radix"),

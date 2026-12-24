@@ -160,16 +160,6 @@ var out = String(absent && descriptor(key).value === 83 && String.hasOwnProperty
       ),
     SLOW,
   );
-
-  it(
-    "still refuses an actual omitted own property",
-    async () => {
-      expect(await refusal("var out = Number.parseFloat;", runnerOptions())).toContain(
-        "Number.parseFloat is not reachable on this path yet",
-      );
-    },
-    SLOW,
-  );
 });
 
 describe("#7350 B3a — what the identity rows lack refuses by name or aborts", () => {

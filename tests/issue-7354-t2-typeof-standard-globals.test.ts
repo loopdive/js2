@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7354 slice T — `typeof` of a standard global on the Prepared path. A global the language defines but this path does
-// not provide yet (`parseInt`, then `Math` and `Object`, …) answered "undefined" (node: "object" / "function"): the rule took
+// not provide yet (`isNaN`, then `Math` and `Object`, …) answered "undefined" (node: "object" / "function"): the rule took
 // every lib global for an absent one. Now only a name nothing declares — neither the program nor the standard
 // library — is absent; a standard global's `typeof` refuses by name (the abort body inside a function), the values
 // `undefined` / `NaN` / `Infinity` and a program's own binding of a standard name give node's answer.
 import { describe, expect, it } from "vitest";
 import { abortBodies, agreesWithNode, refusal } from "./helpers/prepared-node-agreement.js";
 
-const UNPROVIDED = ["parseInt", "parseFloat", "isNaN"];
+const UNPROVIDED = ["isNaN", "isFinite"];
 
 describe("#7354 T — typeof of a standard global", () => {
   it.each(UNPROVIDED)("refuses typeof %s by name at top level", async (name) => {
@@ -18,8 +18,8 @@ describe("#7354 T — typeof of a standard global", () => {
   });
 
   it("aborts a function that takes typeof of an unprovided standard global", async () => {
-    expect(await abortBodies('function f() { return typeof parseInt === "undefined"; }\nvar out = f();')).toEqual([
-      'f: ir/from-ast: identifier "parseInt" is not in scope in f',
+    expect(await abortBodies('function f() { return typeof isNaN === "undefined"; }\nvar out = f();')).toEqual([
+      'f: ir/from-ast: identifier "isNaN" is not in scope in f',
     ]);
   });
 
@@ -38,6 +38,11 @@ describe("#7354 T — typeof of a standard global", () => {
         ' + (typeof Number === "function");\n' +
         "function f() { return typeof Boolean; }\nout = out + f();",
     );
+  });
+
+  // (#8928) The realm provides the number parsers.
+  it("answers typeof of parseInt and parseFloat as node does", async () => {
+    await agreesWithNode('var out = typeof parseInt + typeof Number.parseFloat + (typeof parseFloat === "function");');
   });
 
   // (#7709) The realm provides its plain objects, (#7608) the global object and (#8572) the URI functions.
