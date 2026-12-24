@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9122) The bodies of the functions of `SHARED_ITERATION` (`dynamic-shared-iteration.ts`), by helper symbol. */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { undefinedAnswer } from "./builtin-method-algorithms.js";
 import { getIterator, type Iterated } from "./dynamic-for-of.js";
 import { pairOf } from "./dynamic-iterator-pair.js";
 import { closeInPlace, stepInPlace, type CloseCompletion } from "./dynamic-iterator-protocol.js";
 import { FAMILY_CODES } from "./dynamic-iterator-record.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { undefinedAnswer } from "./dynamic-realm-calls.js";
 import { SHARED_ITERATION, WHAT } from "./dynamic-shared-iteration.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 

@@ -17,6 +17,8 @@ const options = (): Test262CompileOptions =>
     sourceMap: false,
     optimize: false,
     emitWat: true,
+    // Else the top-level code runs while compiling, and the module has nothing left of it (#9059).
+    deferTopLevelInit: true,
     fileName: "test.js",
     allowJs: true,
   }) as Test262CompileOptions;

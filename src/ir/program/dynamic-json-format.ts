@@ -4,7 +4,7 @@
  * {@link Format} the serializer (`dynamic-json-stringify.ts`) carries.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { undefinedAnswer, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { emptyArray, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { isArrayValue } from "./dynamic-array-species.js";
@@ -12,7 +12,7 @@ import { INDEX, VALUE, indexLoop, readSlot, writeSlot } from "./dynamic-index-lo
 import { forEachEqual, literal, root, serialize, textOfKind, unwrapped } from "./dynamic-json-stringify.js";
 import type { Format } from "./dynamic-json-text.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { dataObject, operand, realmCall, undefinedAnswer, wrapperKindChain } from "./dynamic-realm-calls.js";
+import { dataObject, operand, realmCall, wrapperKindChain } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";

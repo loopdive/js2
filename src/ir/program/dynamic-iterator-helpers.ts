@@ -7,6 +7,7 @@
  */
 import type { EagerIteratorHelper } from "../../shared/contracts/iterator-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { undefinedAnswer } from "./builtin-method-algorithms.js";
 import { emptyArray } from "./dynamic-array-like.js";
 import { createIndex } from "./dynamic-index-operations.js";
 import { readSlot, VALUE, writeSlot } from "./dynamic-index-loop.js";
@@ -26,7 +27,7 @@ import {
   type IteratorRecord,
 } from "./dynamic-iterator-protocol.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { operand, passedArgument, typeErrorAnswer, undefinedAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
+import { operand, passedArgument, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, booleanConst, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { joinElement, separatorText } from "./joined-text.js";
@@ -95,6 +96,7 @@ const answers =
     const flag = b.fresh();
     return [booleanConst(value, flag), b.intrinsic(instr, "js.boolean.box", [flag], r)];
   };
+
 const WHETHER_FOUND: SearchAnswer = { found: answers(true), missed: answers(false) };
 
 /** `includes`: a value SameValueZero to the argument, after the first `skippedElements`, which are not converted. */

@@ -17,19 +17,12 @@ import { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 import { weakHolderSelector, type WeakHolderMethod, type WeakHolderName } from "../../shared/contracts/weak-holders.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { RealmConstructor } from "./builtin-prototype-keys.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { undefinedAnswer, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { requireCallable, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { findEntry } from "./dynamic-collection-entries.js";
 import { canBeHeldWeakly, removeEntry } from "./dynamic-collections.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import {
-  operand,
-  realmCall,
-  requiresNew,
-  typeErrorAnswer,
-  undefinedAnswer,
-  type RealmConstruction,
-} from "./dynamic-realm-calls.js";
+import { operand, realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
