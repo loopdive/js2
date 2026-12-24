@@ -11,12 +11,14 @@ import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/te
 import { walkInstructionDag, walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { counter } from "./helpers/prepared-wasm-counter.js";
 
 // Re-run the matcher on the actual lowered factory. Only the copy is altered.
 // In particular an effect inserted after the call must not disappear on a hit.
 function checkProof(
-  [mod, slots, getter, functions, sites]: Parameters<typeof construction.specializeConstructors>,
+  [mod, slots, getter, types, functions, sites]: Parameters<typeof construction.specializeConstructors>,
   specialize: typeof construction.specializeConstructors,
 ) {
   const index = functions.findIndex((f) => f.name === "make");
@@ -63,7 +65,7 @@ function checkProof(
     expect(matched).toBe(true);
     const copy = [...functions];
     copy[index] = fn;
-    specialize(input, slots, getter, copy, { ...sites, callers: new Set([index]) });
+    specialize(input, slots, getter, [...types], copy, { ...sites, callers: new Set([index]) }, undefined, undefined);
     return copy[index] !== fn;
   };
   expect(probe(() => {})).toBe(true);
@@ -305,3 +307,86 @@ it("uses the evaluated constructor operands once and recovers after a prototype 
     emission.mockRestore();
   }
 }, 180_000);
+
+it("returns the initialized record on a false field chain and runs the shared suffix on misses", async () => {
+  const subject = `
+    var Reader = function Reader(options) { this.options = options; };
+    var Entry = function Entry(reader, start, data) {
+      this.label = "entry"; this.start = start; this.end = 0;
+      if (reader.options.extra) this.extra = data;
+      if (reader.options.range) this.range = start;
+    };
+    Reader.prototype.make = function(start, data) { return new Entry(this, start, data); };
+    Reader.prototype.warm = function() {
+      return ${Array.from({ length: 10 }, () => "this.options.extra + this.options.range").join(" + ")}
+        + this.a + this.b + this.c + this.d + this.e + this.f + this.g + this.h + this.i;
+    };
+    var text = new String("probe");
+    ${Array.from({ length: 132 }, (_, i) => `Reader.prototype.k${i} = ${i};`).join("\n")}
+    function inspect(record) {
+      return record.label === "entry" && record.end === 0 ? record.start : -1;
+    }
+    function witness() {
+      var calls = 0, options = {};
+      Object.defineProperty(options, "extra", {value: false, writable: true, configurable: true});
+      Object.defineProperty(options, "range", {value: false, writable: true, configurable: true});
+      var reader = new Reader(options);
+      reader.warm();
+      var a = reader.make(1, 10), b = reader.make(2, 20), c = reader.make(3, 30), d = reader.make(4, 40);
+      options.range = true;
+      var e = reader.make(5, 50);
+      Object.defineProperty(options, "extra", {get: function() { calls++; return true; }});
+      var f = reader.make(6, 60);
+      delete options.extra;
+      Object.defineProperty(options, "extra", {get: function() { calls++; throw 7; }});
+      try { reader.make(8, 80); } catch (error) { calls += error; }
+      return inspect(text) + inspect(a) + inspect(b) + inspect(c) + inspect(d) + inspect(e) +
+        e.range + f.extra + f.range + calls * 100;
+    }
+  `;
+  const spy = vi.spyOn(binaryEmitter, "emitBinary");
+  try {
+    const result = await compileFixture(
+      subject + "\nexport { witness, Entry };",
+      `
+        import {witness} from "./scanner.mjs";
+        const slots: any = [];
+        export function field(handle: number, key: number): number { return +slots[handle][slots[key]]; }
+        export function check(): number { return +witness(); }
+      `,
+    );
+    expect(result.errors.map((error) => error.message)).toEqual([]);
+    expect(requiredPreparedAbortBodies(result)).toEqual([]);
+    const mod = structuredClone(spy.mock.calls.at(-1)?.[0]);
+    if (!mod) throw new Error("Missing Wasm emission");
+    const suffix = mod.functions.findIndex(({ name }) => name.endsWith("__initialized_record"));
+    expect(suffix).toBeGreaterThanOrEqual(0);
+    let warmReturns = 0;
+    for (const fn of mod.functions) {
+      if (!fn.name.startsWith("__try_construct_record_")) continue;
+      walkInstructionDag(fn.body, (op) => {
+        if (
+          op.op !== "block" ||
+          !op.body.some((call) => call.op === "call" && absoluteFuncIndex(mod, call.funcIdx) === suffix)
+        )
+          return;
+        const preflight = op.body.find(
+          (candidate) => candidate.op === "block" && candidate.body.at(-1)?.op === "return",
+        );
+        if (preflight?.op !== "block" || preflight.body.at(-2)?.op !== "local.get") return;
+        preflight.body.splice(-2, 0, ...counter(mod, "initializedReturn"));
+        warmReturns++;
+      });
+    }
+    expect(warmReturns).toBe(1);
+    mod.functions[suffix]!.body.unshift(...counter(mod, "initializedMiss"));
+    const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
+    const { exports } = new WebAssembly.Instance(wasm);
+    (exports.__module_init as () => void)();
+    expect((exports.check as () => number)()).toBe(985);
+    expect((exports.initializedReturn as WebAssembly.Global).value).toBeGreaterThan(0);
+    expect((exports.initializedMiss as WebAssembly.Global).value).toBeGreaterThan(0);
+  } finally {
+    spy.mockRestore();
+  }
+}, 60_000);

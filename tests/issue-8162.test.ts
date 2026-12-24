@@ -3,7 +3,7 @@
 // #8162 — the module namespace object (§10.4.6) on the Prepared whole-program path: a namespace import read as a value.
 import { describe, expect, it } from "vitest";
 import { staticRelativeModuleSpecifiers } from "../scripts/test262-fixture-graph.mjs";
-import { modulesAgreeWithNode, modulesRefusal, typedModulesAnswer } from "./helpers/prepared-module-agreement.js";
+import { modulesAgreeWithNode, typedModulesAnswer } from "./helpers/prepared-module-agreement.js";
 
 const LEAF = `export let z = 1; export var v = "s"; export const c = true; var hidden = 1; export { z as renamed };
   export function f(a) { return a + 1; } export function bump() { z = z + 1; } export default 7 * 6;`;
@@ -118,13 +118,22 @@ describe("#8162 module namespace objects", { timeout: 240_000 }, () => {
     });
   });
 
-  it("refuses the object of a module that runs no top-level code", async () => {
-    const refusal = await modulesRefusal({
+  it("makes the object of a module that runs no top-level code (#8855)", () =>
+    modulesAgreeWithNode({
       "leaf.mjs": `export function f() { return 1; }`,
-      "entry.mjs": `import * as ns from "./leaf.mjs"; var out = Object.keys(ns).join();`,
-    });
-    expect(refusal).toContain("runs no top-level code");
-  });
+      "star.mjs": `export * from "./leaf.mjs"; export * as leaf from "./leaf.mjs";`,
+      "empty.mjs": `export {};`,
+      "entry.mjs": `import * as ns from "./leaf.mjs"; import * as star from "./star.mjs"; import * as empty from "./empty.mjs";
+        var out = Object.keys(ns) + Object.keys(star) + (star.leaf === ns) + (star.f === ns.f) + Object.keys(empty).length;`,
+    }));
+
+  it("leaves out a name that two stars provide (§16.2.1.6.3 ResolveExport is ambiguous)", () =>
+    modulesAgreeWithNode({
+      "a.mjs": `export let x = 10;`,
+      "b.mjs": `export let x = 20; export let y = 1;`,
+      "mid.mjs": `export * from "./a.mjs"; export * from "./b.mjs";`,
+      "entry.mjs": `import * as ns from "./mid.mjs"; var out = String(ns.x) + Object.keys(ns);`,
+    }));
 
   it("finds a test262 module edge written without a space after `import`", () => {
     expect(staticRelativeModuleSpecifiers(`import* as self from "./a.js";\nimport{b} from "./b.js";`)).toEqual([

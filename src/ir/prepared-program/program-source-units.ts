@@ -5,7 +5,7 @@
 
 import { importCallHelper } from "../../shared/contracts/dynamic-import-helper.js";
 import { moduleTypeOf } from "../../shared/contracts/typed-module.js";
-import { type DynamicImports, isImportCall } from "../modules/dynamic-imports.js";
+import { type DynamicImports, type ImportTarget, isImportCall } from "../modules/dynamic-imports.js";
 import { type ImportCallPlan, liftDynamicImport } from "../modules/import-call-lowering.js";
 import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import {
@@ -499,7 +499,7 @@ export function appendLiftedSourceProvenance(
 
 /**
  * (#7777) The lowered `functions` with the program's shared functions (`shared-functions.ts`), lifted
- * into the entry's initializer `owner`, and the helpers' provenance. A derived unit's id is its parent and ordinal,
+ * into their unit `owner` (`sharedFunctionOwners`), and the helpers' provenance. A derived unit's id is its parent and ordinal,
  * and `derivedUnits` holds every one the initializer's own lowering made, so the ordinals past its greatest are free
  * (a source closure numbered from the same counter is an inventory unit, with an id of its own).
  */
@@ -537,14 +537,14 @@ function importCallPlan({ identity, imports, globalByDeclaration }: SourceUnitLo
   const namespaceOf = (module: ts.SourceFile) => globalByDeclaration.get(module)!.binding;
   return {
     importsOf: (source) => {
-      const { targets, takeOptions } = imports.sitesOf.get(sourceAt(source))!;
-      const modules = targets.map(({ module, specifiers }) => ({
-        specifiers,
-        type: moduleTypeOf(module.fileName),
-        namespace: namespaceOf(module),
-        evaluates: imports.evaluationOrder(module).map((evaluated) => sourceIndex(identity, evaluated)),
+      const { targets, unloadable, takeOptions } = imports.sitesOf.get(sourceAt(source))!;
+      const names = ({ module, specifiers }: ImportTarget) => ({ specifiers, type: moduleTypeOf(module.fileName) });
+      const modules = targets.map((target) => ({
+        ...names(target),
+        namespace: namespaceOf(target.module),
+        evaluates: imports.evaluationOrder(target.module).map((evaluated) => sourceIndex(identity, evaluated)),
       }));
-      return { modules, takeOptions };
+      return { modules, unloadable: unloadable.map(names), takeOptions };
     },
     deferredModule: (source) => {
       const module = sourceAt(source);
