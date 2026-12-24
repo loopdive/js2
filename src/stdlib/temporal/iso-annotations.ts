@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8504 — time zone identifiers and the RFC 9557 annotations that end an ISO 8601 string.
-import { isDigit, isLetter, isLowercaseLetter } from "./ascii.js";
-import { sliceText } from "./intrinsics.js";
+import { isDigit, isLetter, isLowercaseLetter } from "../shared/ascii.js";
+import { sliceText } from "../shared/intrinsics.js";
 import { takeUTCOffset } from "./iso-time-parse.js";
-import { indexOf } from "./lists.js";
+import { indexOf } from "../shared/lists.js";
 import { type TextCursor, atEnd, takeCharacter } from "./text-cursor.js";
 
 /** TimeZoneIANAName: components separated by "/", each a TZLeadingChar and then TZChars. */

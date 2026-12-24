@@ -380,6 +380,8 @@ export class CompilerPool {
       preparedSelfChecks?: boolean;
       /** Static Test262 module dependencies, keyed by pinned virtual path. */
       fixtureFiles?: Record<string, string>;
+      /** (#8894) Literal `import()` fixtures and what they import; null: the file does not exist. */
+      dynamicFixtureFiles?: Record<string, string | null>;
       /** Virtual entry path used to resolve `fixtureFiles` imports. */
       entryFile?: string;
       /** Explicit request for a revalidated entry-only value self-import graph. */
@@ -442,6 +444,7 @@ export class CompilerPool {
         asyncTest: opts.asyncTest || false,
         preparedSelfChecks: opts.preparedSelfChecks || false,
         fixtureFiles: opts.fixtureFiles,
+        dynamicFixtureFiles: opts.dynamicFixtureFiles,
         entryFile: opts.entryFile,
         requiresEntrySelfImportGraph: opts.requiresEntrySelfImportGraph,
         wasmPath: opts.wasmPath,

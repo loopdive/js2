@@ -171,7 +171,7 @@ function importedName(binding: ts.ImportClause | ts.ImportSpecifier): string {
 }
 
 /** The program module `statement` requests, an `import` or `export … from` declaration. */
-function importedModule(
+export function importedModule(
   moduleOf: ModuleOf,
   requestsModule: RequestsModule,
   statement: ts.Statement,
@@ -184,7 +184,7 @@ function importedModule(
 type ResolvedDependencies = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
 /** The program modules each module requests (`moduleRequests`), itself included. */
 type ImportGraph = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
-type ModuleOf = (specifier: ts.Expression | undefined) => ts.SourceFile | undefined;
+export type ModuleOf = (specifier: ts.Expression | undefined) => ts.SourceFile | undefined;
 
 function importGraph(
   sourceFiles: readonly ts.SourceFile[],

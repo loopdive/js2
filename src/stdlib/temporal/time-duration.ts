@@ -3,7 +3,7 @@
 // #8375 — time durations: up to 2^53 seconds in nanoseconds, which one number cannot hold. A duration is a pair of whole
 // seconds and nanoseconds within the second, both of the duration's sign.
 import type { DurationRecord } from "./duration-record.js";
-import { abs, max, sign } from "./mathematical.js";
+import { abs, max, sign } from "../shared/mathematical.js";
 import { type RoundingMode, roundNumberToIncrement } from "./rounding.js";
 import { NANOSECONDS_PER_DAY, SECONDS_PER_DAY, type TimeUnit, nanosecondsPerUnit } from "./units.js";
 

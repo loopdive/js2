@@ -150,7 +150,8 @@ export function irOwnedScriptVarHome(
 /** Exclude forwarding until the public ABI can join imports and re-exports to their source-owned homes (#7685 b). */
 function entryExportsOnlyLocalBindings(checker: ts.TypeChecker, entry: ts.SourceFile): boolean {
   const module = checker.getSymbolAtLocation(entry);
-  if (!module) return false;
+  // (#8894) A Script exports nothing; the modules beside it are those its `import()` loads.
+  if (!module) return true;
   try {
     return checker.getExportsOfModule(module).every((exported) => {
       const target = (exported.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(exported) : exported;

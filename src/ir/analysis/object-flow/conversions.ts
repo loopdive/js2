@@ -1,0 +1,71 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8944) Which objects can be turned into text or a number: only those run a `toString` or `valueOf` that no call in
+// the file spells.
+import { join, type Known, NONE, objectsOf } from "./known.js";
+import { type AbstractObject, type Arguments, argumentsFrom, Cell, type Key } from "./objects.js";
+import type { ProgramFlow } from "./program-flow.js";
+import { isFunction } from "./source-index.js";
+
+/** Methods that only a conversion calls without the file spelling it. */
+export const CONVERSIONS: ReadonlySet<Key> = new Set(["toString", "toLocaleString", "valueOf"]);
+
+/** Properties of built-in objects that hold a number whatever is stored. */
+export const NUMBERS: ReadonlySet<Key> = new Set(["length", "lastIndex"]);
+
+/** Functions that only hand their arguments on, keep them or compare them. For any other, all they get counts. */
+const KEEPS =
+  /^Function\.prototype\.(apply|bind|call)$|^Array\.(isArray|of)$|^Array\.prototype\.(at|concat|every|fill|filter|find|findIndex|forEach|includes|indexOf|lastIndexOf|map|pop|push|reduce|reduceRight|reverse|shift|slice|some|splice|unshift)$|^(Weak)?(Map|Set)(\.prototype\.(add|delete|get|has|set|forEach))?$|^Promise$|^Object\.is$|^Object\.prototype\.(isPrototypeOf|toString|valueOf)$|^Boolean$/;
+
+/** The position of the first argument that is an index, for those of them that take one. */
+const FIRST_INDEX: Readonly<Record<string, number>> = {
+  at: 0,
+  fill: 1,
+  includes: 1,
+  indexOf: 1,
+  lastIndexOf: 1,
+  slice: 0,
+};
+
+/** What the built-in function at `path` converts, or reads the properties of. */
+export function convertedBy(path: string, self: Known, args: Arguments): Known {
+  if (!KEEPS.test(path)) return join(self, argumentsFrom(args, 0));
+  const [, method] = /^Array\.prototype\.(.*)$/.exec(path) ?? [];
+  if (!method) return NONE;
+  // The length of an object that is only like an array can be anything.
+  const likeArray = { types: new Set(objectsOf(self).filter(({ isIterable }) => !isIterable)) };
+  const indexes =
+    method === "splice"
+      ? join(...args.listed.slice(0, 2), args.more ?? NONE)
+      : method in FIRST_INDEX
+        ? argumentsFrom(args, FIRST_INDEX[method]!)
+        : NONE;
+  return join(likeArray, indexes);
+}
+
+export class Conversions {
+  readonly #roots: Cell;
+
+  constructor(private readonly flow: ProgramFlow) {
+    this.#roots = new Cell(flow.growth);
+  }
+
+  add(values: Known): void {
+    this.#roots.add(values);
+  }
+
+  /** What is converted, with all that a built-in could take out of it: what it holds, and what its functions give. */
+  reached(): ReadonlySet<AbstractObject> {
+    const found = new Set(objectsOf(join(this.#roots, this.flow.thrown)));
+    for (const object of found)
+      if (!object.isBuiltIn)
+        for (const held of objectsOf(join(object.held(), this.#resultsOf(object)))) found.add(held);
+    return found;
+  }
+
+  #resultsOf({ origin: { at } }: AbstractObject): Known {
+    if (typeof at === "string" || !isFunction(at)) return NONE;
+    const { contexts, functions } = this.flow;
+    return join(...contexts.each(at, () => (functions.isReached(at) ? functions.activation(at).result : NONE)));
+  }
+}
