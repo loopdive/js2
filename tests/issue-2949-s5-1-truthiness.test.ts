@@ -22,6 +22,7 @@
 // real CodegenContext, in BOTH the gc (fast) and host strategies, asserting
 // JS truthiness across 0 / NaN / "" / null / undefined / {} / "a" / 5.
 
+import { irBool } from "../src/ir/numeric/boolean-brand.js";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
@@ -58,6 +59,7 @@ import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js"
 const identities = createTestIrFunctionIdentityFactory("issue-2949-s5-1-truthiness");
 const F64: IrType = irVal({ kind: "f64" });
 const I32: IrType = irVal({ kind: "i32" });
+const BOOLEAN: IrType = irBool();
 const DYN: IrType = irDynamic();
 
 // ---------------------------------------------------------------------------
@@ -171,11 +173,11 @@ describe("#2949 S5.1 — emitDynTruthy emits a verifier-clean i32 dyn.truthy nod
     const x = b.addParam("x", DYN);
     b.openBlock();
     const t = b.emitDynTruthy(x);
-    expect(b.typeOf(t)).toEqual(I32);
+    expect(b.typeOf(t)).toEqual(BOOLEAN);
     b.terminate({ kind: "return", values: [t] });
     const fn = b.finish();
     const [node] = fn.blocks[0].instrs;
-    expect(node).toMatchObject({ kind: "dyn.truthy", value: x, result: t, resultType: I32 });
+    expect(node).toMatchObject({ kind: "dyn.truthy", value: x, result: t, resultType: BOOLEAN });
     expect(verifyIrFunction(fn)).toEqual([]);
   });
 

@@ -19,7 +19,6 @@
  */
 import { partOf } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
-import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
@@ -29,7 +28,6 @@ import { classDefinitionExpressions, directFunctionKey } from "./class-definitio
 import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
 import { classHeritage, evaluatedKey, isClassDefinition, isErasedField } from "../../shared/class-syntax.js";
 import { rejectsLiteralEvalText } from "../eval/literal-dynamic-code.js";
-import { refersToPrivateName } from "../../shared/private-names.js";
 import type { IrClassId } from "../identity.js";
 import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { exportsClass, readsAfterDefinition, symbolReads } from "./class-binding-reads.js";
@@ -204,10 +202,7 @@ const unitsOnly = (
 function memberRefusal(member: ts.ClassElement): string | undefined {
   if (ts.isSemicolonClassElement(member) || ts.isIndexSignatureDeclaration(member)) return undefined;
   if (ts.isPropertyDeclaration(member)) return isErasedField(member) ? undefined : fieldRefusal(member);
-  if (ts.isClassStaticBlockDeclaration(member))
-    return anyNode(member.body, declaresResources)
-      ? "a `using` declaration in a static block"
-      : initializerRefusal(member.body, "a static block");
+  if (ts.isClassStaticBlockDeclaration(member)) return initializerRefusal(member.body, "a static block");
   if (!ts.isMethodDeclaration(member) && !ts.isAccessor(member) && !ts.isConstructorDeclaration(member))
     return `a ${ts.SyntaxKind[member.kind]}`;
   if (!member.body) return undefined;
@@ -227,9 +222,7 @@ function keyRefusal(name: ts.PropertyName): string | undefined {
   const key = evaluatedKey(name);
   if (!key) return undefined;
   // (#8159) The inventory owns a function made inside a key's expression by the class, which is no unit to lift it in.
-  if (holds(name, ts.isFunctionLike) && !directFunctionKey(key)) return "a computed key that makes a function";
-  // (#8385) The class's record, which a private name is read from, is no binding of the code that evaluates a key.
-  return refersToPrivateName(name) ? "a private name in a computed key" : undefined;
+  return holds(name, ts.isFunctionLike) && !directFunctionKey(key) ? "a computed key that makes a function" : undefined;
 }
 
 /**
@@ -240,10 +233,6 @@ function fieldRefusal(field: ts.PropertyDeclaration): string | undefined {
   if (ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Accessor) return "an auto-accessor";
   return keyRefusal(field.name) ?? (field.initializer && initializerRefusal(field.initializer, "a field initializer"));
 }
-
-/** A `using` declaration, which no lowering of a static block disposes yet. */
-const declaresResources = (node: ts.Node): boolean =>
-  ts.isVariableDeclarationList(node) && isResourceDeclarationList(node);
 
 /** A direct `eval` that may run its text. (#8949) One whose text PerformEval rejects throws the SyntaxError anywhere. */
 const runsEvalText = (node: ts.Node): boolean => isDirectEvalCall(node) && !rejectsLiteralEvalText(node);
