@@ -217,6 +217,13 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.resize-array-buffer": declaration("js.object.resize-array-buffer", [EXTERNAL, FLAGS], []),
   "js.object.view-tracks-length": declaration("js.object.view-tracks-length", [EXTERNAL], [BOOLEAN]),
   "js.object.view-fixed-length": declaration("js.object.view-fixed-length", [EXTERNAL], [BOOLEAN]),
+  // (#8929) A SharedArrayBuffer of a checked byte length and maximum, as the resizable ArrayBuffer's, and its growth.
+  "js.object.create-growable-shared-array-buffer": declaration(
+    "js.object.create-growable-shared-array-buffer",
+    [FLAGS, FLAGS],
+    [EXTERNAL],
+  ),
+  "js.object.grow-shared-array-buffer": declaration("js.object.grow-shared-array-buffer", [EXTERNAL, FLAGS], []),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
   // index of the live entry whose key is SameValue to one (negative for none), the next live index at or after one (-1
   // at the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry where the
@@ -264,6 +271,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8565) A new pending DisposableStack over its resources (`null`: none), whether one is disposed, its resources,
   // the write of them with a new one on top, and their removal, which leaves the stack disposed.
   "js.object.create-disposable-stack": declaration("js.object.create-disposable-stack", [EXTERNAL], [EXTERNAL]),
+  // (#8898) An AsyncDisposableStack alike, of the same slots.
+  "js.object.create-async-disposable-stack": declaration(
+    "js.object.create-async-disposable-stack",
+    [EXTERNAL],
+    [EXTERNAL],
+  ),
   "js.object.disposable-stack-disposed": declaration("js.object.disposable-stack-disposed", [EXTERNAL], [BOOLEAN]),
   "js.object.disposable-stack-capability": declaration("js.object.disposable-stack-capability", [EXTERNAL], [EXTERNAL]),
   "js.object.dispose-capability-resources": declaration(

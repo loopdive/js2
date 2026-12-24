@@ -1,15 +1,14 @@
 //| A type without a note is proven by the compiler alone.
 // Proven, inferred, annotated and open types side by side.
-export function area(width: number, height: number): number { //| area(): from TypeScript
+export function area(width: number, height: number): number { //| area(): from TypeScript, the file shows it too
                                                       //| width: annotated, not proven
                                                       //| height: annotated, not proven
-  const size: number = width * height;                //| size: from TypeScript
+  const size: number = width * height;                //| size: from TypeScript, the file shows it too
   return size;
 }
 
 function pad(text: string, width: number): string {   //| pad(): known, but held as any
                                                       //| text: known, but held as any
-                                                      //| width: known, but held as any
   let out: string = text;                             //| out: known, but held as any
   while (out.length < width) out = " " + out;
   return out;
@@ -23,9 +22,8 @@ function parse(value: string): number | string {      //| parse(): one of these,
 
 function limitOf(options: any, scale: number): number | string { //| limitOf(): one of these, held as any
                                                       //| options: any in the source, holds Record<string, any>
-                                                      //| scale: known, but held as any
   const limit: number = options.limit;                //| limit: known, but held as any
-  const id: string = scale + "#";                     //| id: known, but held as any
+  const id: string = scale + "#";
   return limit ? limit : id;
 }
 

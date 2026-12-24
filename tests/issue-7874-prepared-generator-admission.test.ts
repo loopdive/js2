@@ -59,14 +59,10 @@ numbers();`,
   );
 
   it(
-    "a body the producer cannot represent is refused by name: by the producer, or as the generator's abort body at its call",
+    "a body the producer cannot represent is refused by name, or as the generator's abort body at its call",
     async () => {
-      // (#8125) The producer runs on the body unit as it is lowered, so its refusal is the declaration's, by name.
-      expect(await abortBodies(`export function* g() { yield "a" === "b"; } g();`)).toEqual([
-        "g: ir/from-ast: g__generator: the generator producer cannot represent its body",
-      ]);
-      const sent = `export function* g() { yield arguments[0 + 0]; }`;
-      const name = "ir/from-ast: a generator's arguments object (g)";
+      const sent = `export function* g() { yield arguments; eval("1"); }`;
+      const name = "ir/from-ast: arguments object beyond arguments.length (g)";
       expect(await refusal(`${sent} g();`)).toContain(name);
       // A lowering refusal the generator owns leaves it without a frame, as before #7874: the program compiles, a
       // program that never calls the generator runs to its end, and the call is the abort.
@@ -95,11 +91,10 @@ if (count !== 1) throw 1;`),
   );
 
   it(
-    "an async generator keeps its presentation refusal; (#8038) a sync one that is not an export is a function value",
+    "an exported async generator (#8900) and a sync one that is not an export (#8038) are function values",
     async () => {
-      const presentation = "complete synchronous numeric or Boolean function declarations are required";
       expect(await runPrepared(`function* g() { yield 1; } g();`)).toBe("returned");
-      expect(await refusal(`export async function* g() { yield 1; } g();`)).toContain(presentation);
+      expect(await runPrepared(`export async function* g() { yield 1; } g();`)).toBe("returned");
     },
     SLOW,
   );

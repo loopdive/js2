@@ -1,7 +1,8 @@
 ---
 id: 8933
 title: "A typed closure that assigns to its own parameter crashes the compiler"
-status: ready
+status: done
+completed: 2026-12-24
 created: 2026-12-24
 updated: 2026-12-24
 priority: high
@@ -59,3 +60,16 @@ value, so the write finds no slot.
 1. Every row of the table answers as Node does, on both backends.
 2. A closure that captures a parameter which another closure writes also answers as Node does.
 3. Programs without a written closure parameter keep their bytes.
+
+## Result (2026-12-24)
+
+`liftClosureBody` found the written parameters of every closure but gave a slot only to those of two callers; it now does so for
+all. `liftNestedFunction` asks `functionMutations` as `lowerFunctionAstToIr` does and stores through the same
+`lowerMutableParameterStorage`.
+
+A written parameter of type `string` or of an object type no longer crashes the compiler, but is refused by name, as in a top-level function: `mutable
+parameter "x" has no slot representation`. A typed text variable that changes has the same gap, so it is not one of closures.
+
+Test: `tests/issue-8933-written-closure-parameter.test.ts`: six programs on both backends against Node, a parameter that a closure
+inside shares and a captured one among them, and three whose block declares a variable of the parameter's name: that is no
+write of the parameter (`functionMutations`), which also spares a top-level function its slot.

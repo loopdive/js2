@@ -203,6 +203,7 @@ import type { NativeObjectStorageReservations } from "./native-object-storage.js
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 import { reserveStringCase, fillStringCase } from "./native-string-case.js";
+import { decimalScale } from "./native-decimal-binary64.js";
 import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
 import {
   adoptRegExpMatcher,
@@ -490,13 +491,21 @@ type Row =
       /** (#7350 B3e) The realm string literals the bound function reads beyond the catalog's (an error's name). */
       readonly literals?: readonly string[];
     };
-/** The realm string literals RegExpBuiltinExec reads: the `lastIndex` key and its errors' messages and name. */
+/** The realm string literals the VM reads: the `lastIndex` key and its errors' messages and name. */
 const REGEXP_MATCH_LITERALS = [
   "lastIndex",
   "Cannot assign to read only property 'lastIndex'",
   "RegExp exceeded the native step budget",
   "RangeError",
 ];
+/** The row of the VM's callable `name`, whose body reads the string literals `more` too. */
+const regexpVmRow = (
+  name: "match" | "exec" | "split" | "global" | "replace",
+  more: readonly string[] = [],
+): Extract<Row, { readonly binds: unknown }> => ({
+  binds: ({ regexpMatch }) => regexpMatch?.[name] ?? fail(`missing RegExp VM ${name}`),
+  literals: [...REGEXP_MATCH_LITERALS, ...more],
+});
 /** (#7574, #7710) The row of an own-key list `contract`, a fresh realm array of the object's keys. */
 const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
@@ -634,26 +643,12 @@ const ROWS = {
       });
     },
   },
-  "js.object.regexp-match": {
-    binds: ({ regexpMatch }) => regexpMatch?.match ?? fail("missing RegExp VM"),
-    literals: REGEXP_MATCH_LITERALS,
-  },
+  "js.object.regexp-match": regexpVmRow("match"),
   // (#7715) The match Array's own keys beyond its indices.
-  "js.object.regexp-exec": {
-    binds: ({ regexpMatch }) => regexpMatch?.exec ?? fail("missing RegExp VM"),
-    literals: [...REGEXP_MATCH_LITERALS, "index", "input", "groups"],
-  },
-  "js.object.regexp-split": {
-    binds: ({ regexpMatch }) => regexpMatch?.split ?? fail("missing RegExp split VM"),
-    literals: REGEXP_MATCH_LITERALS,
-  },
-  "js.object.regexp-global": {
-    binds: ({ regexpMatch }) => regexpMatch?.global ?? fail("missing RegExp VM"),
-  },
-  "js.object.regexp-replace": {
-    binds: ({ regexpMatch }) => regexpMatch?.replace ?? fail("missing RegExp VM"),
-    literals: REGEXP_MATCH_LITERALS,
-  },
+  "js.object.regexp-exec": regexpVmRow("exec", ["index", "input", "groups"]),
+  "js.object.regexp-split": regexpVmRow("split"),
+  "js.object.regexp-global": regexpVmRow("global"),
+  "js.object.regexp-replace": regexpVmRow("replace"),
   // (#7732) The BigInt family's rows over the realm's carriers (`bigint-realm-bodies.ts`).
   "js.object.bigint-from-string": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
@@ -896,13 +891,11 @@ const ROWS = {
   },
   "js.object.parse-float": {
     signature: { params: [EXTERNREF], results: [F64] },
-    body: (dependencies, tx) => {
-      const { powerArray, powerGlobal } = dependencies.scanner;
-      return buildParseFloatDefinition({
+    body: (dependencies, tx) =>
+      buildParseFloatDefinition({
         ...flatStringBindings(dependencies, tx),
-        powerResources: { arrayTypeIndex: powerArray.typeIndex, globalIndex: tx.physicalIndex(powerGlobal) },
-      });
-    },
+        scale: decimalScale(dependencies.scanner.decimal),
+      }),
   },
   // (#8400) Annex B escape / unescape of a string the IR has already converted (ToString).
   "js.object.escape": {
@@ -1469,7 +1462,7 @@ const ownedHelpers = ({
   toPropertyDescriptor,
 }: Owner): readonly FunctionReservation[] => [
   ...helpers.values(),
-  ...(json ? [...Object.values(json.f), ...Object.values(json.decimal), ...Object.values(json.reviver.f)] : []),
+  ...(json ? [...Object.values(json.f), ...Object.values(json.reviver.f)] : []),
   ...(casing?.functions ?? []),
   ...(random ? [random.next] : []),
   ...(toPropertyDescriptor ? [toPropertyDescriptor] : []),
@@ -1477,7 +1470,7 @@ const ownedHelpers = ({
 /** Physical types allocated only by the requested JSON and String algorithms. */
 export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
   const { json, casing } = requireOwner(tx, pack);
-  return [...(json ? [json.cursor, json.limbs, json.reviver.record] : []), ...(casing ? [casing.array] : [])];
+  return [...(json ? [json.cursor, json.reviver.record] : []), ...(casing ? [casing.array] : [])];
 }
 
 export function nativeSourceObjectGlobals(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {

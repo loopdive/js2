@@ -29,7 +29,7 @@ import {
 import type { CodeStrictness } from "../from-ast.js";
 import type { SourceGoalPlan, TopLevelThisPlan } from "../functions/this-binding.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
-import { usesLiteralHome } from "../objects/literal-super.js";
+import { usesSuperProperty } from "../objects/super-syntax.js";
 import { programObjects, type ProgramLane } from "../objects/source-plain-objects.js";
 import { callsBuiltinsThroughValues, type ProgramObjects } from "../program/dynamic-value-kinds.js";
 import { foldsBuiltinMember, mayWriteGlobalKey, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
@@ -40,7 +40,7 @@ import { isLibrarySource, perPart } from "../realm-library/program-parts.js";
 interface ProgramFacts {
   /**
    * What the program's realm and objects hold: a consumer takes its library's. `ProgramObjects` also says what the
-   * sources do that the realm cannot serve (`regexpUnbuiltMatchParts`, a `Symbol` it does not hold): there a consumer
+   * sources do that the realm cannot serve (a `Symbol` it does not hold): there a consumer
    * answers for itself.
    */
   readonly held: ProgramObjects;
@@ -120,7 +120,7 @@ export const boundCodeStrictness =
       functionCodeStrict !== undefined &&
       isReceiverBindingFunction(code) &&
       !receiverFree(code) &&
-      (readsAmbientThisGlobal(code) || usesLiteralHome(code))
+      (readsAmbientThisGlobal(code) || usesSuperProperty(code))
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
   };

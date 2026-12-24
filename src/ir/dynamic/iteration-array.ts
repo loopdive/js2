@@ -18,46 +18,30 @@ export interface IterationSteps {
   readonly value: (at: () => IrValueId) => IrValueId;
 }
 
-/** Collect values as own data properties, bypassing inherited index setters for both rest and spread. */
-export function iterationArray(builder: IrFunctionBuilder) {
-  const zero = builder.emitConst({ kind: "f64", value: 0 }, F64);
+/**
+ * A rest element (§8.6.2 BindingRestElement): a new realm array of the values the steps from position `from` on yield,
+ * each one created as an own data property (CreateDataPropertyOrThrow), so a setter on %Array.prototype% is not called.
+ */
+export function arrayRest(steps: IterationSteps, from: number, builder: IrFunctionBuilder): IrValueId {
+  const number = (value: number) => builder.emitConst({ kind: "f64", value }, F64);
+  const zero = number(0);
   const rest = builder.emitCall(irRuntimeFuncRef(ARRAY_LITERAL_HELPER), [zero], irDynamic())!;
   const count = builder.declareSlot("__iteration_count", { kind: "f64" });
   builder.emitSlotWrite(count, zero);
+  const countPlus = (value: number) => builder.emitBinary("f64.add", builder.emitSlotRead(count), number(value), F64);
+  const position = () => countPlus(from);
 
-  /** `value` created at the count, which the caller then moves. */
-  const create = (value: IrValueId) => {
-    const element = builder.emitCoerceToExternref(value);
-    builder.emitCall(
-      irIntrinsicFuncRef("js.object.create-index"),
-      [builder.emitCoerceToExternref(rest), builder.emitSlotRead(count), element],
-      null,
-    );
-  };
-  const advance = () => {
-    const one = builder.emitConst({ kind: "f64", value: 1 }, F64);
-    builder.emitSlotWrite(count, builder.emitBinary("f64.add", builder.emitSlotRead(count), one, F64));
-  };
-  const append = (value: IrValueId) => {
-    create(value);
-    advance();
-  };
-  const consume = (steps: IterationSteps, from = 0) => {
-    const position = () =>
-      builder.emitBinary(
-        "f64.add",
-        builder.emitSlotRead(count),
-        builder.emitConst({ kind: "f64", value: from }, F64),
-        F64,
-      );
-    let condValue!: IrValueId;
-    const cond = builder.collectBodyInstrs(() => {
-      condValue = steps.step(position);
-    });
-    // The count moves in the loop's update (main's #8344).
-    const body = builder.collectBodyInstrs(() => create(steps.value(position)));
-    const update = builder.collectBodyInstrs(advance);
-    builder.emitForLoop({ cond, condValue, body, update, loopLabel: builder.freshLoopLabel() });
-  };
-  return { array: rest, append, consume, length: () => builder.emitSlotRead(count) };
+  let condValue!: IrValueId;
+  const cond = builder.collectBodyInstrs(() => {
+    condValue = steps.step(position);
+  });
+  const body = builder.collectBodyInstrs(() => {
+    const element = builder.emitCoerceToExternref(steps.value(position));
+    const array = builder.emitCoerceToExternref(rest);
+    builder.emitCall(irIntrinsicFuncRef("js.object.create-index"), [array, builder.emitSlotRead(count), element], null);
+  });
+  // The count moves in the loop's update (main's #8344).
+  const update = builder.collectBodyInstrs(() => builder.emitSlotWrite(count, countPlus(1)));
+  builder.emitForLoop({ cond, condValue, body, update, loopLabel: builder.freshLoopLabel() });
+  return rest;
 }

@@ -375,6 +375,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%PromiseThrowerFunctions%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
+      // (#8847) RegExp.escape
+      "%RegExp.escape%",
       "%RegExp.prototype.exec%",
       "%RegExp.prototype.test%",
       "%RegExp.prototype.compile%",
@@ -434,17 +436,21 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakSet.prototype.has%",
       "%WeakSet.prototype.add%",
       // (#8358, #8371) Iterator.prototype's helpers, %Iterator%'s statics and the two accessors' getters
+      "%IteratorPrototype.chunks%",
       "%IteratorPrototype.drop%",
       "%IteratorPrototype.every%",
       "%IteratorPrototype.filter%",
       "%IteratorPrototype.find%",
       "%IteratorPrototype.flatMap%",
       "%IteratorPrototype.forEach%",
+      "%IteratorPrototype.includes%",
+      "%IteratorPrototype.join%",
       "%IteratorPrototype.map%",
       "%IteratorPrototype.reduce%",
       "%IteratorPrototype.some%",
       "%IteratorPrototype.take%",
       "%IteratorPrototype.toArray%",
+      "%IteratorPrototype.windows%",
       "%Iterator.from%",
       "%Iterator.concat%",
       "%get IteratorPrototype.constructor%",
@@ -602,11 +608,15 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get RegExp[@@species]%",
       "%get Set[@@species]%",
       "%get TypedArray[@@species]%",
-      // (#8365) SharedArrayBuffer's species, itself, and its prototype's getter and slice
+      // (#8365) SharedArrayBuffer's species, itself, and its prototype's getters ((#8929) `growable`, `maxByteLength`),
+      // slice and grow
       "%get SharedArrayBuffer[@@species]%",
       "%SharedArrayBuffer%",
       "%get SharedArrayBuffer.prototype.byteLength%",
+      "%get SharedArrayBuffer.prototype.growable%",
+      "%get SharedArrayBuffer.prototype.maxByteLength%",
       "%SharedArrayBuffer.prototype.slice%",
+      "%SharedArrayBuffer.prototype.grow%",
       // (#8540) the Atomics functions
       "%Atomics.add%",
       "%Atomics.and%",
@@ -639,6 +649,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#8653) the arrays of BigInt elements
       "%BigInt64Array%",
       "%BigUint64Array%",
+      // (#8898) AsyncDisposableStack
+      "%AsyncDisposableStack%",
+      "%AsyncDisposableStack.prototype.adopt%",
+      "%AsyncDisposableStack.prototype.defer%",
+      "%AsyncDisposableStack.prototype.disposeAsync%",
+      "%AsyncDisposableStack.prototype.move%",
+      "%AsyncDisposableStack.prototype.use%",
+      "%get AsyncDisposableStack.prototype.disposed%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

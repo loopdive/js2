@@ -44,6 +44,7 @@
  */
 import { isStrictContext } from "./is-strict-function.js";
 import { isVarDeclarationList } from "./var-declaration-lists.js";
+import { isFunctionConstructor } from "./new-target-reads.js";
 import { opensVarScope } from "./var-scopes.js";
 import { ts } from "../ts-api.js";
 
@@ -681,9 +682,8 @@ function outerBlockDeclaresFunction(declaration: ts.FunctionDeclaration, varScop
 function writesVar(declaration: ts.FunctionDeclaration, varScope: ts.Node): boolean {
   const name = declaration.name!.text;
   return (
+    isFunctionConstructor(declaration) &&
     !isStrictContext(declaration.parent) &&
-    !declaration.asteriskToken &&
-    !(ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) &&
     !outerBlockDeclaresFunction(declaration, varScope) &&
     !hasInterveningLexicalBinder(declaration.parent, name, varScope) &&
     !listBindsLexically(scopeStatements(varScope), name) &&

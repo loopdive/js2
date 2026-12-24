@@ -7,6 +7,7 @@
 // importing the shared predicate helpers.
 import { ts, forEachChild } from "../../ts-api.js";
 import { annexBBlockFunctions, enclosingVarScope } from "../../shared/annexb-block-functions.js";
+import { isFunctionConstructor } from "../../shared/new-target-reads.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { EarlyErrorContext } from "./context.js";
 import {
@@ -15,7 +16,6 @@ import {
   collectSwitchClauseLexicalNames,
   collectStatementListBoundNames,
   findNameReference,
-  hasAsyncModifier,
   isStrictMode,
 } from "./predicates.js";
 
@@ -272,7 +272,7 @@ export function checkSwitchCaseLexicalDuplicates(ctx: EarlyErrorContext, caseBlo
         // Annex B §B.3.3.5 (the switch twin of the Block rule above): a
         // sloppy CaseBlock tolerates duplicates bound only by plain
         // FunctionDeclarations.
-        const isPlain = stmt.asteriskToken === undefined && !hasAsyncModifier(stmt);
+        const isPlain = isFunctionConstructor(stmt);
         if (lexNames.has(name)) {
           if (!(isPlain && fnOnlyNames.has(name) && !isStrictMode(stmt.name))) {
             ctx.addError(stmt.name, `Cannot redeclare block-scoped variable '${name}'`);

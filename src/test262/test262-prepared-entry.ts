@@ -8,7 +8,6 @@ import {
 } from "../compiler/realm-library-supply.js";
 import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
-import { numberParameters } from "../ir/functions/number-parameters.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import {
   multiFileScriptKind,
@@ -39,11 +38,13 @@ import {
 } from "../ir/eval/literal-dynamic-code.js";
 import { failResult } from "../compiler/output.js";
 import { normalizeScriptHtmlLikeComments } from "../compiler/html-like-comments.js";
+import { STANDALONE_SOURCE_ANALYSIS } from "../compiler/prepared-source-analysis.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
+import { type LocatePlace, type UnsupportedCode, UnsupportedThrows } from "../ir/control-flow/unsupported-throws.js";
 
 type DeadBindingElision = typeof elideDeadBindings;
-type UnlowerableBodies = "abort" | "refuse";
+type UnlowerableBodies = "abort" | "refuse" | "throw";
 
 export interface RequiredPreparedRequest {
   readonly kind: "prepared-program-required";
@@ -60,6 +61,12 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly moduleGoal?: boolean;
   /** (#8894) The modules only an `import()` loads, by file name: startup does not run them. */
   readonly importableModules?: Record<string, string>;
+  /**
+   * (#9021) `"throw"`: code that cannot be compiled throws a catchable Error when it is reached, and
+   * {@link requiredPreparedUnsupportedCode} lists it. Omitted, it ends the program, so that no test262 or benchmark
+   * verdict counts it as compiled.
+   */
+  readonly unsupportedCode?: "throw";
 }
 export interface RequiredPreparedEmissionObservation {
   readonly schema: "test262-required-prepared-emission-v1";
@@ -332,6 +339,7 @@ interface ResultRecord {
   readonly hostImportInventory?: NonNullable<CompileResult["hostImportInventory"]>;
   readonly abortBodies?: readonly AbortBodyRow[];
   readonly abortSites?: readonly AbortSiteRow[];
+  readonly unsupportedCode?: readonly UnsupportedCode[];
 }
 const results = new WeakMap<CompileResult, ResultRecord>();
 function current(result: CompileResult): ResultRecord | undefined {
@@ -385,6 +393,10 @@ export function requiredPreparedAbortBodies(result: CompileResult): readonly Abo
  */
 export function requiredPreparedAbortSites(result: CompileResult): readonly AbortSiteRow[] | undefined {
   return current(result)?.abortSites;
+}
+/** (#9021) The places of a program compiled with `unsupportedCode: "throw"` that throw because they are not supported. */
+export function requiredPreparedUnsupportedCode(result: CompileResult): readonly UnsupportedCode[] | undefined {
+  return current(result)?.unsupportedCode;
 }
 /** Only the shared compiler's real syntax/early branch can supply this observation. */
 export function requiredPreparedFrontendFailure(result: CompileResult): RequiredPreparedFrontendFailure | undefined {
@@ -519,7 +531,8 @@ function present(
   options: Test262CompileOptions,
   singleSource = false,
   elide: DeadBindingElision = elideDeadBindings,
-  unlowerableBodies: UnlowerableBodies = "abort",
+  unlowerableBodies: UnlowerableBodies = options.unsupportedCode ?? "abort",
+  located?: LocatePlace,
 ): CompileResult {
   const importable = importableNames(options.importableModules);
   const exactFiles = sourceGraph({ ...files, ...options.importableModules }, entryFile);
@@ -552,15 +565,9 @@ function present(
       {
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
-        // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
-        jsDocIsComment: standalone,
-        requireIsOrdinary: standalone,
-        // (#8886) An unannotated parameter is the dynamic value there, unless every call passes a number.
-        numberParameters: standalone ? numberParameters : undefined,
-        fixedWidthTypes: standalone,
         moduleGoal: options.moduleGoal || importable,
-        // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
-        platform: options.platform ?? (standalone ? "none" : undefined),
+        ...(standalone ? STANDALONE_SOURCE_ANALYSIS : {}),
+        ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
     );
@@ -614,7 +621,7 @@ function present(
       "prepared-reserved-dynamic-function-prefix",
       "identifier uses the reserved dynamic-function prefix",
     );
-  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval, importable };
+  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, located, isolatedEval, importable };
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
   if (singleSource && options.realmLibraries)
     libraries = demandedLibraries(options.realmLibraries, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
@@ -633,6 +640,7 @@ interface PresentRequest {
   readonly singleSource: boolean;
   readonly profile: ReturnType<typeof resolveCompileTargetProfile>;
   readonly unlowerableBodies: UnlowerableBodies;
+  readonly located?: LocatePlace;
   /** The modules only an `import()` loads. */
   readonly importable: ReadonlySet<string>;
   /** The discovery's `allowPublication`: pairing numbers the entry's sites by the same rules. */
@@ -655,7 +663,7 @@ function withoutSloppyDuplicateParameters(ast: MultiTypedAST, rows: readonly Lit
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
-  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval, importable }: PresentRequest,
+  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, located, isolatedEval, importable }: PresentRequest,
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
@@ -692,7 +700,8 @@ function presentAnalyzed(
   const importableModules = ast.sourceFiles.filter(({ fileName }) => importable.has(normalizeMultiFileName(fileName)));
   const errors: CompileError[] = [];
   // This entry measures how far the path reaches: a body it cannot lower aborts when run instead of refusing all.
-  const abortBodies = unlowerableBodies === "abort" ? new AbortBodies() : undefined;
+  const throws = unlowerableBodies === "throw" ? new UnsupportedThrows(located) : undefined;
+  const abortBodies = throws ?? (unlowerableBodies === "abort" ? new AbortBodies() : undefined);
   const outcome = runPreparedIrPipelinePresentation(
     {
     // The gates run under the entry's goal. The modules have passed them under their own (`linkedGraph`).
@@ -802,19 +811,23 @@ function presentAnalyzed(
           abortSites: freezePreparedIrValue(abortBodies.sites()) as readonly AbortSiteRow[],
         }
       : {}),
+    ...(throws && {
+      unsupportedCode: freezePreparedIrValue(throws.unsupported()) as readonly UnsupportedCode[],
+    }),
   });
   return result;
 }
 
 /**
  * `elide` and `unlowerableBodies` are test seams only: a test passes the identity to compare the gate's verdict without
- * the elision, and "refuse" to compare the program's refusal without abort bodies.
+ * the elision, and "refuse" to compare the program's refusal without abort bodies. A program picks
+ * `"throw"` with the option `unsupportedCode`.
  */
 export async function compile(
   source: string,
   options?: Test262CompileOptions,
   elide: DeadBindingElision = elideDeadBindings,
-  unlowerableBodies: UnlowerableBodies = "abort",
+  unlowerableBodies?: UnlowerableBodies,
 ): Promise<CompileResult> {
   if (!selected(options)) return legacy.compile(source, options);
   const captured = strictOptions(undefined, options);
@@ -823,13 +836,15 @@ export async function compile(
   const file = captured.fileName ?? "input.ts";
   return present({ [file]: source }, file, captured, true, elide, unlowerableBodies);
 }
+/** `located`: the user's places in what `unsupportedCode` throws and lists. No option, because options are data only. */
 export async function compileMulti(
   files: Record<string, string>,
   entryFile: string,
   options?: Test262CompileOptions,
+  located?: LocatePlace,
 ): Promise<CompileResult> {
   if (!selected(options)) return legacy.compileMulti(files, entryFile, options);
-  return present(files, entryFile, strictOptions(undefined, options));
+  return present(files, entryFile, strictOptions(undefined, options), false, undefined, undefined, located);
 }
 /** Strict calls reanalyze the complete graph; no stale per-unit preparation is reused. */
 export function createIncrementalCompiler(defaultOptions?: Test262CompileOptions): {

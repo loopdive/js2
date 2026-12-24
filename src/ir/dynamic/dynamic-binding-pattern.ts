@@ -7,7 +7,7 @@
 // it runs the iteration's steps (`dynamic-iteration.ts`), which close the iterator. (#8113) An assignment pattern
 // (§13.15.5) runs the same walk over its own shape (`destructuring-pattern-shape.ts`). from-ast owns the leaves'
 // references and stores and the lowering of an initializer or a computed key.
-import { iterationArray, type IterationSteps } from "./iteration-array.js";
+import { arrayRest, type IterationSteps } from "./iteration-array.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../../shared/contracts/dynamic-for-of-helper.js";
 import { ts } from "../../ts-api.js";
 import type { BindingLeaf } from "../bindings/binding-pattern-plan.js";
@@ -28,6 +28,7 @@ import {
 import { iterateDynamic } from "./dynamic-iteration.js";
 import { dynamicIndexRead } from "./dynamic-member-keys.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { phase1PropertyName } from "../../shared/property-key-fold.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { declareDynamicSlot, type SlotContext } from "../functions/closure-captures.js";
@@ -196,16 +197,6 @@ function arrayIteratorStep(array: IrValueId, done: number, index: IrValueId, bui
   return live;
 }
 
-/**
- * A rest element (§8.6.2 BindingRestElement): a new realm array of the values the remaining steps yield, each one
- * created as an own data property (CreateDataPropertyOrThrow), so a setter on %Array.prototype% is not called.
- */
-function arrayRest(steps: IterationSteps, from: number, builder: IrFunctionBuilder): IrValueId {
-  const rest = iterationArray(builder);
-  rest.consume(steps, from);
-  return rest.array;
-}
-
 /** A pattern's rest element, where it has one: its target stores what `read` collects. */
 function lowerRest<Pattern, Leaf>(
   rest: PatternTarget<Pattern, Leaf> | undefined,
@@ -249,12 +240,12 @@ function propertyKey(name: ts.PropertyName, host: DynamicPatternHost<unknown>): 
       type.tag !== JS_TAG_IDS.Function;
     return primitive ? value : host.builder.emitCall(irRuntimeFuncRef(EVALUATED_KEY_HELPER), [value], irDynamic())!;
   }
-  if (!ts.isIdentifier(name) && !ts.isStringLiteral(name) && !ts.isNumericLiteral(name))
+  const text = phase1PropertyName(name);
+  if (text === null)
     demoteToLegacy(
       "destructuring-param-complex",
       `ir/from-ast: object pattern key kind ${ts.SyntaxKind[name.kind]} (${host.funcName})`,
     );
-  const text = ts.isNumericLiteral(name) ? String(Number(name.text)) : name.text;
   return host.builder.emitBox(host.builder.emitStringConst(text), irDynamic(JS_TAG_IDS.String));
 }
 

@@ -1,7 +1,7 @@
              all  proven  TypeScript  annotation  known, unused  partly known  open  never reached  any in source
-parameters     8       0           0           2              5             0     0              0              1
+parameters     8       2           0           2              3             0     0              0              1
 results        5       0           1           0              2             2     0              0              0
-variables      8       1           2           0              4             1     0              0              0
-expressions   50      20           4           2             20             4     0              0              0
+variables      8       2           2           0              3             1     0              0              0
+expressions   50      25           3           2             16             4     0              0              0
 
-2 of the types from TypeScript also follow from the file, without TypeScript.
+6 of the types from TypeScript also follow from the file, without TypeScript.

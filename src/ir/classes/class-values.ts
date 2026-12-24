@@ -45,7 +45,15 @@ import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js"
 import { emitComputedElementKey, emitPropertyKey } from "../objects/element-key.js";
 import { emitRecord, setRecordSlot } from "../objects/realm-record.js";
 import { instanceInitializerName, runInitializer, type ClassInitializer } from "./class-initializer-units.js";
-import { classRecordContract, holdsClassRecord, keepClassOfRecord, takesClassRecord } from "./class-record.js";
+import {
+  classRecordContract,
+  classRecordName,
+  holdsClassRecord,
+  keepClassOfRecord,
+  keepPrototypeOfRecord,
+  readsHome,
+  takesClassRecord,
+} from "./class-record.js";
 import { DERIVED_FRAME, derivedConstructorContract } from "./derived-constructors.js";
 import { privateMethodSlot } from "./private-elements.js";
 import {
@@ -226,20 +234,23 @@ function defineClass(
   const elements = node.members.filter(isClassElement).filter((member) => !isPrivateMethod(member));
   // A value id of 0 is a value: the first one a module-init chunk makes.
   const derived = heritage !== undefined;
+  const isHome = readsHome(node, "instance");
   const homes = {
     constructor: elements.some(isStaticElement) || derived ? b.emitCoerceToExternref(classValue) : undefined,
     prototype:
-      elements.every(isStaticElement) && !derived
+      elements.every(isStaticElement) && !derived && !isHome
         ? undefined
         : b.emitCoerceToExternref(
             b.emitDynMemberGet(classValue, b.emitBox(b.emitStringConst("prototype"), irDynamic(JS_TAG_IDS.String))),
           ),
   };
+  if (isHome) keepPrototypeOfRecord(b, record!, homes.prototype!);
   if (derived)
     b.emitCall(irRuntimeFuncRef(CLASS_HERITAGE_HELPER), [heritage, homes.prototype!, homes.constructor!], DYNAMIC);
+  const keys = record === undefined ? cx : recordScope(cx, node, record);
   for (const member of node.members) {
     const fieldKey = record !== undefined && evaluatedFieldKey(member);
-    if (fieldKey) setRecordSlot(b, record, fieldKeySlot(node, member), emitPropertyKey(cx, fieldKey));
+    if (fieldKey) setRecordSlot(b, record, fieldKeySlot(node, member), emitPropertyKey(keys, fieldKey));
     if (!isClassElement(member)) continue;
     const functionObject = (functionName?: IrValueId) => {
       const element = sourceCallable(cx, member, takesClassRecord(member, true) ? { record } : undefined);
@@ -251,7 +262,7 @@ function defineClass(
     }
     const home = homes[isStaticElement(member) ? "constructor" : "prototype"]!;
     const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
-    const key = elementKey(cx, member);
+    const key = elementKey(keys, member);
     const callable = functionObject(key.functionName);
     defineElement(b, home, key.value, { field, value: callable, enumerable: false });
   }
@@ -259,6 +270,13 @@ function defineClass(
   const initializer = own.callable.initializers?.static ?? initializerClosure(cx, { node, placement: "static" });
   if (initializer !== undefined) runInitializer(b, initializer, classValue, record);
   return classValue;
+}
+
+/** (#9031) The scope a class's computed keys evaluate in: a private name of the class is read from its `record`. */
+function recordScope(cx: ClassValueHost, node: ts.ClassLikeDeclaration, record: IrValueId): ClassValueHost {
+  const scope = cx.classScope();
+  scope.bindLocal(classRecordName(node), record);
+  return scope;
 }
 
 /** The slot of a class's record that holds `field`'s key: the field's position among the class's elements. */

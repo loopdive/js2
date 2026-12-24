@@ -9,11 +9,13 @@ import { irDynamic, irVal } from "../nodes.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import {
   assignedIdentifier,
+  hasDynamicScope,
   updatedIdentifier,
   identifierValueSymbol,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
+import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isInitializerCode } from "../../shared/class-syntax.js";
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
 import {
@@ -400,11 +402,18 @@ export function functionMutations(
     mutatedLets,
     mutableParameter(parameter: ts.ParameterDeclaration, name: string): boolean {
       if (objectMapped && objectMapped.has(name)) return false;
-      if (!mapped.has(name) && !mutatedLets.has(name)) return false;
+      if (!mapped.has(name) && !(mutatedLets.has(name) && mayBeWritten(parameter, options.checker))) return false;
       const inCell = mapped.has(name) || hoistedBody;
       return !inCell || !options.checker || sharedStorage(parameter, options.checker, options.resolver) === undefined;
     },
   };
+}
+
+/** Whether a write reaches `parameter` itself, not an inner declaration of its name. */
+function mayBeWritten(parameter: ts.ParameterDeclaration, checker: ts.TypeChecker | undefined): boolean {
+  const symbol = checker?.getSymbolAtLocation(parameter.name);
+  if (!checker || symbol?.declarations?.length !== 1 || hasDynamicScope(parameter.parent)) return true;
+  return bindingWrites(checker, [parameter.getSourceFile()], symbol).length > 0;
 }
 
 /**

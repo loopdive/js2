@@ -26,7 +26,7 @@ import { dynamicKeyFunctionName, heldSpelledValues, unheldSymbolKeyOwners } from
  * (#7354 T) `null` is the carrier's null reference, as on the ordinary standalone pipeline; `undefined` is the
  * non-null singleton, so the two stay apart under strict equality and the `undefined` probe.
  */
-import { irValueTypes } from "../analysis/value-types.js";
+import { irValueTypes, numberInBox } from "../analysis/value-types.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import {
   dynamicAsyncIteration,
@@ -108,6 +108,7 @@ import { sharedRegExpToString } from "./regexp-to-string.js";
 import { dynamicJsonStringify, sharedJsonSerialize } from "./dynamic-json-stringify.js";
 import {
   ARRAY_TO_LOCALE_STRING_HELPER,
+  APPEND_ITERATED_HELPER,
   ARRAY_TO_STRING_HELPER,
   BIND_THIS_HELPER,
   JSON_FORMAT_HELPER,
@@ -116,6 +117,8 @@ import {
   ARRAY_FROM_HELPER,
   TYPED_ARRAY_FROM_HELPER,
   SUPER_BUILTIN_HELPER,
+  CONSTRUCT_LIST_HELPER,
+  ITERABLE_LIST_HELPER,
 } from "./to-primitive-variants.js";
 import {
   IR_DYN_FOR_OF_ARRAY,
@@ -128,11 +131,19 @@ import {
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
 } from "../../shared/contracts/dynamic-for-of-helper.js";
 import {
+  IR_DYN_ASYNC_RESOURCE_ADD,
   IR_DYN_RESOURCES_DISPOSE,
   IR_DYN_RESOURCES_DISPOSE_THROW,
   IR_DYN_RESOURCE_ADD,
+  IR_DYN_SUPPRESSED_ERROR,
 } from "../../shared/contracts/dynamic-disposal-helper.js";
-import { dynamicResourceAdd, dynamicResourcesDispose, dynamicResourcesDisposeThrow } from "./dynamic-dispose.js";
+import {
+  dynamicAsyncResourceAdd,
+  dynamicResourceAdd,
+  dynamicResourcesDispose,
+  dynamicResourcesDisposeThrow,
+  dynamicSuppressedError,
+} from "./dynamic-dispose.js";
 import {
   dynamicIteratorClose,
   dynamicIteratorCloseThrow,
@@ -148,10 +159,17 @@ import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
 import { dynamicCopyDataProperties } from "./dynamic-copy-properties.js";
 import { dynamicWithObject } from "./dynamic-object-constructors.js";
 import { sharedArrayFrom } from "./dynamic-array-from.js";
+import { iterableListFunction } from "./dynamic-iterable-list.js";
 import { sharedTypedArrayFrom } from "./dynamic-typed-array-from.js";
-import { appendArrayElement, spreadArrayElements, dynamicArrayLiteral } from "./dynamic-array-constructors.js";
+import {
+  appendArrayElement,
+  appendIterated,
+  spreadArrayElements,
+  dynamicArrayLiteral,
+} from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { typedArrayElementWrite } from "./dynamic-typed-array.js";
+import { ELEMENT_OPERATION_ALGORITHMS } from "./dynamic-typed-array-define.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
 import { bigintLiteral, numberRepresentation } from "./dynamic-bigint.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
@@ -163,7 +181,7 @@ import {
   superConstruct,
 } from "./dynamic-class-heritage.js";
 import { argumentArrayCall } from "./dynamic-array-like.js";
-import { constructSpread } from "./dynamic-reflect.js";
+import { constructListFunction, constructSpread } from "./dynamic-reflect.js";
 import {
   ARGUMENT_ARRAY_HELPER,
   BIGINT_LITERAL_HELPER,
@@ -323,6 +341,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [PREPARED_WITH_BINDING, dynamicWithBinding],
   [ARRAY_APPEND_HELPER, appendArrayElement],
   [ARRAY_SPREAD_HELPER, spreadArrayElements],
+  [APPEND_ITERATED_HELPER, appendIterated],
   [IR_DYN_FOR_OF_ARRAY, dynamicForOfArray],
   [IR_DYN_LENGTH_OF_ARRAY_LIKE, dynamicLengthOfArrayLike],
   [IR_DYN_ITERATOR_OPEN, dynamicIteratorOpen],
@@ -340,6 +359,8 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_SYNC_ITERATOR_CALL, dynamicSyncIteratorCall],
   [IR_DYN_ITERATOR_LACKS_METHOD, dynamicIteratorLacksMethod],
   [IR_DYN_RESOURCE_ADD, dynamicResourceAdd],
+  [IR_DYN_ASYNC_RESOURCE_ADD, dynamicAsyncResourceAdd],
+  [IR_DYN_SUPPRESSED_ERROR, dynamicSuppressedError],
   [IR_DYN_RESOURCES_DISPOSE, dynamicResourcesDispose],
   [IR_DYN_RESOURCES_DISPOSE_THROW, dynamicResourcesDisposeThrow],
   [IR_DYN_STRING_CALL, dynamicStringCall],
@@ -378,9 +399,12 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [JSON_FORMAT_HELPER, sharedJsonSerialize],
   [ARRAY_FROM_HELPER, sharedArrayFrom],
   [TYPED_ARRAY_FROM_HELPER, sharedTypedArrayFrom],
+  [CONSTRUCT_LIST_HELPER, constructListFunction],
+  [ITERABLE_LIST_HELPER, iterableListFunction],
   [BIND_THIS_HELPER, (b, call) => sloppyThis(b.functionOperations, call, call.args[0]!, call.result!)],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
   ...OBJECT_OPERATION_ALGORITHMS,
+  ...ELEMENT_OPERATION_ALGORITHMS,
   ...MEMBER_ACCESS_ALGORITHMS,
   ...COLLECTION_FILL_ALGORITHMS,
 ]);
@@ -399,22 +423,6 @@ const withSense = (
     { kind: "unary", op: "i32.eqz", rand: value, result: instr.result, resultType: instr.resultType },
   ];
 };
-
-/** The `f64` that `value` is the box of, if it is one. */
-function numberInBox(
-  value: IrValueId,
-  types: ReturnType<typeof irValueTypes>,
-  definitions: ReadonlyMap<IrValueId, IrInstr>,
-): IrValueId | undefined {
-  const box = definitions.get(value);
-  if (box?.kind !== "box" || box.toType.kind !== "dynamic") return undefined;
-  const type = types.get(box.value);
-  return type?.kind === "val" &&
-    type.val.kind === "f64" &&
-    carrierKindOf(box.value, types, definitions, box.toType.tag) === "number"
-    ? box.value
-    : undefined;
-}
 
 /**
  * The carrier value of `kind` an entry (a box to the dynamic value, (#7354 Fa) the function-value projection) builds

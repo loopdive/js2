@@ -2,8 +2,8 @@
 /**
  * The expression forms every Reference shares on the Prepared lane, lowered on the dynamic carrier: its read, an
  * assignment, a compound assignment or update, and a call with its `this`. What the reference is made of, a name the
- * records of `with` bodies resolve (`object-environment.ts`) or (#8385) a private name (`private-elements.ts`), is its
- * module's.
+ * records of `with` bodies resolve (`object-environment.ts`), (#8385) a private name (`private-elements.ts`) or
+ * (#8901) `super` (`super-references.ts`), is its module's.
  */
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";

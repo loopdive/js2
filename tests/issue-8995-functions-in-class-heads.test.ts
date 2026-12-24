@@ -98,24 +98,20 @@ class C extends (
 ) {}
 var out = [sloppyThis, early, assigned, later() === C].join();`,
   ],
+  [
+    "`super` and `this` of the member around the class, read by a function in its head",
+    `
+class P { constructor() { this.k = "p"; } n() { return Object; } }
+class M extends P { n() { return class extends (() => super.n())() {}; } }
+class D extends P { constructor() { super(); class C { [(() => this.k)()]() {} } this.names = Object.getOwnPropertyNames(C.prototype); } }
+var out = [Object.getPrototypeOf(new M().n()) === Object, new D().names].join();`,
+  ],
 ])("%s", (_label, source) => agreesWithNode(source, true, runnerOptions()), SLOW);
-
-const P = "class P { n() { return Object; } }\n";
 
 it.each([
   [
-    "`super` of a method",
-    P + "class Q extends P { n() { return class extends (() => super.n())() {}; } }\nnew Q().n();",
-    "class Q has a `super` reference",
-  ],
-  [
-    "`this` of a derived constructor",
-    P + "class Q extends P { constructor() { super(); class C { [(() => this.k)()]() {} } } }\nnew Q();",
-    "class Q has a closure over a derived constructor's `this`",
-  ],
-  [
     "a direct `eval` of a method",
-    P + "class Q extends P { n() { return class { [(() => eval(String(Math.random())))()]() {} }; } }\nnew Q().n();",
+    "class Q { n() { return class { [(() => eval(String(Math.random())))()]() {} }; } }\nnew Q().n();",
     "class Q has a direct `eval` call",
   ],
 ])(

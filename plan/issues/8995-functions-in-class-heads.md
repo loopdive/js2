@@ -41,9 +41,8 @@ While its tests were written a second fault showed: with any `extends` in the pr
    expressions. The special case `directFunctionKey` goes, and with it the parameter `hasStartup`: a class with such an
    expression always has a module initializer (`classesEvaluatedAlone`).
 2. `src/ir/classes/prepared-class-refusals.ts`: both refusals go. `holds` looks into the definition expressions of a
-   nested class, which run in the member it tests: a `super`, a direct `eval` or a closure over a derived constructor's
-   `this` there is refused at select, as before in the member itself. A computed name runs in the function around the
-   member it names (`functionRunning`).
+   nested class, which run in the member it tests: a direct `eval` there is refused at select, as before in the member
+   itself. (`super` and the `this` of a derived constructor were refused there too until #8901, on main since, took both.)
 3. `src/ir/objects/source-plain-objects.ts`: a program with a derived class reserves the family `object`.
 
 Quality: no new module and no new case; two special cases and two refusals less.

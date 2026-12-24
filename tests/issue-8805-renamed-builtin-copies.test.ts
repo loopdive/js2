@@ -128,7 +128,7 @@ it(
   "a copy under a computed name aborts by name, and is never undefined",
   async () =>
     void (await abortsAtRunTime(
-      `${DENO}${COPIES}var out = String(primordials[["Object", "Keys"].join("")]({ a: 1 }));`,
+      `${DENO}${COPIES}var out = String(primordials[["Object", "IsSealed"].join("")]({ a: 1 }));`,
       runnerOptions(),
       "call through a value of a built-in the realm cannot call",
     )),

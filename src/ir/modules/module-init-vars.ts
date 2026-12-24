@@ -29,7 +29,8 @@ import type { IrModuleBindingDeclaration } from "./module-bindings.js";
 
 /**
  * (#8660) A Script `var` named as a constant of the global object (`NaN`, `Infinity`, `undefined`) declares nothing:
- * the object has the property already (§9.1.1.4.17), and an initializer is a write that fails. A pattern's leaf of
+ * the object has the property already (§9.1.1.4.17), and an initializer is a write that fails. (#9013) Nor does a
+ * module's `var undefined;` that nothing writes: its value is the global's. A pattern's leaf of
  * that name has no such lowering yet: it stays a binding, whose storage the producer refuses.
  */
 export function isGlobalConstantVar(declaration: ts.VariableDeclaration | ts.BindingElement): boolean {
