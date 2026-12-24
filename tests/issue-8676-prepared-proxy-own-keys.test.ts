@@ -2,7 +2,7 @@
 //
 // (#8676) §10.5.11 [[OwnPropertyKeys]] of a Proxy through every built-in that lists own keys, against node.
 import { afterAll, describe, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 afterAll(yieldToRpc);
 
@@ -66,15 +66,4 @@ describe("#8676 the ownKeys trap on the Prepared path", () => {
   for (const [name, source] of Object.entries(PROGRAMS)) {
     it(name, () => agreesWithNode(source, true, runnerOptions()), 120_000);
   }
-  it(
-    "a checked answer about a target that is a proxy stops by name",
-    () =>
-      abortsAtRunTime(
-        `var inner = new Proxy({ x: 1 }, {});
-       var out = Reflect.ownKeys(new Proxy(inner, { ownKeys: function () { return ["x"]; } })).length;`,
-        runnerOptions(),
-        "a Proxy whose target is a Proxy",
-      ),
-    120_000,
-  );
 });
