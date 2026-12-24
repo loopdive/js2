@@ -2594,7 +2594,7 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
     else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
   }
   bindSharedParameters(parametersOf(body.parent as VarScope), cx);
-  hideShadowed(body, cx); // the function's own name
+  hideShadowed(body, cx); // the function's own name, a local one: only `<module-init>` has module bindings
   bindEntryLexicals(body.statements, cx);
   assignFunctionValues(declarations, cx);
   return hoisting.alreadyHoistedStatements(body, declarations, names, parameters);

@@ -62,7 +62,15 @@ declaration itself did not.
 
 ## Result
 
-RESULT
+- `tests/issue-8952-shadowed-names.test.ts`; a review with fresh context compared 300 more programs with Node and main:
+  no wrong answer, about 110 programs that main refuses now agree.
+- test262 on the Prepared path, 566 files (block scope, `let`, `const`, `for`, samples of functions, `arguments`, `switch`,
+  `try` and classes), against main abbc5638d1 on 2026-12-24: 518 pass before, 524 after, none lost.
+- `scripts/prepared-byte-identity.mts`: all 805 programs as on main. A function with an unreachable `var` of a formal's
+  name grows by a few bytes, since that `var` counts as a write.
+- npm corpus: the four packages get past this refusal and stop later. braces and micromatch need Node's `util` module,
+  jsesc stops at "ref-cell field brands with one physical key", path-to-regexp at the iteration of a string that the
+  checker types as `any`.
 
 ## Not done
 

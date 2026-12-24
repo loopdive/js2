@@ -64,6 +64,12 @@ var out = "" + f(2) + f(0);`,
 })();`,
     ],
     [
+      "a constructor and a method",
+      `const v = 1; let r = "";
+class A { constructor() { { const v = 2; this.f = () => v; } r += v; } m() { const v = 3; return () => v; } }
+const a = new A(); var out = r + a.f() + a.m()();`,
+    ],
+    [
       "a name read before its declaration",
       `var out = (function () { let i = 1; try { const g = () => i; g(); let i = 2; } catch (e) { return e.name + i; } })();`,
     ],
@@ -92,6 +98,10 @@ describe("#8952 — a `var` of a parameter's name", () => {
       "that a sloppy arguments object maps",
       `function f(x) { var x = 5; return arguments[0]; } function g(x) { "use strict"; var x = 5; return arguments[0]; }
 var out = "" + f(1) + g(1);`,
+    ],
+    [
+      "in a catch block, whose parameter it writes",
+      `function f(e) { try { throw 1; } catch (e) { var e = 5; var r = e; } return r + "," + e; } var out = f(3);`,
     ],
     ["without a value", `function f(x) { var x; return x; } var out = String(f(4));`],
   ])("%s", agrees, SLOW);

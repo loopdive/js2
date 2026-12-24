@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8952) A lexical declaration of a block, a function body or a `for` head hides the outer binding of its name from
- * the scope's entry on. What names the binding before its declaration ran has the one its block's entry makes
- * (`functions/entry-lexical-cells.ts`); without that one, the name is not in scope and the unit is refused.
+ * the scope's entry on. Code that may use the name before the declaration ran finds the checked cell that the entry
+ * makes for it (`functions/entry-lexical-cells.ts`). Where there is no such cell the name is not in scope, and the unit
+ * is refused: it never reads the outer binding.
  */
 import { ts } from "../../ts-api.js";
 import { hasDynamicScope } from "../../shared/binding-writes.js";
@@ -25,7 +26,10 @@ function shadowingNames(scope: ts.Block | ts.ForStatement, cx: ShadowingContext)
   return head && ts.isVariableDeclarationList(head) ? lexicalListNames(head).map(({ name }) => name.text) : [];
 }
 
-/** Drops the outer bindings, local and module ones, of the names `scope` declares from `cx`, whose `scope` it changes. */
+/**
+ * Drops the outer bindings of the names `scope` declares: the local ones from `cx.scope` itself, which is the scope's
+ * own copy, the module ones (`<module-init>` only) from the context it answers.
+ */
 export function hideShadowed<C extends ShadowingContext>(scope: ts.Block | ts.ForStatement, cx: C): C {
   const names = shadowingNames(scope, cx);
   for (const name of names) cx.scope.delete(name);
