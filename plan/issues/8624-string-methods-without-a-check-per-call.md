@@ -282,6 +282,24 @@ did from the start and as the number vectors always did.
 The review also measured `t.replace(/-/g, "+").length + t.search(/c/)` in a loop on linear: 1.06 to 1.08 of the time before, and
 0.96 with V8's inlining switched off. The cause was not searched for.
 
+### Second review (3c9b0033d4, 2026-12-24)
+
+About 190 proof texts, 110 programs by hand and 240 random functions. Two mistakes that main does not have in its string calls, and
+one gap without a wrong answer. Each has a test that failed before:
+
+- **A wrong answer.** `String.patch = function () { this.prototype.charAt = f; }; String.patch()` changes the prototype without
+  naming it: a member called on the constructor sees it as `this`, and so does a getter of `Function.prototype`. This file and the
+  comment of the proof said that the program aborts at such a call. It does not. The proof now takes only the realm's own statics
+  off the constructor, and only if no code writes a member of that name (`sourceConstructorMembers`).
+  **The number vectors on main (ac5a06768a) have the same mistake**: with `this.prototype[3] = 1000` in such a method, a gap in an
+  array of numbers reads NaN instead of 1000. They ask the same proof, so it is closed there, too.
+- **An abort.** `Object.assign("qqb", {})` makes a String object, but the scan that says whether a program may hold one did not
+  know it. Before, the call by the method's value hid that. The scan now counts a target that its syntax does not rule out.
+- **The gap.** `Object.defineProperty(...x)` and `Reflect.set(x, ...y)` may define a member under any name. Both abort today.
+
+A chain of 5,000 variables, each a copy of the next and the last of any type, takes 17.3 s to compile instead of 12.7 s. Programs with
+many calls compile faster: 1,600 calls in one function 9.8 s instead of 45.3 s.
+
 ### Found on the way, not part of this
 
 All of them behave the same without this change.

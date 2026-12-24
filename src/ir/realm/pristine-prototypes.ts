@@ -8,25 +8,37 @@
  * A prototype is changed through a value that is it. The sources hand one out only by naming it
  * (`sourceMayPatchPrototype`), through a reflective name (`x.constructor`, `x.__proto__`, `Reflect`), through the
  * global object, from code no source holds, or by a computed read whose key evaluates to such a name. The last is
- * asked of every computed read: its key's values are known and name none, or `isNumber` answers for it. A member called
- * on the constructor that the path does not know (`X.valueOf()`, one the program put there) would see `X` as `this`:
- * the program aborts at that call (#7350 B3bc).
+ * asked of every computed read: its key's values are known and name none, or `isNumber` answers for it. A member read
+ * off the constructor is a static of the realm that the program does not write: any other one, called there or as a
+ * getter, would see the constructor as its `this`.
  */
 import {
   mayReadGlobalBindingWriter,
-  type PatchableIntrinsic,
+  sourceConstructorMembers,
   sourceMayPatchPrototype,
   sourceMayWriteGlobalObject,
   sourceNamesReflectiveRoute,
   sourceOnlyReadsMember,
   sourceRunsDynamicCode,
+  sourceWritesMemberNamed,
 } from "../../shared/intrinsic-prototype-writes.js";
+import {
+  ARRAY_STATICS,
+  NATIVE_STRING_STATICS,
+  OBJECT_STATIC_NAMES,
+} from "../../runtime/contracts/native-realm-catalog.js";
 import { ts } from "../../ts-api.js";
 import { keyValues } from "../objects/key-values.js";
 import { memberWrites } from "./realm-member-writes.js";
 
+const REALM_STATICS: Readonly<Record<"Array" | "Object" | "String", readonly string[]>> = {
+  Array: ARRAY_STATICS,
+  Object: OBJECT_STATIC_NAMES,
+  String: NATIVE_STRING_STATICS,
+};
+
 export function prototypesArePristine(
-  intrinsic: PatchableIntrinsic,
+  intrinsic: "Array" | "String",
   sourceFiles: readonly ts.SourceFile[],
   isNumber: (key: ts.Expression) => boolean,
 ): boolean {
@@ -43,10 +55,17 @@ export function prototypesArePristine(
     });
     return found || ts.forEachChild(node, handsOutPrototype) === true;
   };
+  const isRealmStatic = (owner: keyof typeof REALM_STATICS, member: string): boolean =>
+    REALM_STATICS[owner].includes(member) && !sourceFiles.some((file) => sourceWritesMemberNamed(file, member));
+  const mayPatch = (file: ts.SourceFile, owner: keyof typeof REALM_STATICS): boolean =>
+    sourceMayPatchPrototype(file, owner) ||
+    [...sourceConstructorMembers(file, owner)].some(
+      (member) => member !== "prototype" && !isRealmStatic(owner, member),
+    );
   return sourceFiles.every(
     (file) =>
-      !sourceMayPatchPrototype(file, intrinsic) &&
-      !sourceMayPatchPrototype(file, "Object") &&
+      !mayPatch(file, intrinsic) &&
+      !mayPatch(file, "Object") &&
       !sourceNamesReflectiveRoute(file) &&
       !sourceMayWriteGlobalObject(file) &&
       !sourceRunsDynamicCode(file) &&

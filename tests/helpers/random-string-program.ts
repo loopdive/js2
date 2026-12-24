@@ -54,6 +54,8 @@ export const REPLACEMENTS: readonly string[] = [
   "Reflect.set(String.prototype, 'startsWith', function () { return 0; });",
   '"".__proto__.substring = function () { return "sub"; };',
   "Object.getPrototypeOf('').charAt = function (at) { return at; };",
+  'String.patch = function () { this.prototype.charCodeAt = function () { return "new"; }; }; String.patch();',
+  'Function.prototype.patch = function () { this.prototype.indexOf = function () { return "f"; }; }; String.patch();',
   'String.prototype[["toLower", "Case"].join("")] = function () { return "low"; };',
 ];
 

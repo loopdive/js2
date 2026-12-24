@@ -63,6 +63,8 @@ interface PrototypeUse {
   readonly mayPatch: Set<PatchableIntrinsic>;
   /** (#7580) Intrinsics a use other than an inert one hands on (an alias, an argument, a stored value). */
   readonly escapes: Set<PatchableIntrinsic>;
+  /** (#8624) The members read off an intrinsic by name (`String.raw`, `String["raw"]`, `globalThis.String.raw`). */
+  readonly constructorMembers: Map<PatchableIntrinsic, Set<string>>;
   /** Names the source stores into, deletes or defines on anything: `x.call = f`, `String = v`. */
   readonly writtenNames: Set<string>;
   readonly writtenMemberNames: Set<string>;
@@ -149,6 +151,18 @@ export function sourceMayPatchPrototype(sourceFile: ts.SourceFile, intrinsic: Pa
  */
 export function sourceNamesReflectiveRoute(sourceFile: ts.SourceFile): boolean {
   return prototypeUse(sourceFile).reflective;
+}
+
+/**
+ * (#8624) The members the source reads off the constructor `intrinsic` by name. One the realm does not define is the
+ * program's own, or one of `Function.prototype`: called there, or as a getter, it sees the constructor as its `this`
+ * (`String.patch = function () { this.prototype.trim = f; }; String.patch()`).
+ */
+export function sourceConstructorMembers(
+  sourceFile: ts.SourceFile,
+  intrinsic: PatchableIntrinsic,
+): ReadonlySet<string> {
+  return prototypeUse(sourceFile).constructorMembers.get(intrinsic) ?? new Set();
 }
 
 /** Whether the global object escapes, so a global property may be written under a computed name. */
@@ -306,6 +320,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       writes: new Set(),
       mayPatch: new Set(),
       escapes: new Set(),
+      constructorMembers: new Map(),
       writtenNames: new Set(),
       writtenMemberNames: new Set(),
       reflective: false,
@@ -336,6 +351,12 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
           const method = name === "String" ? arrayCallbackMethod(reference) : undefined;
           if (method === undefined) found.mayPatch.add(name as PatchableIntrinsic);
           else callbacks.push({ intrinsic: "String", method });
+        }
+        if (PATCHABLE.has(name)) {
+          const intrinsic = name as PatchableIntrinsic;
+          const members = found.constructorMembers.get(intrinsic) ?? new Set();
+          found.constructorMembers.set(intrinsic, members);
+          membersReadOff(reference).forEach((member) => members.add(member));
         }
         if (GLOBAL_OBJECT_NAMES.has(name) && !isInertIntrinsicUse(reference)) found.globalObjectEscapes = true;
         if (isComputedGlobalRead(reference)) {
@@ -470,6 +491,15 @@ function arrayCallbackMethod(reference: ts.Expression): string | undefined {
   return ts.isPropertyAccessExpression(prototype) && prototypeOwner(prototype)?.intrinsic === "Array"
     ? method.name.text
     : undefined;
+}
+
+/** The members a use of the constructor `reference` reads by name: a loose comparison converts it by two of them. */
+function membersReadOff(reference: ts.Expression): readonly string[] {
+  const user = outermost(reference).parent;
+  if (ts.isBinaryExpression(user) && LOOSE_EQUALITY.has(user.operatorToken.kind)) return ["valueOf", "toString"];
+  const member = memberOn(reference);
+  const name = member && referencedName(member);
+  return name === undefined ? [] : [name];
 }
 
 /** `Function.prototype…`, or a `typeof`, `instanceof` or equality operand: a read that runs no code. */
@@ -658,8 +688,7 @@ function definesUnspelledMember(node: ts.Node): boolean {
   const use = outermost(node as ts.Expression);
   const call = use.parent;
   if (!ts.isCallExpression(call) || call.expression !== use) return true;
-  const key = call.arguments[DEFINED_KEY.get(name) ?? 1];
-  return name !== "defineProperties" && key !== undefined && !isConstantKey(key);
+  return name !== "defineProperties" && isUnspelledKey(call, DEFINED_KEY.get(name) ?? 1);
 }
 
 /** `delete x[e]` and `Reflect.deleteProperty(x, e)` whose `e` is no constant. */
@@ -667,7 +696,13 @@ function removesUnspelledMember(node: ts.Node): boolean {
   if (ts.isElementAccessExpression(node))
     return ts.isDeleteExpression(outermost(node).parent) && !isConstantKey(node.argumentExpression);
   if (!ts.isCallExpression(node) || reflectKeyedWrite(node.expression) !== "removes") return false;
-  const key = node.arguments[1];
+  return isUnspelledKey(node, 1);
+}
+
+/** The key operand of `call` is no constant, or a spread at or before it may hand in any. */
+function isUnspelledKey(call: ts.CallExpression, index: number): boolean {
+  if (call.arguments.slice(0, index + 1).some(ts.isSpreadElement)) return true;
+  const key = call.arguments[index];
   return key !== undefined && !isConstantKey(key);
 }
 
@@ -722,9 +757,12 @@ export function isObservedConstructor(name: ts.Node): boolean {
   );
 }
 
-const EQUALITY_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
+const LOOSE_EQUALITY: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.EqualsEqualsToken,
   ts.SyntaxKind.ExclamationEqualsToken,
+]);
+const EQUALITY_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ...LOOSE_EQUALITY,
   ts.SyntaxKind.EqualsEqualsEqualsToken,
   ts.SyntaxKind.ExclamationEqualsEqualsToken,
 ]);

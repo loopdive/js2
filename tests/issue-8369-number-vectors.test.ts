@@ -141,6 +141,8 @@ const REALM_ARRAYS: Record<string, string> = {
   "two missing elements are equal": `const a = []; a.push(1); a[5] = 1; return a[2] === a[3] ? 1 : 2;`,
   "a replaced push": `Array.prototype.push = function (v) { this[this.length] = v + 1; }; const a = []; a.push(1); return a[0] + 0;`,
   "an inherited element": `Array.prototype[1] = 9; const a = []; a.push(1); a[2] = 3; return a[1] + 0;`,
+  "an inherited element from a method of Array": `Array.patch = function () { this.prototype[1] = 9; }; Array.patch(); const a = []; a.push(1); a[2] = 3; return a[1] + 0;`,
+  "an inherited element from a method of every function": `Function.prototype.patch = function () { this.prototype[1] = 9; }; Array.patch(); const a = []; a.push(1); a[2] = 3; return a[1] + 0;`,
   "an inherited element of Object.prototype": `const p = Object.getPrototypeOf({}); p[1] = 9; const a = []; a.push(1); return a[1] + 0;`,
   "a prototype reached by a computed key": `const k = ["proto", "type"].join(""); [].constructor[k][1] = 9; const a = []; a.push(1); return a[1] + 0;`,
   "a vector that leaves the function": `const a = []; a.push(3); const f = (x) => x.length; return f(a);`,

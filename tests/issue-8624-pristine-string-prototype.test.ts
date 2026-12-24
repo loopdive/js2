@@ -17,6 +17,11 @@ describe("#8624 String.prototype is the realm's", () => {
     ["a method borrowed from it", `${CALLS} String.prototype.trim.call(" a ");`],
     ["a method borrowed from Object.prototype", `${CALLS} Object.prototype.toString.call(a);`],
     ["a change of Array.prototype", `${CALLS} Array.prototype.indexOf = f;`],
+    ["statics of the realm", "String.fromCharCode(1); String['raw'](x); Object.keys(a); Array.patch();"],
+    [
+      "a comparison with the constructor",
+      "x === String; typeof String; x instanceof String; String(x); new String(x);",
+    ],
     ["a method of that name on an object", `${CALLS} ({ charCodeAt: f }); a[i] = f;`],
   ])("in a program with %s", (_, source) => {
     expect(isPristine(source)).toBe(true);
@@ -51,6 +56,21 @@ describe("#8624 String.prototype is the realm's", () => {
       "a getter that sees the prototype as this",
       `Object.defineProperty(Object.prototype, "me", { get() { this.charCodeAt = f; } }); String.prototype.me;`,
     ],
+    ["a method of the constructor", "String.patch = function () { this.prototype.charCodeAt = f; }; String.patch();"],
+    ["a string key of the constructor", `String["patch"]();`],
+    ["an optional call on the constructor", "String?.patch();"],
+    [
+      "a method of every function",
+      "Function.prototype.patch = function () { this.prototype.trim = f; }; String.patch();",
+    ],
+    ["a getter of every function", "String.p;"],
+    ["a method of the realm that answers its receiver", "String.valueOf().prototype.charCodeAt = f;"],
+    ["a method of Object", "Object.patch = function () { this.prototype.charCodeAt = f; }; Object.patch();"],
+    [
+      "a static of the realm that is replaced",
+      "String.raw = function () { this.prototype.charCodeAt = f; }; String.raw();",
+    ],
+    ["a conversion of the constructor", `Function.prototype.toString = f; String == "";`],
     ["the global object", "globalThis.String.prototype.charCodeAt = f;"],
     ["eval", `eval("String.prototype.charCodeAt = f");`],
     ["an indirect eval", `(0, eval)("String.prototype.charCodeAt = f");`],
@@ -65,6 +85,9 @@ it.each([
   ["delete Array.prototype.push;", false],
   ["delete (Array.prototype.push);", false],
   ["(Array.prototype.push);", true],
+  ["Array.isArray(x);", true],
+  ["Array.patch();", false],
+  ["x.isArray = f; Array.isArray(x);", false],
 ])("#8624 Array.prototype is the realm's after %s", (source, wanted) => {
   expect(prototypesArePristine("Array", [file("[].push(1);"), file(source)], isNumber)).toBe(wanted);
 });
@@ -96,6 +119,8 @@ describe("#8624 every member of a name is the realm's", () => {
     ["defineProperty with an unknown key", "Object.defineProperty(x, k, { value: f });"],
     ["__defineGetter__ with an unknown key", "x.__defineGetter__(k, f);"],
     ["Reflect.set with an unknown key", "Reflect.set(x, k, f);"],
+    ["a spread that may hand in the key", "Object.defineProperty(...x);"],
+    ["a spread behind the object", "Reflect.set(x, ...y);"],
     ["a proxy", "new Proxy(x, y);"],
     ["Object.fromEntries", "Object.fromEntries(x);"],
     ["eval", "eval(s);"],

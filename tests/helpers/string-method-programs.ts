@@ -32,6 +32,10 @@ export const CHANGED_METHODS: Bodies = {
   "after the calls": `var a = ["ab"]; var r = ""; r = r + a[0].charCodeAt(0); String.prototype.charCodeAt = function () { return "p"; }; return h(r);`,
   "by a delete in parentheses": `var a = ["abc", "bcd"]; var f = [function () { return "f"; }]; var r = f[0](); delete (String.prototype.indexOf); for (var i = 0; i < 2; i++) { try { r = r + a[i].indexOf("b"); } catch (e) { r = r + (e instanceof TypeError ? "T" : "?"); } } return h(r);`,
   "by a getter that sees the prototype as this": `var a = ["abc", "bcd"]; var r = ""; Object.defineProperty(Object.prototype, "me", { get: function () { this.indexOf = function () { return "x"; }; return 1; }, configurable: true }); r = r + String.prototype.me; for (var i = 0; i < 2; i++) r = r + a[i].indexOf("b"); return h(r);`,
+  "by a method of the constructor": `String.patch = function () { this.prototype.indexOf = function () { return "x"; }; }; String.patch(); var a = ["abc", "bcd"]; var r = ""; for (var i = 0; i < 2; i++) r = r + a[i].indexOf("b"); return h(r);`,
+  "through the constructor's valueOf": `String.valueOf().prototype.indexOf = function () { return "x"; }; var a = ["abc", "bcd"]; var r = ""; for (var i = 0; i < 2; i++) r = r + a[i].indexOf("b"); return h(r);`,
+  "by a method of every function": `Function.prototype.patch = function () { this.prototype.indexOf = function () { return "x"; }; }; String.patch(); var a = ["abc", "bcd"]; var r = ""; for (var i = 0; i < 2; i++) r = r + a[i].indexOf("b"); return h(r);`,
+  "by a getter of every function": `Object.defineProperty(Function.prototype, "p", { get: function () { this.prototype.indexOf = function () { return "x"; }; return ""; }, configurable: true }); var z = String.p; var a = ["abc", "bcd"]; var r = ""; for (var i = 0; i < 2; i++) r = r + a[i].indexOf("b"); return h(r);`,
   "in an argument's conversion": `var o = { valueOf: function () { String.prototype.charCodeAt = function () { return "late"; }; return 1; } }; var a = ["abc"]; var r = ""; for (var i = 0; i < 2; i++) r = r + a[0].charCodeAt(o); return h(r);`,
 };
 
@@ -58,6 +62,9 @@ export const OTHER_RECEIVERS: Readonly<Record<string, Bodies>> = {
   "String objects": {
     "a String object with an own method": `var s = new String("abcabc"); s.indexOf = function () { return 77; }; var a = ["abcabc", s]; var r = ""; for (var i = 0; i < 2; i++) r = r + a[i].indexOf("c") + a[i].charAt(2) + a[i].lastIndexOf("b"); return h(r);`,
     "an heir of String.prototype": `var o = Object.create(String.prototype); o.toString = function () { return "heir"; }; var a = ["ab", o]; var r = ""; for (var i = 0; i < 2; i++) r = r + a[i].charCodeAt(0) + a[i].substring(1) + a[i].includes("e"); return h(r);`,
+  },
+  "a String object that Object.assign makes": {
+    "a String object that Object.assign makes": `var a = ["qqb", Object.assign("qqb", {})]; var r = ""; for (var i = 0; i < 2; i++) r = r + a[i].charCodeAt(0) + a[i].indexOf("b") + a[i].trim(); return h(r + Object.assign("qqb", {}).charCodeAt(1));`,
   },
   "a String object, with methods the program holds no value of": {
     "a String object": `var a = ["  abc ", new String(" de  ")]; var r = ""; for (var i = 0; i < 2; i++) r = r + a[i].trim() + a[i].charCodeAt(2) + a[i].endsWith("  "); return h(r);`,
