@@ -24,9 +24,6 @@ loc-budget-allow:
   - src/ir/runtime/verify.ts
   - src/ir/program/abi.ts
   - src/ir/lower-generic.ts
-# 2026-12-24: one call and its two inputs in the function that prepares the program.
-func-budget-allow:
-  - src/ir/prepared-program/program-source.ts::prepareIrProgramSources
 ---
 
 # Structs for sealed objects
@@ -125,7 +122,7 @@ CPU time of one run in µs, minimum / median, main and this branch alternating i
 
 ## Independent review (2026-12-24)
 
-A reviewer with fresh context compared random programs with node and with main: 2,880 compiled programs, about 450 small
+A reviewer with fresh context compared random programs with node and with main: 2,980 compiled programs, about 450 small
 programs written by hand, and 4,300 random programs whose claims were checked while they ran (`checkStructs`).
 
 | Finding | Smallest program | Outcome |
