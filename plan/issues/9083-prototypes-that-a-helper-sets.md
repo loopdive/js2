@@ -88,11 +88,38 @@ direct call, its inputs and results, and that each function that runs was reache
 richards, deltablue, crypto, splay and raytrace, nor in 2,800 random programs on the merged head (9,726 constructors with
 a struct, 7,750 kept keys, 1,026 direct calls). 200 random programs compiled: 155 answer as node, the compiler refuses 45.
 The same check fails when a step of the proof is taken out: all steps certain, a conditional store certain, the called
-function not checked, a store counted from the start of its statement. It does not notice when each object made to be a
-prototype counts as the only one of its place; the certainty of the store covers that case.
+function not checked, a store counted from the start of its statement. The random programs do not
+notice when each object made to be a prototype counts as the only one of its place; a program of the test file does (see
+the review).
 
 **Simplified:** `statementOf` replaces the climb that `stores.ts` had of its own, `runsApart` moved out of `contexts.ts`,
 `Clock.stores` replaces the flag for exact code, and a store at the top of the file and one in a helper take one path.
+
+### Independent review (2026-12-24)
+
+A reviewer with fresh context wrote about 90 small programs and a generator of random ones (helpers that make several
+objects at one place, leak them, run twice, in a loop, in `try`, in a callback or through `call`; prototypes changed
+afterwards), and compared the claims with a run and compiled programs with node and the branch below.
+
+- **Fixed, a valid program ended at start-up.** A constructor calls a method that its prototype gets again later:
+
+  ```js
+  function P(v) { this.v = v; } var last = new P(1);
+  function extend(to, from) { for (var k in from) to[k] = from[k]; return to; }
+  function Base() {} Base.prototype = extend(new Base(), { init: function () { last = new P("text"); } });
+  function Middle() { this.init(); } function inherit() { Middle.prototype = new Base(); } inherit();
+  function Top() {} Top.prototype = new Middle(); Top.prototype.init = function () {};
+  ```
+
+  Until a round finds `init`, `Middle` seems never to end, and then its objects count as having every field from the
+  start: also the `init` that a later statement stores. That one hid the inherited `init`, so it was never found.
+  `isAlways` (`objects.ts`) now leaves out what only later statements store.
+- **Open point closed: the step "the only one of its place" is needed.** With
+  `function heir() { return new F(); } first = heir(); c.prototype = heir();` in the helper, a method stored on `first`
+  would count as one of `c.prototype`, and a call would run it. The program is in the test file and fails without the step.
+- **Noted:** the check of claims on this branch also reports fields of objects whose constructor threw. That is the
+  check's fault, not the compiler's; 9117 fixes it.
+- **Verdict: ready.**
 
 ### Not proven, so left generic
 

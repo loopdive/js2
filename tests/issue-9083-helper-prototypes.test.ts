@@ -96,6 +96,11 @@ const CHANGES: Record<string, [setup: string, direct: readonly string[], after?:
     ["a.get", "a.name"],
     "b0.get();",
   ],
+  "a prototype that the helper makes one more of at the same place": [
+    `var first = null; function inherit(c, p) { function F() {} F.prototype = p.prototype; function heir() { return new F(); }
+      first = heir(); c.prototype = heir(); } inherit(B, A); first.get = function () { return "the first"; };`,
+    ["a.get", "a.name"],
+  ],
   "a method stored before the helper runs": [
     `${INHERIT} B.prototype.get = function () { return "lost"; }; inherit(B, A);`,
     ALL,
@@ -197,6 +202,14 @@ describe("#9083 prototypes that start-up code sets", { timeout: 120_000 }, () =>
         for (var i = 1; i >= 0; i--) try { log += all[i].only(n++) + " "; } catch (e) { log += e instanceof TypeError; }
         return log + n; }`,
     ));
+
+  it("knows what a constructor runs on a prototype that only later gets a method of that name", () =>
+    check(`function P(v) { this.v = v; } var last = new P(1);
+      function extend(to, from) { for (var k in from) to[k] = from[k]; return to; }
+      function Base() {} Base.prototype = extend(new Base(), { init: function () { last = new P("text"); } });
+      function Middle() { this.init(); } function inherit() { Middle.prototype = new Base(); } inherit();
+      function Top() {} Top.prototype = new Middle(); Top.prototype.init = function () {};
+      export function test() { return last.v + 1; }`));
 
   it("holds in random programs", () => {
     let kept = 0;
