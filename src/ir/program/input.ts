@@ -121,7 +121,11 @@ export function ownTypedIrProgramOptions(options: TypedIrProgramOptions): TypedI
   const captured = copyIrPreparationData(options);
   fields(captured, ["policy", "runtimePolicies", "controls"], ["wholeRuntime"]);
   const controls = captured.controls;
-  fields(controls, ["gvnMode", "ownership", "escape", "verifyIntermediateAllocations", "verifyDominanceNaive"]);
+  fields(
+    controls,
+    ["gvnMode", "ownership", "escape", "verifyIntermediateAllocations", "verifyDominanceNaive"],
+    ["prefer"],
+  );
   if (
     !["off", "on", "poison"].includes(controls.gvnMode) ||
     [controls.ownership, controls.escape, controls.verifyIntermediateAllocations, controls.verifyDominanceNaive].some(

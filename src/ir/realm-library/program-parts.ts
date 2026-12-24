@@ -76,13 +76,5 @@ export function perPart<N extends ts.Node, T>(
   return (node) => answers.get(partOf(sources, node))!(node);
 }
 
-/** `dependencies` in which every source of the program also depends on each library: startup runs those first. */
-export function librariesFirst(
-  sources: Sources,
-  dependencies: Iterable<readonly [ts.SourceFile, Sources]>,
-): ReadonlyMap<ts.SourceFile, Sources> {
-  const [own, ...libraries] = programParts(sources);
-  const all = new Map(dependencies);
-  if (libraries.length) for (const source of own) all.set(source, [...libraries.flat(), ...(all.get(source) ?? [])]);
-  return all;
-}
+/** The libraries' sources, which startup runs before the program's. */
+export const sourcesOfLibraries = (sources: Sources): Sources => programParts(sources).slice(1).flat();
