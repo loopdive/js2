@@ -28,8 +28,8 @@ export interface ImportTarget {
 /** The `import()` calls of one source. */
 export interface ImportSites {
   readonly targets: readonly ImportTarget[];
-  /** (#9089) How a computed specifier spells the modules it may name and cannot load: those of other packages. */
-  readonly unloadable: readonly string[];
+  /** (#9089) The modules a computed specifier may name and cannot load (`importSites`). */
+  readonly unloadable: readonly ImportTarget[];
   /** Some call has a second argument. */
   readonly takeOptions: boolean;
 }
@@ -75,11 +75,12 @@ export function programDynamicImports({
       !isLibrarySource(source) &&
       !(source === entrySource && entrySourceGoal === "script"),
   );
+  const literal = new Set([...calls.values()].flat().flatMap((call) => literalTarget(call, moduleOf) ?? []));
   const sitesOf = new Map<ts.SourceFile, ImportSites>();
   for (const [source, held] of calls)
     if (held.length > 0)
       sitesOf.set(source, {
-        ...importSites(source, held, modules, moduleOf),
+        ...importSites(source, held, modules, moduleOf, literal),
         takeOptions: held.some(({ arguments: { length } }) => length > 1),
       });
 
@@ -122,43 +123,52 @@ function importCalls(source: ts.SourceFile): readonly ImportCall[] {
   return calls;
 }
 
+/** The module that `call` names by a literal specifier, if the program holds it. */
+function literalTarget({ arguments: [specifier] }: ImportCall, moduleOf: ModuleOf): ts.SourceFile | undefined {
+  return specifier && ts.isStringLiteralLike(specifier) ? moduleOf(specifier) : undefined;
+}
+
 /**
- * The modules `held`, the import calls of `source`, name; its package's modules where a specifier is computed, and a
- * file under every type where the attributes are.
+ * The modules `held`, the import calls of `source`, name; every module where a specifier is computed, and its file under
+ * every type where the attributes are.
  *
- * (#9089) A computed specifier in a package spells its own files, a file the user names or a URL. To load any module of
- * the program for it would prepare the exports of every other package, and refuse the program where one has no value.
+ * (#9089) In an installed package a computed specifier is the package's own file, or the URL of a file the user names. It
+ * loads the package's modules and those an `import()` of the program names by a literal (`literal`), which have their
+ * namespace anyway. For the others the exports of every package would be prepared, and one without a value refuses the
+ * program: they are `unloadable`.
  */
 function importSites(
   source: ts.SourceFile,
   held: readonly ImportCall[],
   modules: readonly ts.SourceFile[],
   moduleOf: ModuleOf,
+  literal: ReadonlySet<ts.SourceFile>,
 ): Pick<ImportSites, "targets" | "unloadable"> {
   const specifiers = new Map<ts.SourceFile, Set<string>>();
   const add = (module: ts.SourceFile, specifier: string) =>
     void specifiers.set(module, (specifiers.get(module) ?? new Set()).add(specifier));
-  const unloadable: string[] = [];
+  const unloadable: ImportTarget[] = [];
   let computed = false;
-  for (const {
-    arguments: [specifier],
-  } of held) {
+  for (const call of held) {
+    const [specifier] = call.arguments;
     if (!specifier || !ts.isStringLiteralLike(specifier)) computed = true;
     else {
-      const named = moduleOf(specifier);
+      const named = literalTarget(call, moduleOf);
       const anyType = requestedType(specifier) === "other";
       const names = (module: ts.SourceFile): boolean =>
         module === named || (anyType && moduleFile(module.fileName) === moduleFile(named!.fileName));
       if (named) for (const module of modules.filter(names)) add(module, specifier.text);
     }
   }
-  if (computed)
+  if (computed) {
+    const directory = packageDirectory(source.fileName);
     for (const module of modules) {
       const spelled = relativeSpecifier(source.fileName, moduleFile(module.fileName));
-      if (specifiers.has(module) || packageDirectory(module.fileName) === packageDirectory(source.fileName))
+      if (directory === "" || literal.has(module) || packageDirectory(module.fileName) === directory)
         add(module, spelled);
-      else unloadable.push(spelled);
+      else unloadable.push({ module, specifiers: [spelled] });
     }
+  }
   return { targets: [...specifiers].map(([module, names]) => ({ module, specifiers: [...names] })), unloadable };
 }
 
