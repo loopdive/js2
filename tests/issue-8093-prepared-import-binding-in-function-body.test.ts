@@ -63,6 +63,9 @@ const LOOP = (call: string) =>
   return sum;
 }`;
 
+const nsRun = (module: string, body: string) =>
+  `import * as ns from "./${module}";\nexport function run(n) { ${body} }`;
+
 describe("#8093 import bindings read in a Prepared function body", () => {
   it("reads a default import of an `export default <expression>`", async () => {
     await expectNodeResult("default", `import __pkg from "./pkg.mjs";\n${LOOP('__pkg.words("a b c")')}`);
