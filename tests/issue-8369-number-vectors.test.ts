@@ -143,6 +143,7 @@ const REALM_ARRAYS: Record<string, string> = {
   "an inherited element": `Array.prototype[1] = 9; const a = []; a.push(1); a[2] = 3; return a[1] + 0;`,
   "an inherited element from a method of Array": `Array.patch = function () { this.prototype[1] = 9; }; Array.patch(); const a = []; a.push(1); a[2] = 3; return a[1] + 0;`,
   "an inherited element from a method of every function": `Function.prototype.patch = function () { this.prototype[1] = 9; }; Array.patch(); const a = []; a.push(1); a[2] = 3; return a[1] + 0;`,
+  "an inherited element from a class that is asked about Array": `class K { static [Symbol.hasInstance](v) { v.prototype[1] = 9; return true; } } const z = Array instanceof K; const a = []; a.push(1); a[2] = 3; return a[1] + 0;`,
   "an inherited element of Object.prototype": `const p = Object.getPrototypeOf({}); p[1] = 9; const a = []; a.push(1); return a[1] + 0;`,
   "a prototype reached by a computed key": `const k = ["proto", "type"].join(""); [].constructor[k][1] = 9; const a = []; a.push(1); return a[1] + 0;`,
   "a vector that leaves the function": `const a = []; a.push(3); const f = (x) => x.length; return f(a);`,

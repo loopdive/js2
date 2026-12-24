@@ -63,8 +63,8 @@ interface PrototypeUse {
   readonly mayPatch: Set<PatchableIntrinsic>;
   /** (#7580) Intrinsics a use other than an inert one hands on (an alias, an argument, a stored value). */
   readonly escapes: Set<PatchableIntrinsic>;
-  /** (#8624) The members read off an intrinsic by name (`String.raw`, `String["raw"]`, `globalThis.String.raw`). */
-  readonly constructorMembers: Map<PatchableIntrinsic, Set<string>>;
+  /** (#8624) What the source does with an intrinsic besides what runs no code of the program ({@link constructorUse}). */
+  readonly constructorMembers: Map<PatchableIntrinsic, Set<string | undefined>>;
   /** Names the source stores into, deletes or defines on anything: `x.call = f`, `String = v`. */
   readonly writtenNames: Set<string>;
   readonly writtenMemberNames: Set<string>;
@@ -154,14 +154,15 @@ export function sourceNamesReflectiveRoute(sourceFile: ts.SourceFile): boolean {
 }
 
 /**
- * (#8624) The members the source reads off the constructor `intrinsic` by name. One the realm does not define is the
- * program's own, or one of `Function.prototype`: called there, or as a getter, it sees the constructor as its `this`
+ * (#8624) The members the source reads off the constructor `intrinsic` by name, `undefined` among them if a use of it
+ * may hand it to code of the program ({@link constructorUse}). A member the realm does not define is the program's own, or
+ * one of `Function.prototype`: called there, or as a getter, it sees the constructor as its `this`
  * (`String.patch = function () { this.prototype.trim = f; }; String.patch()`).
  */
 export function sourceConstructorMembers(
   sourceFile: ts.SourceFile,
   intrinsic: PatchableIntrinsic,
-): ReadonlySet<string> {
+): ReadonlySet<string | undefined> {
   return prototypeUse(sourceFile).constructorMembers.get(intrinsic) ?? new Set();
 }
 
@@ -354,9 +355,9 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
         }
         if (PATCHABLE.has(name)) {
           const intrinsic = name as PatchableIntrinsic;
-          const members = found.constructorMembers.get(intrinsic) ?? new Set();
+          const members = found.constructorMembers.get(intrinsic) ?? new Set<string | undefined>();
           found.constructorMembers.set(intrinsic, members);
-          membersReadOff(reference).forEach((member) => members.add(member));
+          constructorUse(reference).forEach((member) => members.add(member));
         }
         if (GLOBAL_OBJECT_NAMES.has(name) && !isInertIntrinsicUse(reference)) found.globalObjectEscapes = true;
         if (isComputedGlobalRead(reference)) {
@@ -493,13 +494,26 @@ function arrayCallbackMethod(reference: ts.Expression): string | undefined {
     : undefined;
 }
 
-/** The members a use of the constructor `reference` reads by name: a loose comparison converts it by two of them. */
-function membersReadOff(reference: ts.Expression): readonly string[] {
-  const user = outermost(reference).parent;
-  if (ts.isBinaryExpression(user) && LOOSE_EQUALITY.has(user.operatorToken.kind)) return ["valueOf", "toString"];
+/**
+ * The member a use of the constructor `reference` reads by name; `undefined` for a use that may hand the constructor to
+ * code of the program, and nothing for one that surely does not: a call, `new`, `typeof`, a strict comparison, the right
+ * side of `instanceof`, a callback the realm only calls. The left side is an argument of the right one's
+ * `Symbol.hasInstance`, and a loose comparison converts the constructor by its methods.
+ */
+function constructorUse(reference: ts.Expression): readonly (string | undefined)[] {
+  const use = outermost(reference);
+  const user = use.parent;
   const member = memberOn(reference);
-  const name = member && referencedName(member);
-  return name === undefined ? [] : [name];
+  if (member) return [referencedName(member)];
+  if (ts.isTypeOfExpression(user) || arrayCallbackMethod(reference) !== undefined) return [];
+  if ((ts.isCallExpression(user) || ts.isNewExpression(user)) && user.expression === use) return [];
+  if (!ts.isBinaryExpression(user)) return [undefined];
+  const operator = user.operatorToken.kind;
+  const isHarmless =
+    operator === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+    operator === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+    (operator === ts.SyntaxKind.InstanceOfKeyword && user.right === use);
+  return isHarmless ? [] : [undefined];
 }
 
 /** `Function.prototype…`, or a `typeof`, `instanceof` or equality operand: a read that runs no code. */
@@ -757,12 +771,9 @@ export function isObservedConstructor(name: ts.Node): boolean {
   );
 }
 
-const LOOSE_EQUALITY: ReadonlySet<ts.SyntaxKind> = new Set([
+const EQUALITY_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.EqualsEqualsToken,
   ts.SyntaxKind.ExclamationEqualsToken,
-]);
-const EQUALITY_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
-  ...LOOSE_EQUALITY,
   ts.SyntaxKind.EqualsEqualsEqualsToken,
   ts.SyntaxKind.ExclamationEqualsEqualsToken,
 ]);

@@ -71,6 +71,12 @@ describe("#8624 String.prototype is the realm's", () => {
       "String.raw = function () { this.prototype.charCodeAt = f; }; String.raw();",
     ],
     ["a conversion of the constructor", `Function.prototype.toString = f; String == "";`],
+    ["a numeric key of the constructor", "String[0]();"],
+    ["the constructor asked whether it is an instance", "String instanceof K;"],
+    ["the constructor in a loose comparison", `String == "";`],
+    ["the constructor as a tag", "String`x`;"],
+    ["a change of Function.prototype", "Function.prototype.toString = f;"],
+    ["a computed read of the constructor's name", `x["Str" + "ing"].prototype.charCodeAt = f;`],
     ["the global object", "globalThis.String.prototype.charCodeAt = f;"],
     ["eval", `eval("String.prototype.charCodeAt = f");`],
     ["an indirect eval", `(0, eval)("String.prototype.charCodeAt = f");`],
@@ -87,6 +93,8 @@ it.each([
   ["(Array.prototype.push);", true],
   ["Array.isArray(x);", true],
   ["Array.patch();", false],
+  ["Array[0]();", false],
+  ["Array instanceof K;", false],
   ["x.isArray = f; Array.isArray(x);", false],
 ])("#8624 Array.prototype is the realm's after %s", (source, wanted) => {
   expect(prototypesArePristine("Array", [file("[].push(1);"), file(source)], isNumber)).toBe(wanted);

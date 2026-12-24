@@ -8,9 +8,9 @@
  * A prototype is changed through a value that is it. The sources hand one out only by naming it
  * (`sourceMayPatchPrototype`), through a reflective name (`x.constructor`, `x.__proto__`, `Reflect`), through the
  * global object, from code no source holds, or by a computed read whose key evaluates to such a name. The last is
- * asked of every computed read: its key's values are known and name none, or `isNumber` answers for it. A member read
- * off the constructor is a static of the realm that the program does not write: any other one, called there or as a
- * getter, would see the constructor as its `this`.
+ * asked of every computed read: its key's values are known and name none, or `isNumber` answers for it. Every use
+ * of the constructor is one that hands it to no code of the program: a member read off it is a static of the realm that
+ * the program does not write, since any other one, called there or as a getter, sees the constructor as its `this`.
  */
 import {
   mayReadGlobalBindingWriter,
@@ -31,8 +31,10 @@ import { ts } from "../../ts-api.js";
 import { keyValues } from "../objects/key-values.js";
 import { memberWrites } from "./realm-member-writes.js";
 
-const REALM_STATICS: Readonly<Record<"Array" | "Object" | "String", readonly string[]>> = {
+/** The constructors whose prototypes matter, with their statics. A method of `Function.prototype` sees each as `this`. */
+const REALM_STATICS: Readonly<Record<"Array" | "Function" | "Object" | "String", readonly string[]>> = {
   Array: ARRAY_STATICS,
+  Function: [],
   Object: OBJECT_STATIC_NAMES,
   String: NATIVE_STRING_STATICS,
 };
@@ -46,7 +48,10 @@ export function prototypesArePristine(
     const values = keyValues(key);
     return values === undefined
       ? !isNumber(key)
-      : [...values].some((value) => typeof value === "string" && mayReadGlobalBindingWriter(value));
+      : [...values].some(
+          (value) =>
+            typeof value === "string" && (mayReadGlobalBindingWriter(value) || Object.hasOwn(REALM_STATICS, value)),
+        );
   };
   const handsOutPrototype = (node: ts.Node): boolean => {
     let found = false;
@@ -55,8 +60,10 @@ export function prototypesArePristine(
     });
     return found || ts.forEachChild(node, handsOutPrototype) === true;
   };
-  const isRealmStatic = (owner: keyof typeof REALM_STATICS, member: string): boolean =>
-    REALM_STATICS[owner].includes(member) && !sourceFiles.some((file) => sourceWritesMemberNamed(file, member));
+  const isRealmStatic = (owner: keyof typeof REALM_STATICS, member: string | undefined): boolean =>
+    member !== undefined &&
+    REALM_STATICS[owner].includes(member) &&
+    !sourceFiles.some((file) => sourceWritesMemberNamed(file, member));
   const mayPatch = (file: ts.SourceFile, owner: keyof typeof REALM_STATICS): boolean =>
     sourceMayPatchPrototype(file, owner) ||
     [...sourceConstructorMembers(file, owner)].some(
@@ -66,6 +73,7 @@ export function prototypesArePristine(
     (file) =>
       !mayPatch(file, intrinsic) &&
       !mayPatch(file, "Object") &&
+      !mayPatch(file, "Function") &&
       !sourceNamesReflectiveRoute(file) &&
       !sourceMayWriteGlobalObject(file) &&
       !sourceRunsDynamicCode(file) &&

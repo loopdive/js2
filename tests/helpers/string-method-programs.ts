@@ -36,6 +36,8 @@ export const CHANGED_METHODS: Bodies = {
   "through the constructor's valueOf": `String.valueOf().prototype.indexOf = function () { return "x"; }; var a = ["abc", "bcd"]; var r = ""; for (var i = 0; i < 2; i++) r = r + a[i].indexOf("b"); return h(r);`,
   "by a method of every function": `Function.prototype.patch = function () { this.prototype.indexOf = function () { return "x"; }; }; String.patch(); var a = ["abc", "bcd"]; var r = ""; for (var i = 0; i < 2; i++) r = r + a[i].indexOf("b"); return h(r);`,
   "by a getter of every function": `Object.defineProperty(Function.prototype, "p", { get: function () { this.prototype.indexOf = function () { return "x"; }; return ""; }, configurable: true }); var z = String.p; var a = ["abc", "bcd"]; var r = ""; for (var i = 0; i < 2; i++) r = r + a[i].indexOf("b"); return h(r);`,
+  "by a method of the constructor with a number as its name": `String[0] = function () { this.prototype.indexOf = function () { return "x"; }; }; String[0](); var a = ["abc", "bcd"]; var r = ""; for (var i = 0; i < 2; i++) r = r + a[i].indexOf("b"); return h(r);`,
+  "by a class that is asked about the constructor": `class K { static [Symbol.hasInstance](v) { v.prototype.indexOf = function () { return "x"; }; return true; } } var z = String instanceof K; var a = ["abc", "bcd"]; var r = ""; for (var i = 0; i < 2; i++) r = r + a[i].indexOf("b"); return h(r);`,
   "in an argument's conversion": `var o = { valueOf: function () { String.prototype.charCodeAt = function () { return "late"; }; return 1; } }; var a = ["abc"]; var r = ""; for (var i = 0; i < 2; i++) r = r + a[0].charCodeAt(o); return h(r);`,
 };
 
