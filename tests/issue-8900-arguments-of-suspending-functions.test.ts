@@ -60,6 +60,23 @@ switch (1) { case 1: function* s() { yield* arguments; } print([...s(1, 2)].join
 var g = 3; { print(typeof g); async function g() {} } print(g); ticks(4);`,
 );
 
+agrees(
+  "a function of a script's block takes its arguments as any other",
+  `{ function* z(a) { yield arguments.length; yield arguments[0]; } print([...z(1, 2)].join());
+  function y() { return arguments.length + arguments[0]; } print(y(3, 4));
+  async function w() { return arguments.length; } on("w", w(1, 2)); }
+if (true) { function* v() { yield arguments[1]; } print([...v(1, 2)].join()); }
+ticks(4);`,
+);
+
+agrees(
+  "a body's own var arguments is the binding its frame carries",
+  `async function g() { var arguments = 3; await 0; return arguments; } on("g", g());
+function* h() { var arguments; yield typeof arguments; arguments = 4; yield arguments; } print([...h()].join());
+on("expression", (async function () { var arguments; await 0; return arguments.length; })(1, 2));
+ticks(6);`,
+);
+
 it(
   "a binding that is written and that an arrow names stops the function",
   () =>

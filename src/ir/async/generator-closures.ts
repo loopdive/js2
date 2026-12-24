@@ -46,6 +46,8 @@ interface EntryValue {
   readonly value: IrValueId;
   readonly slot: boolean;
   readonly held?: IrType;
+  /** (#8900) The body whose own `var` a slot is, such as `var arguments`. */
+  readonly bodyVar?: ts.Block;
   /** (#8900) A formal the function's arguments object maps: the value is the cell both read and write. */
   readonly mapped?: Extract<ScopeBinding, { kind: "mappedParameter" }>;
   /** (#8477) The cell that says whether the binding of the entry before this one, of the same name, is initialized. */
@@ -124,7 +126,8 @@ export function startGeneratorBody<C extends GeneratorClosureContext>(
     } else if (binding.kind === "local") entry.push({ name, type: binding.type, value: binding.value, slot: false });
     else if (binding.kind === "slot") {
       const type = heldType(binding)!;
-      entry.push({ name, type, value: cx.builder.emitSlotReadAs(binding.slotIndex, type), slot: true });
+      const value = cx.builder.emitSlotReadAs(binding.slotIndex, type);
+      entry.push({ name, type, value, slot: true, bodyVar: binding.bodyVar });
     } else if (binding.kind === "mappedParameter") {
       const { cell } = binding;
       entry.push({ name, type: cx.builder.typeOf(cell), value: cell, slot: false, mapped: binding });

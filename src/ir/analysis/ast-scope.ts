@@ -50,6 +50,7 @@ import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
 import { isModuleSourceFile, isSimpleParameterList } from "../../shared/is-strict-function.js";
 import { isFunctionScopeBoundary, opensVarScope, type VarScope } from "../../shared/var-scopes.js";
 import { forEachChild, ts } from "../../ts-api.js";
+import { isAsyncFunction, isGeneratorFunction } from "../async/generator-selection.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
 
 /** Collect every identifier a binding pattern binds, at any depth, into `names`. */
@@ -687,8 +688,8 @@ export function hasClassArgumentsFrame(fn: ts.Node): boolean {
 
 /**
  * (#8151) Whether `fn`'s entry must build its arguments object as a value: a use no entry frame serves, (#8900) one in an
- * arrow, which captures the object, or for a declaration nested in a function (lifted as a closure, which builds no
- * frame) any use.
+ * arrow, which captures the object, or for a declaration nested in a function or a block (lifted as a closure, which
+ * builds no frame) any use.
  */
 export function needsArgumentsObject(fn: ts.SignatureDeclaration): boolean {
   const { use, inArrow } = argumentsUsePlan(fn);
@@ -696,7 +697,7 @@ export function needsArgumentsObject(fn: ts.SignatureDeclaration): boolean {
 }
 
 function isNestedDeclaration(fn: ts.SignatureDeclaration): boolean {
-  return ts.isFunctionDeclaration(fn) && ts.findAncestor(fn.parent, isFunctionScopeBoundary) !== undefined;
+  return ts.isFunctionDeclaration(fn) && !ts.isSourceFile(fn.parent);
 }
 
 /**
@@ -705,14 +706,10 @@ function isNestedDeclaration(fn: ts.SignatureDeclaration): boolean {
  * builds its object as any other's does: its frame carries it (`async/generator-closures.ts`).
  */
 export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
-  if (
-    !hasArgumentsFrame(fn) ||
-    !fn.body ||
-    !needsArgumentsObject(fn) ||
-    // An arrow captures the object, not a binding that is written.
-    (argumentsUsePlan(fn).inArrow && argumentsUsePlan(fn).rebinds)
-  )
-    return false;
+  if (!hasArgumentsFrame(fn) || !fn.body || !needsArgumentsObject(fn)) return false;
+  const { inArrow, rebinds } = argumentsUsePlan(fn);
+  // An arrow captures the object, not a binding that is written.
+  if (inArrow && rebinds) return false;
   const cached = argumentObjectShapes.get(fn);
   if (cached !== undefined) return cached;
   // (#8464) Only a simple list's formals are mapped (§10.2.11 step 22), and none in class code.
@@ -854,17 +851,13 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
     (!(ts.isFunctionDeclaration(fn) || hasClassArgumentsFrame(fn)) && mutates)
   )
     use = "other";
-  if (hasSuspendingBody(fn) && (computedReads || mutates)) use = "other";
+  // (#8900) Such a body runs in a frame, which carries its entry's values, not its slots.
+  if ((isAsyncFunction(fn) || isGeneratorFunction(fn)) && (computedReads || mutates)) use = "other";
   if (initializesArguments && use !== "none") use = "other";
   const plan = { use, writes, deletes, extras, computedReads, rebinds, inArrow };
   argumentsObjectUses.set(fn, plan);
   return plan;
 }
-
-/** (#8900) An async function or a generator: its body runs in a frame, which carries its entry's values, not its slots. */
-const hasSuspendingBody = (fn: ts.SignatureDeclaration): boolean =>
-  (fn as ts.FunctionLikeDeclaration).asteriskToken !== undefined ||
-  (ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async) !== 0;
 
 /** Sync generator methods can carry their entry values into a suspended body. */
 export function generatorArgumentsMethod(fn: ts.SignatureDeclaration): boolean {

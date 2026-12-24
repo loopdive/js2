@@ -23,6 +23,7 @@ import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { isModuleInitDefaultExport } from "../modules/module-init.js";
+import { isFunctionConstructor } from "../../shared/new-target-reads.js";
 import { withBodyReferenceSymbol } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { IR_DYN_CALL_BOX_FN } from "../../shared/contracts/dynamic-call-helpers.js";
@@ -188,9 +189,7 @@ export function declarationsReadAsValues(
   const modules = startupSources.every(ts.isExternalModule);
   if (multiple && !modules) return [];
   const supportsModuleHome = (declaration: ts.FunctionDeclaration): boolean =>
-    canHaveHome(declaration) &&
-    !declaration.asteriskToken &&
-    (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) === 0;
+    canHaveHome(declaration) && isFunctionConstructor(declaration);
   // (#8151) An entry that builds its arguments object reads its function object, the object's `callee`. Its home is
   // optional: a declaration that could have none (`declarationValues` would refuse it) keeps its body's refusal.
   const buildsArgumentsWithHome = (declaration: ts.FunctionDeclaration): boolean =>

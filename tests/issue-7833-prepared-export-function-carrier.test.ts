@@ -67,7 +67,8 @@ export default function* () {}
 g.tag = "t";
 if (count !== 1 || g.tag !== "t" || typeof g !== "function") throw 1;
 `;
-      const { types, exports } = await compiled(source);
+      const { types, exports, aborts } = await compiled(source);
+      expect(aborts).toEqual([]);
       expect(types).toMatchObject({ g: "(mut externref)", default: "(mut externref)" });
       for (const name of ["g", "default"]) expect((exports[name] as WebAssembly.Global).value).not.toBeNull();
       const named = await compiled("export default function* G() {}\nG.foo = '';\n");

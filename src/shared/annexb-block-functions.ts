@@ -43,6 +43,7 @@
  * (`*-skip-param`, `*-skip-early-err` without a suffix).
  */
 import { isStrictContext } from "./is-strict-function.js";
+import { isFunctionConstructor } from "./new-target-reads.js";
 import { opensVarScope } from "./var-scopes.js";
 import { ts } from "../ts-api.js";
 
@@ -624,9 +625,8 @@ export interface AnnexBBlockFunction {
   /** The scope its block binding belongs to ({@link annexBDeclaringRange}): a Block, a CaseBlock, or the `if` clause. */
   readonly scope: ts.Node;
   /**
-   * Whether evaluating the declaration writes the var scope's binding of its name (§B.3.2.1 / §B.3.2.2): sloppy code,
-   * neither a generator nor an async function, whose names are lexical only,
-   * `var F` in its place would raise no early error, and the name is not a parameter's.
+   * Whether evaluating the declaration writes the var scope's binding of its name (§B.3.2.1 / §B.3.2.2): sloppy code, a
+   * plain function (a generator's or an async one's name is lexical only), `var F` in its place would raise no early error, and the name is not a parameter's.
    */
   readonly writesVar: boolean;
   /** Whether the var scope already declares the name (a `var`, or a function at its top level): no new var binding. */
@@ -672,8 +672,7 @@ export function isScriptVarFunction(source: ts.SourceFile, declaration: ts.Funct
 function writesVar(declaration: ts.FunctionDeclaration, varScope: ts.Node): boolean {
   const name = declaration.name!.text;
   return (
-    !declaration.asteriskToken &&
-    !(ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) &&
+    isFunctionConstructor(declaration) &&
     !isStrictContext(declaration) &&
     !hasInterveningLexicalBinder(declaration.parent, name, varScope) &&
     !listBindsLexically(scopeStatements(varScope), name) &&

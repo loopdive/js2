@@ -1897,7 +1897,7 @@ function sourceMapResult(scope: FrontendSourceScope) {
     : undefined;
 }
 function lowerMutableParameterStorage(
-  param: { name: string; type: IrType; value: IrValueId },
+  param: { name: string; type: IrType; value: IrValueId; bodyVar?: ts.Block },
   options: Pick<AstToIrOptions, "logicalVectorTypes" | "resolver">,
   name: string,
   scope: Map<string, ScopeBinding>,
@@ -1915,12 +1915,8 @@ function lowerMutableParameterStorage(
   }
   const slotIndex = builder.declareSlot(param.name, representation.storageType);
   builder.emitSlotWrite(slotIndex, param.value);
-  scope.set(param.name, {
-    kind: "slot",
-    slotIndex,
-    type: representation.bindingType,
-    ...(representation.asType ? { asType: representation.asType } : {}),
-  });
+  const { bindingType: type, asType } = representation;
+  scope.set(param.name, { kind: "slot", slotIndex, type, asType, bodyVar: param.bodyVar });
 }
 
 function refuseIrGenerator(name: string): never {

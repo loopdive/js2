@@ -91,6 +91,10 @@ passes the object on in the other class members, and an arrow in one of those ca
 iterator method is not among the built-ins that call reaches), and a read, outside its block but inside the same sloppy
 function, of a block's async function or generator.
 
+**Fresh-context review of c77c03dc78:** no wrong answer, and nothing main compiles is refused. Fixed, with a test each: a
+function of a script's block that reads `arguments.length` or one index, and `var arguments` in an async function or a
+generator. The checks for "neither async nor a generator" are the shared `isFunctionConstructor` now.
+
 ## Tests
 
 - `tests/issue-8900-arguments-of-suspending-functions.test.ts` (node's answers, with the microtask of each settlement).
