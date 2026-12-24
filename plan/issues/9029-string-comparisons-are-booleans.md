@@ -34,6 +34,7 @@ the mark, and a use that needs to know refuses. It was the first stop of Node's 
 - `src/ir/builder.ts`: each instruction whose answer is a JavaScript boolean by its meaning has the type `irBool()`:
   `string.eq`, `ref.is_null`, `tag.test`, `dyn.instanceof_fn`, `dyn.truthy`, `class.instanceof`, `iter.done`. The three
   that spelled the marked type out use the same name.
+- `Object.is` of two strings and `Boolean(v)` lose the instructions that only added the mark.
 
 Acceptance:
 
