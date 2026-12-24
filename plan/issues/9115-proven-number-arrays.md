@@ -1,7 +1,7 @@
 ---
 id: 9115
 title: "Arrays that hold only numbers become Wasm arrays of f64, also in fields, parameters and captured variables"
-status: in-progress
+status: in-review
 created: 2026-12-24
 updated: 2026-12-24
 priority: high
@@ -61,3 +61,32 @@ same programs with these arrays as Wasm arrays of f64, written by hand, take 3 t
 | crypto | 8 of 17: all digits | 171 of 222 |
 
 The other places hold strings, instances or suites, or write `length` (crypto's random pool). 16 to 33 ms per program.
+
+## Result (2026-12-24)
+
+CPU ms per run, minimum / median, node 22.24, every build in its own process, builds alternating, 3 rounds of 12. The box
+was shared (load 12 to 18), so differences below about 25 % say nothing.
+
+| Program | main 2d6da74dda | parent c67e4264d7 | here | by hand |
+| --- | --: | --: | --: | --: |
+| navier-stokes | 83.3 / 133.8 | 103.7 / 131.5 | 15.4 / 16.7 (10.7 in a quieter series) | 5.8 to 7.0 with vectors that grow and f64 indices |
+| crypto | 99.5 / 106.9 | 76.0 / 95.6 | 20.2 / 24.1 | 5.8 for its three modular powers |
+
+richards, deltablue and raytrace show no difference beyond the noise. The goal of 3 to 6 ms is not reached.
+
+- **Holes: a marker, not a count.** Without the marker's only cost on the fast path, `x + -0` where a value can be a
+  hole, navier-stokes takes 10.6 / 15.7 instead of 11.1 / 14.8 and crypto 20.3 / 26.2 instead of 19.6 / 24.2: no
+  difference that this box shows. A count could save no more than that and would have to be kept at every write.
+- **What brought the time down in navier-stokes:** the arrays alone 135 to 106 ms, typed parameters, cells, sums and boxes made
+  only where needed 29.8, typed slots of hoisted `var`s 13.9. In crypto the typed parameters of `am3` took it from 45 to 23.
+- **Checks:** every claim is compared with a run of the program (`tests/helpers/number-array-claims.ts`). 229 random programs
+  answer as node does, all with such arrays. The 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes. Acorn
+  gives 23 of 23 equal syntax trees. Behind `wasm-opt -O4` the NaN payload test and two others still hold.
+
+### Left out
+
+- Only programs with a constructor get such arrays: without one there are no sealed facts at all.
+- Elements that are int32 or instances; methods (`push`), writes of `length`, iteration and patterns: the array stays an ordinary one.
+- An array in a captured variable that a closure writes stays a dynamic reference and is cast at each access.
+- What `am3` and `lin_solve` still pay for: the test that an f64 key is an index (removing it gave crypto about 2 ms), ToInt32 of
+  sums (about 3 ms) and `null` tests of array parameters. Indices as i32 are the work of #8963 and #8964.

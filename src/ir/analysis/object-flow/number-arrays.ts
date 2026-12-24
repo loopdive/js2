@@ -88,7 +88,10 @@ export function numberArrays(source: ts.SourceFile, known: KnownTypes): NumberAr
     return objectsOf(flow.builtIns.prototype("Array")).some((above) =>
       [...above.chain()].some((each) => {
         const { types, open } = each.indexed();
-        return types.size > 0 || open !== undefined || each.isFixed("0");
+        const isKey = (name: string): boolean => String(Number(name)) === name || name === "undefined";
+        return (
+          types.size > 0 || open !== undefined || each.isFixed("0") || !each.names()?.every((name) => !isKey(name))
+        );
       }),
     );
   }

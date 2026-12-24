@@ -69,6 +69,11 @@ describe("#9115 arrays of numbers", () => {
     ["an array as a prototype", "var a = [1]; var o = Object.create(a); o[0]; a[0];"],
     ["an array of another kind at the same access", "function f(a) { return a[0]; } f([1]); f(['x']);"],
     ["an index on the prototype of arrays", "Array.prototype[3] = 5; var a = [1]; a[3]; delete Array.prototype[3];"],
+    ["another key of a number there", "Object.prototype.NaN = 5; var a = [1]; a[0 / 0]; delete Object.prototype.NaN;"],
+    [
+      "an index with a getter there",
+      'Object.defineProperty(Array.prototype, "1", { get() { return 5; }, configurable: true }); var a = [1]; a[1];',
+    ],
     ["an index on the prototype of objects", "Object.prototype[3] = 5; var a = [1]; a[3]; delete Object.prototype[3];"],
     ["several arguments of Array", "var a = new Array(1, 2); a[0];"],
     ["another object named Array", "var Array = function () { this[0] = 1; }; var a = new Array(1); a[0];"],

@@ -43,6 +43,13 @@ const setElement = (builder: IrFunctionBuilder, elements: IrValueId, index: IrVa
   builder.emitCall(irIntrinsicFuncRef(irVecElemSetSymbol(F64)), [elements, index, content], null);
 };
 
+/**
+ * `key` for the generic operations, which run rarely: as a value that may be undefined, it gives them one call and not the
+ * code for an integer index beside it, which would make every loop around an access several times as long.
+ */
+const genericKey = (builder: IrFunctionBuilder, key: IrValueId): IrValueId =>
+  fromContent(builder, intoContent(builder, key, ELEMENT), ELEMENT);
+
 /** The vector, and the second array or null. */
 class NumberArray {
   readonly elements: IrValueId;
@@ -87,7 +94,7 @@ export class NumberArrayMember implements MemberSite {
 
   read(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId {
     // The generic [[Get]] of null and undefined throws.
-    const generic = () => builder.emitDynMemberGet(receiver, key ? boxed(builder, key) : lengthKey(builder));
+    const generic = () => builder.emitDynMemberGet(receiver, key ? genericKey(builder, key) : lengthKey(builder));
     if (this.mayBeNullish) when(builder, emitNullishTest(builder, receiver), generic);
     const array = this.arrayOf(builder, receiver);
     return key ? this.element(builder, array, key) : this.length(builder, array);
@@ -109,7 +116,7 @@ export class NumberArrayMember implements MemberSite {
     );
     const other = () =>
       array.ofOthers(
-        (others) => intoContent(builder, builder.emitDynMemberGet(others, boxed(builder, key)), ELEMENT),
+        (others) => intoContent(builder, builder.emitDynMemberGet(others, genericKey(builder, key)), ELEMENT),
         () => emitF64Hole(builder),
       );
     const own = () => builder.emitVecGet(elements, index, F64, IN_BOUNDS);
@@ -132,7 +139,7 @@ export class NumberArrayMember implements MemberSite {
     if (!key) throw new Error("the length of an array of numbers is not written");
     const content = intoContent(builder, value, ELEMENT);
     const stored = fromContent(builder, content, ELEMENT);
-    const generic = (target: IrValueId) => builder.emitDynMemberSet(target, boxed(builder, key), stored, sloppy);
+    const generic = (target: IrValueId) => builder.emitDynMemberSet(target, genericKey(builder, key), stored, sloppy);
     if (this.mayBeNullish) when(builder, emitNullishTest(builder, receiver), () => generic(receiver));
     const array = this.arrayOf(builder, receiver);
     const { elements } = array;

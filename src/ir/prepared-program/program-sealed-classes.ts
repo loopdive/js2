@@ -113,7 +113,11 @@ export function reserveSealedClasses(
     return { kind: type.val.kind } as ValType;
   };
   const reserve = (name: string, shape: IrClassShape, superTypeIdx: number, final?: true): void => {
-    const fields = shape.fields.map((field) => ({ name: field.name, type: fieldType(field.type), mutable: true }));
+    const fields = shape.fields.map((field) => ({
+      name: field.name,
+      type: fieldType(field.type),
+      mutable: field.type.kind !== "vec",
+    }));
     tx.reserveType(`physical:sealed-class:${name}`, {
       kind: "struct",
       name: shape.className,
