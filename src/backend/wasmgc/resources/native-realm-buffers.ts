@@ -28,7 +28,9 @@ import {
   UINT8_ARRAY_FUNCTION_IDS,
   TYPED_ARRAY_CONTRACTS,
   UINT8_ARRAY_TEXT_CONTRACTS,
-  TYPED_ARRAY_ELEMENTS,
+  BIGINT_ARRAY_CONTRACTS,
+  BIGINT_ARRAY_PROTOTYPE_ID,
+  realmArrayElements,
   bufferGetterId,
   type BufferAccessorOwner,
   type BufferBigIntContract,
@@ -58,9 +60,15 @@ import {
   buildDataViewLengthDefinition,
   buildDataViewSetDefinition,
   buildToIndexDefinition,
+  packedElementSizes,
   type Definition,
   type RealmBufferOperands,
 } from "../../../runtime/wasmgc/values/realm-buffer-bodies.js";
+import {
+  buildConvertedElementSetDefinition,
+  buildElementGetDefinition,
+  type RealmBigIntArrayOperands,
+} from "../../../runtime/wasmgc/values/realm-bigint-array-bodies.js";
 import {
   buildBufferResizeDefinition,
   buildRequireResizableDefinition,
@@ -231,13 +239,15 @@ export interface NativeRealmBuffers {
   /** The getters' functions by catalog id: the kernel's `algorithms`. */
   readonly algorithms: Readonly<Record<string, FunctionReservation>>;
   readonly typedArrays?: TypedArrayFunctions;
+  /** (#8653) The realm's BigInt carrier, where it holds the BigInt arrays. */
+  readonly bigints?: NativeBigIntReservations;
   /** (#8692) The live window of a view, where the program can make a resizable buffer. */
   readonly viewByteLength?: FunctionReservation;
 }
 
 /**
  * What the realm reserves beyond the buffers' base follows from `held`, the catalog ids of the rows it holds, and
- * `features`, the contracts the program calls.
+ * `features`, the contracts the program calls. `bigints`: the carrier the elements of the BigInt arrays box to.
  */
 export function reserveNativeRealmBuffers(
   tx: PhysicalModuleReservations,
@@ -245,10 +255,12 @@ export function reserveNativeRealmBuffers(
   object: TypeReservation,
   held: ReadonlySet<string>,
   features: readonly string[],
+  bigints: NativeBigIntReservations,
 ): NativeRealmBuffers {
   const holds = (...ids: readonly string[]) => ids.some((id) => held.has(id));
   const varies = features.includes(RESIZABLE_BUFFER_CONTRACT);
   const holdsTypedArrays = holds(TYPED_ARRAY_PROTOTYPE_ID);
+  const holdsBigIntArrays = holds(BIGINT_ARRAY_PROTOTYPE_ID);
   const uint8ArrayText = holds(...UINT8_ARRAY_FUNCTION_IDS);
   const bytes = tx.reserveType(key + ":buffers:bytes", {
     kind: "array",
@@ -276,6 +288,7 @@ export function reserveNativeRealmBuffers(
     ...(holdsTypedArrays ? TYPED_ARRAY_CONTRACTS.filter(reached) : []),
     ...(holds(SHARED_ARRAY_BUFFER_PROTOTYPE_ID) ? SHARED_BUFFER_CONTRACTS : []),
     ...(holds(...BUFFER_TRANSFER_IDS) ? BUFFER_TRANSFER_CONTRACTS : []),
+    ...(holdsBigIntArrays ? BIGINT_ARRAY_CONTRACTS : []),
     ...[...BUFFER_BIGINT_CONTRACTS, ...BUFFER_RESIZE_CONTRACTS].filter((name) => features.includes(name)),
   ];
   const abort = (name: string) => reserve(name, [], []);
@@ -308,8 +321,13 @@ export function reserveNativeRealmBuffers(
         undecidedKey: abort("typed-array-numeric-key-of-more-than-15-digits"),
       }),
     }),
+    ...(holdsBigIntArrays && { bigints }),
   });
 }
+
+const [CONVERTED_SET] = BIGINT_ARRAY_CONTRACTS;
+const elementSizesOf = ({ bigints }: NativeRealmBuffers): number =>
+  packedElementSizes(realmArrayElements(bigints !== undefined));
 
 export const nativeRealmBufferInventory = (buffers: NativeRealmBuffers) => ({
   functions: [
@@ -343,6 +361,7 @@ export function fillNativeRealmBuffers(
     bufferTypeIdx: buffers.carrier.typeIndex,
     firstSlot: d.firstSlot,
     bytesTypeIdx: buffers.bytes.typeIndex,
+    elementSizes: elementSizesOf(buffers),
     initializer: d.initializer,
     prototypes: {
       arrayBuffer: prototype("ArrayBuffer"),
@@ -375,9 +394,9 @@ export function fillNativeRealmBuffers(
   const layout = flatten.stringPack.layout;
   const typedOperands: TypedArrayOperands = {
     ...operands,
-    typedArrayPrototypes: Object.fromEntries(
-      TYPED_ARRAY_ELEMENTS.map((element) => [element, prototype(`${element}Array`)]),
-    ) as TypedArrayOperands["typedArrayPrototypes"],
+    typedArrayPrototypes: new Map(
+      realmArrayElements(buffers.bigints !== undefined).map((element) => [element, prototype(`${element}Array`)]),
+    ),
     undefinedValue: builtinUndefined(d),
     text: d.text,
     arrayIndex: kernel.functions.arrayIndex.handle,
@@ -395,7 +414,10 @@ export function fillNativeRealmBuffers(
     buffers.algorithms[bufferGetterId("TypedArray", "Symbol.toStringTag")],
     buildTypedArrayNameGetter(typedOperands),
   );
-  fill(typed.elementGet, buildTypedArrayGetDefinition(typedOperands));
+  const numberGet = buildTypedArrayGetDefinition(typedOperands);
+  const bigIntArrays = buffers.bigints && bigIntArrayOperands(buffers, buffers.bigints, values, typedOperands);
+  fill(typed.elementGet, bigIntArrays ? buildElementGetDefinition(bigIntArrays, numberGet) : numberGet);
+  if (bigIntArrays) fill(buffers.contracts[CONVERTED_SET], buildConvertedElementSetDefinition(bigIntArrays));
   for (const abort of [typed.unconvertedWrite, typed.unmodelled, typed.undecidedKey])
     fill(abort, { locals: [], body: [{ op: "unreachable" }] });
   fill(
@@ -410,6 +432,20 @@ export function fillNativeRealmBuffers(
     }),
   );
 }
+
+/** (#8653) What the BigInt elements' bodies read beyond the TypedArrays'. */
+const bigIntArrayOperands = (
+  buffers: NativeRealmBuffers,
+  bigints: NativeBigIntReservations,
+  { functions }: NativeValueReservations,
+  typedArrays: RealmTypedArrayOperands,
+): RealmBigIntArrayOperands => ({
+  ...typedArrays,
+  bigints: bigIntCarriers(bigints),
+  lowBits: bigints.read.handle,
+  unboxNumber: functions.unboxNumber.handle,
+  numberSet: buffers.contracts["js.object.typed-array-set"]!.handle,
+});
 
 /**
  * (#7978) `definition`, the realm's body of the kernel entry `feature`, behind a TypedArray's arm where the realm holds
@@ -427,11 +463,18 @@ export function withTypedArrayAccessOf(
     {
       ...elementKeyOf(buffers).elementKey!,
       firstSlot: buffers.firstSlot,
+      elementSizes: elementSizesOf(buffers),
       viewByteLength: buffers.viewByteLength?.handle,
       elementGet: typed.elementGet.handle,
       elementSet: buffers.contracts["js.object.typed-array-set"]!.handle,
       isNumber: values.functions.isNumber.handle,
       unboxNumber: values.functions.unboxNumber.handle,
+      ...(buffers.bigints && {
+        bigints: {
+          isBigInt: buffers.bigints.isBigInt.handle,
+          convertedSet: buffers.contracts[CONVERTED_SET]!.handle,
+        },
+      }),
       unconvertedWrite: typed.unconvertedWrite.handle,
       unmodelled: typed.unmodelled.handle,
     },

@@ -24,7 +24,8 @@ import {
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { unlessRevoked } from "./dynamic-proxy.js";
 import { whereBaseConstructs } from "./dynamic-proxy-invocation.js";
-import { SUPER_BUILTIN_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
+import { sharedCall } from "./shared-function-family.js";
+import { SUPER_BUILTIN_HELPER } from "./to-primitive-variants.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 
@@ -103,7 +104,7 @@ function superOfBuiltin(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
   if (b.program.objects.newTargetConstructors === undefined || !sharesConverting(b.program))
     return builtinSuper(b, operands);
   const { instr, parent, prototype, list } = operands;
-  return (r) => [sharedConversionCall(instr, SUPER_BUILTIN_HELPER, [parent, prototype, list], r, CARRIER)];
+  return (r) => [sharedCall(instr, SUPER_BUILTIN_HELPER, [parent, prototype, list], r, CARRIER)];
 }
 
 /** The body of the shared function a call of `SUPER_BUILTIN_HELPER` stands for. */

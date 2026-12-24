@@ -11,6 +11,7 @@ import {
   ifArrayBrand,
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
+import { isBoundFunction } from "./builtin-function-bodies.js";
 import { whereModuleBinding } from "./module-namespace-bodies.js";
 import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { inheritedSetCheck } from "./ordinary-set-absent-chain.js";
@@ -18,6 +19,7 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   beforeEffectiveWrite,
   abortWhereMarked,
+  branchIfShape,
   buildAccessorCall,
   findInStorage,
   ifSameValue,
@@ -233,7 +235,19 @@ export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands
           ...marked(BUILTIN_IDENTITY_ONLY_FLAG, [
             ...symbolStorageIsComplete(d, cursor, key),
             { op: "i32.eqz" },
-            { op: "if", blockType: { kind: "empty" }, then: ownOrUnknown },
+            {
+              op: "if",
+              blockType: { kind: "empty" },
+              // (#8368) Where the realm stores every own key of an object (a function kind's prototype), a miss is known.
+              then: [
+                ...branchIfShape(
+                  d,
+                  cursor,
+                  d.partialObjectShapes.filter(({ whole }) => whole),
+                ),
+                ...ownOrUnknown,
+              ],
+            },
           ]),
           { op: "local.get", index: cursor },
           { op: "local.get", index: key },
@@ -519,12 +533,15 @@ export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }):
 
 /**
  * (#7692) `js.object.unheld(object, key, selector) -> i32`: whether a member the realm left out (`unheld`) would answer
- * the access `selector` names (`UNHELD_ACCESS`) of `key` on `object`, before any property the realm holds: one of V8's
- * error keys on any object (but for `own`), else one of a held object's keys on the chain walked with the kernel's
- * [[GetPrototypeOf]] step, met before an object that owns `key` (which answers the access exactly, so a property behind
- * a left-out member never stands in for it). Every key of the object counts at `object` itself and, for a read, past
- * it; past it a write counts only those that stop it creating `object`'s own property (each object's first `blocking`),
- * and a delete and `own` none. A link the kernel cannot follow aborts.
+ * the access `selector` names (`UNHELD_ACCESS`) of `key` on `object`, before any property the realm holds: V8's own
+ * `stack` of an error, on any object (but for `own`), else one of a held object's keys on the chain walked with the
+ * kernel's [[GetPrototypeOf]] step, met before an object that owns `key` (which answers the access exactly, so a
+ * property behind a left-out member never stands in for it). Every key of the object counts at `object` itself and, for
+ * a read, past it; past it a write counts only those that stop it creating `object`'s own property (each object's first
+ * `blocking`), and a delete and `own` none. (#8827) A read past a bound function counts `boundFunction`, V8's keys of
+ * %Error%: its [[Prototype]] is its target's (§10.4.1.3), which may be that constructor, but Function.prototype in the
+ * realm (#8133). Those keys are writable, so a write creates the bound function's own property. A link the kernel cannot
+ * follow aborts.
  */
 export function buildSourceObjectUnheldDefinition(
   d: BuiltinFunctionPrototypeOperands & { readonly findOwn: FuncHandle },
@@ -574,6 +591,10 @@ export function buildSourceObjectUnheldDefinition(
           // A delete and `own` stop at `object`.
           ...compareAccess("i32.ge_u", UNHELD_ACCESS.delete),
           { op: "if", blockType: { kind: "empty" }, then: answer(0) },
+          ...testsWhere(
+            [...isBoundFunction(d, cursor), ...compareAccess("i32.eq", UNHELD_ACCESS.read), { op: "i32.and" }],
+            unheld.boundFunction,
+          ),
           ...buildBuiltinFunctionParentStep(d, cursor, next, abort, abort),
           { op: "local.get", index: next },
           { op: "object.is_null" },

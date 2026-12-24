@@ -6,7 +6,7 @@
 import { ts } from "../../ts-api.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
-import { isClassDefinition } from "../../shared/class-syntax.js";
+import { isClassValueDeclaration } from "../functions/function-declaration-values.js";
 import { programModuleOf } from "../modules/module-export-resolution.js";
 import { localExportSpecifiers, localExportTargets } from "../modules/module-init-plan.js";
 import { nodeLocation } from "../planning-identity.js";
@@ -24,8 +24,8 @@ import type { PreparedIrProgramFailure } from "../program/prepared-contracts.js"
  * (#7446) The inventory's own select-stage refusals (`directFailure`).
  * (#7488) A top-level class whose definition runs code: `<module-init>` lowers the script's statements, not its class
  * definitions, so the `extends` expression, a computed key or a decorator would never run.
- * (#7500) A top-level class exported by an `export` modifier, and a local `export { x }` whose `x` has no planned target
- * (`buildIrModuleInitPlan` would record it as an `unresolved-export-target` gap): either crashed after selection.
+ * (#7500) A local `export { x }` whose `x` has no planned target (`buildIrModuleInitPlan` would record it as an
+ * `unresolved-export-target` gap), which crashed after selection.
  * (#7840) Then each class whose value the path does not make yet (`prepared-class-refusals.ts`).
  * A class refusal is located at the class's constructor unit, which may be a root support unit; an export refusal at
  * its specifier, since such a file may have no unit at all.
@@ -63,14 +63,18 @@ export function preparedSelectRefusal(
         `lexical ${restricted.text}`,
       );
     const targets = localExportTargets(file, sourceId, identity);
+    // (#8825) A class's target is its home, which `classValueRefusal` answers for.
+    const classes = new Set(file.statements.filter(isClassValueDeclaration).map(({ name }) => name?.text));
     for (const statement of file.statements) {
-      if (isClassDefinition(statement) && ts.isClassDeclaration(statement)) {
+      if (isClassValueDeclaration(statement)) {
         const refusal = classDefinitionRefusal(statement);
         if (!refusal) continue;
         return classFailure(statement, refusal);
       }
       const unresolved = localExportSpecifiers(statement)?.find(({ localName, indirect }) =>
-        indirect ? moduleOf(indirect.moduleSpecifier) === undefined : !targets.has(localName),
+        indirect
+          ? moduleOf(indirect.moduleSpecifier) === undefined
+          : !targets.has(localName) && !classes.has(localName),
       );
       if (unresolved)
         return failureAt(

@@ -9,6 +9,7 @@
  */
 import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
 import { AWAIT_FUNCTIONS, PROMISE_STATE, type AbstractFunction } from "../../shared/contracts/promise-members.js";
+import { ASYNC_FUNCTION_PROTOTYPE_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -109,9 +110,17 @@ const awaitClosure =
     ];
   };
 
-/** `IR_DYN_ASYNC_START(coroutine)`: AsyncFunctionStart (§27.7.5.1) with a new promise of %Promise%, its answer. */
-export function asyncFunctionStart(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
-  const [coroutine] = instr.args as [IrValueId];
+/** `IR_DYN_ASYNC_START(coroutine)`: {@link startCoroutine}. */
+export const asyncFunctionStart = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  startCoroutine(b, instr, instr.args[0]!, instr.result!);
+
+/** AsyncFunctionStart (§27.7.5.1) of `coroutine` with a new promise of %Promise%, into `result`. */
+export function startCoroutine(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  coroutine: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
   const [promise, absent, state] = [b.fresh(), b.fresh(), b.fresh()];
   const resolving = createResolvingFunctions(b, instr, promise);
   return [
@@ -120,6 +129,31 @@ export function asyncFunctionStart(b: ObjectStaticBuilders, instr: Call): IrInst
     ...vectorOf(b, [coroutine, resolving.resolve, resolving.reject], state),
     b.intrinsic(instr, "js.value.undefined", [], absent),
     ...resume(b, instr, state, RESUME_MODE.next, absent),
+    carried(promise, result),
+  ];
+}
+
+/** Give the function object `fn` the realm's `id` as its [[Prototype]]. */
+export function linkFunctionPrototype(b: ObjectStaticBuilders, fn: IrValueId, id: string): IrInstr[] {
+  const prototype = b.fresh();
+  return [...b.realmIntrinsic(id, prototype), realmCall("js.object.link-constructor-heritage", [fn, prototype])];
+}
+
+/** `IR_DYN_ASYNC_FUNCTION(function)`: the [[Prototype]] a new async function has (§15.8.2, §15.8.3, §15.9.4). */
+export const asyncFunction = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  linkFunctionPrototype(b, instr.args[0]!, ASYNC_FUNCTION_PROTOTYPE_ID);
+
+/**
+ * `IR_DYN_ASYNC_REJECTED(error)`: the promise EvaluateAsyncFunctionBody (§15.8.4) and EvaluateAsyncConciseBody (§15.9.3)
+ * reject where FunctionDeclarationInstantiation threw `error`.
+ */
+export function asyncFunctionRejected(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const promise = b.fresh();
+  const { instrs, reject } = createResolvingFunctions(b, instr, promise);
+  return [
+    realmCall("js.object.create-promise", [], promise),
+    ...instrs,
+    ...callWith(b, instr, reject, instr.args[0]!),
     carried(promise, instr.result!),
   ];
 }

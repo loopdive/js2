@@ -11,9 +11,10 @@ import { REALM_BRAND } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { arrayBrandOfKind, brandOfKind, type Call } from "./builtin-method-algorithms.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
-import { createDataElement, emptyArray, getIndex, indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { emptyArray, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { INDEX, VALUE, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { UNPINNED_KEY, unlessUnpinned } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -27,7 +28,8 @@ import {
 } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, type CarrierKind } from "./dynamic-value-kinds.js";
-import { CARRIER, F64, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { CARRIER, F64, STRING, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import {
   accumulator,
   formatOf,
@@ -39,7 +41,8 @@ import {
 } from "./dynamic-json-text.js";
 import { forEachKey } from "./own-key-loop.js";
 import { ownKeyList } from "./own-property-guards.js";
-import { JSON_FORMAT_HELPER, JSON_SERIALIZE_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
+import { sharedCall } from "./shared-function-family.js";
+import { JSON_FORMAT_HELPER, JSON_SERIALIZE_HELPER } from "./to-primitive-variants.js";
 
 const METHOD = "JSON.stringify";
 /** The kinds Str answers: a JSON text, or `undefined` for a value without a representation. */
@@ -62,8 +65,8 @@ export function serialize(
   result: IrValueId,
 ): IrInstr {
   const operands = [value, key, stack];
-  if (format === undefined) return sharedConversionCall(instr, JSON_SERIALIZE_HELPER, operands, result, CARRIER);
-  return sharedConversionCall(instr, JSON_FORMAT_HELPER, [...operands, ...formatOperands(format)], result, CARRIER);
+  if (format === undefined) return sharedCall(instr, JSON_SERIALIZE_HELPER, operands, result, CARRIER);
+  return sharedCall(instr, JSON_FORMAT_HELPER, [...operands, ...formatOperands(format)], result, CARRIER);
 }
 
 /** {@link serialize} into `text`, and the test `missing` of a value without a representation. */
@@ -240,7 +243,7 @@ function opened(b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, stac
     instrs: [
       ...length.instrs,
       ...forEachEqual(b, instr, stack, depth, object, cycle),
-      ...createDataElement(b, stack, depth, object),
+      createIndex(stack, depth, object),
     ],
     // The stack's own writable `length`: the set succeeds.
     close: [
@@ -257,11 +260,13 @@ function opened(b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, stac
 const element =
   (b: ObjectStaticBuilders, instr: IrInstr, text: Accumulator, array: IrValueId, state: State) =>
   (index: IrValueId): IrInstr[] => {
-    const [key, value, shown] = Array.from({ length: 3 }, b.fresh);
+    const [indexText, key, value, shown] = Array.from({ length: 4 }, b.fresh);
     const str = serialized(b, instr, value, key, state);
     return [
-      ...indexKey(b, index, key),
-      realmCall("js.object.get", [array, key, array], value),
+      // A `toJSON` receives the index as its text.
+      { kind: "call", target: PREPARED_NUMBER_TO_STRING, args: [index], result: indexText, resultType: STRING },
+      carried(indexText, key),
+      ...getIndex(b, array, index, value),
       ...str.instrs,
       b.branch(
         str.missing,

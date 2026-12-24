@@ -21,15 +21,19 @@ export function countedLoopOf(loop: IrInstrForLoop, { defs, ssa }: SlotFacts): C
   };
   const compare = defs.get(loop.condValue);
   if (compare?.kind !== "binary") return undefined;
-  const widened = defs.get(compare.lhs);
-  const counter = widened?.kind === "unary" && widened.op === "f64.convert_i32_s" ? widened.rand : compare.lhs;
-  const read = defs.get(counter);
-  const header = ssa.reaching.get(counter);
+  const read = defs.get(compare.lhs);
+  const header = ssa.reaching.get(compare.lhs);
   if (read?.kind !== "slot.read" || header?.kind !== "merge" || header.loop !== loop) return undefined;
 
   const bound = constant(compare.rhs);
   const belowConstant = bound !== undefined && (compare.op === "i32.lt_s" || compare.op === "i32.le_s");
-  if (!belowConstant && !(compare.op === "f64.lt" && defs.get(compare.rhs)?.kind === "vec.len")) return undefined;
+  // `narrowIntegers` made the f64 that `vec.len` answers an i32.
+  const converted = defs.get(compare.rhs);
+  const isLength =
+    converted?.kind === "unary" &&
+    converted.op === "i32.trunc_sat_f64_s" &&
+    defs.get(converted.rand)?.kind === "vec.len";
+  if (!belowConstant && !(compare.op === "i32.lt_s" && isLength)) return undefined;
 
   const writes: IrInstrSlotWrite[] = [];
   forEachInstrDeep(loop, (instr) => {

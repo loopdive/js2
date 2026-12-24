@@ -7,18 +7,20 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall, Call, InPlaceCall } from "./builtin-method-algorithms.js";
-import { arrayLikeItems, getIndex, indexKey, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
+import { arrayLikeItems, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { ARRAY_ID } from "./dynamic-array-species.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { byIterableKind, iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
 import { callArguments, indexLoop, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
-import { createDataPropertyOrThrow, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { createIndexOrThrow, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { constructAnyOr } from "./dynamic-proxy-invocation.js";
 import { callbackCall, namedKey, operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { sharesConverting } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried, numberConst } from "./dynamic-value-types.js";
-import { ARRAY_FROM_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
+import { ARRAY_FROM_HELPER } from "./to-primitive-variants.js";
+import { sharedCall } from "./shared-function-family.js";
 
 const FROM = "Array.from";
 const LENGTH = "length";
@@ -27,7 +29,12 @@ const LENGTH = "length";
  * The result of a call of Array.from or Array.of on `this` C: Construct(C, `args`) where C is a constructor other than
  * %Array%, else ArrayCreate(`length`).
  */
-function created(b: ObjectStaticBuilders, call: InPlaceCall, args: readonly IrValueId[], length: IrValueId): Arm {
+export function created(
+  b: ObjectStaticBuilders,
+  call: Pick<InPlaceCall, "instr" | "receiver">,
+  args: readonly IrValueId[],
+  length: IrValueId,
+): Arm {
   const { instr, receiver } = call;
   const array: Arm = (r) => [realmCall("js.object.create-array", [length], r)];
   return builtinMethodChain(
@@ -41,8 +48,8 @@ function created(b: ObjectStaticBuilders, call: InPlaceCall, args: readonly IrVa
 /** The value a `from` takes for the value `value` at `index`: `mapfn`'s answer, else `value` itself. */
 export type Mapping = (value: IrValueId, index: IrValueId, result: IrValueId) => IrInstr[];
 
-/** `value`, mapped, defined at `index` on `array`. */
-function defineMapped(
+/** `value`, mapped, created at `index` on `array`. */
+function createMapped(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   map: Mapping,
@@ -50,12 +57,8 @@ function defineMapped(
   index: IrValueId,
   value: IrValueId,
 ): IrInstr[] {
-  const [key, mapped] = [b.fresh(), b.fresh()];
-  return [
-    ...indexKey(b, index, key),
-    ...map(value, index, mapped),
-    ...createDataPropertyOrThrow(b, instr, array, key, mapped),
-  ];
+  const mapped = b.fresh();
+  return [...map(value, index, mapped), ...createIndexOrThrow(b, instr, array, index, mapped)];
 }
 
 /**
@@ -76,7 +79,7 @@ const fromIterated =
       ...values((value, index) => {
         const next = b.fresh();
         return [
-          ...defineMapped(b, call.instr, map, array, index, value),
+          ...createMapped(b, call.instr, map, array, index, value),
           ...successor(b, index, next),
           writeSlot(slot, next),
         ];
@@ -104,7 +107,7 @@ const fromArrayLike =
       numberConst(0, zero),
       ...indexLoop(b, `${FROM} index`, zero, length, (index) => {
         const value = b.fresh();
-        return [...getIndex(b, items, index, value), ...defineMapped(b, call.instr, map, array, index, value)];
+        return [...getIndex(b, items, index, value), ...createMapped(b, call.instr, map, array, index, value)];
       }),
       ...setLength(b, call.instr, FROM, array, read.key, length),
       carried(array, r),
@@ -133,6 +136,18 @@ export function iterableOrArrayLike(
   );
 }
 
+/** Whether `mapfn` is `undefined` (`absent`), whether it is `callable`, and whether it is one of the two (`valid`). */
+export function mapperTest(b: ObjectStaticBuilders, instr: IrInstr, mapfn: IrValueId) {
+  const [absent, valid] = [b.fresh(), b.fresh()];
+  const { cond: callable, instrs } = b.callable(instr, mapfn);
+  const test: IrInstr[] = [
+    ...b.anyKind(instr, ["undefined"], mapfn, absent),
+    ...instrs,
+    { kind: "binary", op: "i32.or", lhs: absent, rhs: callable, result: valid, resultType: BOOLEAN },
+  ];
+  return { instrs: test, absent, callable, valid };
+}
+
 /**
  * The Mapping of a `from`'s `mapfn` and `thisArg` (the arguments after the first; §23.1.2.1 steps 2-3, (#8098)
  * §23.2.2.1 step 3), then `then` of it: a `mapfn` that is neither `undefined` nor callable is the TypeError before
@@ -144,20 +159,18 @@ export function mapperOf(b: ObjectStaticBuilders, call: InPlaceCall, method: str
     args: [, mapfn, thisArg],
   } = call;
   if (mapfn === undefined) return then((value, _, mapped) => [carried(value, mapped)]);
-  const [absent, valid, receiver] = [b.fresh(), b.fresh(), b.fresh()];
-  const callable = b.callable(instr, mapfn);
+  const { instrs, callable, valid } = mapperTest(b, instr, mapfn);
+  const receiver = b.fresh();
   const map: Mapping = (value, index, mapped) => {
     const boxed = b.fresh();
     const invoke: Arm = (r) => [
       b.intrinsic(instr, "js.number.box", [index], boxed),
       ...callbackCall(b, instr, method, mapfn, receiver, [value, boxed], r),
     ];
-    return [b.branch(callable.cond, invoke, (r) => [carried(value, r)], mapped, CARRIER)];
+    return [b.branch(callable, invoke, (r) => [carried(value, r)], mapped, CARRIER)];
   };
   return (r) => [
-    ...b.anyKind(instr, ["undefined"], mapfn, absent),
-    ...callable.instrs,
-    { kind: "binary", op: "i32.or", lhs: absent, rhs: callable.cond, result: valid, resultType: BOOLEAN },
+    ...instrs,
     thisArg === undefined ? b.intrinsic(instr, "js.value.undefined", [], receiver) : carried(thisArg, receiver),
     b.branch(
       valid,
@@ -182,7 +195,7 @@ export function sharedFrom(
   if (!sharesConverting(b.program)) return body(call);
   const args = [0, 1, 2].map((index) => operand(b, call.instr, call.args[index]));
   const values = [call.receiver, ...args.map((arg) => arg.value)];
-  return (r) => [...args.flatMap((arg) => arg.instrs), sharedConversionCall(call.instr, helper, values, r, CARRIER)];
+  return (r) => [...args.flatMap((arg) => arg.instrs), sharedCall(call.instr, helper, values, r, CARRIER)];
 }
 
 /** The body of a `from`'s shared function. */
@@ -215,10 +228,7 @@ export function arrayOf(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVa
     items.count,
     b.intrinsic(instr, "js.number.box", [count], boxed),
     ...created(b, call, [boxed], count)(array),
-    ...items.each((value, index) => {
-      const key = b.fresh();
-      return [...indexKey(b, index, key), ...createDataPropertyOrThrow(b, instr, array, key, value)];
-    }),
+    ...items.each((value, index) => createIndexOrThrow(b, instr, array, index, value)),
     ...lengthKey.instrs,
     ...setLength(b, instr, "Array.of", array, lengthKey.key, count),
     carried(array, result),

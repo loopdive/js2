@@ -10,7 +10,7 @@ import { namedKey, typeErrorValue, type RealmErrorBuilders } from "./dynamic-rea
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
-import { sharedConversionCall, type SharedFunction } from "./to-primitive-variants.js";
+import { sharedCall, type SharedFunction } from "./shared-function-family.js";
 
 /** What failed: the read, write or delete of a property, a write to a read-only one, or one's creation. */
 type FailedAccess = "read" | "set" | "assign" | "delete" | "create";
@@ -87,7 +87,7 @@ export function throwPropertyError(b: PropertyErrorBuilders, instr: IrInstr, err
   return [
     ...name.instrs,
     ...(b.sharedPropertyErrors
-      ? [sharedConversionCall(instr, helper, [name.key], value, CARRIER)]
+      ? [sharedCall(instr, helper, [name.key], value, CARRIER)]
       : propertyErrorValue(b, instr, error, name.key, value)),
     { kind: "throw", value, result: null, resultType: null },
   ];

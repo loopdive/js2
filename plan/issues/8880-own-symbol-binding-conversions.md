@@ -72,6 +72,9 @@ A program without the family has no Symbol value. Each other way to the realm's 
   now compare with node.
 - About 80 probe programs against node, as Scripts and as modules: no wrong answer.
 - `scripts/prepared-byte-identity.mts`, 805 programs, against main a6fa855dcc: all identical.
+- `JSON.stringify` with a space or a key list beside a `Symbol` of the program's own, for example
+  `(function (Symbol) { Symbol; })(1); JSON.stringify({ a: 1 }, null, 2)`, was refused by the compiler and now stops at
+  run time by name. Neither gives a wrong answer.
 - The four packages get past this refusal and stop at the next one (below).
 
 ## Left for later
