@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
 import * as compatibility from "../src/ir/lower.js";
 import * as generic from "../src/ir/lower-generic.js";
-import { bufferHasBrLabel, collectForOfBodyUses } from "../src/ir/lowering/buffer-walks.js";
+import { bufferHasBrLabel, collectBufferUses } from "../src/ir/lowering/buffer-walks.js";
 import { lowerIrTypeToValType } from "../src/ir/lowering/value-types.js";
 import * as wasm from "../src/ir/backend/wasm-lowering.js";
 import { emitConstInstr } from "../src/ir/backend/wasm-constants.js";
@@ -156,7 +156,7 @@ describe("lowering cycle separation", () => {
       lowerIrFunctionBody: generic.lowerIrFunctionBody,
       lowerIrTypeToValType,
       bufferHasBrLabel,
-      collectForOfBodyUses,
+      collectBufferUses,
       wasmValueTypeConverter: wasm.wasmValueTypeConverter,
       projectIrFunctionSignature: wasm.projectIrFunctionSignature,
       lowerIrFunctionToWasm: wasm.lowerIrFunctionToWasm,

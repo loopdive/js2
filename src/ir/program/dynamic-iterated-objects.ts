@@ -7,7 +7,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { createDataProperty, emptyArray, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { requireCallable } from "./dynamic-builtin-methods.js";
-import { forEachIterated } from "./dynamic-iterator-record.js";
+import { forEachIterated } from "./dynamic-iterated-values.js";
 import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";

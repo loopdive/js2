@@ -110,6 +110,8 @@ if (text !== "A1,2" || made.x !== 1 || own || named !== "FStringfunction") throw
       skipSemanticDiagnostics: true,
       allowJs: true,
       emitWat: true,
+      // Else the top-level code runs while compiling, and the module has nothing left of it (#9059).
+      deferTopLevelInit: true,
       wholeProgram: { kind: "prepared-program-required", version: 1 },
     });
     expect(result.success).toBe(true);
