@@ -49,7 +49,7 @@ import {
   realmGlobalMayHold,
   realmObjectOf,
 } from "../program/builtin-prototype-keys.js";
-import { globalNamesByKey } from "./global-names-by-key.js";
+import { globalNamesByKey, otherRealmNames } from "./global-names-by-key.js";
 import { libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
 
 /** The names a global-object alias reaches the global bindings through. */
@@ -390,9 +390,9 @@ function builtinGlobalFacts(
     sourceFiles,
     repeated,
   );
-  const stored = globalNamesByKey(sourceFiles);
+  const own = globalNamesByKey(sourceFiles);
   const live = new Set<string>();
-  const escaped = new Set([...found.escaped, ...stored]);
+  const escaped = new Set([...found.escaped, ...own]);
   // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,
   // which `no-user` accepts. An `undefined` without a symbol is in a `with` body, whose object may hold the name.
   const noUser = makeIrAmbientBindingPredicate(checker, "no-user", repeated);
@@ -419,7 +419,7 @@ function builtinGlobalFacts(
         sourceMayWriteBindingUnseen(file, name, { memberWritesOnly: true, closedSites }),
     );
   // One answer per program, before any caller's closed sites are known: literal code counts as code that may write.
-  for (const name of stored) if (mayWriteKey(name, NO_SITES)) live.add(name);
+  for (const name of own) if (mayWriteKey(name, NO_SITES)) live.add(name);
   let globalsMayEscape: boolean | undefined;
   // The TS binder can expose a cancelled block function as a global in another Script.
   // Its declaration still belongs to that other Script's block, never this read's scope.
@@ -486,7 +486,7 @@ function builtinGlobalFacts(
       );
     },
     mayReadComputedKey: (name) => unspelledReadKeys?.has(name) !== false,
-    globalNames: { stored, live },
+    globalNames: { stored: new Set([...own, ...otherRealmNames(sourceFiles)]), live },
   };
   byRepeated.set(repeated, facts);
   return facts;

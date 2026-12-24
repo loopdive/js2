@@ -123,7 +123,6 @@ import {
 } from "../eval/literal-dynamic-code.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import { sourceComputedGlobalReads } from "../../shared/intrinsic-prototype-writes.js";
-import { makesRealms } from "../realm/realm-entry.js";
 import {
   planSourceGoal,
   planTopLevelThis,
@@ -576,8 +575,8 @@ export interface DynamicSourceInput {
 
 /**
  * The built-ins a read of the global object may answer: (#8551) all where the program reads it by a key it does not
- * spell (`globalThis[name]`) or (#8781) makes realms, and that object holds each built-in under its name: every property
- * a Script's declarations give it is known, and none is the realm's; (#8679) else those it spells beside the object.
+ * spell (`globalThis[name]`), and that object holds each built-in under its name: every property a Script's declarations
+ * give it is known, and none is the realm's; (#8679) else those it spells beside the object.
  */
 const readableGlobalNames = (
   startupSources: readonly ts.SourceFile[],
@@ -587,7 +586,7 @@ const readableGlobalNames = (
   { isPristineGlobal }: RealmGlobals,
   { stored }: GlobalNamesByKey,
 ): "all" | ReadonlySet<string> =>
-  (sourceFiles.some((file) => sourceComputedGlobalReads(file).some(isPristineGlobal)) || makesRealms(sourceFiles)) &&
+  sourceFiles.some((file) => sourceComputedGlobalReads(file).some(isPristineGlobal)) &&
   (startupSources.every((file) => sourceGoal(file) === "module") ||
     (vars !== undefined && sourceGoal(vars.source) === "script" && leavesRealmGlobals(vars.source)))
     ? "all"

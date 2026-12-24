@@ -257,4 +257,21 @@ the compiler's own process, before it compiles, and the source writes `Array.pro
 check re-runs at each use (`--cpu-prof`: 300 s in `preparedIrDataMismatch` under `assertNativeObjectAccessRequirementsCurrent`).
 The same source compiled in a clean process takes 25 s.
 
+## Merge with main and names instead of every family (2026-12-24)
+
+Merged with main 94ce923c99. The realm copies work on the neutral instructions main's program passes use now.
+
+The program no longer holds every built-in where it makes realms: it stores the names it reads as members of an object
+that is not its own global object (`otherRealmNames` in `src/ir/realm/global-names-by-key.ts`), on the key table of
+#8679. Prelude, `$262.createRealm()` and one member read: 24.8 s and 1,093,276 bytes before, 4.9 s and 294,883 bytes now.
+
+The 188 files, worker pool of 3, `TEST262_COMPILER_PATH=ir`: main 94ce923c99 0 pass, this branch **46**, none lost.
+Against the 47 of the slice before the merge, 8 are open again: `TypedArrayConstructors/internals/{Get,Set,Delete,
+HasProperty}/**/detached-buffer-realm.js` read `other[TA.name]`, a composed name. Storing every typed array for them ran
+out of the worker's 1 GB, so they stop by name. 12 `TypedArrayConstructors/ctors*/**/proto-from-ctor-realm*.js` files
+pass the 30 s compile limit; main fails them too (`new other.Function()`, slice 2).
+
+805 ordinary programs keep their bytes (`prepared-byte-identity.mts`), and 110 files that name another part of `$262`
+keep their verdict.
+
 Tests: `tests/issue-8781-second-realm.test.ts`.
