@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9071) A literal `eval` in a program that may replace the global `eval`, on the strict Prepared entry against Node.
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { scriptPrintsAsNode } from "./helpers/prepared-module-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
+import { runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 const agree = (rows: Record<string, string>) => {
   for (const [title, source] of Object.entries(rows)) it(title, () => printsAsNode(source));
@@ -33,6 +34,25 @@ describe("#9071 the call asks the global eval where it runs", () => {
       eval("i += 10")
       print([i, evil].join()); print("end");`,
   });
+});
+
+it("a call that starts the script", () =>
+  scriptPrintsAsNode(
+    `eval("1 + 1"); var g = Function("return this")(); g["x" + 1] = 5; console.log(eval("x1 + 1"));`,
+    {},
+  ));
+
+// These abort rather than run the text with another meaning.
+it.each([
+  [
+    "a var of the caller, where the program replaced eval",
+    `var g = this, x = 5; g["ev" + "al"] = function () {}; (function () { eval("var x = 1"); return x; })();`,
+  ],
+  ["a yield in a generator", `(function* () { eval("yield 1"); })().next();`],
+  ["a yield in a function", `(function () { eval("yield 1"); })();`],
+  ["a for await in an async function", `(async function () { eval("for await (var q of [1]);"); })();`],
+])("%s", async (_title, source) => {
+  await expect(runPreparedScript(source, "test.js", TEST262_SCRIPT)).rejects.toThrow("RuntimeError");
 });
 
 describe("#9071 names of the global object that standalone does not provide", () => {

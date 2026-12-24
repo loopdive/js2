@@ -6,6 +6,7 @@
  */
 import type { ParsedEvalScript } from "../../frontend/eval/script.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isStringStatement } from "../../shared/use-strict-directive.js";
 import { ts } from "../../ts-api.js";
 import { applyEdits, insertion, type TextEdit } from "../../shared/written-over-source.js";
 import type { DeclarationEdits } from "./eval-declaration-edits.js";
@@ -33,9 +34,7 @@ function holdsExpressionStatement(node: ts.Node): boolean {
 /** The body that runs the text's statements with `declarations` made, returning their completion where it is `used`. */
 export function completionEdits(script: ParsedEvalScript, used: boolean, declarations: DeclarationEdits): string {
   const { sourceFile, statements } = script;
-  const isDirective = (statement: ts.Statement) =>
-    ts.isExpressionStatement(statement) && ts.isStringLiteral(statement.expression);
-  const first = statements.findIndex((statement) => !isDirective(statement));
+  const first = statements.findIndex((statement) => !isStringStatement(statement));
   const count = first < 0 ? statements.length : first;
   const start = count > 0 ? statements[count - 1]!.end : (statements[0]?.pos ?? sourceFile.text.length);
   const directives = statements

@@ -168,7 +168,7 @@ describe("#8958 what the rewrite of a text must not show", () => {
     ["a held text may change", `(function () { let t = "1"; eval("\\u0074 = '2'"); return eval(t); })();`],
     [
       "a name of the rewrite is the program's",
-      `(function () { var __js2wasm_completion = 5; return eval("if (1) 2"); })();`,
+      `(function () { var __js2wasm_inlined_completion = 5; return eval("if (1) 2"); })();`,
     ],
   ])("%s", async (_title, source) => {
     await expect(runPreparedScript(source, "test.js", TEST262_SCRIPT)).rejects.toThrow("RuntimeError");
