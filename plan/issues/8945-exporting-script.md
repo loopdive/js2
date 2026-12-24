@@ -52,7 +52,7 @@ Acceptance: the programs above answer as node; without the option nothing change
 
 ## Result
 
-`tests/issue-8945-exporting-script.test.ts`: 8 tests, against node.
+`tests/issue-8945-exporting-script.test.ts`: 8 tests, against node. All 805 proving programs are byte-identical to main 0c651ef10c.
 
 `benchmarks/octane/driver.mjs` compiled both ways on main 0c651ef10c: richards, splay and raytrace give the same bytes, deltablue
 (-1.2 kB) and crypto (+0.7 kB) differ, and navier-stokes, refused before ("a direct call of checkResult installs no receiver
@@ -60,3 +60,7 @@ for its 'this'"), compiles. richards passes in the `ir` lane.
 
 Still missing for the benches this was made for: `eval` as a value (`zlib` reads it at its top level, `code-load` in
 `setupCodeLoad`, whose texts are made at run time) and `parseFloat` as a value (`code-load`).
+
+2026-12-24, with #8875 and #8876 merged locally: `typescript` runs unmodified in the `ir` lane and passes its own check (parse
+errors, checksum). Compile 365 s; best run 5.0 s of CPU time against 219 ms in V8. Three functions are compiled to an abort that
+the bench does not reach.
