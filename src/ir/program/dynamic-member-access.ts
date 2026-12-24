@@ -622,14 +622,37 @@ const sharedHelperOf = (mode: SharedMode): string =>
   SHARED_MEMBER_ACCESS.helperOf(mode.kind === "read" ? "get" : `set_${mode.failure}`);
 
 /**
- * Whether the shared functions take the operands of `site`. One of a known kind leaves a short access, which the site
- * writes: the function would test the kinds again. So does a well-known symbol, which only the site knows, by its
- * definition.
+ * Whether the shared functions take the operands of `site`. The site itself writes the access with a well-known symbol,
+ * which only it knows, by its definition, and the short one that a receiver or a key of a known kind leaves, whose kinds
+ * the function would test again. (#8954) A key that is a Number leaves no short one: its site has the element of an
+ * ordinary object ({@link elementOr}) and the function the rest.
  */
 const sharesOperands = (b: MemberAccessBuilders, site: MemberSite): boolean =>
   b.sharesComputedAccess &&
-  [site.recv, site.key].every((operand) => b.kindsOf(operand).length > 1) &&
+  b.kindsOf(site.recv).length > 1 &&
+  (b.kindsOf(site.key).length > 1 || hasElementArm(b, site)) &&
   wellKnownKeyOf(b, site) === undefined;
+
+/** Whether `site` may name an element of an ordinary object by a Number, and no proxy and no TypedArray's element. */
+const hasElementArm = (b: MemberAccessBuilders, { recv, key, mode }: MemberSite): boolean =>
+  b.kindsOf(key).includes("number") &&
+  b.kindsOf(recv).includes("object") &&
+  !b.kindsOf(recv).includes("proxy") &&
+  !(mode.kind === "write" && b.typedArrayWrite);
+
+/**
+ * (#8954) The element of an ordinary object at an integer index into `result`, or `other`. It is the most frequent access
+ * by far that has a Number for a key, so nothing is asked before it.
+ */
+function elementOr(b: MemberAccessBuilders, site: MemberSite, other: Arm, result: IrValueId): IrInstr[] {
+  if (!hasElementArm(b, site)) return other(result);
+  const { instr, recv, key } = site;
+  const throwTypeError: ThrowTypeError = (error, r) =>
+    accessErrorThen(b, instr, error, b.intrinsic(instr, "js.value.undefined", [], r));
+  const element = (index: IrValueId) => (r: IrValueId) =>
+    accessProperty(b, site, "object", { index }, r, throwTypeError);
+  return whereIndex(b, instr, key, element, other, result, b.carrier, recv);
+}
 
 /**
  * The access of `site` by its key as computed (any value, ToPropertyKey at the access), into `result`: the program's
@@ -638,9 +661,10 @@ const sharesOperands = (b: MemberAccessBuilders, site: MemberSite): boolean =>
  */
 export function computedMemberAccess(b: MemberAccessBuilders, site: MemberSite, result: IrValueId): IrInstr[] {
   const { instr, recv, key, mode } = site;
-  const call = (shared: SharedMode, ...value: IrValueId[]) => [
-    sharedCall(instr, sharedHelperOf(shared), [recv, key, ...value], result, b.carrier),
-  ];
+  const call = (shared: SharedMode, ...value: IrValueId[]) => {
+    const other: Arm = (r) => [sharedCall(instr, sharedHelperOf(shared), [recv, key, ...value], r, b.carrier)];
+    return b.kindsOf(key).length === 1 ? elementOr(b, site, other, result) : other(result);
+  };
   if (sharesOperands(b, site)) {
     if (mode.kind === "read" && mode.receiver === undefined) return call(mode);
     if (mode.kind === "write" && mode.failure !== "answer")
@@ -657,7 +681,8 @@ export const MEMBER_ACCESS_ALGORITHMS = SHARED_MODES.map(
       ({ memberAccess: b }: { readonly memberAccess: MemberAccessBuilders }, instr: Call): IrInstr[] => {
         const [recv, key, value] = instr.args as [IrValueId, IrValueId, IrValueId?];
         const mode: AccessMode = shared.kind === "read" ? shared : { ...shared, value: value! };
-        return writtenMemberAccess(b, { instr, recv, key, mode }, instr.result!);
+        const site = { instr, recv, key, mode };
+        return elementOr(b, site, (r) => writtenMemberAccess(b, site, r), instr.result!);
       },
     ] as const,
 );
@@ -857,6 +882,30 @@ function ordinaryMemberDelete(
   ];
 }
 
+/** The access of `site`, whose receiver is an object or a function, by its converted key. */
+function accessProperty(
+  b: MemberAccessBuilders,
+  site: MemberSite,
+  kind: "object" | "function",
+  property: PropertyName,
+  result: IrValueId,
+  throwTypeError: ThrowTypeError,
+): IrInstr[] {
+  const { mode, recv } = site;
+  switch (mode.kind) {
+    case "delete": {
+      const error = `Cannot delete property of ${kind}`;
+      return ordinaryMemberDelete(b, { ...site, mode }, property, error, result, throwTypeError);
+    }
+    case "write": {
+      const error = `Cannot assign to read only property of ${kind}`;
+      return putValue(b, { ...site, mode }, property, error, result, throwTypeError);
+    }
+    case "read":
+      return [getBy(recv, property, mode.receiver ?? recv, result)];
+  }
+}
+
 /**
  * (#7579) A read, write or delete whose key is computed, over the key's kinds: a string is the key; any other value is
  * converted by ToPropertyKey (`"1"`, `"true"`, `"null"`, an object's ToPrimitive, a Symbol among its answers, which
@@ -895,30 +944,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
     throwTypeError: ThrowTypeError,
     abort: Abort,
   ): IrInstr[] => {
-    const access = (property: PropertyName, s: IrValueId): IrInstr[] => {
-      switch (mode.kind) {
-        case "delete":
-          return ordinaryMemberDelete(
-            b,
-            { ...site, mode },
-            property,
-            `Cannot delete property of ${kind}`,
-            s,
-            throwTypeError,
-          );
-        case "write":
-          return putValue(
-            b,
-            { ...site, mode },
-            property,
-            `Cannot assign to read only property of ${kind}`,
-            s,
-            throwTypeError,
-          );
-        case "read":
-          return [getBy(recv, property, mode.receiver ?? recv, s)];
-      }
-    };
+    const access = (property: PropertyName, s: IrValueId) => accessProperty(b, site, kind, property, s, throwTypeError);
     const bySymbol =
       (name: WellKnownSymbolName | undefined, key = site.key): Arm =>
       (s) =>

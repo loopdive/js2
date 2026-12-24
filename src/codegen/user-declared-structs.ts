@@ -37,7 +37,7 @@
 // issue is that silent wrong answers are the expensive failure mode, the
 // asymmetry decides the design.
 //
-// THE THREE ADMITTED KINDS, and the evidence each rests on:
+// THE FOUR ADMITTED KINDS, and the evidence each rests on:
 //
 //   1. User `class` declarations — `ctx.classDeclarationMap`, which
 //      `collectClassDeclaration` populates keyed by the same display name
@@ -53,6 +53,11 @@
 //
 //   3. Object-literal / inferred structural shapes — the `__anon_` prefix,
 //      minted only from a user `ts.Type` in `literals.ts` and `index.ts`.
+//
+//   4. `interface` declarations and object type aliases —
+//      `ctx.declaredRecordNames`, which `struct-type-registration.ts` fills when
+//      it registers the struct of a user declaration (#8932). Before, an object
+//      typed with an interface had no own keys once it was behind `any`.
 //
 // Anything else — `__Date`, `$Promise`, the RegExp carrier, iterator records,
 // async frames, tuples, vec/arr runtime structs — is a compiler carrier and is
@@ -90,5 +95,5 @@ const ANON_PREFIX = "__anon_";
 export function isUserDeclaredStruct(ctx: CodegenContext, structName: string): boolean {
   if (structName.startsWith(FNCTOR_PREFIX)) return true;
   if (structName.startsWith(ANON_PREFIX)) return true;
-  return ctx.classDeclarationMap.has(structName);
+  return ctx.classDeclarationMap.has(structName) || ctx.declaredRecordNames.has(structName);
 }

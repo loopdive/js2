@@ -70,6 +70,12 @@ export function mathCallee(
     : undefined;
 }
 
+/** {@link mathCallee} of a method of the table, which answers a number where `Math` is the built-in. */
+export function numberMathCallee(callee: ts.Expression): ReturnType<typeof mathCallee> {
+  const named = mathCallee(callee);
+  return named && IR_MATH_METHOD_TABLE[named.method] ? named : undefined;
+}
+
 /** {@link mathCallee} of a call whose arguments the source spells one by one: no `?.()` and no spread. */
 export function spelledMathCallee(call: ts.CallExpression): ReturnType<typeof mathCallee> {
   return call.questionDotToken || call.arguments.some(ts.isSpreadElement) ? undefined : mathCallee(call.expression);

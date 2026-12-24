@@ -81,8 +81,13 @@ import {
   buildViewTracksLengthDefinition,
 } from "../../../runtime/wasmgc/values/realm-buffer-resize-bodies.js";
 import {
+  buildElementDefineDefinition,
+  buildElementIntegrityDefinition,
+  buildOwnElementCountDefinition,
+  buildOwnElementDefinition,
   withTypedArrayAccess,
   type TypedArrayAccess,
+  type TypedArrayAccessOperands,
 } from "../../../runtime/wasmgc/values/realm-typed-array-access.js";
 import {
   buildTypedArrayBufferDefinition,
@@ -210,25 +215,25 @@ const TYPED_ARRAY_ACCESS: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, 
   "js.object.set": "set",
   "js.object.has": "has",
   "js.object.has-own": "has",
-  "js.object.own-descriptor": "element-unmodelled",
   "js.object.reflect-array-length": "element-unmodelled",
   "js.object.descriptor-define": "element-unmodelled",
   "js.object.descriptors-define": "object-unmodelled",
-  "js.object.own-names": "object-unmodelled",
-  "js.object.own-keys": "object-unmodelled",
-  "js.object.own-enumerable-names": "object-unmodelled",
-  "js.object.for-in-keys": "object-unmodelled",
-  "js.object.set-integrity": "object-unmodelled",
-  "js.object.test-integrity": "object-unmodelled",
+  "js.object.set-integrity": "integrity",
   "js.object.create-with-prototype": "object-unmodelled",
   "js.object.set-prototype-link": "prototype-unmodelled",
   "js.object.delete": "delete",
 };
 
-/** (#7978) The TypedArrays' own functions beside their contracts: an element read, [[Delete]] and the named aborts. */
+/**
+ * (#7978) The TypedArrays' own functions beside their contracts: an element read, (#8902) what the kernel's own-property
+ * functions ask, [[Delete]], SetIntegrityLevel where the program calls it, and the named aborts.
+ */
 interface TypedArrayFunctions {
   readonly elementGet: FunctionReservation;
+  readonly ownElements: { readonly descriptor: FunctionReservation; readonly count: FunctionReservation };
+  readonly define: FunctionReservation;
   readonly delete: FunctionReservation;
+  readonly integrity?: FunctionReservation;
   readonly unconvertedWrite: FunctionReservation;
   readonly unmodelled: FunctionReservation;
   readonly undecidedKey: FunctionReservation;
@@ -322,7 +327,15 @@ export function reserveNativeRealmBuffers(
     ...(holdsTypedArrays && {
       typedArrays: Object.freeze({
         elementGet: reserve("typed-array-element-get", [EXT, F64], [EXT]),
+        ownElements: Object.freeze({
+          descriptor: reserve("typed-array-own-element", [EXT, EXT], [I32, EXT]),
+          count: reserve("typed-array-own-element-count", [EXT], [I32]),
+        }),
+        define: reserve("typed-array-element-define", [EXT, EXT, EXT, F64], [I32]),
         delete: reserve("typed-array-delete", [EXT, EXT], [I32]),
+        ...(features.includes("js.object.set-integrity") && {
+          integrity: reserve("typed-array-integrity", [EXT, I32], []),
+        }),
         unconvertedWrite: abort("typed-array-element-write-of-an-unconverted-value"),
         unmodelled: abort("typed-array-internal-method-the-realm-does-not-model"),
         undecidedKey: abort("typed-array-numeric-key-of-more-than-15-digits"),
@@ -336,11 +349,17 @@ const [CONVERTED_SET] = BIGINT_ARRAY_CONTRACTS;
 const elementSizesOf = ({ bigints }: NativeRealmBuffers): number =>
   packedElementSizes(realmArrayElements(bigints !== undefined));
 
+const typedArrayFunctions = (typed?: TypedArrayFunctions): readonly FunctionReservation[] => {
+  if (!typed) return [];
+  const { ownElements, ...functions } = typed;
+  return [...Object.values(functions), ...Object.values(ownElements)];
+};
+
 export const nativeRealmBufferInventory = (buffers: NativeRealmBuffers) => ({
   functions: [
     ...Object.values(buffers.contracts),
     ...Object.values(buffers.algorithms),
-    ...Object.values(buffers.typedArrays ?? {}),
+    ...typedArrayFunctions(buffers.typedArrays),
     ...(buffers.viewByteLength ? [buffers.viewByteLength] : []),
   ],
   types: [buffers.bytes, buffers.carrier],
@@ -425,6 +444,27 @@ export function fillNativeRealmBuffers(
   const numberGet = buildTypedArrayGetDefinition(typedOperands);
   const bigIntArrays = buffers.bigints && bigIntArrayOperands(buffers, buffers.bigints, values, typedOperands);
   fill(typed.elementGet, bigIntArrays ? buildElementGetDefinition(bigIntArrays, numberGet) : numberGet);
+  fill(
+    typed.ownElements.descriptor,
+    buildOwnElementDefinition({
+      ...typedOperands,
+      key: buffers.contracts["js.object.typed-array-key"]!.handle,
+      elementGet: typed.elementGet.handle,
+    }),
+  );
+  fill(typed.ownElements.count, buildOwnElementCountDefinition(operands));
+  fill(
+    typed.define,
+    buildElementDefineDefinition({ ...typedOperands, ...typedArrayAccessOperands(buffers, typed, values) }),
+  );
+  if (typed.integrity)
+    fill(
+      typed.integrity,
+      buildElementIntegrityDefinition(typedOperands, {
+        preventExtensions: kernel.functions.preventExtensions.handle,
+        unmodelled: typed.unmodelled.handle,
+      }),
+    );
   if (bigIntArrays) fill(buffers.contracts[CONVERTED_SET], buildConvertedElementSetDefinition(bigIntArrays));
   for (const abort of [typed.unconvertedWrite, typed.unmodelled, typed.undecidedKey])
     fill(abort, { locals: [], body: [{ op: "unreachable" }] });
@@ -455,6 +495,30 @@ const bigIntArrayOperands = (
   numberSet: buffers.contracts["js.object.typed-array-set"]!.handle,
 });
 
+const typedArrayAccessOperands = (
+  buffers: NativeRealmBuffers,
+  typed: TypedArrayFunctions,
+  { functions }: NativeValueReservations,
+): TypedArrayAccessOperands => ({
+  ...elementKeyOf(buffers).elementKey!,
+  firstSlot: buffers.firstSlot,
+  elementSizes: elementSizesOf(buffers),
+  viewByteLength: buffers.viewByteLength?.handle,
+  elementGet: typed.elementGet.handle,
+  elementSet: buffers.contracts["js.object.typed-array-set"]!.handle,
+  isNumber: functions.isNumber.handle,
+  unboxNumber: functions.unboxNumber.handle,
+  ...(buffers.bigints && {
+    bigints: {
+      isBigInt: buffers.bigints.isBigInt.handle,
+      convertedSet: buffers.contracts[CONVERTED_SET]!.handle,
+    },
+  }),
+  unconvertedWrite: typed.unconvertedWrite.handle,
+  unmodelled: typed.unmodelled.handle,
+  integrity: typed.integrity?.handle,
+});
+
 /**
  * (#7978) `definition`, the realm's body of the kernel entry `feature`, behind a TypedArray's arm where the realm holds
  * the TypedArrays and the entry is one they change ({@link TYPED_ARRAY_ACCESS}).
@@ -468,24 +532,7 @@ export function withTypedArrayAccessOf(
   const typed = buffers?.typedArrays;
   if (!typed || !access) return definition;
   return withTypedArrayAccess(
-    {
-      ...elementKeyOf(buffers).elementKey!,
-      firstSlot: buffers.firstSlot,
-      elementSizes: elementSizesOf(buffers),
-      viewByteLength: buffers.viewByteLength?.handle,
-      elementGet: typed.elementGet.handle,
-      elementSet: buffers.contracts["js.object.typed-array-set"]!.handle,
-      isNumber: values.functions.isNumber.handle,
-      unboxNumber: values.functions.unboxNumber.handle,
-      ...(buffers.bigints && {
-        bigints: {
-          isBigInt: buffers.bigints.isBigInt.handle,
-          convertedSet: buffers.contracts[CONVERTED_SET]!.handle,
-        },
-      }),
-      unconvertedWrite: typed.unconvertedWrite.handle,
-      unmodelled: typed.unmodelled.handle,
-    },
+    typedArrayAccessOperands(buffers, typed, values),
     access,
     declaration(feature).params.length,
     definition,

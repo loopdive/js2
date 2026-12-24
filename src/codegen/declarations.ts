@@ -235,6 +235,7 @@ import {
 import { profileCount, profilePhase } from "../compile-profile.js";
 import { recordBigIntKernel } from "./bigint-carrier-operands.js";
 import { readEnv } from "../env.js";
+import { isValueBridgeName } from "../shared/contracts/value-bridge-abi.js";
 /**
  * Record source-level boundary classifications for a user-exported function
  * so the JS-host `wrapExports` can marshal native strings and TypedArray
@@ -367,6 +368,7 @@ function recordExportSignature(
   stmt: ts.FunctionDeclaration,
   isAsync: boolean,
 ): void {
+  if (isValueBridgeName(exportName)) return; // called only by its own driver
   const sig = ctx.checker.getSignatureFromDeclaration(stmt);
   if (!sig) return;
   const params: import("../ir/types.js").ExportBoundaryKind[] = [];

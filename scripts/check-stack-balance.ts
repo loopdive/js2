@@ -95,7 +95,8 @@ async function aggregate(): Promise<{
       // after reflects exactly this file's repairs. We do not gate on compile
       // success — even a file that fails a later pass still exercises the
       // stack-balance pass, and a fixup is a fixup regardless.
-      await compile(source, { fileName: filePath, target: "standalone" });
+      // The value bridge (#8932) would add the same helpers, and their fixups, to every file with a string export.
+      await compile(source, { fileName: filePath, target: "standalone", hostBridge: "off" });
       const events = getFixupEvents();
       counts = summarizeFixups(events);
     } catch {
