@@ -113,7 +113,7 @@ import { PositionMap } from "./position-map.js";
 import { applySourcePreludes } from "./compiler/source-preludes.js";
 import { profileCount, profilePhase } from "./compile-profile.js";
 import { jsHostModeRemovedError, preparedBackendTarget, resolveCompileTargetProfile } from "./target-profile.js";
-import { applyConsolePreludeToFiles, needsConsolePrelude } from "./console-prelude.js";
+import { applyConsolePreludeToFiles, needsConsolePrelude } from "./compiler/console-prelude.js";
 import { applyIntlListFormatPreludeToFiles } from "./intl-listformat-prelude.js";
 import { normalizeScriptHtmlLikeComments } from "./compiler/html-like-comments.js";
 import { normalizeForHeadParserCompat } from "./compiler/for-head-parser-compat.js";

@@ -135,7 +135,7 @@ package uses it, although it is otherwise frozen.
   `Object.getPrototypeOf` of an `any` value adds 640 kB, reading a built-in
   prototype as a value 600 kB; `instanceof` and `Object.prototype.toString` cost
   next to nothing.
-- `src/console-prelude.ts` puts it in front of a program as a source prelude, as
+- `src/compiler/console-prelude.ts` puts it in front of a program as a source prelude, as
   `Intl.ListFormat` does, and wraps the arguments of each console call. Only a
   program that may print an object by its types gets it (`console-uses.ts`), after
   its first analysis. If the program does not compile with the library, it

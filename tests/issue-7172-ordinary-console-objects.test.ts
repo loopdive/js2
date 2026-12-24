@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#7172) The ordinary pipeline prints objects and format strings as node does: a program that may print one gets the
-// console library as a source prelude (`src/console-prelude.ts`).
+// console library as a source prelude (`src/compiler/console-prelude.ts`).
 import { format } from "node:util";
 import { expect, it } from "vitest";
-import { applyConsolePrelude } from "../src/console-prelude.js";
+import { applyConsolePrelude } from "../src/compiler/console-prelude.js";
 import { compile, compileMulti, type CompileOptions } from "../src/index.js";
 import { printedBy } from "./helpers/prepared-stdout.js";
 import { yieldToRpc } from "./helpers/prepared-node-agreement.js";
