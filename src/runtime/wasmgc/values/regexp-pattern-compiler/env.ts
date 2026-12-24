@@ -21,6 +21,7 @@
 import type { FuncHandle, LocalDef, TypeHandle, ValType } from "../../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef } from "../../../../wasm/model/module-records.js";
+import { buildConstI32Array } from "../string-case-lookup.js";
 import type { UnicodeProperty } from "../../../../shared/contracts/regexp-unicode-ranges.js";
 import { Locals, add, allOf, andThen, c, eq, get, mul, resolveLabels, type X } from "./dsl.js";
 
@@ -193,7 +194,7 @@ export interface RxEnv {
    * `null` when the module does not link it and `\p{…}` refuses.
    */
   readonly propertySpans: readonly number[] | null;
-  /** The other properties the module links: the name a pattern spells, and its members as `lo, hi, lo, hi, …`. */
+  /** The other properties the module links: the names a pattern may spell, and the members as `lo, hi, lo, hi, …`. */
   readonly namedProperties: readonly UnicodeProperty[];
   /**
    * Registers helper `fn` at `this.fn[fn]`: its signature now, its body when `body` is called, which reads `fn` and
@@ -278,10 +279,7 @@ export const src = (E: RxEnv, index: X): X => [
   { op: "sequence.get_unsigned", type: E.sdata },
 ];
 /** A new array of `values`. */
-export const fixedArray = (E: RxEnv, values: readonly number[]): X => [
-  ...values.map((value): X[number] => ({ op: "i32.const", value: value | 0 })),
-  { op: "sequence.new_fixed", type: E.arr, length: values.length },
-];
+export const fixedArray = (E: RxEnv, values: readonly number[]): X => buildConstI32Array(values, E.arr);
 /** Whether the `length` pattern units at `at` spell `word`; `checked` reads none of them where the length differs. */
 export const spells = (E: RxEnv, at: X, length: X, word: string, checked: boolean): X => {
   const sameLength = eq(length, c(word.length));

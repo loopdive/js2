@@ -171,7 +171,8 @@ export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
       // case closure), refuse rather than guess.
       ...if_(or(eqz(sg(E, F_PROPS)), sg(E, F_PCI)), unsupported(E)),
       ...set(MASK, call(fn.propMask, ST, get(START), get(CH))),
-      ...if_(eqz(get(MASK)), appendNamedProperty(E, L, get(START), get(CH)), call(fn.gcRanges, ST, get(MASK))),
+      ...if_(eqz(get(MASK)), appendNamedProperty(E, L, get(START), get(CH))),
+      ...call(fn.gcRanges, ST, get(MASK)),
     ];
   });
 

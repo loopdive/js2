@@ -49,6 +49,10 @@ such property keeps its bytes. Quality: the names the partition knows stand in o
   their tables, plain, negated and inside a negated class.
 - `scripts/prepared-byte-identity.mts`: BYTES
 
+- Cost: a spelled property adds its table wherever the program links the run-time compiler, also when only a literal
+  uses it: 5.7 kB for `Alpha` (111,077 to 116,794 bytes in the review's program). Aliases share one table. The compiler
+  enumerates each new name once per process, about 0.1 s.
+
 ## Left out
 
 - A name the program itself puts together (`"\\p{" + name + "}"`) and a property of strings (`\p{RGI_Emoji}`, flag `v`)

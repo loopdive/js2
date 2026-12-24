@@ -109,29 +109,33 @@ export function generalCategorySpans(categories: readonly string[]): readonly nu
   return packed;
 }
 
-/** A property a RegExp names in `\p{…}`, with its members as `lo, hi, lo, hi, …`. */
+/** A property a RegExp names in `\p{…}`: the spellings of it and its members as `lo, hi, lo, hi, …`. */
 export interface UnicodeProperty {
-  readonly name: string;
+  readonly names: readonly string[];
   readonly bounds: readonly number[];
 }
-/** The properties `texts` spell in a `\p{…}` or `\P{…}`, each once, but for the names `known` answers. */
+/** The properties `texts` spell in a `\p{…}` or `\P{…}`, but for the names `known` answers. Aliases share a row. */
 export function spelledUnicodeProperties(
   texts: Iterable<string>,
   known: (name: string) => boolean,
 ): readonly UnicodeProperty[] {
   const names = new Set<string>();
   for (const text of texts) for (const [, name] of text.matchAll(/\\[pP]\{([\w=]+)\}/g)) names.add(name!);
-  return [...names]
-    .filter((name) => !known(name) && namesProperty(name))
-    .map((name) => ({
-      name,
-      bounds: hostUnicodeClassRanges(`\\p{${name}}`, "u", (reason) => new RangeError(reason)).flat(),
-    }));
+  const rows = new Map<string, { names: string[]; bounds: readonly number[] }>();
+  for (const name of names) {
+    if (known(name) || !namesProperty(name)) continue;
+    const bounds = hostUnicodeClassRanges(`\\p{${name}}`, "u", (reason) => new RangeError(reason)).flat();
+    const row = rows.get(bounds.join());
+    if (row) row.names.push(name);
+    else rows.set(bounds.join(), { names: [name], bounds });
+  }
+  return [...rows.values()];
 }
 function namesProperty(name: string): boolean {
   try {
-    return new RegExp(`\\p{${name}}`, "u") !== undefined;
+    new RegExp(`\\p{${name}}`, "u");
+    return true;
   } catch {
-    return false; // The text is no property of code points, and a pattern that spells it is refused.
+    return false; // No property of code points: a pattern that spells it is refused.
   }
 }

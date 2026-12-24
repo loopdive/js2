@@ -69,7 +69,9 @@ it(
   SLOW,
 );
 
-it("only names the host knows and the partition does not answer are linked, each once", () => {
-  const texts = ["\\p{Alpha}\\P{Alpha}", "\\p{Lu}", "\\p{Nope}", "p{Emoji}", "\\p{RGI_Emoji}"];
-  expect(spelledUnicodeProperties(texts, (name) => name === "Lu").map(({ name }) => name)).toEqual(["Alpha"]);
+it("only names the host knows and the partition does not answer are linked, aliases in one row", () => {
+  const texts = ["\\p{Alpha}\\P{Alpha}", "\\P{Alphabetic}", "\\p{Lu}", "\\p{Nope}", "p{Emoji}", "\\p{RGI_Emoji}"];
+  expect(spelledUnicodeProperties(texts, (name) => name === "Lu").map(({ names }) => names)).toEqual([
+    ["Alpha", "Alphabetic"],
+  ]);
 });
