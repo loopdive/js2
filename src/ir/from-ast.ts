@@ -90,7 +90,7 @@ import {
   type StringMethodResult,
 } from "./strings/string-method-surface.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
-import { lowerScopedBlock } from "./bindings/block-shadowing.js";
+import { hideShadowed } from "./bindings/block-shadowing.js";
 import { writtenInTopLevelFunction } from "./bindings/const-binding-writes.js";
 import { forInDeclaration, type ForInHead } from "./bindings/for-in-lexical.js";
 import { ts } from "../ts-api.js";
@@ -531,8 +531,7 @@ import {
 } from "./bindings/binding-pattern-plan.js";
 import { lowerPatternPlan, readsNoSource, type PatternLoweringHost } from "./bindings/binding-pattern-lowering.js";
 import { literalLeafSource, patternLeafReadsElement, planLiteralPattern } from "./bindings/literal-pattern-plan.js";
-import { isGlobalConstantVar, listBindsModuleInitGlobals } from "./modules/module-init-vars.js";
-import { sharesFunctionBinding } from "./modules/script-function-bindings.js";
+import { listBindsModuleInitGlobals } from "./modules/module-init-vars.js";
 import {
   isInLoopOfOwnFunction,
   isModuleInitVarList,
@@ -2595,6 +2594,7 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
     else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
   }
   bindSharedParameters(parametersOf(body.parent as VarScope), cx);
+  hideShadowed(body, cx); // the function's own name
   bindEntryLexicals(body.statements, cx);
   assignFunctionValues(declarations, cx);
   return hoisting.alreadyHoistedStatements(body, declarations, names, parameters);
@@ -2638,9 +2638,11 @@ function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx):
 }
 
 /** The entry of a block or a case block: the bindings of function code, then a script's block functions. */
-function enterBlock(block: ts.Block | ts.CaseBlock, cx: LowerCtx): void {
-  hoistBlockFunctions(blockScopeStatements(block), cx);
-  annexB.instantiateBlockFunctions(block, annexBHost(cx));
+function enterBlock(block: ts.Block | ts.CaseBlock, cx: LowerCtx): LowerCtx {
+  const own = ts.isBlock(block) ? hideShadowed(block, cx) : cx;
+  hoistBlockFunctions(blockScopeStatements(block), own);
+  annexB.instantiateBlockFunctions(block, annexBHost(own));
+  return own;
 }
 
 function bindHoistedCell(
@@ -3028,8 +3030,7 @@ function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
   }
   if (ts.isBlock(stmt)) {
     // Fork scope — declarations inside the block stay local to this arm.
-    const childCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
-    enterBlock(stmt, childCx);
+    const childCx = enterBlock(stmt, { ...cx, scope: new Map(cx.scope) });
     lowerStatementList(stmt.statements, childCx);
     return;
   }
@@ -4581,11 +4582,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     if (d.initializer) lowerScriptPropertyAssignment(d.name, d.initializer, cx);
     return;
   }
-  if (
-    hoisting.matchingVarBinding(d, cx.scope) ||
-    // (#8232, #8300) A Script `var` of a function's name has no storage of its own: it stores into the function's.
-    (functionObjects.onPreparedDynamicLane(cx.resolver) && (sharesFunctionBinding(d) || isGlobalConstantVar(d)))
-  ) {
+  if (hoisting.writesExistingBinding(d, cx)) {
     if (d.initializer) lowerIdentifierAssignment(d.name, d.initializer, cx);
     return;
   }
@@ -11932,7 +11929,7 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   const scriptVarHead =
     cx.moduleBindings !== undefined && isModuleInitVarList(stmt.initializer, moduleInitScriptVarModel(cx));
   if (stmt.initializer && scriptVarHead) lowerForInitializer(stmt.initializer, { ...cx, pendingLoopLabel: undefined });
-  const innerCx: LowerCtx = { ...cx, scope: new Map(cx.scope), pendingLoopLabel: undefined };
+  const innerCx = hideShadowed<LowerCtx>(stmt, { ...cx, scope: new Map(cx.scope), pendingLoopLabel: undefined });
   if (stmt.initializer && !scriptVarHead) lowerForInitializer(stmt.initializer, innerCx);
 
   const loopCx: LowerCtx = { ...innerCx, scope: conservativeLoopStringEncodingScope(stmt, innerCx) };
@@ -12804,7 +12801,7 @@ const IN_PLACE_HOST: InPlaceHost<LowerCtx> = {
 
 /** The statements of `block` in its scope `cx`, entered first. */
 function lowerBlockStatements(block: ts.Block, cx: LowerCtx): void {
-  lowerScopedBlock(block.statements, cx, (_, blockCx) => enterBlock(block, blockCx), lowerBodyStatements);
+  lowerBodyStatements(block.statements, enterBlock(block, cx));
 }
 
 function lowerWithStatement(stmt: ts.WithStatement, cx: LowerCtx): void {
@@ -17034,7 +17031,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
     const finallyScope = new Map(joinedTryScope);
     const finallyCx: LowerCtx = { ...cx, scope: finallyScope };
     finallyBody = cx.builder.collectBodyInstrs(() => lowerBlockStatements(stmt.finallyBlock!, finallyCx));
-    continuationScope = finallyScope;
+    continuationScope = joinedStringEncodingScope(joinedTryScope, [finallyScope]);
   }
 
   cx.builder.emitTry({

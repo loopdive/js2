@@ -89,15 +89,20 @@ function madeAtEntry(
   );
 }
 
-function lexicalNames(list: LexicalList): LexicalDeclaration[] {
-  return blockScopeStatements(list).flatMap((statement) => {
-    if (!ts.isVariableStatement(statement)) return [];
-    const kind = statement.declarationList.flags & ts.NodeFlags.BlockScoped;
-    if (kind !== ts.NodeFlags.Let && kind !== ts.NodeFlags.Const) return [];
-    return statement.declarationList.declarations.flatMap((declaration) =>
-      ts.isIdentifier(declaration.name) ? [declaration as LexicalDeclaration] : [...patternLeaves(declaration.name)],
-    );
-  });
+/** What the `let` and `const` statements of `list` declare. */
+export function lexicalNames(list: LexicalList): LexicalDeclaration[] {
+  return blockScopeStatements(list).flatMap((statement) =>
+    ts.isVariableStatement(statement) ? lexicalListNames(statement.declarationList) : [],
+  );
+}
+
+/** What `list` declares if it is a `let` or `const` list. */
+export function lexicalListNames({ flags, declarations }: ts.VariableDeclarationList): LexicalDeclaration[] {
+  const kind = flags & ts.NodeFlags.BlockScoped;
+  if (kind !== ts.NodeFlags.Let && kind !== ts.NodeFlags.Const) return [];
+  return declarations.flatMap((declaration) =>
+    ts.isIdentifier(declaration.name) ? [declaration as LexicalDeclaration] : [...patternLeaves(declaration.name)],
+  );
 }
 
 /** The clause of a CaseBlock `node` stands in; a Block has none. */
