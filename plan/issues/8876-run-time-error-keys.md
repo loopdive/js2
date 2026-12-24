@@ -56,6 +56,7 @@ V8 gives every error an own `stack` that the realm does not hold, so an access b
 ## Result
 
 `tests/issue-8876-run-time-error-keys.test.ts`: 21 tests against node.
+`scripts/prepared-byte-identity.mts`: all 805 proving programs are byte-identical to main 0c651ef10c.
 
 Not changed, wrong before and after: `Object.prototype.hasOwnProperty.call(error, "sta" + "ck")` is `false`, `true` in node.
 The own-property query asks for left-out keys only on the prototypes the realm holds in part.
