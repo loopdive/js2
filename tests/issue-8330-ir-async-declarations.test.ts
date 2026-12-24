@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8330 — an async function declaration on the Prepared path: a unit of its own whose entry binds and whose body is
-// #8333's coroutine, with the declaration's module home as its function object. Each program prints through `print`;
-// node runs the same source, and the lines (so the order of the jobs) must agree. A sync declaration whose inferred
-// result is a Promise is a function value too: only a host export presents a Promise slot.
+// #8333's coroutine, started from no function object. Each program prints through `print`; node runs the same source,
+// and the lines (so the order of the jobs) must agree. A sync declaration whose inferred result is a Promise is a
+// function value too: only a host export presents a Promise slot.
 import { afterEach, expect, it, vi } from "vitest";
 import { laneOptions } from "./helpers/backend-parity.js";
 import { preparedOptions, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -22,6 +22,7 @@ async function add(a, b) { var x = await a; return x + (await b); }
 async function own() { return own === ownValue; }
 var ownValue = own, value = add;
 print(early(1) instanceof Promise);
+print(String(add) + " " + add.toString().length);
 print(typeof early + " " + early.name + " " + early.length + " " + add.length);
 value(Promise.resolve(2), 3).then(function (v) { print("sum " + v); });
 own().then(function (v) { print(v); });

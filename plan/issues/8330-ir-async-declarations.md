@@ -156,20 +156,18 @@ compiles, the JS-host and WASI lanes), 336 identical binaries and 0 rows that di
 
 ### Tests
 
-`tests/issue-8330-ir-async-declarations.test.ts`, 4 rows, the first three against node by printed lines: a call by
+`tests/issue-8330-ir-async-declarations.test.ts`, against node by printed lines: a call by
 name and through the value, hoisting and the declaration as its own name's value; `await` in `try`/`finally` with
-`return`, a returned thenable, a rejection caught and uncaught, and the job order; finding 1; the refusal by name of
-a throwing parameter binding. `tests/issue-8333.test.ts` passes on the merged head.
+`return`, a returned thenable, a rejection caught and uncaught, and the job order; finding 1; a
+parameter binding that throws rejects the promise (since the merge with #8421). `tests/issue-8333.test.ts` passes on the merged head.
 
 ### What changed against the plan
 
 - **Finding 2 (%AsyncFunction.prototype%) is not in this change.** It needs a second function-kind brand at about
   twelve sites (the catalog, the realm requirements, the backend resources and the runtime bodies that read the
   generator-function brand). That is its own issue; #8333's closures have the same gap.
-- **An error in parameter initialisation refuses by name** (`refuseThrowingAsyncEntry`, #8333's rule for closures,
-  applied to the declaration entry). For a declaration that is an abort body: the function stops when it is called.
-  The acceptance rows "a default and a pattern parameter" and "an error in parameter initialisation rejects" wait
-  for the binding to run inside the coroutine, in #8333's files.
+- **An error in parameter initialisation** first refused by name. Since the merge with #8421 it rejects the promise,
+  as for a closure: a declaration's entry goes through the same `bindFrameEntry` and `lowerFrameFunction`.
 - **No constructor, no `prototype`:** not asserted here; they follow the function-kind brand of finding 2.
 - A string computed in an async body before its first `await` is held by the frame and stops at #8123's limit
   ("its frame cannot hold value … of type string"), as in a generator.
@@ -188,11 +186,13 @@ Request changes for one hole, fixed:
 - `Object.prototype.toString.call(f)` and `Object.getPrototypeOf(f)` of an async declaration answer as for an ordinary
   function, where the declaration was refused before: #8368 (finding 2).
 
-### After the merge into PR 8509 (2026-12-23)
+### After the merge into PR 8509 (2026-12-23, 2026-12-24)
 
 - **A declaration with a written result keeps the typed contract** (`keepsTypedAsyncContract`, asked by the contract and
   by the presentation). With the native contract it collided with the typed lowering of `async-from-ast.ts`; five
   issue-3518 test files failed. Every async declaration keeps it on linear memory, which has no coroutine.
+- **`String(f)` of an async declaration answers its source text**: `emitFunctionObjectInit` left out every declaration
+  with a modifier, `async` included, and the read stopped at run time.
 - **A typed async function that awaits an untyped one is refused by name**, where the build threw an internal error.
 - An async generator declaration runs since #8401; the test holds both programs of the review with Node's answer.
 - **Three tests of other issues pinned the refusal of an async function** (#7354 U, #7489, #8587). They hold what the
