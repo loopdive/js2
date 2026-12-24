@@ -819,6 +819,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [...ITERATOR_BASE, ...iteratorObjectIds(kind)],
     pinned: iteratorHelpers,
   })),
+  // (#8961) `Iterator` read by its name.
+  { members: ITERATOR_BASE, contracts: new Set(), base: ITERATOR_BASE, pinned: iteratorHelpers },
   // (#8361) The iterator helper objects and (#8371) Iterator.from's wrappers.
   ...LAZY_ITERATOR_KINDS.map((kind) => ({
     members: lazyIteratorIds(kind),

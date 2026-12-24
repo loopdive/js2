@@ -33,6 +33,7 @@ const FAMILIES: Readonly<Record<RealmFamily, true>> = {
   sharedBuffer: true,
   typedArray: true,
   symbol: true,
+  iterator: true,
   proxy: true,
   promise: true,
   math: true,

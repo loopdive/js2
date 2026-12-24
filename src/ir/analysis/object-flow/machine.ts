@@ -2,6 +2,7 @@
 //
 // (#8869) What the functions of the language, as `built-ins.ts` and its tables describe them, can do to a program.
 import type ts from "typescript";
+import type { Audit } from "./audit.js";
 import type { Clock } from "./clock.js";
 import type { Known } from "./known.js";
 import type { AbstractObject, Arguments, Cell, Growth, Key, Shape } from "./objects.js";
@@ -33,6 +34,11 @@ export interface Machine {
   spread(list: Known, at: ts.Node): Arguments;
   /** What `await` gives. */
   settled(value: Known, at: ts.Node): Known;
+  /** What the walked code gave an expression. */
+  valueAt(node: ts.Expression): Known;
+  /** The prototypes of the values. */
+  above(of: Known, at: ts.Node): Known;
+  readonly audit?: Audit;
   /** Everything that a `throw` or a rejection hands on. */
   readonly thrown: { add(value: Known): void } & Known;
   readonly outside: Pick<Outside, "anything" | "changed" | "touch" | "handOutLoose">;
