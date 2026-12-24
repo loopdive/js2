@@ -141,6 +141,7 @@
         "src/ir/analysis/allocation-evidence",
         "src/ir/analysis/alloc-registry.ts",
         "src/ir/analysis/effects.ts",
+        "src/ir/analysis/memory-kinds.ts",
         "src/ir/analysis/intrinsics.ts",
         "src/ir/analysis/async-plan.ts",
         "src/ir/analysis/async-plan-graph.ts",
@@ -188,6 +189,7 @@
         "src/ir/analysis/contracts/allocations.ts",
         "src/ir/analysis/alloc-registry.ts",
         "src/ir/analysis/effects.ts",
+        "src/ir/analysis/memory-kinds.ts",
         "src/ir/analysis/intrinsics.ts",
         "src/ir/analysis/async-plan.ts",
         "src/ir/analysis/lattice.ts",
@@ -931,6 +933,7 @@
         "src/ir/analysis/contracts/allocations.ts",
         "src/ir/analysis/alloc-registry.ts",
         "src/ir/analysis/effects.ts",
+        "src/ir/analysis/memory-kinds.ts",
         "src/ir/analysis/intrinsics.ts",
         "src/ir/analysis/async-plan.ts",
         "src/ir/analysis/lattice.ts",
@@ -1732,6 +1735,7 @@
         "src/ir/analysis/contracts/allocations.ts",
         "src/ir/analysis/alloc-registry.ts",
         "src/ir/analysis/effects.ts",
+        "src/ir/analysis/memory-kinds.ts",
         "src/ir/analysis/intrinsics.ts",
         "src/ir/analysis/async-plan.ts"
       ],
@@ -2628,20 +2632,12 @@
       "nextBoundary": "Move the TypeScript for-of head scope and capture analysis to frontend binding resolution."
     },
     {
-      "path": "src/ir/bindings/for-of-lexical.ts",
+      "path": "src/ir/bindings/for-head-lexical.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "8322",
-      "nextBoundary": "Move the TypeScript for-of head scope and capture analysis to frontend binding resolution."
-    },
-    {
-      "path": "src/ir/bindings/for-in-lexical.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-core",
-      "owner": "7964",
-      "nextBoundary": "Frontend lexical for-in declaration planning, receiver TDZ checks and per-iteration binding initialization follow from-ast's frontend half."
+      "nextBoundary": "Move the TypeScript for-in and for-of head scope and capture analysis to frontend binding resolution."
     },
     {
       "path": "src/ir/functions/arguments-object.ts",
@@ -3980,6 +3976,11 @@
       "path": "src/ir/core/callable-bindings.ts",
       "state": "clean",
       "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/analysis/memory-kinds.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
     },
     {
       "path": "src/ir/analysis/effects.ts",
@@ -16366,6 +16367,22 @@
       "nextBoundary": "Unroll-and-jam still rewrites the mixed src/ir/nodes.ts aliases; move it to ir-passes once it reads only src/ir/core/nodes.ts."
     },
     {
+      "path": "src/ir/passes/memory-versions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Only gvn-core.ts uses it; place both in ir-passes together."
+    },
+    {
+      "path": "src/ir/passes/stored-reads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Only gvn-core.ts uses it; place both in ir-passes together."
+    },
+    {
       "path": "src/ir/passes/gvn-core.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -22862,6 +22879,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-string-pad.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/string-answer-flow.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -23031,6 +23053,21 @@
     },
     {
       "path": "src/ir/program/dynamic-shared-collection-fill.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-shared-iteration.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-shared-iteration-bodies.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-iterator-pair.ts",
       "state": "clean",
       "layer": "ir-program"
     },
