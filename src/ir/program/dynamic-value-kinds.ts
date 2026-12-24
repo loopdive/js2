@@ -264,7 +264,8 @@ export interface ProgramObjects {
   readonly rawJson?: true;
   /**
    * The realm constructors whose object may take another constructor's `prototype`: (#8441) those a class names as its
-   * heritage, whose object a `super(…)` makes, and (#8593) those a `Reflect.construct` names as its target.
+   * heritage, whose object a `super(…)` makes, (#8593) those a `Reflect.construct` names as its target, and (#9040)
+   * those that a parameter in one of the two places may hold.
    */
   readonly newTargetConstructors?: ReadonlySet<HeritageConstructor>;
   readonly mathOwnProperties?: boolean;

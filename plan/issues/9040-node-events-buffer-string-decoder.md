@@ -47,3 +47,17 @@ Acceptance:
 - The test's programs agree with node; the 805 programs of `prepared-byte-identity` compile to the same bytes.
 - `string_decoder` gives Node's answers for random chunks in all seven encodings.
 - Code quality: the survey is one module with one question; no name of a Node class in the compiler.
+
+## Result
+
+Measured 2026-12-24 on main `5d460360d` with #8976, #8987, #9009, #9011, #9020, #9029 and the open PRs 8827 and 8835
+(without PR 8827 each of these programs stops when it loads, at `Number.parseInt` as a value):
+
+- `querystring`, `string_decoder` and `buffer`: a sample program, and 210 random runs of the decoder, print what Node
+  prints. Compiled in 267 s.
+- `events`: a sample program prints what Node prints, with `super.emit` in `lib/events.js` replaced by hand. A `super`
+  property in a class is still refused (#8167, claimed by the ES2015 lane); with it, the module needs nothing more.
+- `string_decoder`'s binding equals Node's in 28,000 random runs in Node; the review made 1.7 million calls more.
+
+The committed tests hold the compiler change and the binding. The whole programs take minutes and need a checkout of
+Node, so they are run by hand until #8549 runs them.

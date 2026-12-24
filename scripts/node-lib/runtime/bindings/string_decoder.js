@@ -38,7 +38,7 @@ function utf8Length(lead) {
 
 /** `[buffered, missing]`: how many bytes at the end of `bytes` begin a character, and how many it lacks. */
 function utf8Tail(bytes) {
-  for (let buffered = 1; buffered <= Math.min(4, bytes.length); buffered++) {
+  for (let buffered = 1; buffered <= Math.min(3, bytes.length); buffered++) {
     const byte = bytes[bytes.length - buffered];
     if (isContinuation(byte)) continue;
     const length = utf8Length(byte);

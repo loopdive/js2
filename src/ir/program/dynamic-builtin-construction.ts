@@ -68,7 +68,7 @@ interface Operands {
 
 const OBJECT = realmConstructorId("Object") as HeritageConstructor;
 
-/** The realm constructors the program names as a class heritage or as the target of a `Reflect.construct`. */
+/** `ProgramObjects.newTargetConstructors`: what the program "names" as a class heritage or a `Reflect.construct` target. */
 const namedConstructors = (b: ObjectStaticBuilders): HeritageConstructor[] => [
   ...(b.program.objects.newTargetConstructors ?? []),
 ];

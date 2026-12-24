@@ -3,7 +3,8 @@
  * (#7628) The values a key expression may evaluate to, as a bounded set. One evaluator for three callers: the realm write
  * scan (`realm-member-writes.ts`), which resolves names and asks whether a computed read may name a key writer, (#8496)
  * the scan for RegExp operands (`regexp-pattern-operands.ts`), which asks the same of the names it looks for, and the
- * Prepared accessor key (`class-accessor-safety.ts`), which resolves no name and takes one exact value.
+ * Prepared accessor key (`class-accessor-safety.ts`), which resolves no name and takes one exact value. And the key that
+ * a member access spells ({@link memberKeyOf}).
  */
 import { ts } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
