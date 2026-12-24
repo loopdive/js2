@@ -6,23 +6,18 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { createArrayIterator } from "./dynamic-array-iterators.js";
 import { appendAt, emptyArray } from "./dynamic-array-like.js";
-import { iterationByMethod, symbolMethodOf, type Iterated } from "./dynamic-for-of.js";
+import { iterationByMethod, symbolMethodOf } from "./dynamic-for-of.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import { INDEX, callArguments, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
-import { helperObject, pairOf, type HelperStep } from "./dynamic-iterator-helper-object.js";
-import { recordOf } from "./dynamic-iterator-protocol.js";
+import { helperObject, openedPair, type HelperStep } from "./dynamic-iterator-helper-object.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, article, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, article, isIterable, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 const CONCAT = "Iterator.concat";
-
-/** The kinds of the objects whose @@iterator the realm reads. */
-const isIterable = (kind: CarrierKind): boolean => isOrdinaryObject(kind) || kind === "function";
 
 /** The @@iterator of `item` into `result`: `item` must be an Object and the method callable, else the TypeError. */
 function openMethod(b: ObjectStaticBuilders, instr: IrInstr, item: IrValueId, result: IrValueId): IrInstr[] {
@@ -69,11 +64,8 @@ function openIterator(
   method: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  // An array's or a TypedArray's default iterator has no record: it is made here.
-  const opened: Iterated = (_values, _family, read) =>
-    pairOf(b, read?.() ?? recordOf(b, (r) => createArrayIterator(b, iterable, "values", r)));
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    iterationByMethod(b, instr, iterable, kind, CONCAT, opened, method)(r);
+    iterationByMethod(b, instr, iterable, kind, CONCAT, openedPair(b, iterable), method)(r);
   return b.kindChain(instr, iterable, result, arm, b.kinds.kindsOf(iterable).filter(isIterable), CARRIER);
 }
 

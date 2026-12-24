@@ -5,7 +5,8 @@ import type { ScopeBinding } from "../from-ast.js";
 
 // A child block owns a fresh binding from entry. Until the declaration has
 // run, resolving the name to an outer slot would violate the temporal dead
-// zone. Refuse that case and any code which might capture the binding.
+// zone. A binding that such code or a function may name is left to the block's
+// entry (`functions/entry-lexical-cells.ts`).
 function canHide(statements: readonly ts.Statement[], d: ts.VariableDeclaration, name: string): boolean {
   const unsafe = (node: ts.Node): boolean => {
     if (ts.isFunctionLike(node) || ts.isClassLike(node) || ts.isWithStatement(node)) return true;

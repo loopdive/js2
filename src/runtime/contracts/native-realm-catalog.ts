@@ -1,7 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import {
-  EAGER_ITERATOR_HELPERS,
-  HELPER_OBJECT_KINDS,
   ITERATOR_HELPERS,
   ITERATOR_ID,
   ITERATOR_PROTOTYPE_ACCESSORS,
@@ -91,7 +89,6 @@ import {
   ITERATOR_OBJECTS,
   ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECT_METHODS,
-  LAZY_ITERATOR_KINDS,
   LAZY_ITERATOR_METHODS,
   LAZY_ITERATOR_OBJECTS,
   lazyIteratorPrototypeId,
@@ -547,10 +544,10 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Uint8Array: UINT8_ARRAY_STATICS,
   "Uint8Array.prototype": UINT8_ARRAY_METHODS,
   GeneratorPrototype: GENERATOR_METHODS,
-  Iterator: HELPER_OBJECT_KINDS,
-  IteratorHelperPrototype: LAZY_ITERATOR_METHODS,
+  Iterator: ITERATOR_STATICS.map(([name]) => name),
+  ...Object.fromEntries(Object.values(LAZY_ITERATOR_OBJECTS).map((row) => [row.prototype, LAZY_ITERATOR_METHODS])),
   AsyncGeneratorPrototype: GENERATOR_METHODS,
-  IteratorPrototype: EAGER_ITERATOR_HELPERS,
+  IteratorPrototype: ITERATOR_HELPERS.map(([name]) => name),
   ...Object.fromEntries(Object.values(ITERATOR_OBJECTS).map((row) => [row.prototype, ITERATOR_OBJECT_METHODS])),
   Promise: NATIVE_PROMISE_STATICS,
   "Promise.prototype": NATIVE_PROMISE_METHODS,
@@ -584,13 +581,15 @@ const functionMethods: readonly Method[] = [
 ];
 /** The catalog id of the member `name` of the intrinsic `parent` (`%Object.prototype.hasOwnProperty%`). */
 export const ARRAY_ITERATOR_NEXT_ID = iteratorNextId("Array");
-/** (#8361) The prototypes of the iterators made over another, with their methods. */
-export const LAZY_ITERATOR_IDS = LAZY_ITERATOR_KINDS.flatMap((kind) => [
+/** (#8361) The prototype of the iterators made over another, of the kind `kind`, with its methods. */
+export const lazyIteratorIds = (kind: LazyIteratorKind): readonly string[] => [
   lazyIteratorPrototypeId(kind),
   ...LAZY_ITERATOR_METHODS.map((name) => lazyIteratorMethodId(kind, name)),
-]);
-export const ITERATOR_STATIC_IDS = ITERATOR_STATICS.map(([name]) => realmMethodId("Iterator", name));
+];
+const ITERATOR_STATIC_IDS = ITERATOR_STATICS.map(([name]) => realmMethodId("Iterator", name));
 const ITERATOR_HELPER_IDS = ITERATOR_HELPERS.map(([name]) => realmMethodId("IteratorPrototype", name));
+/** (#8371) The methods of %Iterator% and of %IteratorPrototype%. */
+export const ITERATOR_METHOD_IDS: readonly string[] = [...ITERATOR_STATIC_IDS, ...ITERATOR_HELPER_IDS];
 export const GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name));
 export const ASYNC_GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) =>
   realmMethodId("AsyncGeneratorPrototype", name),
@@ -1786,7 +1785,7 @@ function iteratorObjectRows(
     ordinaryObject(
       `%${prototype}%`,
       ITERATOR_PROTOTYPE_ID,
-      [...methodProperties(prototype, methods), toStringTag(tag)],
+      [...methodProperties(prototype, methods), ...(tag === undefined ? [] : [toStringTag(tag)])],
       names,
     ),
     ...members(prototype, methods),
@@ -2198,14 +2197,16 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8589) Appended alike: the object a read of `Symbol.unscopables` names.
   ARRAY_UNSCOPABLES_ID,
   // (#8361) Appended, so no earlier selector moves.
-  ...HELPER_OBJECT_KINDS.map((name) => realmMethodId("Iterator", name)),
-  ...LAZY_ITERATOR_IDS,
+  realmMethodId("Iterator", "concat"),
+  ...lazyIteratorIds("helper"),
   // (#8653) Appended alike.
   ...BIGINT_ARRAY_IDS,
   // (#8551) The second global object selector: the program reads it by a key it does not spell.
   GLOBAL_OBJECT_ID,
   // (#8415) Appended alike.
   realmMethodId("Array", "fromAsync"),
+  // (#8371) Appended alike.
+  ...lazyIteratorIds("wrapper"),
 ]);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");

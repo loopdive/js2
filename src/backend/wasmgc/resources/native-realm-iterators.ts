@@ -95,6 +95,7 @@ export const ITERATOR_STORAGE_ROWS = {
   [ITERATOR_OBJECTS.String.create]: createRow(ITERATOR_OBJECTS.String),
   [ITERATOR_OBJECTS.RegExpString.create]: createRow(ITERATOR_OBJECTS.RegExpString),
   [LAZY_ITERATOR_OBJECTS.helper.create]: createRow(LAZY_ITERATOR_OBJECTS.helper),
+  [LAZY_ITERATOR_OBJECTS.wrapper.create]: createRow(LAZY_ITERATOR_OBJECTS.wrapper),
   "js.object.iterator-object": slotRow("object", EXT),
   "js.object.iterator-index": slotRow("index", F64),
   "js.object.iterator-kind": slotRow("kind", I32),

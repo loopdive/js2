@@ -111,7 +111,7 @@ function namedSymbols(region: ts.Node, checker: ts.TypeChecker): NamedSymbols {
  * Whether `part` runs as a function of its own: a child of a function, a class field (§15.7.10) or a static block, but
  * not a computed key, which the code around the definition evaluates.
  */
-const runsLater = (part: ts.Node, node: ts.Node): boolean =>
+export const runsLater = (part: ts.Node, node: ts.Node): boolean =>
   !ts.isComputedPropertyName(part) &&
   (ts.isFunctionLike(node) || ts.isPropertyDeclaration(node) || ts.isClassStaticBlockDeclaration(node));
 
