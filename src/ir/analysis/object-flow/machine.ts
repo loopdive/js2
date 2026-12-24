@@ -1,0 +1,39 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8869) What the functions of the language, as `built-ins.ts` and its tables describe them, can do to a program.
+import type ts from "typescript";
+import type { Clock } from "./clock.js";
+import type { Known } from "./known.js";
+import type { AbstractObject, Arguments, Cell, Growth, Key, Shape } from "./objects.js";
+import type { Outside } from "./outside.js";
+
+/** What the tables ask of the analysis. */
+export interface Machine {
+  readonly growth: Growth;
+  readonly clock: Clock;
+  cell(): Cell;
+  /** A cell that `at` keeps from round to round; `role` tells those of one place apart. */
+  cellAt(at: ts.Node, role: string): Cell;
+  /** The object that `at` creates; one place can create several, told apart by `role`. */
+  objectAt(at: ts.Node | string, role: string, shape: Shape): AbstractObject;
+  call(callee: Known, self: Known, args: Arguments, at: ts.Node): Known;
+  construct(callee: Known, args: Arguments, at: ts.Node): Known;
+  /** `self` is what a getter runs on, where it is not the object itself. */
+  read(of: Known, key: Key, at: ts.Node, self?: Known): Known;
+  /** The same without the undefined of a property that is not there. */
+  stored(of: Known, key: Key, at: ts.Node): Known;
+  store(into: Known, key: Key, value: Known): void;
+  remove(from: Known, key: Key): void;
+  list(values: Known, reason: string, at: ts.Node): void;
+  convert(values: Known, reason: string, at: ts.Node): void;
+  iterate(value: Known, at: ts.Node): Known;
+  /** What an array, or an object like one, holds under its indexes. */
+  elements(of: Known, at: ts.Node): Known;
+  /** What a call passes that takes its arguments from `list`. */
+  spread(list: Known, at: ts.Node): Arguments;
+  /** What `await` gives. */
+  settled(value: Known, at: ts.Node): Known;
+  /** Everything that a `throw` or a rejection hands on. */
+  readonly thrown: { add(value: Known): void } & Known;
+  readonly outside: Pick<Outside, "anything" | "changed" | "touch" | "handOutLoose">;
+}
