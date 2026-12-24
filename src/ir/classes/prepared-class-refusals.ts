@@ -37,7 +37,6 @@ import {
   isStaticElement,
 } from "../../shared/class-syntax.js";
 import { rejectsLiteralEvalText } from "../eval/literal-dynamic-code.js";
-import { refersToPrivateName } from "../../shared/private-names.js";
 import type { IrClassId } from "../identity.js";
 import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { exportsClass, readsAfterDefinition, symbolReads } from "./class-binding-reads.js";
@@ -237,9 +236,7 @@ function keyRefusal(name: ts.PropertyName): string | undefined {
   const key = evaluatedKey(name);
   if (!key) return undefined;
   // (#8159) The inventory owns a function made inside a key's expression by the class, which is no unit to lift it in.
-  if (holds(name, ts.isFunctionLike) && !directFunctionKey(key)) return "a computed key that makes a function";
-  // (#8385) The class's record, which a private name is read from, is no binding of the code that evaluates a key.
-  return refersToPrivateName(name) ? "a private name in a computed key" : undefined;
+  return holds(name, ts.isFunctionLike) && !directFunctionKey(key) ? "a computed key that makes a function" : undefined;
 }
 
 /**
