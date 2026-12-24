@@ -22277,6 +22277,14 @@
       "nextBoundary": "Syntax rule for the names a node writes (the write half of builtin-global-binding.ts); moves with builtin-global-binding.ts under frontend/ts."
     },
     {
+      "path": "src/ir/realm/number-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Syntax rule for the keys that are numbers by the names a program binds (#9092), asked by realm-member-writes.ts; moves with it under frontend/ts."
+    },
+    {
       "path": "src/ir/realm/realm-member-writes.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
