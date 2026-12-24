@@ -103,6 +103,11 @@ export interface IrModuleInitPlan {
   readonly readsUnstoredGlobalKey?: true;
   /** (#8213) The global functions whose property the realm leaves out (`realm/global-function-values.ts`); absent: none. */
   readonly unseededGlobalFunctions?: readonly string[];
+  /**
+   * (#8679) On the program's first own source: the built-ins the global object stores for the keys the source spells
+   * beside it, and those of them a bare name reads from the object, since code may write them; absent: none.
+   */
+  readonly globalNames?: { readonly stored: readonly string[]; readonly live: readonly string[] };
   /** (#8862) The source owns a global of the dynamic value, into which its init stores `undefined` first. */
   readonly storesUndefined?: true;
 }
@@ -115,6 +120,7 @@ export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] 
     "globalKeys",
     "readsUnstoredGlobalKey",
     "unseededGlobalFunctions",
+    "globalNames",
     "storesUndefined",
   ].filter((field) => Object.hasOwn(plan, field)),
 ];

@@ -7,7 +7,8 @@ import { getNamed, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { type CarrierKind, IS_OBJECT } from "./dynamic-value-kinds.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
-import { REGEXP_TO_STRING_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
+import { sharedCall } from "./shared-function-family.js";
+import { REGEXP_TO_STRING_HELPER } from "./to-primitive-variants.js";
 
 const METHOD = "RegExp.prototype.toString";
 
@@ -20,7 +21,7 @@ export function regexpToString(
 ): Arm {
   const object: Arm = (r) =>
     b.program.sharedToPrimitive
-      ? [sharedConversionCall(instr, REGEXP_TO_STRING_HELPER, [receiver], r, CARRIER)]
+      ? [sharedCall(instr, REGEXP_TO_STRING_HELPER, [receiver], r, CARRIER)]
       : sourceAndFlags(b, instr, receiver, r);
   return (r) =>
     b.kindChain(

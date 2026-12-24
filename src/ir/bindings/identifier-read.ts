@@ -186,6 +186,12 @@ export function readsGlobalFunction(expr: ts.Identifier, resolver: IrFromAstReso
   );
 }
 
+/** Whether a read of a name no binding holds answers the carrier: an unresolvable one's throw, the global object. */
+export function readsGlobalCarrier<Binding>(expr: ts.Identifier, cx: IdentifierReadContext<Binding>): boolean {
+  const { kind } = classifyIdentifierRead(expr, cx);
+  return kind === "unresolvable-read" || kind === "global-object";
+}
+
 /** The build-time `typeof` answer for an absent global, from the same classification the read uses. */
 export function absentGlobalTypeof<Binding>(
   expr: ts.Identifier,

@@ -7,7 +7,7 @@ import { ts } from "../../ts-api.js";
 import { isStaticElement } from "../../shared/class-syntax.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "../abi-bindings.js";
 import { irUnitCallableBindingId } from "../callable-bindings.js";
-import { createIrBindingId, type IrBindingId, type IrSourceId } from "../identity.js";
+import { createIrBindingId, type BuildIrUnitInventoryOptions, type IrBindingId, type IrSourceId } from "../identity.js";
 import {
   declarationValueBindings,
   exportsAsValue,
@@ -85,6 +85,10 @@ export interface BuildIrModuleInitPlanInput {
   readonly deferTopLevelInit: boolean;
   /** (#7354 F1b, #7840) The declarations read as values whose homes this script's bindings hold. */
   readonly declarationValues?: readonly ValueDeclaration[];
+  /** (#8825) The class whose definition gives a source startup work where no other statement does. */
+  readonly evaluatedClass?: BuildIrUnitInventoryOptions["evaluatedClass"];
+  /** (#8825) Whether a class's binding needs a TDZ slot (`class-binding-reads.ts`). */
+  readonly readBeforeDefinition?: (declaration: ts.ClassDeclaration) => boolean;
   /** (#7829) The program's carrier-export projection (`exportsAsValue`); absent: none. */
   readonly carrierExports?: CarrierExportProgram;
   /** (#7363) The source holds a literal eval's text: its call site runs it, not startup (`literal-dynamic-code.ts`). */
@@ -99,6 +103,8 @@ export interface BuildIrModuleInitPlanInput {
   readonly globalKeys?: readonly DeclaredGlobalKey[];
   readonly readsUnstoredGlobalKey?: boolean;
   readonly unseededGlobalFunctions?: readonly string[];
+  /** (#8679) `IrModuleInitPlan.globalNames`; absent: none. */
+  readonly globalNames?: IrModuleInitPlan["globalNames"];
   /** (#8862) `IrModuleInitPlan.storesUndefined`. */
   readonly storesUndefined?: boolean;
   /** (#7672, #8373) The `var` names a property the global object has before the Script runs, so it binds nothing. */
@@ -285,6 +291,35 @@ export function localExportSpecifiers(statement: ts.Statement):
     });
 }
 
+type ValueHomes = ReadonlyMap<ts.FunctionDeclaration | ts.ClassDeclaration, IrBindingId>;
+
+/**
+ * (#7829) An exported function value is exported as its home, not as its unit (`exportsAsValue`). (#7833) So is one the
+ * `export` modifier exports, an anonymous `export default function` included, and (#8825) a class.
+ */
+function exportedValueHomes(
+  { checker, declarationValues = [], carrierExports }: BuildIrModuleInitPlanInput,
+  valueBindings: readonly IrModuleInitBindingIntent[],
+): ValueHomes {
+  const homes = new Map<ts.FunctionDeclaration | ts.ClassDeclaration, IrBindingId>();
+  declarationValues.forEach((declaration, index) => {
+    if (ts.isExportAssignment(declaration) || ts.isSourceFile(declaration)) return;
+    if (ts.isClassDeclaration(declaration) || exportsAsValue(checker, declaration, carrierExports))
+      homes.set(declaration, valueBindings[index]!.globalBindingId!);
+  });
+  return homes;
+}
+
+/** (#8825) `export default C` exports the class's home: nothing writes the binding of a class that has one. */
+function defaultExportHome(
+  checker: ts.TypeChecker,
+  { expression }: ts.ExportAssignment,
+  homes: ValueHomes,
+): IrBindingId | null {
+  const declaration = checker.getSymbolAtLocation(expression)?.valueDeclaration;
+  return declaration && ts.isClassDeclaration(declaration) ? (homes.get(declaration) ?? null) : null;
+}
+
 /** Build the semantic plan directly from source and structural R1 identities. */
 export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModuleInitPlan {
   const { sourceFile, checker, identityContext, scriptVarModel } = input;
@@ -308,19 +343,49 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
   const declarationOrder = moduleBindingDeclarationOrder(sourceFile, scriptVarModel);
   const redeclared = redeclaredScriptVarOrdinals(checker, scriptVarModel, declarationOrder);
   const declarationValues = input.declarationValues ?? [];
-  const valueBindings = declarationValueBindings(sourceFile, sourceId, declarationValues, declarationOrder.length);
-  // (#7829) An exported function value is exported as its home, not as its unit (`exportsAsValue`).
-  // (#7833) So is one the `export` modifier exports, an anonymous `export default function` included.
-  const valueHomes = new Map<ts.FunctionDeclaration, IrBindingId>();
-  declarationValues.forEach((declaration, index) => {
-    if (!ts.isFunctionDeclaration(declaration) || !exportsAsValue(checker, declaration, input.carrierExports)) return;
-    const home = valueBindings[index]!.globalBindingId!;
-    valueHomes.set(declaration, home);
-    if (declaration.name) targetBindingByName.set(declaration.name.text, home);
-  });
+  const valueBindings = declarationValueBindings(
+    sourceFile,
+    sourceId,
+    declarationValues,
+    declarationOrder.length,
+    "var",
+    input.readBeforeDefinition,
+  );
+  const valueHomes = exportedValueHomes(input, valueBindings);
+  for (const [{ name }, home] of valueHomes) if (name) targetBindingByName.set(name.text, home);
+  const startupClass = identityContext.moduleInitPopulationBySourceFile.get(sourceFile)?.length
+    ? undefined
+    : input.evaluatedClass?.(sourceFile);
+
+  const pushDeclarationExport = (declaration: ts.ClassDeclaration | ts.FunctionDeclaration): void => {
+    if (!hasExportModifier(declaration)) return;
+    const unitId = identityContext.unitIdByDeclaration.get(declaration);
+    const localName = declaration.name?.text ?? null;
+    pushExportIntent(exports, exported, {
+      externalName: hasDefaultModifier(declaration) ? "default" : (localName ?? "default"),
+      localName,
+      targetBindingId: valueHomes.get(declaration) ?? (unitId ? irUnitCallableBindingId(unitId) : null),
+      ...sourceRange(declaration, sourceFile),
+    });
+  };
 
   for (let statementOrdinal = 0; statementOrdinal < sourceFile.statements.length; statementOrdinal++) {
     const statement = sourceFile.statements[statementOrdinal]!;
+    const pushStatement = (kind: IrModuleInitEvaluationKind): void => {
+      evaluations.push(
+        frozen({
+          key: `${sourceId}:eval:${sourceOrdinal}`,
+          kind,
+          sourceOrdinal: sourceOrdinal++,
+          statementOrdinal,
+          nestedOrdinal: 0,
+          ...sourceRange(statement, sourceFile),
+          classId: null,
+          bindingIds: Object.freeze([]),
+          legacyKey: legacyNodeKey("statement", statement, sourceFile),
+        }),
+      );
+    };
     if (ts.isVariableStatement(statement)) {
       const kind = declarationKind(statement.declarationList);
       const statementBindingIds: IrBindingId[] = [];
@@ -411,6 +476,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     if (ts.isClassDeclaration(statement)) {
       const classId = identityContext.classIdByDeclaration.get(statement) ?? null;
       let nestedOrdinal = 0;
+      if (statement === startupClass) pushStatement("statement");
       for (const member of statement.members) {
         const node = ts.isClassStaticBlockDeclaration(member)
           ? member
@@ -436,29 +502,12 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
           }),
         );
       }
-      if (hasExportModifier(statement) && statement.name) {
-        const unitId = identityContext.unitIdByDeclaration.get(statement);
-        pushExportIntent(exports, exported, {
-          externalName: hasDefaultModifier(statement) ? "default" : statement.name.text,
-          localName: statement.name.text,
-          targetBindingId: unitId ? irUnitCallableBindingId(unitId) : null,
-          ...sourceRange(statement, sourceFile),
-        });
-      }
+      if (statement.name || valueHomes.has(statement)) pushDeclarationExport(statement);
       continue;
     }
 
     if (ts.isFunctionDeclaration(statement)) {
-      if (hasExportModifier(statement)) {
-        const unitId = identityContext.unitIdByDeclaration.get(statement);
-        const localName = statement.name?.text ?? null;
-        pushExportIntent(exports, exported, {
-          externalName: hasDefaultModifier(statement) ? "default" : (localName ?? "default"),
-          localName,
-          targetBindingId: valueHomes.get(statement) ?? (unitId ? irUnitCallableBindingId(unitId) : null),
-          ...sourceRange(statement, sourceFile),
-        });
-      }
+      pushDeclarationExport(statement);
       continue;
     }
 
@@ -504,29 +553,13 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       continue;
     }
 
-    const { start, end } = sourceRange(statement, sourceFile);
-    const kind: IrModuleInitEvaluationKind = ts.isExportAssignment(statement) ? "export-assignment" : "statement";
-    evaluations.push(
-      frozen({
-        key: `${sourceId}:eval:${sourceOrdinal}`,
-        kind,
-        sourceOrdinal: sourceOrdinal++,
-        statementOrdinal,
-        nestedOrdinal: 0,
-        start,
-        end,
-        classId: null,
-        bindingIds: Object.freeze([]),
-        legacyKey: legacyNodeKey("statement", statement, sourceFile),
-      }),
-    );
+    pushStatement(ts.isExportAssignment(statement) ? "export-assignment" : "statement");
     if (ts.isExportAssignment(statement)) {
       pushExportIntent(exports, exported, {
         externalName: "default",
         localName: null,
-        targetBindingId: null,
-        start,
-        end,
+        targetBindingId: defaultExportHome(checker, statement, valueHomes),
+        ...sourceRange(statement, sourceFile),
       });
     }
   }
@@ -590,9 +623,10 @@ function globalObjectFields({
   globalKeys,
   readsUnstoredGlobalKey,
   unseededGlobalFunctions,
+  globalNames,
 }: BuildIrModuleInitPlanInput): Pick<
   IrModuleInitPlan,
-  "globalKeys" | "readsUnstoredGlobalKey" | "unseededGlobalFunctions"
+  "globalKeys" | "readsUnstoredGlobalKey" | "unseededGlobalFunctions" | "globalNames"
 > {
   return {
     ...(globalKeys?.length ? { globalKeys: Object.freeze(globalKeys.map(frozen)) } : {}),
@@ -600,6 +634,7 @@ function globalObjectFields({
     ...(unseededGlobalFunctions?.length
       ? { unseededGlobalFunctions: Object.freeze([...unseededGlobalFunctions]) }
       : {}),
+    ...(globalNames ? { globalNames } : {}),
   };
 }
 

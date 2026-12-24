@@ -110,7 +110,7 @@ export type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrV
 export const identityRung = (
   id: string | readonly string[],
   algorithm: Algorithm,
-  named: Pick<BuiltinRung, "name" | "thisless" | "realmCalls" | "key">,
+  named: Pick<BuiltinRung, "name" | "thisless" | "realmCalls" | "key" | "ofString">,
 ): BuiltinRung => ({
   ...named,
   ids: typeof id === "string" ? [id] : id,

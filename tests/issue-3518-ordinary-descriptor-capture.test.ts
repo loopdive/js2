@@ -16,7 +16,7 @@ function captures(source: string, name: string): boolean[] {
   };
   visit(ast.entryFile);
   expect(declarations.length).toBeGreaterThan(0);
-  return declarations.map((declaration) => isCapturedByOrdinaryDescriptor(declaration, ast.checker));
+  return declarations.map((declaration) => isCapturedByOrdinaryDescriptor(declaration, ast));
 }
 
 describe("ordinary descriptor capture identity", () => {

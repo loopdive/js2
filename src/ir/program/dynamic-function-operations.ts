@@ -42,10 +42,10 @@ import {
 import {
   ERROR_ID,
   FUNCTION_PROTOTYPE_ID,
-  GENERATOR_FUNCTIONS,
+  FUNCTION_KINDS,
   HAS_INSTANCE_ID,
   OBJECT_PROTOTYPE_ID,
-  heldGeneratorFunctions,
+  heldFunctionConstructors,
   isCatalogConstructor,
 } from "./builtin-prototype-keys.js";
 import {
@@ -220,19 +220,24 @@ export const whereSourceClosure =
     ];
   };
 
+/** The contract that reads the text a source function keeps. */
+export const SOURCE_TEXT_READ = "js.object.source-text";
+
 /**
  * §20.2.3.5: the text of the function `value`: (#8327) the one a source function keeps, (#8631) a built-in's NativeFunction
- * text, else `unknown` (a bound function, a class, a method, an accessor).
+ * text, else `unknown` (a bound function, a class, a method, an accessor). (#8853) Where the build omits the texts, step
+ * 4 answers the NativeFunction text for every function.
  */
 export const functionSourceText =
-  (b: Pick<Builders, "fresh" | "branch" | "text">, value: IrValueId, unknown: Arm): Arm =>
+  (b: Pick<Builders, "fresh" | "branch" | "text" | "program">, value: IrValueId, unknown: Arm): Arm =>
   (r) => {
-    const hasText = b.fresh();
-    const kept: Arm = (s) => [realmCall("js.object.source-text", [value], s)];
     const native: Arm = (s) => {
       const string = b.fresh();
       return [b.text(NATIVE_FUNCTION_SOURCE, string), carried(string, s)];
     };
+    if (b.program.omitsFunctionSource) return native(r);
+    const hasText = b.fresh();
+    const kept: Arm = (s) => [realmCall(SOURCE_TEXT_READ, [value], s)];
     return [
       realmCall("js.object.has-source-text", [value], hasText),
       b.branch(hasText, kept, whereSourceClosure(b, value, unknown, native), r, CARRIER),
@@ -641,9 +646,10 @@ export function functionChainAnswer(
     return [...own.instrs, b.branch(own.cond, own.answer, yes, s, resultType)];
   };
   // `prototype` is the realm's `id`, on `fn`'s chain only as its [[Prototype]]: only the immediate one is read. That is
-  // exact while no function's chain reaches one of `GENERATOR_FUNCTIONS`' prototypes or %Function% further up: (#8167) a class
-  // whose heritage is a generator function throws (no constructor), one whose heritage is %GeneratorFunction% or
-  // `Function` is refused at select (its `extends` clause), and Object.setPrototypeOf of a function aborts
+  // exact while no function's chain reaches one of `FUNCTION_KINDS`' prototypes or %Function% further up: (#8167) a class
+  // whose heritage is a generator function throws (no constructor), one that names `Function` as its heritage is
+  // refused at select (its `extends` clause), one of a held %GeneratorFunction% has that as its immediate one, and
+  // Object.setPrototypeOf of a function aborts
   // (tests/issue-8138-ir-generator-function-constructor.test.ts).
   const parentTest = (id: string) => () =>
     identityTest(b, instr, id, prototype, (s) => {
@@ -656,10 +662,8 @@ export function functionChainAnswer(
     });
   const tests = [
     ...(holdsFamily(program, "object") ? [() => identityTest(b, instr, OBJECT_PROTOTYPE_ID, prototype, yes)] : []),
-    ...GENERATOR_FUNCTIONS.filter(({ family }) => holdsFamily(program, family)).map(({ prototype: id }) =>
-      parentTest(id),
-    ),
-    ...(heldGeneratorFunctions((family) => holdsFamily(program, family)).length ? [parentTest("%Function%")] : []),
+    ...FUNCTION_KINDS.filter(({ family }) => holdsFamily(program, family)).map(({ prototype: id }) => parentTest(id)),
+    ...(heldFunctionConstructors((family) => holdsFamily(program, family)).length ? [parentTest("%Function%")] : []),
     ...(holdsFamily(program, "function")
       ? [() => identityTest(b, instr, FUNCTION_PROTOTYPE_ID, prototype, functionPrototype)]
       : []),

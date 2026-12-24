@@ -93,7 +93,7 @@
         "language/expressions/concatenation",
         "language/expressions/relational"
       ],
-      "passCount": 1003,
+      "passCount": 1004,
       "totalCount": 1083,
       "editionSpread": [
         {
@@ -113,7 +113,7 @@
         },
         {
           "edition": "ES2022",
-          "pass": 13,
+          "pass": 14,
           "total": 19
         },
         {
@@ -385,7 +385,7 @@
         "language/statements/variable",
         "language/block-scope"
       ],
-      "passCount": 598,
+      "passCount": 603,
       "totalCount": 604,
       "editionSpread": [
         {
@@ -410,7 +410,7 @@
         },
         {
           "edition": "ES2022",
-          "pass": 5,
+          "pass": 10,
           "total": 10
         },
         {
@@ -423,7 +423,7 @@
     {
       "name": "Functions & closures",
       "testCategories": ["language/statements/function", "language/function-code", "built-ins/Function"],
-      "passCount": 1133,
+      "passCount": 1134,
       "totalCount": 1177,
       "editionSpread": [
         {
@@ -458,7 +458,7 @@
         },
         {
           "edition": "ES2022",
-          "pass": 7,
+          "pass": 8,
           "total": 12
         },
         {
@@ -523,7 +523,7 @@
     {
       "name": "try / catch / finally",
       "testCategories": ["language/statements/try"],
-      "passCount": 198,
+      "passCount": 199,
       "totalCount": 201,
       "editionSpread": [
         {
@@ -548,7 +548,7 @@
         },
         {
           "edition": "ES2022",
-          "pass": 1,
+          "pass": 2,
           "total": 2
         },
         {
@@ -574,7 +574,7 @@
     {
       "name": "Objects",
       "testCategories": ["language/expressions/object", "built-ins/Object"],
-      "passCount": 4467,
+      "passCount": 4468,
       "totalCount": 4581,
       "editionSpread": [
         {
@@ -619,7 +619,7 @@
         },
         {
           "edition": "ES2022",
-          "pass": 80,
+          "pass": 81,
           "total": 89
         },
         {
@@ -897,7 +897,7 @@
     {
       "name": "Regular expressions",
       "testCategories": ["built-ins/RegExp", "built-ins/RegExpStringIteratorPrototype"],
-      "passCount": 1818,
+      "passCount": 1819,
       "totalCount": 1896,
       "editionSpread": [
         {
@@ -917,7 +917,7 @@
         },
         {
           "edition": "ES2018",
-          "pass": 637,
+          "pass": 638,
           "total": 648
         },
         {
@@ -1098,7 +1098,7 @@
     {
       "name": "Modules (import / export)",
       "testCategories": ["language/module-code", "language/import", "language/export"],
-      "passCount": 444,
+      "passCount": 446,
       "totalCount": 731,
       "editionSpread": [
         {
@@ -1143,7 +1143,7 @@
         },
         {
           "edition": "Unclassified (untagged)",
-          "pass": 160,
+          "pass": 162,
           "total": 225
         }
       ]
@@ -1258,7 +1258,7 @@
     {
       "name": "Class fields (public, private, static)",
       "testCategories": ["language/statements/class/fields"],
-      "passCount": 3898,
+      "passCount": 3908,
       "totalCount": 4979
     },
     {
@@ -1420,7 +1420,7 @@
     {
       "name": "var hoisting",
       "testCategories": ["language/statements/variable", "language/statements/var"],
-      "passCount": 175,
+      "passCount": 178,
       "totalCount": 178,
       "editionSpread": [
         {
@@ -1440,7 +1440,7 @@
         },
         {
           "edition": "ES2022",
-          "pass": 3,
+          "pass": 6,
           "total": 6
         },
         {
@@ -1564,12 +1564,12 @@
     {
       "name": "Temporal",
       "testCategories": ["built-ins/Temporal"],
-      "passCount": 4488,
+      "passCount": 4489,
       "totalCount": 4603,
       "editionSpread": [
         {
           "edition": "ES2026",
-          "pass": 4488,
+          "pass": 4489,
           "total": 4603
         }
       ]

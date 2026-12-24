@@ -22,6 +22,7 @@ import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { isConstantDeclarationList, isInWithBody } from "../../shared/var-declaration-lists.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
+import { isEntryLexical } from "../functions/entry-lexicals.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
 
 export interface SourceDynamicLocals {
@@ -55,6 +56,7 @@ export function sourceDynamicLocals(
     return (
       dynamicCarrier &&
       (isHoistedVar(declaration, checker) ||
+        isEntryLexical(declaration, checker) ||
         // Created with a value the lane has no typed slot for, and stored into again (or its stores are unknown).
         (stores?.length !== 0 && slotlessInitializer(checker, declaration)) ||
         // (#8135) A declaration in a `with` body initializes through the object environment, on the carrier.

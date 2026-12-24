@@ -59,3 +59,14 @@ realm's eval row, and that call trapped at run time (`__js_value_unsupported_at`
 instead of being refused. `isGlobalFunctionValueSite` now leaves the exact
 `(0, eval)(source)` callee (`exactGlobalEvalCall`) to its own lowering, as it
 already did for direct calls.
+
+## Beside the built-ins stored by name (#8679, 2026-12-24)
+
+#8679 made the kernel abort a write of every stored built-in that no bare read
+asks the object for. A value read of a global function always asks the object,
+so `globalObjectKeys` counts these names as `live`, and a write or delete of one
+through an alias is seen. The names left out of the realm stay left out.
+
+168 files (the global function suites and the files that pass a literal name
+beside the global object), standalone IR path, against main `685d94bc61`: 85 to
+99 pass, none lost. Four files change from a compile error to a failure.

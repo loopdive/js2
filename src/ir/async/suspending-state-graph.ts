@@ -20,6 +20,7 @@ import type { SuspensionMark } from "../../shared/contracts/frame-auxiliaries.js
 import {
   asVal,
   collectTerminatorUses,
+  collectUses,
   irTypeEquals,
   type IrFunction,
   type IrInstr,
@@ -252,7 +253,8 @@ class StateGraphBuilder extends TryRegionGraph {
     const preTest = instr.kind === "for.loop" || !instr.postCond;
     const latch = instr.kind === "while.loop" && preTest ? head : new Join();
     if (preTest) this.test(instr, exit);
-    this.labelled(instr.loopLabel, { break: exit, continue: latch }, instr.body);
+    const updateUses = update.flatMap((step) => collectUses(step, { deep: true }));
+    this.labelled(instr.loopLabel, { break: exit, continue: latch }, instr.body, updateUses);
     if (latch instanceof Join) {
       this.enter(latch);
       this.walk(update);
@@ -271,10 +273,18 @@ class StateGraphBuilder extends TryRegionGraph {
     this.moveTo(body);
   }
 
-  /** Walk `body` with `label` bound to `targets`, then arrive at the `continue` target (or the exit) from its end. */
-  private labelled(label: IrLabelId | undefined, targets: LabelTargets, body: readonly IrInstr[]): void {
+  /**
+   * Walk `body` with `label` bound to `targets`, then arrive at the `continue` target (or the exit) from its end.
+   * `tailUses` are the values read after it: (#8490) a `for`'s update reads the cell its body made.
+   */
+  private labelled(
+    label: IrLabelId | undefined,
+    targets: LabelTargets,
+    body: readonly IrInstr[],
+    tailUses?: readonly IrValueId[],
+  ): void {
     if (label !== undefined) this.bindLabel(label, targets);
-    this.walk(body);
+    this.walk(body, tailUses);
     this.arrive(targets.continue ?? targets.break);
     if (label !== undefined) this.unbindLabel(label);
   }
