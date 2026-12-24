@@ -61,3 +61,6 @@ second one.
 All 42 files pass (each run alone on the IR path). The views, the errors and the order of conversions agree with node in
 `tests/issue-8929-prepared-growable-shared-array-buffer.test.ts`. One answer is the specification's and not node's:
 `preventExtensions` is false for a view that follows its buffer's length.
+
+1,034 files on the IR path (all of ArrayBuffer, SharedArrayBuffer and DataView, a part of every eighth TypedArray and
+TypedArrayConstructors file) against CI's run of `cbb0964c`: 49 more pass, none is lost.
