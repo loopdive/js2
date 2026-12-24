@@ -157,33 +157,8 @@ describe("#3526 typed IR runtime manifest foundation", () => {
     expect(first.hostCapabilityRecords).toEqual([]);
     expect(first.backendRequirements).toEqual([]);
 
-    const dependencies = Object.fromEntries(
-      first.providers.map((provider) => [provider.feature, provider.dependencies]),
-    );
-    expect(dependencies["math.pow"]).toEqual([]);
-    expect(dependencies["math.acos"]).toEqual([]);
-    expect(dependencies["math.asin"]).toEqual([]);
-    expect(dependencies["math.atan2"]).toEqual([]);
-    expect(dependencies["math.log10"]).toEqual(["math.log"]);
-    expect(dependencies["math.log1p"]).toEqual(["math.log"]);
-    expect(dependencies["math.cosh"]).toEqual(["math.exp"]);
-    expect(dependencies["math.sinh"]).toEqual(["math.exp"]);
-    expect(dependencies["math.tanh"]).toEqual(["math.exp"]);
-    expect(dependencies["math.cbrt"]).toEqual([]);
-    expect(dependencies["math.clz32"]).toEqual([]);
-    expect(dependencies["math.expm1"]).toEqual(["math.exp"]);
-    expect(dependencies["math.fround"]).toEqual([]);
-    expect(dependencies["math.imul"]).toEqual([]);
-    expect(dependencies["math.max"]).toEqual([]);
-    expect(dependencies["math.min"]).toEqual([]);
-    expect(dependencies["math.round"]).toEqual([]);
-    expect(dependencies["math.sign"]).toEqual([]);
-    expect(dependencies["math.asinh"]).toEqual(["math.log"]);
-    expect(dependencies["math.acosh"]).toEqual(["math.log"]);
-    expect(dependencies["math.atanh"]).toEqual(["math.log"]);
-    expect(dependencies["math.sin"]).toEqual([]);
-    expect(dependencies["math.cos"]).toEqual([]);
-    expect(dependencies["math.tan"]).toEqual([]);
+    // A library body's callees are the library's own (`src/stdlib/math`), so no Math provider names one.
+    expect(first.providers.flatMap((provider) => provider.dependencies)).toEqual([]);
     expect(first.features.filter((feature) => feature === "math.exp")).toHaveLength(1);
   });
 
@@ -265,10 +240,8 @@ describe("#3526 typed IR runtime manifest foundation", () => {
       "math.atanh",
       "math.cbrt",
       "math.cosh",
-      "math.exp",
       "math.expm1",
       "math.fround",
-      "math.log",
       "math.log10",
       "math.log1p",
       "math.pow",
@@ -285,6 +258,7 @@ describe("#3526 typed IR runtime manifest foundation", () => {
     const build = (declaration: readonly RuntimeFeature[]): FrozenRuntimeManifest => {
       const builder = new RuntimeManifestBuilder(policy());
       builder.addIntrinsicUse(intrinsicUse("math.sinh"), PURE_EFFECTS);
+      builder.addProviderDependency("math.sinh", "math.exp");
       builder.addProviderDependency("math.exp", "math.sinh");
       builder.declareProviderCycle(declaration);
       return builder.freeze();
@@ -303,6 +277,7 @@ describe("#3526 typed IR runtime manifest foundation", () => {
 
     const undeclared = new RuntimeManifestBuilder(policy());
     undeclared.addIntrinsicUse(intrinsicUse("math.sinh"), PURE_EFFECTS);
+    undeclared.addProviderDependency("math.sinh", "math.exp");
     undeclared.addProviderDependency("math.exp", "math.sinh");
     expect(() => undeclared.freeze()).toThrowError(thrown("undeclared-provider-cycle"));
   });
