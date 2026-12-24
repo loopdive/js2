@@ -1251,7 +1251,11 @@ export function analyzeMultiSource(
 
   const syntacticDiagnostics = written.getSyntacticDiagnostics();
   // The program's files, not the root names: TypeScript leaves a `.js` root out without `allowJs` (#8717).
-  if (analyzeOptions?.requireIsOrdinary) written.getSourceFiles().forEach(bindRequireResultsAsVariables);
+  const prepare = (source: ts.SourceFile): ts.SourceFile => {
+    if (analyzeOptions?.requireIsOrdinary) bindRequireResultsAsVariables(source);
+    return source;
+  };
+  written.getSourceFiles().forEach(prepare);
   const semanticDiagnostics = analyzeOptions?.skipSemanticDiagnostics
     ? ([] as ts.Diagnostic[])
     : getUserSemanticDiagnostics(written);
@@ -1259,7 +1263,9 @@ export function analyzeMultiSource(
   // Deno stdio surface (this path injects no ambient `Deno` d.ts, unlike #2684).
   const diagnostics = filterRecognizedDenoStdioDiagnostics([...syntacticDiagnostics, ...semanticDiagnostics]);
   const { program, refusals: fixedWidthRefusals } = analyzeOptions?.fixedWidthTypes
-    ? withFixedWidthTypes(written, compilerHost)
+    ? withFixedWidthTypes(written, compilerHost, ({ fileName, languageVersion }) =>
+        prepare(compilerHost.getSourceFile(fileName, languageVersion)!),
+      )
     : { program: written, refusals: [] };
 
   const entrySourceFile = program.getSourceFile(normalizedEntry)!;

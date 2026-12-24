@@ -59,6 +59,31 @@ const VALUES: readonly (readonly [name: string, source: string, expected: number
   ["a loop", "let sum: i32 = 0; for (let i: i32 = 0; i < 10; i++) sum += i; return sum;", 45],
   ["a loop that wraps", "let n = 0; for (let i: u8 = 250; i !== 4; i++) n++; return n;", 10],
   ["logical assignment", "let a: i32 = 0; a ||= 2.5; return a;", 2],
+  [
+    "an array element behind a typed index",
+    "const i: i32 = 0; const a = [0.5, 1]; a[i] = 1.5; a[i] += 1.25; a[i]++; return a[0];",
+    3.75,
+  ],
+  ["a field named by a literal", "class P { x: i32 = 0; } const p = new P(); p['x'] = 1.5; return p.x;", 1],
+  [
+    "an effect-free key",
+    "class P { x: i32 = 0; } const ps = [new P(), new P()]; const i = 1; ps[+i].x += 2.5; return ps[1].x;",
+    2,
+  ],
+  ["a second declaration without the type", "var a: i32 = 1; var a = 2.5; return a;", 2],
+  ["a type in parentheses", "let a: (u8) = 257; return a;", 1],
+  [
+    "a value of the type's name",
+    "function i32(v: number): number { return v | 0; } export function run(): number { let a: i32 = 1.5; return a + i32(2.5); }",
+    3,
+  ],
+  ["a name the edits use", "let __operand__: i32 = 1; __operand__ += 2.5; __operand__++; return __operand__;", 4],
+  ["a comment in a target", "class P { x: i32 = 0; } const p = new P(); p /* __operand__ */ .x += 1.5; return p.x;", 1],
+  [
+    "a Math the conversions do not call",
+    "function f(Math: number): number { return Math + 1; } export function run(): number { const a: i32 = 1.5; return f(a); }",
+    2,
+  ],
   // Parameters, results and captured variables.
   [
     "a parameter and a result",
@@ -146,9 +171,22 @@ describe("#8930 fixed-width number types", () => {
       "types.ts": TYPES.replaceAll("type ", "export type "),
       "entry.ts": `import type { i32, u8 as byte } from "./types";
         const f = (a: byte): i32 => a / 2;
-        export function run(): number { return f(261); }`,
+        const three: import("./types").i32 = 3.5;
+        export function run(): number { return f(261) + three; }`,
     };
-    expect(await run(files, "linear")).toBe(2);
+    expect(await run(files, "linear")).toBe(5);
+  });
+
+  it("keeps `require` an ordinary function in a file with a conversion", async () => {
+    const files = {
+      "p.ts": `${TYPES} export class P { x: i32 = 0; }`,
+      "u.js": `import { P } from "./p";
+        function require(n) { return { k: n.length }; }
+        const { k } = require("abcd");
+        export function set() { const p = new P(); p.x = 1.5; return p.x + k; }`,
+      "entry.ts": `import { set } from "./u"; export function run(): number { return set(); }`,
+    };
+    expect(await run(files, "linear")).toBe(5);
   });
 
   it("leaves a type of the same name that is no such alias alone", async () => {
@@ -164,6 +202,13 @@ describe("#8930 fixed-width number types", () => {
       "a compound store through a call",
       "const o = { v: 1 }; class P { x: i32 = 0; } const p = new P(); const f = () => p; f().x += 1; return o.v;",
     ],
+    [
+      "a store through an accessor",
+      "class P { x: i32 = 0; } const q = new P(); class Q { get p() { return q; } } const h = new Q(); h.p.x += 1; return q.x;",
+    ],
+    ["a shorthand destructuring target", "let a: i32 = 1; ({ a } = { a: 1.5 }); return a;"],
+    ["an optional field", "class P { x?: i32; } const p = new P(); p.x = undefined; return 0;"],
+    ["a default that reads a typed parameter", "const f = (a: i32, b = a) => b; return f(1.5);"],
     ["the old value of an f32 step", "let a: f32 = 0.5; return a++;"],
     ["a Math of the program", "const Math = { fround: (v: number) => 7 }; const a: f32 = Math.fround(1); return a;"],
   ])("refuses %s", async (_name, source) => {

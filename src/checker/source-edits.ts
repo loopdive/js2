@@ -4,23 +4,25 @@
  * stays, for positions and for the source of a function.
  */
 import { forEachChild, ts } from "../ts-api.js";
-import { adoptNode } from "./js-variable-split.js";
+import { adoptNode, parsedStatement, replaceNodes } from "./js-variable-split.js";
 
-/** Stands for an expression in a text: no name can contain it. */
-export const HOLE = "§";
+/** Stands for the operand of an edit. Its last occurrence counts, so a text may quote source that contains it before. */
+export const HOLE = "__operand__";
 
-/** What happens to a node. In `text`, the hole is the expression that was there. */
+/** What happens to a node. */
 export type Edit =
+  /** `text` with the expression that was there in the hole. */
   | { readonly kind: "expression"; readonly text: string }
   /** For a compound assignment, whose right operand fills the hole. */
   | { readonly kind: "compound"; readonly text: string }
+  /** `text`, which has no hole. */
+  | { readonly kind: "replacement"; readonly text: string }
   | { readonly kind: "type"; readonly text: string }
   /** Takes an annotation away. */
   | { readonly kind: "drop" }
   /** Statements that run first in the body of a function. */
   | { readonly kind: "entry"; readonly text: string };
 
-const OPERAND = "__operand__";
 const keyOf = (node: ts.Node): string => `${node.kind}:${node.pos}:${node.end}`;
 
 export class SourceEdits {
@@ -61,6 +63,8 @@ function applyEdit(node: ts.Node, edit: Edit): ts.Node {
       return replaceChild(parent, node, around(edit.text, node as ts.Expression, node, parent));
     case "compound":
       return replaceChild(parent, node, around(edit.text, (node as ts.BinaryExpression).right, node, parent));
+    case "replacement":
+      return replaceChild(parent, node, adoptNode(parsedExpression(edit.text), node, parent));
     case "entry":
       return ts.isBlock(node)
         ? withEntry(node, edit.text)
@@ -68,28 +72,28 @@ function applyEdit(node: ts.Node, edit: Edit): ts.Node {
   }
 }
 
-function parsed(text: string): readonly ts.Statement[] {
-  return ts.createSourceFile("part.ts", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS).statements;
-}
+const parsedType = (text: string): ts.TypeNode =>
+  (parsedStatement(`type T = ${text};`, false) as ts.TypeAliasDeclaration).type;
+const parsedExpression = (text: string): ts.Expression =>
+  (parsedStatement(`(${text});`, false) as ts.ExpressionStatement).expression;
 
-const parsedType = (text: string): ts.TypeNode => (parsed(`type T = ${text};`)[0] as ts.TypeAliasDeclaration).type;
-
-/** The expression `text` at the place of `at`, with `operand` in it. */
+/** The expression `text` at the place of `at`, with `operand` in its hole. */
 function around(text: string, operand: ts.Expression, at: ts.Node, parent: ts.Node): ts.Expression {
-  const [statement] = parsed(`(${text.replace(HOLE, OPERAND)});`);
-  const expression = adoptNode((statement as ts.ExpressionStatement).expression, at, parent);
-  const insert = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && node.text === OPERAND) replaceChild(node.parent, node, operand);
-    else forEachChild(node, insert);
+  const expression = parsedExpression(text);
+  let hole: ts.Node | undefined;
+  const find = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) && node.text === HOLE) hole = node;
+    else forEachChild(node, find);
   };
-  insert(expression);
+  find(expression);
+  adoptNode(expression, at, parent);
+  replaceChild(hole!.parent, hole!, operand);
   return expression;
 }
 
 /** The body `{ return expression; }` of an arrow function. */
 function returning(expression: ts.Expression, parent: ts.Node): ts.Block {
-  const [statement] = parsed(`{ return ${OPERAND}; }`);
-  const block = adoptNode(statement as ts.Block, expression, parent);
+  const block = adoptNode(parsedStatement("{ return 0; }", false) as ts.Block, expression, parent);
   const result = block.statements[0] as ts.ReturnStatement;
   replaceChild(result, result.expression!, expression);
   return block;
@@ -102,8 +106,9 @@ function withEntry(body: ts.Block, text: string): ts.Block {
     ts.isExpressionStatement(statement) && ts.isStringLiteral(statement.expression);
   const firstOther = statements.findIndex((statement) => !isDirective(statement));
   const at = firstOther < 0 ? statements.length : firstOther;
-  const entry = parsed(text).map((statement) => adoptNode(statement, body, body));
-  replaceList(body, "statements", [...statements.slice(0, at), ...entry, ...statements.slice(at)]);
+  const { statements: added } = parsedStatement(`{ ${text} }`, false) as ts.Block;
+  const entry = added.map((statement) => adoptNode(statement, body, body));
+  replaceNodes(body, "statements", [...statements.slice(0, at), ...entry, ...statements.slice(at)]);
   return body;
 }
 
@@ -116,18 +121,10 @@ function replaceChild<T extends ts.Node | undefined>(parent: ts.Node, node: ts.N
       return next;
     }
     if (next && Array.isArray(value) && value.includes(node)) {
-      replaceList(
-        parent,
-        key,
-        (value as ts.Node[]).map((child) => (child === node ? next : child)),
-      );
+      const nodes = (value as ts.Node[]).map((child) => (child === node ? next : child));
+      replaceNodes(parent as ts.Node & Record<string, ts.NodeArray<ts.Node>>, key, nodes);
       return next;
     }
   }
   throw new Error(`checker/source-edits: ${ts.SyntaxKind[node.kind]} is no child of ${ts.SyntaxKind[parent.kind]}`);
-}
-
-function replaceList(parent: ts.Node, key: string, nodes: readonly ts.Node[]): void {
-  const lists = parent as unknown as Record<string, ts.NodeArray<ts.Node>>;
-  lists[key] = ts.setTextRange(ts.factory.createNodeArray(nodes, lists[key]!.hasTrailingComma), lists[key]!);
 }

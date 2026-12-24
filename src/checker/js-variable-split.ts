@@ -43,7 +43,8 @@ function parsedDeclaration(text: string, isJs: boolean): ts.VariableDeclaration 
   return (parsedStatement(text, isJs) as ts.VariableStatement).declarationList.declarations[0]!;
 }
 
-function parsedStatement(text: string, isJs: boolean): ts.Statement {
+/** The one statement `text`. */
+export function parsedStatement(text: string, isJs: boolean): ts.Statement {
   const kind = isJs ? ts.ScriptKind.JS : ts.ScriptKind.TS;
   return ts.createSourceFile("part", text, ts.ScriptTarget.Latest, true, kind).statements[0]!;
 }
@@ -128,7 +129,7 @@ export function splitVariables(file: ts.SourceFile, split: Split, declaresUnprov
 }
 
 /** Put `nodes` in the place of the list `key` of `parent`, if they differ. */
-function replaceNodes<K extends string, T extends ts.Node>(
+export function replaceNodes<K extends string, T extends ts.Node>(
   parent: ts.Node & { readonly [key in K]: ts.NodeArray<T> },
   key: K,
   nodes: readonly T[],

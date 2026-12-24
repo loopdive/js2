@@ -42,9 +42,12 @@ the program declares counts, also one imported from another module.
 - **Arithmetic stays JavaScript's.** `a * b` of two `i32` is a double until it is stored.
 - A type inside another type (`i32[]`, `Promise<i32>`) and a cast (`x as i32`) convert nothing.
 
-Refused with the place and the reason, instead of silently left out: optional and rest parameters and parameter
-properties, a destructuring assignment or a loop head that stores into such a variable, a compound store or a step on an
-object that a call answers, the old value of `x++` on an `f32`, and a program that declares its own `Math` or `BigInt`.
+- A store that names no field, through a computed key (`p[k] = v`) or a value of type `any`, converts nothing.
+
+Refused with the place and the reason, instead of silently left out: optional fields, optional and rest parameters and
+parameter properties, a default that reads a typed parameter, a destructuring assignment or a loop head that stores into
+such a variable, a compound store or a step whose object or key may have an effect (a call, an assignment, an accessor),
+the old value of `x++` on an `f32`, and a program's own `Math` or `BigInt` where a conversion calls it.
 
 Performance is not part of this issue: a parameter still travels as a double, an `f32` is rounded after each operation
 and an `i64` is a bigint. The gain so far comes from the ranges the conversions prove (#8891).
@@ -57,7 +60,7 @@ backends see ordinary JavaScript and need no change.
 - `src/checker/fixed-width-types.ts`: the table of types (conversion, base, literals held as they are) and the planner,
   which asks the checked source which place has which type and decides the edits.
 - `src/checker/source-edits.ts`: applies the edits to a second parse of the same text, so positions and the text of
-  a function stay. It knows nothing of number types. It reuses `adoptNode` of `js-variable-split.ts` (#8525).
+  a function stay. It knows nothing of number types. It reuses the parser and list helpers of `js-variable-split.ts` (#8525).
 - `analyzeMultiSource` runs it when the Prepared entry asks for it. A program without such an alias keeps its first
   `ts.Program`, so its output cannot change.
 - `src/checker/evaluation-order.ts`: the order of a graph's files, moved out of `analyzeMultiSource`.
@@ -72,3 +75,10 @@ Acceptance:
 
 All ten types work on variables, module variables, parameters, results, class fields, closures, methods and accessors,
 on both backends. `src/codegen/native-type-annotations.ts` is not needed by the IR path.
+
+## Review
+
+A review with fresh context ran about 110 programs and found ten faults, all fixed with a test: an array element was
+converted to the type of its index, an alias that shares its name with a function was ignored, a default read an
+unconverted parameter, an accessor on the way to a field ran twice, and a JavaScript file with an edit lost the
+treatment of `require` (#8573), among others.

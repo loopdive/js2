@@ -7,8 +7,10 @@
  * Arithmetic stays JavaScript's: `a * b` of two i32 is a double until it is stored. So a program means the same as with
  * the conversions written out, which is also what it does in Node.
  */
-import { aliasedSymbolAt } from "../shared/aliased-symbol.js";
+import { aliasedSymbol, aliasedSymbolAt } from "../shared/aliased-symbol.js";
 import {
+  identifierValueSymbol,
+  isAssignmentOperator,
   isBindingSiteName,
   isCommaExpression,
   isTypePosition,
@@ -26,6 +28,8 @@ interface FixedWidthType {
   readonly holds: readonly [below: number, above: number];
   /** Whether adding one and taking it off again answers the same value. */
   readonly wraps: boolean;
+  /** The global the conversion calls. */
+  readonly calls?: "Math" | "BigInt";
 }
 
 function whole(bits: number, isSigned: boolean, convert: (value: string) => string): FixedWidthType {
@@ -41,37 +45,48 @@ const FIXED_WIDTH_TYPES: ReadonlyMap<string, FixedWidthType> = new Map([
   ["i32", whole(32, true, (v) => `${v} | 0`)],
   ["u32", whole(32, false, (v) => `${v} >>> 0`)],
   // The `+` states a number to a compiler that does not know what `Math.fround` is bound to.
-  ["f32", { base: "number", convert: (v) => `+Math.fround(${v})`, holds: [2 ** 24, 2 ** 24], wraps: false }],
+  [
+    "f32",
+    { base: "number", convert: (v) => `+Math.fround(${v})`, holds: [2 ** 24, 2 ** 24], wraps: false, calls: "Math" },
+  ],
   ["f64", { base: "number", holds: [2 ** 53, 2 ** 53], wraps: false }],
-  ["i64", { base: "bigint", convert: (v) => `BigInt.asIntN(64, ${v})`, holds: NO_NUMBER, wraps: true }],
-  ["u64", { base: "bigint", convert: (v) => `BigInt.asUintN(64, ${v})`, holds: NO_NUMBER, wraps: true }],
+  [
+    "i64",
+    { base: "bigint", convert: (v) => `BigInt.asIntN(64, ${v})`, holds: NO_NUMBER, wraps: true, calls: "BigInt" },
+  ],
+  [
+    "u64",
+    { base: "bigint", convert: (v) => `BigInt.asUintN(64, ${v})`, holds: NO_NUMBER, wraps: true, calls: "BigInt" },
+  ],
 ]);
-/** The globals the conversions call. */
-const CALLED = new Set(["Math", "BigInt"]);
 const BASE_KEYWORDS = { number: ts.SyntaxKind.NumberKeyword, bigint: ts.SyntaxKind.BigIntKeyword } as const;
 /** No code of TypeScript's own. */
 const REFUSAL_CODE = 8930000;
 /** A file without an alias of one of the names has nothing to do. */
 const DECLARES_ALIAS = /\btype\s+[iuf]\d{1,2}\s*=/;
 
-/** `program` with the conversions of its fixed-width types, and an error at each place that cannot be given its type. */
+/**
+ * `program` with the conversions of its fixed-width types, and an error at each place that cannot be given its type.
+ * `parse` answers a file of the program as it is before a program binds it.
+ */
 export function withFixedWidthTypes(
   program: ts.Program,
   host: ts.CompilerHost,
+  parse: (source: ts.SourceFile) => ts.SourceFile,
 ): { readonly program: ts.Program; readonly refusals: readonly ts.Diagnostic[] } {
   const sources = program.getSourceFiles().filter((source) => !source.isDeclarationFile);
   if (!sources.some((source) => DECLARES_ALIAS.test(source.text))) return { program, refusals: [] };
-  const refusals: ts.Diagnostic[] = [];
+  const planner = new Planner(program.getTypeChecker());
   const edited = new Map<string, ts.SourceFile>();
   for (const source of sources) {
-    const planner = new FilePlanner(program.getTypeChecker(), refusals);
-    planner.visit(source);
-    if (planner.edits.size === 0) continue;
-    const fresh = host.getSourceFile(source.fileName, source.languageVersion)!;
-    planner.edits.apply(fresh);
+    const edits = planner.plan(source);
+    if (edits.size === 0) continue;
+    const fresh = parse(source);
+    edits.apply(fresh);
     edited.set(source.fileName, fresh);
   }
-  if (edited.size === 0) return { program, refusals: [] };
+  const refusals = planner.refusals();
+  if (edited.size === 0) return { program, refusals };
   const getSourceFile = (name: string) => edited.get(name) ?? program.getSourceFile(name);
   return {
     program: ts.createProgram(program.getRootFileNames(), program.getCompilerOptions(), { ...host, getSourceFile }),
@@ -79,74 +94,107 @@ export function withFixedWidthTypes(
   };
 }
 
-class FilePlanner {
-  readonly edits = new SourceEdits();
+class Planner {
+  private edits = new SourceEdits();
+  private readonly refused: ts.Diagnostic[] = [];
+  /** The globals the planned conversions call, and the names of the program that could stand for one. */
+  private readonly called = new Set<string>();
+  private readonly shadowing: ts.Identifier[] = [];
 
-  constructor(
-    private readonly checker: ts.TypeChecker,
-    private readonly refusals: ts.Diagnostic[],
-  ) {}
+  constructor(private readonly checker: ts.TypeChecker) {}
 
-  readonly visit = (node: ts.Node): void => {
+  plan(source: ts.SourceFile): SourceEdits {
+    this.edits = new SourceEdits();
+    this.visit(source);
+    return this.edits;
+  }
+
+  refusals(): readonly ts.Diagnostic[] {
+    for (const name of this.shadowing)
+      if (this.called.has(name.text))
+        this.refuse(name, `a program that stores into a fixed-width number type cannot declare its own ${name.text}`);
+    return this.refused;
+  }
+
+  private readonly visit = (node: ts.Node): void => {
     forEachChild(node, this.visit);
-    if (ts.isTypeReferenceNode(node)) this.annotation(node);
-    else if (ts.isVariableDeclaration(node) || ts.isPropertyDeclaration(node))
-      this.store(node.initializer, this.typeOf(node.type));
+    if (ts.isTypeReferenceNode(node) || ts.isImportTypeNode(node)) this.annotation(node);
+    else if (ts.isVariableDeclaration(node)) this.store(node.initializer, this.typeOfName(node.name));
+    else if (ts.isPropertyDeclaration(node)) this.field(node);
     else if (ts.isFunctionLike(node)) this.signature(node);
-    else if (ts.isBinaryExpression(node) && isAssignment(node)) this.assignment(node);
-    else if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) this.step(node);
-    else if (ts.isForInStatement(node) || ts.isForOfStatement(node)) {
+    else if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) this.assignment(node);
+    else if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
+      if (isStep(node)) this.step(node);
+    } else if (ts.isForInStatement(node) || ts.isForOfStatement(node)) {
       if (!ts.isVariableDeclarationList(node.initializer)) this.refuseTargets(node.initializer);
-    } else if (ts.isIdentifier(node) && CALLED.has(node.text) && isBindingSiteName(node) && !isTypePosition(node))
-      this.refuse(node, `a program with fixed-width number types cannot declare its own ${node.text}`);
+    } else if (ts.isIdentifier(node) && isBindingSiteName(node) && !isTypePosition(node)) this.shadowing.push(node);
   };
 
   /** The type an annotation names, where the program declares it as an alias of the type's base. */
   private typeOf(annotation: ts.TypeNode | undefined): FixedWidthType | undefined {
-    if (!annotation || !ts.isTypeReferenceNode(annotation) || annotation.typeArguments) return undefined;
-    const name = ts.isIdentifier(annotation.typeName) ? annotation.typeName : annotation.typeName.right;
-    const [alias, ...others] = aliasedSymbolAt(this.checker, name)?.declarations ?? [];
-    if (!alias || others.length > 0 || !ts.isTypeAliasDeclaration(alias)) return undefined;
-    const type = FIXED_WIDTH_TYPES.get(alias.name.text);
+    while (annotation && ts.isParenthesizedTypeNode(annotation)) annotation = annotation.type;
+    const named = annotation && typeNameOf(annotation);
+    const declarations = named && aliasedSymbolAt(this.checker, named)?.declarations;
+    // A function or a variable may share the name of the type.
+    const alias = declarations?.find(ts.isTypeAliasDeclaration);
+    const type = alias && FIXED_WIDTH_TYPES.get(alias.name.text);
     return type && alias.type.kind === BASE_KEYWORDS[type.base] ? type : undefined;
   }
 
-  /** The type of the variable, parameter or field a store writes. */
-  private typeOfTarget(target: ts.Expression): FixedWidthType | undefined {
-    const place = skipOuterExpressions(target);
-    const name = ts.isPropertyAccessExpression(place)
-      ? place.name
-      : ts.isElementAccessExpression(place)
-        ? place.argumentExpression
-        : place;
-    const declaration = aliasedSymbolAt(this.checker, name)?.valueDeclaration;
+  /** The type of what a name of a variable, parameter or field stands for. */
+  private typeOfName(name: ts.Node): FixedWidthType | undefined {
+    const symbol = ts.isIdentifier(name)
+      ? identifierValueSymbol(this.checker, name)
+      : this.checker.getSymbolAtLocation(name);
+    const declaration = symbol && aliasedSymbol(this.checker, symbol)?.valueDeclaration;
     return declaration &&
       (ts.isVariableDeclaration(declaration) || ts.isParameter(declaration) || ts.isPropertyDeclaration(declaration))
       ? this.typeOf(declaration.type)
       : undefined;
   }
 
+  /** The type of the place a store writes. A key that is no literal names no field. */
+  private typeOfTarget(target: ts.Expression): FixedWidthType | undefined {
+    const name = nameOfPlace(skipOuterExpressions(target));
+    return name && this.typeOfName(name);
+  }
+
   private refuse(node: ts.Node, messageText: string): void {
     const start = node.getStart();
     const place = { file: node.getSourceFile(), start, length: node.end - start };
-    this.refusals.push({ ...place, messageText, category: ts.DiagnosticCategory.Error, code: REFUSAL_CODE });
+    this.refused.push({ ...place, messageText, category: ts.DiagnosticCategory.Error, code: REFUSAL_CODE });
   }
 
   /**
    * The IR has a typed form of `number`, in variables, fields and the signature of a function declaration of a module.
    * Elsewhere it takes an unannotated value, which the conversions make the same number.
    */
-  private annotation(node: ts.TypeReferenceNode): void {
+  private annotation(node: ts.TypeNode): void {
     const type = this.typeOf(node);
     if (!type) return;
-    const { parent } = node;
+    let place: ts.Node = node;
+    while (ts.isParenthesizedTypeNode(place.parent)) place = place.parent;
+    const { parent } = place;
     const isErased = (ts.isVariableDeclaration(parent) || ts.isPropertyDeclaration(parent)) && type.base === "bigint";
-    this.edits.add(node, isErased ? { kind: "drop" } : { kind: "type", text: type.base });
+    this.edits.add(place, isErased ? { kind: "drop" } : { kind: "type", text: type.base });
+  }
+
+  /** The conversion of `value` to `type`. */
+  private converted(type: Convertible, value: string): string {
+    if (type.calls) this.called.add(type.calls);
+    return type.convert(value);
+  }
+
+  private field(node: ts.PropertyDeclaration): void {
+    const type = this.typeOf(node.type);
+    if (node.questionToken && type?.convert)
+      this.refuse(node, "a fixed-width number type on an optional field: a store of undefined would be converted");
+    this.store(node.initializer, type);
   }
 
   private store(value: ts.Expression | undefined, type: FixedWidthType | undefined): void {
-    if (value && type?.convert && !isHeldLiteral(value, type))
-      this.edits.add(value, { kind: "expression", text: type.convert(`(${HOLE})`) });
+    if (value && isConvertible(type) && !isHeldLiteral(value, type))
+      this.edits.add(value, { kind: "expression", text: this.converted(type, `(${HOLE})`) });
   }
 
   private signature(node: ts.SignatureDeclaration): void {
@@ -158,13 +206,14 @@ class FilePlanner {
     const body = (node as ts.FunctionLikeDeclaration).body;
     if ((typed.length === 0 && !result) || !body) return;
     if (result) this.results(body, result);
-    for (const { parameter } of typed)
+    const entry = typed.flatMap(({ parameter, type }) => {
+      if (!isConvertible(type)) return [];
       if (parameter.questionToken || parameter.dotDotDotToken || ts.isParameterPropertyDeclaration(parameter, node))
         this.refuse(parameter, "a fixed-width number type on an optional parameter or a parameter property");
-    const entry = typed.flatMap(({ parameter, type }) => {
       const name = parameter.name.getText();
-      return type.convert ? [`${name} = ${type.convert(name)};`] : [];
+      return [`${name} = ${this.converted(type, name)};`];
     });
+    for (const parameter of node.parameters) if (parameter.initializer) this.refuseEarlyReads(parameter.initializer);
     if (entry.length > 0) this.edits.add(body, { kind: "entry", text: entry.join(" ") });
     if (hasTypedSignature(node)) {
       for (const { parameter, type } of typed)
@@ -190,51 +239,77 @@ class FilePlanner {
     visit(body);
   }
 
+  /** The parameters are converted when the body starts, which is after all defaults. */
+  private refuseEarlyReads(node: ts.Node): void {
+    const symbol = ts.isIdentifier(node) && this.checker.getSymbolAtLocation(node);
+    const declaration = symbol && symbol.valueDeclaration;
+    if (declaration && ts.isParameter(declaration) && this.typeOf(declaration.type)?.convert)
+      this.refuse(node, "a default that reads a parameter of a fixed-width number type");
+    else forEachChild(node, (child) => this.refuseEarlyReads(child));
+  }
+
   private assignment(node: ts.BinaryExpression): void {
     const target = skipOuterExpressions(node.left);
     const type = this.typeOfTarget(target);
     if (ts.isArrayLiteralExpression(target) || ts.isObjectLiteralExpression(target)) this.refuseTargets(target);
     else if (storesRightOperand(node.operatorToken.kind)) this.store(node.right, type);
-    else if (type?.convert && this.isRepeatable(target)) {
+    else if (isConvertible(type) && this.isRepeatable(target)) {
       const computed = `(${target.getText()} ${node.operatorToken.getText().slice(0, -1)} (${HOLE}))`;
-      this.edits.add(node, { kind: "compound", text: `${target.getText()} = ${type.convert(computed)}` });
+      this.edits.add(node, { kind: "compound", text: `${target.getText()} = ${this.converted(type, computed)}` });
     }
   }
 
   /** `++` and `--`; the old value of the postfix form is the new one with the step taken back. */
   private step(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): void {
-    if (node.operator !== ts.SyntaxKind.PlusPlusToken && node.operator !== ts.SyntaxKind.MinusMinusToken) return;
     const target = skipOuterExpressions(node.operand);
     const type = this.typeOfTarget(target);
-    if (!type?.convert || !this.isRepeatable(target)) return;
-    const { convert, wraps, base } = type;
+    if (!isConvertible(type) || !this.isRepeatable(target)) return;
     const [step, back] = node.operator === ts.SyntaxKind.PlusPlusToken ? ["+", "-"] : ["-", "+"];
-    const one = base === "bigint" ? "1n" : "1";
+    const one = type.base === "bigint" ? "1n" : "1";
     const place = target.getText();
-    const stored = `(${place} = ${convert(`(${place} ${step} ${one})`)})`;
+    const stored = `(${place} = ${this.converted(type, `(${place} ${step} ${one})`)})`;
     const answersStored = ts.isPrefixUnaryExpression(node) || isValueUnused(node);
-    if (!answersStored && !wraps)
+    if (!answersStored && !type.wraps)
       this.refuse(node, "the old value of an f32 step: write the step as a statement of its own");
     this.edits.add(node, {
-      kind: "expression",
-      text: answersStored ? stored : convert(`(${stored} ${back} ${one})`),
+      kind: "replacement",
+      text: answersStored ? stored : this.converted(type, `(${stored} ${back} ${one})`),
     });
   }
 
   /** A compound store names its place twice, so evaluating the place must have no effect. */
   private isRepeatable(place: ts.Expression): boolean {
-    const isPure = (node: ts.Node): boolean =>
-      ts.isIdentifier(node) ||
-      node.kind === ts.SyntaxKind.ThisKeyword ||
-      ts.isLiteralExpression(node) ||
-      (ts.isPropertyAccessExpression(node) && isPure(node.expression)) ||
-      (ts.isElementAccessExpression(node) && isPure(node.expression) && isPure(node.argumentExpression)) ||
-      (ts.isParenthesizedExpression(node) && isPure(node.expression)) ||
-      (ts.isNonNullExpression(node) && isPure(node.expression)) ||
-      (ts.isBinaryExpression(node) && !isAssignment(node) && isPure(node.left) && isPure(node.right));
+    const isPure = (node: ts.Expression): boolean => {
+      const expression = skipOuterExpressions(node);
+      if (ts.isPropertyAccessExpression(expression))
+        return isPure(expression.expression) && !this.isAccessor(expression.name);
+      if (ts.isElementAccessExpression(expression))
+        return (
+          isPure(expression.expression) &&
+          isPure(expression.argumentExpression) &&
+          !this.isAccessor(expression.argumentExpression)
+        );
+      if (ts.isBinaryExpression(expression))
+        return (
+          !isAssignmentOperator(expression.operatorToken.kind) && isPure(expression.left) && isPure(expression.right)
+        );
+      if (ts.isPrefixUnaryExpression(expression)) return !isStep(expression) && isPure(expression.operand);
+      return (
+        ts.isIdentifier(expression) ||
+        expression.kind === ts.SyntaxKind.ThisKeyword ||
+        ts.isLiteralExpression(expression)
+      );
+    };
     if (isPure(place)) return true;
-    this.refuse(place, "a compound store to a fixed-width field of an object that a call or an assignment answers");
+    this.refuse(
+      place,
+      "a compound store to a fixed-width field whose object or key is computed with a possible effect",
+    );
     return false;
+  }
+
+  private isAccessor(name: ts.Node): boolean {
+    return ((this.checker.getSymbolAtLocation(name)?.flags ?? 0) & ts.SymbolFlags.Accessor) !== 0;
   }
 
   /** A pattern or a loop head stores values that no expression names. */
@@ -278,7 +353,21 @@ function isHeldLiteral(value: ts.Expression, { holds: [below, above] }: FixedWid
   return Number.isInteger(magnitude) && (isNegative ? magnitude > 0 && magnitude <= below : magnitude <= above);
 }
 
-function isAssignment({ operatorToken }: ts.BinaryExpression): boolean {
-  const operator = operatorToken.kind;
-  return operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment;
+type Convertible = FixedWidthType & { readonly convert: (value: string) => string };
+const isConvertible = (type: FixedWidthType | undefined): type is Convertible => type?.convert !== undefined;
+
+const isStep = ({ operator }: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): boolean =>
+  operator === ts.SyntaxKind.PlusPlusToken || operator === ts.SyntaxKind.MinusMinusToken;
+
+/** The name a type reference (`i32`, `ns.i32`, `import("./types").i32`) ends in. */
+function typeNameOf(node: ts.TypeNode): ts.Identifier | undefined {
+  const name = ts.isTypeReferenceNode(node) ? node.typeName : ts.isImportTypeNode(node) ? node.qualifier : undefined;
+  return name && ts.isQualifiedName(name) ? name.right : name;
+}
+
+/** What names the variable or the field that `place` is. */
+function nameOfPlace(place: ts.Expression): ts.Node | undefined {
+  if (ts.isPropertyAccessExpression(place)) return place.name;
+  if (!ts.isElementAccessExpression(place)) return place;
+  return ts.isStringLiteralLike(place.argumentExpression) ? place.argumentExpression : undefined;
 }
