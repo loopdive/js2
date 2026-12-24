@@ -44,6 +44,11 @@ export function syntacticAnnotation(
   return declaration.type;
 }
 
+/** Whether no parameter and no result of `fn` has a syntactic annotation: a local function is then a dynamic value. */
+export const hasNoAnnotation = (fn: ts.SignatureDeclaration): boolean =>
+  syntacticAnnotation(fn) === undefined &&
+  fn.parameters.every((parameter) => syntacticAnnotation(parameter) === undefined && !parameter.questionToken);
+
 /**
  * The type node a contract `override` is checked against: the `effective` node above, except that a dynamic
  * contract wins over a JSDoc tag ({@link syntacticAnnotation}; #7106's externref-slot projection of a JSDoc

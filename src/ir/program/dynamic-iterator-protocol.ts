@@ -94,7 +94,7 @@ function inPlaceMethods(b: ObjectStaticBuilders, name: ProtocolMethod): readonly
  * Call(`method`, `iterator`, `args`) of the protocol's `name`: a built-in of {@link inPlaceMethods} runs in place where
  * `method` is it, as (#8401) one of `further` does, any other method through the caller.
  */
-function protocolCall(
+export function protocolCall(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   what: string,
