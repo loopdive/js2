@@ -61,8 +61,7 @@ backends. **Quality:** one description of what an instruction touches, asked by 
   WasmGC, 0.99 on linear memory. Neutral, and the reason is measured: the dynamic runtime operations are calls that count
   as `any`, so few reads are repeated without one in between. #9052 describes those operations; #9053 makes loop
   variables values.
-- **Size** after `wasm-opt -O3`: 0.1 to 3 % smaller for most of them. `mapset.js` on WasmGC is 2.2 % larger (0.1 %
-  before `wasm-opt`).
+- **Size** after `wasm-opt -O3`: within 0.02 % (15 programs).
 - **What stays at its use.** A test for the kind of a value (`KIND_QUESTIONS`) and `coerce.to_externref` are not merged:
   a local for the answer costs as much, and the passes behind the lowering look for them in front of the branch that
   asks. With them merged, `number-regions.ts` and `method-region.ts` found none of their regions and `cold-branches.ts`
