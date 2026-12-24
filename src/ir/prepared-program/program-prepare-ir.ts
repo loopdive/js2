@@ -14,7 +14,7 @@ import { prepareIrProgramRuntimeCallables } from "../program-runtime-abi.js";
 import { prepareWholeProgramAsyncFunctions, prepareWholeProgramRuntimeManifest } from "./runtime-program-producers.js";
 import { irProgramRuntimeDemands } from "../program-runtime-demands.js";
 import { assertPreparedIrProgram } from "../program-validation.js";
-import { assertIrRuntimeSupport, irNumberFormatDemandOwners } from "../program/runtime-support.js";
+import { assertIrRuntimeSupport, stillDemandedIrRuntimeSupport } from "../program/runtime-support.js";
 import { analyzeIrRuntimeSupportAllocations } from "../program-allocations.js";
 import {
   freezePreparedIrValue,
@@ -107,13 +107,7 @@ export function prepareTypedIrProgram(
     resolved.runtimePolicies,
   );
   const finalSource = { ...source, ...optimized };
-  if (finalSource.runtimeSupport !== undefined) {
-    const demandOwners = irNumberFormatDemandOwners(finalSource.ir.functions, finalSource.inventory);
-    finalSource.runtimeSupport = {
-      ...finalSource.runtimeSupport,
-      batches: finalSource.runtimeSupport.batches.map((batch) => ({ ...batch, demandOwners })),
-    };
-  }
+  finalSource.runtimeSupport = stillDemandedIrRuntimeSupport(finalSource);
   assertIrRuntimeSupport(
     { ...finalSource, allocations: allocations.snapshot() },
     finalSource.runtimeSupport,

@@ -11,7 +11,11 @@ import { numberFormatEntries, numberFormatRadixSupportDeclarations } from "./for
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
 import type { CompiledRegExpLiteralTable } from "../../runtime/contracts/regexp-bytecode.js";
-import { assertRegExpLiteralSupport, type RegExpLiteralValidationPhase } from "./regexp-literal-support.js";
+import {
+  assertRegExpLiteralSupport,
+  usesRegExpLiterals,
+  type RegExpLiteralValidationPhase,
+} from "./regexp-literal-support.js";
 
 export type IrFormatterKernelRole = "new" | "get" | "set" | "fin" | "trap";
 
@@ -281,6 +285,25 @@ export function assertIrRuntimeSupport(
       }
     }
   });
+}
+
+/**
+ * The support that `input`, the optimized program, still demands: (#9129) a branch the optimizer removed may have held
+ * the only call of the formatter (`console.log(false)`), or the only RegExp literal.
+ */
+export function stillDemandedIrRuntimeSupport(
+  input: Pick<TypedIrProgramInput, "inventory" | "ir" | "runtimeSupport">,
+): IrRuntimeSupport | undefined {
+  if (input.runtimeSupport === undefined) return undefined;
+  const { regexpLiterals, ...support } = input.runtimeSupport;
+  const literals = regexpLiterals && usesRegExpLiterals(input.ir.functions, regexpLiterals) ? { regexpLiterals } : {};
+  const demandOwners = irNumberFormatDemandOwners(input.ir.functions, input.inventory);
+  if (demandOwners.length === 0 && !literals.regexpLiterals) return undefined;
+  return {
+    ...support,
+    batches: demandOwners.length ? support.batches.map((batch) => ({ ...batch, demandOwners })) : [],
+    ...literals,
+  };
 }
 
 /**
