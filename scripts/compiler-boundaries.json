@@ -20440,6 +20440,14 @@
       "nextBoundary": "Moves to the TypeScript frontend together with the description of the exports it completes."
     },
     {
+      "path": "src/ir-option/member-sites.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves to the TypeScript frontend together with result-types.ts, its only user."
+    },
+    {
       "path": "src/value-bridge-prelude.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
