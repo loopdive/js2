@@ -87,7 +87,6 @@ import {
   COLLECTION_ITERATOR_KINDS,
   ITERATION_KINDS,
   ITERATOR_OBJECTS,
-  ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECT_METHODS,
   LAZY_ITERATOR_METHODS,
   LAZY_ITERATOR_OBJECTS,
@@ -459,6 +458,8 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "repeat",
   "matchAll",
   "replaceAll",
+  "padStart",
+  "padEnd",
   ...STRING_HTML_METHOD_NAMES,
 ] as const;
 export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALGORITHMS)[number];
@@ -1189,11 +1190,9 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
       reference("constructor", id),
       ...methodProperties(`${name}.prototype`, methods),
       ...methodProperties(`${name}.prototype`, legacy).map(legacyProperty),
-      ...(name === "String"
-        ? STRING_TRIM_ALIASES.map(([alias, target]) =>
-            legacyProperty(reference(alias, realmMethodId("String.prototype", target))),
-          )
-        : []),
+      ...(name === "String" ? STRING_TRIM_ALIASES : []).map(([alias, target]) =>
+        legacyProperty(reference(alias, realmMethodId("String.prototype", target))),
+      ),
     ]),
     ...members(name, statics),
     ...members(`${name}.prototype`, methods),
@@ -1218,6 +1217,7 @@ function familyPrototype(
     normativeOptional: false,
     legacy: false,
     ...exotic,
+    ...(name === "String" ? { guarded: ["charCodeAt", "slice", "indexOf"] } : {}),
     properties,
   };
 }
@@ -1557,7 +1557,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
       // (`hasOwnProperty`) follows the real [[Prototype]] link to %Object.prototype%.
       initialStringKeys: keys,
       // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
-      guarded: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
+      guarded: ["constructor", REGEXP_TEST_METHOD, REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
     ...members("RegExp", regexpStatics),
     ...members("RegExp.prototype", methods),

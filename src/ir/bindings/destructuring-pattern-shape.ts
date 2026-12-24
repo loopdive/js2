@@ -6,7 +6,7 @@
 // that names an identifier, or a DestructuringAssignmentTarget expression.
 import { ts } from "../../ts-api.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
-import { isForOfVarHeadList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isStoringVarHeadList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { type BindingLeaf, bindingDeclarationList, isBindingLeaf } from "./binding-pattern-plan.js";
 import { demoteToLegacy } from "../outcomes.js";
 
@@ -40,6 +40,22 @@ export type PatternShape<Pattern, Leaf> = { readonly rest: PatternTarget<Pattern
 export const copiesDataProperties = (node: ts.Node): boolean =>
   ts.isSpreadAssignment(node) ||
   (ts.isBindingElement(node) && node.dotDotDotToken !== undefined && ts.isObjectBindingPattern(node.parent));
+
+/** The property name by which `node`, an element of an object pattern, takes a member off its value: `{ at: f }`. */
+export function takenPropertyName(node: ts.Node): ts.PropertyName | undefined {
+  if (ts.isBindingElement(node))
+    return ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken
+      ? (node.propertyName ?? (node.name as ts.Identifier))
+      : undefined;
+  const assigns = ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node);
+  return assigns && isAssignmentPatternPart(node.parent) ? node.name : undefined;
+}
+
+/** The pattern or name `node`, a declaration or a plain assignment, stores into, and the value it takes apart. */
+export function destructuring(node: ts.Node): { readonly target: ts.Node; readonly value: ts.Expression } | undefined {
+  if (ts.isVariableDeclaration(node)) return node.initializer && { target: node.name, value: node.initializer };
+  return isPlainAssignment(node) ? { target: node.left, value: node.right } : undefined;
+}
 
 export function bindingPatternShape(pattern: ts.BindingPattern): PatternShape<ts.BindingPattern, BindingLeaf> {
   const all: readonly ts.ArrayBindingElement[] = pattern.elements;
@@ -139,7 +155,7 @@ function isForOfVarHeadName(target: ts.Expression): boolean {
   const declaration = target.parent;
   if (!(ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration)) || declaration.name !== target)
     return false;
-  return isForOfVarHeadList(bindingDeclarationList(declaration));
+  return isStoringVarHeadList(bindingDeclarationList(declaration));
 }
 
 /**
