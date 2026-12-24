@@ -757,7 +757,7 @@ export function programDynamicContracts(
   const propertyVars = ownsGlobalObject
     ? scriptVarProperties({
         checker,
-        startup: [entry!, ...ownStartup.slice(1)],
+        startup: ownStartup,
         sources: own,
         isScriptThis: (node) => topLevelThis(node) === "script",
         globals,

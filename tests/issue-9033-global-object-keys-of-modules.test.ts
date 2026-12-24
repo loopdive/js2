@@ -110,6 +110,14 @@ Object.defineProperty(globalThis, "d", { get() { return 8; } });
 t(() => a + b + c); t(() => d); t(() => { d = 1; });`),
       "other.mjs": `export {};`,
     },
+    "spelled as an element, and of a name only a host has": {
+      "entry.mjs": entry(`
+t(() => typeof window);
+globalThis["v"] = 4; globalThis.window = globalThis; globalThis.name = "n"; globalThis.ns = globalThis.ns || {}; ns.k = 1;
+window.x = 2;
+t(() => v); t(() => window.x + globalThis.x); t(() => name); t(() => ns.k); t(() => window === globalThis);`),
+      "other.mjs": `export {};`,
+    },
     "in a program of one module": { "entry.mjs": entry(`globalThis.v = 5; t(() => v);`, "") },
   });
 
