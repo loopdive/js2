@@ -25,6 +25,8 @@ async function compiled(source: string, backend: Backend, omitFunctionSource?: b
     scriptGoal: true,
     emitWat: true,
     skipSemanticDiagnostics: true,
+    // Else the top-level code runs while compiling, and the module has nothing left of it (#9059).
+    deferTopLevelInit: true,
     ...(omitFunctionSource === undefined ? {} : { omitFunctionSource }),
   });
   expect(result.errors.map((error) => error.message)).toEqual([]);
@@ -37,8 +39,11 @@ const keepsText = ({ binary, wat }: Awaited<ReturnType<typeof compiled>>, backen
   backend === "wasmgc"
     ? wasmGcStringLiterals(wat!).some((text) => text.includes(MARK))
     : Buffer.from(binary).includes(Buffer.from(MARK, "utf16le"));
-const runs = (binary: Uint8Array) =>
-  expect(() => new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource))).not.toThrow();
+const runs = (binary: Uint8Array) => {
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource));
+  expect(exports.__module_init).toBeTypeOf("function");
+  expect(exports.__module_init as () => void).not.toThrow();
+};
 
 describe("#8853 — the source text of functions", () => {
   const uses: readonly (readonly [string, string, boolean])[] = [

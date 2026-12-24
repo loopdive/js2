@@ -295,6 +295,7 @@ import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./numeric/remainder-fast-path.js";
 import { lowerImportCall } from "./modules/import-call-lowering.js";
 import { makeUnitSynthetic } from "./modules/module-init.js";
+import { lowerImportMeta } from "./modules/import-meta.js";
 import { lowerModuleInitBody, type ModuleInitResolver } from "./modules/module-init-chunk-lowering.js";
 import { lowerRunRealmJobs } from "./realm/run-realm-jobs.js";
 import { hasTailCall, isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
@@ -670,7 +671,7 @@ import {
   unboundIdentifierDetail,
 } from "./bindings/identifier-read.js";
 import { numericCaseTestValue } from "./control-flow/switch-case-tests.js";
-import { switchDiscriminant } from "./control-flow/switch-dispatch.js";
+import { switchDiscriminant, switchTests } from "./control-flow/switch-dispatch.js";
 import { countedArguments, hasSpreadArgument } from "./functions/counted-arguments.js";
 import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./functions/direct-call-arity.js";
 import {
@@ -707,7 +708,6 @@ import {
 } from "./async/generator-selection.js";
 import * as generatorClosures from "./async/generator-closures.js";
 import { parametersOf, type VarScope } from "../shared/var-scopes.js";
-import type { FrameKind } from "./async/generator-closures.js";
 
 interface ResolvedIrVecType {
   readonly lowering: IrVecLowering;
@@ -2651,7 +2651,7 @@ function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx):
 
 /** The entry of a block or a case block: the bindings of function code, then a script's block functions. */
 function enterBlock(block: ts.Block | ts.CaseBlock, cx: LowerCtx): LowerCtx {
-  const own = ts.isBlock(block) ? hideShadowed(block, cx) : cx;
+  const own = hideShadowed(block, cx);
   hoistBlockFunctions(blockScopeStatements(block), own);
   annexB.instantiateBlockFunctions(block, annexBHost(own));
   return own;
@@ -3153,7 +3153,7 @@ function lowerTailStatement(stmt: ts.Statement, cx: LowerCtx): void {
   //     instruction after the ladder is unreachable (same terminator the
   //     throw-tail arm uses).
   if (ts.isSwitchStatement(stmt)) {
-    lowerSwitchStatement(stmt, { ...cx, scope: new Map(cx.scope) });
+    lowerSwitchStatement(stmt, cx);
     terminateTailFallOut(cx);
     return;
   }
@@ -4567,13 +4567,6 @@ function lowerDeclarationPattern(d: PatternDeclaration, isConst: boolean, cx: Lo
   lowerBindingPattern(pattern, source, isConst, cx);
 }
 
-/** (#8591) Bind a `using` declaration's name to `value`, once it is a resource of the scope around it (§14.3.1.2). */
-function lowerResourceBinding(d: ts.VariableDeclaration, value: IrValueId, cx: LowerCtx): void {
-  const list = d.parent as ts.VariableDeclarationList;
-  disposal.resourceScopeOf(list, cx).add(list, value);
-  bindLocalName(d, (d.name as ts.Identifier).text, value, true, cx);
-}
-
 /**
  * Refuse a declaration of a name the scope already binds: the scope would answer a read before the declaration, or by a
  * closure made before it, with the outer binding.
@@ -4596,10 +4589,14 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     );
   }
   const name = d.name.text;
-  if (disposal.declaresResources(d.parent as ts.VariableDeclarationList, cx)) {
+  const list = d.parent as ts.VariableDeclarationList;
+  if (disposal.declaresResources(list, cx)) {
+    // (#8591) Its name is bound once the value is a resource of the scope around it (§14.3.1.2).
+    const resource = lowerDynamicStoreOperand(d.initializer!, cx);
+    disposal.resourceScopeOf(list, cx).add(list, resource);
+    if (initializeEntryLexical(d, () => resource, cx)) return;
     refuseRedeclaration(d, name, cx);
-    lowerResourceBinding(d, lowerDynamicStoreOperand(d.initializer!, cx), cx);
-    return;
+    return void bindLocalName(d, name, resource, true, cx);
   }
   if (cx.resolver?.ownsEvalVar?.(d)) {
     if (d.initializer) setEvalGlobalVar(cx.builder, name, lowerDynamicStoreOperand(d.initializer, cx));
@@ -5415,7 +5412,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     emitBindingReferenceError(cx.builder, expr.text, true);
     return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
   }
-  const environment = environmentRead(expr, cx);
+  const environment = environmentRead(expr, cx) ?? lowerImportMeta(expr, cx.builder, cx.resolver?.importMetaHome);
   if (environment !== undefined) return environment;
   if (ts.isIdentifier(expr)) {
     const read = classifyIdentifierRead(expr, cx);
@@ -9503,13 +9500,13 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
   ) {
     return lowerArrayPrototypeBorrowCall(arrayBorrow, cx);
   }
-  // (#7106 S1c) `Object.prototype.toString.call(v)` on the ambient `Object`:
-  // the classifier runs in the lane's runtime.
+  // (#7106 S1c) `Object.prototype.toString.call(v)` on an ambient `Object` (#8762) no code writes: the runtime's tag.
   const tagReceiver = objectTagCallReceiver(expr);
   if (
     tagReceiver !== undefined &&
     cx.scope.get("Object") === undefined &&
-    cx.resolver?.isAmbientBinding?.(tagReceiver) !== false
+    cx.resolver?.isAmbientBinding?.(tagReceiver) !== false &&
+    cx.resolver?.unboundGlobalName?.(tagReceiver) !== "global-object"
   ) {
     const argument = expr.arguments[0]!;
     const raw = lowerExpr(argument, cx, irDynamic());
@@ -11192,10 +11189,10 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   const length = cx.builder.emitCall(plan.len, [keys], i32);
 
   const counterSlot = cx.builder.declareSlot("__forin_i", { kind: "i32" });
-  // The loop keeps the key in a slot of its own only where the head names no binding (`forInHead`).
-  const writesName = named?.target || named?.lexical || named?.throughRecords;
+  // The loop keeps the key in a slot of its own only where the head stores it nowhere else (`forInHead`).
+  const storesElsewhere = head.kind === "target" || named?.target || named?.lexical;
   const loopSlot =
-    named && !writesName
+    named && !storesElsewhere
       ? { name: named.name.text, slot: cx.builder.declareSlot(`__forin_${named.name.text}`, { kind: "externref" }) }
       : undefined;
   cx.builder.emitSlotWrite(counterSlot, cx.builder.emitConst({ kind: "i32", value: 0 }, i32));
@@ -11217,9 +11214,9 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   const headIsDynamicCarrier = !headIsHostString && cx.resolver?.dynamicCarrierIsExternref?.() === true;
   // (#7377) A binding takes the key as the dynamic value it is on the externref-carrier lane; anywhere else the
   // store refuses the externref by name.
-  const keyType = writesName && headIsDynamicCarrier ? irDynamic() : externref;
-  if ((named?.lexical || named?.throughRecords) && !headIsDynamicCarrier)
-    demoteToLegacy("body-shape-rejected", "for-in lexical or with-record binding requires dynamic key representation");
+  const keyType = storesElsewhere && headIsDynamicCarrier ? irDynamic() : externref;
+  if ((named?.lexical || head.kind === "target") && !headIsDynamicCarrier)
+    demoteToLegacy("body-shape-rejected", "for-in lexical or target head requires dynamic key representation");
   lowerCountedLoop(stmt, cx, {
     cond: () => cx.builder.emitBinary("i32.lt_s", cx.builder.emitSlotRead(counterSlot), length, i32),
     step: (bodyCx) => {
@@ -11276,20 +11273,18 @@ function forInKeyStore(
   cx: LowerCtx,
 ): (key: IrValueId, bodyCx: LowerCtx) => void {
   if (head.kind === "call")
-    return (_key, bodyCx) => {
-      lowerCallTargetReferenceError(head.call, "for-loop", callTargetHost(bodyCx));
-    };
-  const { name, target, lexical, throughRecords } = head;
+    return (_key, bodyCx) => void lowerCallTargetReferenceError(head.call, "for-loop", callTargetHost(bodyCx));
+  if (head.kind === "target") return (key, bodyCx) => assignForHead(head.target, key, bodyCx);
+  const { name, target, lexical } = head;
   if (lexical && lexical !== "tdz")
     return (key, bodyCx) => bindLocalName(lexical.declaration, name.text, key, lexical.isConst, bodyCx);
-  if (throughRecords) return (key, bodyCx) => resolvedReferencePut(name, bodyCx)!(key);
   if (target) return (key, bodyCx) => storeIdentifierWrite(name, target, { source: name, lower: () => key }, bodyCx);
   return () => {};
 }
 
 /** A Prepared var uses script or hoisted storage. A with record takes precedence. */
 function forInHead(stmt: ts.ForInStatement, cx: LowerCtx): ForInHead<IdentifierWriteTarget> {
-  const init = stmt.initializer;
+  const init = ts.isVariableDeclarationList(stmt.initializer) ? stmt.initializer : peelParensExpr(stmt.initializer);
   const headName = ts.isVariableDeclarationList(init) ? init.declarations[0]?.name : init;
   if (
     ts.isVariableDeclarationList(init) &&
@@ -11303,7 +11298,7 @@ function forInHead(stmt: ts.ForInStatement, cx: LowerCtx): ForInHead<IdentifierW
     ts.isIdentifier(headName) &&
     objectEnvironments.referenceRecords(headName, cx.objectEnvironment).length > 0
   )
-    return { kind: "name", name: headName, target: undefined, throughRecords: true };
+    return { kind: "target", target: headName };
   if (ts.isVariableDeclarationList(init)) {
     const { declaration, name, lexical } = forInDeclaration(stmt, init, !!cx.unselected, cx.funcName);
     if (lexical) return { kind: "name", name, target: undefined, lexical };
@@ -11333,6 +11328,7 @@ function forInHead(stmt: ts.ForInStatement, cx: LowerCtx): ForInHead<IdentifierW
   if (!ts.isIdentifier(init)) {
     const call = webCompatCallTarget(init, cx);
     if (call) return { kind: "call", call };
+    if (functionObjects.onPreparedDynamicLane(cx.resolver)) return { kind: "target", target: init };
     throw new IrUnsupportedError(
       "body-shape-rejected",
       "build",
@@ -12215,6 +12211,10 @@ function lowerForOfDynamic(stmt: ts.ForOfStatement, cx: LowerCtx, iterableV: IrV
   });
 }
 
+/** The assignment of a step's `value` to a loop head that is no declaration: its pattern, or its reference's PutValue. */
+const assignForHead = (head: ts.Expression, value: IrValueId, cx: LowerCtx): void =>
+  isAssignmentPattern(head) ? lowerDynamicAssignment(head, value, cx) : assignmentTargetReference(head, cx)(value);
+
 /**
  * How a dynamic for-of head stores each step's value (§14.7.5.7 ForIn/OfBodyEvaluation step 6.h-i): a `let`/`const`
  * head binds a fresh element, as a body-level `let` is bound, so a closure captures this iteration's value; (#8113)
@@ -12224,12 +12224,9 @@ function lowerForOfDynamic(stmt: ts.ForOfStatement, cx: LowerCtx, iterableV: IrV
 function forOfHeadStore(stmt: ts.ForOfStatement, cx: LowerCtx): (value: IrValueId, bodyCx: LowerCtx) => void {
   const init = stmt.initializer;
   if (!ts.isVariableDeclarationList(init)) {
-    if (isAssignmentPattern(init)) return (value, bodyCx) => lowerDynamicAssignment(init, value, bodyCx);
     const call = webCompatCallTarget(init, cx);
-    if (call === null) return (value, bodyCx) => assignmentTargetReference(init, bodyCx)(value);
-    return (_value, bodyCx) => {
-      lowerCallTargetReferenceError(call, "for-loop", callTargetHost(bodyCx));
-    };
+    if (call) return (_value, bodyCx) => void lowerCallTargetReferenceError(call, "for-loop", callTargetHost(bodyCx));
+    return (value, bodyCx) => assignForHead(init, value, bodyCx);
   }
   const decl = init.declarations[0]!;
   const head = decl.name;
@@ -12240,10 +12237,13 @@ function forOfHeadStore(stmt: ts.ForOfStatement, cx: LowerCtx): (value: IrValueI
       : (value, bodyCx) => lowerDynamicPattern(head, value, varLeafBinder(bodyCx), bodyCx);
   const names = ts.isIdentifier(head) ? [head] : [...patternLeaves(head)].map((leaf) => leaf.name);
   const shadow = forOfShadowNames(head, stmt.expression, names, cx);
-  if (disposal.declaresResources(init, cx)) return (value, bodyCx) => lowerResourceBinding(decl, value, bodyCx);
-  const isConst = (init.flags & ts.NodeFlags.Const) !== 0;
+  const isResource = disposal.declaresResources(init, cx);
+  const isConst = isResource || (init.flags & ts.NodeFlags.Const) !== 0;
   return ts.isIdentifier(head)
-    ? (value, bodyCx) => bindLocalName(decl, head.text, value, isConst, bodyCx)
+    ? (value, bodyCx) => {
+        if (isResource) disposal.resourceScopeOf(init, bodyCx).add(init, value);
+        bindLocalName(decl, head.text, value, isConst, bodyCx);
+      }
     : (value, bodyCx) => {
         for (const id of shadow) bodyCx.scope.delete(id.text);
         lowerBindingPattern(head, value, isConst, bodyCx);
@@ -13108,22 +13108,17 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
   // A labeled switch (`lbl: switch (...)`) adopts the pre-allocated label
   // as its break target, so `break lbl` and unlabeled `break` coincide.
   const breakLabel = cx.pendingLoopLabel ?? cx.builder.freshLoopLabel();
-  const switchCx: LowerCtx = {
+  const host = functionObjectLoweringHost(cx);
+  const caseTests = switchTests(stmt, host);
+  const value = lowerExpr(stmt.expression, cx, caseTests.hint);
+  const switchCx = enterBlock(stmt.caseBlock, {
     ...cx,
-    scope: new Map(),
+    scope: new Map(cx.scope),
     breakTargetLabel: breakLabel,
     pendingLoopLabel: undefined,
-  };
-  const enterCaseBlock = (): void => {
-    for (const [name, binding] of cx.scope) switchCx.scope.set(name, binding);
-    enterBlock(stmt.caseBlock, switchCx);
-  };
-  const { disc: discRaw, byIndex } = switchDiscriminant(
-    stmt,
-    functionObjectLoweringHost(switchCx),
-    (hint) => lowerExpr(stmt.expression, cx, hint),
-    enterCaseBlock,
-  );
+  });
+  const caseBlock = functionObjectLoweringHost(switchCx);
+  const { disc: discRaw, byIndex } = switchDiscriminant(stmt, caseTests, value, host, caseBlock);
   const discSlot = cx.builder.declareSlot("__switch_disc", asVal(cx.builder.typeOf(discRaw))!);
   const tests: (number | null)[] = [];
   const bodies: (readonly IrInstr[])[] = [];
@@ -16860,7 +16855,7 @@ function lowerGeneratorClosureStart(
   self: IrValueId | undefined,
   functionObject: IrValueId,
   cx: LowerCtx,
-  kind: FrameKind,
+  kind: generatorClosures.FrameKind,
 ): void {
   generatorClosures.lowerGeneratorClosureStart(self, functionObject, cx, generatorBodyLowering(lowerBody, cx, kind));
 }
@@ -16885,7 +16880,7 @@ const MODULE_INIT_LOWERING = { lowerStatement: lowerStmt, startCoroutine: startM
 function generatorBodyLowering(
   lowerBody: (cx: LowerCtx) => void,
   cx: LowerCtx,
-  kind: FrameKind,
+  kind: generatorClosures.FrameKind,
 ): generatorClosures.GeneratorBodyLowering<LowerCtx> {
   return {
     bodyContext: (builder, scope, funcName, argumentsFrame): LowerCtx => ({

@@ -71,7 +71,8 @@ describe("enumerating the standalone Script global object", () => {
   }, 120_000);
 
   const unproved = {
-    allOwnKeys: "for(var k in this) {} Object.getOwnPropertyNames(this);",
+    // (#9011) The names are listed; the symbols are not.
+    allOwnKeys: "for(var k in this) {} Reflect.ownKeys(this);",
     derivedFromGlobal: "var obj=Object.create(this); for(var k in obj) {}",
     // An array index would precede the declared keys, and a global object reached as a prototype is not walked.
     indexOnGlobal: "this[0]=1; for(var k in this) {}",
