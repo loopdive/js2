@@ -2,7 +2,7 @@
 //
 // #8123 — a sync generator function expression on the Prepared path: its closure runs the entry (parameters,
 // patterns, defaults, `this`) at the call and hands the bound values to its generator body unit, whose frame the
-// generator object resumes. An arguments object read by computed index (#8125) and a body the generator producer or the native
+// generator object resumes. An arguments binding written in parentheses and a body the generator producer or the native
 // frame would refuse at build refuse by name: the closure, not the program. (#8348) A captured cell is held.
 import { describe, expect, it } from "vitest";
 
@@ -57,31 +57,42 @@ var out = [
   );
 
   it(
-    "an arguments object read by computed index refuses by name: the closure's body is the run-time abort",
+    "an arguments binding written in parentheses refuses by name: the closure's body is the run-time abort",
     async () => {
       expect(
-        await abortBodies(`var g = function* () { yield arguments[0 + 0]; };\nvar it = g();`, runnerOptions()),
+        await abortBodies(
+          `var g = function* () { (arguments) = 1; yield arguments; };\nvar it = g();`,
+          runnerOptions(),
+        ),
       ).toEqual([
-        expect.stringMatching(/^(<module-init>__closure_\d+): ir\/from-ast: a generator's arguments object \(\1\)$/),
+        expect.stringMatching(
+          /^(<module-init>__closure_\d+): ir\/from-ast: arguments object beyond arguments\.length \(\1\)$/,
+        ),
       ]);
     },
     SLOW,
   );
   // Review of #8123: a body the build would refuse makes its closure the run-time abort, so a program that never
   // calls it runs, as on main (where the enclosing function aborted).
-  it.each([
-    // (#8128) A yield inside an `if` or a loop is taken, (#8137) and one inside a `try`, (#8139) and a `yield*`,
-    // (#8348) and a hoisted function declaration or an inner closure.
-    // (#8125) A string constant and a top-level `throw` are taken, (#8595) and a computed string held across a yield.
-    ["a comparison's plain i32", 'var g = function* () { yield "a" === "b"; };'],
-  ])(
-    "an uncalled generator expression with %s aborts at its call",
-    async (_, generator) => {
+  // (#8970) The one body the producer itself could not represent, `yield "a" === "b"`, holds a boolean now.
+  it(
+    "an uncalled generator expression with a refused body aborts at its call",
+    async () => {
+      const generator = "var g = function* () { (arguments) = 1; yield arguments; };";
       const program = `function outer() { ${generator} return 0; }\nvar out = "ok";`;
       await agreesWithNode(program, true, runnerOptions());
       expect(await abortBodies(program, runnerOptions())).toEqual([
-        "outer__closure_0: ir/from-ast: outer__closure_0__generator: the generator producer cannot represent its body",
+        "outer__closure_0: ir/from-ast: arguments object beyond arguments.length (outer__closure_0)",
       ]);
+    },
+    SLOW,
+  );
+  it(
+    "a generator that yields a comparison holds a boolean across its yield",
+    async () => {
+      const program = `var g = function* () { yield "a" === "b"; yield 1 < 2; };\nvar out = [...g()].join();`;
+      await agreesWithNode(program, true, runnerOptions());
+      expect(await abortBodies(program, runnerOptions())).toEqual([]);
     },
     SLOW,
   );

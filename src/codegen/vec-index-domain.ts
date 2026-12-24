@@ -78,12 +78,6 @@
  */
 import type { Instr } from "../ir/types.js";
 
-/**
- * Largest value `__obj_index_of_key` will report as an array index. See the
- * module header for why this is `2^31-1` and not the spec's `2^32-2`.
- */
-export const MAX_CANONICAL_INDEX = 0x7fffffff;
-
 /** `floor(I32_MAX / 10)` — the last accumulator value that can still take a digit. */
 const ACC_LIMIT = 214748364;
 /** `I32_MAX % 10` — the largest digit `ACC_LIMIT` can absorb without overflow. */

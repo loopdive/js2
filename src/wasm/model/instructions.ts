@@ -147,6 +147,7 @@ type InstrBase =
   | { op: "i32.shr_s" }
   | { op: "i32.shr_u" }
   | { op: "i32.clz" }
+  | { op: "i64.clz" }
   | { op: "i64.ctz" }
   | { op: "i32.wrap_i64" }
   | { op: "i32.trunc_f64_u" }
@@ -209,6 +210,8 @@ type InstrBase =
   | { op: "array.new"; typeIdx: TypeHandle }
   | { op: "array.new_fixed"; typeIdx: TypeHandle; length: number }
   | { op: "array.new_default"; typeIdx: TypeHandle }
+  /** Elements from a passive data segment. Stack: [src_offset:i32, len:i32] -> [array] */
+  | { op: "array.new_data"; typeIdx: TypeHandle; dataIdx: number }
   | { op: "array.get"; typeIdx: TypeHandle }
   | { op: "array.get_s"; typeIdx: TypeHandle }
   | { op: "array.get_u"; typeIdx: TypeHandle }

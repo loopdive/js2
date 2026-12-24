@@ -299,6 +299,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8565) A new pending DisposableStack over its resources (`null`: none), whether one is disposed, its resources,
   // the write of them with a new one on top, and their removal, which leaves the stack disposed.
   "js.object.create-disposable-stack": declaration("js.object.create-disposable-stack", [EXTERNAL], [EXTERNAL]),
+  // (#8898) An AsyncDisposableStack alike, of the same slots.
+  "js.object.create-async-disposable-stack": declaration(
+    "js.object.create-async-disposable-stack",
+    [EXTERNAL],
+    [EXTERNAL],
+  ),
   "js.object.disposable-stack-disposed": declaration("js.object.disposable-stack-disposed", [EXTERNAL], [BOOLEAN]),
   "js.object.disposable-stack-capability": declaration("js.object.disposable-stack-capability", [EXTERNAL], [EXTERNAL]),
   "js.object.dispose-capability-resources": declaration(
@@ -550,8 +556,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.string-buffer": declaration("js.object.string-buffer", [FLAGS], [EXTERNAL]),
   "js.object.string-buffer-put": declaration("js.object.string-buffer-put", [EXTERNAL, FLAGS, FLAGS], []),
   // (#7377) EnumerateObjectProperties (§14.7.5.9) as a snapshot: a list of the string keys a for-in visits, empty
-  // for `undefined` / `null`; the list's length, and its key at an index.
+  // for `undefined` / `null`; (#9116) a new list, which takes keys at its end; a list's length, and its key at an
+  // index.
   "js.object.for-in-keys": declaration("js.object.for-in-keys", [EXTERNAL], [EXTERNAL]),
+  "js.object.key-list-create": declaration("js.object.key-list-create", [], [EXTERNAL]),
+  "js.object.key-list-push": declaration("js.object.key-list-push", [EXTERNAL, EXTERNAL], []),
   "js.object.key-list-length": declaration("js.object.key-list-length", [EXTERNAL], [I32]),
   "js.object.key-list-get": declaration("js.object.key-list-get", [EXTERNAL, I32], [EXTERNAL]),
   // (#7352) ArrayCreate(length) (§10.4.2.2) on %Array.prototype%; a `length` that is no array length is a RangeError.

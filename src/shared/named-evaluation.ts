@@ -5,6 +5,7 @@
  * refuses a default that would be named after its leaf (#7106).
  */
 import { storesRightOperand } from "./binding-writes.js";
+import { phase1PropertyName } from "./property-key-fold.js";
 import { ts } from "../ts-api.js";
 
 /**
@@ -96,10 +97,8 @@ export function symbolComputedKeyFunctionName(key: ts.Expression): string | unde
  * other computed key; `""` for any other key.
  */
 export function propertyKeyFunctionName(key: ts.PropertyName): string | undefined {
-  if (ts.isIdentifier(key) || ts.isPrivateIdentifier(key) || ts.isStringLiteral(key) || ts.isNumericLiteral(key))
-    return key.text;
-  if (ts.isBigIntLiteral(key)) return BigInt(key.text.slice(0, -1)).toString();
-  if (!ts.isComputedPropertyName(key)) return "";
+  if (ts.isPrivateIdentifier(key)) return key.text;
+  if (!ts.isComputedPropertyName(key)) return phase1PropertyName(key) ?? "";
   let expr = key.expression;
   while (ts.isParenthesizedExpression(expr)) expr = expr.expression;
   if (ts.isStringLiteralLike(expr)) return expr.text;

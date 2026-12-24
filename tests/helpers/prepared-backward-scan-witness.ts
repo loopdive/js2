@@ -103,6 +103,8 @@ export function scanFinds(backend: Backend, scan: ScanCase): number {
         ...box(length + (scan.holes ?? 0)),
         constant(0),
         { op: "record.new", type: entry.typeIndex },
+        { op: "object.null", type: elements.typeIndex },
+        constant(0),
         { op: "record.new", type: array.typeIndex },
         constant(scan.accessor ? flags.accessor : 0),
         { op: "record.new", type: entry.typeIndex },

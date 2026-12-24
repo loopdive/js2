@@ -416,6 +416,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     ctor?.family === "weakHolder" ||
     ctor?.family === "promise" ||
     ctor?.family === "disposableStack" ||
+    ctor?.family === "asyncDisposableStack" ||
     (ctor?.family === "wrapper" && b.objects.wrappers.has(ctor.name));
   if (name === "prototype" && heldFamilyPrototype) return b.realmIntrinsic(`%${ctor.name}.prototype%`, result);
   // (#7934) A well-known symbol is read only and non-configurable on the unchanged `Symbol`: the realm's interned one.
@@ -529,7 +530,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     ];
   }
   // An own property shadows an inherited one the realm lacks: on a mixed site the absent root accessor, including for a
-  // getter, and (#8812) on a named constructor Function.prototype's (`Array.valueOf = f`).
+  // getter, and on a function Function.prototype's: (#8812) `Array.valueOf = f`, (#9088) `static constructor() {}`.
   const ownFirst = (kind: "object" | "function"): Access => {
     const read = (r: IrValueId, abort: Abort) =>
       readOwnBeforeInherited(b, instr.recv, instr.key, r, (s) => abort(refusal(access, [kind]), s));
@@ -541,7 +542,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   };
   if (OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name) && kinds.includes("object") && kinds.some((k) => !access.missing(k)))
     return memberAccess(b, site, ownFirst("object"), result, kinds);
-  if (ctor !== undefined && access.missing("function"))
+  if (kinds.includes("function") && access.missing("function"))
     return memberAccess(b, site, ownFirst("function"), result, kinds);
   return memberAccess(b, site, access, result, kinds);
 }
