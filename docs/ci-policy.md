@@ -532,7 +532,7 @@ unclassified files) on main, on the same IR path:
   (`scripts/test262-evergreen.ts`). It travels in the lane's artifact
   `test262-ir-standalone-protected-measurement` (90 days) and never shrinks;
   without that artifact it is rebuilt from the retained full measurements.
-- One run at a time, the newest merge next, 12 shards, 6 at once. A loss is
+- One run at a time, the newest merge next, 48 shards, 8 at once (#8971). A loss is
   re-checked alone on one worker, then turns the run red and is labelled and
   alarmed by the same rules as the completed-edition check below. It blocks no
   merge. The summary also lists every older loss ("Passed once, do not pass now").
