@@ -9,8 +9,8 @@
  * its sites call (`src/ir/objects/shared-functions.ts`), whose body the dynamic-value legalization writes as the algorithm.
  * The table below also names the built-in algorithms that are shared by themselves: the joins of an Array, (#8363)
  * `JSON.stringify`, (#8575) the two `from`, (#8822) `super(…)` of a built-in, (#8829) the rare receivers of a sloppy
- * `this` and (#8909) the iteration of a spread; and it holds the families of (#8541) the object operations and (#8863) the member accesses with a computed
- * key.
+ * `this` and (#8909) the iteration of a spread; and it holds the families of (#8541) the object operations, (#8863) the member accesses with a computed
+ * key and (#9122) the steps of an iteration.
  */
 import {
   IR_DYN_ADD_FN,

@@ -17,7 +17,7 @@ import { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 import { weakHolderSelector, type WeakHolderMethod, type WeakHolderName } from "../../shared/contracts/weak-holders.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { RealmConstructor } from "./builtin-prototype-keys.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { undefinedAnswer, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { requireCallable, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { findEntry } from "./dynamic-collection-entries.js";
 import { canBeHeldWeakly, removeEntry } from "./dynamic-collections.js";
@@ -27,10 +27,6 @@ import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
-
-const undefinedAnswer =
-  (b: ObjectStaticBuilders, instr: IrInstr): Arm =>
-  (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
 
 /** `whole` where `value` can be held weakly (§9.14), else the TypeError `message`, into `result`. */
 function requireWeakValue(

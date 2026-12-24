@@ -23054,6 +23054,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-shared-iteration-bodies.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-iterator-pair.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-iterated-values.ts",
       "state": "clean",
       "layer": "ir-program"
