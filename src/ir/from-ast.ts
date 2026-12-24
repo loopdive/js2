@@ -295,6 +295,7 @@ import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./numeric/remainder-fast-path.js";
 import { lowerImportCall } from "./modules/import-call-lowering.js";
 import { makeUnitSynthetic } from "./modules/module-init.js";
+import { lowerImportMeta } from "./modules/import-meta.js";
 import { lowerModuleInitBody, type ModuleInitResolver } from "./modules/module-init-chunk-lowering.js";
 import { lowerRunRealmJobs } from "./realm/run-realm-jobs.js";
 import { hasTailCall, isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
@@ -707,7 +708,6 @@ import {
 } from "./async/generator-selection.js";
 import * as generatorClosures from "./async/generator-closures.js";
 import { parametersOf, type VarScope } from "../shared/var-scopes.js";
-import type { FrameKind } from "./async/generator-closures.js";
 
 interface ResolvedIrVecType {
   readonly lowering: IrVecLowering;
@@ -5412,7 +5412,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     emitBindingReferenceError(cx.builder, expr.text, true);
     return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
   }
-  const environment = environmentRead(expr, cx);
+  const environment = environmentRead(expr, cx) ?? lowerImportMeta(expr, cx.builder, cx.resolver?.importMetaHome);
   if (environment !== undefined) return environment;
   if (ts.isIdentifier(expr)) {
     const read = classifyIdentifierRead(expr, cx);
@@ -16860,7 +16860,7 @@ function lowerGeneratorClosureStart(
   self: IrValueId | undefined,
   functionObject: IrValueId,
   cx: LowerCtx,
-  kind: FrameKind,
+  kind: generatorClosures.FrameKind,
 ): void {
   generatorClosures.lowerGeneratorClosureStart(self, functionObject, cx, generatorBodyLowering(lowerBody, cx, kind));
 }
@@ -16885,7 +16885,7 @@ const MODULE_INIT_LOWERING = { lowerStatement: lowerStmt, startCoroutine: startM
 function generatorBodyLowering(
   lowerBody: (cx: LowerCtx) => void,
   cx: LowerCtx,
-  kind: FrameKind,
+  kind: generatorClosures.FrameKind,
 ): generatorClosures.GeneratorBodyLowering<LowerCtx> {
   return {
     bodyContext: (builder, scope, funcName, argumentsFrame): LowerCtx => ({
