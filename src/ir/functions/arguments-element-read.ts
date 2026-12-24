@@ -17,7 +17,13 @@ import { demoteToLegacy } from "../outcomes.js";
 import { emitUnsupportedValue } from "../dynamic/unsupported-value.js";
 import { emitVecIndex } from "../arrays/array-element-lowering.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { argumentsLengthRead, entryCount, ENTRY_REQUIRED, type ArgumentsFrame } from "./arguments-object.js";
+import {
+  argumentsLengthRead,
+  entryCount,
+  ENTRY_REQUIRED,
+  type ArgumentsFrame,
+  type ArgumentsReader,
+} from "./arguments-object.js";
 
 type IndexedArguments = NonNullable<ArgumentsFrame["indexed"]>;
 
@@ -60,11 +66,9 @@ export function plannedArgumentRead(
   return key === "computed" ? args.computed : key;
 }
 
-interface ArgumentReadScope {
-  readonly argumentsFrame?: ArgumentsFrame;
+interface ArgumentReadScope extends ArgumentsReader {
   readonly builder: IrFunctionBuilder;
   readonly checker?: ts.TypeChecker;
-  readonly funcName: string;
 }
 /** One planned read: its site, the frame it reads, and how the caller lowers what it names. */
 interface ArgumentRead {
@@ -101,7 +105,7 @@ export function indexedArgumentAccess(
 ): IrValueId | undefined {
   const { argumentsFrame: frame, builder, funcName } = scope;
   if (operation === undefined) {
-    const length = argumentsLengthRead(expr, frame, funcName);
+    const length = argumentsLengthRead(expr, scope);
     if (length !== undefined) return length;
   }
   const args = frame?.indexed;

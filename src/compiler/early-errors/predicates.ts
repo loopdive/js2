@@ -317,6 +317,17 @@ const insideClassStaticBlockCache = new WeakMap<ts.Node, boolean>();
 const insideAsyncFunctionCache = new WeakMap<ts.Node, boolean>();
 const insideGeneratorFunctionCache = new WeakMap<ts.Node, boolean>();
 
+/**
+ * (#9062) `node`, or the outermost class or object element whose computed name evaluates it: the name is code of what
+ * holds the element, not of the element's function (§15.4), so an enclosing function is looked for from here.
+ */
+export function outsideElementNames(node: ts.Node): ts.Node {
+  let site = node;
+  for (let current = node.parent; current && !isFunctionScopeBoundary(current); current = current.parent)
+    if (ts.isComputedPropertyName(current)) site = current = current.parent;
+  return site;
+}
+
 /** Check if a node is inside a class static initializer block. */
 export function isInsideClassStaticBlock(node: ts.Node): boolean {
   const chain: ts.Node[] = [];
@@ -347,7 +358,7 @@ export function isInsideClassStaticBlock(node: ts.Node): boolean {
   return final;
 }
 
-/** Check if a node is inside any function (for return statement validation). */
+/** Check if a node is inside any function, async or not. */
 export function isInsideFunction(node: ts.Node): boolean {
   let current: ts.Node | undefined = node.parent;
   while (current) {
@@ -412,25 +423,10 @@ export function hasNewTargetEnvironment(node: ts.Node): boolean {
 }
 
 /**
- * Check if a node is inside any function (sync or async, including arrow, method, etc.)
- * Used to detect AwaitExpression in non-async function (a SyntaxError in module context).
- */
-export function isInsideAnyFunction(node: ts.Node): boolean {
-  let current: ts.Node | undefined = node.parent;
-  while (current) {
-    if (isFunctionScopeBoundary(current)) {
-      return true;
-    }
-    current = current.parent;
-  }
-  return false;
-}
-
-/**
  * Returns true if the node is inside a function that is itself inside another function
  * (i.e., the function depth is >= 2 from SourceFile).
  *
- * Used instead of isInsideAnyFunction for the await-in-non-async-function check because
+ * Used instead of isInsideFunction for the await-in-non-async-function check because
  * the test262 runner wraps all module code in `export function test() { ... }`.
  * Top-level-await tests have `await` directly inside test() (depth 1) — these should
  * not be flagged. Negative tests like `function fn() { await 0; }` have `await` inside
