@@ -8,8 +8,8 @@
  * that converts often. A site now calls the variant's helper symbol, and the program holds one function per variant
  * its sites call (`src/ir/objects/shared-functions.ts`), whose body the dynamic-value legalization writes as the algorithm.
  * The table below also names the built-in algorithms that are shared by themselves: the joins of an Array, (#8363)
- * `JSON.stringify`, (#8575) the two `from`, (#8822) `super(…)` of a built-in and (#8829) the rare receivers of a sloppy
- * `this`; and it holds the families of (#8541) the object operations and (#8863) the member accesses with a computed
+ * `JSON.stringify`, (#8575) the two `from`, (#8822) `super(…)` of a built-in, (#8829) the rare receivers of a sloppy
+ * `this` and (#8909) the iteration of a spread; and it holds the families of (#8541) the object operations and (#8863) the member accesses with a computed
  * key.
  */
 import {

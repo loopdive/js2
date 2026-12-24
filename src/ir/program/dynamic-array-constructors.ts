@@ -24,7 +24,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { forEachIterated } from "./dynamic-iterator-record.js";
 import { namedKey, realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
 import { CARRIER, F64, numberConst } from "./dynamic-value-types.js";
-import type { CarrierKind } from "./dynamic-value-kinds.js";
+import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 
 type ArrayBuilders = RealmConstructionBuilders & {
@@ -104,9 +104,12 @@ export function appendArrayElement(b: ObjectStaticBuilders, instr: LiteralCall):
   ];
 }
 
-/** `ARRAY_SPREAD_HELPER(array, index, iterable)`: a program's spreads share the iteration. */
+/**
+ * `ARRAY_SPREAD_HELPER(array, index, iterable)`: a program's spreads share the iteration, but for a known primitive,
+ * whose own is smaller than the one of every kind.
+ */
 export const spreadArrayElements = (b: ObjectStaticBuilders, instr: LiteralCall): IrInstr[] =>
-  b.program.sharedToPrimitive
+  b.program.sharedToPrimitive && objectKinds(b.kinds.kindsOf(instr.args[2]!)).length > 0
     ? [sharedCall(instr, APPEND_ITERATED_HELPER, instr.args, instr.result!, F64)]
     : appendIterated(b, instr);
 

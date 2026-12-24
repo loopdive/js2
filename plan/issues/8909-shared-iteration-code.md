@@ -55,3 +55,22 @@ runtime is not slower, and a review finds no duplicated or misplaced code.
 - Time of small loops, median of 7, before and after: 200,000 `[...a, i]` 37 and 39 ms; 200,000 `f(...a)` 55 and
   51 ms; 100,000 `new Set(a)` 46 and 42 ms; 50,000 `[...g()]` 24 and 22 ms; ten spreads of 100,000 elements 20 and
   20 ms.
+
+## Review (2026-12-24)
+
+A fresh-context review compared about 75 programs with node and found no wrong behaviour that main does not have too.
+Its quality findings:
+
+- Fixed: a program with only `[...'ab']` grew from 46 to 75 KB, because the shared function serves every kind. A known
+  primitive is now iterated in place (45 KB).
+- Fixed: the record's slots were allocated in two places and read in four; `recordSlots` and `readRecord` do it now.
+- Fixed: `iterationArray` had one caller left and is the function `arrayRest`; stale comments.
+- Kept: `forEachIterated` counts its families while GetIterator is written. The program's families would add loops
+  nothing reaches; the comment says so.
+
+After these fixes 300 more test262 files (destructuring, `yield*`, collections, Promise combinators, spread) pass.
+
+## Left
+
+`Array.from`, `%TypedArray%.from` and the TypedArray constructor still write their loop once per way to an iterator
+(`ValueLoop`).

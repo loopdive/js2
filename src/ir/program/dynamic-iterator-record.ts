@@ -17,6 +17,8 @@
  * A program's iterator runs by the protocol (`dynamic-iterator-protocol.ts`); a default array or TypedArray iterator
  * is not built: its walk reads the indices of the object it iterates, as `iteratorMethodOf` walks them. A step that
  * completes abruptly leaves [[Done]] set (§7.4.10), so the front end's close of that completion does nothing.
+ *
+ * A built-in that consumes an iterable holds its whole loop ({@link forEachIterated}), over the same record.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
@@ -43,12 +45,16 @@ import { BOOLEAN, CARRIER, booleanConst, booleanOf, carried, numberConst, statem
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 
-/** The slots of one iteration's record: the iterator's family, the iterator (or the object a walk reads), `next`, the
- * index of a walk, [[Done]], and the value of the last step. */
-export interface IterationSlots {
+/** The slots GetIterator's record is written to: the iterator's family, the iterator (or the object a walk reads) and
+ * `next`. */
+interface RecordSlots {
   readonly family: number;
   readonly iterator: number;
   readonly next: number;
+}
+
+/** The slots of one iteration: its record, the index of a walk, [[Done]], and the value of the last step. */
+export interface IterationSlots extends RecordSlots {
   readonly index: number;
   readonly done: number;
   readonly value: number;
@@ -68,14 +74,27 @@ export const FAMILY_CODES = {
 
 export const WHAT = "iteration";
 
+const recordSlots = (b: ObjectStaticBuilders, what: string): RecordSlots => ({
+  family: b.slot(`${what} iterator family`, { kind: "i32" }),
+  iterator: b.slot(`${what} iterator`, { kind: "externref" }),
+  next: b.slot(`${what} iterator next`, { kind: "externref" }),
+});
+
+/** The program iterator's record the slots hold. */
+export function readRecord(b: ObjectStaticBuilders, slots: RecordSlots) {
+  const record = { iterator: b.fresh(), next: b.fresh() };
+  return {
+    record,
+    instrs: [readSlot(slots.iterator, record.iterator, CARRIER), readSlot(slots.next, record.next, CARRIER)],
+  };
+}
+
 /** The record slots of the iteration `iteration` names, allocated where it is first asked. */
 export function slotsOf(b: ObjectStaticBuilders, iteration: IrValueId): IterationSlots {
   const known = b.iterations.get(iteration);
   if (known !== undefined) return known;
   const slots = {
-    family: b.slot(`${WHAT} iterator family`, { kind: "i32" }),
-    iterator: b.slot(`${WHAT} iterator`, { kind: "externref" }),
-    next: b.slot(`${WHAT} iterator next`, { kind: "externref" }),
+    ...recordSlots(b, WHAT),
     index: b.slot(`${WHAT} index`, { kind: "f64" }),
     done: b.slot(`${WHAT} iterator done`, { kind: "i32" }),
     value: b.slot(`${WHAT} iterator value`, { kind: "externref" }),
@@ -117,9 +136,7 @@ export function openIteration(
   ];
 }
 
-/** The slots GetIterator's record of `iterable` is written to: the family, the iterator and `next`. */
-type RecordSlots = Pick<IterationSlots, "family" | "iterator" | "next">;
-
+/** The arm of GetIterator that writes its record of `iterable` to `slots`. */
 const writeRecord =
   (b: ObjectStaticBuilders, slots: RecordSlots, iterable: IrValueId): Iterated =>
   (_, family, record) =>
@@ -173,30 +190,25 @@ export function forEachIterated(
   what: string,
   step: ValueStep,
 ): IrInstr[] {
-  const slots: RecordSlots = {
-    family: b.slot(`${what} iterator family`, { kind: "i32" }),
-    iterator: b.slot(`${what} iterator`, { kind: "externref" }),
-    next: b.slot(`${what} iterator next`, { kind: "externref" }),
-  };
+  const slots = recordSlots(b, what);
   const families = new Set<IteratedFamily>();
   const write = writeRecord(b, slots, iterable);
-  // Counted where the arm is written: GetIterator also makes arms of families the program holds none of.
+  // The families this iterable may have, which can be fewer than the program's: a loop nothing reaches would write
+  // `step` once more. Counted where the arm is written, because GetIterator also makes arms it then leaves out.
   const iterated: Iterated = (values, family, record) => (r) => {
     families.add(family);
     return write(values, family, record)(r);
   };
   const open = getIterator(b, instr, iterable, what, iterated, b.fresh());
   const loop = (family: IteratedFamily): IrInstr[] => {
-    const [iterator, next] = [b.fresh(), b.fresh()];
-    b.kinds.learn(iterator, objectKinds(b.admitted));
-    const readIterator = readSlot(slots.iterator, iterator, CARRIER);
-    return family === "iterator"
-      ? [
-          readIterator,
-          readSlot(slots.next, next, CARRIER),
-          ...forEachIteratorValue(b, instr, what, { iterator, next }, step),
-        ]
-      : [readIterator, ...indexedValues(b, instr, what, iterator, family)(step)];
+    if (family === "iterator") {
+      const { record, instrs } = readRecord(b, slots);
+      b.kinds.learn(record.iterator, objectKinds(b.admitted));
+      return [...instrs, ...forEachIteratorValue(b, instr, what, record, step)];
+    }
+    const walked = b.fresh();
+    b.kinds.learn(walked, objectKinds(b.admitted));
+    return [readSlot(slots.iterator, walked, CARRIER), ...indexedValues(b, instr, what, walked, family)(step)];
   };
   // A value of a kind that never iterates leaves no family: GetIterator throws.
   return families.size === 0 ? open : [...open, ...byFamily(b, slots, loop, [...families])];
@@ -204,11 +216,10 @@ export function forEachIterated(
 
 /** One step of a program iterator: IteratorStep, then Get(answer, "value") into the value slot where it proceeds. */
 function protocolStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationSlots): IrInstr[] {
-  const [iterator, next] = [b.fresh(), b.fresh()];
+  const { record, instrs } = readRecord(b, slots);
   return [
-    readSlot(slots.iterator, iterator, CARRIER),
-    readSlot(slots.next, next, CARRIER),
-    ...iteratorStepValue(b, instr, WHAT, { iterator, next }, (value) => [
+    ...instrs,
+    ...iteratorStepValue(b, instr, WHAT, record, (value) => [
       writeSlot(slots.value, value),
       ...writeDone(b, slots, false),
     ]),
@@ -341,11 +352,11 @@ export function syncStep(
     const answer = b.fresh();
     return [...lacking, ...delegateDefaultStep(b, instr, WHAT, name, received, answer), writeSlot(slots.value, answer)];
   }
-  const [iterator, next, answer] = [b.fresh(), b.fresh(), b.fresh()];
+  const { record, instrs } = readRecord(b, slots);
+  const answer = b.fresh();
   return [
-    readSlot(slots.iterator, iterator, CARRIER),
-    readSlot(slots.next, next, CARRIER),
-    ...delegateStep(b, instr, WHAT, name, { iterator, next }, received, answer, lacking),
+    ...instrs,
+    ...delegateStep(b, instr, WHAT, name, record, received, answer, lacking),
     writeSlot(slots.value, answer),
   ];
 }
