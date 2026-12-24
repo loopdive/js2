@@ -9,6 +9,7 @@ import { extractCHeaderExports, generateCHeader } from "../emit/c-header.js";
 import type { CompileError, CompileResult } from "../index.js";
 import type { Instr, ValType, WasmModule } from "../ir/types.js";
 import { hasExportModifier } from "./validation.js";
+import { isValueBridgeName } from "../shared/contracts/value-bridge-abi.js";
 
 export type FailureTelemetry = Pick<
   CompileResult,
@@ -162,6 +163,7 @@ function generateDts(ast: TypedAST, mod: WasmModule): string {
   for (const stmt of ast.sourceFile.statements) {
     if (ts.isFunctionDeclaration(stmt) && stmt.name && hasExportModifier(stmt)) {
       const name = stmt.name.text;
+      if (isValueBridgeName(name)) continue;
       const isAsync = mod.asyncFunctions.has(name);
       const params = stmt.parameters
         .map((p) => {
@@ -214,7 +216,7 @@ function generateImportsHelper(adapterManifest: JavaScriptAdapterManifestV1): st
     "// typed arrays, native strings). Reach for the raw `instance.exports` only",
     "// when you want the opaque WasmGC handles.",
     "",
-    'import { buildCompiledAdapterImports, instantiateWasm, instantiateWasmStreaming, wrapExports } from "js2wasm";',
+    'import { buildCompiledAdapterImports, instantiateWasm, instantiateWasmStreaming, wrapExports } from "@loopdive/js2/runtime";',
     "",
     `const adapterManifest = ${manifestExpression};`,
     "",

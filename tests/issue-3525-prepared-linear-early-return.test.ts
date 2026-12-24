@@ -253,7 +253,7 @@ async function execute(artifact: Artifact, calls: readonly Call[]) {
   const dir = mkdtempSync(join(tmpdir(), "ir-return-helper-"));
   try {
     const runtime = pathToFileURL(join(import.meta.dirname, "../src/index.ts")).href;
-    const helper = artifact.importsHelper.replace('from "js2wasm"', `from ${JSON.stringify(runtime)}`);
+    const helper = artifact.importsHelper.replace('from "@loopdive/js2/runtime"', `from ${JSON.stringify(runtime)}`);
     expect(helper).not.toBe(artifact.importsHelper);
     writeFileSync(join(dir, "module.imports.mjs"), helper);
     writeFileSync(join(dir, "module.wasm"), artifact.binary);

@@ -106,6 +106,8 @@ export interface BuildIrModuleInitPlanInput {
   /** (#8718) `IrModuleInitPlan.globalKeys` and `readsUnstoredGlobalKey`; absent: none. */
   readonly globalKeys?: readonly DeclaredGlobalKey[];
   readonly readsUnstoredGlobalKey?: boolean;
+  /** (#8855) The initializer has a prologue (`IrModuleInitPlan.prologue`). */
+  readonly prologue?: boolean;
   /** (#8679) `IrModuleInitPlan.globalNames`; absent: none. */
   readonly globalNames?: IrModuleInitPlan["globalNames"];
   /** (#8862) `IrModuleInitPlan.storesUndefined`. */
@@ -325,6 +327,16 @@ function defaultExportHome(
 ): IrBindingId | null {
   const declaration = checker.getSymbolAtLocation(expression)?.valueDeclaration;
   return declaration && ts.isClassDeclaration(declaration) ? (homes.get(declaration) ?? null) : null;
+}
+
+/** The homes of the script's Annex B block functions, after those of its function values. */
+function blockFunctionHomes(
+  { sourceFile, scriptVarModel, blockFunctions = [], scriptVarProperty }: BuildIrModuleInitPlanInput,
+  sourceId: IrSourceId,
+  declarationValues: Parameters<typeof blockFunctionFirstOrdinal>[1],
+): IrModuleInitBindingIntent[] {
+  const firstOrdinal = blockFunctionFirstOrdinal(sourceFile, declarationValues, scriptVarModel);
+  return blockFunctionBindings(sourceFile, sourceId, blockFunctions, firstOrdinal, scriptVarProperty);
 }
 
 /** Build the semantic plan directly from source and structural R1 identities. */
@@ -583,12 +595,8 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     ),
   );
   bindings.push(...valueBindings);
-  const { blockFunctions = [], scriptVarProperty, templateSites = [] } = input;
-  const blockFunctionOrdinal = blockFunctionFirstOrdinal(sourceFile, declarationValues, scriptVarModel);
-  bindings.push(
-    ...blockFunctionBindings(sourceFile, sourceId, blockFunctions, blockFunctionOrdinal, scriptVarProperty),
-  );
-  bindings.push(...templateBindings(sourceFile, sourceId, templateSites, bindings));
+  bindings.push(...blockFunctionHomes(input, sourceId, declarationValues));
+  bindings.push(...templateBindings(sourceFile, sourceId, input.templateSites ?? [], bindings));
 
   collectLiveSeeds(input, liveSeeds);
   // A bare "let undefined;" throws even though it has no initializer to evaluate.
@@ -597,6 +605,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     liveSeeds: Object.freeze(liveSeeds),
     evaluations: Object.freeze(evaluations),
     ...(restrictedGlobalConflict ? { restrictedGlobalConflict: true as const } : {}),
+    ...(input.prologue ? { prologue: true as const } : {}),
     ...(input.storesUndefined ? { storesUndefined: true as const } : {}),
     ...(input.importable ? { importable: true as const } : {}),
   };

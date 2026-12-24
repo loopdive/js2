@@ -904,16 +904,19 @@ export function buildIrProgramCallableBindingGraph(
   return finalizeCallableGraph(input, aliasIndex.finalRecords, useIndex);
 }
 
-/** The units the entry source exports, by a binding of its startup plan or by an alias. */
+/** The units the program's entry exports, by a re-export's target or by a binding of its own. */
 export function entryExportedUnits(
-  entryId: IrSourceId,
+  { terminalUnits }: IrUnitInventory,
+  callables: readonly IrProgramCallableBindingRecord[],
   startup: readonly IrModuleInitPlan[],
-  callGraph: Pick<IrProgramCallableBindingGraph, "records">,
-  inventory: Pick<IrUnitInventory, "terminalUnits">,
+  sourceId: IrSourceId,
 ): ReadonlySet<IrUnitId> {
-  const { exports } = startup.find((plan) => plan.sourceId === entryId)!;
+  const { exports } = startup.find((plan) => plan.sourceId === sourceId)!;
   const bindings = new Set(exports.flatMap(({ targetBindingId }) => targetBindingId ?? []));
-  const bound = inventory.terminalUnits.filter((unit) => bindings.has(irUnitCallableBindingId(unit.id)));
-  const aliases = callGraph.records.filter((record) => record.sourceId === entryId && record.kind === "export-alias");
-  return new Set([...aliases.map((record) => record.targetUnitId), ...bound.map((unit) => unit.id)]);
+  return new Set([
+    ...callables.flatMap((record) =>
+      record.sourceId === sourceId && record.kind === "export-alias" ? record.targetUnitId : [],
+    ),
+    ...terminalUnits.flatMap(({ id }) => (bindings.has(irUnitCallableBindingId(id)) ? id : [])),
+  ]);
 }
