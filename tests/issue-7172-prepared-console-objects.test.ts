@@ -3,6 +3,7 @@
 // (#7172) The Prepared path prints objects and format strings as node does, with the console library of
 // `src/stdlib/console`, which only a program that may print one gets.
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { format } from "node:util";
 import { expect, it } from "vitest";
 import { compilePreparedBenchmark } from "../src/benchmarks/prepared-compile.js";
@@ -172,6 +173,11 @@ it.each([
   `[1].forEach(console.log);`,
 ])("sees that a program may print an object: %s", (source) => {
   expect(mayPrint(source)).toBe(true);
+});
+
+// Every test262 file starts with this text; with the library each would compile about ten times slower.
+it("keeps the library out of the test262 runtime", () => {
+  expect(mayPrint(readFileSync(new URL("../scripts/test262-fyi-runtime.js", import.meta.url), "utf8"))).toBe(false);
 });
 
 it("runs the modules of a program in their order", async () => {

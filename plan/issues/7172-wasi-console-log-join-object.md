@@ -111,3 +111,12 @@ concern, no backend arm.
   when it prints, so a program that replaces one of those changes its output.
 - Libraries now also join programs of several files: `startupSources` of the
   unit inventory runs them first and keeps the modules' own import order.
+- The cost grows with the program, because a call through an unknown value gets
+  a branch per kind of callee: one assembled test262 file (12 kB of source)
+  whose `print` handed an untyped value to `console.log` took 35 s, 1.46 GB and
+  1,396 kB instead of 3.4 s, 0.4 GB and 177 kB (Node 25, self-checks off,
+  2026-12-24). That stopped the queue's guard suite. The test262 runtime
+  (`scripts/test262-fyi-runtime.js`) now prints the string value, as test262
+  defines `print`, so tests compile as before. A user's program with an untyped
+  `function log(x) { console.log(x) }` still pays; following the arguments of
+  its calls (`log("a")`) would spare most of them. Open.
