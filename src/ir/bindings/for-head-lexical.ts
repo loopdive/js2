@@ -6,6 +6,7 @@ import type { TypeOracle } from "../../checker/oracle.js";
 import { isNonReferenceName, isLexicalBindingWrite, outermostParenthesized } from "../../shared/binding-writes.js";
 import { referencesNamed } from "../dynamic/dynamic-home-uses.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
+import { readsPendingName } from "./binding-evaluation-order.js";
 import { bindingDeclarationList } from "./binding-pattern-plan.js";
 
 interface Resolution {
@@ -67,7 +68,7 @@ export function forHeadShadowNames(
     }
   }
   if (!readsHead && !names.some((id) => cx.scope.has(id.text))) return [];
-  if (!ts.isIdentifier(head) && !(ts.isArrayBindingPattern(head) && orderedDefaults(head, names)))
+  if (!ts.isIdentifier(head) && !orderedDefaults(head, names))
     throw new IrUnsupportedError(
       "body-shape-rejected",
       "build",
@@ -76,20 +77,11 @@ export function forHeadShadowNames(
   return names;
 }
 
-function orderedDefaults(head: ts.ArrayBindingPattern, names: readonly ts.Identifier[]): boolean {
+/** Whether no expression inside `head` reads one of its `names` before the pattern has bound that name. */
+function orderedDefaults(head: ts.BindingPattern, names: readonly ts.Identifier[]): boolean {
   const pending = new Set(names.map((id) => id.text));
-  if (pending.size !== names.length) return false;
-  for (const element of head.elements) {
-    if (ts.isOmittedExpression(element)) continue;
-    if (!ts.isIdentifier(element.name)) return false;
-    if (element.initializer && containsPendingRead(element.initializer, pending)) return false;
-    pending.delete(element.name.text);
-  }
-  return true;
+  return pending.size === names.length && !holdsDirectEval(head) && !readsPendingName(head, undefined, pending);
 }
 
-function containsPendingRead(node: ts.Node, pending: ReadonlySet<string>): boolean {
-  if (isDirectEvalCall(node)) return true;
-  if (ts.isIdentifier(node)) return pending.has(node.text) && !isNonReferenceName(node);
-  return !!ts.forEachChild(node, (child) => containsPendingRead(child, pending) || undefined);
-}
+const holdsDirectEval = (node: ts.Node): boolean =>
+  isDirectEvalCall(node) || (ts.forEachChild(node, (child) => holdsDirectEval(child) || undefined) ?? false);
