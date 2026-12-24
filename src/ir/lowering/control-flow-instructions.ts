@@ -4,7 +4,7 @@
  * pushes its frame on `ctx.ctrlStack` around its nested buffers so `br.label` can derive branch depths.
  */
 import { denseI32SwitchRange } from "../core/switch-table.js";
-import { type IrInstr, asVal } from "../nodes.js";
+import { type IrInstr, type IrValueId, asVal } from "../nodes.js";
 import type { BlockType } from "../types.js";
 import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { IrBodyLoweringContext } from "./body-context.js";
@@ -183,7 +183,14 @@ export function emitLoopInstr<S>(
   ctx: IrBodyLoweringContext<S>,
   out: S,
 ): void {
-  const { emitter, emitValue, emitBufferAsStatements, ctrlStack } = ctx;
+  const { emitter, emitValue, emitBufferAsStatements, storeValues, ctrlStack } = ctx;
+  const params = (instr.params ?? []).map((param) => param.result!);
+  /** All values are on the stack before the first parameter changes, so one may be the old value of another one. */
+  const enterPass = (values: readonly IrValueId[] | undefined, sink: S): void => {
+    for (const value of values ?? []) emitValue(value, sink);
+    storeValues(params, sink);
+  };
+  enterPass(instr.inits, out);
 
   // #3297: generic structured-control-flow path. Nested buffers stay in
   // the backend's own sink type; no raw Instr[] or Wasm-only eqz push is
@@ -205,9 +212,10 @@ export function emitLoopInstr<S>(
   // the body, so the body is wrapped in a dedicated `block` (the
   // continue target) — emitted only when the body actually contains
   // a continue for this loop, keeping continue-free loops
-  // byte-identical to the slice-1 emission.
+  // byte-identical to the slice-1 emission. (#9053) The parameters of a loop
+  // get their next values there as well.
   const label = instr.loopLabel;
-  const preTestWhile = instr.kind === "while.loop" && !postTest;
+  const preTestWhile = instr.kind === "while.loop" && !postTest && params.length === 0;
   const needsContinueBlock = label !== undefined && !preTestWhile && bufferHasBrLabel(instr.body, label, "continue");
   ctrlStack.push(label !== undefined ? { kind: "break", label } : { kind: "plain" });
   ctrlStack.push(preTestWhile && label !== undefined ? { kind: "continue", label } : { kind: "plain" });
@@ -253,7 +261,8 @@ export function emitLoopInstr<S>(
     }
   }
 
-  // 5. Continue back to the loop header.
+  // 5. Continue back to the loop header with the next values of the parameters.
+  enterPass(instr.nexts, loopBody);
   emitter.emitBr(0, loopBody);
   ctrlStack.pop(); // loop frame
   ctrlStack.pop(); // break frame

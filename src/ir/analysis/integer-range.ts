@@ -36,6 +36,12 @@ export function multiplyRanges(left: IntegerRange, right: IntegerRange): Integer
   return rangeBetween(Math.min(...products), Math.max(...products));
 }
 
+/** (#9076) `left << right` where the shift is known and loses no bit, so that it multiplies by a power of two. */
+export function shiftRangesLeft(left: IntegerRange, { min: count, max }: IntegerRange): IntegerRange | undefined {
+  if (count !== max || count < 0 || count > 31) return undefined;
+  return int32Range(multiplyRanges(left, { min: 2 ** count, max: 2 ** count }));
+}
+
 /** Infinity and -Infinity can meet in the sum, which is NaN then. */
 const canCancel = (left: IntegerRange, right: IntegerRange): boolean =>
   (left.max === Infinity && right.min === -Infinity) || (left.min === -Infinity && right.max === Infinity);

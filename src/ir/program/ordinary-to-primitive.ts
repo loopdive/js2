@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7354 O2b, F1, F2) OrdinaryToPrimitive (§7.1.1.1) of the object and function kinds, decided at run time: the one
+ * (#7354 O2b, F1, F2) OrdinaryToPrimitive (§7.1.1.1) of the object, function and (#9103) proxy kinds, decided at run time: the one
  * builder ToString, ToNumber and `+` share (`TO_STRING_ARM`, `TO_NUMBER_ARM`, `ADD_ROLE`).
  *
  * For each name in hint order the method is Got; a callable one is called with the object as `this` (the native
@@ -38,6 +38,8 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
   ) => IrInstr;
   /** Where the program creates function values: IsCallable(`value`). */
   readonly isCallable: ((value: IrValueId) => { readonly instrs: IrInstr[]; readonly cond: IrValueId }) | undefined;
+  /** Get(the object, `key`), its method. */
+  readonly get: (key: IrValueId, method: IrValueId) => IrInstr;
   /** Whether the carrier `value` holds a primitive (none of the program's object kinds), into `result`. */
   readonly isPrimitive: (value: IrValueId, result: IrValueId) => IrInstr[];
   /** (#8338) The abort of a function without a `toString`, where the realm's root holds none either. */
@@ -68,8 +70,9 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
 }
 
 /**
- * OrdinaryToPrimitive of the once-evaluated `object` (an ordinary object, or (F1b) a function value) under `variant`:
- * the primitive, a carrier value, into `result`, or a TypeError.
+ * OrdinaryToPrimitive of the once-evaluated `object` (an ordinary object, (F1b) a function value or (#9103) a proxy,
+ * where the root holds its conversion methods) under `variant`: the primitive, a carrier value, into `result`, or a
+ * TypeError.
  */
 export function ordinaryToPrimitive(
   b: ToPrimitiveBuilders,
@@ -98,7 +101,7 @@ export function ordinaryToPrimitive(
     const named = text(name, key);
     // Only a `toString` the realm lacks has an answer of its own; an absent method is skipped like any non-callable
     // one. A root that holds its `toString` leaves an object's chain none to lack.
-    if (name !== "toString" || (b.functionMethod && kind === "object")) return [...named, ...method(r)];
+    if (name !== "toString" || (b.functionMethod && kind !== "function")) return [...named, ...method(r)];
     if (b.functionMethod) return [...named, ...b.functionMethod(object, key, method)(r)];
     const held = b.fresh();
     const absent = kind === "object" ? rootToString : b.functionWithoutToString;
@@ -150,7 +153,7 @@ function callIfCallable(
   const call = builtinMethodChain(b, b.builtins(name, method, object), dispatch, b.carrier);
   const skip = (r: IrValueId): IrInstr[] => [carried(object, r)];
   return [
-    realmCall("js.object.get", [object, key, object], method),
+    b.get(key, method),
     ...callable.instrs,
     b.branch(callable.cond, call, skip, value, b.carrier),
     ...b.isPrimitive(value, primitive),

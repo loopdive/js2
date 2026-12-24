@@ -73,34 +73,36 @@ function checkRegistration([mod, slots, records, getter, fused, , creator, child
   ).toEqual([3]);
 }
 
-const TITLE = "tracks the stored closure through physical allocation";
-async function tracksClosure(origin: string): Promise<void> {
-  // A direct new Entry now supplies its own candidate. Isolate the no-tag control
-  // and exercise both independent ways the backend can tag this allocation.
-  const constructorHint =
-    origin === "untagged" ? vi.spyOn(projection, "sourceEntryCandidate").mockReturnValue(undefined) : undefined;
-  const hint = vi.spyOn(hints, "prototypeMethodCandidate").mockImplementation((node) => {
-    if (
-      origin === "method" &&
-      ((ts.isFunctionExpression(node) && node.name?.text === "Entry") ||
-        (ts.isPropertyAccessExpression(node) && node.name.text === "reset"))
-    )
-      return "entry";
-  });
-  const spy = vi.spyOn(sites, "specializeRecordAllocations");
-  try {
-    expect(await runPrepared(source, runnerOptions())).toBe("returned");
-    const plan = spy.mock.calls.at(-1);
-    if (!plan) throw new Error("Missing compact record planning");
-    expect(plan[0].functions.some((fn) => fn.name.startsWith("__guarded_method_"))).toBe(origin !== "untagged");
-    expect(spy.mock.results.at(-1)?.value?.layouts.map((keys) => keys.length)).toEqual([3]);
-    checkRegistration(plan);
-  } finally {
-    spy.mockRestore();
-    hint.mockRestore();
-    constructorHint?.mockRestore();
-  }
-}
-it.each(["method", "constructor"])(`${TITLE} (%s)`, tracksClosure, 60_000);
-// (#8483) Already fails on main: expected to fail until triaged.
-it.fails(`${TITLE} (untagged)`, () => tracksClosure("untagged"), 60_000);
+it.each(["untagged", "method", "constructor"])(
+  "tracks the stored closure through physical allocation (%s)",
+  async (origin) => {
+    // A direct new Entry supplies its own candidate. Exercise both independent ways the
+    // backend can tag this allocation, and the control without a tag or a candidate.
+    const constructorHint =
+      origin === "untagged" ? vi.spyOn(projection, "sourceEntryCandidate").mockReturnValue(undefined) : undefined;
+    const hint = vi.spyOn(hints, "prototypeMethodCandidate").mockImplementation((node) => {
+      if (
+        origin === "method" &&
+        ((ts.isFunctionExpression(node) && node.name?.text === "Entry") ||
+          (ts.isPropertyAccessExpression(node) && node.name.text === "reset"))
+      )
+        return "entry";
+    });
+    const spy = vi.spyOn(sites, "specializeRecordAllocations");
+    try {
+      expect(await runPrepared(source, runnerOptions())).toBe("returned");
+      const plan = spy.mock.calls.at(-1);
+      if (!plan) throw new Error("Missing compact record planning");
+      expect(plan[0].functions.some((fn) => fn.name.startsWith("__guarded_method_"))).toBe(origin !== "untagged");
+      const layouts = spy.mock.results.at(-1)?.value?.layouts.map((keys) => keys.length);
+      // (#8585) `new` without a candidate is the shared function's, which constructs any callee: no site to specialize.
+      expect(layouts).toEqual(origin === "untagged" ? undefined : [3]);
+      if (origin !== "untagged") checkRegistration(plan);
+    } finally {
+      spy.mockRestore();
+      hint.mockRestore();
+      constructorHint?.mockRestore();
+    }
+  },
+  60_000,
+);
