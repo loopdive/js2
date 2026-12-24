@@ -131,7 +131,6 @@ try { first.callee; } catch (e) { out += "|" + e.name; }`,
 
   // A member whose body lowering would refuse it at build time is refused at select: no unit is claimed and withdrawn.
   it.each([
-    ["a `super` reference", "class C { m() { return super.toString; } }\nnew C().m();", "a `super` reference"],
     ["a direct eval", "var s = 'x';\nclass C { f() { eval(s); } }\nnew C().f();", "a direct `eval` call"],
     [
       "a parenthesised direct eval",

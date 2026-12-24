@@ -50,6 +50,8 @@ import {
   classRecordName,
   holdsClassRecord,
   keepClassOfRecord,
+  keepPrototypeOfRecord,
+  readsHome,
   takesClassRecord,
 } from "./class-record.js";
 import { DERIVED_FRAME, derivedConstructorContract } from "./derived-constructors.js";
@@ -232,15 +234,17 @@ function defineClass(
   const elements = node.members.filter(isClassElement).filter((member) => !isPrivateMethod(member));
   // A value id of 0 is a value: the first one a module-init chunk makes.
   const derived = heritage !== undefined;
+  const isHome = readsHome(node, "instance");
   const homes = {
     constructor: elements.some(isStaticElement) || derived ? b.emitCoerceToExternref(classValue) : undefined,
     prototype:
-      elements.every(isStaticElement) && !derived
+      elements.every(isStaticElement) && !derived && !isHome
         ? undefined
         : b.emitCoerceToExternref(
             b.emitDynMemberGet(classValue, b.emitBox(b.emitStringConst("prototype"), irDynamic(JS_TAG_IDS.String))),
           ),
   };
+  if (isHome) keepPrototypeOfRecord(b, record!, homes.prototype!);
   if (derived)
     b.emitCall(irRuntimeFuncRef(CLASS_HERITAGE_HELPER), [heritage, homes.prototype!, homes.constructor!], DYNAMIC);
   const keys = record === undefined ? cx : recordScope(cx, node, record);

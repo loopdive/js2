@@ -14,7 +14,7 @@
 //                        back into plain JS objects. Shipped as JSON rather
 //                        than as the generated `.imports.js` helper because the
 //                        playground already has the js2wasm runtime loaded and
-//                        the helper's `from "js2wasm"` specifier does not
+//                        the helper's `from "@loopdive/js2/runtime"` specifier does not
 //                        resolve from a statically-served file.
 //   meta.json            provenance: acorn version, byte sizes, compile time.
 //

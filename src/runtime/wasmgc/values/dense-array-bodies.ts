@@ -7,7 +7,8 @@
  *
  * Whatever does not fit makes the array an ordinary one for good: {@link buildDenseArrayExpose} moves the elements into
  * the table and leaves no sequence behind. The search for an own entry does so on its own when it is asked for an element
- * ({@link buildDenseArrayFind}), so code that knows only the table never misses one.
+ * ({@link buildDenseArrayFind}), so code that knows only the table never misses one. The same holds for an array that is
+ * being filled from its end (`filling-array-bodies.ts`).
  */
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
@@ -28,7 +29,7 @@ import { asOrdinaryObject, ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "
 import { emptyOptionalFields } from "./ordinary-object-storage-bodies.js";
 
 /** The array's own fields, counted from {@link DenseArrayTypes.firstSlot}. */
-const DENSE_ARRAY_SLOT = Object.freeze({ elements: 0, size: 1, lengthEntry: 2 } as const);
+const DENSE_ARRAY_SLOT = Object.freeze({ elements: 0, size: 1, lengthEntry: 2, filling: 3, holes: 4 } as const);
 
 /** The length is a small integer, one more than the last index. */
 export const LARGEST_DENSE_LENGTH = 2 ** 30 - 1;
@@ -42,14 +43,15 @@ export interface DenseArrayTypes {
   readonly firstSlot: number;
 }
 export interface DenseArrayOperations extends DenseArrayTypes {
-  /** {@link buildDenseArrayAppend} and {@link buildIndexFreeChain}. */
+  /** {@link buildDenseArrayAppend}, `buildFillArray` and {@link buildIndexFreeChain}. */
   readonly append: FuncHandle;
+  readonly fill: FuncHandle;
   readonly indexFreeChain: FuncHandle;
 }
-type Definition = { locals: LocalDef[]; body: NeutralInstr[] };
+export type Definition = { locals: LocalDef[]; body: NeutralInstr[] };
 
 const I32: ValType = { kind: "i32" };
-const nullable = (typeIdx: TypeHandle): ValType => ({ kind: "ref_null", typeIdx });
+export const nullable = (typeIdx: TypeHandle): ValType => ({ kind: "ref_null", typeIdx });
 const call = (funcIdx: FuncHandle): NeutralInstr => ({ op: "call", funcIdx });
 const leave: NeutralInstr = { op: "br_if", depth: 0 };
 
@@ -61,6 +63,8 @@ export const denseArraySlots = ({
   { name: "[[Elements]]", type: nullable(elementsTypeIdx), mutable: true },
   { name: "[[Size]]", type: I32, mutable: true },
   { name: "[[LengthEntry]]", type: { kind: "ref" as const, typeIdx: entryTypeIdx }, mutable: false },
+  { name: "[[Filling]]", type: nullable(elementsTypeIdx), mutable: true },
+  { name: "[[Holes]]", type: I32, mutable: true },
 ];
 
 /** `[array] -> [field]`: one of the array's own fields. */
@@ -69,7 +73,11 @@ export const denseArrayField = (d: DenseArrayTypes, field: keyof typeof DENSE_AR
   type: d.arrayTypeIdx,
   field: d.firstSlot + DENSE_ARRAY_SLOT[field],
 });
-const write = (d: DenseArrayTypes, field: "elements" | "size"): NeutralInstr => ({
+/** `[array, field] -> []`: writes it. */
+export const writeDenseArrayField = (
+  d: DenseArrayTypes,
+  field: Exclude<keyof typeof DENSE_ARRAY_SLOT, "lengthEntry">,
+): NeutralInstr => ({
   op: "record.set",
   type: d.arrayTypeIdx,
   field: d.firstSlot + DENSE_ARRAY_SLOT[field],
@@ -125,6 +133,30 @@ export const denseLocals = (d: DenseArrayTypes, first: number) => ({
   ] satisfies LocalDef[],
 });
 
+/**
+ * `otherwise`, which leaves, unless the sequence of a filling array in the local `filling` holds an element at the index in
+ * the local `index`. A null `filling` is that of any other array.
+ */
+export const requireFillingElement = (
+  d: DenseArrayTypes,
+  { filling, index }: { readonly filling: number; readonly index: number },
+  otherwise: NeutralInstr[],
+): NeutralInstr[] => [
+  get(filling),
+  { op: "object.is_null" },
+  ifEmpty(otherwise),
+  get(index),
+  get(filling),
+  { op: "sequence.length" },
+  { op: "i32.ge_u" },
+  ifEmpty(otherwise),
+  get(filling),
+  get(index),
+  { op: "sequence.get", type: d.elementsTypeIdx },
+  { op: "object.is_null" },
+  ifEmpty(otherwise),
+];
+
 /** `(object: ref, key) -> entry`: the answer of the search for an own entry that found none in the table of an array. */
 export function buildDenseArrayFind(
   d: DenseArrayTypes & {
@@ -134,17 +166,27 @@ export function buildDenseArrayFind(
     readonly findOwn: FuncHandle;
   },
 ): Definition {
+  const at = { index: 2, filling: 3 };
+  const array: NeutralInstr[] = [get(0), { op: "object.as", type: d.arrayTypeIdx }];
   return {
-    locals: [],
+    locals: [
+      { name: "index", type: I32 },
+      { name: "filling", type: nullable(d.elementsTypeIdx) },
+    ],
     body: [
       get(1),
       call(d.arrayIndex),
-      get(0),
-      { op: "object.as", type: d.arrayTypeIdx },
+      { op: "i32.wrap_i64" },
+      tee(at.index), // That of no index, -1, is above every size.
+      ...array,
       denseArrayField(d, "size"),
-      { op: "i64.extend_i32_u" },
-      { op: "i64.ge_u" },
-      ifEmpty([{ op: "object.null", type: d.entryTypeIdx }, { op: "return" }]),
+      { op: "i32.ge_u" },
+      ifEmpty([
+        ...array,
+        denseArrayField(d, "filling"),
+        set(at.filling),
+        ...requireFillingElement(d, at, [{ op: "object.null", type: d.entryTypeIdx }, { op: "return" }]),
+      ]),
       get(0),
       call(d.expose),
       get(0),
@@ -154,48 +196,73 @@ export function buildDenseArrayFind(
   };
 }
 
-/** `(object: ref) -> ()`: the elements of a dense array go into its table. Nothing for any other object. */
+/** `(object: ref) -> ()`: the elements of a dense or filling array go into its table. Nothing for any other object. */
 export function buildDenseArrayExpose(
   d: DenseArrayTypes & { readonly indexKey: FuncHandle; readonly defineData: FuncHandle },
 ): Definition {
   const { at, locals } = denseLocals(d, 1);
-  const [size, index] = [3, 4];
+  const [size, index, filling] = [3, 4, 5];
+  const element: NeutralInstr[] = [get(at.elements), get(index), { op: "sequence.get", type: d.elementsTypeIdx }];
+  const forget = (field: "elements" | "filling"): NeutralInstr[] => [
+    get(at.array),
+    { op: "object.null", type: d.elementsTypeIdx },
+    writeDenseArrayField(d, field),
+  ];
   return {
-    locals: [...locals, { name: "size", type: I32 }, { name: "index", type: I32 }],
+    locals: [...locals, { name: "size", type: I32 }, { name: "index", type: I32 }, { name: "filling", type: I32 }],
     body: [
-      {
-        op: "block",
-        blockType: { kind: "empty" },
+      get(0),
+      { op: "object.is", type: d.arrayTypeIdx },
+      { op: "i32.eqz" },
+      ifEmpty([{ op: "return" }]),
+      get(0),
+      { op: "object.as", type: d.arrayTypeIdx },
+      tee(at.array),
+      denseArrayField(d, "size"),
+      set(size),
+      get(at.array),
+      denseArrayField(d, "elements"),
+      tee(at.elements),
+      { op: "object.is_null" },
+      tee(filling),
+      ifEmpty([
+        get(at.array),
+        denseArrayField(d, "filling"),
+        tee(at.elements),
+        { op: "object.is_null" },
+        ifEmpty([{ op: "return" }]),
+        get(at.elements),
+        { op: "sequence.length" },
+        set(size),
+      ]),
+      // From here on the table alone counts, also for the defines below.
+      ...forget("elements"),
+      ...forget("filling"),
+      get(at.array),
+      i32Const(0),
+      writeDenseArrayField(d, "size"),
+      ...counterLoopInstrs<NeutralInstr>({
+        i: index,
+        bound: [get(size)],
         body: [
-          ...requireDense(d, [get(0)], at),
-          get(at.array),
-          denseArrayField(d, "size"),
-          set(size),
-          // From here on the table alone counts, also for the defines below.
-          get(at.array),
-          { op: "object.null", type: d.elementsTypeIdx },
-          write(d, "elements"),
-          get(at.array),
-          i32Const(0),
-          write(d, "size"),
-          ...counterLoopInstrs<NeutralInstr>({
-            i: index,
-            bound: [get(size)],
-            body: [
-              get(0),
-              { op: "value.from_object" },
-              get(index),
-              call(d.indexKey),
-              get(at.elements),
-              get(index),
-              { op: "sequence.get", type: d.elementsTypeIdx },
-              f64Const(FULL_DATA_DESCRIPTOR),
-              call(d.defineData),
-              { op: "drop" },
-            ],
-          }),
+          // A null is a hole in a filling array alone.
+          get(filling),
+          ...element,
+          { op: "object.is_null" },
+          { op: "i32.and" },
+          { op: "i32.eqz" },
+          ifEmpty([
+            get(0),
+            { op: "value.from_object" },
+            get(index),
+            call(d.indexKey),
+            ...element,
+            f64Const(FULL_DATA_DESCRIPTOR),
+            call(d.defineData),
+            { op: "drop" },
+          ]),
         ],
-      },
+      }),
     ],
   };
 }
@@ -257,7 +324,7 @@ export function buildDenseArrayAppend(d: DenseArrayTypes): Definition {
         get(0),
         get(larger),
         tee(elements),
-        write(d, "elements"),
+        writeDenseArrayField(d, "elements"),
       ]),
       get(elements),
       get(size),
@@ -265,7 +332,7 @@ export function buildDenseArrayAppend(d: DenseArrayTypes): Definition {
       { op: "sequence.set", type: d.elementsTypeIdx },
       get(0),
       ...next,
-      write(d, "size"),
+      writeDenseArrayField(d, "size"),
       get(0),
       ...denseLength(d),
       get(size),
@@ -306,7 +373,7 @@ export const dropLastElement = (
   { op: "sequence.set", type: d.elementsTypeIdx },
   get(array),
   get(index),
-  write(d, "size"),
+  writeDenseArrayField(d, "size"),
 ];
 
 /** The dense array in `array` gets the length that `length` pushes, at most {@link LARGEST_DENSE_LENGTH}. Its elements from there on go. */
@@ -330,7 +397,7 @@ export const setDenseLength = (
     { op: "sequence.fill", type: d.elementsTypeIdx },
     get(array),
     ...length,
-    write(d, "size"),
+    writeDenseArrayField(d, "size"),
   ]),
   ...writeDenseLength(d, array, length),
 ];
@@ -503,6 +570,8 @@ export function newArray(
     i32Const(0), // size
     get(entry),
     { op: "object.non_null" },
+    { op: "object.null", type: d.elementsTypeIdx }, // filling
+    i32Const(0), // holes
     { op: "record.new", type: d.arrayTypeIdx },
     { op: "value.from_object" },
   ];

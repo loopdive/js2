@@ -80,7 +80,7 @@ describe("#1058 optional method argument padding", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("recognizes undefined across an overloaded generic array import", async () => {
+  it("recognizes undefined across an overloaded generic array import", async () => {
     const result = await compileMulti(
       {
         "./core.ts": `
