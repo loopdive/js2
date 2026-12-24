@@ -16,13 +16,12 @@ import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { INDEX, VALUE, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { UNPINNED_KEY, unlessUnpinned } from "./dynamic-member-access.js";
-import { primitiveBase, primitiveRead } from "./dynamic-member-reads.js";
+import { getV, primitiveBase } from "./dynamic-member-reads.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   callbackCall,
   getNamed,
   namedKey,
-  type NamedGet,
   realmCall,
   typeError,
   typeErrorAnswer,
@@ -90,32 +89,10 @@ export function root(b: ObjectStaticBuilders) {
   return { key: key.key, stack, instrs: [...key.instrs, ...emptyArray(b, stack)] };
 }
 
-/** (#9046) GetV (§7.3.2) of `read`'s key on `value`, an object or a BigInt, into `result`. */
-function getOffObjectOrBigInt(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  value: IrValueId,
-  read: NamedGet,
-  result: IrValueId,
-): IrInstr[] {
-  const object = holdsObject(b, instr, value);
-  const ofBigInt = { recv: value, key: read.key, kind: "bigint", name: "toJSON" } as const;
-  return [
-    ...object.instrs,
-    b.branch(
-      object.cond,
-      (r) => [realmCall("js.object.get", [value, read.key, value], r)],
-      (r) => primitiveRead(b.memberAccess, instr, ofBigInt, r),
-      result,
-      CARRIER,
-    ),
-  ];
-}
-
 /**
- * Step 2 of Str: `value`, or where it is an object or a BigInt with a callable `toJSON`, that method's answer for `key`. The one
- * built-in `toJSON`, `Date.prototype`'s, is known by identity where the program holds Dates: the realm's function
- * object has no body the dispatcher could call, so it is the named run-time abort.
+ * Step 2 of Str: `value`, or where it is an object or (#9046) a BigInt with a callable `toJSON`, that method's answer
+ * for `key`. The one built-in `toJSON`, `Date.prototype`'s, is known by identity where the program holds Dates: the
+ * realm's function object has no body the dispatcher could call, so it is the named run-time abort.
  */
 function throughToJson(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, key: IrValueId): Step {
   const [method, converted] = [b.fresh(), b.fresh()];
@@ -133,7 +110,7 @@ function throughToJson(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId
   const invoke = builtinMethodChain(b, holdsFamily(b.program, "date") ? [date] : [], source, CARRIER);
   const called: Arm = (r) => [
     ...read.instrs,
-    ...(readsBigInt ? getOffObjectOrBigInt(b, instr, value, read, method) : [read.get]),
+    ...(readsBigInt ? getV(b, instr, value, { key: read.key, name: "toJSON" }, ["bigint"], method) : [read.get]),
     ...callable.instrs,
     b.branch(callable.cond, invoke, itself, r, CARRIER),
   ];

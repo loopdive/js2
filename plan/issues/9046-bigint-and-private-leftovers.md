@@ -30,20 +30,19 @@ Seven test262 files of ES2020 and ES2022 are open for four gaps (CI run of `cbb0
 ## Implementation Plan
 
 1. `throughToJson` (`dynamic-json-stringify.ts`) admits a BigInt where the program holds an object it reads through; the
-   read is `primitiveRead`, as in `invokeThen`.
+   read is `getV`, taken out of `invokeThen`.
 2. `phase1PropertyName` answers the decimal value of a BigInt literal; `propertyKeyFunctionName`, which had that rule and
-   a copy of the others, asks it.
+   a copy of the others, asks it, and so does `propertyKey` of the object patterns.
 3. A for-in head is a name, a call or any other assignment `target`, which `assignForHead` stores as a for-of head does.
    It replaces the head's `throughRecords`: a name the `with` records may hold is such a target.
-4. `private-field-add` and `private-elements-add` answer 0 for an object whose flags say it is not extensible, before
-   they look at its list, so the TypeError of their callers covers it. A proxy is never asked.
+4. `private-field-add` and `private-elements-add` answer 0 for an object whose flags say it is not extensible, so the TypeError of their callers covers it. A proxy is never asked.
 
 Acceptance: the forms agree with node, or for 4 with test262; no test262 file is lost; programs without these forms keep
 their bytes; no second copy of the property name rule and one store for both loop heads.
 
 ## Result
 
-The seven files pass. In a run of 347 test262 files (all of `JSON`, for-in, the class elements that use what changed, and
+Measured on 2026-12-24, on top of #9032: the seven files pass. In a run of 347 test262 files (all of `JSON`, for-in, the class elements that use what changed, and
 a sample of 120 others that hold for-in, BigInt keys or frozen objects), none that passed in the CI run of `cbb0964c`
 is lost. The 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes. 47 more programs, 16 of them writes
 through a for-in head to something the compiler treats as constant, agree with node.

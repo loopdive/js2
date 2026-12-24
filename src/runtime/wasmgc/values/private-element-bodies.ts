@@ -140,7 +140,7 @@ const unlessExtensible = (d: PrivateElementOperands, { holder }: NodeLocals): Ne
   { op: "if", blockType: { kind: "empty" }, then: answer(0) },
 ];
 
-/** `(object, class) -> i32`: gives the object a node of that class evaluation; 0 where it has one. */
+/** `(object, class) -> i32`: gives the object a node of that class evaluation; 0 where it has one or is not extensible. */
 export function buildPrivateElementsAddDefinition(d: PrivateElementOperands): Definition {
   const at = nodeLocals(2);
   return {
@@ -181,7 +181,7 @@ export function buildPrivateFieldFindDefinition(d: PrivateElementOperands): Defi
 
 /**
  * `(object, class, index, count, value) -> i32`: PrivateFieldAdd (§7.3.28) of the private field at `index` of the
- * `count` the class has at that placement; 0 where the object has it.
+ * `count` the class has at that placement; 0 where the object has it or is not extensible.
  */
 export function buildPrivateFieldAddDefinition(d: PrivateElementOperands): Definition {
   const [INDEX, COUNT, VALUE] = [2, 3, 4] as const;

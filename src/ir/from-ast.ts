@@ -11180,10 +11180,10 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   const length = cx.builder.emitCall(plan.len, [keys], i32);
 
   const counterSlot = cx.builder.declareSlot("__forin_i", { kind: "i32" });
-  // The loop keeps the key in a slot of its own only where the head names no binding (`forInHead`).
-  const writesName = head.kind === "target" || named?.target || named?.lexical;
+  // The loop keeps the key in a slot of its own only where the head stores it nowhere else (`forInHead`).
+  const storesElsewhere = head.kind === "target" || named?.target || named?.lexical;
   const loopSlot =
-    named && !writesName
+    named && !storesElsewhere
       ? { name: named.name.text, slot: cx.builder.declareSlot(`__forin_${named.name.text}`, { kind: "externref" }) }
       : undefined;
   cx.builder.emitSlotWrite(counterSlot, cx.builder.emitConst({ kind: "i32", value: 0 }, i32));
@@ -11205,7 +11205,7 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   const headIsDynamicCarrier = !headIsHostString && cx.resolver?.dynamicCarrierIsExternref?.() === true;
   // (#7377) A binding takes the key as the dynamic value it is on the externref-carrier lane; anywhere else the
   // store refuses the externref by name.
-  const keyType = writesName && headIsDynamicCarrier ? irDynamic() : externref;
+  const keyType = storesElsewhere && headIsDynamicCarrier ? irDynamic() : externref;
   if ((named?.lexical || head.kind === "target") && !headIsDynamicCarrier)
     demoteToLegacy("body-shape-rejected", "for-in lexical or target head requires dynamic key representation");
   lowerCountedLoop(stmt, cx, {
@@ -11275,7 +11275,7 @@ function forInKeyStore(
 
 /** A Prepared var uses script or hoisted storage. A with record takes precedence. */
 function forInHead(stmt: ts.ForInStatement, cx: LowerCtx): ForInHead<IdentifierWriteTarget> {
-  const init = stmt.initializer;
+  const init = ts.isVariableDeclarationList(stmt.initializer) ? stmt.initializer : peelParensExpr(stmt.initializer);
   const headName = ts.isVariableDeclarationList(init) ? init.declarations[0]?.name : init;
   if (
     ts.isVariableDeclarationList(init) &&

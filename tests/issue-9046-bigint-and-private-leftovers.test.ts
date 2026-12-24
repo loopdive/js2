@@ -23,7 +23,8 @@ const PROPERTY_NAMES = `
 var a = { 999999999999999999n: true, 1n() { return "bar"; }, get 0x10n() { return 7; } };
 class C { 1n() { return "baz"; } static 2n = 5; 3n = 6; get [4n]() { return 8; } }
 var { 1n: x, 0b10n: y } = { 1: "foo", 2: "two" };
-var out = [Object.keys(a).join(), a["1"](), a[16], new C()[1](), C[2], new C()[3], new C()[4], x, y, a["1"].name, Object.getOwnPropertyNames(C.prototype).join()];
+function pattern({ 1n: p, ...rest }) { var q, { 2n: { 3n: r } } = { 2: { 3: "r" } }; ({ 0x4n: q = 4 } = rest); return [p, q, r, Object.keys(rest)]; }
+var out = [pattern({ 1: "p", 5: 0 }).join(), Object.keys(a).join(), a["1"](), a[16], new C()[1](), C[2], new C()[3], new C()[4], x, y, a["1"].name, Object.getOwnPropertyNames(C.prototype).join()];
 out = out.map(String).join("|");`;
 
 const FOR_IN_HEADS = `
@@ -33,6 +34,8 @@ class P { #k; #j = 0; set all(x) { for (this.#k in x) order.push(this.#k); } get
 var out = [
   attempt(function () { for (o.p in { a: 1, b: 2 }) order.push(o.p); return o.p; }),
   attempt(function () { var i = 0; for (arr[i++] in { x: 1, y: 2 }); return arr + "," + i; }),
+  attempt(function () { var x; for ((x) in { ab: 1, c: 2 }); return x; }),
+  attempt(function (p) { let u = 1; for (((u)) in { d: 1 }); for ((p) in { e: 1 }); return u + p; }),
   attempt(function () { var n, r = []; for ({ length: n } in { xyz: 1, z: 2 }) r.push(n); return r; }),
   attempt(function () { var p = new P(); p.all = { m: 1, n: 1 }; return p.k; }),
   attempt(function () { P.bad({}, { a: 1 }); }),

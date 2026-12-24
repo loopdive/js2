@@ -52,7 +52,10 @@ function privateFieldsBeside(field: PrivateFieldDeclaration): PrivateFieldIndice
 
 const indexConst = (b: IrFunctionBuilder, value: number): IrValueId => b.emitConst({ kind: "i32", value }, I32);
 
-/** PrivateFieldAdd (§7.3.28) of `field` with its initial `value` to `receiver`: a TypeError where it has it already or is not extensible. */
+/**
+ * PrivateFieldAdd (§7.3.28) of `field` with its initial `value` to `receiver`: a TypeError where it has it already or is
+ * not extensible.
+ */
 export function addPrivateField(
   b: IrFunctionBuilder,
   receiver: IrValueId,
