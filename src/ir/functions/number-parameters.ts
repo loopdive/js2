@@ -20,22 +20,27 @@
 import {
   type IdentifierWrite,
   identifierValueSymbol,
+  isNonReferenceName,
   isNumericCompoundAssignment,
+  isStoreTarget,
   skipOuterExpressions,
+  storedValue,
 } from "../../shared/binding-writes.js";
+import { identifierIndex } from "../../shared/callee-name-index.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { everyYieldedValue, yieldsOperandOrSum } from "../analysis/carrier-expression.js";
+import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
-import { isBitwiseOperator, isNumericArithmeticOperator } from "../analysis/operand-admissibility.js";
+import { answersNumber } from "../analysis/number-operations.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { TYPED_ARRAY_CONSTRUCTORS, objectPrototypeConversion } from "../program/builtin-prototype-keys.js";
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import { numberMathCallee } from "../realm/math-method-table.js";
+import { prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { type NamedFunction, callsInSight, passedArguments } from "./calls-in-sight.js";
 import { returnedExpressions } from "./function-body-shape.js";
-import { SUMS, missingShown } from "./missing-element-uses.js";
+import { missingShown } from "./missing-element-uses.js";
 
 /**
  * An element or a conversion method is read off `name`. The realm answers it, and a program holds what that takes only
@@ -52,10 +57,6 @@ function readsRealmMember(name: string, node: ts.Node): boolean {
   return forEachChild(node, (child) => readsRealmMember(name, child)) === true;
 }
 
-const UNSIGNED_SHIFTS: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken,
-  ts.SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken,
-]);
 const NUMBER_ARRAYS: ReadonlySet<string> = new Set(TYPED_ARRAY_CONSTRUCTORS);
 
 /** The parameters of `sources`, all files of the program, that only ever hold a number. */
@@ -78,30 +79,13 @@ export function numberParameters(
       !(declaration && ts.isVariableDeclaration(declaration) && !variableMayBeMore(declaration)) && !isNumber(node)
     );
   });
-  /** A number or `undefined`: ToNumber makes a number of it, and beside a BigInt it throws. */
   const isNumberOrMissing = (value: ts.Expression): boolean =>
     everyYieldedValue(value, (yielded) => !mayBeMore(skipOuterExpressions(yielded)));
 
   const computesNumber = (node: ts.Expression): boolean => {
-    if (ts.isNumericLiteral(node)) return true;
-    if (ts.isPrefixUnaryExpression(node))
-      return node.operator === ts.SyntaxKind.PlusToken
-        ? true
-        : node.operator !== ts.SyntaxKind.ExclamationToken && isNumberOrMissing(node.operand);
-    if (ts.isPostfixUnaryExpression(node)) return isNumberOrMissing(node.operand);
-    if (ts.isBinaryExpression(node)) return binaryIsNumber(node);
     if (ts.isIdentifier(node)) return bindingIsNumber(node);
-    return ts.isCallExpression(node) && callIsNumber(node);
-  };
-  const binaryIsNumber = (node: ts.BinaryExpression): boolean => {
-    const { left, right } = node;
-    const { kind } = node.operatorToken;
-    if (UNSIGNED_SHIFTS.has(kind)) return true;
-    // A BigInt beside a Number throws, so one operand decides.
-    if (isNumericArithmeticOperator(kind) || isBitwiseOperator(kind) || isNumericCompoundAssignment(kind))
-      return isNumberOrMissing(left) || isNumberOrMissing(right);
-    if (SUMS.has(kind)) return isNumberOrMissing(left) && isNumberOrMissing(right);
-    return yieldsOperandOrSum(node) && isNumber(left) && isNumber(right);
+    if (ts.isCallExpression(node)) return callIsNumber(node);
+    return answersNumber(node, { isNumber, isNumberOrMissing });
   };
   const declarationOf = (name: ts.Identifier): ts.Declaration | undefined =>
     identifierValueSymbol(checker, name)?.valueDeclaration;
@@ -111,9 +95,38 @@ export function numberParameters(
     if (ts.isParameter(declaration)) return !parameterMayBeOther(declaration);
     return ts.isVariableDeclaration(declaration) && !variableMayBeOther(declaration);
   };
-  /** The numeric key of an integer names an element, any other one nothing: no prototype is asked for either. */
-  const isTypedArrayElement = ({ expression, argumentExpression, questionDotToken }: ts.ElementAccessExpression) =>
-    !questionDotToken && isTypedArray(skipOuterExpressions(expression)) && isNumber(argumentExpression);
+  /**
+   * The numeric key of an integer names an element, any other one nothing: no prototype is asked for either. (#8993) A
+   * missing key names the property a store under a missing key made.
+   */
+  const isTypedArrayElement = ({ expression, argumentExpression, questionDotToken }: ts.ElementAccessExpression) => {
+    const array = skipOuterExpressions(expression);
+    if (questionDotToken || !isTypedArray(array)) return false;
+    return (
+      isNumber(argumentExpression) ||
+      (isNumberOrMissing(argumentExpression) &&
+        !propertyMayBeMore(declarationOf(array as ts.Identifier) as ts.VariableDeclaration))
+    );
+  };
+  /** The property "undefined" of the typed array may hold something else than a number, or be inherited. */
+  const propertyMayBeMore = solved((declaration: ts.VariableDeclaration): boolean => {
+    const { name } = declaration;
+    const holdsNumber = (use: ts.Identifier): boolean => {
+      const member = use.parent;
+      if (ts.isPropertyAccessExpression(member)) return ["length", "fill"].includes(member.name.text);
+      if (!ts.isElementAccessExpression(member) || member.expression !== use) return use === name;
+      const stored = storedValue(member);
+      return stored ? isNumberOrMissing(stored) : !isStoreTarget(member);
+    };
+    const { text } = name as ts.Identifier;
+    return (
+      (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0 ||
+      !prototypesArePristine("Array", sources, isNumberOrMissing) ||
+      !(identifierIndex(name.getSourceFile()).get(text) ?? []).every(
+        (use) => isNonReferenceName(use) || holdsNumber(use),
+      )
+    );
+  });
   const isTypedArray = (array: ts.Expression): boolean => {
     const declaration = ts.isIdentifier(array) ? declarationOf(array) : undefined;
     if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;

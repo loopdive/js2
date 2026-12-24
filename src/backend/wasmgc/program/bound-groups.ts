@@ -2,13 +2,16 @@
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { HelperLookup, helperLayout } from "./receiver-helper-lookup.js";
 import {
   localGet as get,
   localSet as set,
   localTee as tee,
   i32Const as n,
+  recordGet,
+  nullableRef,
+  globalGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
@@ -16,22 +19,15 @@ import {
   maskOwnDataEntryFlags,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { inspectReceiverSites, savedReceiver } from "./receiver-helper-sites.js";
-import { literalPropertyKey } from "./literal-property-key.js";
+import { inspectReceiverSites, receiverPrologue } from "./receiver-helper-sites.js";
+import { descriptorValueStore, literalPropertyKey } from "./literal-property-key.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
-const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
-  op: "record.get",
-  type: typeIdx,
-  field: fieldIdx,
-});
 const miss: NeutralInstr = { op: "br_if", depth: 0 },
   eqz: NeutralInstr = { op: "i32.eqz" };
 const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
-const obj = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
 const any: ValType = { kind: "anyref" };
-const G = (index: number): PlainInstr => ({ op: "global.get", index });
 function match(
   mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
@@ -74,12 +70,15 @@ export function planGroups(
   slots: NativeReceiverSlots,
   tail: ReturnType<typeof helperLayout>,
   indices: ReadonlyMap<number, number>,
+  replacements: Map<number, readonly number[]>,
+  copies: Map<number, readonly number[]>,
 ) {
   if (!slots.records) return;
+  const prologue = receiverPrologue(mod, slots);
   const plans = new Map<number, number>(),
     cells = new Map<number, number>();
   for (const [index, fn] of mod.functions.entries()) {
-    const receiver = savedReceiver(mod, slots, fn);
+    const receiver = prologue?.(fn)?.index;
     if (receiver === undefined) continue;
     inspectReceiverSites(fn, (ops, i, op) => {
       const site = match(mod, slots, receiver, ops, i, op);
@@ -94,7 +93,8 @@ export function planGroups(
     const functions = [...complete.functions],
       types = [...complete.types];
     let next = indexPhysicalTypes(types).entries.length;
-    const { propMap, propEntry, object } = slots;
+    const { propEntry, object } = slots;
+    const propMap = receiverViewType(slots);
     const helper = new Map<string, number>();
     function add({ keys, pair, target }: NonNullable<ReturnType<typeof match>>): number {
       const id = String([pair, ...keys]);
@@ -117,15 +117,15 @@ export function planGroups(
         { op: "i32.ne" },
         miss,
       ];
-      const store = (cell: number, param: number): NeutralInstr[] => [
+      const store = (cell: number, param: number, key: number): NeutralInstr[] => [
         get(cell),
         get(param),
-        { op: "record.set", type: propEntry, field: PROP_ENTRY_FIELD.value },
+        descriptorValueStore(complete, slots, lookup.ownSlot(key) === cells.get(key) ? key : undefined),
       ];
       const params: ValType[] = Array(p).fill(any);
       const warm = keys.flatMap((key): NeutralInstr[] => [
         get(owner),
-        G(key),
+        globalGet(key),
         ...lookup.resolve({ key }),
         { op: "drop" },
       ]);
@@ -138,17 +138,17 @@ export function planGroups(
             { op: "object.is", type: lookup.receiver },
             eqz,
             miss,
-            G(slots.state),
+            globalGet(slots.state),
             n(BUILTIN_REALM_INITIALIZED),
             { op: "i32.ne" },
             miss,
             get(0),
             { op: "object.as", type: lookup.receiver },
             tee(owner),
-            field(object, OBJECT_FIELD.flags),
+            recordGet(object, OBJECT_FIELD.flags),
             miss,
             get(owner),
-            field(lookup.receiver, lookup.resolved),
+            recordGet(lookup.receiver, lookup.resolved),
             set(layout),
             {
               op: "block",
@@ -157,12 +157,12 @@ export function planGroups(
                 ...check(a, keys[0]!, pair),
                 ...check(b, keys[1]!, true),
                 get(a),
-                field(propEntry, PROP_ENTRY_FIELD.value),
+                recordGet(propEntry, PROP_ENTRY_FIELD.value),
                 tee(prev),
                 { op: "object.is_null" },
                 miss,
-                ...(pair ? store(a, 1) : []),
-                ...store(b, pair ? 2 : prev),
+                ...(pair ? store(a, 1, keys[0]!) : []),
+                ...store(b, pair ? 2 : prev, keys[1]!),
                 get(prev),
                 { op: "return" },
               ],
@@ -171,7 +171,7 @@ export function planGroups(
           ],
         },
         get(0),
-        ...keys.map(G),
+        ...keys.map(globalGet),
         ...(pair ? [get(1), get(2)] : []),
         call(target),
       ];
@@ -182,12 +182,19 @@ export function planGroups(
           typeIdx: next++,
           body,
           exported: false,
-          locals: [obj(lookup.receiver), obj(propMap), obj(propEntry), obj(propEntry), any].map((type, i) => ({
+          locals: [
+            nullableRef(lookup.receiver),
+            nullableRef(propMap),
+            nullableRef(propEntry),
+            nullableRef(propEntry),
+            any,
+          ].map((type, i) => ({
             name: "g" + i,
             type,
           })),
         }) - 1;
       helper.set(id, index);
+      (pair ? replacements : copies).set(index, keys);
       return index;
     }
     for (const [index, receiver] of plans) {

@@ -7,7 +7,6 @@ import {
   siteCountPrefix,
 } from "./property-read-profile.js";
 import { isLocalAccess } from "../../../wasm/model/instruction-walk.js";
-import { shareLocals } from "../../../wasm/physical/shared-locals.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import type { LocalDef } from "../../../wasm/model/instructions.js";
@@ -75,7 +74,7 @@ type Probe = NonNullable<ReturnType<typeof ownDataProbe>>;
 function inlineOwnDataReads(
   fn: WasmFunction<NeutralInstr>,
   parameterCount: number,
-  helper: number,
+  helpers: ReadonlySet<number>,
   probe: Probe,
   rewriteChildren: RewriteChildren,
   nextSite: () => number,
@@ -101,7 +100,7 @@ function inlineOwnDataReads(
         key?.op !== "global.get" ||
         diag?.op !== "i32.const" ||
         call?.op !== "call" ||
-        call.funcIdx !== helper
+        !helpers.has(call.funcIdx)
       ) {
         out.push(rewriteChildren(receiver, rewrite));
         continue;
@@ -161,29 +160,16 @@ function inlineOwnDataReads(
 export interface OwnDataReadSites {
   readonly fast: Block;
   readonly getter: WasmFunction<NeutralInstr>;
-  readonly helper: number;
+  readonly helpers: ReadonlySet<number>;
   readonly owners: ReadonlySet<number>;
   readonly rewriteChildren: RewriteChildren;
-}
-
-/**
- * (#8757) The end of every way through the finalization. Locals share slots only here, because a step before may ask
- * whether a local is written once (`passReceiverArguments`). The profile's fingerprint is taken of the shared form.
- */
-export function shareLocalsAndProfile<M extends PhysicalModuleStorage<NeutralInstr>>(
-  mod: M,
-  training: PropertyReadTrainingRequest<M> | undefined,
-  reads?: OwnDataReadSites,
-): M {
-  const shared = shareLocals(mod);
-  return training ? profileOwnDataReads(shared, training, reads) : shared;
 }
 
 /**
  * Train or apply a profile. One indexed counter array belongs to each training instance;
  * optimized instances have no counters. A module without fused reads has no sites.
  */
-function profileOwnDataReads<M extends PhysicalModuleStorage<NeutralInstr>>(
+export function profileOwnDataReads<M extends PhysicalModuleStorage<NeutralInstr>>(
   fused: M,
   training: PropertyReadTrainingRequest<M>,
   reads?: OwnDataReadSites,
@@ -215,7 +201,16 @@ function profileOwnDataReads<M extends PhysicalModuleStorage<NeutralInstr>>(
   const functions = fused.functions.map((fn, index) => {
     const type = entries[fn.typeIdx]?.definition;
     return reads && probe && reads.owners.has(index) && type?.kind === "func"
-      ? inlineOwnDataReads(fn, type.params.length, reads.helper, probe, reads.rewriteChildren, nextSite, selected, tick)
+      ? inlineOwnDataReads(
+          fn,
+          type.params.length,
+          reads.helpers,
+          probe,
+          reads.rewriteChildren,
+          nextSite,
+          selected,
+          tick,
+        )
       : fn;
   });
   if (request.mode === "use") {

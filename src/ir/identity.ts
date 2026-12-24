@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { strongComponents } from "../shared/contracts/strong-components.js";
 import type {
   IrSourceId,
   IrUnitId,
@@ -179,6 +180,8 @@ export interface BuildIrUnitInventoryOptions {
    * closures as its members are. The initializer of an erased field (`isErasedField`) runs nowhere and has no unit.
    */
   readonly classValues?: boolean;
+  /** (#8855) The sources that own a module-init unit without top-level code (`startup-prologues.ts`). */
+  readonly initializedWithoutCode?: ReadonlySet<ts.SourceFile>;
   /** (#8825) The class declaration that gives a source a module initializer where no other statement does. */
   readonly evaluatedClass?: (sourceFile: ts.SourceFile) => ts.ClassDeclaration | undefined;
   /** (#8894) The modules an `import()` may load: each has a module initializer, for its namespace object at least. */
@@ -461,42 +464,9 @@ function orderSourceKeys<T extends { sourceFile: ts.SourceFile; sourceKey: strin
   const bySourceFile = new Map(lexical.map((source) => [source.sourceFile, source]));
   const requested = (source: T): readonly T[] => sourceDependencies(source, byKey, bySourceFile, options);
   if (options.requestsModule) return moduleEvaluationOrder(lexical, requested);
-  const edges = new Map(lexical.map((source) => [source, [...requested(source)].sort(compareSource)]));
-  const indices = new Map<T, number>();
-  const lowLinks = new Map<T, number>();
-  const stack: T[] = [];
-  const onStack = new Set<T>();
-  const components: T[][] = [];
-  let nextIndex = 0;
-
-  const connect = (source: T): void => {
-    const index = nextIndex++;
-    indices.set(source, index);
-    lowLinks.set(source, index);
-    stack.push(source);
-    onStack.add(source);
-
-    for (const dependency of edges.get(source) ?? []) {
-      if (!indices.has(dependency)) {
-        connect(dependency);
-        lowLinks.set(source, Math.min(lowLinks.get(source)!, lowLinks.get(dependency)!));
-      } else if (onStack.has(dependency)) {
-        lowLinks.set(source, Math.min(lowLinks.get(source)!, indices.get(dependency)!));
-      }
-    }
-
-    if (lowLinks.get(source) !== indices.get(source)) return;
-    const component: T[] = [];
-    for (;;) {
-      const member = stack.pop()!;
-      onStack.delete(member);
-      component.push(member);
-      if (member === source) break;
-    }
-    components.push(component.sort(compareSource));
-  };
-  for (const source of lexical) if (!indices.has(source)) connect(source);
-  return components.flat();
+  return strongComponents(lexical, (source) => [...requested(source)].sort(compareSource)).flatMap((circle) =>
+    circle.sort(compareSource),
+  );
 }
 
 /** The unit kind of a class member with code: `static constructor() {}` is a static method named so (§15.7). */
@@ -764,7 +734,9 @@ class SourceInventoryBuilder {
       startup ??
       firstStaticInitialization ??
       moduleInitExportAssignment(this.sourceFile) ??
-      (this.options.importable?.has(this.sourceFile) ? this.sourceFile.endOfFileToken : undefined);
+      (this.options.initializedWithoutCode?.has(this.sourceFile) || this.options.importable?.has(this.sourceFile)
+        ? this.sourceFile.endOfFileToken
+        : undefined);
     if (anchor) {
       const terminal = this.addTerminalUnit(
         "module-init",

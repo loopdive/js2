@@ -67,7 +67,7 @@ async function main(): Promise<void> {
   if (problem) throw new Error(`${problem}\nrun: node scripts/node-tests/fetch.mjs`);
   const library = new NodeLibrary(CHECKOUT);
   const modules = positionals.length > 0 ? positionals : MODULES;
-  const files = libraryFiles(library, modules);
+  const files = libraryFiles(library, modules).filter(({ standIn }) => !standIn);
   const out = resolve(values.out);
   const list = `${out}.files.txt`;
   mkdirSync(dirname(out), { recursive: true });

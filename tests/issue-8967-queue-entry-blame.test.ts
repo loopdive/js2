@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { predecessorPassed } from "../scripts/auto-park-merge-group-failure.mjs";
 import { BLAME_ANNOTATION_TITLE, errorAnnotation } from "../scripts/lib/regression-annotation.mjs";
 import { blame, queueEntries } from "../scripts/test262-blame-queue-entry.mjs";
 
@@ -62,16 +63,17 @@ describe("#8967 which queue entry lost a test", () => {
   });
 });
 
-describe("#8967 auto-park holds the blamed entry of a shared run", () => {
+describe("auto-park on a run that is not built on main", () => {
   let dir: string;
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "blame-"));
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  /** Parks the red run of PR 2, stacked on PR 1 (not on main); PR 9 is not in the run. */
-  function park(message: string, headOfPr1 = commit(7)) {
+  /** Parks the red run of PR 2, stacked on PR 1 (not on main); PR 9 is not in the run. `known` answers first. */
+  function park(message: string, headOfPr1 = commit(7), known: [string, string][] = []) {
     const answers: [string, string][] = [
+      ...known,
       [
         "actions/runs/5/jobs",
         '{"id":6,"name":"merge","conclusion":"failure","steps":[{"name":"Fail","conclusion":"failure"}]}',
@@ -118,6 +120,48 @@ console.log(${JSON.stringify(answers)}.find(([part]) => args.includes(part))[1])
     expect(park(JSON.stringify([{ ...ENTRIES[0], files: ["@someone"] }]))).toEqual([]);
     expect(park(JSON.stringify([{ ...ENTRIES[0], files: [A] }]), commit(5))).toEqual([]);
     expect(park("not json")).toEqual([]);
+  });
+
+  describe("#9112 a red CI run", () => {
+    const queueRun = `{"head_branch":"gh-readonly-queue/main/pr-2-${commit(1)}","head_sha":"${commit(2)}","event":"merge_group"`;
+    const own = JSON.stringify({ subject: "Merge pull request #2 from loopdive/y", parents: [commit(1), commit(5)] });
+    const ci = (predecessor: string, headOfPr2 = commit(5), name = "CI") =>
+      park("", undefined, [
+        ["actions/workflows/ci.yml/runs", predecessor],
+        ["actions/runs/5 ", `${queueRun},"conclusion":"failure","name":"${name}"}`],
+        [`commits/${commit(2)}`, own],
+        ["pulls/2 ", headOfPr2],
+      ]);
+    const green = '{"status":"completed","conclusion":"success"}';
+
+    it("holds its PR when the entry ahead is green", () => {
+      expect(ci(green)).toEqual([2]);
+    });
+
+    it("holds nobody when the entry ahead is not green, the PR has moved on, or the run may have deferred", () => {
+      for (const conclusion of ["failure", "cancelled"])
+        expect(ci(`{"status":"completed","conclusion":"${conclusion}"}`)).toEqual([]);
+      expect(ci(green, commit(6))).toEqual([]);
+      expect(ci(green, commit(5), "Test262 Sharded")).toEqual([]);
+    });
+
+    it("waits for the entry ahead, but not for ever", async () => {
+      const running = { status: "in_progress", conclusion: null };
+      const runs = [running, null, { status: "completed", conclusion: "success" }];
+      expect(
+        await predecessorPassed(
+          () => runs.shift()!,
+          async () => {},
+        ),
+      ).toBe(true);
+      expect(
+        await predecessorPassed(
+          () => running,
+          async () => {},
+          3,
+        ),
+      ).toBe(false);
+    });
   });
 
   it("writes an annotation GitHub keeps on one line", () => {

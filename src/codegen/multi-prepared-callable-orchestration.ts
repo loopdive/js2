@@ -72,7 +72,6 @@ interface CallablePreflightMember {
 }
 
 type NestedCallableDeclarationMutation = "nested-return-expression" | "nested-binary-right";
-type CallableDeclarationBodyMutation = "1" | NestedCallableDeclarationMutation | "nested-last-return-expression";
 
 function snapshotCallableDeclarationNodes(declaration: ts.FunctionDeclaration): readonly ts.Node[] {
   const nodes: ts.Node[] = [];

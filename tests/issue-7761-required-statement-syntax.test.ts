@@ -80,7 +80,8 @@ describe("#7761 required statement syntax", () => {
     const result = await compile(source, { ...options, emitWat: true });
     expect(result.success, JSON.stringify(result.errors)).toBe(true);
     expect(requiredPreparedEmission(result)).toBeDefined();
-    expect(result.wat).toMatch(/^\s*\(start \d+\)/m);
+    // What does not throw runs while compiling (#9059).
+    expect(/^\s*\(start \d+\)/m.test(result.wat)).toBe(comparison === "!==");
     const execute = () => instantiatePreparedArtifact(result);
     if (comparison === "===") {
       expect(() => runInNewContext(source)).not.toThrow();

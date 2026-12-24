@@ -25,6 +25,7 @@ export function buildHintedDataGet(
   entry: number,
   firstLocal: number,
   foundStatus: () => readonly NeutralInstr[],
+  sourceClosurePrototypeOnly = false,
 ): BuiltinFunctionDefinition {
   const { hashedStringType, stringWrapperType, elementKey } = d;
   const [base, key, map, hash] = [firstLocal, firstLocal + 1, firstLocal + 2, firstLocal + 3];
@@ -123,7 +124,12 @@ export function buildHintedDataGet(
     miss,
     get(hash),
     set(probe),
-    proveHashedOwnAbsence(d, { entry, map, hash, occupiedKey, occupiedHash, probe }, 2),
+    proveHashedOwnAbsence(
+      d,
+      { entry, map, hash, occupiedKey, occupiedHash, probe },
+      2,
+      sourceClosurePrototypeOnly ? 1 : 8,
+    ),
   ];
   const ordinary: NeutralInstr = {
     op: "block",
@@ -154,12 +160,12 @@ export function buildHintedDataGet(
       ...readTable(),
     ],
   };
-  const body: NeutralInstr[] = [ordinary];
+  const body: NeutralInstr[] = sourceClosurePrototypeOnly ? [] : [ordinary];
   const parent = d.entries[0];
   if (parent?.behavior === "function-prototype") {
     // Source closures store own properties in a bag. Its null prototype is not
     // the closure's implicit Function.prototype, whose bag must be read live.
-    const bag = (typeIdx: number): NeutralInstr[] => [
+    const bag = (typeIdx: number, readOwn: boolean): NeutralInstr[] => [
       { op: "record.get", type: typeIdx, field: CLOSURE_BAG_FIELD_IDX },
       { op: "value.to_object" },
       { op: "local.tee", index: base },
@@ -167,7 +173,18 @@ export function buildHintedDataGet(
       { op: "i32.eqz" },
       miss,
       ...rejectIdentityOnly(),
-      ...readTable(),
+      ...(readOwn
+        ? readTable()
+        : [
+            ...objectField(OBJECT_FIELD.props),
+            { op: "local.tee", index: map } as const,
+            { op: "object.is_null" } as const,
+            miss,
+            get(map),
+            { op: "sequence.length" } as const,
+            { op: "i32.eqz" } as const,
+            miss,
+          ]),
     ];
     body.push({
       op: "block",
@@ -184,7 +201,7 @@ export function buildHintedDataGet(
         ...branchOnBuiltinMetadata(d, base),
         get(base),
         { op: "object.as", type: d.rootTypeIdx },
-        ...bag(d.rootTypeIdx),
+        ...bag(d.rootTypeIdx, !sourceClosurePrototypeOnly),
         // (#8121) A generator function's parent is %GeneratorFunction.prototype%, not Function.prototype: the lookup's.
         ...(d.generatorFunctionPrototype !== undefined
           ? [...testBrand(objectField(OBJECT_FIELD.flags), REALM_BRAND.generatorFunction), miss]
@@ -195,7 +212,7 @@ export function buildHintedDataGet(
           : []),
         ...requireAbsent(),
         { op: "global.get", index: parent.singleton },
-        ...bag(parent.typeIdx),
+        ...bag(parent.typeIdx, true),
       ],
     });
   }
@@ -210,5 +227,14 @@ export function buildHintedDataGet(
       { name: "probe", type: { kind: "i32" } },
     ],
     body,
+  };
+}
+
+/** Check only the live Function.prototype bag, after ruling out an own shadow. */
+export function buildSourceClosurePrototypeDataRead(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
+  const hint = buildHintedDataGet(d, 2, 3, () => [], true);
+  return {
+    locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }, ...hint.locals],
+    body: [...hint.body, { op: "value.null" }],
   };
 }
