@@ -167,6 +167,7 @@
         "src/ir/analysis/program-ranges.ts",
         "src/ir/analysis/word-values.ts",
         "src/ir/analysis/word-operations.ts",
+        "src/ir/analysis/function-uses.ts",
         "src/ir/analysis/affine-index.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts"
@@ -15788,6 +15789,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/passes/branch-on-operands.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Move the complete branch-on-operands implementation into the clean ir-passes layer; the contract-only subroot does not complete src/ir/passes."
+    },
+    {
       "path": "src/ir/passes/constant-fold.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -22315,6 +22324,11 @@
     },
     {
       "path": "src/ir/analysis/counter-bounds.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/function-uses.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
