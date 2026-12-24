@@ -51,6 +51,9 @@ Milliseconds per run, node 22 on a shared cloud machine, least of 12 runs, three
 
 These modules grow by 0.2 to 0.4 %, a program that is one long sum of unknown values by 12 to 16 %.
 
+Both changes (#9044, #9048) together against main 0339183a1d, without the open changes to member access: navier-stokes 106 to
+110 ms before, 74 to 75 after; crypto 218 to 219 and 210 to 226; raytrace 62 to 85 and 62 to 63.
+
 ## Review
 
 An agent with fresh context found no wrong result in about 7,000 calls on both backends (labels, `try`, generators, closures,
