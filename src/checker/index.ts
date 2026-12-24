@@ -14,7 +14,8 @@ import { DTS_ENTRY_DECLS_NAME } from "./dts-entrypoint-seeds.js";
 import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } from "./js-collection-inference.js";
 import { buildModuleDecls } from "./node-capability-map.js";
 import { bindRequireResultsAsVariables } from "./ordinary-require.js";
-import { withDeclaredNumbers } from "./declared-numbers.js";
+import { withDeclaredTypes } from "./declared-types.js";
+import type { ProvenDeclaration } from "../shared/contracts/proven-types.js";
 import { inEvaluationOrder } from "./evaluation-order.js";
 import { withFixedWidthTypes } from "./fixed-width-types.js";
 import { programTypeChecker } from "./program-type-checker.js";
@@ -389,8 +390,12 @@ export interface AnalyzeOptions {
   allowJs?: boolean;
   /** Skip semantic diagnostics collection (faster — checker still available for type queries) */
   skipSemanticDiagnostics?: boolean;
-  /** (#8886) The parameters of a graph's files that surely hold numbers; the result's checker types them so. */
-  numberParameters?: (checker: ts.TypeChecker, sources: readonly ts.SourceFile[]) => readonly ts.ParameterDeclaration[];
+  /** (#8886, #9065) What a graph's parameters and results surely hold; the result's checker types them so. */
+  provenTypes?: (
+    checker: ts.TypeChecker,
+    sources: readonly ts.SourceFile[],
+    entry: ts.SourceFile,
+  ) => readonly ProvenDeclaration[];
   /** (#8930) Annotations such as `: i32`, by an alias `type i32 = number`, convert what is stored under them. */
   fixedWidthTypes?: boolean;
   /**
@@ -1284,8 +1289,8 @@ export function analyzeMultiSource(
         ?.resolvedFileName,
   );
 
-  const numbers = analyzeOptions?.numberParameters?.(programTypeChecker(program), userSourceFiles) ?? [];
-  const declared = withDeclaredNumbers(program, compilerHost, numbers);
+  const proven = analyzeOptions?.provenTypes?.(programTypeChecker(program), userSourceFiles, entrySourceFile) ?? [];
+  const declared = withDeclaredTypes(program, compilerHost, proven);
   return {
     sourceFiles: userSourceFiles,
     entryFile: entrySourceFile,

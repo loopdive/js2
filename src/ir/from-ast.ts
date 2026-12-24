@@ -325,7 +325,12 @@ import { irCountedStringAppendSiteIdIsCurrent } from "./strings/counted-string-a
 import { timerArg, timerResult } from "./async/timer-shim-lowering.js";
 import { irBool } from "./numeric/boolean-brand.js";
 import { irTypeIsBoolean } from "./core/types.js";
-import { carrierStringFamily, lowerConcatOperand, lowerPrimitiveToString } from "./strings/primitive-to-string.js";
+import {
+  asNativeString,
+  carrierStringFamily,
+  lowerConcatOperand,
+  lowerPrimitiveToString,
+} from "./strings/primitive-to-string.js";
 import {
   bindingHoldsPrimitive,
   boxVecToDynamic,
@@ -8025,10 +8030,11 @@ function lowerDirectCall(
     // ordinary JavaScript ToNumber boundary. This keeps generic parser loops
     // dynamic at their public edge while allowing numeric helpers to retain
     // their grounded f64 signature.
-    if (argType.kind === "dynamic" && asVal(expected)?.kind === "f64") {
+    if (argType.kind === "dynamic" && asVal(expected)?.kind === "f64")
       argVal = numberRepresentation(cx, argVal, cx.builder);
-      argType = cx.builder.typeOf(argVal);
-    }
+    // (#9065) Only a parameter proven to hold a string takes such an argument (`refuseImplicitDynamicFlows`).
+    else if (expected.kind === "string") argVal = asNativeString(argVal, cx);
+    argType = cx.builder.typeOf(argVal);
     const exactNativeStringBoundary =
       fnctorBoundary !== undefined &&
       i === fnctorBoundary.argumentIndex &&
@@ -10934,20 +10940,13 @@ function coerceReturnValue(value: IrValueId, cx: LowerCtx, sourceExpression?: ts
   // Wasm validation. Demote to legacy (which coerces) — same clean
   // "not in slice" fallback as the dynamic arm above.
   if (declared?.kind === "string") {
-    const actualT = cx.builder.typeOf(value);
-    const isExternShaped = actualT.kind === "dynamic" || asVal(actualT)?.kind === "externref";
-    // (#7106 S1c) A dynamic carrier returned into a native-string result
-    // recovers its string exactly as legacy's return site does
-    // (`coerceType(externref → $AnyString)`): `dyn.string_carrier`. The
-    // selector admits the site only where the capability holds.
-    if (actualT.kind === "dynamic" && cx.resolver?.stringIsExternref?.() !== true) {
-      return cx.builder.emitDynStringCarrier(value);
-    }
-    if (isExternShaped && cx.resolver?.stringIsExternref?.() !== true) {
+    const text = asNativeString(value, cx);
+    if (text !== value) return text;
+    if (asVal(cx.builder.typeOf(value))?.kind === "externref" && cx.resolver?.stringIsExternref?.() !== true) {
       throw new IrUnsupportedError(
         "return-type-legacy-coupling",
         "build",
-        `ir/from-ast: dynamic/externref returned into a native 'string' result needs a checked conversion in ${cx.funcName}`,
+        `ir/from-ast: externref returned into a native 'string' result needs a checked conversion in ${cx.funcName}`,
       );
     }
     return value;
