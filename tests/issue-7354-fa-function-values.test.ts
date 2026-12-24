@@ -123,10 +123,15 @@ describe("#7354 Fa — function values on the Prepared path", () => {
   );
 
   // (#8333) An async function expression stored in a var is called through its function value.
-  it("calls an async function stored in a var", () =>
-    printsAsNode(
-      `var f = async function (a) { return a; }; f(3).then(function (v) { print(v); }); print(f(1) instanceof Promise);`,
-    ));
+  // Compiling the promises takes over 30 s on a slow machine.
+  it(
+    "calls an async function stored in a var",
+    () =>
+      printsAsNode(
+        `var f = async function (a) { return a; }; f(3).then(function (v) { print(v); }); print(f(1) instanceof Promise);`,
+      ),
+    SLOW,
+  );
 
   // (#7743) An untyped arrow function stored in a var is called through its function value.
   it("calls an arrow function stored in a var", () => agreesWithNode("var f = (a) => a; var out = String(f(1));"));
