@@ -552,7 +552,7 @@ function isInOperatorOperandDiagnostic(diag: ts.Diagnostic): boolean {
 /** Warning when codegen handles the construct anyway — by diagnostic code, or by a
  * node-shape predicate for a TypeScript typing stricter than the language it models.
  * Shared by all three collection loops so single-source and multi-file cannot drift. */
-function diagnosticSeverity(diag: ts.Diagnostic, checker: ts.TypeChecker): "warning" | "error" {
+export function diagnosticSeverity(diag: ts.Diagnostic, checker: ts.TypeChecker): "warning" | "error" {
   return DOWNGRADE_DIAG_CODES.has(diag.code) ||
     isGuardedNullablePrimitiveDiagnostic(diag, checker) ||
     isArraySearchElementDiagnostic(diag)
@@ -788,7 +788,7 @@ function runtimeRecGroupDrift(binary: Uint8Array, expected?: RuntimeGroupFingerp
  * compile already failed. `anchor` supplies the source file used to attribute a
  * wasm-opt warning diagnostic (single-source vs multi entry).
  */
-async function applyOptimize(
+export async function applyOptimize(
   result: CompileResult,
   options: CompileOptions,
   anchor: ts.SourceFile,
