@@ -86,11 +86,13 @@ type Allocation = { readonly site: Site; readonly binding: number | undefined };
  * its objects through one forwarding function (`Class.create()`), and records for all of them made it a quarter slower.
  * Below the half, only the large strict constructors allocate records: records for the few known sloppy ones still cost
  * raytrace 5 %.
+ * (#9045) A sealed instance is no record, but the reads that may get one test for records all the same.
  */
 const mostlyKnown = (
   allocations: readonly Allocation[],
+  sealed: number,
   entryOf: (binding: number | undefined) => number | null | undefined,
-): boolean => 2 * allocations.filter(({ binding }) => entryOf(binding) != null).length >= allocations.length;
+): boolean => 2 * allocations.filter(({ binding }) => entryOf(binding) != null).length >= allocations.length + sealed;
 
 // Collect the source closure registrations and allocations together. A closure
 // global can have an undefined placeholder before its single initialization.
@@ -165,7 +167,10 @@ export function specializeRecordAllocations(
     }
   }
   const entryOf = (binding: number | undefined) => (binding === undefined ? undefined : constructors.get(binding));
-  const everywhere = slots.recordsOnly === true && mostlyKnown([...candidates.values()].flat(), entryOf);
+  const { recordsOnly = false, sealedAllocations = 0 } = slots;
+  const everywhere = recordsOnly && mostlyKnown([...candidates.values()].flat(), sealedAllocations, entryOf);
+  // The few records left would give every generic access of the program a cache.
+  if (recordsOnly && !everywhere && sealedAllocations > 0) return;
   const factory = functions.length;
   const eligible = new Map<number, number[] | undefined>();
   const callers = new Set<number>();

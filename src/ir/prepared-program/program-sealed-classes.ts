@@ -9,12 +9,21 @@ import type { PhysicalModuleReservations } from "../../wasm/physical/module-rese
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
 import type { TypeDef } from "../../wasm/model/module-records.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
-import { forEachInstrDeep, type IrBlock } from "../core/nodes.js";
+import { forEachInstrDeep, type IrBlock, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { IrClassShape, IrType } from "../core/types.js";
 import type { PreparedIrFunction } from "../runtime/contracts/prepared.js";
 
 const asyncBodies = (fn: PreparedIrFunction): readonly Pick<IrBlock, "instrs">[] =>
   (fn.asyncRuntime?.states ?? fn.asyncPlan?.states ?? []).map(({ body }) => ({ instrs: body }));
+
+function forEachInstr(
+  functions: readonly PreparedIrFunction[],
+  visit: (instr: IrInstr, fn: PreparedIrFunction) => void,
+): void {
+  for (const fn of functions)
+    for (const { instrs } of [...fn.blocks, ...asyncBodies(fn)])
+      for (const root of instrs) forEachInstrDeep(root, (instr) => visit(instr, fn));
+}
 
 /**
  * Each class the bodies name, a parent before its children, with the first body that names it. Asked of the draft too,
@@ -29,14 +38,24 @@ export function sealedClasses(
     if (shape.parent) add(shape.parent, ownerUnitId);
     found.set(shape.classId, { shape, ownerUnitId });
   };
-  for (const fn of functions)
-    for (const { instrs } of [...fn.blocks, ...asyncBodies(fn)])
-      for (const root of instrs)
-        forEachInstrDeep(root, (instr) => {
-          if (instr.kind === "class.instanceof") add(instr.targetShape, fn.unitId);
-          else if (instr.resultType?.kind === "class") add(instr.resultType.shape, fn.unitId);
-        });
+  forEachInstr(functions, (instr, fn) => {
+    if (instr.kind === "class.instanceof") add(instr.targetShape, fn.unitId);
+    else if (instr.resultType?.kind === "class") add(instr.resultType.shape, fn.unitId);
+  });
   return [...found.values()];
+}
+
+/** The places that make an instance of a constructor. One without a prototype is undefined (`sealed-values.ts`). */
+export function sealedAllocations(functions: readonly PreparedIrFunction[]): number {
+  let count = 0;
+  let noPrototypes = new Set<IrValueId>();
+  let owner: PreparedIrFunction | undefined;
+  forEachInstr(functions, (instr, fn) => {
+    if (fn !== owner) [owner, noPrototypes] = [fn, new Set()];
+    if (instr.kind === "const" && instr.value.kind === "null") noPrototypes.add(instr.result!);
+    else if (instr.kind === "class.new" && !noPrototypes.has(instr.args[0]!)) count++;
+  });
+  return count;
 }
 
 /** One class of the plan: its struct takes the ABI's slot. */
