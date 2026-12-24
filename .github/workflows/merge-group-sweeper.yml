@@ -56,7 +56,9 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
-          sparse-checkout: scripts/queue-test262-batch.mjs
+          sparse-checkout: |
+            scripts/queue-test262-batch.mjs
+            scripts/lib/queue-share.mjs
           sparse-checkout-cone-mode: false
       - name: Recover deferred Test262 prefixes
         env:
