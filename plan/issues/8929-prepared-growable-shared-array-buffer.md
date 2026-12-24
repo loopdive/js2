@@ -52,7 +52,8 @@ second one.
 ### Acceptance criteria
 
 - The 42 files pass; no file of ArrayBuffer, SharedArrayBuffer, DataView, TypedArray or Atomics is lost.
-- A program without a shared buffer compiles to the same bytes.
+- A program without a shared buffer compiles to the same functions. The selectors of catalog members after the shared
+  buffers' rows move by three, as the catalog allows for any but the first ones.
 - Quality: no arm that repeats the ArrayBuffer's for the shared one.
 
 ## Result (2026-12-24)

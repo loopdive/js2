@@ -181,7 +181,7 @@ export const rangeErrorAbove = (
   limit: NeutralInstr[],
   message: string,
 ): NeutralInstr[] => rangeErrorWhere(d, [get(local), ...limit, { op: "f64.convert_i32_s" }, { op: "f64.gt" }], message);
-/** Whether (an i32) the carrier `carrier` pushes has `brand`. */
+/** Whether (an i32, not 0) the carrier `carrier` pushes has `brand`. */
 export const carrierHasBrand = (d: CarrierOperands, carrier: NeutralInstr[], brand: RealmBrand): NeutralInstr[] =>
   testBrand([...carrier, { op: "record.get", type: d.bufferTypeIdx, field: OBJECT_FIELD.flags }], brand);
 /** Whether (an i32) the externref in `local` is a carrier with `brand`. */
