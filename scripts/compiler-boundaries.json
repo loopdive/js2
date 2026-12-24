@@ -32,6 +32,7 @@
         "src/shared/contracts/regexp-global-answer.ts",
         "src/shared/contracts/linear-memory-layout.ts",
         "src/shared/contracts/f64-value-markers.ts",
+        "src/shared/contracts/value-bridge-abi.ts",
         "src/shared/contracts/prepared-validation.ts",
         "src/shared/contracts/native-slots.ts",
         "src/shared/contracts/provided-global-name.ts",
@@ -19763,6 +19764,48 @@
       "path": "src/runtime/host-plain-copy.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
+    },
+    {
+      "path": "src/runtime/value-bridge.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
+      "path": "src/value-bridge-prelude.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Takes the export descriptions as input instead of the TypeScript program."
+    },
+    {
+      "path": "src/value-bridge-helpers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Generated source text only; clean once the compiler layer is active."
+    },
+    {
+      "path": "src/checker/numeric-parameter-use.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with src/checker/oracle.ts, its only dependency beside the TypeScript API."
+    },
+    {
+      "path": "src/value-bridge-exports.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate the TypeScript queries from the generated source text."
+    },
+    {
+      "path": "src/shared/contracts/value-bridge-abi.ts",
+      "state": "clean",
+      "layer": "foundation"
     },
     {
       "path": "src/runtime/host-to-primitive.ts",
