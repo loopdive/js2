@@ -3,7 +3,7 @@
 // (#8852) The fields of a time value are read by library functions the compiler compiles itself.
 import { expect, it } from "vitest";
 import { lowerLibraryFunction } from "../src/ir/self-hosted-ir.js";
-import { CIVIL_FIELD } from "../src/stdlib/date/calendar.js";
+import { CIVIL_DATE } from "../src/stdlib/date/calendar.js";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 600_000;
@@ -59,7 +59,7 @@ var out = parts.join(";");`),
 );
 
 it("divides the day number in i32", () => {
-  const text = JSON.stringify(lowerLibraryFunction(CIVIL_FIELD, () => 0).body, (_key, value) =>
+  const text = JSON.stringify(lowerLibraryFunction(CIVIL_DATE, () => 0).body, (_key, value) =>
     typeof value === "bigint" ? String(value) : value,
   );
   expect(text).toContain('"i32.div_s"');

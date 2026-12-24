@@ -3,23 +3,93 @@
  * A realm row of `native-source-objects.ts` whose algorithm is a library function the compiler compiles itself
  * (`src/stdlib/`), with the functions it calls as the row's own helpers.
  */
-import { F64, type LibraryFunction } from "../../../stdlib/library-function.js";
-import type { FuncHandle } from "../../../wasm/model/instructions.js";
-import type { NeutralFunction } from "../../../wasm/model/neutral-instructions.js";
-import type { NativeSourceObjectOwnHelper, NativeSourceObjectRow } from "./native-source-objects.js";
+import type { NativeStringLayout } from "../../../runtime/wasmgc/values/string-layouts.js";
+import {
+  I32,
+  INT32,
+  TEXT_BUFFER,
+  type LibraryCallee,
+  type LibraryEntry,
+  type LibraryFunction,
+  type LibrarySignature,
+  type LibraryType,
+  type TextOperation,
+} from "../../../stdlib/library-function.js";
+import type { FuncHandle, ValType } from "../../../wasm/model/instructions.js";
+import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
+import { stringLayout } from "./native-builtin-function-requests.js";
+import type {
+  NativeSourceObjectDependencies,
+  NativeSourceObjectOwnHelper,
+  NativeSourceObjectRow,
+} from "./native-source-objects.js";
 
-/** Compiles a library function; `calleeHandle` answers a callee by name. The frontend's, so the realm's owner passes it. */
-export type LowerLibraryFunction = (fn: LibraryFunction, calleeHandle: (name: string) => FuncHandle) => NeutralFunction;
+/**
+ * Compiles a library function; `calleeHandle` answers a callee by name, `textBuffer` the type of the arrays the module's
+ * strings hold. The frontend's, so the realm's owner passes it.
+ */
+export type LowerLibraryFunction = (
+  fn: LibraryFunction,
+  calleeHandle: (name: string) => FuncHandle,
+  textBuffer: () => number,
+) => NeutralFunction;
 
-const signature = ({ params }: LibraryFunction) => ({ params, results: [F64] });
+const signatureOf =
+  (fn: LibrarySignature) => (dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) => {
+    const physical = (type: LibraryType): ValType => {
+      if (type.kind === INT32.kind) return I32;
+      return type.kind === TEXT_BUFFER.kind
+        ? { kind: "ref", typeIdx: stringLayout(tx, dependencies.kernel).nativeStrDataTypeIdx }
+        : type;
+    };
+    return { params: fn.params.map(physical), results: fn.result === null ? [] : [physical(fn.result)] };
+  };
 
-/** The functions of `callees` by name, reserved as `own`; one that `name` does not list is a fault of its source. */
-const calleesOf =
-  ({ name, callees }: LibraryFunction, own: readonly FuncHandle[]) =>
-  (called: string): FuncHandle => {
-    const handle = own[callees.findIndex((callee) => callee.name === called)];
-    if (handle === undefined) throw new Error(`library function ${name} does not list its callee ${called}`);
-    return handle;
+/** What each operation does with its operands on the stack. */
+const TEXT_OPERATIONS: Readonly<Record<TextOperation["operation"], (layout: NativeStringLayout) => NeutralInstr[]>> = {
+  new: ({ nativeStrDataTypeIdx }) => [{ op: "sequence.new_default", type: nativeStrDataTypeIdx }],
+  get: ({ nativeStrDataTypeIdx }) => [{ op: "sequence.get_unsigned", type: nativeStrDataTypeIdx }],
+  set: ({ nativeStrDataTypeIdx }) => [{ op: "sequence.set", type: nativeStrDataTypeIdx }],
+  copy: ({ nativeStrDataTypeIdx: type }) => [{ op: "sequence.copy", to: type, from: type }],
+  of: ({ nativeStrTypeIdx }) => [{ op: "record.new", type: nativeStrTypeIdx }, { op: "value.from_object" }],
+};
+
+const isOperation = (callee: LibraryCallee): callee is TextOperation => "operation" in callee;
+const calledFunctions = ({ callees }: LibraryFunction): readonly LibraryFunction[] =>
+  callees.filter((callee): callee is LibraryFunction => !isOperation(callee));
+
+/** The body of `fn`, whose called functions are reserved as `own`, with the operations it calls in place. */
+const bodyOf =
+  (fn: LibraryFunction) =>
+  (
+    dependencies: NativeSourceObjectDependencies,
+    tx: PhysicalModuleReservations,
+    own: readonly FuncHandle[],
+    lower: LowerLibraryFunction,
+  ): NeutralFunction => {
+    const operations = new Map<FuncHandle, NeutralInstr[]>();
+    const calleeHandle = (called: string): FuncHandle => {
+      const operation = fn.callees.find(
+        (callee): callee is TextOperation => callee.name === called && isOperation(callee),
+      );
+      if (operation === undefined) {
+        const handle = own[calledFunctions(fn).findIndex((callee) => callee.name === called)];
+        if (handle === undefined) throw new Error(`library function ${fn.name} does not list its callee ${called}`);
+        return handle;
+      }
+      // No function has a negative handle.
+      const handle = -1 - fn.callees.indexOf(operation);
+      operations.set(handle, TEXT_OPERATIONS[operation.operation](stringLayout(tx, dependencies.kernel)));
+      return handle;
+    };
+    const { locals, body } = lower(fn, calleeHandle, () => stringLayout(tx, dependencies.kernel).nativeStrDataTypeIdx);
+    const inPlace = (instrs: readonly NeutralInstr[]): NeutralInstr[] =>
+      instrs.flatMap(
+        (instr) => (instr.op === "call" && operations.get(instr.funcIdx)) || rewriteChildren(instr, inPlace),
+      );
+    return { locals, body: operations.size === 0 ? body : inPlace(body) };
   };
 
 const helpers = new Map<LibraryFunction, NativeSourceObjectOwnHelper>();
@@ -30,17 +100,17 @@ export function libraryHelper(fn: LibraryFunction): NativeSourceObjectOwnHelper 
   if (!helper) {
     helper = {
       name: fn.name,
-      signature: signature(fn),
-      needs: fn.callees.map(libraryHelper),
-      body: (_dependencies, _tx, needs, lower) => lower(fn, calleesOf(fn, needs)),
+      signature: signatureOf(fn),
+      needs: calledFunctions(fn).map(libraryHelper),
+      body: bodyOf(fn),
     };
     helpers.set(fn, helper);
   }
   return helper;
 }
 
-export const libraryRow = (fn: LibraryFunction): NativeSourceObjectRow => ({
-  signature: signature(fn),
-  own: fn.callees.map(libraryHelper),
-  body: (_dependencies, _tx, _helpers, own, lower) => lower(fn, calleesOf(fn, own)),
+export const libraryRow = (fn: LibraryEntry): NativeSourceObjectRow => ({
+  signature: { params: fn.params, results: [fn.result] },
+  own: calledFunctions(fn).map(libraryHelper),
+  body: (dependencies, tx, _helpers, own, lower) => bodyOf(fn)(dependencies, tx, own, lower),
 });

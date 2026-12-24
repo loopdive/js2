@@ -124,7 +124,7 @@ export class WordValues {
         return def.op !== "f64.convert_i32_s";
       case "binary":
         if (isWordOperator(def.op)) return false;
-        if (!WORD_ARITHMETIC.has(def.op) || !this.ranges.rangeOf(number)) return true;
+        if (!WORD_ARITHMETIC.has(def.op) || !this.operations.isExact(number)) return true;
         return this.staysNumber(def.lhs) && this.staysNumber(def.rhs);
       default:
         return true;

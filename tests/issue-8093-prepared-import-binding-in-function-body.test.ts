@@ -234,7 +234,11 @@ log = log * 10 + 3;
 
     it("a namespace member call of a function that reads `this` (the namespace object)", async () => {
       const pkg = `export function t() { return this === undefined ? 100 : 200; }`;
-      await expectRefusal(nsRun("pkg.mjs", "return ns.t() + n;"), { "pkg.mjs": pkg }, /passes no namespace object/);
+      await expectRefusal(
+        nsRun("pkg.mjs", "return ns.t() + n;"),
+        { "pkg.mjs": pkg },
+        /namespace object of a module that runs no top-level code/,
+      );
     });
 
     const EARLY_READ = /is read in code that may run before its export is initialized/;
