@@ -66912,6 +66912,37 @@
       },
       "compilerPath": "prepared-ir",
       "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T11:00:17.054Z",
+      "sourceRevision": "3472b1c749e278e5e9177cc88c43b7dfe6b9401d",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 221646.7430826974,
+            "dynamic": 0.20714656179540195
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.06221613193110824,
+            "dynamic": 0.08192396268250615
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.16319453022217764,
+            "dynamic": 0.1833756504607585
+          }
+        }
+      }
     }
   ]
 }
