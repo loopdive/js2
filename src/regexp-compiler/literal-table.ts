@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import {
-  REGEXP_I32_ARRAY_CHUNK,
-  RE_FLAG_D,
-  type CompiledRegExpLiteralTable,
-} from "../runtime/contracts/regexp-bytecode.js";
+import { RE_FLAG_D, type CompiledRegExpLiteralTable } from "../runtime/contracts/regexp-bytecode.js";
 import type { CompiledRegex } from "./bytecode.js";
 import { escapeRegExpPattern } from "./source.js";
 import { compileStaticRegExpPair } from "./static-pair.js";
@@ -48,12 +44,6 @@ export function compileRegExpLiteralTable(
     if ("refusal" in compiled) return { kind: "unsupported" as const, occurrence, detail: compiled.refusal };
     const { flags: bits, prog, classTable, nGroups, nScratch } = compiled.program;
     const captureNames = captureNameTable(compiled.program);
-    if (
-      captureNames.length > REGEXP_I32_ARRAY_CHUNK ||
-      prog.length > REGEXP_I32_ARRAY_CHUNK ||
-      classTable.length > REGEXP_I32_ARRAY_CHUNK
-    )
-      return { kind: "unsupported", occurrence, detail: "RegExp literal exceeds constant-array storage" };
     const selector = rows.length;
     const source = escapeRegExpPattern(pattern);
     rows.push(
