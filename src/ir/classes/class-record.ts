@@ -52,9 +52,11 @@ export const takesClassRecord = (fn: ts.Node, lane: boolean): boolean =>
     usesSuperProperty(fn) ||
     refersToPrivateName(fn, (name) => privateNameDeclaration(name)?.declaringClass === fn.parent));
 
-/** The record slots of the class and its `prototype`. A private method's slot has a `#`, and a field key's is a number. */
-const CLASS_SLOT = "class";
-const PROTOTYPE_SLOT = "prototype";
+/**
+ * The record slots of the home objects: the class, of its static elements, and its `prototype`, of the others. A private
+ * method's slot has a `#`, and a field key's is a number.
+ */
+const HOME_SLOTS: Readonly<Record<ClassPlacement, string>> = { static: "class", instance: "prototype" };
 
 /** Keeps the class in its `record` where it has static private elements or is a home object. */
 export function keepClassOfRecord(
@@ -64,23 +66,23 @@ export function keepClassOfRecord(
   classValue: IrValueId,
 ): void {
   if (privateElements(node).some(isStaticElement) || readsHome(node, "static"))
-    setRecordSlot(b, record, CLASS_SLOT, classValue);
+    setRecordSlot(b, record, HOME_SLOTS.static, classValue);
 }
 
 /** (#8901) Keeps the class's `prototype` in its `record`: the home object of its other elements. */
 export const keepPrototypeOfRecord = (b: IrFunctionBuilder, record: IrValueId, prototype: IrValueId): void =>
-  setRecordSlot(b, record, PROTOTYPE_SLOT, prototype);
+  setRecordSlot(b, record, HOME_SLOTS.instance, prototype);
 
 /** (#8901) The home object of the class's elements of `placement` (§15.4.4 MakeMethod). */
 export const classHome = (b: IrFunctionBuilder, record: IrValueId, placement: ClassPlacement): IrValueId =>
-  recordSlot(b, record, placement === "static" ? CLASS_SLOT : PROTOTYPE_SLOT);
+  recordSlot(b, record, HOME_SLOTS[placement]);
 
 /**
  * The identity under which an object has the private elements of `placement`: the record for those of an instance, the
  * class for the static ones, which it alone has.
  */
 export const privateElementsKey = (b: IrFunctionBuilder, record: IrValueId, placement: ClassPlacement): IrValueId =>
-  placement === "static" ? recordSlot(b, record, CLASS_SLOT) : record;
+  placement === "static" ? classHome(b, record, placement) : record;
 
 /** The part of a member unit's contract {@link takesClassRecord} decides. */
 export const classRecordContract = (fn: ts.Node, lane: boolean): { readonly leadingClassRecord?: true } =>

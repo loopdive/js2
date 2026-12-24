@@ -57,8 +57,18 @@ follows (ECMAScript ToInt32):
 | `NaN`, `Infinity`, `-Infinity` | `0` (so an `i32` division by zero is `0`) |
 | `-0` | `+0` |
 
-Arithmetic between two `i32` operands stays in i32 and wraps on overflow. Plain
+On the current default path, arithmetic between two `i32` operands stays in i32 and wraps on overflow. Plain
 `number` bindings keep full IEEE-754 semantics.
+
+The new compiler path (the IR) takes `i8`, `u8`, `i16`, `u16`, `i32`, `u32`,
+`f32` and `f64` as aliases of `number`, and `i64` and `u64` as aliases of
+`bigint`. There a value is converted when it is stored, and arithmetic stays
+JavaScript's until then: `a * b` of two `i32` is a `number`, and `const c: i32 =
+a * b` means `(a * b) | 0`. A program so means the same as with the conversions
+written out, and can be tested that way in Node. A use that cannot be converted,
+such as an optional parameter or a destructuring assignment into an `i32`, is a
+compile error. A store that names no field is not converted: through a computed
+key (`p[k] = v`), a value of type `any` or `Object.assign`.
 
 ## Why do you not implement your own GC in linear memory?
 

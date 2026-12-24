@@ -36,6 +36,7 @@ import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitRecord, recordSlot, setRecordSlot } from "../objects/realm-record.js";
 import { isDerivedConstructor } from "../../shared/class-syntax.js";
+import { NEW_TARGET } from "../../shared/new-target-reads.js";
 import { instanceInitializerName, runInitializer } from "./class-initializer-units.js";
 import { classRecordName } from "./class-record.js";
 import type { ClassValueResolver } from "./class-values.js";
@@ -46,12 +47,11 @@ const EXTERNAL = irVal({ kind: "externref" });
 const NUMBER = irVal({ kind: "f64" });
 
 /**
- * The scope names of a derived constructor's frame: its heritage, the object `new` made, its new.target, and the record
- * of its `this` binding (`realm-record.ts`).
+ * The scope names of a derived constructor's frame: its heritage, the object `new` made, its {@link NEW_TARGET}, and
+ * the record of its `this` binding (`realm-record.ts`).
  */
 const HERITAGE = "super";
 const NEW_OBJECT = "super.object";
-const FRAME_TARGET = "super.new.target";
 export const THIS_RECORD = "super.this";
 const THIS_SLOT = "this";
 
@@ -59,7 +59,7 @@ const THIS_SLOT = "this";
 const FRAME = [
   [HERITAGE, "__heritage"],
   [NEW_OBJECT, "__new_object"],
-  [FRAME_TARGET, "__new_target"],
+  [NEW_TARGET, "__new_target"],
   [THIS_RECORD, "__this"],
 ] as const;
 

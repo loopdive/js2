@@ -210,6 +210,52 @@ class Ar extends Array { w() { super[2] = 5; super.length = 1; return this.lengt
 class Fr { m() { super.a = 1; } } var fr = Object.preventExtensions(new Fr()); print(t(() => fr.m()));
 class I { [Symbol.iterator]() { return [1, 2][Symbol.iterator](); } get [Symbol.toStringTag]() { return "I"; } } class J extends I { *[Symbol.iterator]() { yield 0; yield* super[Symbol.iterator](); } ts() { return super[Symbol.toStringTag] + super.toString(); } } print([...new J()].join()); print(new J().ts());`,
   ],
+  [
+    "a borrowed method, the order of a store, a super reference as its own key, and homes of a factory's classes (#8947)",
+    `var log = [];
+class A { who() { return "A"; } m(x) { return "A.m" + x + this.n; } static s() { return "S" + this.name; } get g() { return this.tag; } }
+A.prototype.v = "pv";
+class X { who() { return "X"; } }
+class B extends A {
+  constructor() { super(); this.n = 1; this.c = super.m(0); }
+  who() { return super.who(); }
+  recv() { return super.g; }
+  k(name) { return super[name]; }
+  w() { super.own = 4; return Object.prototype.hasOwnProperty.call(this, "own") + ":" + this.own; }
+  viaArrow() { return (() => (() => super.m(2))())(); }
+  static viaArrow() { return (() => super.s())(); }
+}
+var b = new B(), other = { tag: "other", who: B.prototype.who, recv: B.prototype.recv };
+print([b.who(), b.c, b.k("v"), b.k("missing"), b.w(), b.viaArrow(), B.viaArrow(), other.who(), other.recv()].join());
+Object.setPrototypeOf(B.prototype, X.prototype);
+print(b.who() + other.who());
+var key = { toString() { log.push("key"); return "p"; } };
+class P { m() { return super[key]; } put() { super[(log.push("lhs"), key)] = (log.push("rhs"), 2); return this.p; } }
+Object.setPrototypeOf(P.prototype, { p: "found" });
+log.push(new P().m(), new P().put());
+class C extends A { constructor() { super[super()]; } }
+class D extends A { constructor() { super(); this.n = "d"; this.v = super.m(1) + super["m"](2); } }
+log.push(t(() => new C()), new D().v);
+class Del extends A { d() { return delete super.x; } e() { return delete super[(log.push("k"), "x")]; } }
+log.push(t(() => new Del().d()), t(() => new Del().e()), "x" in A.prototype);
+print(log.join());
+function make(n) {
+  return class extends A { constructor() { super(); this.n = n; } m(x) { return "inner>" + super.m(x); } f() { return [1].map((x) => super.m(x)).join(); } };
+}
+var F5 = make(5), F6 = make(6);
+print([new F5().m(0), new F6().f(), new F5().f()].join());
+var o = { __proto__: { m() { return "base" + this.k; } }, k: 1, m() { return "o>" + super.m(); }, a() { return (() => super.m())(); }, d() { delete super.k; } };
+class Beside { m() { return [o.m(), o.a(), t(() => o.d()), o.k].join(); } }
+print(new Beside().m());`,
+  ],
+  [
+    "new.target beside super: none in a member called through super, the outermost class in an arrow's super(…)",
+    `var seen = "unset";
+class A { constructor() { this.t = new.target; } get attr() { seen = new.target; return "attr"; } m() { return new.target; } }
+class B extends A { constructor() { (() => super())(); print(super.attr + seen); print(super.m()); print((() => new.target === this.t)()); } }
+class C extends B {}
+print(new B().t === B); print(new C().t === C);`,
+  ],
 ])(
   "%s",
   (_label, source) =>
@@ -229,8 +275,15 @@ class B extends A {
   order() { return super[(log += "1", { toString() { log += "3"; Object.setPrototypeOf(B.prototype, A2.prototype); return "m"; } })](log += "4"); }
   update() { return super[{ toString() { log += "k"; return "n"; } }]++; }
 }
-var out = [new B().order(), log, log = "", new B().update(), log].join();
-if (out !== "A,134,,NaN,k") throw 1;`;
+class N extends null {
+  get(k) { return super[(log += "g", k)]; }
+  put(k) { super[(log += "l", k)] = (log += "r", 1); }
+}
+var key = { toString() { log += "k"; return "p"; } };
+function name(f) { try { f(); } catch (e) { return e.constructor.name; } }
+var out = [new B().order(), log, log = "", new B().update(), log, log = ""].join();
+out += [name(() => N.prototype.get(key)), name(() => N.prototype.put(key)), log].join();
+if (out !== "A,134,,NaN,k,TypeError,TypeError,glr") throw 1;`;
     expect(await runPrepared(source, runnerOptions())).toBe("returned");
   },
   SLOW,

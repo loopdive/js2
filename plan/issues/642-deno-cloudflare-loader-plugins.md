@@ -1,9 +1,10 @@
 ---
 id: 642
 title: "Deno/Cloudflare loader plugins"
-status: ready
+status: done
+completed: 2026-12-24
 created: 2026-03-19
-updated: 2026-08-28
+updated: 2026-12-24
 priority: low
 feasibility: medium
 reasoning_effort: high
@@ -17,7 +18,7 @@ files:
 ---
 # #642 — Deno/Cloudflare loader plugins
 
-## Status: Deno half done (2026-08-28); Cloudflare half open
+## Status: both halves done
 
 Create loader plugins for transparent js2wasm compilation in Deno Deploy and Cloudflare Workers.
 
@@ -34,7 +35,7 @@ Create loader plugins for transparent js2wasm compilation in Deno Deploy and Clo
   `deno run --allow-read --allow-env main.ts` under Deno 2.9.6 with the
   published `npm:@loopdive/js2@0.70.0` was verified by hand 2026-08-28:
   exact expected output.
-- **Cloudflare: open** — wrangler build plugin that compiles before deploy.
+- **Cloudflare: DONE** — see the end of this file.
 
 ### Approach
 1. Deno: loader module that compiles .ts to .wasm on import (done, see above)
@@ -42,3 +43,11 @@ Create loader plugins for transparent js2wasm compilation in Deno Deploy and Clo
 3. Both: thin JS shell that instantiates the Wasm module
 
 ## Complexity: M
+
+## Cloudflare half done (2026-12-24, #8915)
+
+`examples/cloudflare-worker/` compiles a handler with `--target wasi`; a small
+JavaScript shell starts one instance for each request. Run by hand in workerd
+2026-12-17; `tests/issue-8915-worker-example.test.ts` runs the example's files
+in Node. `wrangler.toml` calls the compiler as its build command and is not
+tested with wrangler. Nothing was deployed.

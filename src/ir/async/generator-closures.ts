@@ -27,6 +27,7 @@ import { unframedGeneratorBody } from "./async-linear-prepare.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef, irUnitFuncRef } from "../callable-bindings.js";
 import { heldType } from "../functions/closure-captures.js";
+import { bindInitializedCell } from "../functions/entry-lexical-cells.js";
 import type { ScopeBinding } from "../from-ast.js";
 import { isFrameViewed } from "../core/frame-forms.js";
 import { liftSourceBody, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
@@ -45,6 +46,8 @@ interface EntryValue {
   readonly value: IrValueId;
   readonly slot: boolean;
   readonly held?: IrType;
+  /** (#8477) The cell that says whether the binding of the entry before this one, of the same name, is initialized. */
+  readonly initialized?: true;
 }
 
 /** The slice of the closure body's lowering context the generator start reads. */
@@ -105,12 +108,17 @@ export function startGeneratorBody<C extends GeneratorClosureContext>(
   const transfer = generatorArguments(cx);
   const selfNames: string[] = [];
   const entry: EntryValue[] = [];
+  const passView = (name: string, value: IrValueId, type: IrType, initialized?: true): void => {
+    const view = cx.builder.emitCoerceToExternref(value, true);
+    entry.push({ name, type: cx.builder.typeOf(view), value: view, slot: false, held: type, initialized });
+  };
   const homes: [string, ScopeBinding][] = [];
   for (const [name, binding] of cx.scope) {
     if (binding.kind === "local" && binding.value === self) selfNames.push(name);
     else if (binding.kind === "local" && isFrameViewed(binding.type)) {
-      const view = cx.builder.emitCoerceToExternref(binding.value, true);
-      entry.push({ name, type: cx.builder.typeOf(view), value: view, slot: false, held: binding.type });
+      passView(name, binding.value, binding.type);
+      const initialized = binding.entry?.initialized;
+      if (initialized !== undefined) passView(name, initialized, cx.builder.typeOf(initialized), true);
     } else if (binding.kind === "local") entry.push({ name, type: binding.type, value: binding.value, slot: false });
     else if (binding.kind === "slot") {
       const type = heldType(binding)!;
@@ -147,7 +155,8 @@ export function startGeneratorBody<C extends GeneratorClosureContext>(
         if (binding.slot) lowering.storeSlot(received, bodyCx);
         else {
           const value = binding.held ? builder.emitFrameHeld(received.value, binding.held) : received.value;
-          scope.set(binding.name, { kind: "local", value, type: binding.held ?? binding.type });
+          if (binding.initialized) bindInitializedCell(binding.name, value, scope);
+          else scope.set(binding.name, { kind: "local", value, type: binding.held ?? binding.type });
         }
       });
       if (lowering.kind === "generator") builder.emitGenStart(fn);

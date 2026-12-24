@@ -43,7 +43,8 @@ export function withLiteralHome<T extends { builder: IrFunctionBuilder; scope: M
 const homeName = ({ parent }: ts.Node): string => (ts.isClassLike(parent) ? classRecordName(parent) : LITERAL_HOME);
 
 /**
- * The bindings of the code around `arrow` that its `super` reads: the home of a property and the `this`; for `super(…)` the frame of its derived constructor and what runs the class's instance initializer.
+ * The bindings of the code around `arrow` that its `super` reads: for a property its home and the `this`, for `super(…)`
+ * the frame of its derived constructor and what runs the class's instance initializer.
  */
 export function superBindings(arrow: ts.ArrowFunction): readonly string[] {
   const element = homeElement(arrow);

@@ -16,7 +16,7 @@ area: ir
 language_feature: classes
 es_edition: ES2015
 goal: standalone-gap
-related: [7840, 8167, 8309, 8336, 8385]
+related: [7840, 8167, 8309, 8336, 8385, 8895, 8947]
 assignee: "ttraenkler/claude-lane-super"
 origin: "Project lead, 2026-12-24: move what the direct code generator does and the IR path does not onto the IR path"
 ---
@@ -69,16 +69,14 @@ Lists and IR runs of this lane (`measure-ir.sh`, standalone, interpreter for `ev
 
 | List | Before | After |
 |---|---|---|
-| gap, 48 files | 0 pass | 41 pass |
-| guard, 120 files | 120 pass (CI at cbb0964c) | 120 pass (27 timed out in the first run on the busy box; all of them passed when run again) |
+| gap, 48 files | 0 pass | 41 pass; 44 pass with main e21fcb2a59 merged |
+| guard, 120 files | 120 pass (CI at cbb0964c) | 120 pass (27 timed out in the first run on the busy box; all of them passed when run again); every third one, 40, with main merged: 40 pass |
 
 What is left of the gap needs other work:
 
 | Files | Stopped by |
 |---|---|
 | 3 × `class/subclass/derived-class-return-override-*-arrow.js` | `extends class {}`: a heritage that makes a function has no unit (#8167) |
-| 2 × `module-code/namespace/internals/super-*.js` | a module namespace as a value (`return ns`) in a class |
-| `new.target/value-via-super-property.js` | a derived class in a program that reads `new.target` (#8167) |
 | `delete/super-property-null-base.js` | `Object.setPrototypeOf(C, null)` on a class: the realm keeps a function's [[Prototype]], a named abort |
 
 `super` in object literals gained what the shared forms bring: updates, compound writes, `delete`, optional calls and
@@ -86,6 +84,10 @@ spread, which #8309 refused. A failed or accessor-crossing write through `super`
 `super.y` where its own object is the receiver called itself without end. The write is now the program's shared [[Set]]
 with a Receiver (`dynamic-object-operations.ts`), as `Reflect.set`'s.
 
-**Bytes.** 140 proving programs (rows 0–44, 300–329, 600–629, 770–804 of `prepared-byte-identity.mts`): no difference.
+#8947 (f35946e3fb) built `super` properties in class members in parallel, on main with #8895. It refused updates, spread
+and arrows over a derived constructor's `super`; taken from it are its test cases and the one map of home slots by
+placement in `class-record.ts`. Its extra file, `new.target/value-via-super-property.js`, needed only #8895.
+
+**Bytes.** Before main was merged, 140 proving programs (rows 0–44, 300–329, 600–629, 770–804 of `prepared-byte-identity.mts`): no difference.
 
 **Not supported, refused by name:** a tagged template through `super`, a `for (super.x in o)` head (as any member there).

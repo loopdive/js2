@@ -6,8 +6,9 @@
 // before and after), its implicit `constructor(...args) { super(...args); }` included, and completes as §10.2.2 says.
 // The derived constructor's [[Prototype]] is its heritage, so its statics, `constructor` lookups and
 // Object.getPrototypeOf agree with node, and `instanceof` calls an inherited `@@hasInstance`; a function's chain walk for
-// a function ends at a named run-time abort. A heritage `super(…)` makes no object of (`Function`) and a program that
-// reads `new.target` stay refused at select. Each compile takes seconds, so the sub-checks are batched.
+// a function ends at a named run-time abort. A heritage `super(…)` makes no object of (`Function`) stays refused at
+// select. Each compile takes seconds, so the sub-checks are batched. `new.target` in a chain of classes is
+// `issue-8895-super-new-target.test.ts`, a `super` property `issue-8901-ir-super-references-in-classes.test.ts`.
 import { afterEach, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
 import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -158,14 +159,7 @@ it.each([
   SLOW,
 );
 
-it.each([
-  ["a dynamic-code heritage", "class A extends Function {}\nnew A();", "extends the realm global `Function`"],
-  [
-    "a derived class in a program that reads new.target",
-    "class B { constructor() { this.t = new.target; } }\nclass C extends B {}\nnew C();",
-    "reads `new.target`, which `super(…)` does not pass on yet",
-  ],
-])(
+it.each([["a dynamic-code heritage", "class A extends Function {}\nnew A();", "extends the realm global `Function`"]])(
   "refuses %s at select",
   async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),
   SLOW,
