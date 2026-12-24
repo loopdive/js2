@@ -377,6 +377,29 @@ module.exports = function (what) {
     expect(runGraphInNode(graph, key)).toBe("b");
   });
 
+  it("takes no file of the machine for a module, in a file that passes require on (#9094)", () => {
+    const root = writeTree({ ...main(`import a from "./a.js";`, `a.v`), script: "#!/bin/sh\necho {\n" });
+    const script = JSON.stringify(join(root, "script"));
+    writeFileSync(
+      join(root, "a.js"),
+      `var name = "fs";\nexports.r = function () { return require(name); };\nvar read = function (file) { return file.length > 0; };\nexports.v = read(${script});`,
+    );
+    const { graph, key } = graphOf(root, "main.mjs");
+    expect(Object.keys(graph.files).filter((file) => file.endsWith("script"))).toEqual([]);
+    expect(runGraphInNode(graph, key)).toBe("true");
+  });
+
+  it("links and misses absolute names of modules, in a file that passes require on (#9094)", () => {
+    const root = writeTree({ ...main(`import a from "./a.js";`, `a`), "b.js": "module.exports = 'b';" });
+    const [held, missing] = ["b.js", "none.js"].map((file) => JSON.stringify(join(root, file)));
+    writeFileSync(
+      join(root, "a.js"),
+      `var load = function (name) { try { return require(name); } catch (error) { return error.code; } };\nmodule.exports = [load(${held}), load(${missing})].join();`,
+    );
+    const { graph, key } = graphOf(root, "main.mjs");
+    expect(runGraphInNode(graph, key)).toBe("b,MODULE_NOT_FOUND");
+  });
+
   it("does not fold a process.env name the file stores into", () => {
     const text = "try { process.env.JS2_X = 'on'; } catch (error) {}\nmodule.exports = process.env.JS2_X;";
     const root = writeTree({ ...main(`import a from "./a.js";`, `a`), "a.js": text });

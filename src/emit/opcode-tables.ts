@@ -54,6 +54,7 @@ const OPCODE = {
   "i64.ge_s": OP.i64_ge_s,
   "i64.ge_u": OP.i64_ge_u,
   "i64.eqz": OP.i64_eqz,
+  "i64.clz": OP.i64_clz,
   "i64.ctz": OP.i64_ctz,
   "i64.and": OP.i64_and,
   "i64.or": OP.i64_or,

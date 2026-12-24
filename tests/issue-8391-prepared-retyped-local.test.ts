@@ -4,8 +4,9 @@
 // value of another known type (`let y = 1; y = "one"`) aborted its function: the store refused with `assignment to "y"
 // (f64) got string`. It now lives on the dynamic carrier; a local whose stores all keep its type stays typed.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { compile, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
-import { abortBodies, agreesWithNode, preparedOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import type { Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
+import { dynamicLocals } from "./helpers/dynamic-locals.js";
+import { abortBodies, agreesWithNode, preparedOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -59,19 +60,11 @@ describe("#8391 a local stored a value of another known type lives on the dynami
   }, 240_000);
 
   it("keeps a local typed whose stores all have its first type", async () => {
-    await yieldToRpc();
     // Names no runtime helper uses for a local: the slots are read from the whole module.
     const source = `function f() { var keptSum = 0; for (var i = 0; i < 3; i++) { keptSum = i * 2; keptSum += 1; } return keptSum; }
       function g() { var retyped = 0; for (var i = 0; i < 3; i++) { retyped = i; if (i === 1) retyped = "s"; } return retyped; }
       function h(c) { let keptUnion = c ? 1 : 2; keptUnion = c ? 3 : 4; return keptUnion; }
       var out = f() + h(true) + g();`;
-    const result = await compile(source, { ...script(), emitWat: true } as Test262CompileOptions);
-    const slots = [...(result.wat ?? "").matchAll(/\(local \$\$slot_(keptSum|keptUnion|retyped) ([^\n]+)\)/g)];
-    // (#7682) `eqref` is the dynamic carrier of a closed module: `projectClosedEqref` narrows its `anyref`.
-    expect(slots.map(([, name, type]) => `${name}:${type}`).sort()).toEqual([
-      "keptSum:i32",
-      "keptUnion:f64",
-      "retyped:eqref",
-    ]);
+    expect(await dynamicLocals(source, ["keptSum", "keptUnion", "retyped"], script())).toEqual(["retyped"]);
   }, 120_000);
 });

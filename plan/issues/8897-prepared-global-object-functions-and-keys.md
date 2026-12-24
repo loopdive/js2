@@ -44,14 +44,15 @@ built-ins, #8143 for `var`s, #8213 for the number functions. This change makes t
 | Part | Where |
 |---|---|
 | the string functions of #8572 among the built-ins stored by name (#8679) | `HELD_GLOBALS` in `builtin-prototype-keys.ts` |
-| names spelled beside the object: also beside a declared alias; one scan with its rules, for built-ins and functions | `global-names-by-key.ts` |
+| names spelled beside the object: also beside a name the program gives the object (#9132); one scan with its rules, for built-ins and functions | `global-names-by-key.ts` |
 | a function declaration whose binding is its property | new `ir/realm/script-function-properties.ts`; module-init's prologue stores the function object, references read the property as a `var`'s do |
 | `with (globalThis)` | `script-var-properties.ts` |
-| a built-in without [[Construct]] as an array's species is the TypeError, not the abort | `dynamic-array-species.ts` |
+| a built-in without [[Construct]] as an array's species is the TypeError, not the abort | on main since #9136, `dynamic-array-species.ts` |
 
 **Names the Script declares.** The object stores no built-in for a name a Script declaration may bind (function, `var`
-with a value, `let`, `class`): its property is the declaration's. A `var X;` without a value leaves the built-in. An alias
-of the object is found by its binding, not its text. An access that reaches such a key aborts by name (`verify(this, "Map")`
+with a value, `let`, `class`), neither for a name beside the object nor (#8762) for one the program writes: its property is the declaration's. A `var X;` without a value leaves the built-in. An alias
+of the object (`var g = this`, #9132's `root = freeSelf || Function("return this")()`) is found by its binding, and by its
+text only where the checker resolves none. An access that reaches such a key aborts by name (`verify(this, "Map")`
 beside `function Map(){}`; main answered it with the built-in's attributes); a program that only passes the name as text runs.
 
 **Two scans stay.** Which functions are properties is asked before the receivers of the calls and the realm's pristine names
@@ -115,5 +116,7 @@ The other 99 call `$262.createRealm()`: they need a second realm.
 - Tests that pinned the old aborts now expect Node's answer or spell the object differently: #7608, #8572, #8679.
 - #8679's three rows of a `var` with a value named like a stored built-in expect the abort at the access, no longer a refusal
   of the program.
+- After the merge with main 9ac24ae032 (#8762, #9132) four rows of #8572 and one of #8754, writes through `var g = globalThis`,
+  compare with Node instead of expecting the abort.
 - Not from this change: five cases of `issue-8301-guarded-function-binding`, one of `issue-7354-str2-to-string` and one of
   `issue-7354-g1-refusals-and-aborts` fail the same way on main 9b3145dd9c.

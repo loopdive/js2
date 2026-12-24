@@ -48,6 +48,9 @@ out += (globalThis.f === f) + f.x + o.f(1, 1) + [1, 2].map(f).join(); f = 4; out
     "the last of two declarations": `function f() { return 1; } function f() { return 2; } out += f() + globalThis.f();`,
     "a write before the declaration's place": `globalThis.f = 1; function f() {} out += typeof f;`,
     "a delete, which fails": `function f() { return 1; } out += delete globalThis.f; out += f();`,
+    "names the program gives the object (#9132)": `var root = null || Function("return this")(), g; g = root; function f() { return 1; } function h() { return 2; }
+var was = [f, h]; root.f = function () { return 3; }; g.h = function () { return 4; }; out += [f(), h(), was[0](), was[1](), root.f === f].join();`,
+    "a local of such a name": `var self = this; function run() { return 1; } function T() { var self = {}; self.run = 5; return self.run; } out += T() + run();`,
     "generators and async functions": `function* g() { yield 1; } async function a() {} out += typeof globalThis.a + typeof this.g + g().next().value;`,
     "its receiver and arguments": `function f() { return typeof this + arguments.length + (arguments.callee === f); } out += f(1) + globalThis.f(1, 2);`,
   });
@@ -85,6 +88,7 @@ describe("#8897 a built-in's name the Script declares", () => {
     "a `var` beside a declared alias": `var g = this; var Map = 7; function rec(o, s) { return s; } out += rec(g, "Map") + Map;`,
     "a local of an alias's name": `var o = this; function rec(o, s) { return s; } function t() { var o = {}; return rec(o, "Promise"); }
 var Promise = 7; out += t() + Promise;`,
+    "a `var` the program writes as a member too (#8762)": `var g = this; function f() { let Map = 1; return Map; } var Set = 7; Set = 8; g.Map = 5; out += Set + typeof Map + f();`,
     "a `var` without a value, which leaves the built-in": `var Map; out += Object.getOwnPropertyDescriptor(this, "Map").value === Map;`,
     "a function's own function, which leaves the built-in": `function t() { function Map() { return "m"; } return Map(); }
 out += t() + (Object.getOwnPropertyDescriptor(this, "Map").value === Map);`,

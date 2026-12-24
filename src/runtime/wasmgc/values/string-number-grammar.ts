@@ -258,19 +258,25 @@ export function emitRadixPrefixParse(
     { op: "local.get", index: L_END },
     { op: "i32.lt_s" },
     { op: "i32.and" },
-    { op: "local.get", index: L_DATA },
-    { op: "local.get", index: L_I },
-    { op: "sequence.get_unsigned", type: strDataTypeIdx },
-    { op: "i32.const", value: C_ZERO },
-    { op: "i32.eq" },
-    { op: "i32.and" },
-    // §7.1.4.1 StringToNumber: 0x/0X → hex, 0o/0O → octal, 0b/0B → binary.
-    // Each arm re-reads data[i+1] and only acts on its prefix letter, so a
-    // non-matching arm is a no-op and control falls through to the next.
+    // (#8959) The read stands behind the bound: `i32.and` reads both sides, and a lone sign leaves i at the end.
     {
       op: "if",
       blockType: { kind: "empty" },
-      then: [...buildArm(C_LC_X, C_UC_X, 16), ...buildArm(C_LC_O, C_UC_O, 8), ...buildArm(C_LC_B, C_UC_B, 2)],
+      then: [
+        { op: "local.get", index: L_DATA },
+        { op: "local.get", index: L_I },
+        { op: "sequence.get_unsigned", type: strDataTypeIdx },
+        { op: "i32.const", value: C_ZERO },
+        { op: "i32.eq" },
+        // §7.1.4.1 StringToNumber: 0x/0X → hex, 0o/0O → octal, 0b/0B → binary.
+        // Each arm re-reads data[i+1] and only acts on its prefix letter, so a
+        // non-matching arm is a no-op and control falls through to the next.
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [...buildArm(C_LC_X, C_UC_X, 16), ...buildArm(C_LC_O, C_UC_O, 8), ...buildArm(C_LC_B, C_UC_B, 2)],
+        },
+      ],
     },
   ];
 }
@@ -327,6 +333,8 @@ export function emitInfinityCheck(
   ];
 }
 
+/** An exponent of ten above it makes a number zero or Infinity, unless its text has as many zeros. */
+const EXPONENT_LIMIT = 100_000_000;
 /** Scan optional exponent `[eE][+-]?digits`, accumulating into L_EXP / L_EXPSIGN. */
 export function emitExponent(
   L_I: number,
@@ -429,14 +437,24 @@ export function emitExponent(
                     { op: "i32.gt_s" },
                     { op: "i32.or" },
                     { op: "br_if", depth: 1 },
+                    // Past the limit a further digit changes no double, and the i32 would wrap around.
                     { op: "local.get", index: L_EXP },
-                    { op: "i32.const", value: 10 },
-                    { op: "i32.mul" },
-                    { op: "local.get", index: L_C },
-                    { op: "i32.const", value: C_ZERO },
-                    { op: "i32.sub" },
-                    { op: "i32.add" },
-                    { op: "local.set", index: L_EXP },
+                    { op: "i32.const", value: EXPONENT_LIMIT },
+                    { op: "i32.lt_s" },
+                    {
+                      op: "if",
+                      blockType: { kind: "empty" },
+                      then: [
+                        { op: "local.get", index: L_EXP },
+                        { op: "i32.const", value: 10 },
+                        { op: "i32.mul" },
+                        { op: "local.get", index: L_C },
+                        { op: "i32.const", value: C_ZERO },
+                        { op: "i32.sub" },
+                        { op: "i32.add" },
+                        { op: "local.set", index: L_EXP },
+                      ],
+                    },
                     { op: "local.get", index: L_I },
                     { op: "i32.const", value: 1 },
                     { op: "i32.add" },

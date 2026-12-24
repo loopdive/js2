@@ -71,10 +71,10 @@ export function isLetOrConstDeclarationList(list: ts.VariableDeclarationList): b
  * - `"statement-and-for-heads"`: `var` statements and `for (;;)` heads (legacy, the ordinary selector and the
  *   ordinary integration);
  * - `"with-for-in-of-heads"`: also a `for (var k in o)` head with one identifier declaration and no initializer, and
- *   (#8115) any `for (var … of o)` head, a pattern's too (the Prepared producer, whose for-in and for-of lowerings
- *   write each step's value into those script vars), a list in a `with` body, and (#8299) a list in a catch block that
- *   redeclares the catch's simple parameter (B.3.5) by identifiers or in a for-of head, whose writes of that name the
- *   Prepared lowering resolves to the parameter (`namesSimpleCatchParameter`).
+ *   (#8115) any head `isStoringVarHeadList` takes (the Prepared producer, whose for-in and for-of lowerings write each
+ *   step's value into those script vars), a list in a `with` body, and (#8299) a list in a catch block that redeclares
+ *   the catch's simple parameter (B.3.5) by identifiers or in such a head, whose writes of that name the Prepared
+ *   lowering resolves to the parameter (`namesSimpleCatchParameter`).
  *
  * The model also names its pipeline where the two differ in what they own: (#7685) only the Prepared producer's IR
  * owns an ES module's storage, so only under its model do a module's nested lists bind module-init globals
@@ -125,7 +125,7 @@ export function isModuleInitVarList(node: ts.Node | undefined, model: ScriptVarM
   if (
     !ts.isVariableStatement(owner) &&
     !(ts.isForStatement(owner) && owner.initializer === node) &&
-    !(model === "with-for-in-of-heads" && (isPlainForInHead(owner, node) || isForOfVarHeadList(node)))
+    !(model === "with-for-in-of-heads" && (isPlainForInHead(owner, node) || isStoringVarHeadList(node)))
   )
     return false;
   for (let container: ts.Node = owner.parent; !ts.isSourceFile(container); container = container.parent) {
@@ -142,13 +142,14 @@ export function isModuleInitVarList(node: ts.Node | undefined, model: ScriptVarM
   return true;
 }
 
-/** (#8115) Whether `list` is the head of a `for (var … of o)` loop. */
-export function isForOfVarHeadList(list: ts.Node | undefined): list is ts.VariableDeclarationList {
+/** (#8115) Whether `list` is the head of a `for (var … of o)` loop, or the pattern of a `for (var [a] in o)` one. */
+export function isStoringVarHeadList(list: ts.Node | undefined): list is ts.VariableDeclarationList {
   return (
     list !== undefined &&
     ts.isVariableDeclarationList(list) &&
     isVarDeclarationList(list) &&
-    ts.isForOfStatement(list.parent)
+    (ts.isForOfStatement(list.parent) ||
+      (ts.isForInStatement(list.parent) && !ts.isIdentifier(list.declarations[0]!.name)))
   );
 }
 
@@ -263,7 +264,7 @@ function simpleCatchParameter(clause: ts.CatchClause): ts.Identifier | undefined
 
 /**
  * (#8299) Whether the Prepared lowering writes `clause`'s parameter wherever `list` redeclares it: the parameter is
- * simple, and `list` is a for-of head or each declarator naming the parameter is an identifier. Both assign through
+ * simple, and `list` is a storing head or each declarator naming the parameter is an identifier. Both assign through
  * the scope (`namesSimpleCatchParameter`); a pattern declarator's leaf would write the script var's global instead.
  */
 function catchRedeclarationWritesParameter(clause: ts.CatchClause, list: ts.VariableDeclarationList): boolean {
@@ -273,7 +274,7 @@ function catchRedeclarationWritesParameter(clause: ts.CatchClause, list: ts.Vari
     (list.declarations.every(
       (declaration) => ts.isIdentifier(declaration.name) || !bindingNames(declaration.name).includes(parameter),
     ) ||
-      isForOfVarHeadList(list))
+      isStoringVarHeadList(list))
   );
 }
 

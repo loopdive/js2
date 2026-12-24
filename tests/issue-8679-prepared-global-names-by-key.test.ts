@@ -112,7 +112,7 @@ function f() { var JSON = 3; return JSON; } out += f() + typeof own(this, "JSON"
     ["a pattern's var", `var { Map } = { Map: 3 }; out = typeof own(this, "Map").value;`],
     [
       "a write by a name it does not see beside the object",
-      `var g; g = globalThis; set(g, "JSON", 5); out = typeof JSON;`,
+      `(function (g) { set(g, "JSON", 5); })(globalThis); out = typeof JSON;`,
     ],
     ["a computed read beside a var of a built-in", `var k = "JSON"; var JSON = 5; out = typeof globalThis[k];`],
   ])(

@@ -65,21 +65,26 @@ function unlessProxyMade(b: ObjectStaticBuilders, instr: IrInstr, made: Arm, ope
   };
 }
 
-/** Construction by a species of a function the realm made is the abort of `operation`: its [[Call]] is no [[Construct]]. */
-export const abortsBuiltinSpecies =
-  (b: ObjectStaticBuilders, instr: IrInstr, operation: string): Arm =>
-  (r) =>
-    b.abort(instr, `${operation} with a built-in constructor`, r);
-
-/** `ordinary` of the constructor `ctor`, unless it is a function the realm made (no source closure's layout): `builtin`. */
+/**
+ * `ordinary` of the constructor `ctor`, unless it is a function the realm made (no source closure's layout): the
+ * TypeError where that is no constructor, else the run-time abort of `operation`, as the realm's [[Call]] of it is no
+ * [[Construct]].
+ */
 export function unlessBuiltinSpecies(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   ctor: IrValueId,
   ordinary: Arm,
-  builtin: Arm,
+  operation: string,
 ): Arm {
   const operations = b.functionOperations;
+  const builtin = whereConstructor(
+    operations,
+    instr,
+    ctor,
+    (r) => b.abort(instr, `${operation} with a built-in constructor`, r),
+    (r) => typeErrorAnswer(b, instr, "object.constructor[Symbol.species] is not a constructor", r),
+  );
   const fn = operations.program.objects.functions ? whereSourceClosure(operations, ctor, ordinary, builtin) : builtin;
   return (r) =>
     b.answeringProxies.splitKinds(
@@ -107,8 +112,6 @@ export function arraySpeciesCreate(
   result: IrValueId,
 ): IrInstr {
   const ordinary: Arm = (r) => [realmCall("js.object.create-array", [length], r)];
-  const notConstructor: Arm = (r) =>
-    typeErrorAnswer(b, instr, "object.constructor[Symbol.species] is not a constructor", r);
   const whereArrayElse = (ctor: IrValueId, array: Arm, otherwise: Arm): Arm =>
     builtinMethodChain(b, [() => identityTest(b, instr, ARRAY_ID, ctor, array)], otherwise, CARRIER);
   const constructed =
@@ -126,17 +129,13 @@ export function arraySpeciesCreate(
       ];
     };
   const fromSpecies = (ctor: IrValueId): Arm => {
-    const bySpecies = readSpecies(b, instr, ctor, ordinary, (species) => {
-      // (#8897) A built-in without a [[Construct]] (`parseInt`) is the TypeError.
-      const builtin = whereConstructor(
-        b.functionOperations,
-        instr,
+    const bySpecies = readSpecies(b, instr, ctor, ordinary, (species) =>
+      whereArrayElse(
         species,
-        abortsBuiltinSpecies(b, instr, "ArraySpeciesCreate"),
-        notConstructor,
-      );
-      return whereArrayElse(species, ordinary, unlessBuiltinSpecies(b, instr, species, constructed(species), builtin));
-    });
+        ordinary,
+        unlessBuiltinSpecies(b, instr, species, constructed(species), "ArraySpeciesCreate"),
+      ),
+    );
     // (#8108) %Array%'s getter answers %Array% unless the program, which then holds Symbols, redefined it.
     return b.admitted.includes("symbol") ? bySpecies : whereArrayElse(ctor, ordinary, bySpecies);
   };
@@ -157,7 +156,13 @@ export function arraySpeciesCreate(
       ...read.instrs,
       read.get,
       ...b.anyKind(instr, ["undefined", ...objectKinds(b.admitted)], ctor, valid),
-      b.branch(valid, readsSpecies(b) ? defined : ordinary, notConstructor, r, CARRIER),
+      b.branch(
+        valid,
+        readsSpecies(b) ? defined : ordinary,
+        (s) => typeErrorAnswer(b, instr, "object.constructor[Symbol.species] is not a constructor", s),
+        r,
+        CARRIER,
+      ),
     ];
   };
   return b.branch(isArray, fromConstructor, ordinary, result, CARRIER);

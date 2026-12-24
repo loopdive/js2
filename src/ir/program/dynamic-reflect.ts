@@ -28,12 +28,14 @@ import {
 } from "./dynamic-object-statics.js";
 import { withProxies } from "./proxy-dispatch.js";
 import { ordinarySetPrototype, withPrototype } from "./dynamic-set-prototype.js";
-import { reflectConstruct } from "./dynamic-function-operations.js";
+import { constructList, reflectConstruct, type ListConstruct } from "./dynamic-function-operations.js";
 import { withArgumentList } from "./dynamic-function-methods.js";
 import { argumentCount, callWithList, realmConstructorOf, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
-import { IS_OBJECT, objectKinds } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, objectKinds, sharesConverting } from "./dynamic-value-kinds.js";
+import { sharedCall } from "./shared-function-family.js";
+import { CONSTRUCT_LIST_HELPER } from "./to-primitive-variants.js";
 import { proxyConstruct } from "./dynamic-proxy-invocation.js";
 import { computedMemberAccess, type ProxyArms } from "./dynamic-member-access.js";
 
@@ -122,6 +124,26 @@ function withOptional(
   ];
 }
 
+/**
+ * Construct(target, list, newTarget) at `instr`, after the checks. It holds a construction per built-in the program
+ * names, so the program writes it once, as a shared function, unless the call spells the one built-in it constructs.
+ */
+const constructOverList =
+  (b: ObjectStaticBuilders, instr: IrInstr): ListConstruct =>
+  (target, list, newTarget) => {
+    const known = realmConstructorOf(target, b.definitions);
+    return known === undefined && sharesConverting(b.program)
+      ? (r) => [sharedCall(instr, CONSTRUCT_LIST_HELPER, [target, list, newTarget], r, CARRIER)]
+      : constructList(b.functionOperations, instr, target, list, newTarget, constructBuiltin(b, instr, known));
+  };
+
+/** The body of the shared function a call of `CONSTRUCT_LIST_HELPER` stands for. */
+export function constructListFunction(b: ObjectStaticBuilders, call: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
+  const [target, list, newTarget] = call.args as readonly [IrValueId, IrValueId, IrValueId];
+  const builtin = constructBuiltin(b, call, undefined);
+  return constructList(b.functionOperations, call, target, list, newTarget, builtin)(call.result!);
+}
+
 /** §28.1.2 steps 1–6 over `list`, an array-like: newTarget is the target where none is given. */
 function constructOverArrayLike(
   b: ObjectStaticBuilders,
@@ -131,14 +153,14 @@ function constructOverArrayLike(
   newTarget: IrValueId | undefined,
 ): Arm {
   const withList = (then: (list: IrValueId) => Arm) => withArgumentList(b, instr, list, false, then);
-  const builtin = constructBuiltin(b, instr, realmConstructorOf(target, b.definitions));
   return (r) =>
     b.answeringProxies.splitKinds(
       instr,
       target,
       (kind) => kind === "proxy",
       proxyConstruct(b, instr, target, withList, newTarget),
-      () => (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, builtin, s),
+      () => (s) =>
+        reflectConstruct(b.functionOperations, instr, target, newTarget, withList, constructOverList(b, instr), s),
       r,
       CARRIER,
     );

@@ -50,8 +50,11 @@ it("compares signed i31 Numbers and leaves other operands to the ordered JS conv
   expect(helper).toBeDefined();
   expect(helper!.match(/i31\.get_s/g)).toHaveLength(2);
   expect(helper).toContain("i32.sub");
-  const index = functions.indexOf(helper!);
-  expect(result.wat!.match(new RegExp("\\bcall " + index + "(?![0-9])", "g"))).toHaveLength(5);
+  // Every operator tests the sign of the difference; the kinds of two unchanged values may be asked for only once.
+  const compare = functions.find((fn) => fn.startsWith("$compare "))!;
+  expect(compare).toMatch(new RegExp("\\bcall " + functions.indexOf(helper!) + "(?![0-9])"));
+  const signs = [...compare.matchAll(/local\.get \d+\s+i32\.const 0\s+i32\.(\w+)_s\b/g)].map(([, sign]) => sign);
+  expect(signs).toEqual(["lt", "le", "gt", "ge", "lt"]);
   const wasm = new WebAssembly.Module(result.binary as BufferSource);
   const { exports } = new WebAssembly.Instance(wasm);
   (exports.__module_init as (() => void) | undefined)?.();

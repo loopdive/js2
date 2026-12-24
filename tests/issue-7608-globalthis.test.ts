@@ -50,7 +50,7 @@ describe("#7608 — globalThis is the global object", () => {
   );
 
   it.each([
-    ["a function declaration", "function f() {} var g; g = globalThis; var v = g.f;"],
+    ["a function declaration", "function f() {} function read(g) { return g.f; } var v = read(globalThis);"],
     ["a built-in", "var v = globalThis.Array;"],
   ])(
     "ends the read of %s, whose value it does not store (#8897: named beside no spelled object), at the run-time abort",
