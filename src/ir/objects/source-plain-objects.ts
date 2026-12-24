@@ -43,6 +43,7 @@ import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { computedReadKey } from "../realm/realm-member-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
+import { isImportCall } from "../modules/dynamic-imports.js";
 import {
   holdsIteratorFamily,
   holdsRegExpExec,
@@ -941,6 +942,8 @@ function holdWrapper(
 
 /** What an async function's call reaches. */
 const ASYNC_FUNCTION_FAMILIES: readonly RealmFamily[] = ["generator", "function", "promise", "asyncFunction"];
+/** What a coroutine reaches that fails with an error of its own. */
+const FAILING_COROUTINE: readonly RealmFamily[] = [...ASYNC_FUNCTION_FAMILIES, "error"];
 
 /**
  * What a program reaches without an expression that makes it: a module namespace of `lane` has a symbol key, (#8415)
@@ -985,7 +988,10 @@ function coroutineFamilies(node: ts.Node): readonly RealmFamily[] {
   if (isSyncGeneratorFunction(node)) return ["generator", "function"];
   if (isAsyncFunction(node)) return ASYNC_FUNCTION_FAMILIES;
   // (#8722) A module that awaits runs as a coroutine too; its evaluation fails with an Error if it never settles.
-  if (ts.isSourceFile(node)) return suspendsAtAwait(node) ? [...ASYNC_FUNCTION_FAMILIES, "error"] : [];
+  if (ts.isSourceFile(node)) return suspendsAtAwait(node) ? FAILING_COROUTINE : [];
+  // (#8894) An `import()` is one of its own, which lists the attributes of its options in an array.
+  if (isImportCall(node))
+    return node.arguments.length > 1 ? [...FAILING_COROUTINE, "array", "object"] : FAILING_COROUTINE;
   return isAsyncGeneratorFunction(node) ? ["generator", "function", "promise", "asyncGenerator"] : [];
 }
 

@@ -3450,6 +3450,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/dynamic-import-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/async-function-helper.ts",
       "state": "clean",
       "layer": "foundation"
@@ -12720,6 +12725,14 @@
       "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
     },
     {
+      "path": "src/compiler/early-errors/module-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8894",
+      "nextBoundary": "Early errors of import and export names over the AST (#8894); moves with node-checks.ts, which registers it."
+    },
+    {
       "path": "src/compiler/early-errors/node-checks.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -15190,6 +15203,30 @@
       "destination": "frontend-ts",
       "owner": "8093",
       "nextBoundary": "Pure TypeScript-AST export-graph resolver (ResolveExport over the program's source files, #8093/#8164); depends only on ts-api. Move with the frontend inventory when it is split from ir-core."
+    },
+    {
+      "path": "src/ir/modules/dynamic-imports.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8894",
+      "nextBoundary": "Which modules the import() calls of a program load, over its source files (#8894). Moves with module-export-resolution.ts when the frontend is split from ir-core."
+    },
+    {
+      "path": "src/ir/modules/import-call-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8894",
+      "nextBoundary": "Lowers import() and lifts its functions (#8894). Only lowerImportCall reads the AST; the lifted functions move to ir-core with the other shared functions (src/ir/objects/shared-functions.ts)."
+    },
+    {
+      "path": "src/ir/modules/import-attributes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8894",
+      "nextBoundary": "Emits the check of import()'s options (#8894) into the lifted function of import-call-lowering.ts; pure IR construction, moves with it."
     },
     {
       "path": "src/ir/modules/module-namespace-objects.ts",
@@ -20287,6 +20324,14 @@
       "destination": "compiler",
       "owner": "3525-prepared-presentation",
       "nextBoundary": "Separate strict Test262 request capture and frontend analysis from prepared-program orchestration and optional legacy API delegation before compiler-layer activation."
+    },
+    {
+      "path": "src/test262/prepared-importable-modules.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8894",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: replaces an importable module that cannot be linked before the program is compiled (#8894)."
     },
     {
       "path": "src/test262/prepared-dead-bindings.ts",
