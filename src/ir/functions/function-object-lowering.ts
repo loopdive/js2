@@ -20,6 +20,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "../ast-lowering-plans.js";
 import type { IrFunctionMemberClosures } from "./function-member-closure-plan.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
+import { accumulateArray } from "../arrays/array-accumulation.js";
 import { IR_CLOSURE_APPLY_ARGUMENTS, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import { functionInstanceName, propertyKeyFunctionName } from "../../shared/named-evaluation.js";
 import { expectedArgumentCountOfParams } from "../../shared/function-expected-argument-count.js";
@@ -56,7 +57,7 @@ import {
   onPreparedDynamicLane,
   type LaneResolver,
 } from "./prepared-lane.js";
-import { spreadArgumentList, spreadArguments } from "./spread-arguments.js";
+import { spreadArgumentList } from "./spread-arguments.js";
 
 export { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane, type LaneResolver };
 
@@ -558,7 +559,7 @@ export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObject
       `ir/from-ast: dynamic construct spread argument escaped selection (${cx.funcName})`,
     );
   }
-  const { array } = spreadArguments(cx.builder, args, lower);
+  const { array } = accumulateArray(cx.builder, args, lower);
   return cx.builder.emitCall(irRuntimeFuncRef(CONSTRUCT_SPREAD_HELPER), [callee, array], irDynamic())!;
 }
 

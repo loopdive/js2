@@ -21613,6 +21613,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-define-property.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-object-statics.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -22033,6 +22038,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-typed-array-define.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/typed-array-element-keys.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-typed-array-methods.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -22109,6 +22124,14 @@
       "destination": "ir-core",
       "owner": "8217",
       "nextBoundary": "Move template site admission to the frontend and retain frozen template object construction in IR lowering."
+    },
+    {
+      "path": "src/ir/arrays/array-accumulation.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7579",
+      "nextBoundary": "Source lowering of a list with a spread on the Prepared path; moves with from-ast's frontend half."
     },
     {
       "path": "src/ir/arrays/prepared-array-literal.ts",
@@ -23393,6 +23416,16 @@
     },
     {
       "path": "src/ir/program/dynamic-proxy-own-keys.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/proxy-integrity.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/proxy-dispatch.ts",
       "state": "clean",
       "layer": "ir-program"
     },

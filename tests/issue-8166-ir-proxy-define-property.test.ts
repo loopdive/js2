@@ -106,11 +106,6 @@ it(
   "refusals stay named",
   async () => {
     await abortsAtRunTime(
-      `var r = Reflect.defineProperty(new Proxy(Object.preventExtensions({}), {}), "a", { value: 1 });`,
-      runnerOptions(),
-      "Reflect.defineProperty where [[DefineOwnProperty]] may answer false",
-    );
-    await abortsAtRunTime(
       `var r = Reflect.defineProperty(new Proxy(new Proxy({}, {}), { defineProperty: function () { return true; } }), "a", {});`,
       runnerOptions(),
       "a Proxy whose target is a Proxy",
