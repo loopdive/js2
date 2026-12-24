@@ -2,6 +2,7 @@
 import { hasAsyncModifier } from "./promise-delay.js";
 import { ts } from "../../ts-api.js";
 import { isAwaitUsingDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isStaticCtorMethod } from "../../shared/class-syntax.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import type { FrameKind } from "./generator-closures.js";
@@ -82,8 +83,10 @@ export const delegatingFunction = (node: ts.Node): ts.SignatureDeclaration | und
  * object (`leadingFunctionObject`), since a class evaluation makes a new one each time, and whose frame's object
  * `gen.start` makes from it.
  */
-export const isClassFrameMethod = (node: ts.Node): node is ts.MethodDeclaration =>
-  ts.isMethodDeclaration(node) && ts.isClassLike(node.parent) && (isGeneratorFunction(node) || isAsyncFunction(node));
+export const isClassFrameMethod = (node: ts.Node): node is ts.MethodDeclaration | ts.ConstructorDeclaration =>
+  (ts.isMethodDeclaration(node) || isStaticCtorMethod(node)) &&
+  ts.isClassLike(node.parent) &&
+  (isGeneratorFunction(node) || isAsyncFunction(node));
 
 /** (#8038) A `function*` declaration: a top-level one is a unit of its own, with a module home. */
 export const isGeneratorDeclaration = (node: ts.Node): boolean =>

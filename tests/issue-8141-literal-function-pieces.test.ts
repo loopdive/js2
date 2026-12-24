@@ -7,7 +7,8 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
-import { literalDynamicCodeTexts, rejectsLiteralFunctionText } from "../src/ir/eval/literal-dynamic-code.js";
+import { rejectsLiteralFunctionText } from "../src/ir/eval/function-site-texts.js";
+import { literalDynamicCodeTexts } from "../src/ir/eval/literal-dynamic-code.js";
 import { ts } from "../src/ts-api.js";
 
 const options = {
