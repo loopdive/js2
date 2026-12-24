@@ -851,7 +851,8 @@ export function programObjects(
     }
     const written = writtenFamily(node, globals);
     if (written !== undefined) realmFamilies.add(written);
-    if (readsHeldGlobalFunction(node, globals.isPristineGlobal) || readsGlobalFunctionValue(node, globals))
+    // A written "function" is a global function read as a value.
+    if (written === "function" || readsHeldGlobalFunction(node, globals.isPristineGlobal))
       realmFamilies.add("globalFunction");
     if (lane.generatorObjects) {
       coroutineFamilies(node).forEach((family) => realmFamilies.add(family));

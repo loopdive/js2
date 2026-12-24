@@ -52,3 +52,7 @@ Measured on main `1684a0b177`: the four programs of the new test all trap.
 
 The four programs of `tests/issue-9162-global-number-predicates-as-values.test.ts`
 answer as Node does.
+
+Fresh-context review: no wrong answer; direct calls, `Number.isNaN`, `parseInt`
+and `decodeURI` as values compile to the same bytes as before. Its three points
+on form (one group of rungs, one test per node, a comment) are fixed.
