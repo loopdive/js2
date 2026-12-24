@@ -48,6 +48,20 @@ export function capturePreparedJobRequest(options, targetOverride) {
 }
 
 /**
+ * What the prepared compile of a worker job takes beside its request: the goal the metadata states and (#8894) the
+ * fixtures an `import()` of the row may load. A row that is compiled as a single source keeps its own name, which the
+ * specifiers are relative to.
+ */
+export function preparedJobOptions({ inferModuleStrictArguments, dynamicFixtureFiles, entryFile }, fixtureGraph) {
+  const importable = Object.entries(dynamicFixtureFiles ?? {}).filter(([, source]) => source !== null);
+  return {
+    moduleGoal: inferModuleStrictArguments === true,
+    importableModules: Object.fromEntries(importable),
+    ...(fixtureGraph || entryFile === undefined ? {} : { fileName: entryFile }),
+  };
+}
+
+/**
  * The worker's one compile-refusal rule, for both lanes: an unsuccessful result or an error-severity diagnostic.
  * A warning, such as a TypeScript error the compiler tolerates in JS input, does not refuse a compile.
  */

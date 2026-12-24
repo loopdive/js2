@@ -1162,7 +1162,11 @@ function runPipeline(input: PipelineInput): CompileResult {
  * abort-body policy (#7354 U, `ir/control-flow/abort-bodies.ts`) and records its functions.
  */
 export function runPreparedIrPipelinePresentation(
-  input: PipelineInput & Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources">,
+  input: PipelineInput &
+    Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources"> & {
+      /** (#8894) The modules an `import()` of a single-source program may load. */
+      readonly importableModules?: readonly ts.SourceFile[];
+    },
   unlowerableBodies?: AbortBodies,
 ): PreparedIrPipelinePresentationResult {
   const snapshot = { ...input, options: freezePreparedIrValue(input.options) as CompileOptions };
@@ -1211,18 +1215,19 @@ export function runPreparedIrPipelinePresentation(
   };
   const prepared = prepareIrProgramPresentation({
     preparation: {
-      // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names and the sources of its
-      // literal dynamic-code sites.
+      // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names, the modules it may
+      // import and the sources of its literal dynamic-code sites.
       sourceFiles: multiAst?.sourceFiles ?? [
         entryAst.sourceFile,
         ...snapshot.userSourceFiles.filter(isLibrarySource),
+        ...(snapshot.importableModules ?? []),
         ...(snapshot.literalDynamicCodeSources ?? []).map((row) => row.source),
       ],
       entrySource: entryAst.sourceFile,
       checker: entryAst.checker,
       policy: preparedPresentationPolicy(backendOptions.backend, target),
       deferTopLevelInit: options.deferTopLevelInit === true,
-      ...preparedSourceOptions(options, backendOptions),
+      ...preparedSourceOptions(options, backendOptions, entryAst.sourceFile),
       unlowerableBodies,
       literalDynamicCodeSources: snapshot.literalDynamicCodeSources,
     },

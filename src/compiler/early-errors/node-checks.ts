@@ -1780,36 +1780,6 @@ on(
   },
 );
 
-// ── Escaped reserved/contextual keywords in export/import ──────
-// ES spec: It is a SyntaxError if the source text of an IdentifierName
-// in keyword position contains a UnicodeEscapeSequence.
-// Covers: `export { x \u0061s y }`, `export { x as \u0064efault }`,
-//         `export {} \u0066rom "./x"`, etc.
-on([ts.SyntaxKind.ExportDeclaration, ts.SyntaxKind.ImportDeclaration], (ctx, node) => {
-  if (ts.isExportDeclaration(node) || ts.isImportDeclaration(node)) {
-    const nodeStart = node.getStart(ctx.sourceFile);
-    const nodeText = ctx.sourceFile.text.substring(nodeStart, node.end);
-    if (nodeText.includes("\\u")) {
-      ctx.addError(node, "Keyword must not contain escaped characters");
-    }
-  }
-});
-
-on([ts.SyntaxKind.ExportSpecifier], (ctx, node) => {
-  if (ts.isExportSpecifier(node)) {
-    // Check the exported name and the local name for escaped keywords
-    const checkEscape = (n: ts.Identifier | ts.StringLiteral) => {
-      const s = n.getStart(ctx.sourceFile);
-      const raw = ctx.sourceFile.text.substring(s, s + n.text.length + 10);
-      if (raw.includes("\\u")) {
-        ctx.addError(n, "Keyword must not contain escaped characters");
-      }
-    };
-    checkEscape(node.name);
-    if (node.propertyName) checkEscape(node.propertyName);
-  }
-});
-
 // ── import/export in invalid positions ──────────────────────────
 // NOTE: These checks are intentionally REMOVED (#952).
 // Our test262 runner wraps module tests inside `export function test() { try { ... } }`,

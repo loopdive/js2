@@ -22,7 +22,8 @@
  * - A module that awaits and that another module imports; an `await` in a Script, where it is no keyword.
  * - A namespace member call (`ns.f()`) with no direct-call plan.
  * - (#8162) A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`) whose object has no home, or that has an
- *   export with none, or whose exports the reader may read before the exporting module has run, as above.
+ *   export with none, or whose exports the reader may read before the exporting module has run, as above. (#8894) So
+ *   does an `import()` that may answer such an object.
  */
 import { ts } from "../../ts-api.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
@@ -31,6 +32,7 @@ import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { isResolvedBinding, type ExportResolution, type ModuleExports } from "./module-export-resolution.js";
 import { IrUnsupportedError } from "../outcomes.js";
+import { type DynamicImports, isImportCall } from "./dynamic-imports.js";
 import { nodeLocation, type IrPlanningDiagnosticOwner, type IrPlanningIdentityContext } from "../planning-identity.js";
 
 /** The slice of the Prepared lowering plan (`SourceUnitLowering`) the refusals read. */
@@ -50,6 +52,8 @@ export interface ImportRefusalInput {
   readonly moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
   /** The home each binding's declaration has, which a read lowers to. */
   readonly globalByDeclaration: ReadonlyMap<ts.Declaration, unknown>;
+  /** (#8894) What the program's `import()` calls load. */
+  readonly imports: DynamicImports;
   /** The planned direct calls. */
   readonly directCalls: ReadonlyMap<ts.CallExpression, unknown>;
 }
@@ -174,19 +178,16 @@ function readBetween(moduleExports: ModuleExports, declared: ts.ClassDeclaration
   );
 }
 
-/** Refuse an import or a re-export of a name that `ModuleExports` finds no binding for, or more than one. */
-function refuseUnlinkedName(input: RefusalContext, node: ts.Node): void {
+/** Why `node`, an import or a re-export of a name, names no binding or more than one; undefined: it links. */
+export function unlinkedName(moduleExports: ModuleExports, node: ts.Node): string | undefined {
   const imported = ts.isImportSpecifier(node) || (ts.isImportClause(node) && node.name !== undefined);
-  if ((!imported && !ts.isExportSpecifier(node)) || ts.isTypeOnlyImportOrExportDeclaration(node)) return;
+  if ((!imported && !ts.isExportSpecifier(node)) || ts.isTypeOnlyImportOrExportDeclaration(node)) return undefined;
   const resolution = ts.isExportSpecifier(node)
-    ? input.moduleExports.resolve(node.getSourceFile(), node.name.text)
-    : input.moduleExports.importBinding(node);
-  if (resolution === "missing" || resolution === "ambiguous")
-    refuse(
-      input,
-      node,
-      `${imported ? "import" : "export"} of ${node.name!.text} resolves to no binding (${resolution})`,
-    );
+    ? moduleExports.resolve(node.getSourceFile(), node.name.text)
+    : moduleExports.importBinding(node);
+  return resolution === "missing" || resolution === "ambiguous"
+    ? `${imported ? "import" : "export"} of ${node.name!.text} resolves to no binding (${resolution})`
+    : undefined;
 }
 
 /** Refuse what the module comment lists, owned by the unit that holds the refused code (`refuse`). */
@@ -194,7 +195,7 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
   const input: RefusalContext = { ...plan, diagnostic };
   refuseDroppedDefaultExport(input);
   refuseAwaitedModule(input);
-  const { moduleExports, globalByDeclaration, directCalls } = input;
+  const { moduleExports, globalByDeclaration, directCalls, imports } = input;
   const { checker, sourceFiles } = input.input;
   const readsHome = (node: ts.Expression, declaration: ts.Declaration): void => {
     const name = node.getText();
@@ -214,11 +215,14 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     const unevaluated = ts.isExportAssignment(parent) && !evaluated.has(parent);
     const module = moduleExports.moduleOf(namespace.parent.parent.moduleSpecifier);
     if (!module || unevaluated || !moduleExports.readsNamespaceObject(node)) return;
+    readsNamespace(node, module);
+  };
+  const readsNamespace = (node: ts.Expression, module: ts.SourceFile): void => {
     readsHome(node, module);
     const names = moduleExports.exportedNames(module);
     // [[OwnPropertyKeys]] lists the exports in code unit order; the ordinary object lists its indices first.
     if (names.length > 1 && names.some((name) => /^\d+$/.test(name)))
-      refuse(input, node, `${node.text} is the namespace of a module that exports an index`);
+      refuse(input, node, `${node.getText()} is the namespace of a module that exports an index`);
     for (const name of names) {
       const exported = moduleExports.resolve(module, name);
       if (!isResolvedBinding(exported)) refuse(input, node, `export ${name} resolves to no binding (${exported})`);
@@ -263,13 +267,20 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     } else readsHome(node, resolution);
   };
   const visit = (node: ts.Node): void => {
-    refuseUnlinkedName(input, node);
+    const unlinked = unlinkedName(moduleExports, node);
+    if (unlinked) refuse(input, node, unlinked);
     if (ts.isIdentifier(node)) visitIdentifier(node);
+    else if (isImportCall(node))
+      imports.sitesOf
+        .get(node.getSourceFile())
+        ?.targets.flatMap(({ module }) => [module, ...imports.evaluationOrder(module)])
+        .forEach((module) => readsNamespace(node, module));
     else if (ts.isPropertyAccessExpression(node)) {
       const member = moduleExports.namespaceMember(node);
       if (member) visitNamespaceMember(node, member);
     }
     ts.forEachChild(node, visit);
   };
-  for (const sourceFile of sourceFiles) if (ts.isExternalModule(sourceFile)) visit(sourceFile);
+  for (const sourceFile of sourceFiles)
+    if (ts.isExternalModule(sourceFile) || imports.sitesOf.has(sourceFile)) visit(sourceFile);
 }
