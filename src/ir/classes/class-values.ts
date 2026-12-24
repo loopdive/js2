@@ -21,7 +21,9 @@ import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { propertyKeyFunctionName } from "../../shared/named-evaluation.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
-import type { IrDirectCallSignature, ModuleBindingGlobal } from "../ast-lowering-plans.js";
+import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
+import type { ModuleInitResolver } from "../modules/module-init-chunk-lowering.js";
+import { endTdz } from "../realm/throw-reference-error.js";
 import { newTargetContract } from "../functions/this-binding.js";
 import { isClassFrameMethod } from "../async/generator-selection.js";
 import {
@@ -122,9 +124,8 @@ export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHo
   initializerClosure(initializer: ClassInitializer): IrValueId;
   readonly resolver?: NonNullable<FunctionValueHost["resolver"]> &
     ClassValueResolver &
-    LaneResolver & {
-      resolveModuleBinding?(node: ts.Identifier): ModuleBindingGlobal | undefined;
-    };
+    LaneResolver &
+    Pick<ModuleInitResolver, "declarationHome">;
 }
 
 /**
@@ -332,12 +333,12 @@ export function defineElement(
 }
 
 /**
-/**
  * A class statement on the Prepared lane (BindingClassDeclarationEvaluation, §15.7.15): the class's value, then the
  * initialization of its binding. A top-level statement's is its home, where a read of the binding has one
  * (`declarationsReadAsValues`); (#8329) a nested statement's is the binding of its block. (#8336) The one binding is
  * the class's inner name too, so it is initialized before a static field's initializer runs; a definition that such an
- * initializer aborts leaves it initialized. Off the lane the ordinary pipeline's class arms keep the statement.
+ * initializer aborts leaves it initialized. (#8825) Its TDZ slot, which reads outside the class test, ends only after the
+ * definition (`readsInnerClassName`). Off the lane the ordinary pipeline's class arms keep the statement.
  */
 export function lowerClassDeclaration(statement: ts.ClassDeclaration, cx: ClassValueHost): boolean {
   if (!onPreparedDynamicLane(cx.resolver)) return false;
@@ -345,7 +346,8 @@ export function lowerClassDeclaration(statement: ts.ClassDeclaration, cx: ClassV
     defineNamedClass(cx, statement);
     return true;
   }
-  const home = statement.name && cx.resolver!.resolveModuleBinding?.(statement.name);
+  const home = cx.resolver!.declarationHome?.(statement);
   defineClass(cx, statement, undefined, (value) => home && cx.builder.emitGlobalSet(home.globalRef, value));
+  if (home) endTdz(cx.builder, home);
   return true;
 }

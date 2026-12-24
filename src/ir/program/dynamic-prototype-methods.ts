@@ -196,6 +196,8 @@ export interface BuiltinRung {
   readonly thisless?: boolean;
   /** (#8071) The realm itself calls it through a value (a job calls a thenable's `then`), whatever the source reads. */
   readonly realmCalls?: boolean;
+  /** (#8624) No receiver but a string or a String object finds it under its name. */
+  readonly ofString?: true;
   /** (#8142) It has a [[Construct]], which `new` through a value answers (`dynamic-held-constructors.ts`). */
   readonly constructible?: true;
   readonly ids: readonly string[];
@@ -267,13 +269,13 @@ const REGEXP_SYMBOL_ALGORITHMS: Readonly<Record<RegExpSymbolMethod["name"], Algo
 export const heldAsValue = (program: LegalizationProgram, rung: Pick<BuiltinRung, "name" | "realmCalls">): boolean =>
   rung.name === undefined || rung.realmCalls === true || program.objects.methodValues.has(rung.name);
 
-function uncoerced(value: IrValueId, definitions: ReadonlyMap<IrValueId, IrInstr>): IrValueId {
+export function uncoerced(value: IrValueId, definitions: ReadonlyMap<IrValueId, IrInstr>): IrValueId {
   const definition = definitions.get(value);
   return definition?.kind === "coerce.to_externref" ? definition.value : value;
 }
 
 /** The name `call` calls, when it is `o.m(…)`: the dispatcher's call of a [[Get]] of a constant key on its receiver. */
-function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInstr>): string | undefined {
+export function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInstr>): string | undefined {
   const callee = definitions.get(uncoerced(call.args[1]!, definitions));
   if (callee?.kind !== "dyn.member_get" || callee.recv !== uncoerced(call.args[0]!, definitions)) return undefined;
   return constantKeyOf(definitions, callee.key);
@@ -419,7 +421,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(objects.wrappers.has("String")
       ? BUILTIN_RUNG_NAMES.string.map((name) =>
-          identityRung(wrapperMethodId("String", name), (b, call, r) => stringMethod(b, call, name, r), { name }),
+          identityRung(wrapperMethodId("String", name), (b, call, r) => stringMethod(b, call, name, r), {
+            name,
+            ofString: true,
+          }),
         )
       : []),
     ...(holdsFamily(program, "date")
@@ -693,8 +698,14 @@ export function dynamicPrototypeMethodCall(
   const call: BuiltinCall = { instr, callee, receiver, args, radix, detached: name === undefined };
   const atSite = (rung: BuiltinRung): boolean =>
     call.detached ? rung.thisless === true && heldAsValue(b.program, rung) : rung.name === name;
-  const tests = heldBuiltinRungs(b.program)
-    .filter(atSite)
+  // (#8624) A direct string call leaves the site to the receivers that are no string.
+  const readsStringMethod =
+    b.program.stringMethodsArePristine !== true ||
+    b.kinds.kindsOf(receiver).includes("string") ||
+    b.program.objects.mayHoldStringObjects;
+  const held = heldBuiltinRungs(b.program).filter(atSite);
+  const tests = held
+    .filter((rung) => rung.ofString !== true || readsStringMethod || heldAsValue(b.program, rung))
     .map((rung) => () => rung.test(b, call));
   // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
   // The lookup and argument effects have already run; a replacement method uses the original call.
@@ -720,7 +731,8 @@ export function dynamicPrototypeMethodCall(
   if (
     tests.length === 0 &&
     (b.program.objects.functions ||
-      ![...b.program.objects.staticValues].some((value) => nativeObjectStatic(value) === undefined))
+      (held.length === 0 &&
+        ![...b.program.objects.staticValues].some((value) => nativeObjectStatic(value) === undefined)))
   )
     return undefined;
   const otherwise = (r: IrValueId): IrInstr[] => {

@@ -35,7 +35,12 @@
 //     call's return type comes from `callReturnTypes` (same TypeMap),
 //     with arg types validated against the propagated callee param types.
 
-import { emitBindingReferenceError, emitInitializedCheck } from "./realm/throw-reference-error.js";
+import {
+  emitBindingReferenceError,
+  emitInitializedCheck,
+  endTdz,
+  initializeModuleBinding,
+} from "./realm/throw-reference-error.js";
 import {
   coerceIrNumeric,
   coerceIrToNumber,
@@ -58,6 +63,17 @@ import {
 import { lowerArrayTailRead } from "./arrays/array-tail-lowering.js";
 import { carrierOperand, isFunctionObjectValue } from "./functions/function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
+import {
+  bufferInteger,
+  isPresentBufferInteger,
+  lowerBufferInteger,
+  lowerNumberBufferRead,
+  lowerNumberBufferStore,
+  lowerNumberBufferUpdate,
+  type NumberBufferLoweringHost,
+  type NumberBufferResolver,
+} from "./arrays/number-buffer-lowering.js";
+import { holdsIntegers } from "./core/number-buffers.js";
 import { vectorNumberForUser, type VectorNumberResolver } from "./dynamic/vector-number-uses.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
@@ -80,7 +96,6 @@ import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
 import {
   assignedIdentifier,
-  updatedIdentifier,
   isCommaExpression,
   skipOuterExpressions,
   stripParens as peelParensExpr,
@@ -218,10 +233,12 @@ import {
   I32_COMPARE_BINOPS,
   i32IdentityBitwiseOperand,
   i32LiteralValue,
+  type I32SumTerm,
+  i32SumTerms,
   isBitwiseToken,
   isCanonI32Lowerable,
   type IsPromotedI32,
-  isWrapI32Lowerable,
+  isDiscardedValue,
   JS_BITWISE_BINOPS,
   jsBitwiseBinop,
   peelExpr,
@@ -316,6 +333,7 @@ import {
   analyseClosureCaptures,
   bindSharedLocal,
   bindSharedParameters,
+  collectFreeBindings,
   captureArguments,
   declareDynamicSlot,
   heldType,
@@ -388,6 +406,8 @@ import {
   planI32ArrayElements,
   tryLowerVecPush,
 } from "./arrays/array-element-lowering.js";
+import { lowerVectorMethod, type VectorMethodResolver } from "./arrays/vector-method-lowering.js";
+import type { InPlaceContext, InPlaceHost } from "./lowering/in-place-callback-lowering.js";
 import { lowerVecSearchOrJoinCall } from "./array-methods/vec-search-join.js";
 import { emitF64ToNumber, emitUndefinedStringOr, F64_UNDEFINED_BITS } from "./numeric/f64-undefined-marker.js";
 import {
@@ -450,7 +470,14 @@ import {
 } from "./numeric/lattice-param-facts.js";
 import { lowerCheckedCounterLoop, type CounterPlan } from "./control-flow/checked-counter-loop.js";
 import { tryEmitUnrolledReduction } from "./control-flow/reduction-unroll.js";
-import { demoteToLegacy, IrInvariantError, IrUnsupportedError, refuseUnselected } from "./outcomes.js";
+import { collectPotentialStringEncodingWrites } from "./strings/string-encoding-writes.js";
+import {
+  demoteToLegacy,
+  IrInvariantError,
+  type IrUnsupportedCode,
+  IrUnsupportedError,
+  refuseUnselected,
+} from "./outcomes.js";
 import { lowerBigIntLiteral } from "./dynamic/bigint-literal.js";
 import { refuseBigIntDynamicOperand } from "./dynamic/bigint-operand-refusal.js"; // (#7525)
 import {
@@ -581,6 +608,7 @@ import {
 import {
   asVal,
   closureSignatureEquals,
+  IN_BOUNDS,
   irDynamic,
   irTypeEquals,
   irVal,
@@ -621,6 +649,7 @@ import {
   classifyIdentifierRead,
   isGlobalUndefinedRead,
   isTypeofOperand,
+  readsGlobalCarrier,
   unboundIdentifierDetail,
 } from "./bindings/identifier-read.js";
 import { numericCaseTestValue } from "./control-flow/switch-case-tests.js";
@@ -655,7 +684,7 @@ import {
   type IrGeneratorLoweringOptions,
 } from "./async/generator-selection.js";
 import * as generatorClosures from "./async/generator-closures.js";
-import { opensVarScope, parametersOf, type VarScope } from "../shared/var-scopes.js";
+import { parametersOf, type VarScope } from "../shared/var-scopes.js";
 import type { FrameKind } from "./async/generator-closures.js";
 
 interface ResolvedIrVecType {
@@ -1235,8 +1264,7 @@ export interface IrFromAstResolver
   preparedRealmLiteral?(literal: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression): boolean;
   /** (#8382) The array surely has the element when `access` is evaluated. */
   elementExists?(access: ts.ElementAccessExpression): boolean;
-  /** (#8655) `name` holds a proven number vector (#8369): no code sets its `length`, so its elements are all in memory. */
-  isNumberVector?(name: ts.Identifier): boolean;
+  readonly numberVectors?: VectorMethodResolver["numberVectors"] & NumberBufferResolver["numberVectors"];
   /**
    * #3787 checker identity for the global String constructor. JavaScript
    * inputs compiled without lib declarations may leave the identifier
@@ -3233,9 +3261,8 @@ export type ScopeBinding =
  * in a refcell on first use (rebinding `cx.scope` in-place so
  * subsequent outer reads/writes go through the cell).
  */
-interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLoweringPlans {
+interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLoweringPlans, InPlaceContext<LowerCtx> {
   readonly evalValues?: { slot: number; values: ReadonlySet<ts.ExpressionStatement> };
-  readonly builder: IrFunctionBuilder;
   /** Builder identity prevents a main-body proof leaking into lifted/nested bodies. */
   readonly booleanReturnBuilder?: IrFunctionBuilder;
   readonly stringNumericCoercion?: AstToIrOptions["stringNumericCoercion"];
@@ -3540,71 +3567,6 @@ function joinedStringEncodingScope(
   return joined;
 }
 
-type PotentialStringEncodingWrite = {
-  readonly name: string;
-  readonly rhs?: ts.Expression;
-  readonly append: boolean;
-};
-
-/** Collect possible writes in evaluation order, excluding nested functions. */
-function collectPotentialStringEncodingWrites(root: ts.Node): readonly PotentialStringEncodingWrite[] {
-  const writes: PotentialStringEncodingWrite[] = [];
-
-  const visit = (node: ts.Node): void => {
-    if (node !== root && opensVarScope(node)) return;
-
-    if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-    ) {
-      // Assignment-expression side effects in the RHS happen before the outer
-      // identifier write, so record them first for the abstract transfer.
-      visit(node.right);
-      const target = assignedIdentifier(node);
-      if (target) {
-        const op = node.operatorToken.kind;
-        writes.push({
-          name: target.text,
-          ...(op === ts.SyntaxKind.EqualsToken || op === ts.SyntaxKind.PlusEqualsToken ? { rhs: node.right } : {}),
-          append: op === ts.SyntaxKind.PlusEqualsToken,
-        });
-      } else {
-        visit(node.left);
-      }
-      return;
-    }
-
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-      visit(node.initializer);
-      writes.push({ name: node.name.text, rhs: node.initializer, append: false });
-      return;
-    }
-
-    const updated =
-      ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node) ? updatedIdentifier(node) : undefined;
-    if (updated) {
-      writes.push({ name: updated.text, append: false });
-      return;
-    }
-
-    // `for (outerBinding of iterable)` performs a write on every iteration.
-    // The element encoding is not represented by this syntax-level summary,
-    // so kill any matching outer string fact conservatively.
-    if (ts.isForOfStatement(node) && ts.isIdentifier(node.initializer)) {
-      visit(node.expression);
-      writes.push({ name: node.initializer.text, append: false });
-      visit(node.statement);
-      return;
-    }
-
-    ts.forEachChild(node, visit);
-  };
-
-  visit(root);
-  return writes;
-}
-
 /**
  * Compute the least conservative encoding environment after zero or more
  * executions of every possible write in `root`. Each transfer joins with the
@@ -3615,7 +3577,7 @@ function collectPotentialStringEncodingWrites(root: ts.Node): readonly Potential
  */
 function conservativeStringEncodingScope(root: ts.Node, cx: LowerCtx): Map<string, ScopeBinding> {
   const scope = new Map(cx.scope);
-  const writes = collectPotentialStringEncodingWrites(root);
+  const writes = collectPotentialStringEncodingWrites(root, cx.resolver);
 
   let changed: boolean;
   do {
@@ -3776,7 +3738,17 @@ function lowerNarrowedI32Element(value: ts.Expression, cx: LowerCtx): IrValueId 
  * REGRESS an expression #3758 already handles.
  */
 function isFusedI32Lowerable(e: ts.Expression, cx: LowerCtx): boolean {
-  return isWrapI32Lowerable(e, promotedI32Probe(cx)) || isI32Pure(e, cx);
+  return bufferInteger(peelExpr(e), cx.resolver) !== undefined || isFusedI32Operand(e, cx);
+}
+
+/** The same for an operand of a sum, which i32 arithmetic computes from two int32 (or, #8886, uint32) values. */
+function isFusedI32Operand(e: ts.Expression, cx: LowerCtx): boolean {
+  if (isI32Pure(e, cx)) return true;
+  const promoted = promotedI32Probe(cx);
+  return i32SumTerms(e).every(
+    ({ value }) =>
+      isCanonI32Lowerable(value, promoted) || isI32Pure(value, cx) || isPresentBufferInteger(value, cx.resolver),
+  );
 }
 
 /** Invariant R — read a promoted slot and widen to the f64 every consumer expects. */
@@ -3863,6 +3835,9 @@ function lowerAsI32(expr: ts.Expression, cx: LowerCtx, mode: "canon" | "wrap"): 
   const lit = i32LiteralValue(inner);
   if (lit !== null) return cx.builder.emitConst({ kind: "i32", value: lit }, IR_I32);
 
+  const integer = mode === "wrap" ? bufferInteger(inner, cx.resolver) : undefined;
+  if (integer) return lowerBufferInteger(integer, numberBufferHost(cx));
+
   if (ts.isIdentifier(inner)) {
     const b = cx.scope.get(inner.text);
     if (b !== undefined && b.kind === "slot" && b.i32Storage === true) {
@@ -3875,19 +3850,10 @@ function lowerAsI32(expr: ts.Expression, cx: LowerCtx, mode: "canon" | "wrap"): 
     // In wrap-only contexts a `>>>` result is consumed as its raw 32-bit
     // pattern, so it can use the same native emitter as signed bitwise ops.
     if (jsBitwiseBinop(k) !== null) return lowerBitwiseAsI32(inner, cx);
-    if (
-      mode === "wrap" &&
-      (k === ts.SyntaxKind.PlusToken || k === ts.SyntaxKind.MinusToken) &&
-      isFusedI32Lowerable(inner.left, cx) &&
-      isFusedI32Lowerable(inner.right, cx)
-    ) {
-      // The fused unit #3741 exists for. `i32.add` / `i32.sub` wrap mod 2^32,
-      // which equals `ToInt32(f64.add/sub(a, b))` because both operands are
-      // int32-range so the f64 result is exact (|a ± b| < 2^32 < 2^53).
-      const lhs = lowerAsI32(inner.left, cx, "wrap");
-      const rhs = lowerAsI32(inner.right, cx, "wrap");
-      return cx.builder.emitBinary(k === ts.SyntaxKind.PlusToken ? "i32.add" : "i32.sub", lhs, rhs, IR_I32);
-    }
+  }
+  if (mode === "wrap") {
+    const terms = i32SumTerms(inner);
+    if (terms.length > 1 && terms.every(({ value }) => isFusedI32Operand(value, cx))) return lowerI32Sum(terms, cx);
   }
 
   // (#3758) Anything this function cannot produce itself but whose VALUE is
@@ -3907,6 +3873,19 @@ function lowerAsI32(expr: ts.Expression, cx: LowerCtx, mode: "canon" | "wrap"): 
     `ir/from-ast: i32-promoted slot store needs an exact i32 but '${ts.SyntaxKind[inner.kind]}' lowered to ` +
       `${describeIrType(cx.builder.typeOf(v))} in ${cx.funcName} (#3741)`,
   );
+}
+
+/**
+ * The fused unit #3741 exists for. `i32.add` / `i32.sub` wrap mod 2^32, which equals ToInt32 of the f64 sum: every term
+ * is an integer below 2^32, so a sum of fewer than 2^21 of them is exact.
+ */
+function lowerI32Sum(terms: readonly I32SumTerm[], cx: LowerCtx): IrValueId {
+  return terms
+    .map(({ value, subtracted }) => ({ term: lowerAsI32(value, cx, "wrap"), subtracted }))
+    .reduce((sum, { term, subtracted }) => ({
+      term: cx.builder.emitBinary(subtracted ? "i32.sub" : "i32.add", sum.term, term, IR_I32),
+      subtracted: false,
+    })).term;
 }
 
 /**
@@ -4425,8 +4404,7 @@ function fieldReader(source: IrValueId, cx: LowerCtx): (key: string) => IrValueI
 }
 
 /**
- * A vec source reads a leaf's index with `vec.get`, which traps out of bounds
- * — the same semantics as legacy's array path (an unchecked `array.get`).
+ * A vec source reads a leaf's index with `vec.get`, and never says `IN_BOUNDS` (#8665): outside it traps, like legacy.
  * Anything else (string, externref, class) demotes to legacy.
  */
 function elementReader(source: IrValueId, cx: LowerCtx): (index: number) => IrValueId {
@@ -4569,6 +4547,11 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     if (d.initializer) lowerIdentifierAssignment(d.name, d.initializer, cx);
     return;
   }
+  if (cx.resolver?.numberVectors?.buffers.bufferOf(d.name)) {
+    // Its memory has the elements from the start: only its name is initialized here.
+    endTdz(cx.builder, cx.moduleBindings!.get(name)!);
+    return;
+  }
   const redeclaredModuleVar = isRedeclaredModuleVar(d, name, cx);
   if (redeclaredModuleVar && !d.initializer) return;
   if (!d.initializer && !redeclaredModuleVar && bindUninitializedModuleVar(d, name, cx)) return;
@@ -4648,11 +4631,13 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   let inferredEmptyArrayHint: IrType | undefined;
   const emptyLiteral = ts.isArrayLiteralExpression(d.initializer) && d.initializer.elements.length === 0;
   if (annotated === undefined && emptyLiteral && !cx.resolver?.preparedRealmLiteral?.(d.initializer)) {
-    const inference = cx.emptyArrayInference.resultForLiteral(d.initializer);
+    const holdsNumbers = cx.resolver?.numberVectors?.isVector(d.initializer) === true;
+    const inference = holdsNumbers ? undefined : cx.emptyArrayInference.resultForLiteral(d.initializer);
     if (inference?.kind === "rejected") {
       demoteToLegacy("body-shape-rejected", emptyArrayInferenceDiagnostic(inference, cx.funcName));
     }
-    if (inference?.kind === "resolved") inferredEmptyArrayHint = inferredEmptyArrayVecHint(d.initializer, name, cx);
+    if (holdsNumbers || inference?.kind === "resolved")
+      inferredEmptyArrayHint = inferredEmptyArrayVecHint(d.initializer, name, cx);
   }
   // (#3142 Slice 2) A module binding's hint is its GLOBAL's type — the
   // storage slot is fixed by the legacy allocation, so the initializer
@@ -4793,7 +4778,7 @@ function storeModuleBinding(
         `${describeIrType(binding.type)} in ${cx.funcName}`,
     );
   }
-  initializeModuleBinding(binding, value, cx);
+  initializeModuleBinding(cx.builder, binding, value);
   cx.scope.set(name, {
     kind: "moduleGlobal",
     globalRef: binding.globalRef,
@@ -5672,17 +5657,16 @@ function lowerArrayLiteral(expr: ts.ArrayLiteralExpression, cx: LowerCtx, hint: 
       vec.valueType ??
       ({ kind: "ref", typeIdx: vec.vecStructTypeIdx } as ValType);
     const vecResultType = hint.kind === "vec" ? irVec(hintElemIr, false) : irVal(vecValueType);
-    const countedPush = canonicalCountedPushPlanForLiteral(expr, cx.checker);
-    if (countedPush) {
-      return cx.builder.emitVecNewFixed([], hintElemIr, vecResultType, countedPush.capacity);
-    }
     const denseFill = allocatedFill(expr, cx);
     if (denseFill && vecValueType.kind !== "i32") {
       if (denseFill.length !== undefined) return emitVecToFill(cx.builder, hintElemIr, vecResultType, denseFill.length);
       const bound = lowerExpr(denseFill.bound, cx, irVal({ kind: "f64" }));
       return cx.builder.emitCall(irIntrinsicFuncRef(vecNewSizedProviderSymbol(hint, vec)), [bound], vecResultType);
     }
-    return cx.builder.emitVecNewFixed([], hintElemIr, vecResultType);
+    // (#8666) The pushes of a counted loop store without asking for room, whatever is proven of the vector.
+    const counted = canonicalCountedPushPlanForLiteral(expr, cx.checker)?.capacity ?? 0;
+    const room = Math.max(counted, cx.resolver?.numberVectors?.roomOf(expr) ?? 0);
+    return cx.builder.emitVecNewFixed([], hintElemIr, vecResultType, room);
   }
 
   // #2780 (hybrid Row 6) — widening-escape proof, the PRIMARY HI gate (run
@@ -6273,6 +6257,8 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
   if (builtinProtoMember !== null) return builtinProtoMember;
   const argumentsLength = argumentObject.argumentsLengthRead(expr, cx.argumentsFrame, cx.funcName); // (#7562)
   if (argumentsLength !== undefined) return argumentsLength;
+  const bufferLength = lowerNumberBufferRead(expr, numberBufferHost(cx));
+  if (bufferLength !== undefined) return bufferLength;
   const constant = constantMemberRead(expr, (name) => cx.scope.has(name), cx.resolver, functionObjectLoweringHost(cx));
   if (constant !== undefined) return cx.builder.emitConst({ kind: "f64", value: constant }, irVal({ kind: "f64" }));
   const ordinary = lowerPreparedOrdinaryPropertyRead(expr, cx);
@@ -6900,7 +6886,7 @@ function emitElementWrite(
   cx: LowerCtx,
 ): void {
   if (slot.proven) {
-    cx.builder.emitVecSet(recv, slot.index, value);
+    cx.builder.emitVecSet(recv, slot.index, value, IN_BOUNDS);
     return;
   }
   const provider =
@@ -6963,6 +6949,12 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== lhs) {
     return withMutationSourceSite(cx, lhs, () => lowerElementStore(lhs, rhs, cx));
   }
+  const intoBuffer = lowerNumberBufferStore(lhs, numberBufferHost(cx), (buffer) =>
+    holdsIntegers(buffer) && isDiscardedValue(lhs.parent)
+      ? lowerBitwiseOperand(rhs, null, cx)
+      : lowerExpr(rhs, cx, IR_F64),
+  );
+  if (intoBuffer !== undefined) return intoBuffer;
   const fromSuper = literalSuper(cx, lhs, lowerDynamicStoreOperand, { rhs });
   if (fromSuper !== undefined) return fromSuper;
   if (lhs.questionDotToken) {
@@ -7110,6 +7102,20 @@ function lowerElementCompound(
 ): UpdatedValues {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== lhs)
     return withMutationSourceSite(cx, lhs, () => lowerElementCompound(lhs, token, rhs, cx));
+  const updated = (old: IrValueId): IrValueId => {
+    // A synthetic `1` for `++` and `--`, which have no right side.
+    const step = rhs === null ? cx.builder.emitConst({ kind: "f64", value: 1 }, IR_F64) : lowerExpr(rhs, cx, IR_F64);
+    if (asVal(cx.builder.typeOf(step))?.kind !== "f64") {
+      throw new IrUnsupportedError(
+        "compound-assign-unsupported",
+        "build",
+        `ir/from-ast: compound element write RHS must be f64 (got ${describeIrType(cx.builder.typeOf(step))}) in ${cx.funcName}`,
+      );
+    }
+    return emitNumberBinary(compoundStepOperator(token), old, step, lhs, rhs, cx);
+  };
+  const intoBuffer = lowerNumberBufferUpdate(lhs, numberBufferHost(cx), updated);
+  if (intoBuffer !== undefined) return intoBuffer;
   if (lhs.questionDotToken) {
     throw new IrUnsupportedError(
       "element-store-unsupported",
@@ -7173,7 +7179,7 @@ function lowerElementCompound(
   );
   // (3) READ — strictly before the RHS.
   const oldValue = slot.proven
-    ? cx.builder.emitVecGet(recv, slot.index, resolvedVec.elementType)
+    ? cx.builder.emitVecGet(recv, slot.index, resolvedVec.elementType, IN_BOUNDS)
     : emitSafeVecGet(recv, slot.index, vec.elementValType, cx);
   if (asVal(cx.builder.typeOf(oldValue))?.kind !== "f64") {
     throw new IrUnsupportedError(
@@ -7182,25 +7188,32 @@ function lowerElementCompound(
       `ir/from-ast: compound element read yielded ${describeIrType(cx.builder.typeOf(oldValue))} in ${cx.funcName}`,
     );
   }
-  // (4) RHS — a synthetic `1` for `++`/`--`.
-  const rhsValue = rhs === null ? cx.builder.emitConst({ kind: "f64", value: 1 }, IR_F64) : lowerExpr(rhs, cx, IR_F64);
-  if (asVal(cx.builder.typeOf(rhsValue))?.kind !== "f64") {
-    throw new IrUnsupportedError(
-      "compound-assign-unsupported",
-      "build",
-      `ir/from-ast: compound element write RHS must be f64 (got ${describeIrType(cx.builder.typeOf(rhsValue))}) in ${cx.funcName}`,
-    );
-  }
-  // (5) binop — `++`/`--` has no RHS node — then (6) the store tail, keyed
-  // off the SAME slot (index and bounds proof) as the read.
-  const updated = emitNumberBinary(compoundStepOperator(token), oldValue, rhsValue, lhs, rhs, cx);
-  emitElementWrite(lhs, recv, vec, slot, updated, cx);
-  return { old: oldValue, updated };
+  // (4) RHS and (5) binop, then (6) the store tail, keyed off the SAME slot (index and bounds proof) as the read.
+  const newValue = updated(oldValue);
+  emitElementWrite(lhs, recv, vec, slot, newValue, cx);
+  return { old: oldValue, updated: newValue };
+}
+
+/** What the lowering of a number buffer's elements asks of the function around it. */
+function numberBufferHost(cx: LowerCtx): NumberBufferLoweringHost {
+  return {
+    builder: cx.builder,
+    resolver: cx.resolver,
+    checkInitialized: (array) => {
+      const name = skipOuterExpressions(array) as ts.Identifier;
+      const binding = cx.resolver?.resolveModuleBinding?.(name);
+      if (binding) lowerResolvedModuleBindingTdzCheck(name.text, binding, cx);
+    },
+    lowerIndex: (access) =>
+      lowerElementIndex(access, cx, (detail) => demoteToLegacy("element-access-unsupported", `ir/from-ast: ${detail}`)),
+  };
 }
 
 function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerElementAccess(expr, cx, hint));
+  const bufferElement = lowerNumberBufferRead(expr, numberBufferHost(cx));
+  if (bufferElement !== undefined) return bufferElement;
   // #2713 — an unconditional read would trap on a null receiver. The Prepared lane never gets here with a chain
   // (`lowerPreparedOptionalChain`); the ordinary pipeline leaves `a?.[i]` to legacy, which guards it.
   if (expr.questionDotToken) {
@@ -7223,7 +7236,7 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
     if (hint.kind === "dynamic" && asVal(recvType.elementType)?.kind === "f64") {
       return emitUndefinedAwareVecGet(recv, index, { proven, narrowedI32: false }, cx);
     }
-    if (proven) return cx.builder.emitVecGet(recv, index, recvType.elementType);
+    if (proven) return cx.builder.emitVecGet(recv, index, recvType.elementType, IN_BOUNDS);
     // No backend default lookup: retain the existing numeric NaN / externref
     // null out-of-bounds carriers using the layout-free vector element type.
     return emitSafeVecGet(recv, index, asVal(recvType.elementType)!, { builder: cx.builder, funcName: cx.funcName });
@@ -7308,7 +7321,7 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
       }
       // FAST path — proven in-bounds (counted-loop proof) → unchecked read.
       if (proven) {
-        const raw = cx.builder.emitVecGet(recv, idxI32, elemIr);
+        const raw = cx.builder.emitVecGet(recv, idxI32, elemIr, IN_BOUNDS);
         return narrowedI32 ? cx.builder.emitUnary("f64.convert_i32_s", raw, IR_F64) : raw;
       }
       if (elemIr.kind === "string") {
@@ -7624,6 +7637,23 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
   };
 }
 
+/** The arguments of a call of a class's member, each of exactly its parameter's type. `callee` names the member. */
+function lowerClassArguments(
+  args: readonly ts.Expression[],
+  params: readonly IrType[],
+  callee: string,
+  reason: IrUnsupportedCode,
+  cx: LowerCtx,
+): IrValueId[] {
+  return args.map((arg, i) => {
+    const value = lowerExpr(arg, cx, params[i]!);
+    const type = cx.builder.typeOf(value);
+    if (irTypeEquals(type, params[i]!)) return value;
+    const mismatch = `is ${describeIrType(type)}, expected ${describeIrType(params[i]!)}`;
+    demoteToLegacy(reason, `ir/from-ast: arg ${i} of ${callee} ${mismatch} in ${cx.funcName}`);
+  });
+}
+
 function lowerSuperConstructorCall(expr: ts.CallExpression, cx: LowerCtx): null {
   const parentShape = requireSuperParentShape(cx);
   const self = requireThisValue(cx);
@@ -7633,19 +7663,13 @@ function lowerSuperConstructorCall(expr: ts.CallExpression, cx: LowerCtx): null 
       `ir/from-ast: super(...) has ${expr.arguments.length} args, expected ${parentShape.constructorParams.length} in ${cx.funcName}`,
     );
   }
-  const args: IrValueId[] = [];
-  for (let i = 0; i < expr.arguments.length; i++) {
-    const expected = parentShape.constructorParams[i]!;
-    const argVal = lowerExpr(expr.arguments[i]!, cx, expected);
-    const argType = cx.builder.typeOf(argVal);
-    if (!irTypeEquals(argType, expected)) {
-      demoteToLegacy(
-        "call-resolution-unsupported",
-        `ir/from-ast: super() arg ${i} is ${describeIrType(argType)}, expected ${describeIrType(expected)} in ${cx.funcName}`,
-      );
-    }
-    args.push(argVal);
-  }
+  const args = lowerClassArguments(
+    expr.arguments,
+    parentShape.constructorParams,
+    "super()",
+    "call-resolution-unsupported",
+    cx,
+  );
   cx.builder.emitClassSuperInit(parentShape, self, args);
   return null;
 }
@@ -8318,19 +8342,13 @@ function lowerNewExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId {
       `ir/from-ast: new ${className}(...) has ${argExprs.length} args, expected ${shape.constructorParams.length} in ${cx.funcName}`,
     );
   }
-  const args: IrValueId[] = [];
-  for (let i = 0; i < argExprs.length; i++) {
-    const expected = shape.constructorParams[i]!;
-    const argVal = lowerExpr(argExprs[i]!, cx, expected);
-    const argType = cx.builder.typeOf(argVal);
-    if (!irTypeEquals(argType, expected)) {
-      demoteToLegacy(
-        "unknown-class-construction",
-        `ir/from-ast: arg ${i} of new ${className}(...) is ${describeIrType(argType)}, expected ${describeIrType(expected)} in ${cx.funcName}`,
-      );
-    }
-    args.push(argVal);
-  }
+  const args = lowerClassArguments(
+    argExprs,
+    shape.constructorParams,
+    `new ${className}(...)`,
+    "unknown-class-construction",
+    cx,
+  );
   return cx.builder.emitClassNew(shape, args);
 }
 
@@ -9167,6 +9185,7 @@ function lowerAmbientMathCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId 
   const operands = mathParameters(plan, args, nan);
   return cx.builder.emitIntrinsic(plan.intrinsic, operands, { line: line + 1, column: character });
 }
+
 function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = false): IrValueId | null {
   if (!ts.isPropertyAccessExpression(expr.expression)) {
     demoteToLegacy("method-call-unsupported", `ir/from-ast: malformed method call in ${cx.funcName}`);
@@ -9382,19 +9401,13 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
         `ir/from-ast: super.${methodName}() has ${expr.arguments.length} args, expected ${method.params.length} in ${cx.funcName}`,
       );
     }
-    const args: IrValueId[] = [];
-    for (let i = 0; i < expr.arguments.length; i++) {
-      const expected = method.params[i]!;
-      const argVal = lowerExpr(expr.arguments[i]!, cx, expected);
-      const argType = cx.builder.typeOf(argVal);
-      if (!irTypeEquals(argType, expected)) {
-        demoteToLegacy(
-          "method-call-unsupported",
-          `ir/from-ast: super.${methodName}() arg ${i} is ${describeIrType(argType)}, expected ${describeIrType(expected)} in ${cx.funcName}`,
-        );
-      }
-      args.push(argVal);
-    }
+    const args = lowerClassArguments(
+      expr.arguments,
+      method.params,
+      `super.${methodName}()`,
+      "method-call-unsupported",
+      cx,
+    );
     if (method.returnType === null && !statementPosition) {
       unsupportedVoidCallExpression(
         `ir/from-ast: void super.${methodName}() used in expression position (${cx.funcName})`,
@@ -9522,19 +9535,13 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
         `ir/from-ast: static ${className}.${methodName} has ${expr.arguments.length} args, expected ${method.params.length} in ${cx.funcName}`,
       );
     }
-    const args: IrValueId[] = [];
-    for (let i = 0; i < expr.arguments.length; i++) {
-      const expected = method.params[i]!;
-      const argVal = lowerExpr(expr.arguments[i]!, cx, expected);
-      const argType = cx.builder.typeOf(argVal);
-      if (!irTypeEquals(argType, expected)) {
-        demoteToLegacy(
-          "method-call-unsupported",
-          `ir/from-ast: arg ${i} of static ${className}.${methodName} is ${describeIrType(argType)}, expected ${describeIrType(expected)} in ${cx.funcName}`,
-        );
-      }
-      args.push(argVal);
-    }
+    const args = lowerClassArguments(
+      expr.arguments,
+      method.params,
+      `static ${className}.${methodName}`,
+      "method-call-unsupported",
+      cx,
+    );
     if (method.returnType === null && !statementPosition) {
       unsupportedVoidCallExpression(
         `ir/from-ast: void static method ${className}.${methodName} used in expression position (${cx.funcName})`,
@@ -9873,8 +9880,10 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     return r;
   }
 
-  const vecSearchJoin = lowerVecSearchOrJoinCall(expr, methodName, recv, recvType, cx, resolveIrVecType, lowerExpr);
-  if (vecSearchJoin !== undefined) return vecSearchJoin;
+  const vecMethod =
+    lowerVectorMethod(expr, recv, cx, IN_PLACE_HOST) ??
+    lowerVecSearchOrJoinCall(expr, methodName, recv, recvType, cx, resolveIrVecType, lowerExpr);
+  if (vecMethod !== undefined) return vecMethod;
 
   const vecPush = tryLowerVecPush(expr, methodName, recv, recvType, statementPosition, cx, {
     lowerExpr: (expression, expected) => lowerExpr(expression, cx, expected),
@@ -9903,19 +9912,13 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
       `ir/from-ast: method ${recvType.shape.className}.${methodName} has ${expr.arguments.length} args, expected ${method.params.length} in ${cx.funcName}`,
     );
   }
-  const args: IrValueId[] = [];
-  for (let i = 0; i < expr.arguments.length; i++) {
-    const expected = method.params[i]!;
-    const argVal = lowerExpr(expr.arguments[i]!, cx, expected);
-    const argType = cx.builder.typeOf(argVal);
-    if (!irTypeEquals(argType, expected)) {
-      demoteToLegacy(
-        "method-call-unsupported",
-        `ir/from-ast: arg ${i} of ${recvType.shape.className}.${methodName} is ${describeIrType(argType)}, expected ${describeIrType(expected)} in ${cx.funcName}`,
-      );
-    }
-    args.push(argVal);
-  }
+  const args = lowerClassArguments(
+    expr.arguments,
+    method.params,
+    `${recvType.shape.className}.${methodName}`,
+    "method-call-unsupported",
+    cx,
+  );
   // #3052: a VOID instance method is legal in STATEMENT position
   // (`this.add(x);` / `obj.tick();`) — only reject void in EXPRESSION position
   // (mirrors the `super.method()` arm above and the extern-class arm below).
@@ -11411,7 +11414,7 @@ function coerceLoopCondToBool(
   condValue: IrValueId,
   conditionExpr: ts.Expression,
   cx: LowerCtx,
-  loopKind: "while" | "for" | "do" | "if",
+  loopKind: "while" | "for" | "do" | "if" | "callback",
 ): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== conditionExpr)
     return withNodeSourceSite(cx, conditionExpr, () => coerceLoopCondToBool(condValue, conditionExpr, cx, loopKind));
@@ -12585,17 +12588,9 @@ function inferVecDataValTypeFromContext(valTy: ValType, _cx: LowerCtx): ValType 
  * Prepared module-init holds the statement only when it has one (`preparedModuleInitPopulations`).
  */
 function lowerDefaultExport(stmt: ts.ExportAssignment, cx: LowerCtx): void {
-  const home = cx.resolver?.defaultExportHome?.(stmt);
+  const home = cx.resolver?.declarationHome?.(stmt);
   if (!home) throw new IrInvariantError("selection-preparation-mismatch", "build", "export default has no home");
-  initializeModuleBinding(home, lowerCarrierOperand(stmt.expression, "export default", cx), cx);
-}
-
-/** InitializeBinding (§9.1.1.1.4): store the value, then end the binding's TDZ, if it has a slot for one. */
-function initializeModuleBinding(binding: ModuleBindingGlobal, value: IrValueId, cx: LowerCtx): void {
-  cx.builder.emitGlobalSet(binding.globalRef, value);
-  if (!binding.tdzGlobalRef) return;
-  const one = cx.builder.emitConst({ kind: "i32", value: 1 }, irVal({ kind: "i32" }));
-  cx.builder.emitGlobalSet(binding.tdzGlobalRef, one);
+  initializeModuleBinding(cx.builder, home, lowerCarrierOperand(stmt.expression, "export default", cx));
 }
 
 /**
@@ -12741,6 +12736,44 @@ function lowerBodyStatements(statements: readonly ts.Statement[], cx: LowerCtx):
     if (cx.builder.activeBufferBranched()) return;
   }
 }
+
+/**
+ * (#8537) A callback in place of its call: the names of the function around it are in scope, what was found about its
+ * own names is not.
+ */
+const IN_PLACE_HOST: InPlaceHost<LowerCtx> = {
+  lowerExpr,
+  lowerCondition: (condition, cx) => coerceLoopCondToBool(lowerExpr(condition, cx, IR_I32), condition, cx, "callback"),
+  lowerDiscarded: lowerDiscardedExpression,
+  lowerBody(body, cx) {
+    const hoisted = hoistFunctionBody(body, cx);
+    lowerBodyStatements(
+      body.statements.filter((statement) => !hoisted.has(statement)),
+      cx,
+    );
+  },
+  enter({ callback, parameterNames }, values, cx) {
+    // The method runs it any number of times, as a loop does its body.
+    const outer = conservativeStringEncodingScope(callback, cx);
+    joinScopeStringEncodingFacts(cx.scope, [outer]);
+    const { referenced } = collectFreeBindings([callback.body], callback, cx.checker);
+    return {
+      ...cx,
+      scope: new Map([
+        ...[...outer].filter(([name]) => referenced.has(name)),
+        ...parameterNames.map((name, i): [string, ScopeBinding] => [
+          name,
+          { kind: "local", value: values[i]!, type: IR_F64 },
+        ]),
+      ]),
+      mutatedLets: hoisting.functionMutations(callback, cx).mutatedLets,
+      i32PureNames: i32PureNamesOf(callback, cx.resolver),
+      dynamicStringLocals: new Set(),
+      stringLiteralLens: undefined,
+      latticeParamFacts: undefined,
+    };
+  },
+};
 
 /** A block's statements, its functions bound at its entry (`hoistBlockFunctions`). */
 function lowerBlockStatements(statements: readonly ts.Statement[], cx: LowerCtx): void {
@@ -13085,6 +13118,10 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
  */
 function lowerEarlyReturn(stmt: ts.ReturnStatement, cx: LowerCtx): void {
   if (entersSourceSite(cx, stmt, lowerEarlyReturn)) return;
+  if (cx.returnTarget) {
+    cx.returnTarget(stmt.expression, cx);
+    return;
+  }
   if (cx.noEarlyReturn) {
     demoteToLegacy(
       "return-type-legacy-coupling",
@@ -14866,8 +14903,7 @@ function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
   const prepared = functionObjects.onPreparedDynamicLane(cx.resolver);
   return {
     binding: (node) =>
-      bindingHoldsDynamic(node, cx) ||
-      (prepared && ts.isIdentifier(node) && classifyIdentifierRead(node, cx).kind === "unresolvable-read"),
+      bindingHoldsDynamic(node, cx) || (prepared && ts.isIdentifier(node) && readsGlobalCarrier(node, cx)),
     call: (call) => {
       if (ts.isIdentifier(call.expression)) {
         // (#7106 Stage 4) A call through a dynamic binding (`format(actual)`) answers the carrier; a direct call its
@@ -15663,14 +15699,10 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   const v = lowerExpr(other, cx, irVal({ kind: "externref" }));
   const t = cx.builder.typeOf(v);
   // Arguments and dynamic vectors carry undefined. A typed index needs a bounds proof. (#8269) On the Prepared lane any
-  // receiver that lowers to the carrier does; elsewhere only a name, so the ordinary pipeline compiles as before.
+  // read off the carrier does; elsewhere only a name's, so the ordinary pipeline compiles as before.
   if (
     ts.isElementAccessExpression(other) &&
-    !(
-      functionObjects.onPreparedDynamicLane(cx.resolver) &&
-      ts.isCallExpression(other.expression) &&
-      cx.builder.isLastDynamicMemberRead(v)
-    ) &&
+    !(functionObjects.onPreparedDynamicLane(cx.resolver) && cx.builder.isLastDynamicMemberRead(v)) &&
     argumentElement.plannedArgumentRead(other, cx.argumentsFrame) === undefined &&
     !isProvenInBoundsIr(other, cx) &&
     !isScriptVarVec(other.expression, cx) &&
@@ -16542,7 +16574,7 @@ function liftNestedFunction(
     scope,
     funcName: liftedName,
     returnType: signature.returnType,
-    mutatedLets: hoisting.collectMutatedLetNames(fn.body),
+    mutatedLets: hoisting.collectMutatedLetNames(fn.body, false, cx.resolver),
   };
   if (!fn.body) {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: nested function ${innerName(fn)} has no body`);
@@ -16863,7 +16895,7 @@ function generatorBodyLowering(
 function boundaryBox(value: IrValueId, type: IrType, cx: LowerCtx): IrValueId | null {
   if (cx.numericThrow !== "number-boundary" || type.kind !== "val") return null;
   if (type.val.kind === "f64" && (type.signed ?? true)) return cx.builder.emitIntrinsic("js.number.box", [value]);
-  if (type.val.kind === "i32" && type.val.boolean === true) return cx.builder.emitIntrinsic("js.boolean.box", [value]);
+  if (irTypeIsBoolean(type)) return cx.builder.emitIntrinsic("js.boolean.box", [value]);
   return null;
 }
 

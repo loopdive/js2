@@ -114,6 +114,8 @@ import {
   DATA_VIEW_METHODS,
   DATA_VIEW_METHOD_ROWS,
   ARRAY_BUFFER_STATICS,
+  BIGINT_ELEMENTS,
+  BIGINT_ARRAY_IDS,
   ELEMENT_SIZE,
   TYPED_ARRAY_ELEMENTS,
   TYPED_ARRAY_ID,
@@ -292,16 +294,15 @@ export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
  * (#7692) The access `js.object.unheld(object, key, selector)` asks for: whether a member the realm left out answers
  * it in the realm's stead, before any property `object`'s chain holds. A read meets one anywhere on the chain; a
  * write one of `object`'s own, or past it one that stops OrdinarySet creating `object`'s own property (§10.1.9.2); a
- * delete only one of `object`'s own (§10.1.10.1); (#8523) `own`, an own-property query, the same but V8's error keys.
+ * delete only one of `object`'s own (§10.1.10.1); (#8523) `own`, an own-property query, the same but V8's `stack`.
  */
 export const UNHELD_ACCESS = { read: 0, write: 1, delete: 2, own: 3 } as const;
-/**
- * (#7692) What `js.object.unheld` knows of a realm: the string keys it left out of the built-in objects it holds, as
- * catalog data (keys, catalog ids) or as the instructions pushing each.
- */
+/** (#7692) The string keys a realm left out of the built-ins it holds, as catalog data or as instructions pushing each. */
 export interface UnheldKeys<Key = string, HeldObject = string> {
-  /** V8's own error keys where the realm holds the Error family: the engine's, on any receiver. */
+  /** V8's own `stack` of an error, where the realm lacks it. */
   readonly anyReceiver: readonly Key[];
+  /** (#8827) V8's own keys of the Error constructor, which a read may inherit from a bound target's [[Prototype]]. */
+  readonly boundFunction: readonly Key[];
   /** By held object, the keys of its row the kernel does not seed: the `blocking` that stop an inherited write first. */
   readonly objects: readonly {
     readonly object: HeldObject;
@@ -1842,10 +1843,37 @@ const textForms = (lengths: Readonly<Record<string, number>>, receiver: readonly
 const uint8ArrayStatics = textForms(UINT8_ARRAY_STATIC_LENGTHS, []);
 const uint8ArrayMethods = textForms(UINT8_ARRAY_METHOD_LENGTHS, ["ValidateUint8Array"]);
 /**
+ * (#7978) §23.2.5-7: the constructor of `element`'s arrays (length 3, [[Prototype]] %TypedArray%) and its prototype
+ * ([[Prototype]] %TypedArray.prototype%), both with `BYTES_PER_ELEMENT` {!w, !e, !c}; (#8332) Uint8Array's and its
+ * prototype's own functions too.
+ */
+function elementArrayRows(element: keyof typeof ELEMENT_SIZE): NativeRealmIntrinsic[] {
+  const name = `${element}Array` as const;
+  const size = data("BYTES_PER_ELEMENT", { kind: "number", value: ELEMENT_SIZE[element] }, false, false);
+  const [id, prototype] = [intrinsicId(name), reference("prototype", `%${name}.prototype%`, false, false)];
+  const requires = ["AllocateTypedArray", "ToIndex", "IsDetachedBuffer"];
+  const [statics, methods] = name === "Uint8Array" ? [uint8ArrayStatics, uint8ArrayMethods] : [[], []];
+  // (#8098) Not identity-only: these are all its own keys, so a key it lacks is read on %TypedArray% (`from`).
+  const own = [prototype, size, ...methodProperties(name, statics)];
+  const ctor = callable(id, name, 3, name, requires, own, true, "native");
+  return [
+    { ...ctor, aliases: [id, name], prototype: TYPED_ARRAY_ID },
+    {
+      ...familyPrototype(name, {}, [
+        reference("constructor", intrinsicId(name)),
+        size,
+        ...methodProperties(`${name}.prototype`, methods),
+      ]),
+      prototype: TYPED_ARRAY_PROTOTYPE_ID,
+    },
+    ...members(`${name}.prototype`, methods),
+    ...members(name, statics),
+  ].map((row) => ({ ...row, heldWith: row.id }));
+}
+/**
  * (#7978) §23.2.1-8: %TypedArray% (length 0, no global name; (#8098) its statics `from` and `of`; (#8108) its
- * @@species, `withSymbolKeys`) with its prototype's rows ((#8070) its methods' too), then each constructor (length 3,
- * [[Prototype]] %TypedArray%) and its prototype ([[Prototype]] %TypedArray.prototype%), both with `BYTES_PER_ELEMENT`
- * {!w, !e, !c}; (#8332) Uint8Array's and its prototype's own functions too.
+ * @@species, `withSymbolKeys`) with its prototype's rows ((#8070) its methods' too), then each constructor of Number
+ * elements with its prototype.
  */
 const typedArrayRows = (): NativeRealmIntrinsic[] => [
   ...bufferRows(
@@ -1853,29 +1881,7 @@ const typedArrayRows = (): NativeRealmIntrinsic[] => [
     { length: 0, requires: ["ThrowTypeError"], statics: typedArrayStatics, aliases: [TYPED_ARRAY_ID] },
     TYPED_ARRAY_METHODS.map((name): Method => [name, TYPED_ARRAY_METHOD_LENGTHS[name], ["ValidateTypedArray"]]),
   ),
-  ...TYPED_ARRAY_ELEMENTS.flatMap((element): NativeRealmIntrinsic[] => {
-    const name = `${element}Array` as const;
-    const size = data("BYTES_PER_ELEMENT", { kind: "number", value: ELEMENT_SIZE[element] }, false, false);
-    const [id, prototype] = [intrinsicId(name), reference("prototype", `%${name}.prototype%`, false, false)];
-    const requires = ["AllocateTypedArray", "ToIndex", "IsDetachedBuffer"];
-    const [statics, methods] = name === "Uint8Array" ? [uint8ArrayStatics, uint8ArrayMethods] : [[], []];
-    // (#8098) Not identity-only: these are all its own keys, so a key it lacks is read on %TypedArray% (`from`).
-    const own = [prototype, size, ...methodProperties(name, statics)];
-    const ctor = callable(id, name, 3, name, requires, own, true, "native");
-    return [
-      { ...ctor, aliases: [id, name], prototype: TYPED_ARRAY_ID },
-      {
-        ...familyPrototype(name, {}, [
-          reference("constructor", intrinsicId(name)),
-          size,
-          ...methodProperties(`${name}.prototype`, methods),
-        ]),
-        prototype: TYPED_ARRAY_PROTOTYPE_ID,
-      },
-      ...members(`${name}.prototype`, methods),
-      ...members(name, statics),
-    ].map((row) => ({ ...row, heldWith: row.id }));
-  }),
+  ...TYPED_ARRAY_ELEMENTS.flatMap(elementArrayRows),
 ];
 /** (#8365) §25.2.3-5: SharedArrayBuffer (its @@species: `withSymbolKeys`) and its prototype. */
 const sharedBufferRows = () =>
@@ -2019,6 +2025,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     // (#8570) After them, so no earlier row moves.
     ...weakHolderRows(),
     ...disposableStackRows(),
+    ...BIGINT_ELEMENTS.flatMap(elementArrayRows),
   ]);
   return rows.map((row) => ({
     ...row,
@@ -2162,7 +2169,12 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8361) Appended, so no earlier selector moves.
   ...HELPER_OBJECT_KINDS.map((name) => realmMethodId("Iterator", name)),
   ...LAZY_ITERATOR_IDS,
+  // (#8653) Appended alike.
+  ...BIGINT_ARRAY_IDS,
+  // (#8551) The second global object selector: the program reads it by a key it does not spell.
+  GLOBAL_OBJECT_ID,
 ]);
+export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
 export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([...new Set(NATIVE_INTRINSIC_SELECTORS)]);

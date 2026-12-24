@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { appendToFreshArray } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
+import { denseArrayOperations } from "./native-dense-arrays.js";
 import { reserveJsonReviver, fillJsonReviver } from "./native-json-reviver.js";
 import { createJsonContainer, unwrapJsonMember } from "../../../runtime/wasmgc/values/json-reviver-bodies.js";
 import {
@@ -149,16 +151,7 @@ export function fillJsonParser(
     locals: [],
     body: [
       ...unwrapJsonMember(record, k, 0, 1, [local(2), call(arrays.indexKey.handle)]),
-      local(0),
-      local(2),
-      call(arrays.indexKey.handle),
-      local(1),
-      { op: "value.null" },
-      { op: "value.null" },
-      { op: "f64.const", value: DATA },
-      { op: "i32.const", value: 1 },
-      call(arrays.define.handle),
-      { op: "drop" },
+      ...appendToFreshArray(denseArrayOperations(arrays.dense), [local(0)], [local(1)]),
     ],
   });
 }

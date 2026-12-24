@@ -89,7 +89,7 @@ export function emitForOfVecInstr<S>(
   });
   // `loopBody` is an Instr[] sub-buffer; the arm has asserted S = Instr[]
   // (via requireInstrSink) so the cast to S is sound (#1584 §2a).
-  emitter.emitElemGet(vec, loopBody as unknown as S);
+  emitter.emitElemGet(vec, loopBody as unknown as S, true); // The counter is below the length read with `data`.
   loopBody.push({
     op: "local.set",
     index: slotWasmIdx(instr.elementSlot),

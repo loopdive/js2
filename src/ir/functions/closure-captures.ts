@@ -116,7 +116,7 @@ export function bindLocalAs(
 
 /** {@link sharedStorage} of `declaration` on the Prepared lane; another lane decides it where a closure is made. */
 export const sharedStorageOf = (declaration: LocalDeclaration, cx: LaneContext): SharedStorage | undefined =>
-  cx.checker && onPreparedDynamicLane(cx.resolver) ? sharedStorage(declaration, cx.checker) : undefined;
+  cx.checker && onPreparedDynamicLane(cx.resolver) ? sharedStorage(declaration, cx.checker, cx.resolver) : undefined;
 
 /** Move each parameter that needs a cell into one, at the entry of a body or of an arrow function's expression. */
 export function bindSharedParameters(

@@ -25,13 +25,12 @@ export const stringLength = (text: IrValueId, result: IrValueId): IrInstr => ({
 export type Positions = ReturnType<typeof positions>;
 
 export function positions(fresh: () => IrValueId, body: IrInstr[]) {
-  const emit = (instr: (result: IrValueId) => IrInstr): IrValueId => {
-    const result = fresh();
+  const emit = (instr: (result: IrValueId) => IrInstr, result = fresh()): IrValueId => {
     body.push(instr(result));
     return result;
   };
-  const binary = (op: IrBinop, resultType: IrType) => (lhs: IrValueId, rhs: IrValueId) =>
-    emit((result) => ({ kind: "binary", op, lhs, rhs, result, resultType }));
+  const binary = (op: IrBinop, resultType: IrType) => (lhs: IrValueId, rhs: IrValueId, into?: IrValueId) =>
+    emit((result) => ({ kind: "binary", op, lhs, rhs, result, resultType }), into);
   const unary = (op: IrUnop, resultType: IrType) => (rand: IrValueId) =>
     emit((result) => ({ kind: "unary", op, rand, result, resultType }));
   const select = (condition: IrValueId, whenTrue: IrValueId, whenFalse: IrValueId) =>

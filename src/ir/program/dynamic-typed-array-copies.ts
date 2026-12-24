@@ -9,7 +9,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { selectInto, type Iteration } from "./dynamic-array-callback.js";
-import { indexKey, requireInBounds } from "./dynamic-array-like.js";
+import { requireInBounds } from "./dynamic-array-like.js";
 import { indexLoop, readSlot } from "./dynamic-index-loop.js";
 import { relativeRange } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -27,12 +27,8 @@ export const typedArrayMap: Iteration = (b, instr, v, length, result) => {
     ...v.start,
     ...typedArraySpeciesCreate(b, instr, v.object, length, target),
     ...indexLoop(b, "map index", v.zero, length, (index) => {
-      const [key, value, mapped] = [b.fresh(), b.fresh(), b.fresh()];
-      return [
-        ...indexKey(b, index, key),
-        ...v.call(index, key, value, mapped),
-        ...setTypedArrayElement(b, instr, target, index, mapped),
-      ];
+      const [value, mapped] = [b.fresh(), b.fresh()];
+      return [...v.call(index, value, mapped), ...setTypedArrayElement(b, instr, target, index, mapped)];
     }),
     carried(target, result),
   ];
