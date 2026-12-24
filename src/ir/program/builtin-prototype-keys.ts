@@ -303,7 +303,8 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * program names one or iterates. (#8129) `stringIterator`: %StringIteratorPrototype%'s, held where a string may be
  * iterated. (#8411) `regexpStringIterator`: %RegExpStringIteratorPrototype%'s, held where a program with RegExps names
  * `matchAll`. (#8333, #8368) `asyncFunction`: Await's closures', %AsyncFunction% and its prototype, held where the program
- * has an async function.
+ * has an async function. (#8586) `keyedPromise`: the keyed Promise combinators' element functions', held where a Promise
+ * program names one of those.
  * (#8386) `asyncGenerator`: %AsyncGeneratorPrototype%'s, held where it has an async generator. (#8572)
  * `globalFunction`: the global functions held as values ({@link heldGlobalFunction}). (#8361) `lazyIterator`: the
  * iterators made over others, held where an iterator program names a method making one ({@link isLazyIteratorName}).
@@ -313,6 +314,7 @@ export type RealmFamily =
   | RealmObject["family"]
   | "generator"
   | "asyncFunction"
+  | "keyedPromise"
   | "asyncGenerator"
   | "globalFunction"
   | IteratorObjectFamily

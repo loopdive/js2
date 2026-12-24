@@ -617,7 +617,7 @@ function collectInBranchRequireHoists(sf: ts.SourceFile, rewrites: RequireRewrit
 /**
  * If `expr` is `require('literal')`, return the literal string. Otherwise null.
  */
-function extractRequireSpecifier(expr: ts.Expression): string | null {
+export function extractRequireSpecifier(expr: ts.Node): string | null {
   if (!ts.isCallExpression(expr)) return null;
   if (!ts.isIdentifier(expr.expression) || expr.expression.text !== "require") return null;
   if (expr.arguments.length !== 1) return null;

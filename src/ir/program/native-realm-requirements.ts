@@ -11,6 +11,7 @@ import { ITERATOR_ID, ITERATOR_PROTOTYPE_ACCESSOR_IDS } from "../../shared/contr
 import {
   ASYNC_GENERATOR_FUNCTIONS,
   AWAIT_FUNCTIONS,
+  KEYED_ELEMENT_FUNCTIONS,
   PROMISE_ABSTRACT_FUNCTIONS,
 } from "../../shared/contracts/promise-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
@@ -871,6 +872,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   },
   FUNCTION_FAMILY,
   ASYNC_FUNCTION_FAMILY,
+  // (#8586) The element functions, which only a keyed combinator names.
+  { members: Object.values(KEYED_ELEMENT_FUNCTIONS).map(({ id }) => id), contracts: new Set(), base: [] },
   ASYNC_GENERATOR_FAMILY,
   // (#8612) Annex B's global functions of a string, each alone; their contracts throw nothing.
   { members: ANNEX_B_STRING_FUNCTION_NAMES.map(intrinsicId), contracts: new Set(), base: [] },
