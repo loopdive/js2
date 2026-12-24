@@ -8,13 +8,12 @@ import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { ScopeBinding } from "../from-ast.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
+import { irDynamic, type IrType, type IrValueId } from "../nodes.js";
+import { BOOLEAN } from "../program/dynamic-value-types.js";
 import { emitBindingReferenceError } from "../realm/throw-reference-error.js";
 import type { CaptureCellContext, LaneContext } from "./closure-captures.js";
 import { entryLexicals, lexicalListOf, type LexicalDeclaration } from "./entry-lexicals.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
-
-const I32 = irVal({ kind: "i32" });
 
 /** What a cell binding made at a block's entry knows of its declaration. */
 export interface EntryCell {
@@ -41,7 +40,7 @@ export function bindEntryLexicals(statements: readonly ts.Statement[], cx: Captu
       kind: "local",
       value: builder.emitRefCellNew(builder.emitDynUndefined(JS_TAG_IDS.Undefined), irDynamic()),
       type: { kind: "boxed", inner: irDynamic() },
-      entry: { declaration, ...(checked ? { initialized: builder.emitRefCellNew(i32(0, builder), I32) } : {}) },
+      entry: { declaration, ...(checked ? { initialized: builder.emitRefCellNew(flag(0, builder), BOOLEAN) } : {}) },
     });
 }
 
@@ -52,18 +51,18 @@ export function bindInitializedCell(name: string, initialized: IrValueId, scope:
 
 /** Initialize `declaration`'s binding with `value` where its block's entry made it; answers whether it did. */
 export function initializeEntryLexical(
-  declaration: ts.VariableDeclaration | ts.BindingElement,
+  declaration: ts.VariableDeclaration | ts.BindingElement | ts.ClassDeclaration,
   value: () => IrValueId,
-  cx: CaptureCellContext,
+  cx: Pick<CaptureCellContext, "builder" | "scope">,
 ): boolean {
   const { name } = declaration as LexicalDeclaration;
   const binding = cx.scope.get(name.text);
   if (binding?.kind !== "local" || binding.entry?.declaration !== declaration) return false;
   cx.builder.emitRefCellSet(binding.value, value());
   if (binding.entry.initialized === undefined) return true;
-  cx.builder.emitRefCellSet(binding.entry.initialized, i32(1, cx.builder));
+  cx.builder.emitRefCellSet(binding.entry.initialized, flag(1, cx.builder));
   // The rest of a Block runs after the declaration; another clause of a switch may not.
-  if (!ts.isCaseBlock(lexicalListOf(ts.findAncestor(declaration, ts.isVariableStatement))!))
+  if (!ts.isCaseBlock(lexicalListOf(ts.findAncestor(declaration, ts.isStatement))!))
     cx.scope.set(name.text, { ...binding, entry: { declaration } });
   return true;
 }
@@ -82,9 +81,10 @@ export function writeCell(binding: CellBinding, name: string, value: IrValueId, 
 
 function requireInitialized({ entry }: CellBinding, name: string, builder: IrFunctionBuilder): void {
   if (entry?.initialized === undefined) return;
-  const cond = builder.emitUnary("i32.eqz", builder.emitRefCellGet(entry.initialized, I32), I32);
+  const cond = builder.emitUnary("i32.eqz", builder.emitRefCellGet(entry.initialized, BOOLEAN), BOOLEAN);
   const then = builder.collectBodyInstrs(() => emitBindingReferenceError(builder, name, true));
   builder.emitIfStmt({ cond, then, else: [] });
 }
 
-const i32 = (value: number, builder: IrFunctionBuilder): IrValueId => builder.emitConst({ kind: "i32", value }, I32);
+const flag = (value: number, builder: IrFunctionBuilder): IrValueId =>
+  builder.emitConst({ kind: "i32", value }, BOOLEAN);
