@@ -62,7 +62,8 @@ directories keep their passes; programs that never join keep their bytes; no mea
 - Speed, best of 60, three interleaved runs of base and head on a shared 4-core machine: `join` of 100,000 numbers
   5.7-6.5 ms before and 5.6-5.9 ms after; of 1,000 arrays of three 0.19-0.20 and 0.18 ms; 100,000 joins of a
   three-element array 14.6-15.3 and 12.9-14.1 ms. The join stack does not show.
-- Size: a program that joins grows by about 220 to 350 bytes.
+- Size: a program that joins grows by about 220 to 350 bytes. Of the 805 programs of `scripts/prepared-byte-identity.mts`,
+  804 keep their bytes; row 804 is the one that joins.
 
 The rows of the exact sum's contracts (#8359) moved from `native-source-objects.ts` to their resource, where the join
 stack's are too.
