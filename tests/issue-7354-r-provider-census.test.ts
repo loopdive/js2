@@ -156,13 +156,17 @@ describe("#7354 R — the Prepared presentation's provider census", () => {
     expect(f(2)).toBe(1);
   });
 
-  it.each(["wasi"] as const)("keeps the %s contract: no native number boundary is selected", async (target) => {
+  it("boxes a thrown number natively in a WASI command too (#8920)", async () => {
     const result = await compile(
       "export function f(x: number): number { if (x !== 1) throw x; return x; }",
-      options(target, "entry.ts"),
+      options("wasi", "entry.ts"),
     );
-    expect(result.success).toBe(false);
-    expect(messages(result).join("\n")).toContain("js.number.box is unavailable under number-boundary policy");
+    expect(result.success, messages(result).join("\n")).toBe(true);
+    const module = new WebAssembly.Module(result.binary as BufferSource);
+    expect(WebAssembly.Module.imports(module)).toEqual([]);
+    const f = new WebAssembly.Instance(module).exports.f as (x: number) => number;
+    expect(f(1)).toBe(1);
+    expect(() => f(2)).toThrow();
   });
 
   // (#7354 Str) String constants are selected now. (#7354 L0a) The presentation still selects no `js.string.compare`
@@ -254,7 +258,9 @@ describe("#7354 R — the census refuses what joins nothing", () => {
 
   // (#7354 O1) The realm's functions are support receipts like any other: each joins the realm's own completed slot,
   // by index and key, exactly once. (The unaltered realm program presents: `issue-7354-o-objects.test.ts`.)
-  const realmProgram = "function f(){ var o = { a: 1 }; return o.a; } if (f() !== 1) throw 1;";
+  // Its key is not known when compiling, so the object stays.
+  const realmProgram =
+    "function f(k){ var o = {}; o[k] = 1; return o[k]; } if (f(String(Math.random())) !== 1) throw 1;";
   const realmFunctions = (emitted: EmittedPreparedIrProgram) => emittedNativeRealmSlots(emitted)!.functions;
   it.each([
     [
@@ -631,7 +637,7 @@ describe("#7354 Str — the census on a typed string program", () => {
   const program =
     "function cat(a: string, b: string): string { return a + b; }\n" +
     "function eq(a: string, b: string): boolean { return a === b; }\n" +
-    "export function main(): number { const s = cat('a', 'bc'); return (s.length === 3 ? 1 : 0) + (eq(s, 'abc') ? 2 : 0); }";
+    "export function main(k: number): number { const s = cat(k > 0 ? 'a' : 'd', 'bc'); return (s.length === 3 ? 1 : 0) + (eq(s, 'abc') ? 2 : 0); }";
   const refusal = async () => {
     const result = await compile(program, options("standalone", "entry.ts"));
     expect(result.success).toBe(false);
@@ -644,7 +650,7 @@ describe("#7354 Str — the census on a typed string program", () => {
     ({ ...setup, resources: { ...setup.resources, declarations: setup.resources.declarations.map(alter) } }) as never;
 
   it("presents the unaltered program", async () => {
-    expect(((await present(program, "entry.ts")).main as () => number)()).toBe(3);
+    expect(((await present(program, "entry.ts")).main as (k: number) => number)(1)).toBe(3);
   });
 
   // Each string provider joins the executable occurrences that demand it, both ways and with multiplicity.
@@ -903,6 +909,6 @@ describe("#7354 Str — the census on a typed string program", () => {
         ...setup,
         resources: { ...setup.resources, reservationSteps: [...setup.resources.reservationSteps].reverse() },
       }) as never;
-    expect(((await present(program, "entry.ts")).main as () => number)()).toBe(3);
+    expect(((await present(program, "entry.ts")).main as (k: number) => number)(1)).toBe(3);
   });
 });
