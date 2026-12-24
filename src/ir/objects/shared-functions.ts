@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7777, #8455) A program's shared functions: one derived function of the entry's initializer per helper symbol a
+ * (#7777, #8455) A program's shared functions: one derived function of a startup initializer per helper symbol a
  * site calls (a conversion of `program/to-primitive-variants.ts`, a built-in of `program/dynamic-builtin-call.ts`,
  * (#8474, #8835) the `+` of `program/dynamic-addition.ts` and the `==` of `program/dynamic-comparisons.ts`), whose body
  * the dynamic-value legalization writes as the algorithm. The functions are lifted once every unit is lowered, from the
@@ -10,10 +10,12 @@
  * (#8541) An object operation of `program/dynamic-object-operations.ts` is one too, and so are (#8853) a property
  * access's TypeError (`program/dynamic-property-errors.ts`), (#8863) a member access with a computed key
  * (`program/dynamic-shared-member-access.ts`), (#8979) the fill of a collection from an iterable
- * (`program/dynamic-shared-collection-fill.ts`) and (#8415) the coroutine of Array.fromAsync, which the built-in's
- * algorithm calls.
+ * (`program/dynamic-shared-collection-fill.ts`) and the coroutines of (#8415) Array.fromAsync and (#8898)
+ * AsyncDisposableStack.prototype.disposeAsync, which the built-ins' algorithms call.
  */
 import { IR_DYN_ARRAY_FROM_ASYNC } from "../../shared/contracts/array-from-async-helper.js";
+import { IR_DYN_DISPOSE_ASYNC } from "../../shared/contracts/dynamic-disposal-helper.js";
+import { liftDisposeAsync } from "../async/async-disposal.js";
 import { liftArrayFromAsync } from "../async/array-from-async.js";
 import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "../nodes.js";
@@ -23,15 +25,24 @@ import { sharedBuiltinFunction } from "../program/dynamic-realm-calls.js";
 import { retargetCalls } from "../program/retarget-calls.js";
 import { sharedConversionFunction } from "../program/to-primitive-variants.js";
 
+/** The coroutines a built-in's algorithm starts, by helper symbol. */
+const COROUTINES: ReadonlyMap<string, (host: LiftedFunctionHost) => IrFuncRef> = new Map([
+  [IR_DYN_ARRAY_FROM_ASYNC, liftArrayFromAsync],
+  [IR_DYN_DISPOSE_ASYNC, liftDisposeAsync],
+]);
+
 /** The function a helper symbol names, lifted into `host`, if it names one a program shares. */
 function liftShared(host: LiftedFunctionHost, symbol: string): IrFuncRef | undefined {
-  if (symbol === IR_DYN_ARRAY_FROM_ASYNC) return liftArrayFromAsync(host);
+  const coroutine = COROUTINES.get(symbol);
+  if (coroutine) return coroutine(host);
   const shared =
     sharedConversionFunction(symbol) ??
     sharedBuiltinFunction(symbol) ??
     sharedConstruct(symbol) ??
     sharedPropertyError(symbol);
-  return shared && liftHelperFunction(host, shared.name, symbol, shared.parameters, undefined, shared.result);
+  if (shared === undefined) return undefined;
+  const { name, parameters, result, parameterTypes } = shared;
+  return liftHelperFunction(host, name, symbol, parameters, undefined, result, parameterTypes);
 }
 
 /**

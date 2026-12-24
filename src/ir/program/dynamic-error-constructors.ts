@@ -13,7 +13,7 @@
  * A second argument is `options`, whose `cause` InstallErrorCause defines ({@link installErrorCause}).
  *
  * (#8096) AggregateError (§20.5.7.1.1) takes `errors`, `message` and `options`: after the message and its cause,
- * IterableToList of `errors` (the realm's iteration, `forEachIterated`: an iterable other than a realm array is its
+ * IterableToList of `errors` (the realm's iteration, `listOfIterable`: an iterable other than a realm array is its
  * named abort) is its own `errors` array, non-enumerable. Promise.any rejects with one ({@link aggregateError}).
  * (#8459) SuppressedError takes `error`, `suppressed` and `message`, and no `options`: after the message, the first two
  * are its own non-enumerable `error` and `suppressed`, in that order.
@@ -21,15 +21,13 @@
  * Premise re-proof. C2's `instanceof` and P1's `isPrototypeOf` answer `false` for a function's chain because it holds
  * only realm objects no program obtains. With the Error family held, `%Error%` is a value and a NativeError
  * constructor's [[Prototype]] (§20.5.6.2): so where a value may be an error, a function's chain answers `false` unless
- * the prototype sought is `%Error%`, which is the run-time abort (`functionChainAnswer`, `dynamic-function-operations.ts`); `%Error%` is the one
+ * the prototype sought is `%Error%`, which is the run-time abort (`functionChainAnswer`, `prototype-chain.ts`); `%Error%` is the one
  * value on a function's chain a program can hold (`F.prototype = Error; TypeError instanceof F`).
  */
 import { NON_ENUMERABLE_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmConstructorId, type RealmConstructor } from "./builtin-prototype-keys.js";
-import { emptyArray } from "./dynamic-array-like.js";
-import { createIndex } from "./dynamic-index-operations.js";
-import { forEachIterated } from "./dynamic-for-of.js";
+import { listOfIterable } from "./dynamic-iterable-list.js";
 import { hasProperty, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { namedKey, operand, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
@@ -156,8 +154,7 @@ function ownErrors(
   const [source, list] = [operand(b, instr, iterable), b.fresh()];
   return [
     ...source.instrs,
-    ...emptyArray(b, list),
-    ...forEachIterated(b, instr, source.value, "AggregateError", (value, index) => [createIndex(list, index, value)]),
+    ...listOfIterable(b, instr, source.value, "AggregateError")(list),
     ...defineOwn(b, error, "errors", list),
   ];
 }

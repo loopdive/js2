@@ -12,8 +12,10 @@ import { runInNewContext } from "node:vm";
 afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 600_000;
-/** Members of ECMA-262 2026 (and Temporal's `toTemporalInstant`) that a supported Node may not have. */
+/** Members of ECMA-262 2026 (and `toTemporalInstant` of Temporal, `allKeyed` of await-dictionary) that a supported Node may not have. */
 const NEWER = [
+  // (#9039) %IteratorPrototype%'s, of the proposals on searching, joining and chunking an iterator.
+  ...["chunks", "includes", "join", "windows"],
   ...["escape", "f16round", "fromBase64", "fromHex", "getFloat16", "getOrInsert", "getOrInsertComputed", "setFloat16"],
   ...[
     "setFromBase64",
@@ -28,7 +30,11 @@ const NEWER = [
     "isError",
     "Symbol.dispose",
     "dispose",
+    "Symbol.asyncDispose",
     "asyncDispose",
+    "allKeyed",
+    "allSettledKeyed",
+    "pause",
   ],
 ];
 
@@ -41,8 +47,13 @@ const GeneratorPrototype = GeneratorFunction.prototype.prototype;
 const [ArrayIteratorPrototype, MapIteratorPrototype, SetIteratorPrototype, StringIteratorPrototype] =
   [[], new Map(), new Set(), ""].map((iterable) => getPrototypeOf(iterable[Symbol.iterator]()));
 const IteratorPrototype = getPrototypeOf(GeneratorPrototype);
+const AsyncFunction = getPrototypeOf(async () => {}).constructor;
+const AsyncGeneratorFunction = getPrototypeOf(async function* () {}).constructor;
+const AsyncGeneratorPrototype = AsyncGeneratorFunction.prototype.prototype;
+const AsyncIteratorPrototype = getPrototypeOf(AsyncGeneratorPrototype);
 const RegExpStringIteratorPrototype = getPrototypeOf("".matchAll(/x/g));
 const IteratorHelperPrototype = getPrototypeOf([].values().map(String));
+const WrapForValidIteratorPrototype = getPrototypeOf(Iterator.from({ next() {} }));
 ${id.slice(1, -1)};`);
 
 it("the complete rows list the own keys of the engine, and beyond them only newer members", () => {
@@ -83,6 +94,10 @@ it.each([
   ["arrays and buffers", listed(["Array", "Array.prototype", "ArrayBuffer.prototype", "DataView.prototype"])],
   ["wrappers", listed(["Number", "String", "String.prototype", "Boolean", "BigInt", "Symbol", "Symbol.prototype"])],
   ["namespaces", listed(["Math", "JSON", "Reflect"])],
+  [
+    "weak references",
+    listed(["WeakRef", "WeakRef.prototype", "FinalizationRegistry", "FinalizationRegistry.prototype"]),
+  ],
   ["the roots", listed(["Object", "Object.prototype", "Function", "Function.prototype"])],
   ["Date, RegExp and Promise", listed(["Date", "Date.prototype", "RegExp.prototype", "Promise.prototype"])],
 ])("own keys and descriptors: %s", async (_name, source) => agreesWithNode(source, false, runnerOptions()), SLOW);

@@ -16,9 +16,9 @@ import {
   type KeyedCollection,
 } from "../../shared/contracts/keyed-collections.js";
 import {
-  DISPOSABLE_STACK_FAMILY,
-  DISPOSABLE_STACK_METHODS,
-  DISPOSABLE_STACK_PROTOTYPE,
+  DISPOSABLE_STACKS,
+  type DisposableStackFamily,
+  type DisposableStackName,
 } from "../../shared/contracts/disposable-stacks.js";
 import { WEAK_HOLDERS, type WeakHolderName } from "../../shared/contracts/weak-holders.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
@@ -87,7 +87,6 @@ import {
   COLLECTION_ITERATOR_KINDS,
   ITERATION_KINDS,
   ITERATOR_OBJECTS,
-  ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECT_METHODS,
   LAZY_ITERATOR_METHODS,
   LAZY_ITERATOR_OBJECTS,
@@ -103,11 +102,9 @@ import {
   BUFFER_ACCESSORS,
   BUFFER_CONSTRUCTORS,
   BUFFER_GETTER_IDS,
-  BUFFER_RESIZE_ID,
-  BUFFER_RESIZE_METHOD,
+  BUFFER_RESIZE_METHODS,
   BUFFER_TRANSFER_IDS,
   BUFFER_TRANSFER_METHODS,
-  BUFFER_UNMODELLED,
   NAMED_BUFFER_ACCESSORS,
   NAMED_BUFFER_GETTER_IDS,
   DATA_VIEW_METHODS,
@@ -363,6 +360,8 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
 export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
 export const REGEXP_TEST_METHOD = "test";
+/** (#8847) §22.2.5.1, the one method of %RegExp% itself. */
+export const REGEXP_ESCAPE_METHOD = "escape";
 export const REGEXP_EXEC_METHOD = "exec";
 /** (#8423) Annex B.2.4.1. */
 export const REGEXP_COMPILE_METHOD = "compile";
@@ -459,6 +458,8 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "repeat",
   "matchAll",
   "replaceAll",
+  "padStart",
+  "padEnd",
   ...STRING_HTML_METHOD_NAMES,
 ] as const;
 export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALGORITHMS)[number];
@@ -532,13 +533,14 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   Symbol: SYMBOL_STATICS,
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
+  RegExp: [REGEXP_ESCAPE_METHOD],
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, REGEXP_COMPILE_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
   ...Object.fromEntries(
     WEAK_HOLDERS.map(({ name, methods }) => [`${name}.prototype`, methods.map(([method]) => method)]),
   ),
-  "ArrayBuffer.prototype": ["slice", ...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHOD],
-  "SharedArrayBuffer.prototype": ["slice"],
+  "ArrayBuffer.prototype": ["slice", ...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHODS.ArrayBuffer],
+  "SharedArrayBuffer.prototype": ["slice", BUFFER_RESIZE_METHODS.SharedArrayBuffer],
   "DataView.prototype": DATA_VIEW_METHODS,
   ArrayBuffer: [ARRAY_BUFFER_IS_VIEW],
   TypedArray: TYPED_ARRAY_STATICS,
@@ -553,7 +555,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   ...Object.fromEntries(Object.values(ITERATOR_OBJECTS).map((row) => [row.prototype, ITERATOR_OBJECT_METHODS])),
   Promise: NATIVE_PROMISE_STATICS,
   "Promise.prototype": NATIVE_PROMISE_METHODS,
-  [DISPOSABLE_STACK_PROTOTYPE]: DISPOSABLE_STACK_METHODS,
+  ...Object.fromEntries(Object.values(DISPOSABLE_STACKS).map(({ prototype, methods }) => [prototype, methods])),
   Proxy: PROXY_STATICS.map(([name]) => name),
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
@@ -599,6 +601,8 @@ export const ASYNC_GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) =>
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
 export const REGEXP_COMPILE_ID = realmMethodId("RegExp.prototype", REGEXP_COMPILE_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
+export const REGEXP_ESCAPE_ID = realmMethodId("RegExp", REGEXP_ESCAPE_METHOD);
+const regexpStatics: readonly Method[] = [[REGEXP_ESCAPE_METHOD, 1, ["EncodeForRegExpEscape"]]];
 const regexpMethods: readonly Method[] = [
   [REGEXP_EXEC_METHOD, 1, ["ToString", "RegExpBuiltinExec"]],
   [REGEXP_TEST_METHOD, 1, ["ToString", "RegExpExec"]],
@@ -708,10 +712,13 @@ export const DEFAULT_ITERATORS: ReadonlyMap<string, string> = new Map([
   ]),
   ["%String.prototype%", STRING_ITERATOR_ID],
 ]);
-/** (#8565) The owners of an `@@dispose`, each with the function it holds: the function object of `dispose`. */
-const DISPOSERS: ReadonlyMap<string, string> = new Map([
-  [intrinsicId(DISPOSABLE_STACK_PROTOTYPE), realmMethodId(DISPOSABLE_STACK_PROTOTYPE, "dispose")],
-]);
+/** (#8565) The property at the symbol of a stack's prototype, by its owner: the function object of its disposer. */
+const DISPOSERS: ReadonlyMap<string, NativeRealmProperty> = new Map(
+  Object.values(DISPOSABLE_STACKS).map(({ prototype, disposer, symbol }) => [
+    intrinsicId(prototype),
+    symbolKeyed(reference("", realmMethodId(prototype, disposer)), `Symbol.${symbol}`),
+  ]),
+);
 /** (#8589) §23.1.3.41: the owner of an `@@unscopables` object, with the object. */
 const UNSCOPABLES_OBJECTS: ReadonlyMap<string, string> = new Map([["%Array.prototype%", ARRAY_UNSCOPABLES_ID]]);
 /**
@@ -726,20 +733,18 @@ export const SPELLED_SYMBOL_KEYED_VALUES: ReadonlyMap<WellKnownSymbolName, Reado
 /**
  * The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's `@@species` accessor
  * (getter-only, configurable), (#8119) a default iterator's owner's `@@iterator` and (#8565) a disposer's owner's
- * `@@dispose` (writable, configurable), (#8589) then an `@@unscopables` owner's object (read-only, configurable).
+ * `@@dispose` or `@@asyncDispose` (writable, configurable), (#8589) then an `@@unscopables` owner's object (read-only, configurable).
  */
 function withSymbolKeys(rows: readonly NativeRealmIntrinsic[]): NativeRealmIntrinsic[] {
   return rows.map((row) => {
-    const [getter, iterator, disposer, unscopables] = [
-      SPECIES_ROWS,
-      DEFAULT_ITERATORS,
-      DISPOSERS,
-      UNSCOPABLES_OBJECTS,
-    ].map((owners) => owners.get(row.id));
+    const [getter, iterator, unscopables] = [SPECIES_ROWS, DEFAULT_ITERATORS, UNSCOPABLES_OBJECTS].map((owners) =>
+      owners.get(row.id),
+    );
+    const disposer = DISPOSERS.get(row.id);
     const own = [
       ...(getter === undefined ? [] : [symbolKeyed(accessor("", getter), "Symbol.species")]),
       ...(iterator === undefined ? [] : [symbolKeyed(reference("", iterator), "Symbol.iterator")]),
-      ...(disposer === undefined ? [] : [symbolKeyed(reference("", disposer), "Symbol.dispose")]),
+      ...(disposer === undefined ? [] : [disposer]),
       ...(unscopables === undefined ? [] : [symbolKeyed(reference("", unscopables, false), "Symbol.unscopables")]),
     ];
     return own.length === 0 ? row : { ...row, properties: [...row.properties, ...own] };
@@ -796,12 +801,26 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
 }
 /** The Script realm's global object. Unmodelled own keys still use the identity-only guard. */
 export const GLOBAL_OBJECT_ID = "%GlobalObject%";
+// (#8213) These rows supply the function values. Calls through an alias retain the
+// named unavailable algorithm until the realm has that call implementation.
+// Each is held alone, so a program that reads none of them carries none.
+const globalFunctions = [
+  callable("%eval%", "eval", 1, "eval", ["PerformEval"]),
+  callable("%parseInt%", "parseInt", 2, "parseInt", ["ToString", "ToInt32"]),
+  callable("%parseFloat%", "parseFloat", 1, "parseFloat", ["ToString"]),
+  callable("%isNaN%", "isNaN", 1, "isNaN", ["ToNumber"]),
+  callable("%isFinite%", "isFinite", 1, "isFinite", ["ToNumber"]),
+].map((row) => ({ ...row, heldWith: row.id }));
+export const GLOBAL_FUNCTION_IDS: ReadonlyMap<string, string> = new Map(
+  globalFunctions.map((row) => [row.callable!.initialName, row.id]),
+);
 const globalValueProperties = [
   data("NaN", { kind: "number", value: NaN }, false, false),
   data("Infinity", { kind: "number", value: Infinity }, false, false),
   data("undefined", { kind: "undefined" }, false, false),
   reference("Function", "%Function%"),
   reference(JSON_OBJECT.name, intrinsicId(JSON_OBJECT.name)),
+  ...Array.from(GLOBAL_FUNCTION_IDS, ([name, id]) => reference(name, id)),
 ];
 const globalObjectRow: NativeRealmIntrinsic = {
   id: GLOBAL_OBJECT_ID,
@@ -1171,11 +1190,9 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
       reference("constructor", id),
       ...methodProperties(`${name}.prototype`, methods),
       ...methodProperties(`${name}.prototype`, legacy).map(legacyProperty),
-      ...(name === "String"
-        ? STRING_TRIM_ALIASES.map(([alias, target]) =>
-            legacyProperty(reference(alias, realmMethodId("String.prototype", target))),
-          )
-        : []),
+      ...(name === "String" ? STRING_TRIM_ALIASES : []).map(([alias, target]) =>
+        legacyProperty(reference(alias, realmMethodId("String.prototype", target))),
+      ),
     ]),
     ...members(name, statics),
     ...members(`${name}.prototype`, methods),
@@ -1200,6 +1217,7 @@ function familyPrototype(
     normativeOptional: false,
     legacy: false,
     ...exotic,
+    ...(name === "String" ? { guarded: ["charCodeAt", "slice", "indexOf"] } : {}),
     properties,
   };
 }
@@ -1348,7 +1366,7 @@ function dateRows(): NativeRealmIntrinsic[] {
 }
 /** A family's rows (`dateRows`' shape): an identity-only constructor, a tagged prototype, their members, `getters`. */
 function familyRows(
-  name: "BigInt" | "Symbol" | "Promise" | "DisposableStack" | WeakHolderName | `Intl.${IntlServiceName}`,
+  name: "BigInt" | "Symbol" | "Promise" | DisposableStackName | WeakHolderName | `Intl.${IntlServiceName}`,
   length: number,
   requires: readonly string[],
   statics: readonly Method[],
@@ -1431,8 +1449,12 @@ function abstractFunctionRows(
     heldWith: id,
   }));
 }
-/** (#8565) DisposableStack and its prototype. */
-const disposableStackRows = (): NativeRealmIntrinsic[] => familyRows(...DISPOSABLE_STACK_FAMILY);
+/** (#8565, #8898) A stack constructor and its prototype. */
+function disposableStackRows(family: DisposableStackFamily): NativeRealmIntrinsic[] {
+  const { name, rows, getter } = DISPOSABLE_STACKS[family];
+  const disposed = ["disposed", getter, ["RequireInternalSlot"]] as const;
+  return familyRows(name, 0, ["OrdinaryCreateFromConstructor", "NewDisposeCapability"], [], rows, [disposed]);
+}
 /** (#7732) §21.2.1-3: BigInt (length 1) and %BigInt.prototype%. */
 function bigintRows(): NativeRealmIntrinsic[] {
   const [ctor, ...rows] = familyRows(
@@ -1498,7 +1520,12 @@ function symbolRows(): NativeRealmIntrinsic[] {
 /** RegExp identities used by native pattern allocation and ordinary method lookup. */
 function regexpRows(): NativeRealmIntrinsic[] {
   // (#8150) §22.2.5 and the legacy statics: the row lists every own property of %RegExp%, so the realm models it whole.
-  const { identityOnly: _whole, ...ctor } = familyConstructor("RegExp", 2, ["RegExpAlloc", "RegExpInitialize"]);
+  const { identityOnly: _whole, ...ctor } = familyConstructor(
+    "RegExp",
+    2,
+    ["RegExpAlloc", "RegExpInitialize"],
+    regexpStatics,
+  );
   const legacy = REGEXP_LEGACY_STATICS.map(([name, settable]) =>
     accessor(name, regexpLegacyId("get", name), settable ? regexpLegacyId("set", name) : undefined),
   );
@@ -1530,8 +1557,9 @@ function regexpRows(): NativeRealmIntrinsic[] {
       // (`hasOwnProperty`) follows the real [[Prototype]] link to %Object.prototype%.
       initialStringKeys: keys,
       // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
-      guarded: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
+      guarded: ["constructor", REGEXP_TEST_METHOD, REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
+    ...members("RegExp", regexpStatics),
     ...members("RegExp.prototype", methods),
     ...REGEXP_SYMBOL_METHODS.map((m) =>
       callable(m.id, `[${m.key}]`, m.length, `RegExp.prototype [ @@${m.name} ]`, m.operations),
@@ -1829,7 +1857,7 @@ function bufferRows(
     {
       ...familyPrototype(owner, {}, prototype),
       identityOnly: keys,
-      initialStringKeys: [...keys, ...BUFFER_UNMODELLED[owner]],
+      initialStringKeys: keys,
     },
     ...[...BUFFER_ACCESSORS[owner], ...NAMED_BUFFER_ACCESSORS[owner]].map((accessorName) =>
       accessorFunction(
@@ -1847,8 +1875,11 @@ function bufferRows(
 }
 /** §25.1.6.6, §25.2.5.6: `slice`, of either buffer that owns its bytes. */
 const BUFFER_SLICE: readonly Method[] = [["slice", 2, ["SpeciesConstructor", "ToNumber"]]];
-/** (#8692) §25.1.6.5. */
-const BUFFER_RESIZE: Method = [BUFFER_RESIZE_METHOD, 1, ["ToIndex", "HostResizeArrayBuffer"]];
+/** (#8692) §25.1.6.5, (#8929) §25.2.5.3. */
+const BUFFER_RESIZES = {
+  ArrayBuffer: [BUFFER_RESIZE_METHODS.ArrayBuffer, 1, ["ToIndex", "HostResizeArrayBuffer"]],
+  SharedArrayBuffer: [BUFFER_RESIZE_METHODS.SharedArrayBuffer, 1, ["ToIndex", "HostGrowSharedArrayBuffer"]],
+} as const satisfies Record<string, Method>;
 /** (#8571) §25.1.6.7-8: ArrayBufferCopyAndDetach, whose length argument is optional. */
 const BUFFER_TRANSFERS: readonly Method[] = BUFFER_TRANSFER_METHODS.map((name) => [
   name,
@@ -1911,7 +1942,10 @@ const typedArrayRows = (): NativeRealmIntrinsic[] => [
 ];
 /** (#8365) §25.2.3-5: SharedArrayBuffer (its @@species: `withSymbolKeys`) and its prototype. */
 const sharedBufferRows = () =>
-  bufferRows("SharedArrayBuffer", { length: 1, requires: ["ToIndex", "AllocateSharedArrayBuffer"] }, BUFFER_SLICE);
+  bufferRows("SharedArrayBuffer", { length: 1, requires: ["ToIndex", "AllocateSharedArrayBuffer"] }, [
+    ...BUFFER_SLICE,
+    BUFFER_RESIZES.SharedArrayBuffer,
+  ]);
 function catalog(): readonly NativeRealmIntrinsic[] {
   const rows = withSymbolKeys([
     {
@@ -2009,6 +2043,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...NATIVE_ERROR_CONSTRUCTORS.flatMap(errorRows),
     ...NATIVE_WRAPPER_CONSTRUCTORS.flatMap(wrapperRows),
     globalObjectRow,
+    ...globalFunctions,
     ...arrayRows(),
     ...dateRows(),
     ...[MATH, CONSOLE, JSON_OBJECT, REFLECT].flatMap(plainObjectRows),
@@ -2028,7 +2063,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...bufferRows(
       "ArrayBuffer",
       { length: 1, requires: ["ToIndex", "AllocateArrayBuffer"], statics: ARRAY_BUFFER_STATICS },
-      [...BUFFER_SLICE, ...BUFFER_TRANSFERS, BUFFER_RESIZE],
+      [...BUFFER_SLICE, ...BUFFER_TRANSFERS, BUFFER_RESIZES.ArrayBuffer],
     ),
     ...bufferRows(
       "DataView",
@@ -2052,8 +2087,9 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...UNLISTED_MEMBER_ROWS,
     // (#8570) After them, so no earlier row moves.
     ...weakHolderRows(),
-    ...disposableStackRows(),
+    ...disposableStackRows("disposableStack"),
     ...BIGINT_ELEMENTS.flatMap(elementArrayRows),
+    ...disposableStackRows("asyncDisposableStack"),
   ]);
   return rows.map((row) => ({
     ...row,
@@ -2135,7 +2171,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...Object.values(KEYED_ELEMENT_FUNCTIONS).map(({ id }) => id),
   "%SuppressedError%",
   // (#8565) Next to the error its disposal throws.
-  ...disposableStackRows().map(({ id }) => id),
+  ...disposableStackRows("disposableStack").map(({ id }) => id),
   // (#8108) Appended, so no earlier selector moves.
   ...SPECIES_CONSTRUCTORS.filter((name) => name !== "SharedArrayBuffer").map(speciesGetterId),
   // (#8114) Appended, so no earlier selector moves.
@@ -2185,7 +2221,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8571) Beside their family.
   ...BUFFER_TRANSFER_IDS,
   ...NAMED_BUFFER_GETTER_IDS,
-  BUFFER_RESIZE_ID,
+  realmMethodId("ArrayBuffer.prototype", BUFFER_RESIZE_METHODS.ArrayBuffer),
   ...REGEXP_SYMBOL_METHODS.map(({ id }) => id),
   // (#8353) Appended, so no earlier selector moves.
   realmMethodId("Error", ERROR_IS_ERROR),
@@ -2198,6 +2234,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   HAS_INSTANCE_ID,
   // (#8589) Appended alike: the object a read of `Symbol.unscopables` names.
   ARRAY_UNSCOPABLES_ID,
+  // (#8213) Appended, so no earlier selector moves.
+  ...GLOBAL_FUNCTION_IDS.values(),
   // (#8361) Appended, so no earlier selector moves.
   realmMethodId("Iterator", "concat"),
   ...lazyIteratorIds("helper"),
@@ -2211,6 +2249,10 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...lazyIteratorIds("wrapper"),
   // (#8927) Appended alike.
   ERROR_CAPTURE_STACK_TRACE_ID,
+  // (#8847) Appended alike.
+  REGEXP_ESCAPE_ID,
+  // (#8898) Appended alike.
+  ...disposableStackRows("asyncDisposableStack").map(({ id }) => id),
 ]);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");

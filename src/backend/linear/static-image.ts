@@ -4,7 +4,8 @@
 // from. An initializer builds them with the operations a function uses, so its evaluation here and the constructors in
 // `heap.ts` write the same layouts.
 
-import type { ValType } from "../../wasm/model/instructions.js";
+import type { Instr, ValType } from "../../wasm/model/instructions.js";
+import type { Constant } from "../../wasm/model/constants.js";
 import { type NeutralInstr, SMALL_INTEGER } from "../../wasm/model/neutral-instructions.js";
 import {
   BLOCK_HEADER,
@@ -15,19 +16,14 @@ import {
   jsValue,
 } from "../../shared/contracts/quickjs-layout.js";
 import { type DeclaredTypes, isNeverNull } from "./declared-types.js";
+import { i32, i64 } from "./emit.js";
 import type { FunctionTable } from "./function-table.js";
+import { nonZeroSegments, withRoom } from "./memory-image.js";
 import { align, type FieldLayout, HEADER_COUNT, HEADER_TYPE, type Layouts } from "./record-layout.js";
 
-/** A value in the carrier of its type: a bigint is an i64, any other a number. */
-export interface Constant {
-  readonly type: ValType;
-  readonly value: number | bigint;
-}
 /** Address zero is null. The three words behind it are the block of the region of a call from the host (#8531). */
 export const CALL_REGION = 4;
-const FIRST_ADDRESS = 16;
-/** More zeros than another segment's header has bytes. */
-const SPLITTING_ZEROS = 64;
+export const FIRST_ADDRESS = 16;
 
 export class StaticImage {
   readonly #types: DeclaredTypes;
@@ -50,23 +46,7 @@ export class StaticImage {
   }
   /** The bytes that are not zero, as memory is already. */
   segments(): { offset: number; bytes: Uint8Array }[] {
-    const image = new Uint8Array(this.#view.buffer, 0, this.#end);
-    const segments: { offset: number; bytes: Uint8Array }[] = [];
-    let offset = FIRST_ADDRESS;
-    let end = FIRST_ADDRESS;
-    const close = (): void => {
-      if (end > offset) segments.push({ offset, bytes: image.subarray(offset, end) });
-    };
-    for (let at = FIRST_ADDRESS; at < image.length; at++) {
-      if (image[at] === 0) continue;
-      if (at - end >= SPLITTING_ZEROS) {
-        close();
-        offset = at;
-      }
-      end = at + 1;
-    }
-    close();
-    return segments;
+    return nonZeroSegments(new Uint8Array(this.#view.buffer, 0, this.#end), FIRST_ADDRESS);
   }
 
   /** The value a global starts with, in the carrier of `type`. */
@@ -183,11 +163,7 @@ export class StaticImage {
   #block(typeIdx: number, bytes: number): number {
     const address = this.#end + BLOCK_HEADER.size;
     this.#end = align(address + bytes, 8);
-    if (this.#end > this.#view.byteLength) {
-      const grown = new Uint8Array(Math.max(this.#end, this.#view.byteLength * 2));
-      grown.set(new Uint8Array(this.#view.buffer));
-      this.#view = new DataView(grown.buffer);
-    }
+    this.#view = withRoom(this.#view, this.#end);
     this.#store(address, HEADER_TYPE, this.#types.range(typeIdx).first);
     return address;
   }

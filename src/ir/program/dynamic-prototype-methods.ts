@@ -3,7 +3,7 @@ import type { LazyIteratorKind, LazyIteratorMethod } from "../../runtime/contrac
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
-import { DISPOSABLE_STACK_METHODS, DISPOSABLE_STACK_PROTOTYPE } from "../../shared/contracts/disposable-stacks.js";
+import { DISPOSABLE_STACKS, DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
 import { ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
@@ -16,7 +16,8 @@ import { iteratorConcat } from "./dynamic-iterator-concat.js";
 import { HELPER_METHODS } from "./dynamic-lazy-iterators.js";
 import { WRAPPER_METHODS, iteratorFrom } from "./dynamic-iterator-from.js";
 import { iteratorHelper, type Helper } from "./dynamic-iterator-helper-calls.js";
-import { helperKinds, reachesLazyIterator } from "./dynamic-iterator-helper-object.js";
+import { helperKinds, reachesIteratorMethod } from "./dynamic-iterator-helper-object.js";
+import { ARRAY_NAMED_HELPERS } from "../../shared/contracts/iterator-members.js";
 import { EAGER_HELPERS } from "./dynamic-iterator-helpers.js";
 import { LAZY_HELPERS } from "./dynamic-lazy-helpers.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
@@ -67,7 +68,7 @@ import {
   FUNCTION_PROTOTYPE_ID,
   BUILTIN_RUNG_NAMES,
   realmConstructorId,
-  BUFFER_RESIZE_METHOD,
+  BUFFER_RESIZE_METHODS,
   BUFFER_TRANSFER_METHODS,
   NAMED_BUFFER_GETTERS,
   NATIVE_GETTER_IDS,
@@ -105,6 +106,7 @@ import {
   type Call,
 } from "./builtin-method-algorithms.js";
 import { stringMethod } from "./string-method-algorithms.js";
+import { charCodeSiteTests } from "./dynamic-string-statics.js";
 import {
   builtinMethodChain,
   conversionMethods,
@@ -133,14 +135,13 @@ import {
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
 import { isArray } from "./dynamic-array-species.js";
-import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
   holdsFamily,
   mayReplaceSymbolMethod,
   holdsIteratorPrototype,
   reachesIteratorPrototype,
-  holdsRegExpExec,
   namesUnheldSymbol,
   readsSymbolKey,
   type LegalizationProgram,
@@ -189,6 +190,8 @@ import {
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
 import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import { REGEXP_ESCAPE_ID, REGEXP_ESCAPE_METHOD } from "../../runtime/contracts/native-realm-catalog.js";
+import { regexpEscape } from "./regexp-escape.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -253,7 +256,7 @@ const iteratorHelperRung = (name: string, helper: Helper, named: Pick<BuiltinRun
  * often an Array's, whose sites would each hold one.
  */
 function lazyIteratorRungs(objects: ProgramObjects): BuiltinRung[] {
-  const [kinds, wraps] = [helperKinds(objects), reachesLazyIterator(objects, "from")];
+  const [kinds, wraps] = [helperKinds(objects), reachesIteratorMethod(objects, "from")];
   const methodsOf = (kind: LazyIteratorKind, algorithms: Readonly<Record<LazyIteratorMethod, Algorithm>>) =>
     LAZY_ITERATOR_METHODS.map((name) => identityRung(lazyIteratorMethodId(kind, name), algorithms[name], {}));
   return [
@@ -308,9 +311,9 @@ const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
 function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
   const ids = [
     ...NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held),
-    ...(holdsFamily(program, "buffer")
-      ? NAMED_BUFFER_GETTERS.filter(([name]) => heldAsValue(program, { name })).map(([, id]) => id)
-      : []),
+    ...NAMED_BUFFER_GETTERS.filter((row) => holdsFamily(program, row.family) && heldAsValue(program, row)).map(
+      ({ id }) => id,
+    ),
     ...(reachesIteratorPrototype(program) ? ITERATOR_GETTER_IDS : []),
   ];
   // A descriptor can expose any held @@species getter. TypedArray is reached
@@ -336,6 +339,14 @@ const bufferSliceRung = (name: ByteBuffer): BuiltinRung =>
   identityRung(realmMethodId(`${name}.prototype`, "slice"), (b, call, r) => bufferSlice(b, call, name, r), {
     name: "slice",
   });
+
+/** (#8692, #8929) `resize`, or a shared buffer's `grow`. */
+const bufferResizeRung = (owner: ByteBuffer): BuiltinRung => {
+  const name = BUFFER_RESIZE_METHODS[owner];
+  return identityRung(realmMethodId(`${owner}.prototype`, name), (b, call, r) => bufferResize(b, call, owner, r), {
+    name,
+  });
+};
 
 /** (#8083) Array's statics: IsArray reads no `this`, the others construct theirs. */
 const ARRAY_STATIC_ALGORITHMS = { isArray, from: arrayFrom, of: arrayOf, fromAsync: arrayFromAsync };
@@ -386,9 +397,7 @@ const ARRAY_ALGORITHMS = {
 /** The methods of an ArrayBuffer and a DataView. */
 const bufferRungs = (program: LegalizationProgram): BuiltinRung[] => [
   bufferSliceRung("ArrayBuffer"),
-  identityRung(realmMethodId("ArrayBuffer.prototype", BUFFER_RESIZE_METHOD), bufferResize, {
-    name: BUFFER_RESIZE_METHOD,
-  }),
+  bufferResizeRung("ArrayBuffer"),
   ...BUFFER_TRANSFER_METHODS.map((name) =>
     identityRung(realmMethodId("ArrayBuffer.prototype", name), (b, call, r) => bufferTransfer(b, call, name, r), {
       name,
@@ -473,7 +482,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         ]
       : []),
     ...(holdsFamily(program, "buffer") ? bufferRungs(program) : []),
-    ...(holdsFamily(program, "sharedBuffer") ? [bufferSliceRung("SharedArrayBuffer")] : []),
+    ...(holdsFamily(program, "sharedBuffer")
+      ? [bufferSliceRung("SharedArrayBuffer"), bufferResizeRung("SharedArrayBuffer")]
+      : []),
     ...(holdsFamily(program, "typedArray")
       ? [
           ...BUILTIN_RUNG_NAMES.typedArrayStatics.map((name) =>
@@ -579,7 +590,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ),
           identityRung(REGEXP_COMPILE_ID, regexpCompile, { name: REGEXP_COMPILE_METHOD }),
           identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
-          ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
+          identityRung(REGEXP_ESCAPE_ID, regexpEscape, { name: REGEXP_ESCAPE_METHOD, thisless: true }),
+          identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD }),
         ]
       : []),
     ...(holdsFamily(program, "collection")
@@ -630,7 +642,14 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "lazyIterator") ? lazyIteratorRungs(objects) : []),
     // (#8358) %IteratorPrototype%'s helpers.
     ...(reachesIteratorPrototype(program)
-      ? Object.entries(EAGER_HELPERS).map(([name, helper]) => iteratorHelperRung(name, helper, { name }))
+      ? Object.entries(EAGER_HELPERS).flatMap(([name, helper]) =>
+          // (#9039) Without a name, like the lazy ones: an Array's sites would each hold the body.
+          !ARRAY_NAMED_HELPERS.has(name)
+            ? [iteratorHelperRung(name, helper, { name })]
+            : reachesIteratorMethod(objects, name)
+              ? [iteratorHelperRung(name, helper, {})]
+              : [],
+        )
       : []),
     // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`, where the source spells its key.
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
@@ -654,16 +673,16 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "promise")
       ? PROMISE_ALGORITHMS.map(({ id, algorithm, ...named }) => identityRung(id, algorithm, named))
       : []),
-    // (#8565) A stack's disposal calls `dispose` of a resource that is another stack.
-    ...(holdsFamily(program, "disposableStack")
-      ? DISPOSABLE_STACK_METHODS.map((name) =>
-          identityRung(
-            realmMethodId(DISPOSABLE_STACK_PROTOTYPE, name),
-            (b, call, r) => disposableStackMethod(b, name, call, r),
-            { name, realmCalls: name === "dispose" },
-          ),
-        )
-      : []),
+    // (#8565) A stack's disposal calls the disposer of a resource that is another stack.
+    ...DISPOSABLE_STACK_FAMILIES.filter((family) => holdsFamily(program, family)).flatMap((family) => {
+      const { prototype, methods, disposer } = DISPOSABLE_STACKS[family];
+      return methods.map((name) =>
+        identityRung(realmMethodId(prototype, name), (b, call, r) => disposableStackMethod(b, family, name, call, r), {
+          name,
+          realmCalls: name === disposer,
+        }),
+      );
+    }),
     // (#8333) Await's closures, which the start of an async function creates.
     ...(holdsFamily(program, "asyncFunction")
       ? AWAIT_ALGORITHMS.map(({ id, algorithm }) => identityRung(id, algorithm, {}))
@@ -723,9 +742,12 @@ export function dynamicPrototypeMethodCall(
     b.kinds.kindsOf(receiver).includes("string") ||
     b.program.objects.mayHoldStringObjects;
   const held = heldBuiltinRungs(b.program).filter(atSite);
-  const tests = held
-    .filter((rung) => rung.ofString !== true || readsStringMethod || heldAsValue(b.program, rung))
-    .map((rung) => () => rung.test(b, call));
+  const tests = [
+    ...charCodeSiteTests(b, call, name),
+    ...held
+      .filter((rung) => rung.ofString !== true || readsStringMethod || heldAsValue(b.program, rung))
+      .map((rung) => () => rung.test(b, call)),
+  ];
   // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
   // The lookup and argument effects have already run; a replacement method uses the original call.
   if (name === "call" && args.length > 0 && b.program.sharedBuiltinCaller && b.program.objects.functions) {

@@ -8,7 +8,8 @@ import {
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { prototypeMethodCandidate } from "../analysis/prototype-method-targets.js";
 import { planRegExpLineTerminatorRange } from "../analysis/regexp-line-terminator-range.js";
-import { lowerRegExpLineTerminatorRange } from "../regexp/regexp-range-test-lowering.js";
+import { lowerRegExpLineTerminatorRange, regexpBooleanProbe } from "../regexp/regexp-range-test-lowering.js";
+import { lowerRegExpLiteralReplaceNoMatch } from "../regexp/regexp-literal-replace-lowering.js";
 import { asciiPrefixMethodIdentity } from "../analysis/ascii-prefix-loop.js";
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
 import { ts } from "../../ts-api.js";
@@ -19,6 +20,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "../ast-lowering-plans.js";
 import type { IrFunctionMemberClosures } from "./function-member-closure-plan.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
+import { accumulateArray } from "../arrays/array-accumulation.js";
 import { IR_CLOSURE_APPLY_ARGUMENTS, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import { functionInstanceName, propertyKeyFunctionName } from "../../shared/named-evaluation.js";
 import { expectedArgumentCountOfParams } from "../../shared/function-expected-argument-count.js";
@@ -43,11 +45,10 @@ import { asVal, irDynamic, irVal, type IrClosureSignature, type IrType, type IrV
 import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 import { describeIrType } from "../describe-ir-type.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { type IdentifierRead, realmIntrinsicRead } from "../bindings/identifier-read.js";
+import { type IdentifierRead, readsGlobalFunction, realmIntrinsicRead } from "../bindings/identifier-read.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
-import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
 import { realmHoldsStatic } from "../program/builtin-prototype-keys.js";
 import {
   createsFunctionObjects,
@@ -55,7 +56,9 @@ import {
   onPreparedDynamicLane,
   type LaneResolver,
 } from "./prepared-lane.js";
-import { spreadArgumentList, spreadArguments } from "./spread-arguments.js";
+import { functionSourceTextOf } from "./function-source-text.js";
+import { privateEntry } from "./private-entries.js";
+import { spreadArgumentList } from "./spread-arguments.js";
 
 export { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane, type LaneResolver };
 
@@ -97,6 +100,8 @@ export interface FunctionObjectLoweringHost {
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
   readonly requireOwner: (ownerUnitId: IrUnitId) => void;
   readonly lowerExpression: (source: ts.Expression) => IrValueId;
+  /** A non-throwing read of a plain local or a literal string, safe to speculate. */
+  readonly lowerPureStringCandidate?: (source: ts.Expression) => IrValueId | undefined;
   readonly boxConcrete: (value: IrValueId, type: IrType, source: ts.Expression) => IrValueId | null;
   /** `String(v)`'s conversion of the evaluated `source`. */
   readonly toStringOf: (value: IrValueId, source: ts.Expression) => IrValueId;
@@ -163,8 +168,9 @@ function functionCodeStrict(
 }
 
 /**
- * A source function a function object is made of: a function, a method or an accessor, or (#7840) a class, whose
- * constructor it is (its `constructor` member's code, or none).
+ * A source function a function object is made of: a function, a method ((#9088) also `static constructor() {}`, a
+ * constructor declaration TypeScript parses with no name node) or an accessor, or (#7840) a class, whose constructor it
+ * is (its `constructor` member's code, or none).
  */
 export type FunctionObjectSource =
   | ts.FunctionDeclaration
@@ -172,6 +178,7 @@ export type FunctionObjectSource =
   | ts.ArrowFunction
   | ts.MethodDeclaration
   | ts.AccessorDeclaration
+  | ts.ConstructorDeclaration
   | ts.ClassLikeDeclaration;
 
 /**
@@ -199,7 +206,11 @@ function functionParameters(fn: FunctionObjectSource): readonly ts.ParameterDecl
  */
 function ownFunctionName(fn: FunctionObjectSource): string {
   const key =
-    ts.isMethodDeclaration(fn) || ts.isAccessor(fn) ? propertyKeyFunctionName(fn.name) : functionInstanceName(fn);
+    ts.isMethodDeclaration(fn) || ts.isAccessor(fn)
+      ? propertyKeyFunctionName(fn.name)
+      : ts.isConstructorDeclaration(fn)
+        ? "constructor"
+        : functionInstanceName(fn);
   if (key === undefined)
     throw new IrUnsupportedError(
       "type-resolution-unsupported",
@@ -223,14 +234,6 @@ function emitFunctionName(builder: IrFunctionBuilder, fn: FunctionObjectSource, 
   const prefix = accessorNamePrefix(fn);
   if (typeof name === "string") return builder.emitStringConst(prefix + name);
   return prefix ? builder.emitStringConcat(builder.emitStringConst(prefix), name) : name;
-}
-
-/** The text `fn` keeps: its own, but a dynamic function's declaration stands under the `name` it is given (#7487). */
-function sourceTextUnder(fn: FunctionObjectSource, name: FunctionObjectName): string {
-  const text = fn.getText();
-  if (!ts.isFunctionDeclaration(fn) || !fn.name || typeof name !== "string" || name === fn.name.text) return text;
-  const start = fn.getStart();
-  return text.slice(0, fn.name.getStart() - start) + name + text.slice(fn.name.end - start);
 }
 
 /**
@@ -267,17 +270,7 @@ export function emitFunctionObjectInit(
   const ownsCaller = isFunctionConstructor(fn) && !functionCodeStrict(fn, resolver);
   const identity = asciiPrefixMethodIdentity(fn);
   const object = builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature));
-  const source =
-    !identity &&
-    (ts.isFunctionExpression(fn) ||
-      ts.isArrowFunction(fn) ||
-      (ts.isFunctionDeclaration(fn) &&
-        fn.body &&
-        (fn.modifiers ?? []).every((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword))) &&
-    fn.pos >= 0 &&
-    (fn.flags & ts.NodeFlags.JavaScriptFile) !== 0
-      ? sourceTextUnder(fn, name)
-      : undefined;
+  const source = identity ? undefined : functionSourceTextOf(fn, name);
   const metadata = identity ?? source;
   builder.emitCall(
     irIntrinsicFuncRef(
@@ -555,7 +548,7 @@ export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObject
       `ir/from-ast: dynamic construct spread argument escaped selection (${cx.funcName})`,
     );
   }
-  const { array } = spreadArguments(cx.builder, args, lower);
+  const { array } = accumulateArray(cx.builder, args, lower);
   return cx.builder.emitCall(irRuntimeFuncRef(CONSTRUCT_SPREAD_HELPER), [callee, array], irDynamic())!;
 }
 
@@ -618,22 +611,48 @@ export function lowerDynamicMemberCall(
   );
   const value = lowerReceiver();
   const receiver = createsFunctionObjects(cx) ? functionObjectDynamicValue(value, access.expression, cx) : value;
-  const callee = dynamicMemberRead(access, receiver, cx);
+  const readCallee = () => dynamicMemberRead(access, receiver, cx);
   if (!createsFunctionObjects(cx))
-    return applyDynamicCallee(callee, receiver, expr.arguments, notCallable("Value is not callable"), cx);
+    return applyDynamicCallee(readCallee(), receiver, expr.arguments, notCallable("Value is not callable"), cx);
+
+  const ordinary = (callee: IrValueId) =>
+    nativeClosureCall(callee, receiver, expr.arguments, cx, prototypeMethodCandidate(access));
+  // Receiver and speculative argument are side-effect-free after this
+  // point. On a miss, the old Get still precedes the source argument read.
+  if (
+    ts.isPropertyAccessExpression(access) &&
+    access.name.text === "test" &&
+    expr.arguments.length === 1 &&
+    hasRegExpLiteral(expr.getSourceFile())
+  ) {
+    const argument = skipOuterExpressions(expr.arguments[0]!);
+    const pure = cx.lowerPureStringCandidate?.(argument);
+    if (pure !== undefined) {
+      const subject = functionObjectDynamicValue(pure, argument, cx);
+      return regexpBooleanProbe(cx.builder, "js.object.try-regexp-test", [receiver, subject], () =>
+        ordinary(readCallee()),
+      );
+    }
+  }
+  const callee = readCallee();
+  if (ts.isPropertyAccessExpression(access) && access.name.text === "replace") {
+    const fast = lowerRegExpLiteralReplaceNoMatch(cx.builder, expr.arguments, receiver, callee, () => ordinary(callee));
+    if (fast !== undefined) return fast;
+  }
   const plan = planRegExpLineTerminatorRange(expr);
-  const ordinary = () => nativeClosureCall(callee, receiver, expr.arguments, cx, prototypeMethodCandidate(access));
   return plan
-    ? lowerRegExpLineTerminatorRange(cx.builder, plan, receiver, callee, cx.lowerExpression(plan.receiver), ordinary)
-    : ordinary();
+    ? lowerRegExpLineTerminatorRange(cx.builder, plan, receiver, callee, cx.lowerExpression(plan.receiver), () =>
+        ordinary(callee),
+      )
+    : ordinary(callee);
 }
 
 /**
  * The Prepared lane's call through the value of a callee that is neither an identifier nor a property access: an
  * element access (`o[k](…)`, its receiver is `this`), or (#7354 T) a callee that is no Reference — outer parentheses
  * skipped, so `(o.m)()` keeps its receiver while `(0, o.m)()`, `(c ? o.m : g)()`, `(o.m = g)()`, `f()()` and an IIFE
- * do not (§13.3.6.1) — called with `this` undefined as {@link lowerBindingCall} does; (#8168) the host's DetachArrayBuffer
- * entry. `undefined` elsewhere.
+ * do not (§13.3.6.1) — called with `this` undefined as {@link lowerBindingCall} does; a call of one of js2's
+ * own functions (`private-entries.ts`). `undefined` elsewhere.
  */
 export function lowerPreparedValueCallee(
   expr: ts.CallExpression,
@@ -647,7 +666,23 @@ export function lowerPreparedValueCallee(
   // (#7354 G1) A built-in the realm holds as a value (`TypeError(m)`) is called through it.
   if (ts.isIdentifier(callee) && realmIntrinsicRead(callee, lane) !== undefined)
     return lowerBindingCall(expr, undefined, host());
-  if (ts.isIdentifier(callee) && callsHostDetachEntry(callee, lane)) return lowerHostDetachCall(expr, host());
+  const entry = ts.isIdentifier(callee)
+    ? privateEntry(callee, (name) => lane?.unboundGlobalName?.(name) !== undefined)
+    : undefined;
+  if (entry) {
+    const cx = host();
+    refuseCallShape(
+      expr,
+      false,
+      "call-resolution-unsupported",
+      `optional call of ${expr.expression.getText()}`,
+      cx,
+      false,
+    );
+    return entry(expr, cx.builder, (argument) =>
+      dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "host entry argument"),
+    );
+  }
   if (ts.isIdentifier(callee) || ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee))
     return undefined;
   return lowerBindingCall(expr, undefined, host());
@@ -662,6 +697,7 @@ export function readsDynamicGlobal(node: ts.Identifier, resolver: IrFromAstResol
   if (!createsFunctionObjects(resolver)) return false;
   return (
     resolver?.resolveModuleBinding?.(node)?.type.kind === "dynamic" ||
+    readsGlobalFunction(node, resolver) ||
     realmIntrinsicRead(node, resolver) !== undefined ||
     resolver?.readsScriptVarProperty?.(node) === true ||
     resolver?.unboundGlobalName?.(node) === "global-object"
@@ -698,26 +734,6 @@ export function lowerRealmIntrinsicRead(id: string, builder: IrFunctionBuilder):
 /** GetValue throws the intrinsic ReferenceError even when the source shadows its name. */
 export function lowerUnresolvableRead(name: string, builder: IrFunctionBuilder): IrValueId {
   return throwRealmError("%ReferenceError%", name + " is not defined", builder);
-}
-
-/**
- * (#8168) Whether `callee` names the Test262 host's private DetachArrayBuffer entry (`DETACH_ARRAY_BUFFER_ENTRY`) and
- * nothing in the program binds it.
- */
-const callsHostDetachEntry = (callee: ts.Identifier, resolver: Parameters<typeof realmIntrinsicRead>[1]): boolean =>
-  callee.text === DETACH_ARRAY_BUFFER_ENTRY && resolver?.unboundGlobalName?.(callee) !== undefined;
-
-/**
- * (#8168) A call of the host's DetachArrayBuffer entry: its argument as a carrier, which the legalization detaches
- * (`dynamic-buffer.ts`); it answers `undefined`.
- */
-function lowerHostDetachCall(expr: ts.CallExpression, cx: FunctionObjectLoweringHost): IrValueId {
-  refuseCallShape(expr, false, "call-resolution-unsupported", "spread argument of the host's detach entry", cx, false);
-  const [buffer = cx.builder.emitDynUndefined()] = expr.arguments.map((argument) =>
-    dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "host entry argument"),
-  );
-  cx.builder.emitCall(irRuntimeFuncRef(DETACH_ARRAY_BUFFER_ENTRY), [buffer], null);
-  return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
 }
 
 /** Throws a fresh error of the realm's intrinsic constructor `id`, whatever the source binds its name to. */
@@ -786,6 +802,25 @@ function refuseCallShape(
       ? `ir/from-ast: call through a value with a spread argument (${cx.funcName})`
       : text,
   );
+}
+
+const regexpLiterals = new WeakMap<ts.SourceFile, boolean>();
+
+function hasRegExpLiteral(source: ts.SourceFile): boolean {
+  const prior = regexpLiterals.get(source);
+  if (prior !== undefined) return prior;
+  const pending: ts.Node[] = [source];
+  const visit = (node: ts.Node) => {
+    pending.push(node);
+  };
+  let found = false;
+  while (pending.length && !found) {
+    const node = pending.pop()!;
+    found = ts.isRegularExpressionLiteral(node);
+    if (!found) ts.forEachChild(node, visit);
+  }
+  regexpLiterals.set(source, found);
+  return found;
 }
 
 const NOT_A_FUNCTION = "called value is not a function";

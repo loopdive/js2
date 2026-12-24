@@ -8,6 +8,7 @@
  * test that rules out every other kind proves the last one (`complement`), and a chain over all kinds may leave the
  * last kind untested (`KIND_ORDER`).
  */
+import { DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
 import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
@@ -24,7 +25,6 @@ import {
   ITERATOR_OBJECT_FAMILIES,
   REALM_OBJECT_ROWS,
   isFamilyPrimitive,
-  type FamilyPrimitive,
   type HeritageConstructor,
   type RealmFamily,
 } from "./builtin-prototype-keys.js";
@@ -52,6 +52,9 @@ export const TYPEOF_NAME = {
 export type CarrierKind = keyof typeof TYPEOF_NAME;
 /** "a number", "an object": the kind as a refusal names a value of it. */
 export const article = (kind: CarrierKind) => (kind === "object" ? "an object" : `a ${kind}`);
+/** Whether `typeof` of a `kind` can answer `answer` (`equal`), or something else. A proxy answers what its target does. */
+export const typeofCanAnswer = (kind: CarrierKind, answer: string, equal: boolean): boolean =>
+  kind === "proxy" ? !equal || answer === "object" || answer === "function" : (TYPEOF_NAME[kind] === answer) === equal;
 /** The kinds each `typeof` answer stands for: `TYPEOF_NAME` read backwards. */
 export const KINDS_OF_TYPEOF: ReadonlyMap<string, readonly CarrierKind[]> = new Map(
   [...new Set(Object.values(TYPEOF_NAME))].map((answer) => [
@@ -249,7 +252,7 @@ export interface ProgramObjects {
   readonly iteratorKey?: true;
   /** (#8358) The source may hold an iterator object: it has a generator, or names what answers one. */
   readonly holdsIterators?: true;
-  /** (#8397) The source may reach %Iterator%, whose one way in is %IteratorPrototype%'s `constructor`. */
+  /** (#8397) The source may reach %Iterator%, by its name or as %IteratorPrototype%'s `constructor`. */
   readonly reachesIterator?: true;
   /**
    * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, and @@unscopables where a
@@ -326,7 +329,10 @@ export interface ProgramObjects {
    * (`var S = String`, `[].map(String)`), which are held for the same reason (`dynamic-held-constructors.ts`).
    */
   readonly methodValues: ReadonlySet<string>;
-  /** (#8361) The names of the methods making an iterator over others that the source may read off %Iterator%. */
+  /**
+   * (#8361) The names, of those `isGatedIteratorName` tells, of the methods the source may read off an iterator or
+   * %Iterator%.
+   */
   readonly lazyIteratorNames: ReadonlySet<string>;
   /**
    * (#7671) How a program that does not hold the root can leave an object without the `toString` its realm chain is
@@ -340,21 +346,11 @@ export interface ProgramObjects {
   readonly setsPrototypeOf: boolean;
   /** (#8423) The source spells `compile`: a conversion that runs program code may give a RegExp another matcher. */
   readonly recompilesRegExp?: true;
-  /** (#8692) The source may name an object's `maxByteLength`, the option that makes a buffer resizable (`dynamic-buffer.ts`). */
+  /** (#8692) The source may name an object's `maxByteLength`, the option that makes a buffer resizable or growable (`dynamic-buffer.ts`). */
   readonly resizableBuffers?: true;
-  /** The source literals for which exec cannot yet materialize all requested match properties. */
-  readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
   /** (#8496) Every pattern the source gives `match` or `search` is a RegExp (`regexp-pattern-operands.ts`). */
   readonly onlyRegExpPatterns: boolean;
 }
-export type RegExpMatchPart = "indices";
-
-/**
- * (#7715) Whether the realm's `exec` answers in a program with these objects: it holds RegExp and builds every part
- * of its literals' matches. The `exec` rung and the Array family its result needs both follow it.
- */
-export const holdsRegExpExec = (objects: Pick<ProgramObjects, "realmFamilies" | "regexpUnbuiltMatchParts">): boolean =>
-  objects.realmFamilies.has("regexp") && !objects.regexpUnbuiltMatchParts.has("indices");
 
 /**
  * (#7693) Whether ToObject may box a primitive into `wrapper`'s objects in the program (`undefined`: an object, which
@@ -383,15 +379,21 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("function") ||
   objects.realmFamilies.has("reflect") ||
   objects.realmFamilies.has("promise") ||
-  objects.realmFamilies.has("disposableStack") ||
+  holdsDisposableStacks(objects.realmFamilies) ||
   objects.realmFamilies.has("intl") ||
   objects.realmFamilies.has("proxy") ||
   objects.realmFamilies.has("lazyIterator") ||
   objects.argumentLists === true;
 
-/** Whether `families` hold generator objects, or iterator objects of any kind. */
+/** (#8565, #8898) Whether `families` hold a disposable stack, whose disposal calls each resource's method. */
+export const holdsDisposableStacks = (families: ReadonlySet<RealmFamily>): boolean =>
+  DISPOSABLE_STACK_FAMILIES.some((family) => families.has(family));
+
+/** Whether `families` hold generator objects, iterator objects of any kind, or (#8961) %Iterator% by its name. */
 export const holdsIteratorFamily = (families: ReadonlySet<RealmFamily>): boolean =>
-  families.has("generator") || Object.values(ITERATOR_OBJECT_FAMILIES).some((family) => families.has(family));
+  families.has("generator") ||
+  families.has("iterator") ||
+  Object.values(ITERATOR_OBJECT_FAMILIES).some((family) => families.has(family));
 
 /**
  * (#8109) Whether a value of the program may be iterated other than by the default array iterator: it spells
@@ -461,7 +463,6 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   deletes: false,
   createsFromPrototype: false,
   setsPrototypeOf: false,
-  regexpUnbuiltMatchParts: new Set<RegExpMatchPart>(),
 });
 
 /**
@@ -541,7 +542,8 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsFamily(program, "weakHolder") ||
         holdsFamily(program, "generator") ||
         holdsFamily(program, "promise") ||
-        holdsFamily(program, "disposableStack") ||
+        holdsDisposableStacks(program.objects.realmFamilies) ||
+        holdsFamily(program, "iterator") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins) &&
@@ -591,8 +593,11 @@ export function carrierKindOf(
     feature === "js.object.get" ||
     feature === "js.object.get-index" ||
     feature === "js.object.scan-ascii-word" ||
+    feature === "js.object.try-ascii-word-entry" ||
     feature === "js.object.date-iso-string" ||
     feature === "js.object.try-element-field-read" ||
+    feature === "js.object.try-array-backward-mask-scan" ||
+    feature === "js.object.try-cursor-slice-advance" ||
     feature === "js.object.try-array-tail-read"
   )
     return "dynamic";

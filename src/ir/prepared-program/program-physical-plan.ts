@@ -41,6 +41,7 @@ import type { IrTypeRef } from "../core/types.js";
 import { ProgramAbiMap, type ProgramAbiPlanEntry } from "../program/abi.js";
 import { preparedIrCallableSignature, preparedIrTypeKey, preparedIrDataKey } from "./program-abi-contracts.js";
 import { preparedIrRuntimeAbiAnchor } from "../program-runtime-abi.js";
+import { abiEntryIndex } from "../program/abi-entry-index.js";
 import { preparedIrDataMismatch } from "../program/data.js";
 import { moduleEnforcesStartup, runsAtStartup } from "../program/startup.js";
 import {
@@ -81,7 +82,6 @@ import {
   freezePreparedIrValue,
   locatedFailure,
   PreparedIrProgramInvariantError,
-  type IntrinsicGap,
   type PreparedIrAbiEntry,
   type PreparedIrBackendOptions,
   type PreparedIrProgram,
@@ -556,7 +556,7 @@ function nativeStringSetup(
     program,
     resources: input.plan,
     abi,
-    entries: new Map(program.abi.entries.map((row) => [row.plan.id, row])),
+    entries: abiEntryIndex(program.abi.entries).byId,
   };
   const anchor = preparedIrRuntimeAbiAnchor(program.inventory);
   let baseOrder = 0;
@@ -568,7 +568,8 @@ function nativeStringSetup(
   const bindings: NativeStringValueAbiBinding[] = [];
   let formatterScratch: Extract<IrType, { kind: "support-ref" }> | undefined;
   const owners = new Map<string, IrBindingId>(),
-    keys = new Map<IrBindingId, string>();
+    keys = new Map<IrBindingId, string>(),
+    added = new Map<string, Set<string>>();
   const add = (binding: NativeStringValueAbiBinding) => {
     const owner = owners.get(binding.resourceKey),
       key = keys.get(binding.entry.id);
@@ -576,14 +577,10 @@ function nativeStringSetup(
       nativeInvalid("two independent required roots cannot own one token, or one root two tokens");
     owners.set(binding.resourceKey, binding.entry.id);
     keys.set(binding.entry.id, binding.resourceKey);
-    if (
-      !bindings.some(
-        (row) =>
-          row.resourceKey === binding.resourceKey &&
-          nativeReferenceKey(row.reference) === nativeReferenceKey(binding.reference),
-      )
-    )
-      bindings.push(binding);
+    const references = added.get(binding.resourceKey) ?? new Set();
+    const reference = nativeReferenceKey(binding.reference);
+    if (!references.has(reference)) bindings.push(binding);
+    added.set(binding.resourceKey, references.add(reference));
   };
   if (program.runtimeSupport?.batches.length) {
     const integerBeforeScratch = options.numberFormat?.integerBeforeScratch;
@@ -724,7 +721,7 @@ function nativeFormatterLayoutSetup(
   const resources = planNativeNumberFormatStringLayout(requirements, options.utf8Storage);
   const scratch = planNativeNumberFormatScratch(requirements, resources.key, resources);
   const baseOrder = nativeSupplementalOrder(program);
-  const entries = new Map(program.abi.entries.map((row) => [row.plan.id, row]));
+  const entries = abiEntryIndex(program.abi.entries).byId;
   const abi = new ProgramAbiMap(program.inventory, program.derivedUnits);
   for (const row of program.abi.entries) abi.plan(row.plan);
   abi.sealPlan();
@@ -732,7 +729,7 @@ function nativeFormatterLayoutSetup(
   const bindings: NativeStringValueAbiBinding[] = [];
   for (const [index, declaration] of resources.declarations.entries()) {
     const internal = internalNativeBinding(program, declaration, baseOrder + index);
-    const existing = program.abi.entries.find((row) => row.plan.id === internal.entry.id);
+    const existing = entries.get(internal.entry.id);
     if (declaration === scratch.declaration) {
       if (scratch.entry.structuralReferenceKey !== irTypeBindingKey(scratch.reference.binding))
         nativeInvalid("formatter scratch structural key differs");
@@ -790,13 +787,14 @@ function nativeFormatterSetup(
     strings.resources,
   );
   const canonical = numberFormatRadixSupportDeclarations(anchor.id);
+  const entries = abiEntryIndex(program.abi.entries).byId;
   const bindings: NativeStringValueAbiBinding[] = [];
   for (const association of numberFormatSetupAssociations(program.inventory)) {
     const declaration = declarationForRole(resources, association.role);
     if (declaration.space !== "function") nativeInvalid("formatter callable role does not name a function");
-    const candidates = program.abi.entries.filter((row) => row.plan.id === association.bindingId);
-    if (candidates.length !== 1) nativeInvalid("formatter callable is missing its unique existing ABI entry");
-    const { plan, contract } = candidates[0]!;
+    const candidate = entries.get(association.bindingId);
+    if (!candidate) return nativeInvalid("formatter callable is missing its existing ABI entry");
+    const { plan, contract } = candidate;
     if (
       plan.slotPolicy !== "required" ||
       plan.slotSpace !== "function" ||
@@ -839,7 +837,7 @@ function nativeFormatterSetup(
   for (const [index, declaration] of resources.declarations.entries()) {
     if (bindings.some((row) => row.resourceKey === declaration.key)) continue;
     const internal = internalNativeBinding(program, declaration, baseOrder + index);
-    const existing = program.abi.entries.find((row) => row.plan.id === internal.entry.id);
+    const existing = entries.get(internal.entry.id);
     if (existing)
       nativeSame(
         existing.plan,
@@ -895,7 +893,7 @@ function physicalSignatureConverter(
           program,
           resources: native.resources,
           abi,
-          entries: new Map(program.abi.entries.map((row) => [row.plan.id, row])),
+          entries: abiEntryIndex(program.abi.entries).byId,
         }
       : undefined;
   return (types: readonly IrType[], where: string, unitId?: IrUnitId): PhysicalSignatureType[] => {
@@ -1193,7 +1191,7 @@ export function planPhysicalSetup(
   const gaps = new Gaps();
   const physical = projection.prepared.functions;
   const bodies = new Map<IrUnitId, IrFunction>(physical.map((fn) => [fn.unitId, fn] as const));
-  const entries = new Map<IrBindingId, PreparedIrAbiEntry>(program.abi.entries.map((entry) => [entry.plan.id, entry]));
+  const entries = abiEntryIndex(program.abi.entries).byId;
   const vectors = planNativeVectorResources(program, options, projection);
   if (formatter) validateNativeNumberFormatInput(program, options, projection, formatter);
   let nativeStrings = native ? nativeStringSetup(program, options, projection, native) : undefined;
@@ -1370,7 +1368,6 @@ export function planPhysicalSetup(
     ...[...importedGlobals, ...definedGlobals].map((global) => global.referenceKey),
     ...nativeBindings.filter((row) => row.reference.kind === "global").map((row) => nativeReferenceKey(row.reference)),
   ]);
-  const intrinsicGaps: IntrinsicGap[] = [];
   let exceptionRequired = vectors.exceptionRequired || holdsFrames(asyncFrames) || Boolean(errorOwner);
   for (const fn of [...physical, ...(formatter ? formatter.support.functions : [])]) {
     const diagnosticUnit =
@@ -1398,9 +1395,10 @@ export function planPhysicalSetup(
         const provider = instruction.provider!;
         const leaf = provider.kind === "callable" && leafKeys.has(irCallableBindingKey(provider.target.binding));
         if (!leaf && missingIntrinsicMaterialization(instruction, provider, reserved, projection, nativeStrings)) {
-          const detail = `body ${fn.name} intrinsic ${instruction.id} needs ${provider.kind} provider materialization`;
-          gaps.add(detail, diagnosticUnit);
-          intrinsicGaps.push({ unitId: fn.unitId, intrinsic: instruction.id, detail });
+          gaps.add(
+            `body ${fn.name} intrinsic ${instruction.id} needs ${provider.kind} provider materialization`,
+            diagnosticUnit,
+          );
         }
       } else if (instruction.kind === "throw" || instruction.kind === "try") {
         exceptionRequired = true;
@@ -1441,7 +1439,7 @@ export function planPhysicalSetup(
         gaps.rows.length === 1 ? "" : "s"
       }): ${gaps.rows.map((row) => row.detail).join("; ")}`,
     };
-    return Object.freeze({ ...locatedFailure(program, unitId, failure), intrinsicGaps });
+    return locatedFailure(program, unitId, failure);
   }
 
   const plan: PhysicalSetupPlan = {

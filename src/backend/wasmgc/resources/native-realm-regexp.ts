@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { buildIndexedBooleanTest } from "../../../runtime/wasmgc/values/regexp-indexed-alternatives.js";
 import { REGEXP_ORIGINAL_SOURCE_FIELD } from "../../../runtime/wasmgc/values/regexp-carrier-layouts.js";
 import { REALM_BRAND, REGEXP_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { asOrdinaryObject } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
@@ -26,7 +27,6 @@ import { denseArrayOperations } from "./native-dense-arrays.js";
 import type { NativeRealmArrays } from "./native-realm-arrays.js";
 import { reserveNativeStaticRegExpVm } from "./native-regexp-vm.js";
 import type { NativeRegExpPatternCompiler } from "./native-regexp-pattern-compiler.js";
-import { RE_FLAG_D } from "../../../runtime/contracts/regexp-bytecode.js";
 import type { reserveNativeRegExpLiteralResources } from "./native-regexp-literals.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
@@ -147,7 +147,7 @@ export function reserveNativeRealmRegExpResources(
     readonly lastIndexKey: readonly NeutralInstr[];
     readonly boxNumber: FunctionReservation;
     readonly defineData: FunctionReservation;
-    /** (#7699) What a construct body throws and answers: its SyntaxError's throw and its `undefined`. */
+    /** (#7699) What a construct body throws: its SyntaxError. */
     readonly construction: NativeRealmRegExpConstruction;
   }) {
     const { initialize, prototype, lastIndexKey, boxNumber, defineData } = dependencies;
@@ -234,14 +234,12 @@ export function adoptRegExpMatcher({
 
 export interface NativeRealmRegExpConstruction {
   readonly throwSyntax: () => NeutralInstr[];
-  readonly undefinedValue: () => NeutralInstr[];
 }
 
 /**
  * (#7699, #7808) Construct from a string or the private slots of a realm RegExp. A branded pattern and absent
  * flags reuse the compiled matcher with a fresh wrapper. Otherwise use the flag parse (a SyntaxError for an unknown or
- * repeated flag), the run-time compile (its SyntaxError, or `null` outside the compiler), then the realm object. Where
- * the realm cannot build indices, a d flag answers undefined, so the caller can identify that specific refusal.
+ * repeated flag), the run-time compile (its SyntaxError, or `null` outside the compiler), then the realm object.
  */
 function constructBody(
   compiler: NativeRegExpPatternCompiler,
@@ -311,12 +309,6 @@ function constructBody(
       { op: "i32.const", value: -1 },
       { op: "i32.eq" },
       { op: "if", blockType: { kind: "empty" }, then: d.throwSyntax(), else: [] },
-      ...(compiler.rejectIndices
-        ? answerIf(
-            [{ op: "local.get", index: bits }, { op: "i32.const", value: RE_FLAG_D }, { op: "i32.and" }],
-            d.undefinedValue(),
-          )
-        : []),
       { op: "local.get", index: pattern },
       { op: "local.get", index: bits },
       { op: "call", funcIdx: compiler.driver.handle },
@@ -364,6 +356,13 @@ export function reserveNativeRealmRegExpMatch(
   const EXT = { kind: "externref" } as const;
   const I32 = { kind: "i32" } as const;
   const matchSignature = (result: ValType) => ({ params: [EXT, EXT, { kind: "f64" } as const], results: [result] });
+  const indexed =
+    uses.test && regexp.construct !== undefined
+      ? tx.reserveFunction(key + ":indexed-boolean", "__regexp_indexed_test", {
+          params: [{ kind: "ref", typeIdx: words.typeIndex }, { kind: "ref", typeIdx: text.typeIndex }, I32, I32],
+          results: [I32],
+        })
+      : undefined;
   const match = uses.test ? tx.reserveFunction(key + ":test", "__realm_regexp_match", matchSignature(I32)) : undefined;
   const setProperty = tx.reserveFunction(key + ":set", "__realm_regexp_set", {
     params: [EXT, EXT, EXT, EXT],
@@ -388,10 +387,13 @@ export function reserveNativeRealmRegExpMatch(
       >;
     readonly arrays?: NativeRealmArrays;
     readonly stepCapThrow: readonly NeutralInstr[];
+    /** (#8847) Whether `exec` builds the match indices. */
+    readonly indices: boolean;
   }): void {
-    const { kernel, arrays, stepCapThrow } = dependencies;
+    const { kernel, arrays, stepCapThrow, indices } = dependencies;
     const indexedWords = regexp.construct !== undefined;
-    vm.fill(stepCapThrow, indexedWords);
+    vm.fill(stepCapThrow, indexedWords, indexed?.handle);
+    if (indexed) tx.fillFunction(indexed, buildIndexedBooleanTest(words.typeIndex, layout.nativeStrDataTypeIdx));
     if (split) {
       if (!arrays) throw new Error("native RegExp split requires realm arrays");
       tx.fillFunction(
@@ -445,6 +447,7 @@ export function reserveNativeRealmRegExpMatch(
               createNull: kernel.createNull,
               defineData: kernel.defineData,
               units: layout.nativeStrDataTypeIdx,
+              indices,
             },
             match,
             allocate,
@@ -571,6 +574,13 @@ export function reserveNativeRealmRegExpMatch(
   }
   return Object.freeze({
     match,
+    indexed: indexed && {
+      matcherField: regexp.matcherField,
+      carrier: literals.carrier.typeIndex,
+      words: words.typeIndex,
+      flatString: layout.nativeStrTypeIdx,
+      test: indexed.handle,
+    },
     exec,
     split,
     replace,
@@ -581,7 +591,7 @@ export function reserveNativeRealmRegExpMatch(
     functions: Object.freeze([
       ...vm.functions,
       setProperty,
-      ...[match, exec, split, replace, global].filter((f) => f !== undefined),
+      ...[match, indexed, exec, split, replace, global].filter((f) => f !== undefined),
     ]),
   });
 }

@@ -12,6 +12,7 @@ import {
 } from "../runtime/async-attachment.js";
 import type { CurrentPreparedIrAsyncRuntime } from "../runtime/contracts/prepared.js";
 import { irCallableBindingKey, irUnitCallableBindingId, irUnitFuncRef } from "../core/callable-bindings.js";
+import { abiEntryIndex } from "./abi-entry-index.js";
 import { preparedIrCallableSignature } from "./abi-signatures.js";
 import { ext } from "../../shared/contracts/frame-auxiliaries.js";
 import { callablePlanAbiMismatch } from "./callable-results.js";
@@ -168,7 +169,7 @@ export function primary(
   mode: "host" | "native",
 ): PreparedAsyncFrameCallable {
   const bindingId = irUnitCallableBindingId(input.fn.unitId);
-  const own = input.abiEntries.find((row) => row.plan.id === bindingId);
+  const own = abiEntryIndex(input.abiEntries).byId.get(bindingId);
   if (!own || own.plan.slotPolicy !== "required" || own.plan.slotSpace !== "function")
     return gap("missing primary callable ABI");
   const contract = abiCallable(own);

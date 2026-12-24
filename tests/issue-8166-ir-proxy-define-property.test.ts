@@ -105,16 +105,6 @@ var out = parts.join("|") + "#" + calls.join(",");`,
 it(
   "refusals stay named",
   async () => {
-    await abortsAtRunTime(
-      `var r = Reflect.defineProperty(new Proxy(Object.preventExtensions({}), {}), "a", { value: 1 });`,
-      runnerOptions(),
-      "Reflect.defineProperty where [[DefineOwnProperty]] may answer false",
-    );
-    await abortsAtRunTime(
-      `var r = Reflect.defineProperty(new Proxy(new Proxy({}, {}), { defineProperty: function () { return true; } }), "a", {});`,
-      runnerOptions(),
-      "a Proxy whose target is a Proxy",
-    );
     // ToPropertyDescriptor would read a proxy as an ordinary object: the realm's define's, and the kind chain's
     // where the IR tests the attributes' kind.
     await abortsAtRunTime(

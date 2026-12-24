@@ -19,37 +19,51 @@ import {
   isStoreTarget,
   occurrenceIsWriteTarget,
   skipOuterExpressions,
+  storedValue,
 } from "../../shared/binding-writes.js";
+import { returnedExpressions } from "../functions/function-body-shape.js";
 import { TYPED_ARRAY_CONSTRUCTORS } from "../program/builtin-prototype-keys.js";
+import { numberMathCallee } from "./math-method-table.js";
+import { numberKeys } from "./number-names.js";
 import { isStaticElement } from "../../shared/class-syntax.js";
 import {
   exactKey,
   keyValues,
+  ONE_SOME_NUMBER,
   union,
   widen,
+  type BuiltinKnowledge,
   type KeyValue,
   type KeyValues,
   type NameKnowledge,
 } from "../objects/key-values.js";
 
-/** One store or definition: its receiver and its key, each `undefined` where the source does not spell it. */
+/** One store or definition: its receiver, its key and its value, each `undefined` where the source does not spell it. */
 interface MemberStore {
   readonly receiver: ts.Expression | undefined;
   readonly key: string | undefined;
+  /** The key of `o[k] = v`. */
+  readonly computedStoreKey?: ts.Expression;
+  readonly value?: ts.Expression;
 }
 
-/** A write `memberWrites` finds: a store, or a read by key (its key expression). */
-export type MemberWrite = MemberStore | { readonly computedKey: ts.Expression };
+/** A write `memberWrites` finds: a store, a read by key (its key expression), or a mention that may replace a prototype. */
+export type MemberWrite = MemberStore | { readonly computedKey: ts.Expression } | { readonly replacesPrototype: true };
 
 /**
  * One binding or assignment of a name (`builtin-global-binding.ts`'s `bindingFacts`): a function or class name
- * (`fresh`), a variable's initializer, the value an assignment stores, or a binding that may hold any value.
+ * (`fresh`, with the function), one of some values (#8968: what every call passes for a parameter), a variable's
+ * initializer, the value an assignment stores, or a binding that may hold any value.
  */
 export type NameBinding =
-  | { readonly kind: "fresh" }
+  | { readonly kind: "fresh"; readonly fn?: ts.FunctionDeclaration | ts.FunctionExpression }
+  | { readonly kind: "values"; readonly values: readonly ts.Expression[] }
   | { readonly kind: "initializer"; readonly value: ts.Expression }
   | { readonly kind: "assigned"; readonly value: ts.Expression }
   | { readonly kind: "any" };
+
+/** (#8968) The names that replace a prototype: an array then inherits a key the source stores nowhere. */
+const PROTOTYPE_WRITERS: ReadonlySet<string> = new Set(["setPrototypeOf", "__proto__"]);
 
 /** A write of every key on any object. */
 const EVERY_KEY: MemberStore = { receiver: undefined, key: undefined };
@@ -220,25 +234,41 @@ export function computedReadKey(node: ts.Node): ts.Expression | undefined {
 }
 
 /**
+ * (#8968) `node` names a variable or reads one, and no member: `values` in `const values = …` and `values[0]`. It holds
+ * a key writer only where the program mentions that as a member, a pattern's name or a string. `Reflect` is a global.
+ */
+function isOwnBinding(node: ts.Identifier | ts.StringLiteralLike): boolean {
+  if (!ts.isIdentifier(node) || node.text === "Reflect") return false;
+  const user = node.parent;
+  if (ts.isVariableDeclaration(user) || ts.isParameter(user)) return true;
+  if (ts.isElementAccessExpression(user)) return user.expression === node;
+  return ts.isPropertyAccessExpression(user) && user.expression === node;
+}
+
+/**
  * The writes `node` makes: a store target `o.k` / `o["k"]` (an assignment, compound, `++` / `--`, `delete`,
  * destructuring or for-in / for-of target); (#8832) a field of a derived class; a key writer called as a member
- * (`o.defineProperty(t, "k", d)`), whose keys are its operands' exact ones (`exactKey`); as a write of any key on any object, a key writer's other mention
- * (`var d = Object.defineProperty`, `o["assign"]`, `.call`), a `with` statement and any spelling of `Reflect`; and a
- * read by key (`o["define" + p]`, `var {[k]: d} = o`), weighed once the program's names are known
- * ({@link realmMemberFacts}).
+ * (`o.defineProperty(t, "k", d)`), whose keys are its operands' exact ones (`exactKey`); as a write of any key on any
+ * object, a key writer's other mention (`var d = Object.defineProperty`, `o["assign"]`, `.call`), a `with` statement and
+ * any spelling of `Reflect`; a read by key (`o["define" + p]`, `var {[k]: d} = o`), weighed once the program's names are
+ * known ({@link realmMemberFacts}); and (#8968) any mention of a {@link PROTOTYPE_WRITERS} name.
  */
 export function memberWrites(node: ts.Node, write: (write: MemberWrite) => void): void {
   const computedKey = computedReadKey(node);
   if (computedKey) write({ computedKey });
+  if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && PROTOTYPE_WRITERS.has(node.text))
+    write({ replacesPrototype: true });
   const field = fieldOfAnyObject(node);
   if (field) write({ receiver: undefined, key: definedKey(field) });
   if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && occurrenceIsWriteTarget(node))
     write({
       receiver: node.expression,
       key: ts.isPropertyAccessExpression(node) ? node.name.text : exactKey(keyValues(node.argumentExpression)),
+      computedStoreKey: ts.isElementAccessExpression(node) ? node.argumentExpression : undefined,
+      value: storedValue(node),
     });
   else if (ts.isWithStatement(node)) write(EVERY_KEY);
-  else if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && isWriterName(node.text)) {
+  else if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && isWriterName(node.text) && !isOwnBinding(node)) {
     const writer = KEY_WRITERS.get(node.text);
     const member = node.parent;
     const call = member.parent;
@@ -254,15 +284,46 @@ export function memberWrites(node: ts.Node, write: (write: MemberWrite) => void)
   }
 }
 
-/** A name the stores of which hold its values: a candidate of {@link nameKeyValues}. */
+/**
+ * No identifier: what a typed array holds beside its elements, under the key `undefined` (`X[k]` with a missing `k`). An
+ * element takes only a number, so a store counts as one of that property unless its key is a number (`numberKeys`).
+ */
+const MISSING_ELEMENT = "";
+
+/** A candidate of {@link nameKeyValues}: a name the stores of which hold its `values`, or the functions' `results`. */
 interface StoredName {
   readonly name: string;
+  readonly holds: "values" | "results";
   readonly values: readonly ts.Expression[];
 }
 
+/** The values a call of the function `binding` gives its name may answer, or `undefined` for any value. */
+function returnedValues(binding: NameBinding): readonly ts.Expression[] | undefined {
+  if (binding.kind === "fresh") return binding.fn && returnedExpressions(binding.fn);
+  const value = binding.kind === "initializer" ? skipOuterExpressions(binding.value) : undefined;
+  return value && (ts.isFunctionExpression(value) || ts.isArrowFunction(value))
+    ? returnedExpressions(value)
+    : undefined;
+}
+
+/** The candidate `name` with its `bindings` is, or `undefined` when one of them may hold any value. */
+function storedName(name: string, bindings: readonly NameBinding[]): StoredName | undefined {
+  const returned = bindings.flatMap((binding) => {
+    const values = returnedValues(binding);
+    return values ? [values] : [];
+  });
+  if (returned.length === bindings.length) return { name, holds: "results", values: returned.flat() };
+  if (bindings.some(({ kind }) => kind === "fresh" || kind === "any")) return undefined;
+  const values = bindings.flatMap((binding) =>
+    "value" in binding ? [binding.value] : "values" in binding ? binding.values : [],
+  );
+  return { name, holds: "values", values };
+}
+
 /**
- * The key values of every name, as the least fixed point over the values its bindings store. A name is known only
- * when every binding of it is an initializer or an assignment and `rebound` (the keys a reaching write names, so the
+ * The key values of every name, or of its calls where it only ever holds functions of the program, as the least fixed
+ * point over the values its bindings store or its functions return. A name is known only when every binding of it is a
+ * function, or every one spells its values, and `rebound` (the keys a reaching write names, so the
  * global object's property of that name) does not hold it; any other name, or a name with no binding, is any value.
  * Each set only grows and is bounded (`widen`, `union`'s cap), so a worklist settles: evaluating a name records it as
  * a reader of every name it looks up, and a name whose set changes queues exactly its readers again.
@@ -270,40 +331,46 @@ interface StoredName {
 export function nameKeyValues(
   bindings: ReadonlyMap<string, readonly NameBinding[]>,
   rebound: ReadonlySet<string>,
-  isTypedArray?: NameKnowledge["isTypedArray"],
+  builtins: BuiltinKnowledge = {},
 ): NameKnowledge {
-  const current = new Map<string, KeyValues>();
+  const known = { values: new Map<string, KeyValues>(), results: new Map<string, KeyValues>() };
+  const namesFrom = (read: (from: ReadonlyMap<string, KeyValues>, name: string) => KeyValues): NameKnowledge => ({
+    ...builtins,
+    values: ({ text }) => read(known.values, text),
+    results: ({ text }) => read(known.results, text),
+    elements: () => union(ONE_SOME_NUMBER, read(known.values, MISSING_ELEMENT)),
+  });
   const queue = new Set<StoredName>();
   for (const [name, records] of bindings) {
-    const values = records.flatMap((binding) =>
-      binding.kind === "initializer" || binding.kind === "assigned" ? [binding.value] : [],
-    );
-    if (rebound.has(name) || values.length !== records.length) continue;
-    current.set(name, new Set<KeyValue>());
-    queue.add({ name, values });
+    const stored = rebound.has(name) ? undefined : storedName(name, records);
+    if (!stored) continue;
+    known[stored.holds].set(name, new Set<KeyValue>());
+    queue.add(stored);
   }
   const readers = new Map<string, Set<StoredName>>();
   for (const stored of queue) {
     queue.delete(stored);
+    const current = known[stored.holds];
     const before = current.get(stored.name);
     if (before === undefined) continue;
-    const lookup = (name: ts.Identifier): KeyValues => {
-      readers.set(name.text, (readers.get(name.text) ?? new Set<StoredName>()).add(stored));
-      return current.get(name.text);
-    };
+    const names = namesFrom((from, name) => {
+      readers.set(name, (readers.get(name) ?? new Set<StoredName>()).add(stored));
+      return from.get(name);
+    });
     let after: KeyValues = new Set<KeyValue>();
     for (const value of stored.values) {
-      after = union(after, widen(keyValues(value, { values: lookup, isTypedArray })));
+      after = union(after, widen(keyValues(value, names)));
       if (after === undefined) break;
     }
     if (after !== undefined && after.size === before.size) continue;
     current.set(stored.name, after);
     readers.get(stored.name)?.forEach((reader) => queue.add(reader));
   }
-  return { values: (name) => current.get(name.text), isTypedArray };
+  return namesFrom((from, name) => from.get(name));
 }
 
 const namesWriter = (value: KeyValue): boolean => typeof value === "string" && isWriterName(value);
+const namesPrototypeWriter = (value: KeyValue): boolean => typeof value === "string" && PROTOTYPE_WRITERS.has(value);
 
 interface RealmMemberFacts extends ComputedReadFacts {
   /** (#8890) An array that a constructor made is written by a key the source does not spell. */
@@ -323,17 +390,36 @@ const unknownWrites = (unspelledReadKeys: KeyValues): ComputedReadFacts => ({
   unspelledReadKeys,
 });
 
+/** What `stores` store, or `undefined` where the source does not spell one. */
+function storedValues(stores: readonly MemberStore[]): readonly ts.Expression[] | undefined {
+  const values = stores.flatMap(({ value }) => value ?? []);
+  return values.length === stores.length ? values : undefined;
+}
+
 /** A computed read must have known values that name neither an unseen writer nor a reflective global route. */
 function computedReadFacts(
   keys: readonly ts.Expression[],
   bindings: ReadonlyMap<string, readonly NameBinding[]>,
   writtenKeys: ReadonlySet<string>,
-  isTypedArray: NameKnowledge["isTypedArray"],
+  isTypedArray: (name: ts.Identifier) => boolean,
+  missingElements: readonly ts.Expression[] | undefined,
 ): ComputedReadFacts {
-  const names = nameKeyValues(bindings, writtenKeys, isTypedArray);
+  // Not circular: up to the first read that answers a key writer only `writtenKeys` are written, so `Math` is the
+  // built-in there, and what it answers names no writer.
+  const isMathMethod = (node: ts.Expression): boolean => {
+    const callee = numberMathCallee(node);
+    return callee !== undefined && !bindings.has("Math") && !writtenKeys.has("Math") && !writtenKeys.has(callee.method);
+  };
+  const missing: NameBinding = missingElements ? { kind: "values", values: missingElements } : { kind: "any" };
+  const names = nameKeyValues(new Map([...bindings, [MISSING_ELEMENT, [missing]]]), writtenKeys, {
+    isTypedArray,
+    isMathMethod,
+  });
   const readKeys = readKeyValues(keys, names);
   const unspelledReadKeys = readKeyValues(keys.filter(isUnspelledKey), names);
-  if (readKeys === undefined || [...readKeys].some(namesWriter)) return unknownWrites(unspelledReadKeys);
+  const mayBeWriter =
+    [...(readKeys ?? [])].some(namesWriter) || [...(unspelledReadKeys ?? [])].some(namesPrototypeWriter);
+  if (readKeys === undefined || mayBeWriter) return unknownWrites(unspelledReadKeys);
   const ambiguousGlobalReads = [...readKeys].some(
     (value) => typeof value === "string" && mayReadGlobalBindingWriter(value),
   );
@@ -419,7 +505,16 @@ export function realmMemberFacts(
         ({ receiver, key }) =>
           key === undefined && makersOf(receiver!)!.some((maker) => maker !== undefined && maker !== CREATE),
       );
-      return { ...computedReadFacts(computedKeys, bindings, keys, isTypedArray), writesArraysByKey };
+      const isNumberKey = numberKeys(bindings);
+      const mayStoreMissing = ({ receiver, key, computedStoreKey }: MemberStore): boolean =>
+        (key === "undefined" || (key === undefined && !(computedStoreKey && isNumberKey(computedStoreKey)))) &&
+        receiver !== undefined &&
+        makersOf(receiver)?.some((maker) => maker !== undefined && TYPED_ARRAYS.has(maker)) === true;
+      const inheritsUnseen =
+        keys.has("undefined") ||
+        writes.some((write) => "replacesPrototype" in write || ("key" in write && write.key === "__proto__"));
+      const missing = inheritsUnseen ? undefined : storedValues(stores.filter(mayStoreMissing));
+      return { ...computedReadFacts(computedKeys, bindings, keys, isTypedArray, missing), writesArraysByKey };
     }
     rebound.forEach((name) => fresh.delete(name));
     replaced.forEach((name) => makers.delete(name));

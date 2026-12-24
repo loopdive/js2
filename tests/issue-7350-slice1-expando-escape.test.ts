@@ -19,13 +19,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
 import { ts } from "../src/frontend/typescript.js";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -372,7 +366,7 @@ describe("#7628 — a read by a key that is no literal", () => {
     ["a catch variable", `try { throw "define" + "Property"; } catch (p) { Object[p](${D}); }`],
     ["a chained assignment", `var a = "x", b = "y"; a = b = "define" + "Property"; Object[a](${D});`],
     ["a conditional key part", `var c = 1; Object[(c ? "define" : "get") + "Property"](${D});`],
-    ["a conditional key", 'var c = 1; ({})[c ? "a" : "b"];'],
+    ["a conditional key with an unknown arm", 'function f(q) { ({})[q ? "a" : q]; }'],
     ["a logical assignment", `var p = ""; p ||= "define" + "Property"; Object[p](${D});`],
     ["a string plus some number", 'var n = 0; n++; ({})["k" + n];'],
     ["a template of some number", "var n = 0; n++; ({})[`k${n}`];"],
@@ -524,6 +518,7 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
   );
   it.each([
     ["an increment", "Number.isNaN++;"],
+    ["a for-in target (#9046)", "for (Number.isNaN in {a: 1});"],
     ["__defineGetter__", `Number.__defineGetter__("isNaN", ${F});`],
   ])(
     "observes a non-callable after %s",
@@ -536,20 +531,15 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
       ),
     300000,
   );
-  it.each([["a for-in target", "for (Number.isNaN in {a: 1});", "for-in head is not an identifier"]])(
-    "Number.isNaN(1) after %s refuses",
-    async (_label, write, expected) => {
-      expect(await refusal(`${write}\nvar out = Number.isNaN(1);${CALLS}`, runnerOptions())).toContain(expected);
-    },
-  );
-
   it.each([
-    ["an alias write of eval", "var e = eval; e.k = 1;", 'identifier "eval" is not in scope'],
-    ["eval.k = v", 'eval.k = 1; var out = eval("1");', 'identifier "eval" is not in scope'],
-    ["defineProperty(eval, …)", 'Object.defineProperty(eval, "k", {value: 1});', 'identifier "eval" is not in scope'],
-  ])("%s refuses by name", async (_label, source, expected) => {
-    expect(await refusal(source + CALLS, runnerOptions())).toContain(expected);
-  });
+    ["an alias write", "var e = eval; e.k = 1; var out = String(eval.k);"],
+    ["eval.k = v", "eval.k = 1; var out = String(eval.k);"],
+    ["defineProperty(eval, …)", 'Object.defineProperty(eval, "k", {value: 1}); var out = String(eval.k);'],
+  ])(
+    "eval keeps the property of %s",
+    (_label, source) => agreesWithNode(source + CALLS, true, runnerOptions(), freshRealmOut),
+    SLOW,
+  );
 
   it.each([
     `Math.abs = ${F}; var out = String(Math.abs(-1));`,

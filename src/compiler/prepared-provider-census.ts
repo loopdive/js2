@@ -6,7 +6,7 @@
  * join an authenticated row; anything that joins nothing refuses.
  */
 
-import type { IrUnitId } from "../shared/contracts/ir-identity.js";
+import { rowsByKey } from "../shared/contracts/rows-by-key.js";
 import type {
   EmittedPreparedIrProgram,
   PreparedIrBackendOptions,
@@ -237,12 +237,13 @@ function nativeSlots(
   canonical: boolean,
 ): NativeSlot[] | undefined {
   const { declarations } = setup.resources;
-  if (!setup.bindings.every((binding) => declarations.filter((row) => row.key === binding.resourceKey).length === 1))
-    return undefined;
+  const declared = rowsByKey(declarations, (row) => row.key);
+  if (!setup.bindings.every((binding) => declared.get(binding.resourceKey)?.length === 1)) return undefined;
+  const bound = rowsByKey(setup.bindings, (row) => row.resourceKey);
   const anchor = preparedIrRuntimeAbiAnchor(program.inventory).id;
   const slots: NativeSlot[] = [];
   for (const declaration of declarations) {
-    const bindings = setup.bindings.filter((row) => row.resourceKey === declaration.key);
+    const bindings = bound.get(declaration.key) ?? [];
     const owned = createIrBindingId({
       ownerId: anchor,
       domain: SETUP_BINDING_DOMAINS[declaration.space],
@@ -568,19 +569,18 @@ type CallableContract = Extract<PreparedIrProgram["abi"]["entries"][number]["con
 /**
  * Whether every parameter and result of a callable ABI contract is a value the presentation carries (`carried`), or
  * (#7354 Str2-c) the formatter scratch on a canonical kernel (`formatterKernelScratch`), whose slot the census joins.
- * (#7354 Fa) On the native lane (`closureUnit`, the contract's source unit) a lifted closure body also takes its own closure as its
- * first parameter (`__self`), whose type the function-value setup owns; a closure anywhere else in a contract still
- * needs a boundary producer. (#8369) A vector helper's contract is its canonical declaration, and only bodies call it.
+ * (#7354 Fa) On the native lane a lifted closure body (`closureBody`) also takes its own closure as its first parameter
+ * (`__self`), whose type the function-value setup owns; a closure anywhere else in a contract still needs a boundary
+ * producer. (#8369) A vector helper's contract is its canonical declaration, and only bodies call it.
  */
 export function callableCarried(
   program: PreparedIrProgram,
   contract: CallableContract,
   carried: (type: IrType) => boolean,
-  closureUnit?: IrUnitId,
+  closureBody: boolean,
 ): boolean {
   if (irVectorCallableDeclaration(contract.ref)) return true;
-  const self = program.ir.functions.some((fn) => fn.unitId === closureUnit && fn.closureSubtype !== undefined);
-  return [...(self ? contract.params.slice(1) : contract.params), ...contract.results].every(
+  return [...(closureBody ? contract.params.slice(1) : contract.params), ...contract.results].every(
     (type) => carried(type) || formatterKernelScratch(program, contract.ref, type),
   );
 }

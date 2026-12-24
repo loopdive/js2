@@ -1,19 +1,41 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Own properties as descriptor objects (FromPropertyDescriptor, §6.2.6.4) and what an algorithm asks of their fields. */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { namedKey, realmCall } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, type Arm } from "./dynamic-value-chains.js";
 import { unlessUnheldOwnKey } from "./own-property-guards.js";
 
-/** `then` with the own property `key` of `target`, which is no proxy: its descriptor object, or `undefined`. */
+/** `then` with the own property `key` of the object `target`: its descriptor object, or `undefined`. */
 export const ownDescriptor =
   (b: ObjectStaticBuilders, instr: IrInstr, target: IrValueId, key: IrValueId, then: (descriptor: IrValueId) => Arm) =>
   (result: IrValueId): IrInstr[] => {
     const descriptor = b.fresh();
-    const read: Arm = (r) => [realmCall("js.object.own-descriptor", [target, key], descriptor), ...then(descriptor)(r)];
+    const read: Arm = (r) => [objectOperation(b, "own-descriptor", [target, key], descriptor), ...then(descriptor)(r)];
+    if (b.kinds.kindsOf(target).includes("proxy")) return read(result);
     return unlessUnheldOwnKey(b, instr, b.program, target, { key, known: undefined }, read)(result);
   };
+
+/** ToPropertyDescriptor (§6.2.6.5) of `attributes`: a new object without a prototype that holds the fields they have. */
+export function toPropertyDescriptor(b: ObjectStaticBuilders, attributes: IrValueId, fields: IrValueId): IrInstr[] {
+  b.kinds.learn(fields, ["object"]);
+  return [
+    realmCall("js.object.create-null", [], fields),
+    realmCall("js.object.descriptor-fields", [fields, attributes]),
+  ];
+}
+
+/** Whether the descriptor object has the field `name`, into the Boolean `result`, and the field's key. */
+export function hasField(
+  b: ObjectStaticBuilders,
+  descriptor: IrValueId,
+  name: string,
+  result: IrValueId,
+): ReturnType<typeof namedKey> {
+  const { key, instrs } = namedKey(b, name);
+  return { key, instrs: [...instrs, ...b.selectorCall("js.object.has-own", [descriptor, key], 0, result)] };
+}
 
 /**
  * The field `name` of a descriptor into `result`: the descriptor object's own property, or `undefined`. What a program
@@ -26,11 +48,10 @@ export function descriptorField(
   name: string,
   result: IrValueId,
 ): IrInstr[] {
-  const { key, instrs } = namedKey(b, name);
   const own = b.fresh();
+  const { key, instrs } = hasField(b, descriptor, name, own);
   return [
     ...instrs,
-    ...b.selectorCall("js.object.has-own", [descriptor, key], 0, own),
     b.branch(
       own,
       (r) => [realmCall("js.object.get", [descriptor, key, descriptor], r)],

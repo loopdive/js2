@@ -33,6 +33,7 @@ import {
   buildBuiltinFunctionSingletonDefinition,
   buildBuiltinFunctionSlotDefinition,
   builtinFailure,
+  builtinUndefined,
 } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { buildProgramAccessorDefinition } from "../../../runtime/wasmgc/values/program-accessor-body.js";
 import {
@@ -102,6 +103,7 @@ import { lacksOwnKey } from "../../../runtime/contracts/realm-own-misses.js";
 import { PROGRAM_ACCESSOR_HALVES } from "../../../runtime/contracts/realm-error-family.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant, wrapperThisValue } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
+import { withOwnElement } from "../../../runtime/wasmgc/values/realm-typed-array-access.js";
 import { converting, realmWrapperOperands, type NativeRealmWrappers } from "./native-realm-wrappers.js";
 
 export { declareNativeBuiltinFunctionRequests as declareNativeBuiltinFunctionResources };
@@ -130,6 +132,8 @@ export interface NativeBuiltinFunctionDependencies {
   readonly regexp?: TypeReservation;
   /** (#7932) Where the realm holds the buffer family: the carrier of an ArrayBuffer and a DataView. */
   readonly buffer?: TypeReservation;
+  /** (#8902) Where the realm holds the TypedArrays: the answers for their elements (`realm-typed-array-access.ts`). */
+  readonly ownElements?: { readonly descriptor: FunctionReservation; readonly count: FunctionReservation };
   /** (#8038) Where the realm holds generator objects: their carrier. */
   readonly generator?: TypeReservation;
   /** (#8167) Where the program defines derived classes: the bag that links a constructor to its heritage. */
@@ -263,6 +267,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
           "regexp",
           "collection",
           "buffer",
+          "ownElements",
           "generator",
           "sourceBag",
           "derivedConstructor",
@@ -426,9 +431,16 @@ function partialShape(
   const hidden = initialKeys.filter((name) => !row.properties.some(({ key }) => key === name));
   return { hidden, whole: listsEveryOwnKey(row.id) && !hidden.length };
 }
-/** Whether a for-in walks the keys an object stores: (#8045) the global object or (#8150) a shape not seeded whole. */
+/**
+ * Whether a walk reads the keys an object stores: a for-in's (#8045) the global object's or (#8150) a shape's not seeded
+ * whole, (#9011) a list of own names the global object's.
+ */
 const enumeratesStoredKeys = ({ requirements }: NativeBuiltinFunctionRequests): boolean =>
-  requirements.forInKeys === true && requirements.objects?.some((row) => partialShape(row)?.whole === false) === true;
+  requirements.objects?.some(
+    (row) =>
+      (requirements.forInKeys === true && partialShape(row)?.whole === false) ||
+      (requirements.completeOwnNames === true && row.id === GLOBAL_OBJECT_ID),
+  ) === true;
 function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: boolean): readonly string[] {
   const key = requests.requirements.key;
   return [
@@ -997,10 +1009,14 @@ export function fillNativeBuiltinFunctionResources(
     body: [...readBuiltinRealmGlobal(d, d.realm), { op: "object.non_null" }, { op: "value.from_object" }],
   });
   if (pack.unmodelled) tx.fillFunction(pack.unmodelled.dispatch, buildUnmodelledDispatch(d));
+  const { ownElements, buffer } = owner.dependencies;
   fill("findOwn", buildBuiltinFunctionFindOwn(d));
   fill("hasOwn", buildBuiltinFunctionHasOwn(d));
   fill("getOwn", buildBuiltinFunctionGetOwn(d));
-  fill("ownDescriptor", buildBuiltinFunctionOwnDescriptor(d));
+  fill(
+    "ownDescriptor",
+    withOwnElement(buildBuiltinFunctionOwnDescriptor(d), ownElements?.descriptor.handle, builtinUndefined(d)),
+  );
   fill("defineData", buildBuiltinFunctionDefine(d, "data"));
   fill("defineAccessor", buildBuiltinFunctionDefine(d, "accessor"));
   fill("defineAttributes", buildBuiltinFunctionDefine(d, "attributes"));
@@ -1056,6 +1072,14 @@ export function fillNativeBuiltinFunctionResources(
         ]
       : []),
     ...(d.arrays ? [{ typeIdx: d.arrays.arrayTypeIdx, count: [denseArrayField(d.arrays, "size")] }] : []),
+    ...(ownElements && buffer
+      ? [
+          {
+            typeIdx: buffer.typeIndex,
+            count: [{ op: "value.from_object" } as const, { op: "call", funcIdx: ownElements.count.handle } as const],
+          },
+        ]
+      : []),
   ];
   const virtual = pack.indexKey && receivers.length ? { indexKey: pack.indexKey.handle, receivers } : undefined;
   fill("ownKeys", buildBuiltinFunctionOwnKeys(d, virtual));

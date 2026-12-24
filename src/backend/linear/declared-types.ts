@@ -21,6 +21,9 @@ type Definition = FuncTypeDef | StructTypeDef | ArrayTypeDef;
 
 /** Whether a declared type says that its values are never null. */
 export const isNeverNull = (type: ValType): boolean => type.kind === "ref" || type.kind === "ref_extern";
+/** The type of a variable: it starts as null whatever its declaration says. */
+export const withNull = (type: ValType): ValType =>
+  type.kind === "ref" ? { ...type, kind: "ref_null" } : type.kind === "ref_extern" ? { kind: "externref" } : type;
 export const withoutNull = (type: ValType): ValType => (type.kind === "ref_null" ? { ...type, kind: "ref" } : type);
 export type Primitive = Extract<RecordRole, "number" | "boolean">;
 
@@ -150,6 +153,12 @@ export class DeclaredTypes {
       default:
         return false;
     }
+  }
+  /** Whether a value of `type` can be the address of an object. */
+  isReference(type: ValType): boolean {
+    if (type.kind !== "ref" && type.kind !== "ref_null") return this.isValue(type);
+    if (type.typeIdx < 0) return true;
+    return this.primitive(type.typeIdx) === undefined && this.definition(type.typeIdx).kind !== "func";
   }
   /** The core Wasm type of a local, global, parameter or result of `type`. */
   carrier(type: ValType): ValType {

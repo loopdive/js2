@@ -5,7 +5,7 @@
 // with its invariant checks; and every internal method forwards through a chain of proxies whose traps are undefined.
 // Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -141,18 +141,5 @@ var out = parts.join("|");`,
       true,
       runnerOptions(),
     ),
-  SLOW,
-);
-
-it(
-  "an operation a proxy does not answer yet, and a trap's check against a proxy target, are the run-time abort by name",
-  async () => {
-    await abortsAtRunTime(`var d = Object.freeze(new Proxy({}, {}));`, runnerOptions(), "call of a Proxy");
-    await abortsAtRunTime(
-      `var e = Object.isExtensible(new Proxy(new Proxy({}, {}), { isExtensible: function () { return true; } }));`,
-      runnerOptions(),
-      "a Proxy whose target is a Proxy",
-    );
-  },
   SLOW,
 );

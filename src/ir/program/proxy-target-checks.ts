@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8039) The steps §10.5's internal methods share to check a trap's answer against the proxy's target: the target as
- * no proxy and the TypeError of a violated invariant. What they ask of its properties: dynamic-descriptor-objects.ts.
+ * (#8039) The TypeError of a trap's answer that violates an invariant of the proxy's target, and what a value that may
+ * be a proxy is below its proxies.
  */
 import type { ProxyTrap } from "../../shared/contracts/proxy.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { byProxy } from "./proxy-dispatch.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -21,18 +22,6 @@ export const unlessProxy = (
   then: (object: IrValueId) => Arm,
   resultType: IrType,
 ): Arm => byProxy(b, instr, value, () => (s) => b.abortAs(instr, reason, s, resultType), then, resultType);
-
-/**
- * `then` with a trap's `target` as no proxy, else the run-time abort: an invariant check reads the target's own
- * internal methods, at the step where the trap's answer first needs them.
- */
-export const ordinaryTarget = (
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  target: IrValueId,
-  then: (target: IrValueId) => Arm,
-  resultType: IrType,
-): Arm => unlessProxy(b, instr, target, "a Proxy whose target is a Proxy", then, resultType);
 
 /** The TypeError `'trap' on proxy: …` where the Boolean `violated` is true, else nothing; its value is unread. */
 export function invariant(

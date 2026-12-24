@@ -70,7 +70,7 @@ describe("#7558 pre-push section (6) reads the pushed refs", () => {
 
     git(repo, "init", "-q", "-b", "main");
     copyFileSync(join(REPO_ROOT, ".husky", "pre-push"), join(repo, ".husky", "pre-push"));
-    for (const f of ["push-remote-classify.sh", "format-gate.sh"])
+    for (const f of ["push-remote-classify.sh", "format-gate.sh", "quality-ratchets.sh"])
       copyFileSync(join(REPO_ROOT, "scripts", "hooks", f), join(repo, "scripts", "hooks", f));
     writeFileSync(join(repo, "README.md"), "x\n");
     git(repo, "add", ".");

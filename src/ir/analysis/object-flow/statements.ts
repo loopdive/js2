@@ -5,6 +5,7 @@ import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import type { Evaluation } from "./evaluation.js";
 import { isPrimitive, join, type Known, STRING, UNDEFINED } from "./known.js";
+import { storeWhereMissing } from "./store-where-missing.js";
 
 /** Every key that `for … in` can give, with "0" for any index of a string, or undefined where the file does not spell them all. */
 function enumerated(value: Known): Set<string> | undefined {
@@ -46,6 +47,7 @@ export class Statements {
       if (node.initializer) this.evaluation.stores.assign(node.name, this.evaluation.expression(node.initializer));
     } else if (api.isReturnStatement(node))
       this.evaluation.place.fn?.result.add(node.expression ? this.evaluation.expression(node.expression) : UNDEFINED);
+    else if (api.isIfStatement(node)) this.#if(node);
     else if (api.isThrowStatement(node)) this.evaluation.flow.thrown.add(this.evaluation.expression(node.expression));
     else if (api.isForInStatement(node)) this.#forIn(node);
     else if (api.isForOfStatement(node)) {
@@ -67,6 +69,15 @@ export class Statements {
     else if (api.isExpression(node)) this.evaluation.expression(node);
     else api.forEachChild(node, this.statement);
   };
+
+  #if(node: ts.IfStatement): void {
+    this.evaluation.expression(node.expression);
+    const holds = this.evaluation.decided(node.expression);
+    const store = storeWhereMissing(node);
+    if (holds !== false && (!store || store.canRun(this.evaluation.valueOf(store.tested))))
+      this.statement(node.thenStatement);
+    if (holds !== true && node.elseStatement) this.statement(node.elseStatement);
+  }
 
   #exports({ exportClause, moduleSpecifier }: ts.ExportDeclaration): void {
     if (moduleSpecifier || !exportClause || !api.isNamedExports(exportClause)) return;

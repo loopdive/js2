@@ -83,7 +83,18 @@ export function immutableBindingOf(id: ts.Identifier): ImmutableBinding | undefi
 
 /** Whether `id`, which no inner scope of `source` declares, names a constant of the global object. */
 function isGlobalConstantIn(source: ts.SourceFile, id: ts.Identifier): boolean {
-  return GLOBAL_CONSTANTS.has(id.text) && (!ts.isExternalModule(source) || isUndeclaredInFile(id));
+  if (!GLOBAL_CONSTANTS.has(id.text)) return false;
+  return !ts.isExternalModule(source) || isUndeclaredInFile(id) || keepsUndefined(source, id.text);
+}
+
+/**
+ * Whether `name` is `undefined` and any `var undefined;` of the module `source` keeps the global's value, since nothing
+ * writes it (by name, as below): libraries declare it so that no script can change it for them.
+ */
+function keepsUndefined(source: ts.SourceFile, name: string): boolean {
+  if (name !== "undefined" || blockDeclarations(source).has(name)) return false;
+  const { targets, declarators } = scopeWrites(source);
+  return !targets.has(name) && !declarators.has(name);
 }
 
 /**

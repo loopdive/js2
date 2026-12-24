@@ -256,7 +256,13 @@ async function compileHostFreePairs(
 ): Promise<Map<"standalone" | "wasi", { untracked: CompileResult; tracked: CompileResult }>> {
   const targets = ["standalone", "wasi"] as const;
   const jobs = targets.flatMap((target) => {
-    const options = { fileName: `${fileStem}-${target}.ts`, experimentalIR: true, target };
+    // The names of the closure exports alone: `hostBridge: "off"` leaves out the value bridge's (#8932).
+    const options = {
+      fileName: `${fileStem}-${target}.ts`,
+      experimentalIR: true,
+      target,
+      hostBridge: "off" as const,
+    };
     return [
       { source, options },
       { source, options: { ...options, trackIrOutcomes: true } },

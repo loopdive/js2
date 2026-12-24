@@ -21,6 +21,8 @@ import {
 import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
+import { topStatementOf } from "./clock.js";
+import { storeWhereMissing } from "./store-where-missing.js";
 
 export type FunctionNode = ts.FunctionLikeDeclaration;
 export type Binding = ts.VariableDeclaration | ts.ParameterDeclaration | ts.BindingElement;
@@ -125,12 +127,20 @@ function mayWriteArguments(node: ts.Identifier): boolean {
   return !(callee && api.isPropertyAccessExpression(callee) && /^(call|apply)$/.test(callee.name.text));
 }
 
-export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
+/** A statement at the top of the file declares the `var`, which holds its value or an earlier one after that. */
+export function isStoredByTopStatement(variable: ts.VariableDeclaration): boolean {
+  return (
+    isTopLevelStatementDeclaration(variable) || storeWhereMissing(topStatementOf(variable))?.target === variable.name
+  );
+}
+
+/** With `isAudit`, code that a text gives is reported by itself, and does not count here. */
+export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isAudit = false) {
   const { ambiguous, ...index } = collect(source, checker);
   const isScript = !api.isExternalModule(source);
   /** Code can reach a name, or run a function, that the file does not spell out there. */
   const isDynamic =
-    hasDynamicScope(source) || (isScript && sourceRunsDynamicCode(source)) || index.members.has("caller");
+    hasDynamicScope(source) || (isScript && !isAudit && sourceRunsDynamicCode(source)) || index.members.has("caller");
 
   /** Why code that does not spell the name may read or write it, if it may. */
   const hiddenName = (declaration: ts.Declaration): string | undefined => {
@@ -156,7 +166,7 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
     if (!isVarDeclarationList(list)) return false;
     return api.isIdentifier(declaration.name) && api.findAncestor(declaration, api.isFunctionLike)
       ? isHoistedVar(declaration, checker)
-      : !isTopLevelStatementDeclaration(declaration);
+      : !isStoredByTopStatement(declaration);
   };
 
   const importsFiles = source.statements.some(

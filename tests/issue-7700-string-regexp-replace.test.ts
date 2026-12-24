@@ -46,6 +46,27 @@ out += "," + "a b c".replace(/ /g, "|") + "," + "0x_ff".replace(/_/g, "") + "," 
 );
 
 it(
+  "honours or refuses a RegExp prototype that was changed before a literal no-match",
+  async () => {
+    const source = `function clean(s) { return s.replace(/_/g, ""); }
+var out = clean("ab");`;
+    await abortsAtRunTime(
+      source + ' RegExp.prototype.exec = function () { return null; }; out = clean("ab");',
+      deferred(),
+      "String.prototype.replace on a RegExp with an own property besides lastIndex",
+      freshRealmOut,
+    );
+    await agreesWithNode(
+      source + ' RegExp.prototype[Symbol.replace] = function () { return "changed"; }; out = clean("ab");',
+      true,
+      deferred(),
+      freshRealmOut,
+    );
+  },
+  SLOW,
+);
+
+it(
   "non-global, empty matches, sticky, no match and lastIndex after the call agree with node",
   async () =>
     agreesWithNode(`function r(s, re, t) { return s.replace(re, t); }
@@ -78,7 +99,6 @@ out += "," + r("2026-12-03", /(\\d+)-(\\d+)-(\\d+)/, "$3.$2.$1") + r("ab", /(a)(
 out += "," + r("ab", /(a)/, "$0$00$01$10$9");
 out += "," + r("abcdefghijk", /(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)/, "$11-$10-$1-$012");
 out += "," + "x-y".replace(/-/g, "$'$\`");
-// A \`d\` literal withholds exec (its indices are unbuilt) but not replace, which never reads them.
 var withIndices = /a/d;
 out += "," + r("aa", /a/g, "b") + withIndices.test("a");`),
   SLOW,

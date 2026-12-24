@@ -147,10 +147,10 @@ export function scriptVarProperties({
         const name = ts.isIdentifier(node) ? node : skipOuterExpressions(node.left);
         if (
           ts.isIdentifier(name) &&
+          !isRealmGlobalKey(name.text) &&
           startup.includes(name.getSourceFile()) &&
           // A block function's var binding exists before the write, though the checker has no symbol for it here.
           !annexBWritesScriptBinding(script, name.text) &&
-          !excludedGlobalKey(name.text) &&
           identifierValueSymbol(checker, name) === undefined
         )
           implicit.add(name.text);
@@ -234,7 +234,7 @@ export function scriptVarProperties({
     blockVars = blockVarProperties(
       checker,
       script,
-      (name) => scriptGoal && (globalEscapes || observed.has(name)) && !excludedGlobalKey(name),
+      (name) => scriptGoal && (globalEscapes || observed.has(name)) && !isRealmGlobalKey(name),
     );
     for (const name of blockVars.names) names.add(name);
     for (const declaration of declarations)
@@ -257,7 +257,7 @@ export function scriptVarProperties({
       const observedOnGlobal = observed.has(key);
       if (
         (!observedOnGlobal && (dynamicScope || !otherMemberUses.has(key))) ||
-        excludedGlobalKey(key) ||
+        isRealmGlobalKey(key) ||
         unavailable.has(key) ||
         names.has(key) ||
         annexBWritesScriptBinding(script, key)
@@ -340,16 +340,15 @@ export function scriptVarProperties({
   };
 }
 
-export function excludedGlobalKey(name: string): boolean {
-  return (
-    (isProvidedGlobalName(name) && !STANDALONE_ABSENT_GLOBAL_NAMES.has(name)) ||
-    REALM_GLOBAL_NAMES.has(name) ||
-    OBJECT_PROTOTYPE_KEYS.has(name) ||
-    name === "arguments" ||
-    !name.length
-  );
-}
+/** Whether the realm itself holds the global object's key `name`, or no source can name it. */
+const isRealmGlobalKey = (name: string): boolean =>
+  (isProvidedGlobalName(name) && !STANDALONE_ABSENT_GLOBAL_NAMES.has(name)) ||
+  REALM_GLOBAL_NAMES.has(name) ||
+  OBJECT_PROTOTYPE_KEYS.has(name) ||
+  !name.length;
 
+/** A key that code in a function may not name as a global: the realm's, or `arguments`, which the function binds. */
+export const excludedGlobalKey = (name: string): boolean => name === "arguments" || isRealmGlobalKey(name);
 /** `x = v`, or (#8403) a `for (p in o)` or pattern target: its PutValue creates the property as an assignment does. */
 const storesToName = (node: ts.Node): node is ts.BinaryExpression | ts.Identifier =>
   (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) ||

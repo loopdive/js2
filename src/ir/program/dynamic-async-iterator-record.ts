@@ -34,15 +34,17 @@ import {
 } from "./dynamic-iterator-protocol.js";
 import {
   FAMILY_CODES,
-  WHAT,
   byFamily,
   byMode,
   openIteration,
+  readRecord,
   slotsOf,
   syncStep,
   writeConst,
   writeDone,
+  writeRecord,
 } from "./dynamic-iterator-record.js";
+import { WHAT } from "./dynamic-shared-iteration.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { operand } from "./dynamic-realm-calls.js";
 import { I32, i32Const, type Arm } from "./dynamic-value-chains.js";
@@ -65,19 +67,9 @@ const openAsyncIterator = (
   lacking: (iterable: IrValueId, kind: CarrierKind) => Arm,
 ): IrInstr[] =>
   openIteration(b, instr, (iterable, opened) => {
-    const slots = slotsOf(b, instr.result!);
-    const openAsync =
-      (method: IrValueId): Arm =>
-      (r) => {
-        const { instrs, record } = recordOf(b, asyncIteratorOf(b, instr, iterable, method));
-        return [
-          ...writeConst(b, slots.family, (code) => i32Const(FAMILY_CODES.async, code)),
-          ...instrs,
-          writeSlot(slots.iterator, record.iterator),
-          writeSlot(slots.next, record.next),
-          carried(iterable, r),
-        ];
-      };
+    const write = writeRecord(b, slotsOf(b, instr.result!), iterable);
+    const openAsync = (method: IrValueId): Arm =>
+      write("async", () => recordOf(b, asyncIteratorOf(b, instr, iterable, method)));
     // Each branch that finds no method builds an arm of its own, with its own values.
     const sync =
       (kind: CarrierKind): Arm =>
@@ -171,10 +163,9 @@ function asyncCall(
 export function dynamicAsyncIteratorCall(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [iteration, mode, received] = instr.args as [IrValueId, IrValueId, IrValueId?];
   const slots = slotsOf(b, iteration);
-  const record = { iterator: b.fresh(), next: b.fresh() };
+  const { record, instrs } = readRecord(b, slots);
   return [
-    readSlot(slots.iterator, record.iterator, CARRIER),
-    readSlot(slots.next, record.next, CARRIER),
+    ...instrs,
     ...byMode(b, mode, (name) => {
       const answer = b.fresh();
       return [

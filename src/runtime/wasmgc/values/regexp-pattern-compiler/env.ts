@@ -21,7 +21,9 @@
 import type { FuncHandle, LocalDef, TypeHandle, ValType } from "../../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef } from "../../../../wasm/model/module-records.js";
-import { Locals, add, c, get, mul, resolveLabels, type X } from "./dsl.js";
+import { buildConstI32Array } from "../string-case-lookup.js";
+import type { UnicodeProperty } from "../../../../shared/contracts/regexp-unicode-ranges.js";
+import { Locals, add, allOf, andThen, c, eq, get, mul, resolveLabels, type X } from "./dsl.js";
 
 // ---- state struct fields -------------------------------------------------
 export const F_SRC = 0; // (ref $strData) pattern code units
@@ -29,7 +31,7 @@ export const F_SOFF = 1; // pattern offset into F_SRC
 export const F_SLEN = 2; // pattern length
 export const F_POS = 3; // parse cursor
 export const F_FLAGS = 4; // RE_FLAG_* bits
-export const F_UMODE = 5; // 1 under the `u` flag
+export const F_UMODE = 5; // 1 under the `u` or `v` flag
 export const F_ERR = 6; // bail reason (ERR_*)
 export const F_NODES = 7; // (ref $i32arr) AST node records
 export const F_NCOUNT = 8; // number of nodes
@@ -37,7 +39,7 @@ export const F_RP = 9; // (ref $i32arr) range pool
 export const F_RLEN = 10; // used i32 slots in F_RP
 export const F_NCAP = 11; // captures seen so far by the parser
 export const F_TCAP = 12; // total captures (pre-scan)
-export const F_NAMES = 13; // (ref $i32arr) [start, len] of each group name, by capture index
+export const F_NAMES = 13; // (ref $i32arr) NAME_WIDTH words of each group name, by capture index
 export const F_HASNAMES = 14; // 1 when the pattern declares a named group
 export const F_PROG = 15; // (ref $i32arr) bytecode
 export const F_PC = 16; // emitted instruction count
@@ -56,9 +58,19 @@ export const F_T1 = 28; // scratch result slot
 export const F_PCI = 29; // parser: case-insensitive (modifier-scoped)
 export const F_PDOTALL = 30; // parser: dotAll (modifier-scoped)
 export const F_PROPS = 31; // 1 when the General_Category table is linked in
+export const F_NPOOL = 32; // (ref $i32arr) code units of the group names
+export const F_NPLEN = 33; // used slots in F_NPOOL
 
-const ARR_FIELDS = new Set([F_NODES, F_RP, F_NAMES, F_PROG, F_CTAB, F_PEND]);
-export const STATE_FIELD_COUNT = 32;
+const ARR_FIELDS = new Set([F_NODES, F_RP, F_NAMES, F_PROG, F_CTAB, F_PEND, F_NPOOL]);
+export const STATE_FIELD_COUNT = 34;
+
+// ---- words of a capture's row in F_NAMES (`names.ts`) -----------------------
+export const NAME_START = 0; // its first code unit in F_NPOOL
+export const NAME_LENGTH = 1; // 0: the capture has no name
+export const NAME_TARGET = 2; // the capture the name reads: itself, a repeated name's alias, 0 in the name's later rows
+export const NAME_SEPARATED = 3; // alternatives that keep it apart from the parser's position
+export const NAME_PLACE = 4; // where the name stands in the finished program's name table
+export const NAME_WIDTH = 5;
 
 // ---- AST node kinds (mirror regexp-compiler/parse.ts ReNode) ---------------
 export const K_CHAR = 0; // a = code point
@@ -67,7 +79,7 @@ export const K_CLASS = 2; // a = pool start, b = pair count, c = negated, child 
 export const K_CPCLASS = 3; // same layout; code-point class (u mode)
 export const K_BOL = 4;
 export const K_EOL = 5;
-export const K_WB = 6; // a = negated
+export const K_WB = 6; // a = negated, child = the assertion under u and i (else -1)
 export const K_BACKREF = 7; // a = group index
 export const K_LOOK = 8; // child = body, a = negated, b = behind
 export const K_MOD = 9; // child = body, a = add flags, b = remove flags
@@ -77,7 +89,7 @@ export const K_STAR = 13; // child, a = greedy
 export const K_PLUS = 14; // child, a = greedy
 export const K_OPT = 15; // child, a = greedy
 export const K_REP = 16; // child, a = min, b = max (-1 unbounded), c = greedy
-export const K_GROUP = 17; // child, a = capture index
+export const K_GROUP = 17; // child, a = capture index, b = the alias of its repeated name (0: none)
 
 export const NODE_W = 6;
 export const N_KIND = 0;
@@ -127,6 +139,7 @@ export const RX_FN_NAMES = [
   "property",
   "propMask",
   "gcRanges",
+  "gcSpans",
   "sortMerge",
   "complementFrom",
   "classNode",
@@ -144,6 +157,13 @@ export const RX_FN_NAMES = [
   "capVisit",
   "classOffset",
   "drain",
+  "groupAlias",
+  "namedCapture",
+  "isIdentifier",
+  "foldedBoundary",
+  "classSet",
+  "setOperand",
+  "intersectFrom",
 ] as const;
 
 export type RxFnName = (typeof RX_FN_NAMES)[number];
@@ -174,6 +194,8 @@ export interface RxEnv {
    * `null` when the module does not link it and `\p{…}` refuses.
    */
   readonly propertySpans: readonly number[] | null;
+  /** The other properties the module links: the names a pattern may spell, and the members as `lo, hi, lo, hi, …`. */
+  readonly namedProperties: readonly UnicodeProperty[];
   /**
    * Registers helper `fn` at `this.fn[fn]`: its signature now, its body when `body` is called, which reads `fn` and
    * `tag` then. A linker that reserves from signatures builds each body once its handles exist.
@@ -256,6 +278,14 @@ export const src = (E: RxEnv, index: X): X => [
   ...add(sg(E, F_SOFF), index),
   { op: "sequence.get_unsigned", type: E.sdata },
 ];
+/** A new array of `values`. */
+export const fixedArray = (E: RxEnv, values: readonly number[]): X => buildConstI32Array(values, E.arr);
+/** Whether the `length` pattern units at `at` spell `word`; `checked` reads none of them where the length differs. */
+export const spells = (E: RxEnv, at: X, length: X, word: string, checked: boolean): X => {
+  const sameLength = eq(length, c(word.length));
+  const chars = Array.from(word, (w, k) => eq(src(E, add(at, c(k))), c(w.charCodeAt(0))));
+  return checked ? andThen(sameLength, allOf(...chars)) : allOf(sameLength, ...chars);
+};
 /** Node field read. */
 export const nf = (E: RxEnv, node: X, field: number): X => ag(E, sg(E, F_NODES), add(mul(node, c(NODE_W)), c(field)));
 /** Node field write. */
