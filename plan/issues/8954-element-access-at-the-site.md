@@ -47,7 +47,7 @@ A program with few such sites that had no shared function before now holds one, 
 
 ## Review (2026-12-24, fresh context)
 
-About 480 accesses compared with node and with main (24 kinds of receiver, 18 Numbers; reads, writes, `+=`, `++`, `delete`,
+About 480 cases compared with node and with main (25 kinds of receiver, 18 Numbers; reads, writes, `+=`, `++`, `delete`,
 `in`, `?.`, calls, the order of the operands, TypedArrays, proxies): the answers are node's, and what the path does not support
 (a write to a string, a Number as the receiver) ends as on main. Found and fixed:
 
