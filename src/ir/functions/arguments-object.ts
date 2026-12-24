@@ -187,10 +187,14 @@ function requireDynamicIncoming(incoming: readonly IrValueId[], builder: IrFunct
     demoteToLegacy("body-shape-rejected", ENTRY_REQUIRED);
 }
 
+/** (#8229) Whether the entry of a class member that has a frame builds it: on the Prepared path, in strict code. */
+const servesClassMembers = (options: Pick<AstToIrOptions, "unselected" | "functionCodeStrict">): boolean =>
+  options.unselected === true && options.functionCodeStrict === true;
+
 /**
  * Everything an indexed read takes at entry, before a nested call can replace it. (#7717, #8464) A function
- * expression's, an object method's and an accessor's frame is a declaration's; (#8229) a class constructor and ordinary
- * method take one on the Prepared path, a class accessor none.
+ * expression's, an object method's and an accessor's frame is a declaration's; (#8229) a class member's is served on the
+ * Prepared path only.
  *
  * The caller sets `count` (`emitDynArgumentsLength`) after this returns, never before: reading the count clears the
  * published extras (`__extra_args`) this frame takes. The count stays the caller's because a declaration reads it only
@@ -203,7 +207,7 @@ export function functionArgumentsFrame(
   builder: IrFunctionBuilder,
 ): ArgumentsFrame | undefined {
   if (!hasArgumentsFrame(fn)) return undefined;
-  if (hasClassArgumentsFrame(fn) && !(options.unselected && options.functionCodeStrict === true)) return undefined;
+  if (hasClassArgumentsFrame(fn) && !servesClassMembers(options)) return undefined;
   const { use, writes, deletes, extras, computedReads } = argumentsUsePlan(fn);
   if (use === "indexed" && options.unselected && options.functionCodeStrict !== undefined) {
     const slots = new Map<number, MutablePosition>();
@@ -255,7 +259,7 @@ export function declarationArgumentsFrame(
   // Class code is strict. CreateUnmappedArgumentsObject installs the throwing
   // callee accessor, so the mapped callee operand is never observed.
   const read =
-    hasClassArgumentsFrame(fn) && options.functionCodeStrict && options.unselected
+    hasClassArgumentsFrame(fn) && servesClassMembers(options)
       ? () => builder.emitDynUndefined()
       : home && (() => builder.emitGlobalGet(home.globalRef, home.type));
   const cx = { builder, resolver: options.resolver, funcName };
