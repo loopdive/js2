@@ -28,6 +28,8 @@ import {
   type IrInstr,
   type IrType,
 } from "../src/ir/index.js";
+import { irSourceGlobalRef } from "../src/ir/abi-bindings.js";
+import type { IrBindingId } from "../src/ir/identity.js";
 import { constantFold } from "../src/ir/passes/constant-fold.js";
 import { deadCode } from "../src/ir/passes/dead-code.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -52,6 +54,10 @@ function f64mul(id: number, lhs: number, rhs: number): IrInstr {
     result: asValueId(id),
     resultType: F64,
   } as IrInstr;
+}
+function globalSet(value: number): IrInstr {
+  const target = irSourceGlobalRef("ir-binding:v1:global:g" as IrBindingId, "g");
+  return { kind: "global.set", target, value: asValueId(value), result: null, resultType: null };
 }
 /** A single-block function whose block-0 instrs are `instrs`, returning v0. */
 function fnOf(instrs: IrInstr[], valueCount: number, params: IrFunction["params"] = []): IrFunction {
@@ -169,14 +175,9 @@ describe("#1925 DCE removes dead values inside nested buffers", () => {
 
   it("keeps a loop-body value that IS used (no spurious removal)", () => {
     // while (1) { prod = p * p ; global.set 0 = prod }  — prod is live.
-    const fn = fnOf(
-      [
-        constI32(0, 0),
-        whileLoop(2, [f64mul(3, 1, 1), { kind: "global.set", global: 0, value: asValueId(3) } as IrInstr]),
-      ],
-      4,
-      [{ value: asValueId(1), type: F64, name: "p" }],
-    );
+    const fn = fnOf([constI32(0, 0), whileLoop(2, [f64mul(3, 1, 1), globalSet(3)])], 4, [
+      { value: asValueId(1), type: F64, name: "p" },
+    ]);
     const after = deadCode(fn);
     const loop = (after === fn ? fn : after).blocks[0]!.instrs.find((i) => i.kind === "while.loop")! as IrInstr & {
       body: IrInstr[];
@@ -192,10 +193,7 @@ describe("#1925 DCE removes dead values inside nested buffers", () => {
   });
 
   it("returns the same reference when nothing is dead (fixpoint contract)", () => {
-    const fn = fnOf(
-      [constI32(0, 0), whileLoop(2, [{ kind: "global.set", global: 0, value: asValueId(0) } as IrInstr])],
-      3,
-    );
+    const fn = fnOf([constI32(0, 0), whileLoop(2, [globalSet(0)])], 3);
     expect(deadCode(fn)).toBe(fn);
   });
 });

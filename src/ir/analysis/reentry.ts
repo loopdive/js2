@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Whether a function can start again while it runs (#9055): from a call that leads back to it, or from code out of sight. */
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { bufferFields } from "../core/instruction-fields.js";
 import { suspendsFunction } from "../core/node-questions.js";
 import { forEachInstrDeep, type IrFunction, type IrInstr } from "../core/nodes.js";
-import { effectsOf } from "./effects.js";
+import { ownEffectsOf } from "./effects.js";
 import { leastFixpoint } from "./least-fixpoint.js";
 
 /** `functions` are all of the program. The answer tells for one of them whether an instruction of it can start it again. */
@@ -43,10 +42,5 @@ function callsIn(instrs: readonly IrInstr[]): Calls {
   return areKnown ? called : "unknown";
 }
 
-function runsUnnamedCode(instr: IrInstr): boolean {
-  if (instr.kind === "br.label" || instr.kind === "early.return") return false;
-  // The effects of an instruction with buffers include theirs, and those are visited on their own.
-  if (bufferFields(instr.kind).length > 0) return instr.kind === "forof.iter";
-  const { readsHeap, writesHeap } = effectsOf(instr);
-  return readsHeap && writesHeap;
-}
+/** Code that the IR does not name may write any memory. */
+const runsUnnamedCode = (instr: IrInstr): boolean => ownEffectsOf(instr).writes === "any";

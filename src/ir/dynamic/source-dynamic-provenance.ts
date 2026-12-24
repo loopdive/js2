@@ -32,9 +32,9 @@ import { isTypedArrayFamily, realmConstructorId } from "../program/builtin-proto
 import { aliasedSymbolAt } from "../../shared/aliased-symbol.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
+import { lazyCallsInSight } from "../functions/calls-in-sight.js";
 import { hasCountedArguments, hasSpreadArgument } from "../functions/counted-arguments.js";
 import { someReturnedValue } from "../functions/function-returns.js";
-import { isAmbientThis } from "../functions/this-binding.js";
 import { callReadsBinding, preparedOtherWrites, scriptVarWrites } from "../modules/module-binding-script-var.js";
 import { sourceMayPatchPrototype, sourceNamesReflectiveRoute } from "../../shared/intrinsic-prototype-writes.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
@@ -231,7 +231,6 @@ function provenanceWith(
     return homes.get(declaration);
   };
 
-  const asksProgram = (question: Question): boolean => question === "may-carry" || holdsBigInts;
   const bindingCarries = (node: ts.Identifier, question: Question): boolean => {
     if (readsScriptVarProperty?.(node)) return true;
     // A pristine TypedArray constructor is a realm function value. Preserve its carrier through local aliases
@@ -348,12 +347,12 @@ function provenanceWith(
     if (ts.isPostfixUnaryExpression(node)) return mayBeBigInt(node.operand);
     const result = ts.isCallExpression(node) ? resultCarries(node) : undefined;
     if (result !== undefined) return result;
-    // (#8492) An object literal is the dynamic value.
+    // (#8492) An object literal is the dynamic value, and (#9109) `this` is.
     if (question === "in-function")
       return (
         ts.isObjectLiteralExpression(node) ||
         isRealmValue(node) ||
-        isAmbientThis(node) ||
+        node.kind === ts.SyntaxKind.ThisKeyword ||
         dispatcherResult(node) ||
         ((ts.isCallExpression(node) || isMember(node)) && mayBeBigInt(node))
       );
@@ -398,6 +397,7 @@ function provenanceWith(
             solved,
             carries: (expression) => valueCarries(expression, "may-carry"),
             otherWrites,
+            calls: lazyCallsInSight(checker, sourceFiles),
             isHoisted: (declaration) => isHoistedVar(declaration, checker),
             isPristineGlobal: pristine,
           }
