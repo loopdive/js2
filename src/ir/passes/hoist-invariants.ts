@@ -10,7 +10,6 @@
  */
 import { effectsOf, writesMemory, type IrEffects } from "../analysis/effects.js";
 import { memoryOverlaps } from "../analysis/memory-kinds.js";
-import { runtimeOperation } from "../analysis/runtime-operations.js";
 import type { IrLoop } from "../analysis/slot-ssa.js";
 import { neverFails, receiverOf } from "../analysis/speculation.js";
 import { hasNestedBuffers, suspendsFunction } from "../core/node-questions.js";
@@ -123,9 +122,7 @@ class LoopInvariants {
   private mayRunEarly(instr: IrInstr): boolean {
     if (neverFails(instr)) return true;
     const receiver = receiverOf(instr);
-    if (receiver !== undefined) return this.certain || this.present.has(receiver);
-    const operation = runtimeOperation(instr);
-    return this.certain && operation !== undefined && !operation.creates && !operation.throws;
+    return receiver !== undefined && (this.certain || this.present.has(receiver));
   }
 
   private move(instr: IrInstr): void {

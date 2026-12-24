@@ -39,11 +39,12 @@ A trial version that moved everything with fixed operands, 2026-12-24, on the lo
   `receiverOf`, the reads that fail for null only. The effects do not say this: a read that traps throws nothing.
 - `src/ir/passes/hoist-invariants.ts` (new), behind `slotsToValues`, inner loops first. An instruction moves if its
   operands are defined outside the loop, are constants or have moved too, and the loop writes nothing that it reads.
-  - Part of the loop that runs in any case, up to the first jump, throw or write: reads and runtime operations that only
-    read may move as well.
+  - Part of the loop that runs in any case, up to the first jump, throw or write: reads may move as well. Calls of runtime
+    operations stay, also where they only read: they made nothing faster, and passes of the WasmGC backend look for the
+    tests of a value's kind at their place.
   - Elsewhere: only what never fails, and reads from a receiver that a read in that first part has shown not to be null.
   - Out of the arm of a branch nothing moves.
-- **Reused:** `effectsOf`, `runtimeOperation`, `renameDirectOperands`, `flatMapArray`. Value numbering and dead-code
+- **Reused:** `effectsOf`, `renameDirectOperands`, `flatMapArray`. Value numbering and dead-code
   elimination clean up behind it. **Removed:** nothing; no pass did this before.
 
 **Acceptance:** same answers as JavaScript on both backends, also for loops without a pass and for null receivers;
