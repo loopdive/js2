@@ -68,7 +68,7 @@ print(c.promise instanceof C); c.resolve("own");
   SLOW,
 );
 
-// `instanceof` in a program that names Symbol and lists own keys aborts until #8589 answers @@hasInstance.
+// `instanceof` in a program that names Symbol and lists the own keys of any value traps (the issue file's limits).
 it(
   "Promise.allKeyed resolves with an object of the values under their keys, or rejects with the first reason",
   async () =>
