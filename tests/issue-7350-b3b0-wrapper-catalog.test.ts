@@ -97,6 +97,7 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
           ? [
               "%String.prototype.charAt%",
               "%String.prototype.charCodeAt%",
+              "%String.prototype.codePointAt%",
               "%String.prototype.concat%",
               "%String.prototype.endsWith%",
               "%String.prototype.includes%",
