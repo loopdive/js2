@@ -80,7 +80,7 @@ function hostEntry(
   });
   if (![result, ...parameters.map((parameter) => parameter?.type)].every((type) => type && type in CONVERSIONS))
     return undefined;
-  if (result !== "boolean" && !isUsed(fn, sources)) return undefined;
+  if (result !== "boolean" && !isUsed(checker, fn, sources)) return undefined;
   const taken = parameters.map((parameter) => `${parameter!.name}: ${parameter!.type}`).join(", ");
   const passed = parameters.map((parameter) => `${CONVERSIONS[parameter!.type]}${parameter!.name}`).join(", ");
   const host = `${fn.name.text}$host`;
@@ -88,10 +88,16 @@ function hostEntry(
   return `function ${host}(${taken}): ${result} { ${result === "void" ? "" : "return "}${call} } export { ${host} as ${name} };`;
 }
 
-/** The program names `fn` somewhere: its own exports aside, a call may pass a value of another type. */
-function isUsed({ name }: ts.FunctionDeclaration, sources: readonly ts.SourceFile[]): boolean {
+/** The program uses `fn` somewhere, its own exports aside: a call may pass a value of another type. */
+function isUsed(checker: ts.TypeChecker, fn: ts.FunctionDeclaration, sources: readonly ts.SourceFile[]): boolean {
+  const mayBeFn = (name: ts.Identifier): boolean => {
+    const symbol = checker.getSymbolAtLocation(name);
+    const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+    return !target?.valueDeclaration || target.valueDeclaration === fn;
+  };
   const uses = (node: ts.Node): boolean =>
     !ts.isExportSpecifier(node) &&
-    ((ts.isIdentifier(node) && node !== name && node.text === name!.text) || forEachChild(node, uses) === true);
+    ((ts.isIdentifier(node) && node !== fn.name && node.text === fn.name!.text && mayBeFn(node)) ||
+      forEachChild(node, uses) === true);
   return sources.some(uses);
 }

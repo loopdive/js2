@@ -183,4 +183,14 @@ describe.each(["standalone", "linear"] as const)("#9018 a declared type is a hin
     expect(built.ok && built.binary.length).toBeLessThan(400);
     expect(await run({ "entry.ts": source }, target)).toBe(6765);
   });
+
+  it("an exported function needs no dynamic value because another module has one of its name", async () => {
+    const files = {
+      "m.js": "export function run() { return 3; }",
+      "entry.ts": "import { run as other } from './m.js'; export function run(): number { return Number(other()); }",
+    };
+    const built = await compilePreparedBenchmark({ files, entry: "entry.ts" }, { target });
+    expect(built.ok && built.binary.length).toBeLessThan(400);
+    expect(await run(files, target)).toBe(3);
+  });
 });

@@ -222,9 +222,9 @@ describe("#7354 U — what still refuses at compile time, by the same text", () 
 });
 
 describe("#7354 U — a refusal of the dynamic-value legalization's flow rule (TypeScript: an exported function)", () => {
-  // `x` is read before its initializer, so its home is the dynamic value; `h` takes a number, and (#9018) keeps its
-  // type because a host calls it.
-  const PREFIX = "var e = f(); var x = 1; function f() { return x; } export function h(n: number) { return n; }";
+  // `x` is read before its initializer, so its home is the dynamic value; `h` takes a number, and (#9018) keeps its type
+  // because a host calls it and a generic function has no entry of its own.
+  const PREFIX = "var e = f(); var x = 1; function f() { return x; } export function h<T>(n: number) { return n; }";
   const FLOW = "a dynamic value flows into number without a conversion (CallExpression)";
   const ts = async (source: string, policy: "abort" | "refuse" = "abort") => {
     await yieldToRpc();

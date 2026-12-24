@@ -78,12 +78,13 @@ JavaScript answers.
 
 A review with fresh context found three kinds of programs that the first version broke, each now with tests: imports
 that are only used as types ran their module, an exported function stopped at a value from a closure or a Boolean
-helper, and a recursive function stopped where it answers a variable that a nested function writes.
+helper, and a recursive function stopped where it answers a variable that a nested function writes. The older tests
+found one more: an exported function lost its number type because another module had a function of its name.
 
 Not covered:
 
 - The result of a closure in a variable has no number proof yet: `const h = (x: number): number => x * 2` answers a
   dynamic value.
-- An exported function that has a string, an object, an optional or a default parameter, or that comes from another
-  module, keeps its types inside the program as well. A wrong argument from there still stops the program.
+- An exported function that is generic, that has a string, an object, an optional or a default parameter, or that
+  comes from another module, keeps its types inside the program as well. A wrong argument from there still stops the program.
 - Enums, namespaces and parameter properties are refused as before.
