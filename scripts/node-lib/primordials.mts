@@ -27,6 +27,8 @@ const HIDDEN_PROTOTYPES: Readonly<Record<string, string>> = {
   AsyncIteratorPrototype: "Reflect.getPrototypeOf(Reflect.getPrototypeOf(async function*() {}).prototype)",
   GeneratorFunctionPrototype: "Reflect.getPrototypeOf(function*() {})",
   IteratorHelperPrototype: "Reflect.getPrototypeOf(Iterator.prototype.drop.call({ __proto__: null }, null))",
+  // By a value that reaches it: js2 has no global `Iterator` yet.
+  IteratorPrototype: "Reflect.getPrototypeOf(Reflect.getPrototypeOf(Array.prototype[Symbol.iterator]()))",
   MapIteratorPrototype: "Reflect.getPrototypeOf(new Map()[Symbol.iterator]())",
   RegExpStringIteratorPrototype: "Reflect.getPrototypeOf(RegExp.prototype[Symbol.matchAll]())",
   SetIteratorPrototype: "Reflect.getPrototypeOf(new Set()[Symbol.iterator]())",
