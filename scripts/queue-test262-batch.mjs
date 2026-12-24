@@ -35,7 +35,7 @@ function snapshot(api, repository) {
   // Some installation tokens can read PRs but not Repository.mergeQueue.
   let repo;
   try {
-    repo = read(`mergeQueue(branch:"main"){entries(first:${MAX_ENTRIES}){nodes{${fields}}}}`);
+    repo = read(`mergeQueue(branch:"main"){entries(first:${2 * MAX_ENTRIES}){nodes{${fields}}}}`);
   } catch (error) {
     if (!/Resource not accessible by integration/.test(error.message)) throw error;
   }
@@ -62,8 +62,11 @@ function snapshot(api, repository) {
       cursor = endCursor;
     } while (true);
     nodes.sort((x, y) => x.position - y.position);
-    repo.mergeQueue = { entries: { nodes: nodes.slice(0, MAX_ENTRIES) } };
+    repo.mergeQueue = { entries: { nodes } };
   }
+  // (#9070) A failed entry stays listed for a while, but the queue builds the next one without it.
+  const { entries } = repo.mergeQueue;
+  entries.nodes = entries.nodes.filter((entry) => entry.state !== "UNMERGEABLE").slice(0, MAX_ENTRIES);
 
   // The GraphQL configuration field can require elevated permissions.
   const rules = JSON.parse(api("repos/" + repository + "/rules/branches/main")).filter((r) => r.type === "merge_queue");

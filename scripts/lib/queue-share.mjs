@@ -9,7 +9,7 @@
 // matrix, and shares the next run. Never publish a verdict on an unmeasured
 // entry: a deferred one keeps its required check outstanding.
 
-/** More entries than the queue may merge at once are never read. */
+/** More entries than the queue may merge at once are never considered. */
 export const MAX_ENTRIES = 5;
 
 const minute = 60 * 1000;

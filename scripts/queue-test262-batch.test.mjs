@@ -322,6 +322,25 @@ test("a wait polls until main moves, and gives up after 20 minutes", () => {
   assert.deepEqual(waitFor(Infinity), { outputs: [], minutes: 20 });
 });
 
+test("entries share across a failed one the queue has built around (#9070)", () => {
+  // As seen on 2026-12-24 at 16:06Z: two of the first five entries had failed.
+  const failed = (position) => ({ position, state: "UNMERGEABLE", headCommit: null });
+  const withFailed = () => {
+    const repo = queue([a, b, c]);
+    const [first, second, third] = repo.mergeQueue.entries.nodes;
+    repo.mergeQueue.entries.nodes = [first, failed(2), failed(3), failed(4), second, third];
+    return repo;
+  };
+  const outputs = [];
+  const api = github(
+    withFailed,
+    (commit) => [{ ...run, head_sha: commit }],
+    () => [],
+  );
+  coordinate("plan", env, api, (_, value) => outputs.push(value));
+  assert.deepEqual(outputs, ["deferred=" + c + "\n"]);
+});
+
 test("one deferral, and one retry after the shared run failed", () => {
   const outputs = [];
   const reruns = [];
