@@ -29,9 +29,9 @@ var out = [b.t === B, b.u === B, r.t === F, r.u === F, r instanceof B].join();`,
     "an arrow in a derived constructor, before and after super, and a construction among super's arguments",
     `function G() { this.t = new.target; }
 class A { constructor(g) { this.g = g.t; this.a = (() => new.target)(); } }
-class B extends A { constructor() { const read = () => new.target; super(new G()); this.b = read(); } }
+class B extends A { constructor() { const read = () => new.target, early = read(); super(new G()); this.b = read(); this.c = early; } }
 var b = new B();
-var out = [b.g === G, b.a === B, b.b === B].join();`,
+var out = [b.g === G, b.a === B, b.b === B, b.c === B].join();`,
   ],
   [
     "a derived class of a built-in that reads new.target, and a call without new",

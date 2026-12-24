@@ -33,6 +33,7 @@ import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitRecord, recordSlot, setRecordSlot } from "../objects/realm-record.js";
 import { isDerivedConstructor } from "../../shared/class-syntax.js";
+import { NEW_TARGET } from "../../shared/new-target-reads.js";
 import { instanceInitializerName, runInitializer } from "./class-initializer-units.js";
 import { classRecordName } from "./class-record.js";
 import type { ClassValueResolver } from "./class-values.js";
@@ -41,9 +42,6 @@ import { DERIVED_RESULT_HELPER, SUPER_CONSTRUCT_HELPER } from "../program/dynami
 const DYNAMIC: IrType = irDynamic();
 const EXTERNAL = irVal({ kind: "externref" });
 const NUMBER = irVal({ kind: "f64" });
-
-/** (#7844) The scope binding of a function's `new.target`, which an arrow inside it captures. */
-export const NEW_TARGET = "new.target";
 
 /**
  * The scope names of a derived constructor's frame: its heritage, the object `new` made, its {@link NEW_TARGET}, and

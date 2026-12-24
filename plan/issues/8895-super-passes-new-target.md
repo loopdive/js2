@@ -42,7 +42,8 @@ and the one in its frame (#8167), and its trampoline fills the frame alone.
 
 1. `src/ir/classes/derived-constructors.ts`: the frame's entry takes the scope name `new.target`, the one every read
    and every arrow's capture asks for. Its own name for the same value goes away.
-2. `src/ir/functions/this-binding.ts`: `newTargetParameter` answers no for a derived constructor; the frame has it.
+2. `src/ir/functions/this-binding.ts`: `newTargetParameter` answers no for a derived constructor; the frame has it. So
+   `enterClosure`, which takes the record for a function expression, asks whether the closure is a constructor.
 3. `src/ir/classes/prepared-class-refusals.ts`: the refusal and its walk over every source go.
 
 Acceptance: a chain of classes sees what Node sees, for explicit, implicit, nested, function and built-in heritages,
@@ -50,6 +51,9 @@ arrows and `Reflect.construct`; no test262 file lost; the byte rows of `scripts/
 Quality: one scope name and one parameter for one value, no new branch in the lowering.
 
 ## Result
+
+A review with fresh context ran 67 programs: 61 agree with Node, 6 are refused or stop by name, none answers wrongly.
+Its five remarks on structure and comments are fixed.
 
 Main 93444e9a1c against this branch, 2026-12-24, Prepared path, standalone:
 

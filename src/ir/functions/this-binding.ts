@@ -10,12 +10,13 @@
  * lane only a function with [[Construct]] that reads it (`isNewTargetObserver`) binds. A function with a `__self` of
  * its own (a function expression, a nested declaration) takes [[Construct]]'s record at entry (`enterClosure`); one
  * without (a top-level declaration's unit, a class constructor's) receives its trampoline's take as a leading
- * parameter (`newTargetParameter`), and a direct call passes `undefined`. Every other function's `new.target` is
- * `undefined`.
+ * parameter (`newTargetParameter`), a derived class's constructor in its frame (`derived-constructors.ts`), and a
+ * direct call passes `undefined`. Every other function's `new.target` is `undefined`.
  */
 import { functionLikeReferencesOwnThis, isReceiverBindingFunction } from "../../shared/body-references-own-this.js";
 import { isModuleSourceFile } from "../../shared/is-strict-function.js";
 import {
+  NEW_TARGET,
   isFunctionConstructor,
   isNewTargetMeta,
   isNewTargetObserver,
@@ -33,12 +34,7 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { demoteToLegacy, IrInvariantError } from "../outcomes.js";
 import { classInitializerParameters, type ClassInitializer } from "../classes/class-initializer-units.js";
 import { classRecordParameter, takesClassRecord } from "../classes/class-record.js";
-import {
-  NEW_TARGET,
-  derivedFrameParameters,
-  derivedThisRecord,
-  derivedThisRead,
-} from "../classes/derived-constructors.js";
+import { derivedFrameParameters, derivedThisRecord, derivedThisRead } from "../classes/derived-constructors.js";
 
 interface LocalThis {
   readonly kind: "local";
@@ -126,7 +122,7 @@ export function enterClosure(
   at: (emit: () => void) => void,
 ): void {
   const lane = onPreparedDynamicLane(resolver);
-  const takes = lane && isNewTargetObserver(fn) && !ts.isConstructorDeclaration(fn) && !newTargetParameter(fn, lane);
+  const takes = lane && isNewTargetObserver(fn) && !ts.isConstructorDeclaration(fn);
   if (thisStrict === undefined && !takes) return;
   at(() => {
     if (thisStrict !== undefined) bindEntryThis(scope, builder, thisStrict);
