@@ -8,12 +8,7 @@ import { ts } from "../src/ts-api.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { moduleRequests } from "../src/ir/modules/module-requests.js";
 import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
-import {
-  type ModuleFiles,
-  modulesAgreeWithNode,
-  modulesRefusal,
-  typedModulesAnswer,
-} from "./helpers/prepared-module-agreement.js";
+import { type ModuleFiles, modulesAgreeWithNode, typedModulesAnswer } from "./helpers/prepared-module-agreement.js";
 
 /** A module that notes its name, after the given head. `a-log` sorts first and is asked for first. */
 const notes = (name: string, head = "") => `import { log } from "./a-log.mjs"; ${head} log.push("${name}");`;
@@ -259,7 +254,6 @@ describe("#8828 evaluation order of an import cycle", { timeout: 240_000 }, () =
     );
   });
 
-  const REFUSAL = "is read in code that may run before its module has run (an import cycle, #8616)";
   it.each([
     ["an exported number", early(`export var d = 5;`)],
     ["an exported object", early(`export var d = [5];`)],
@@ -270,21 +264,20 @@ describe("#8828 evaluation order of an import cycle", { timeout: 240_000 }, () =
       early(`var n = 5; export function d() { return n; }`, "ns.d()", `import * as ns from "./dep.mjs";`),
     ],
     ["by an update", early(`var n = 5; export function d() { return n++; }`, "d()")],
-  ])("refuses an early read of a var: %s", async (_label, files, leaf = `export {};`) => {
-    expect(await modulesRefusal({ ...files, "var.mjs": leaf } as ModuleFiles)).toContain(REFUSAL);
+  ])("answers undefined for an early read of a var: %s", async (_label, files, leaf = `export {};`) => {
+    await modulesAgreeWithNode({ ...files, "var.mjs": leaf } as ModuleFiles);
   });
 
   it.each([
     ["called by an earlier module", `var d = 5;`, `back()`],
     ["called by its own module first", `const first = back(); var d = 5;`, `1`],
     ["in top-level code", `const first = d; var d = 5;`, `1`],
-  ])("refuses an early read of a var of a module on the cycle: %s", async (_label, code, call) => {
-    const files: ModuleFiles = {
+  ])("answers undefined for an early read of a var of a module on the cycle: %s", async (_label, code, call) => {
+    await modulesAgreeWithNode({
       "x.mjs": `import { early } from "./y.mjs"; export function back() { return d; } ${code}`,
       "y.mjs": `import { back } from "./x.mjs"; export const early = ${call};`,
       "entry.mjs": `import "./x.mjs"; import { early } from "./y.mjs"; var out = String(early);`,
-    };
-    expect(await modulesRefusal(files)).toContain(REFUSAL);
+    });
   });
 
   const D = `export function d(x) { return x + 1; }`;
@@ -318,8 +311,8 @@ describe("#8828 evaluation order of an import cycle", { timeout: 240_000 }, () =
       "d(1)",
     ],
     ["held in a var", `${D} export var e = d;`, "e(1)", `import { e } from "./dep.mjs";`],
-  ])("refuses an early call that reads a function's value: %s", async (_label, dep, read, importOfDep?: string) => {
-    expect(await modulesRefusal(early(dep, read, importOfDep))).toContain(REFUSAL);
+  ])("agrees with Node on an early call that reads a function's value: %s", async (_label, dep, read, of?: string) => {
+    await modulesAgreeWithNode(early(dep, read, of));
   });
 
   it("throws a ReferenceError for an early call of a function value held in a const", async () => {

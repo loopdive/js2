@@ -27,6 +27,7 @@ import {
 import { emitRealmBuiltinCaller } from "../realm/realm-builtin-caller.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { REALM_DRAIN_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
+import { endTdz } from "../realm/throw-reference-error.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import { emitModuleNamespaceObject, type ModuleNamespaceObject } from "./module-namespace-objects.js";
@@ -45,10 +46,12 @@ export interface ModuleInitResolver {
   restrictedGlobal?(): string | undefined;
   /** (#7106) Reserve one `<module-init>` chunk function's Wasm name in the module's name space. */
   moduleInitChunkName?(preferred: string): string;
-  /** (#7354 F1b) The function declarations a script's module-init makes as values (`function-declaration-values.ts`). */
+  /** (#7354 F1b) The function declarations this init makes as values (`function-declaration-values.ts`). */
   moduleInitFunctionValues?(): readonly FunctionDeclarationValue[];
-  /** (#8162) The module's namespace object, if some code reads it. */
-  moduleInitNamespaceObject?(): ModuleNamespaceObject | undefined;
+  /** (#8162) The namespace objects this init makes: those of the modules it answers for that some code reads. */
+  moduleInitNamespaceObjects?(): readonly ModuleNamespaceObject[];
+  /** (#8894) The namespace home whose TDZ slot tells an `import()` that this module has started, if one runs it. */
+  importedNamespace?(): ModuleBindingGlobal | undefined;
   /** (#7557) The realm may hold built-ins the program calls through values: install the realm's caller. */
   realmBuiltinCaller?(): boolean;
   /** (#8071) The program may enqueue promise jobs, which run when its startup ends. */
@@ -154,8 +157,9 @@ function lowerModuleInitStatements<C extends ModuleInitChunkHost>(
   lowerStatement: (statement: ts.Statement, cx: C) => void,
 ): void {
   emitFunctionDeclarationValues(cx, cx.resolver?.moduleInitFunctionValues?.() ?? []);
-  const namespace = cx.resolver?.moduleInitNamespaceObject?.();
-  if (namespace) emitModuleNamespaceObject(cx, namespace);
+  for (const namespace of cx.resolver?.moduleInitNamespaceObjects?.() ?? []) emitModuleNamespaceObject(cx, namespace);
+  const imported = cx.resolver?.importedNamespace?.();
+  if (imported) endTdz(cx.builder, imported);
   if (cx.resolver?.realmBuiltinCaller?.() === true) emitRealmBuiltinCaller(cx);
   const chunks = planModuleInitChunks(statements.map((node) => ({ node })));
   if (chunks.length <= 1) {

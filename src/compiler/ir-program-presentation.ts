@@ -12,6 +12,7 @@ import {
   isClassValueDeclaration,
   valueBindingName,
 } from "../ir/functions/function-declaration-values.js";
+import { moduleBindingDeclarationOrder } from "../ir/modules/module-init-vars.js";
 import { isClassMemberDeclaration } from "../ir/classes/class-values.js";
 import { runsInitializer } from "../shared/class-syntax.js";
 import { newTargetParameter } from "../ir/functions/this-binding.js";
@@ -375,31 +376,32 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
   const declarations: DeclarationCapture[] = [];
   const globals: GlobalCapture[] = [];
   for (const source of input.sourceFiles) {
-    for (const statement of source.statements) {
-      const span = (node: ts.Node) => ({ sourceFile: source.fileName, start: node.getStart(source), end: node.end });
+    const span = (node: ts.Node) => ({ sourceFile: source.fileName, start: node.getStart(source), end: node.end });
+    for (const statement of source.statements)
       // (#7829) A function declaration is a global witness for its home, if it has one: the join finds the witness only
       // through the home's startup binding, which shares its span and name. (#7840) So is a class declaration.
       if (values && ((ts.isFunctionDeclaration(statement) && statement.body) || isClassValueDeclaration(statement)))
         globals.push({ ...span(statement), name: valueBindingName(statement), slot: "value" });
-      if (!ts.isVariableStatement(statement)) continue;
-      // (#7354 G) Only an exported global has a host contract; any other is the IR's own storage (#7188 S1). An
-      // `export { name }` of one is refused at the export join, whose witness must have a slot.
-      // (#8162) Another source's export is internal linkage, as a function's is.
-      const modified = statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
-      for (const declaration of statement.declarationList.declarations) {
-        if (!ts.isIdentifier(declaration.name)) continue;
-        // A Boolean global keeps its own `i32` storage, which no global export presents.
-        const kind = primitiveKind(input.checker.getTypeAtLocation(declaration));
-        const slot = kind === "number" ? "number" : kind === undefined && values ? "value" : undefined;
-        if (modified && exportLeavesProgram(declaration, input) && !slot)
-          gap(
-            "declaration",
-            "non-numeric-boundary",
-            "top-level global storage needs a number or, on the carrier-export projection, a non-Boolean slot",
-            { sourceFile: source.fileName },
-          );
-        globals.push({ ...span(declaration), name: declaration.name.text, ...(slot ? { slot } : {}) });
-      }
+    // (#7354 G) Only an exported global has a host contract; any other is the IR's own storage (#7188 S1). An
+    // `export { name }` of one is refused at the export join, whose witness must have a slot.
+    // (#8162) Another source's export is internal linkage, as a function's is.
+    for (const declaration of moduleBindingDeclarationOrder(source, "with-for-in-of-heads")) {
+      if (!ts.isIdentifier(declaration.name)) continue;
+      // A Boolean global keeps its own `i32` storage, which no global export presents. (#9041) A pattern leaf is a
+      // carrier whatever its type.
+      const kind = ts.isBindingElement(declaration)
+        ? undefined
+        : primitiveKind(input.checker.getTypeAtLocation(declaration));
+      const slot = kind === "number" ? "number" : kind === undefined && values ? "value" : undefined;
+      const modified = (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0;
+      if (modified && exportLeavesProgram(declaration, input) && !slot)
+        gap(
+          "declaration",
+          "non-numeric-boundary",
+          "top-level global storage needs a number or, on the carrier-export projection, a non-Boolean slot",
+          { sourceFile: source.fileName },
+        );
+      globals.push({ ...span(declaration), name: declaration.name.text, ...(slot ? { slot } : {}) });
     }
     const visit = (node: ts.Node): void => {
       // (#7840) A class member's unit presents no slot: only its function object's trampoline calls it. (#8336) Nor do

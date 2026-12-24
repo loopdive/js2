@@ -4,6 +4,7 @@ import { ts } from "../../ts-api.js";
 import { occurrenceIsWriteTarget } from "../../shared/binding-writes.js";
 import { functionLikeReferencesOwnThis } from "../../shared/body-references-own-this.js";
 import { callReadsBinding } from "./module-binding-script-var.js";
+import { bindingsReadEarly } from "./early-binding-reads.js";
 import { moduleRequests, type RequestsModule } from "./module-requests.js";
 
 /**
@@ -56,14 +57,12 @@ export interface ModuleExports {
    */
   mayRunBeforeItsImports(module: ts.SourceFile): boolean;
   /**
-   * `module`'s initializer runs before any other module's code that reads its bindings: it is on no import cycle and
-   * no module on one imports it, directly or not, so its own prologue may create them. A module that imports no other
-   * counts too, although one on a cycle may import it: it runs before every module that does, and a read by a function
-   * such a module's own imports called earlier is refused (#8828, `early-module-reads.ts`).
+   * Whether an import may read a binding of `module` (no: a source outside the program) before the module's code initialized it: from another module
+   * (`mayRunBeforeItsImports`), or from `module`, where it imports itself.
    */
-  initializesBeforeItsReaders(module: ts.SourceFile): boolean;
-  /** Whether `module` imports itself, so that code of it may read its bindings under other names. */
-  importsItself(module: ts.SourceFile): boolean;
+  importsMayReadEarly(module: ts.SourceFile): boolean;
+  /** (#9042) Whether code may read the binding `declaration` declares before its module has run (`bindingsReadEarly`). */
+  mayBeReadEarly(declaration: ts.Declaration): boolean;
 }
 
 export function symbolAt(checker: ts.TypeChecker, node: ts.Node): ts.Symbol | undefined {
@@ -105,7 +104,6 @@ export function createModuleExports(
   const imports = (): ImportGraph =>
     (graph ??= importGraph(sourceFiles, moduleOf, moduleRequests(checker), resolvedDependencies));
   let early: ReadonlySet<ts.SourceFile> | undefined;
-  const importsOf = (module: ts.SourceFile): readonly ts.SourceFile[] => imports().get(module)!;
   const mayRunBeforeItsImports = (module: ts.SourceFile): boolean =>
     (early ??= modulesRunnableBeforeTheirImports(imports())).has(module);
   const namespaceMember = (access: ts.PropertyAccessExpression): ExportResolution | undefined => {
@@ -114,7 +112,10 @@ export function createModuleExports(
     const module = namespace && moduleOf(namespace.parent.parent.moduleSpecifier);
     return module && resolve(module, access.name.text);
   };
-  return {
+  const importsMayReadEarly = (module: ts.SourceFile): boolean =>
+    imports().get(module)?.includes(module) === true || mayRunBeforeItsImports(module);
+  let earlyReads: ReadonlySet<ts.Declaration> | undefined;
+  const moduleExports: ModuleExports = {
     moduleOf,
     resolve,
     exportedNames: (module) =>
@@ -139,11 +140,12 @@ export function createModuleExports(
       return module && resolve(module, importedName(binding));
     },
     mayRunBeforeItsImports,
-    initializesBeforeItsReaders: (module) =>
-      ts.isExternalModule(module) &&
-      (!mayRunBeforeItsImports(module) || importsOf(module).every((other) => other === module)),
-    importsItself: (module) => importsOf(module).includes(module),
+    importsMayReadEarly,
+    mayBeReadEarly: (declaration) =>
+      importsMayReadEarly(declaration.getSourceFile()) &&
+      (earlyReads ??= bindingsReadEarly(checker, sourceFiles, moduleExports)).has(declaration),
   };
+  return moduleExports;
 }
 
 /**

@@ -41,5 +41,4 @@ Acceptance: `tests/issue-9034-written-default-export.test.ts` agrees with Node, 
 
 All cases agree with Node. A module without such a write is parsed as before.
 
-Not covered: a module on or reached from an import cycle. It is refused by name, as every read of a default expression is
-there.
+A module on or reached from an import cycle was refused by name until #9042 gave its default export a home.

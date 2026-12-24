@@ -24,6 +24,7 @@ import { emitImportAttributesCheck } from "./import-attributes.js";
 
 /** The property of a failed module's state that holds its error. */
 const ERROR = "error";
+const FAILED = 2;
 const DYNAMIC = irDynamic();
 const STRING: IrType = { kind: "string" };
 const EXTERNAL = irVal({ kind: "externref" });
@@ -53,8 +54,9 @@ export interface ImportedModule {
 export interface DeferredModule {
   readonly initializer: IrFuncRef;
   /**
-   * The state of its evaluation: null before; then the namespace object, which the initializer stores first; after a
-   * throw an object that holds the [[EvaluationError]] (§16.2.1.6), and the binding is uninitialized again.
+   * The namespace object, whose TDZ slot holds the state of the module's evaluation: zero before, one from its start
+   * (the initializer stores that first), `FAILED` after a throw. The home then holds an object with the
+   * [[EvaluationError]] (§16.2.1.6).
    */
   readonly namespace: ModuleBindingGlobal;
 }
@@ -123,7 +125,7 @@ function loadModule(builder: IrFunctionBuilder, specifier: IrValueId, modules: r
 /** §16.2.1.6.1.3 Evaluate of one module without its requests: at most once, and an earlier error is thrown again. */
 function liftModuleEvaluation(host: LiftedFunctionHost, { initializer, namespace }: DeferredModule): IrFuncRef {
   return liftFunction(host, "__evaluate_module", [], [], (builder) => {
-    const state = (): IrValueId => builder.emitGlobalGet(namespace.globalRef, namespace.type);
+    const state = (): IrValueId => builder.emitGlobalGet(namespace.tdzGlobalRef!, I32);
     const run = builder.collectBodyInstrs(() => {
       const payloadSlot = builder.declareSlot("__evaluation_error", { kind: "externref" });
       const body = builder.collectBodyInstrs(() => builder.emitCall(initializer, [], null));
@@ -133,20 +135,18 @@ function liftModuleEvaluation(host: LiftedFunctionHost, { initializer, namespace
         const key = builder.emitCoerceToExternref(builder.emitStringConst(ERROR));
         emitDefineDataProperty(builder, failed, key, error, FULL_DATA_DESCRIPTOR);
         builder.emitGlobalSet(namespace.globalRef, builder.emitBox(failed, DYNAMIC));
-        builder.emitGlobalSet(namespace.tdzGlobalRef!, builder.emitConst({ kind: "i32", value: 0 }, I32));
+        builder.emitGlobalSet(namespace.tdzGlobalRef!, builder.emitConst({ kind: "i32", value: FAILED }, I32));
         builder.emitThrow(builder.emitSlotReadAs(payloadSlot, DYNAMIC));
       });
       builder.emitTry({ body, catchClause: { payloadSlot, body: caught } });
     });
-    const failed = builder.collectBodyInstrs(() => {
-      const rethrow = builder.collectBodyInstrs(() => {
-        const key = builder.emitBox(builder.emitStringConst(ERROR), irDynamic(JS_TAG_IDS.String));
-        builder.emitThrow(builder.emitDynMemberGet(state(), key));
-      });
-      builder.emitIfStmt({ cond: builder.emitTagTest(state(), JS_TAG_IDS.Null), then: run, else: rethrow });
+    const rethrow = builder.collectBodyInstrs(() => {
+      const key = builder.emitBox(builder.emitStringConst(ERROR), irDynamic(JS_TAG_IDS.String));
+      builder.emitThrow(builder.emitDynMemberGet(builder.emitGlobalGet(namespace.globalRef, namespace.type), key));
     });
-    const evaluated = builder.emitGlobalGet(namespace.tdzGlobalRef!, I32);
-    builder.emitIfStmt({ cond: evaluated, then: [], else: failed });
+    const failed = builder.emitBinary("i32.eq", state(), builder.emitConst({ kind: "i32", value: FAILED }, I32), I32);
+    builder.emitIfStmt({ cond: failed, then: rethrow, else: [] });
+    builder.emitIfStmt({ cond: builder.emitUnary("i32.eqz", state(), I32), then: run, else: [] });
     return [];
   });
 }

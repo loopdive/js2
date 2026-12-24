@@ -4,25 +4,19 @@
  * namespace import, and each `export default <expression>`, that the lowering does not take, refused by name before
  * any body is lowered, so no unit is claimed and then withdrawn (an abort body).
  *
- * - An `export default <expression>` whose evaluation could be observed (`inert-default-export.ts`), in a module whose
- *   `*default*` can have no home (`declarationsReadAsValues`): one on an import cycle, or imported from one.
+ * - An `export default <expression>` whose evaluation could be observed (`inert-default-export.ts`), in a program whose
+ *   `*default*` bindings can have no home (`declarationsReadAsValues`): one of a Script and modules.
  * - An import or a re-export of a name its module does not export, or that two `export *` provide (§16.2.1.7.3.1
  *   InitializeEnvironment: a SyntaxError at link time).
  * - A read of a default import or of `ns.name` for `ns` a namespace import (§10.4.6.8 [[Get]]) whose binding has no
  *   home.
- * - Such a read, from a module whose code can run before a module it imports has run
- *   (`ModuleExports.mayRunBeforeItsImports`: one on an import cycle or imported from one), of a binding with a home that
- *   is no function's. The home's owner then imports nothing, or it would be on the cycle or reached from it too. A
- *   named import of such a binding is refused only where the read may come first (#8828, `early-module-reads.ts`), and
- *   (#8825) no read of a class is: its home has a TDZ slot there.
  * - (#8825) A read of a default import of `export default C` for a class `C`, where the reader may run between the
  *   class's statement and its default export.
  * - A module that awaits and that another module imports; an `await` in a Script, where it is no keyword.
  * - A namespace member call (`ns.f()`) that needs no receiver (`ModuleExports.readsNamespaceObject`) and has no
  *   direct-call plan.
  * - (#8162) A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`) whose object has no home, or that has an
- *   export with none, or whose exports the reader may read before the exporting module has run, as above. (#8894) So
- *   does an `import()` that may answer such an object.
+ *   export with none. (#8894) So does an `import()` that may answer such an object.
  */
 import { ts } from "../../ts-api.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
@@ -35,7 +29,7 @@ import { isInertDefaultExport } from "./inert-default-export.js";
 import { nodeLocation, type IrPlanningDiagnosticOwner, type IrPlanningIdentityContext } from "../planning-identity.js";
 
 /** The slice of the Prepared lowering plan (`SourceUnitLowering`) the refusals read. */
-export interface ImportRefusalInput {
+interface ImportRefusalInput {
   readonly input: {
     readonly checker: ts.TypeChecker;
     readonly sourceFiles: readonly ts.SourceFile[];
@@ -65,7 +59,7 @@ interface RefusalContext extends ImportRefusalInput {
  * The refusal is owned by the terminal unit whose code holds `node`, else by its module's init, else (an import
  * declaration of a module with no top-level code) by a unit of its module, else by none.
  */
-export function refuse({ identity, diagnostic }: RefusalContext, node: ts.Node, detail: string): never {
+function refuse({ identity, diagnostic }: RefusalContext, node: ts.Node, detail: string): never {
   const source = node.getSourceFile();
   const sourceId = identity.sourceIdBySourceFile.get(source)!;
   let owner =
@@ -94,11 +88,7 @@ function refuseDroppedDefaultExport(input: RefusalContext): void {
         !evaluated.has(statement) &&
         !isInertDefaultExport(input.input.checker, input.moduleExports, statement)
       )
-        refuse(
-          input,
-          statement,
-          "`export default <expression>` has no home in a module on or reached from an import cycle",
-        );
+        refuse(input, statement, "`export default <expression>` has no home in this program");
   }
 }
 
@@ -118,7 +108,7 @@ function refuseAwaitedModule(input: RefusalContext): void {
 /** Whether a statement between `declared` and `exported`, of one module, may run code that reads the default export. */
 function readBetween(moduleExports: ModuleExports, declared: ts.ClassDeclaration, exported: ts.ExportAssignment) {
   const source = exported.getSourceFile();
-  if (!moduleExports.importsItself(source) && !moduleExports.mayRunBeforeItsImports(source)) return false;
+  if (!moduleExports.importsMayReadEarly(source)) return false;
   return source.statements.some(
     (statement) =>
       statement.pos >= declared.end &&
@@ -154,13 +144,6 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
       const read = ts.isSourceFile(declaration) ? `the namespace of ${declaration.fileName}` : "an export";
       refuse(input, node, `${name} reads ${read} with no Prepared home`);
     }
-    if (
-      !ts.isFunctionDeclaration(declaration) &&
-      !ts.isClassDeclaration(declaration) &&
-      moduleExports.initializesBeforeItsReaders(declaration.getSourceFile()) &&
-      moduleExports.mayRunBeforeItsImports(node.getSourceFile())
-    )
-      refuse(input, node, `${name} is read in code that may run before its export is initialized (an import cycle)`);
   };
   const evaluated = new Set([...input.moduleInitStatements.values()].flat());
   /** `ns` other than as `ns.name`'s object, or as the expression of an `export default` the module-init leaves out. */

@@ -5,8 +5,7 @@
  * - a module initializer that evaluates the definition, also where the source holds no other statement to run
  *   ({@link classesEvaluatedAlone});
  * - a TDZ slot, where a read may run before the definition did ({@link readBeforeDefinition}). A read in the class's own
- *   source is found by symbol. One in another source runs through an import, so it can only come first where the module
- *   imports itself or a reader may run before its imports (`ModuleExports.mayRunBeforeItsImports`).
+ *   source is found by symbol. One in another source runs through an import (`ModuleExports.importsMayReadEarly`).
  */
 import { ts } from "../../ts-api.js";
 import { identifierValueSymbol, isNonReferenceName, isTypePosition } from "../../shared/binding-writes.js";
@@ -146,8 +145,7 @@ export function readBeforeDefinition(
 ): boolean {
   const source = node.getSourceFile();
   return (
-    moduleExports.importsItself(source) ||
-    moduleExports.mayRunBeforeItsImports(source) ||
+    moduleExports.importsMayReadEarly(source) ||
     declaredClassReads(checker, node).some((read) => !readsAfterDefinition(read, node))
   );
 }

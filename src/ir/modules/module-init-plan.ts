@@ -243,28 +243,23 @@ function pushExportIntent(
 }
 
 /**
- * The planned local target of each name a local `export { … }` clause may name: a top-level `var`/`let`/`const`
- * identifier (its module global) or a function declaration (its callable). Export clauses are order-independent
+ * The planned local target of each name an export may name: a binding of the module's init under `model` (its module
+ * global) or a function declaration (its callable). Export clauses are order-independent
  * (`export { value }` may precede `value`), so the targets are resolved up front. Any other local is unresolved.
  */
 export function localExportTargets(
   sourceFile: ts.SourceFile,
   sourceId: IrSourceId,
   identityContext: BuildIrModuleInitPlanInput["identityContext"],
+  model: ScriptVarModel,
 ): Map<string, IrBindingId> {
   const targets = new Map<string, IrBindingId>();
-  let declarationOrdinal = 0;
+  moduleBindingDeclarationOrder(sourceFile, model).forEach(({ name }, ordinal) => {
+    if (ts.isIdentifier(name)) targets.set(name.text, irModuleGlobalBindingId(sourceId, ordinal));
+  });
   for (const statement of sourceFile.statements) {
-    if (ts.isVariableStatement(statement)) {
-      for (const declaration of statement.declarationList.declarations) {
-        if (ts.isIdentifier(declaration.name))
-          targets.set(declaration.name.text, irModuleGlobalBindingId(sourceId, declarationOrdinal));
-        declarationOrdinal++;
-      }
-    } else if (ts.isFunctionDeclaration(statement) && statement.name) {
-      const unitId = identityContext.unitIdByDeclaration.get(statement);
-      if (unitId) targets.set(statement.name.text, irUnitCallableBindingId(unitId));
-    }
+    const unitId = ts.isFunctionDeclaration(statement) && identityContext.unitIdByDeclaration.get(statement);
+    if (unitId && statement.name) targets.set(statement.name.text, irUnitCallableBindingId(unitId));
   }
   return targets;
 }
@@ -340,7 +335,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
   const evaluations: IrModuleInitEvaluationEntry[] = [];
   const exports: IrModuleInitExportIntent[] = [];
   const gaps: IrModuleInitPlanGap[] = [];
-  const targetBindingByName = localExportTargets(sourceFile, sourceId, identityContext);
+  const targetBindingByName = localExportTargets(sourceFile, sourceId, identityContext, scriptVarModel);
   const exported = new Set<string>();
   let declarationOrdinal = 0;
   let sourceOrdinal = 0;
