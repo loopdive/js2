@@ -20,6 +20,8 @@ loc-budget-allow:
   # 2026-12-23 (#8781): one optional field on IrFunction, `realmOfParameter`, the identity by which the realm copies
   # find the functions they route (review finding: no function found by its name). IrFunction's fields live here.
   - src/ir/core/nodes.ts
+import-cycles-allow:
+  - ir->backend: 28 # 2026-12-24 (#8781): +1 edge over main's 27, src/ir/prepared-program/program-consumer.ts -> src/backend/wasmgc/program/realm-copies.ts, which builds the realm-copy slots the consumer attaches next to invocationContext; the consumer already imports its other emission modules from that directory, and no strongly connected component grows
 ---
 
 # A second realm on standalone
@@ -168,7 +170,7 @@ Stacked on PR 8599 (#8551, head 7be68140e2 after it merged main): it lands after
 | Module | Concern |
 |---|---|
 | `src/ir/program/host-realm-entry.ts` (new) | the private name `__js2wasm_create_realm` and its legalization arm: `js.object.create-realm` with the copy count as its selector, a sibling of `hostDetachArrayBuffer` |
-| `src/ir/realm/realm-entry.ts` (new) | front end: the count (`$262.createRealm(…)` calls in a Script that names the entry), `makesRealms` (the second trigger, beside `globalThis[name]`, for holding every built-in; both survey sites ask it), the entry's `typeof`, and the call's lowering |
+| `src/ir/realm/realm-entry.ts` (new) | front end: the count (`$262.createRealm(…)` calls in a Script that names the entry), `makesRealms` (which turns on storing the names read off another object, `globalNamesByKey`, holding the built-ins called or constructed as values, `methodValueSurvey`, and the legalization's `crossesRealms`), the entry's `typeof`, and the call's lowering |
 | `src/ir/bindings/global-typeof.ts` | the entry's `typeof` joins the `typeof <global>` fold (#7106 S1b): "function" in a Script that makes realms, "undefined" in one that does not, so the prelude's `?:` keeps one arm |
 | `src/ir/functions/lifted-helper-function.ts`, `src/ir/core/nodes.ts` | `IrFunction.realmOfParameter`: a lifted helper (the built-in caller, `__construct:N`, `shared-functions.ts`) says which parameter's realm it runs in; the consumer reads it, no function is found by its name |
 | `src/backend/wasmgc/program/realm-copies.ts` (new) | the slots (`realmCopySlots`) and the pass (`copyRealms`): held functions, one copy per realm, the dispatch shapes (entry, `match`, the unmodelled rows' stop, routed), `realm-of` by [[Realm]]; it refuses a module that names a held function in a table, the start function or a global of no realm |
@@ -177,16 +179,17 @@ Stacked on PR 8599 (#8551, head 7be68140e2 after it merged main): it lands after
 | `src/backend/wasmgc/program/internal-gc-carriers.ts` | `copyRealms` runs first in `finalizeInternalGcProgram`: the projection passes see the copies as ordinary functions, and the slots' type and function indices are still those of the reservations |
 | `src/ir/functions/function-object-lowering.ts` | `callsHostDetachEntry` became `hostEntryLowering`, one lookup for both private entries |
 | `src/ir/objects/source-plain-objects.ts` (`methodValueSurvey`) | where the program makes realms, a member call or `new` of a built-in's name holds it as a value, and `@@hasInstance` counts as read: only the built-in caller and `new` of a value answer another realm's built-in, and `instanceof` (#8589) calls the other realm's `@@hasInstance` through the caller |
-| `src/ir/dynamic/source-dynamic-contracts.ts` (hot, one line) | `readsGlobalNames` is also true where the program makes realms: the copy's global object answers every built-in |
+| `src/ir/realm/global-names-by-key.ts`, `src/ir/realm/builtin-global-binding.ts` | (names commit, below) the realm stores the built-in names read as members of another object; `source-dynamic-contracts.ts` is no longer edited |
 | `src/ir/program/dynamic-value-legalization.ts` (hot, one row + import) | the helper row |
 | `scripts/test262-fyi-runtime.js` | `createRealm` takes `global` from the entry where `typeof` says it is a function, else the stand-in; its comments moved out of its body, whose source text every program that keeps `$262` holds |
 
 `native-realm.ts` is not edited: the consumer reaches the kernel pack through `nativeRealmReservationInventory`.
 
-**Routing.** Besides the built-in caller and the `__construct:N` functions, the kernel's own [[Call]] and [[Construct]]
-of a built-in (`callVector`, `construct`, `method0`–`method3`) are routed: the dispatcher reaches another realm's
-built-in through them. `realm-of` reads the [[Realm]] field over the built-in types; a value that is no built-in is
-realm 0 (the null test also keeps an uninitialized copy, whose identity is null, from matching).
+**Routing.** The built-in caller, the `__construct:N` functions and (third review round) the kernel's
+[[GetPrototypeOf]] of a function are routed. The kernel's [[Call]] of a built-in is not: it calls the function the
+object holds, which is its realm's (the first rounds routed `callVector`, `construct` and `method0`–`method3` too;
+no program answered differently without them). `realm-of` reads the [[Realm]] field over the built-in types; a value
+that is no built-in is realm 0 (the null test also keeps an uninitialized copy, whose identity is null, from matching).
 
 **Not this slice.** `new other.Function()` and GetFunctionRealm (slice 2), `other.eval` (slice 3). `new` of a
 constructor read from the global object by a computed key aborts on PR 8599's head too (`var g =
@@ -347,3 +350,45 @@ Size and compile time of a program that makes a realm (bytes, unoptimized; a fre
 | Symbol/for/cross-realm.js | 164,403 (7.0 s) | 496,714 (9.9 s) |
 | harness/assert-throws-same-realm.js | 146,327 (6.7 s) | 431,011 (9.4 s) |
 | Array/prototype/map/create-proto-from-ctor-realm-non-array.js | 241,087 (7.5 s) | 725,122 (11.8 s) |
+
+## Third review round (2026-12-24)
+
+A fresh-context review of the PR merged with main be2e654e71 (about 65 programs against node, a `vm` context as the
+other realm) found four causes of wrong answers without a stop, and smaller points. Findings and what changed:
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 | A function's [[Prototype]] walk (`functionChainAnswer`) names the running realm's prototypes: `o.Array instanceof Function` true, `o.Array instanceof o.Function` false, `Function.prototype.isPrototypeOf(o.Array)` true | Fixed. Where the program makes realms (`LegalizationProgram.makesRealms`, `crossesRealms`), the walk follows the links: a shared function `__function_chain` (`functionChainWalk`, `dynamic-function-operations.ts`) reads `js.object.get-prototype-of`, answers true at `prototype`, goes on by itself for a function link and by `js.object.inherits` for an ordinary one. The walk reads no realm's names, so it needs no routing. Other programs keep the static answers (same bytes). |
+| 2 | A built-in that constructs another realm's constructor throws "Constructor X requires 'new'" (`Promise.resolve.call(o.Promise, 1)`, `then.call`, ArrayBuffer `slice` species, the reverse direction) | Fixed. Where the program makes realms, `constructAnyOr` (Array.from/of, NewPromiseCapability, ArrayBuffer slice), the RegExp and TypedArray species constructions and `new` construct through the shared `__construct:N` (`constructShared`, `dynamic-proxy-invocation.ts`), which runs in a built-in callee's realm. IsConstructor is asked first in the running realm, so `new (o.Array.of)()` throws the running realm's TypeError (smaller finding 1). The same helper replaces the proxy arm's copy in `constructAnyOr`. |
+| 3 | All copies share `__array_chain_checked_keys` | Fixed. The key count is a realm global: `nativeRealmReservationInventory` names it (`arrayCheckedKeys`, one line in `native-realm.ts`) and `realmCopySlots` lists it with the kernel's. |
+| 4 | Functions made in another realm's built-ins get realm 0's Function.prototype (`o.Array.of.bind(null, 1)`, the resolving functions of `new o.Promise`) | Fixed, not stopped. A source closure has no [[Realm]]: its implicit [[Prototype]] is the %Function.prototype% of the realm whose kernel reads it. Two changes, both only where the program makes realms: (a) a bound function and an anonymous built-in (`js.closure.bind`: bind, the promise functions) are linked to their prototype (`linkPrototype`, `dynamic-function-methods.ts`: bind's target's, an anonymous built-in's running realm's); (b) the kernel's [[GetPrototypeOf]] is routed by its function, so a source function, which is realm 0's, answers realm 0's %Function.prototype% in every copy (`o.Object.getPrototypeOf(function () {}) === Function.prototype` was false on the PR head too; with (a) alone, `o.Function.prototype.bind` of a source function would link to realm 1's). |
+| 5 | `new (o.Array.of)()` throws `o.TypeError` | Fixed (row 2). |
+| 6 | The tests stay green without `realmOfParameter` on `__construct:N` and without `ROUTED_ROLES`; no rows for `new o.X()` or 1–4 | Fixed. Four new tests (`new o.X()` and construction across realms; the link walk; functions another realm makes; each realm's arrays). Ablations, each run on the test file: without `realmOfParameter` on `__construct:N` 2 tests fail, without the routed [[GetPrototypeOf]] 2, without the built-in caller's 6, without the per-realm key count 1. The routed [[Call]] roles (`callVector`, `construct`, `method0`–`method3`) changed no answer of the tests or of 5 more probes (a getter read by the kernel's Get, `@@species`, `map` with another realm's callback, `Reflect.apply`): a call of a built-in calls the function its object holds, which is its realm's. They are removed. The node oracle now runs both realms in fresh `vm` contexts, so a body that writes a built-in prototype does not change the compiler's realm. |
+| 7 | Stale `makesRealms` doc and plan table about `source-dynamic-contracts.ts` | Fixed: the table rows above, and the `makesRealms` doc names `crossesRealms`. `source-dynamic-contracts.ts` gets one field instead (`makesRealms`, the program flag the legalization reads; `programObjects` is at its function budget). |
+| 8 | `functionSignatures`, `i32`, `when` in `realm-copies.ts` repeat `invocation-context.ts` and `emit-idioms.ts` | Fixed. `physicalFunctionSignatures` in `wasm/physical/type-layout.ts`, used by both passes; `i32Const`, `i32Local`, `ifEmpty`, `localGet` from `emit-idioms.ts`. |
+| 9 | (found while measuring) ArraySpeciesCreate read the @@species of another realm's %Array%: the 5 `Array/prototype/*/create-proto-from-ctor-realm-array.js` files ended in a JavaScript exception (the species getter ran; spec §10.4.2.3 step 5.c: another realm's %Array% is no species constructor) | Fixed. Where the program makes realms, a constructor that is not the running realm's %Array% is asked whether it is its own realm's (`__realm_array`, a shared function routed by its operand, `dynamic-array-species.ts`); then the result is an Array of the running realm. `inline-small.ts` no longer inlines a function with `realmOfParameter`: inlined into its caller, the test ran in the caller's realm. The 5 files pass. |
+
+Not this slice (named stops, probed): TypedArray species with another realm's constructor stops at "TypedArraySpeciesCreate with a built-in constructor"; `Reflect.construct` of another realm's constructor at "Reflect.construct of a built-in target"; `Map.prototype.get.call(new o.Map)` and `Set.prototype.has.call(new o.Set)` at "call through a value of a built-in the realm cannot call".
+
+Measured 2026-12-24 on this box, base main 5d460360d7 (a fresh `git archive`), branch = this round on the PR head
+63291b57d9, `prepared-census.mts --harness real --jobs 1`; probes compiled in a clean process (node's answer in a
+process of its own):
+
+| What | Main | Branch |
+|---|---|---|
+| 188 createRealm files | 0 pass | **51 pass**, 0 lost (the 46 before this round, and the 5 `Array/prototype/*/create-proto-from-ctor-realm-array.js`) |
+| ES5 sample files naming `$262` or `global` (230 of `s5.txt`) | 184 | 184 (0 lost, 0 won) |
+| 805 proving programs (`prepared-byte-identity.mts`) | | same bytes (empty diff) |
+| the second review's 41 probes | | 4 agree with node, 33 stop by name after agreeing answers, 3 refused, 1 agrees (an async line) |
+| this round's 10 probes (about 60 checks) | | 9 agree, 1 stops by name (`Reflect.construct`) after agreeing answers |
+
+The 137 others: 64 `new` with a function `prototype` (slice 2), 37 `unmodelled:%GlobalObject%:realm-1`, 25
+`unmodelled:%Proxy%:realm-1`, 4 JavaScript exceptions (3 `ShadowRealm`, `RegExp.escape`), 3 "call through a value of a
+built-in the realm cannot call", 4 other.
+
+Size of a program that makes a realm (bytes, unoptimized): RegExp/prototype/global/cross-realm.js 645,101 (+6,497),
+Symbol/for/cross-realm.js 502,636, harness/assert-throws-same-realm.js 436,957,
+Array/prototype/map/create-proto-from-ctor-realm-non-array.js 729,846.
+
+Also: the import-cycles ratchet counts `program-consumer.ts -> realm-copies.ts` as a 28th two-way `ir->backend` edge
+(main 27); the grant is in the frontmatter.

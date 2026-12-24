@@ -7,9 +7,8 @@ import { BYTE_BUFFERS, type ByteBuffer } from "./dynamic-buffer.js";
 import { relativeRange } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { speciesConstructor } from "./dynamic-promise-capability.js";
-import { constructAnyOr } from "./dynamic-proxy-invocation.js";
-import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import type { Arm } from "./dynamic-value-chains.js";
+import { constructAnyOr, notAConstructor } from "./dynamic-proxy-invocation.js";
+import { realmCall } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 
 /** `slice` of ArrayBuffer.prototype or (#8365) SharedArrayBuffer.prototype (§25.2.5.6), fixed-length buffers. */
@@ -26,10 +25,9 @@ export function bufferSlice(
     const [length, ctor, boxed, target] = Array.from({ length: 4 }, b.fresh);
     const range = relativeRange(b, instr, args[0], args[1], length);
     const allocate = (s: IrValueId) => [realmCall(create, [range.count], s)];
-    const notConstructor: Arm = (s) => typeErrorAnswer(b, instr, "Value is not a constructor", s);
     const other = (s: IrValueId) => [
       b.intrinsic(instr, "js.number.box", [range.count], boxed),
-      ...constructAnyOr(b, instr, ctor, [boxed], notConstructor)(s),
+      ...constructAnyOr(b, instr, ctor, [boxed], notAConstructor(b, instr))(s),
     ];
     b.kinds.learn(target, b.functionOperations.objects);
     const copy = (s: IrValueId) => [

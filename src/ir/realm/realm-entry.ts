@@ -48,7 +48,8 @@ export function realmCopyCount(file: ts.SourceFile): number {
 /**
  * Whether the program makes realms. Its built-ins are then reached through a copy's global object by name: its realm
  * stores those it reads as members of another object (`globalNamesByKey`'s `otherRealm`), and holds the constructors
- * and methods it calls or constructs as values (`methodValueSurvey`, `source-plain-objects.ts`).
+ * and methods it calls or constructs as values (`methodValueSurvey`, `source-plain-objects.ts`), whose
+ * `ProgramObjects.makesRealms` tells the legalization (`crossesRealms`) that a value may be another realm's.
  */
 export const makesRealms = (sourceFiles: readonly ts.SourceFile[]): boolean =>
   sourceFiles.some((file) => realmCopyCount(file) > 0);

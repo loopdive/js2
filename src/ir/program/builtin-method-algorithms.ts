@@ -26,7 +26,7 @@ import {
   realmCall,
   typeErrorAnswer,
 } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
+import { CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { objectOperation } from "./dynamic-object-operations.js";
@@ -246,7 +246,7 @@ export function prototypeOf(b: ObjectStaticBuilders, call: BuiltinCall, result: 
     isOrdinaryObject(kind)
       ? (s: IrValueId) => [realmCall("js.object.inherits", [argument, receiver], s)]
       : kind === "function"
-        ? (s: IrValueId) => functionChainAnswer(b, instr, b.program, argument, receiver, constant(false), s, BOOLEAN)
+        ? (s: IrValueId) => functionChainAnswer(b, instr, b.program, argument, receiver, s)
         : constant(false);
   const onObject = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
     b.kindChain(

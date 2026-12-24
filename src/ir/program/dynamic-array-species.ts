@@ -13,7 +13,8 @@ import { liveProxyBase } from "./dynamic-proxy-invocation.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { readSpecies, readsSpecies } from "./dynamic-symbol.js";
 import { boxedBoolean, type Arm } from "./dynamic-value-chains.js";
-import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { crossesRealms, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { sharedCall, type SharedFunction } from "./shared-function-family.js";
 import { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-types.js";
 
 /** The realm's %Array%, the constructor whose species is ArrayCreate. */
@@ -91,6 +92,29 @@ export function unlessBuiltinSpecies(
     );
 }
 
+/** (#8781) The helper symbol of whether a value is its own realm's %Array% ({@link realmArray}). */
+export const REALM_ARRAY_HELPER = "__ir_realm_array";
+
+/** (#8781) The shared function of {@link realmArray}, if `symbol` names it: it runs in its value's realm. */
+export const sharedRealmArray = (symbol: string): SharedFunction | undefined =>
+  symbol === REALM_ARRAY_HELPER
+    ? { name: "__realm_array", parameters: ["value"], result: BOOLEAN, realmOfParameter: 0 }
+    : undefined;
+
+/** (#8781) The body of the shared function: whether its operand is the running realm's %Array%. */
+export function realmArray(b: ObjectStaticBuilders, call: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
+  const test = identityTest(b, call, ARRAY_ID, call.args[0]!, (r) => [booleanConst(true, r)]);
+  return [...test.instrs, b.branch(test.cond, test.answer, (r) => [booleanConst(false, r)], call.result!, BOOLEAN)];
+}
+
+/** (#8781) `then` where `ctor` is the %Array% of the realm it belongs to, else `otherwise`. */
+const whereRealmArray =
+  (b: ObjectStaticBuilders, instr: IrInstr, ctor: IrValueId, then: Arm, otherwise: Arm): Arm =>
+  (r) => {
+    const test = b.fresh();
+    return [sharedCall(instr, REALM_ARRAY_HELPER, [ctor], test, BOOLEAN), b.branch(test, then, otherwise, r, CARRIER)];
+  };
+
 /**
  * ArraySpeciesCreate(`receiver`, `length`) into `result`, where `isArray` is IsArray(`receiver`): an array receiver's
  * `constructor` is read before any element is copied, then its @@species where a constructor may have one other than
@@ -130,7 +154,9 @@ export function arraySpeciesCreate(
       ),
     );
     // (#8108) %Array%'s getter answers %Array% unless the program, which then holds Symbols, redefined it.
-    return b.admitted.includes("symbol") ? bySpecies : whereArrayElse(ctor, ordinary, bySpecies);
+    const own = b.admitted.includes("symbol") ? bySpecies : whereArrayElse(ctor, ordinary, bySpecies);
+    // (#8781) Step 5.c: another realm's %Array% is no species constructor.
+    return crossesRealms(b.program) ? whereArrayElse(ctor, own, whereRealmArray(b, instr, ctor, ordinary, own)) : own;
   };
   const fromConstructor: Arm = (r) => {
     const [ctor, valid] = [b.fresh(), b.fresh()];

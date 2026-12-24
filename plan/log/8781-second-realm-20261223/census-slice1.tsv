@@ -6,15 +6,15 @@ built-ins/Array/of/proto-from-ctor-realm.js	fail	new with a 'prototype' that is 
 built-ins/Array/proto-from-ctor-realm-one.js	fail	new with a 'prototype' that is a function, not an ordinary object
 built-ins/Array/proto-from-ctor-realm-two.js	fail	new with a 'prototype' that is a function, not an ordinary object
 built-ins/Array/proto-from-ctor-realm-zero.js	fail	new with a 'prototype' that is a function, not an ordinary object
-built-ins/Array/prototype/concat/create-proto-from-ctor-realm-array.js	fail	[object WebAssembly.Exception]
+built-ins/Array/prototype/concat/create-proto-from-ctor-realm-array.js	pass	
 built-ins/Array/prototype/concat/create-proto-from-ctor-realm-non-array.js	pass	
-built-ins/Array/prototype/filter/create-proto-from-ctor-realm-array.js	fail	[object WebAssembly.Exception]
+built-ins/Array/prototype/filter/create-proto-from-ctor-realm-array.js	pass	
 built-ins/Array/prototype/filter/create-proto-from-ctor-realm-non-array.js	pass	
-built-ins/Array/prototype/map/create-proto-from-ctor-realm-array.js	fail	[object WebAssembly.Exception]
+built-ins/Array/prototype/map/create-proto-from-ctor-realm-array.js	pass	
 built-ins/Array/prototype/map/create-proto-from-ctor-realm-non-array.js	pass	
-built-ins/Array/prototype/slice/create-proto-from-ctor-realm-array.js	fail	[object WebAssembly.Exception]
+built-ins/Array/prototype/slice/create-proto-from-ctor-realm-array.js	pass	
 built-ins/Array/prototype/slice/create-proto-from-ctor-realm-non-array.js	pass	
-built-ins/Array/prototype/splice/create-proto-from-ctor-realm-array.js	fail	[object WebAssembly.Exception]
+built-ins/Array/prototype/splice/create-proto-from-ctor-realm-array.js	pass	
 built-ins/Array/prototype/splice/create-proto-from-ctor-realm-non-array.js	pass	
 built-ins/ArrayBuffer/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object
 built-ins/AsyncDisposableStack/proto-from-ctor-realm.js	fail	new with a 'prototype' that is a function, not an ordinary object

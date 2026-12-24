@@ -9,14 +9,17 @@
  *
  * (#8541) An object operation of `program/dynamic-object-operations.ts` is one too, and so are (#8853) a property
  * access's TypeError (`program/dynamic-property-errors.ts`), (#8863) a member access with a computed key
- * (`program/dynamic-shared-member-access.ts`) and (#8415) the coroutine of Array.fromAsync, which the built-in's
- * algorithm calls.
+ * (`program/dynamic-shared-member-access.ts`), (#8415) the coroutine of Array.fromAsync, which the built-in's
+ * algorithm calls, and (#8781) the walk over a function's [[Prototype]] links (`program/dynamic-function-operations.ts`)
+ * and ArraySpeciesCreate's test for another realm's %Array% (`program/dynamic-array-species.ts`).
  */
 import { IR_DYN_ARRAY_FROM_ASYNC } from "../../shared/contracts/array-from-async-helper.js";
 import { liftArrayFromAsync } from "../async/array-from-async.js";
 import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "../nodes.js";
+import { sharedRealmArray } from "../program/dynamic-array-species.js";
 import { sharedConstruct } from "../program/dynamic-construct.js";
+import { sharedFunctionChain } from "../program/dynamic-function-operations.js";
 import { sharedPropertyError } from "../program/dynamic-property-errors.js";
 import { sharedBuiltinFunction } from "../program/dynamic-realm-calls.js";
 import { retargetCalls } from "../program/retarget-calls.js";
@@ -29,6 +32,8 @@ function liftShared(host: LiftedFunctionHost, symbol: string): IrFuncRef | undef
     sharedConversionFunction(symbol) ??
     sharedBuiltinFunction(symbol) ??
     sharedConstruct(symbol) ??
+    sharedFunctionChain(symbol) ??
+    sharedRealmArray(symbol) ??
     sharedPropertyError(symbol);
   if (shared === undefined) return undefined;
   const { name, parameters, result: resultType, realmOfParameter } = shared;

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { physicalFunctionSignatures } from "../../../wasm/physical/type-layout.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -21,12 +22,7 @@ export function liftInvocationContext<
   const plan = planInvocationContext(mod, slots);
   if (!plan || !plan.functionMasks.some(Boolean)) return mod;
   const { entries, privateMask, local, functionMasks, typeMasks, semanticTypeMasks, carriers } = plan;
-  const signature = (idx: number) => {
-    const d = entries[idx]!.definition,
-      t = d.kind === "sub" ? d.type : d;
-    if (t.kind !== "func") throw new Error("expected invocation function signature");
-    return t;
-  };
+  const signature = physicalFunctionSignatures(entries, "expected invocation function signature");
   const types = [...plan.types];
   let next = entries.length;
   const variants = new Map<string, number>();

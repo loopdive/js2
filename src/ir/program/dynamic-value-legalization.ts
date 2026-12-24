@@ -88,7 +88,13 @@ import {
 import { propertyErrorOfHelper, propertyErrorValue } from "./dynamic-property-errors.js";
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
-import { argumentsCount, dynamicInstanceOf } from "./dynamic-function-operations.js";
+import {
+  argumentsCount,
+  dynamicInstanceOf,
+  FUNCTION_CHAIN_HELPER,
+  functionChainWalk,
+} from "./dynamic-function-operations.js";
+import { REALM_ARRAY_HELPER, realmArray } from "./dynamic-array-species.js";
 import { dynamicCurrentThis, sloppyThis } from "./dynamic-this-binding.js";
 import {
   dynamicEvaluatedKey,
@@ -344,6 +350,8 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_RESOURCES_DISPOSE_THROW, dynamicResourcesDisposeThrow],
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
+  [FUNCTION_CHAIN_HELPER, functionChainWalk],
+  [REALM_ARRAY_HELPER, realmArray],
   [REALM_DRAIN_JOBS_HELPER, drainAgentJobs],
   [IR_DYN_ASYNC_FUNCTION, asyncFunction],
   [IR_DYN_ASYNC_START, asyncFunctionStart],

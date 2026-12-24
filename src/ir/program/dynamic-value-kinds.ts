@@ -436,6 +436,8 @@ export interface LegalizationProgram {
   readonly observesNewTarget?: boolean;
   /** (#8853) The build leaves the source text of functions out (`omitFunctionSource`). */
   readonly omitsFunctionSource?: boolean;
+  /** (#8781) The program makes realms (`realm/realm-entry.ts`): a value may be another realm's. */
+  readonly makesRealms?: boolean;
 }
 
 /** A program that builds no ordinary object. */
@@ -506,6 +508,11 @@ export const reachesIteratorConstructor = (program: LegalizationProgram): boolea
  */
 export const namesUnheldSymbol = (objects: Pick<ProgramObjects, "namesSymbol" | "realmFamilies">): boolean =>
   objects.namesSymbol && !objects.realmFamilies.has("symbol");
+/**
+ * (#8781) Whether a value of the program may belong to another realm, whose built-ins only that realm's copies of the
+ * kernel and of the routed functions know (`backend/wasmgc/program/realm-copies.ts`).
+ */
+export const crossesRealms = (program: LegalizationProgram): boolean => program.makesRealms === true;
 /** (#8585) Whether a site calls the shared function of an algorithm that converts objects. */
 export const sharesConverting = (program: LegalizationProgram): boolean => program.sharedToPrimitive === true;
 /** (#7709) Whether the realm of `program` holds a realm plain object (`Math`, `console`), whose tag is its own. */

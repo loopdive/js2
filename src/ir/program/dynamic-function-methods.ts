@@ -48,6 +48,7 @@ import { nonNegative } from "./dynamic-number-steps.js";
 import {
   IS_OBJECT,
   MEMBER_ACCESS_ARM,
+  crossesRealms,
   holdsFamily,
   holdsOtherFunctionPrototypes,
   objectKinds,
@@ -229,13 +230,15 @@ function bind(b: ObjectStaticBuilders, call: CallerCall, result: IrValueId): IrI
  * (#8602) §10.4.1.3 step 1: the [[GetPrototypeOf]] of `bind`'s target, and `linked`, the bound function with it. A fresh
  * bound function has %Function.prototype%, so only a proxy's or (#8368) another function kind's needs a link
  * ({@link holdsOtherFunctionPrototypes}): the realm links it to a function or to a kind's prototype. Any other prototype
- * is the run-time abort; a write of a function's [[Prototype]] is an abort or a refusal of its own.
+ * is the run-time abort; a write of a function's [[Prototype]] is an abort or a refusal of its own. (#8781) Where the
+ * program makes realms, the fresh one's is the reading realm's, so every bound function is linked ({@link linkPrototype}).
  */
 function targetPrototype(
   b: ObjectStaticBuilders,
   { instr, receiver }: CallerCall,
 ): { readonly instrs: IrInstr[]; readonly linked: (bound: IrValueId) => Arm } {
-  const others = holdsOtherFunctionPrototypes(b.program);
+  const realms = crossesRealms(b.program);
+  const others = realms || holdsOtherFunctionPrototypes(b.program);
   const answered =
     (bound: IrValueId): Arm =>
     (r) => [carried(bound, r)];
@@ -243,7 +246,7 @@ function targetPrototype(
   const prototype = b.fresh();
   const inherits =
     (bound: IrValueId): Arm =>
-    (r) => [realmCall("js.object.link-constructor-heritage", [bound, prototype]), carried(bound, r)];
+    (r) => [linkPrototype(bound, prototype), carried(bound, r)];
   const kinds = FUNCTION_KINDS.filter(({ family }) => holdsFamily(b.program, family));
   const other =
     (bound: IrValueId) =>
@@ -257,7 +260,7 @@ function targetPrototype(
       builtinMethodChain(
         b,
         [
-          () => identityTest(b, instr, FUNCTION_PROTOTYPE_ID, prototype, answered(bound)),
+          () => identityTest(b, instr, FUNCTION_PROTOTYPE_ID, prototype, (realms ? inherits : answered)(bound)),
           ...kinds.map(
             ({ prototype: id }) =>
               () =>
@@ -268,6 +271,19 @@ function targetPrototype(
         CARRIER,
       ),
   };
+}
+
+/**
+ * (#8781) `bound`'s [[Prototype]] set to `prototype`, a function or a function kind's prototype. A source closure's own
+ * is implicit, the %Function.prototype% of the realm that reads it.
+ */
+const linkPrototype = (bound: IrValueId, prototype: IrValueId): IrInstr =>
+  realmCall("js.object.link-constructor-heritage", [bound, prototype]);
+
+/** (#8781) `fn` linked to the running realm's %Function.prototype% ({@link linkPrototype}). */
+function ownRealmsPrototype(b: ObjectStaticBuilders, fn: IrValueId): IrInstr[] {
+  const prototype = b.fresh();
+  return [...b.realmIntrinsic(FUNCTION_PROTOTYPE_ID, prototype), linkPrototype(fn, prototype)];
 }
 
 /**
@@ -415,5 +431,7 @@ export function anonymousBuiltin(
     carried(name, nameValue),
     numberConst(length, count),
     ...seedBoundFunction(b, result, nameValue, count),
+    // (#8781) The realm that makes it may not be the one that reads it.
+    ...(crossesRealms(b.program) ? ownRealmsPrototype(b, result) : []),
   ];
 }
