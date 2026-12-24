@@ -19,6 +19,7 @@ loc-budget-allow:
   - src/ir/from-ast.ts
   - src/ir/builder.ts
   - src/ir/core/nodes.ts
+  - src/ir/passes/constant-fold.ts
   - src/ir/functions/function-object-lowering.ts
   - src/ir/prepared-program/program-consumer.ts
 func-budget-allow:

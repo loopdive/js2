@@ -291,7 +291,7 @@ export function knownNullish(builder: IrFunctionBuilder, value: IrValueId): IrVa
 }
 
 /** Whether the type of the reference says that what it refers to, if anything, is of `shape`. */
-const isKnownAs = (known: ReturnType<typeof referenceOf>, shape: IrClassShape): known is NonNullable<typeof known> =>
+const isKnownAs = (known: ReturnType<typeof referenceOf>, shape: IrClassShape): boolean =>
   known !== undefined && isA(known.storage.target().shape, shape.classId);
 
 const isA = (shape: IrClassShape | undefined, classId: IrClassId): boolean =>

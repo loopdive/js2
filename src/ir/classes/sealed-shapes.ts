@@ -188,7 +188,7 @@ export function sealedShapes(
     }),
   ]);
   const familyOf = (makers: readonly SealedConstructor[]): SealedFamily | undefined =>
-    families.findLast(({ members }) => makers.every((maker) => members.has(maker)));
+    families.filter(({ members }) => makers.every((maker) => members.has(maker))).pop();
   /** One constructor's own class, or the closest one above several. */
   const closest = (makers: readonly SealedConstructor[]): SealedConstructor | SealedFamily | undefined =>
     makers.length === 1 ? makers[0] : familyOf(makers);
