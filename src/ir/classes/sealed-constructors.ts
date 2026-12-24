@@ -11,7 +11,7 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, type Known, only } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { SealedLayout, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
-import { hasPlainBody } from "./sealed-callables.js";
+import { codeOf, hasPlainBody } from "./sealed-callables.js";
 
 /** A constructor function whose instances are structs. */
 export interface SealedConstructor {
@@ -90,8 +90,7 @@ function isPlainConstructor(
   const maker = flow.madeWith(instance, "function");
   if (typeof at === "string" || !maker) return false;
   // (#9150) A class has no [[Call]] to fall back on, so its constructor needs a body for direct calls.
-  if (api.isClassLike(at) ? !isPlainClass(at) || !hasPlainBody(maker, known, receivesObject) : !isFunction(at))
-    return false;
+  if (api.isClassLike(at) ? !isPlainClass(maker, known, receivesObject) : !isFunction(at)) return false;
   // `Reflect.construct` and others that get the function can make objects with it.
   if (maker.listed) return false;
   const given = flow.read(only(maker), "prototype", at);
@@ -106,9 +105,24 @@ function isPlainConstructor(
 
 const isFunction = (at: ts.Node): boolean => api.isFunctionDeclaration(at) || api.isFunctionExpression(at);
 
-/** Whether `new` of the class only makes the object and runs the constructor on it. */
-const isPlainClass = (node: ts.ClassLikeDeclaration): boolean =>
-  classHeritage(node) === undefined && !runsInitializer(node, "instance");
+/** Whether `new` of the class only makes the object and runs constructors on it that can take direct calls. */
+function isPlainClass(maker: AbstractObject, known: KnownTypes, receivesObject: (fn: ts.Node) => boolean): boolean {
+  const node = maker.origin.at as ts.ClassLikeDeclaration;
+  if (runsInitializer(node, "instance") || !hasPlainBody(maker, known, receivesObject)) return false;
+  const { types, open } = known.declared(codeOf(node) as ts.ConstructorDeclaration);
+  if (open || [...types].some((type) => type !== "undefined")) return false;
+  if (classHeritage(node) === undefined) return true;
+  const parent = parentOf(maker);
+  return parent !== undefined && isPlainClass(parent, known, receivesObject);
+}
+
+/** The class of the file that another one has as its parent for good. */
+export function parentOf(maker: AbstractObject | undefined): AbstractObject | undefined {
+  const { types, open } = maker?.prototypes ?? {};
+  const [parent, ...others] = types ?? [];
+  const isClass = !open && others.length === 0 && typeof parent === "object" && parent.code?.isClass === true;
+  return isClass ? parent : undefined;
+}
 
 /** Whether every object of the constructor inherits from the same one. */
 function hasOnePrototype(instance: AbstractObject, { flow }: KnownTypes): boolean {

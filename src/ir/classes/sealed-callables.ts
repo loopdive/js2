@@ -15,6 +15,7 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { join, type Known, only } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
+import { isSuperCall } from "../objects/super-syntax.js";
 import type { SealedCall } from "./sealed-invocations.js";
 
 /** (#9150) A constructor or method of a class too: `codeOf` a class is its constructor. */
@@ -122,7 +123,7 @@ export function hasPlainBody(
 const isOneOfSeveral = (fn: SealedFunction, context: Context | undefined): boolean =>
   context !== undefined || !api.isFunctionExpression(fn);
 
-const readsThis = ({ body }: SealedFunction): boolean => bodyReferencesOwnThis(body);
+const readsThis = (fn: SealedFunction): boolean => bodyReferencesOwnThis(fn.body) || leadingSuper(fn) !== undefined;
 
 /** Whether the code holds a function or class, which each of several bodies with this text would have to make. */
 const makesFunctions = ({ body }: SealedFunction): boolean =>
@@ -152,7 +153,15 @@ const isClassCode = (fn: ts.Node): fn is ClassCode & { readonly body: ts.Block }
   (api.isMethodDeclaration(fn) || api.isConstructorDeclaration(fn)) &&
   fn.body !== undefined &&
   isTopLevelClass(fn.parent) &&
-  nodesOf(fn.body, (node) => api.isPrivateIdentifier(node) || node.kind === api.SyntaxKind.SuperKeyword).length === 0;
+  nodesOf(fn.body, api.isPrivateIdentifier).length === 0 &&
+  nodesOf(fn.body, ({ kind }) => kind === api.SyntaxKind.SuperKeyword).length === (leadingSuper(fn) ? 1 : 0);
+
+/** The `super(…)` that a constructor starts with, before which nothing can see that there is no `this` yet. */
+function leadingSuper({ body }: Pick<ts.FunctionLikeDeclaration, "body">): ts.CallExpression | undefined {
+  const [first] = body && api.isBlock(body) ? body.statements : [];
+  const call = first && api.isExpressionStatement(first) ? first.expression : undefined;
+  return call && isSuperCall(call) && !call.arguments.some(api.isSpreadElement) ? call : undefined;
+}
 
 /** Whether the name is bound outside the function by code that can run more than once, or only for a part of the file. */
 function isFromAround(name: ts.Identifier, fn: ts.Node, known: KnownTypes): boolean {

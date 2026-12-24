@@ -14,7 +14,7 @@ import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { functionAround } from "./general-uses.js";
 import type { Callables, SealedCallable } from "./sealed-callables.js";
-import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
+import { parentOf, type SealedConstructor, type SealedConstructors } from "./sealed-constructors.js";
 import type { SealedAccess } from "./sealed-facts.js";
 import { type Access, isAccess } from "./sealed-places.js";
 
@@ -32,8 +32,11 @@ export interface SealedCall {
   /** The access of the method on its receiver, or undefined where the one target is there without looking. */
   readonly access: Access | undefined;
   readonly mayBeNullish: boolean;
-  /** What the function gets as `this`; undefined where it does not look at it and nothing needs it evaluated. */
-  readonly self: ts.Expression | undefined;
+  /**
+   * What the function gets as `this`: undefined where it does not look at it and nothing needs it evaluated, "own" for
+   * that of the code around, which `super(…)` hands on.
+   */
+  readonly self: ts.Expression | "own" | undefined;
   /** The arguments, or "own" where the call hands on those of the function around it. */
   readonly args: readonly ts.Expression[] | "own";
 }
@@ -103,6 +106,16 @@ export function sealedInvocations(
     return targets.length > 0 && targets.length === byFunction.size ? { targets, mayLackMethod } : undefined;
   };
 
+  /** (#9150) `super(…)`, whose class keeps its parent. */
+  const superCall = (node: ts.CallExpression): SealedCall | undefined => {
+    const parent = parentOf(known.flow.madeAt(functionAround(node)!.parent, "function"));
+    const callable = parent && callableOf(parent);
+    if (!callable) return undefined;
+    const targets = [{ receivers: [], callable }];
+    const plain = { mayLackMethod: false, access: undefined, mayBeNullish: false } as const;
+    return { ...plain, targets, self: "own", args: node.arguments };
+  };
+
   const steadyCall = ({ callee, self, args, isPlain }: Form): SealedCall | undefined => {
     const fn = steadyObject(callee, known);
     const callable = fn && functionOf({ types: new Set([fn]) }) && callableOf(fn);
@@ -121,6 +134,7 @@ export function sealedInvocations(
 
   const callAt = (call: ts.CallExpression): SealedCall | undefined => {
     if (call.questionDotToken || call.arguments.some(api.isSpreadElement)) return undefined;
+    if (call.expression.kind === api.SyntaxKind.SuperKeyword) return superCall(call);
     const form = formOf(call);
     if (!form) return undefined;
     const { callee, self, args, isPlain } = form;
