@@ -36,6 +36,6 @@ it.each(["{ x = n, n }", "{ [n]: q, n }", "[[q = n], n]", "[q = () => n, n]"])(
       `function g(list, n) { for (const ${head} of list) return n; } g([], 1);`,
       runnerOptions(),
     );
-    expect(bodies).toEqual([expect.stringContaining("for-of default may observe an uninitialized binding")]);
+    expect(bodies).toEqual([expect.stringContaining("loop head default may observe an uninitialized binding")]);
   },
 );

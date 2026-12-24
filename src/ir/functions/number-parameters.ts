@@ -37,7 +37,7 @@ import { TYPED_ARRAY_CONSTRUCTORS, objectPrototypeConversion } from "../program/
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import { numberMathCallee } from "../realm/math-method-table.js";
 import { prototypesArePristine } from "../realm/pristine-prototypes.js";
-import { type NamedFunction, callsInSight, passedArguments } from "./calls-in-sight.js";
+import { type NamedFunction, calledFunction, callsInSight, passedArguments } from "./calls-in-sight.js";
 import { returnedExpressions } from "./function-body-shape.js";
 import { missingShown } from "./missing-element-uses.js";
 
@@ -174,8 +174,8 @@ export function numberParameters(
   };
   const callIsNumber = (call: ts.CallExpression): boolean => {
     if (isMathCall(call)) return true;
-    const callee = ts.isIdentifier(call.expression) ? declarationOf(call.expression) : undefined;
-    return callee !== undefined && calls.has(callee) && !resultMayBeOther(callee as NamedFunction);
+    const callee = calledFunction(call, calls, declarationOf);
+    return callee !== undefined && !resultMayBeOther(callee);
   };
   const resultMayBeOther = solved((fn: NamedFunction): boolean => returnedExpressions(fn)?.every(isNumber) !== true);
   const showsMissing = missingShown({
