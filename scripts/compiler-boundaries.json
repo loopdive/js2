@@ -2644,6 +2644,14 @@
       "nextBoundary": "The text a source function keeps, read from its syntax node; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/functions/private-entries.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Frontend evaluation of a call of one of js2's own functions (AST in, IR builder out); moves with from-ast's frontend half."
+    },
+    {
       "path": "src/ir/functions/spread-arguments.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13487,11 +13495,27 @@
       "nextBoundary": "Take the boolean and void proofs of an operand as facts instead of its TS syntax, so the mapping leaves the frontend wrapper."
     },
     {
+      "path": "src/ir/analysis/object-flow/audit.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9067",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/object-flow/built-ins.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/any-function.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9067",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
@@ -13551,11 +13575,27 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/object-flow/built-ins/runs.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9067",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/object-flow/built-ins/strings.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/conditions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9067",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
@@ -13708,6 +13748,14 @@
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/provenance.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9067",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
@@ -21721,6 +21769,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-internal-slots.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-iterator-helpers.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -21877,6 +21930,11 @@
     },
     {
       "path": "src/ir/program/string-symbol-protocol.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/string-regexp-protocol.ts",
       "state": "clean",
       "layer": "ir-program"
     },
