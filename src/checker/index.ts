@@ -478,6 +478,8 @@ export interface AnalyzeOptions {
    * disk to read.
    */
   tsconfig?: string | false;
+  /** Text appended to the entry file as it is read (`analyzeFiles` only): the value bridge (#8932). */
+  entrySuffix?: string;
   /**
    * (#7667) Parse the program's sources without their JSDoc. In a JavaScript file the checker reads a tag as a type
    * annotation (a parameter's, a result's, a binding's, and through them the contextual type of every value that
@@ -1227,7 +1229,7 @@ export function analyzeMultiSource(
     resolveModuleNameLiterals(moduleLiterals, containingFile) {
       return moduleLiterals.map((literal) => ({
         resolvedModule: resolveMultiFileModule(
-          literal.text,
+          literal,
           containingFile,
           normalizedFiles,
           bareSpecifierLookup,
@@ -1438,7 +1440,17 @@ export function analyzeFiles(entryPath: string, analyzeOptions?: AnalyzeOptions)
     compilerOptions.checkJs = true;
   }
 
-  const program = ts.createProgram([resolvedEntry], compilerOptions);
+  const host = ts.createCompilerHost(compilerOptions);
+  if (analyzeOptions?.entrySuffix) {
+    const readFile = host.readFile;
+    host.readFile = (fileName) => {
+      const text = readFile(fileName);
+      return text !== undefined && pathMod.resolve(fileName) === resolvedEntry
+        ? text + analyzeOptions.entrySuffix
+        : text;
+    };
+  }
+  const program = ts.createProgram([resolvedEntry], compilerOptions, host);
   const checker = traceTs5Checker(programTypeChecker(program));
 
   const syntacticDiagnostics = program.getSyntacticDiagnostics();

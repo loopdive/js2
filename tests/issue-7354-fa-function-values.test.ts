@@ -285,6 +285,7 @@ describe("#7354 Fa — the closure contracts", () => {
       "rewritten through top-level `this`",
       ["var f = function (a) { return 1; }; this.f = function (a) { return 2; };"],
     ],
+    ["rewritten through `globalThis.f`", ["var f = function (a) { return 1; }; globalThis.f = 0;"]],
     // (#8143) Where the global object escapes, the var is a property of it (`scriptVarProperties`).
     ["in a source that lets the global object escape", ["var f = function (a) { return a; }; var g = globalThis;"]],
   ])("refuses a static closure to a var %s", (_, sources) => {
@@ -297,7 +298,6 @@ describe("#7354 Fa — the closure contracts", () => {
   it.each([
     ["in a source that runs dynamic code", 'var f = function (a) { return a; }; eval("");'],
     ["rewritten through `this` in a function", "var f = function (a) { return 1; }; function w() { this.f = 0; }"],
-    ["rewritten through `globalThis.f`", "var f = function (a) { return 1; }; globalThis.f = 0;"],
     ["in a source that reaches `Function` by `constructor`", 'var f = function (a) {}; f.constructor("f = 0")();'],
     ["sharing its name with a parameter", "var f = function (a) { return a; }; function w(f) { f = 1; return f; }"],
   ])("knows a var holds its closure %s", (_, source) => {

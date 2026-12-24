@@ -48,6 +48,7 @@ async function abortsIn(source: string, name: string): Promise<void> {
 describe("#7354 U — a function never entered: node's answer", () => {
   it.each([
     ["a declaration", `function g(){ return ${UNLOWERABLE}; } var out = 'x';`],
+    ["a generator", `function* g(){ yield ${UNLOWERABLE}; } var out = 'x';`],
     [
       "its value: typeof, length, name, identity",
       `function g(a, b){ return ${UNLOWERABLE}; } var h = g;` +
@@ -179,11 +180,6 @@ describe("#7354 U — what still refuses at compile time, by the same text", () 
       "top-level code in a block never run",
       `var x = 0, y; if (x) { y = ${UNLOWERABLE}; } var out = typeof y;`,
       REGEXP_REFUSAL("<module-init>"),
-    ],
-    [
-      "a generator in a script without top-level code",
-      `function* g(){ yield ${UNLOWERABLE}; }`,
-      "function declaration 'g' read as a value is in a script that runs no top-level code",
     ],
     ["an early error in a function body", `function g(){ "use strict"; var eval = 1; }`, "'eval' in strict mode"],
   ])("%s", async (_label, source, text) => {

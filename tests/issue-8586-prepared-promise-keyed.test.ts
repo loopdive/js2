@@ -4,7 +4,6 @@
  * path. node has no keyed combinators, so its side runs the proposal's steps written in JavaScript.
  */
 import { afterEach, expect, it, vi } from "vitest";
-import { abortsAtRunTime, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -137,12 +136,15 @@ Promise.allKeyed(heir).then(function (v) { print(Object.keys(v).join()); });`,
 );
 
 it(
-  "the elements of a TypedArray, whose index keys the realm does not list (#8174), are the run-time abort by name",
-  async () => {
-    const node = (body: string) => new Function(KEYED_IN_NODE + body)();
-    const frame = await abortsAtRunTime(`Promise.allKeyed(new Uint8Array([7, 8]));`, runnerOptions(), undefined, node);
-    expect(frame).toContain("typed-array-internal-method-the-realm-does-not-model");
-  },
+  "the elements of a TypedArray are its keyed promises",
+  async () =>
+    printsAsNode(
+      `var bytes = new Uint8Array([7, 8]);
+Promise.allKeyed(bytes).then(function (v) { print(JSON.stringify(v)); });
+Promise.allSettledKeyed(bytes).then(function (v) { print(JSON.stringify(v)); });`,
+      undefined,
+      KEYED_IN_NODE,
+    ),
   SLOW,
 );
 

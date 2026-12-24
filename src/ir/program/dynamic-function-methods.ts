@@ -15,6 +15,7 @@ import type { BuiltinCall, Call } from "./builtin-method-algorithms.js";
 import {
   FUNCTION_PROTOTYPE_ID,
   FUNCTION_KINDS,
+  OBJECT_PROTOTYPE_ID,
   functionPrototypeMethodId,
   type FunctionPrototypeMethod,
 } from "./builtin-prototype-keys.js";
@@ -23,12 +24,14 @@ import {
   boundFunctionTest,
   builtinMethodChain,
   functionMethodTest,
+  holdsRealmRoot,
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import { functionSourceText } from "./dynamic-function-operations.js";
-import { byProxy, objectStatic, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { objectStatic, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { byProxy } from "./proxy-dispatch.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { I32, type Arm } from "./dynamic-value-chains.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
@@ -56,6 +59,7 @@ import {
 } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-value-types.js";
 import { FUNCTION_CONSTRUCTOR_KIND } from "../../shared/contracts/function-constructor-kind.js";
+import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
 
 /** The legalization's builders with its ToNumber (LengthOfArrayLike). */
 export type FunctionMethodBuilders = ObjectStaticBuilders & {
@@ -228,8 +232,8 @@ function bind(b: ObjectStaticBuilders, call: CallerCall, result: IrValueId): IrI
 /**
  * (#8602) §10.4.1.3 step 1: the [[GetPrototypeOf]] of `bind`'s target, and `linked`, the bound function with it. A fresh
  * bound function has %Function.prototype%, so only a proxy's or (#8368) another function kind's needs a link
- * ({@link holdsOtherFunctionPrototypes}): the realm links it to a function or to a kind's prototype. Any other prototype
- * is the run-time abort; a write of a function's [[Prototype]] is an abort or a refusal of its own.
+ * ({@link holdsOtherFunctionPrototypes}): the realm links it to a function, to a kind's prototype or to the root. Any
+ * other prototype is the run-time abort; a write of a function's [[Prototype]] is an abort or a refusal of its own.
  */
 function targetPrototype(
   b: ObjectStaticBuilders,
@@ -244,7 +248,11 @@ function targetPrototype(
   const inherits =
     (bound: IrValueId): Arm =>
     (r) => [realmCall("js.object.link-constructor-heritage", [bound, prototype]), carried(bound, r)];
-  const kinds = FUNCTION_KINDS.filter(({ family }) => holdsFamily(b.program, family));
+  // %Function.prototype%'s own [[Prototype]] is the root, which `bind` of it reads.
+  const linkable = [
+    ...FUNCTION_KINDS.filter(({ family }) => holdsFamily(b.program, family)).map(({ prototype: id }) => id),
+    ...(holdsRealmRoot(b.program) ? [OBJECT_PROTOTYPE_ID] : []),
+  ];
   const other =
     (bound: IrValueId) =>
     (kind: CarrierKind, r: IrValueId): IrInstr[] =>
@@ -258,11 +266,7 @@ function targetPrototype(
         b,
         [
           () => identityTest(b, instr, FUNCTION_PROTOTYPE_ID, prototype, answered(bound)),
-          ...kinds.map(
-            ({ prototype: id }) =>
-              () =>
-                identityTest(b, instr, id, prototype, inherits(bound)),
-          ),
+          ...linkable.map((id) => () => identityTest(b, instr, id, prototype, inherits(bound))),
         ],
         (r) => b.answeringProxies.kindChain(instr, prototype, r, other(bound), b.kinds.kindsOf(prototype), CARRIER),
         CARRIER,
@@ -272,19 +276,22 @@ function targetPrototype(
 
 /**
  * The realm's seeding of the bound function `bound` with its own `name` (the carrier `nameValue`) and `length`, as it
- * seeds a source function's (`js.object.init-function`): no [[Construct]], no `prototype`, no own `caller`.
+ * seeds a source function's (`js.object.init-source-function`): no [[Construct]], no `prototype`, no own `caller`, and
+ * the text of a built-in (§20.2.3.5 step 3).
  */
 export function seedBoundFunction(
-  b: Pick<ObjectStaticBuilders, "fresh">,
+  b: Pick<ObjectStaticBuilders, "fresh" | "text">,
   bound: IrValueId,
   nameValue: IrValueId,
   length: IrValueId,
 ): IrInstr[] {
-  const [none, no] = [b.fresh(), b.fresh()];
+  const [none, no, text, textValue] = Array.from({ length: 4 }, b.fresh);
   return [
     { kind: "const", value: { kind: "i32", value: FUNCTION_CONSTRUCTOR_KIND.none }, result: none, resultType: I32 },
     { kind: "const", value: { kind: "bool", value: false }, result: no, resultType: BOOLEAN },
-    realmCall("js.object.init-function", [bound, nameValue, length, none, no]),
+    b.text(NATIVE_FUNCTION_SOURCE, text),
+    carried(text, textValue),
+    realmCall("js.object.init-source-function", [bound, nameValue, length, none, no, textValue]),
   ];
 }
 

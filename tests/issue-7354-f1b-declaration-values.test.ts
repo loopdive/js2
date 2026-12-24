@@ -64,14 +64,8 @@ describe("#7354 F1b — function declarations as values", () => {
 
   // (#7354 H2) A written declaration is no refusal: its home is mutable (issue-7354-h2-written-function-declarations),
   // and each other route to the binding refuses at its own site (issue-7354-h2-script-binding-routes).
-  it.each([
-    [
-      "in a script that runs no top-level code",
-      "function k() { return k2; } function k2() { return 1; }",
-      "function declaration 'k2' read as a value is in a script that runs no top-level code",
-    ],
-  ])("refuses a declaration %s by name", async (_label, source, message) => {
-    expect(await refusal(source)).toContain(message);
+  it("makes a declaration's value in a script that runs no top-level code (#8855)", async () => {
+    expect(await runPrepared("function k() { return k2; } function k2() { return 1; }")).toBe("returned");
   });
 
   // A callee is no value read: with `f` only called, the program meets the `this` refusal, not the binding proof.
