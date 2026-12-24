@@ -32,8 +32,9 @@ scope" (main afad3265d0, 2026-12-24). Three things stand in the way:
 ## Implementation Plan
 
 - `src/ir/realm/builtin-global-binding.ts`: a third answer for an inherited key, `"object-prototype-property"`. Code may
-  write the key on `Object.prototype`, but no code gets the global object, sets its prototype or runs unseen text, so no
-  own property can shadow it. A module's names count in that module only, unless a direct eval there may see them.
+  write the key on `Object.prototype`, but no source names the global object (`this`, `globalThis`, …) other than in
+  `typeof`, nor runs unseen text, so no own property can shadow it. The weaker proof "it does not escape" is not enough:
+  `this["toString"] = f`, `this.valueOf()` and `globalThis.__defineGetter__(k, f)` pass it. A module's names count in that module only, unless a direct eval there may see them.
 - `src/ir/bindings/identifier-read.ts`: `readsInheritedGlobal`; the read is the existing `global-object-property`, asked
   of `Object.prototype` (`readEvalGlobalVar`), with HasProperty, `typeof` and ReferenceError as they are.
 - `src/ir/objects/source-plain-objects.ts`: a bare conversion name holds the Object family, as a member read does.
@@ -49,10 +50,12 @@ where code can reach the global object. Quality: no second lowering of a global 
 - A name that only another module declares is unresolvable here: a ReferenceError at run time instead of a refusal.
 - `tests/issue-9090-inherited-global-conversions.test.ts`; `tests/issue-7586-inherited-global.test.ts` has the new
   classifications. Its row for `$262` was red on main (the name compiles as absent since #8403) and is gone.
-- `scripts/prepared-byte-identity.mts`: BYTES
+- `scripts/prepared-byte-identity.mts`: all 805 outcomes are those of main (2f48830dc8, 2026-12-24).
 
 ## Left out
 
+- A program with a `this` or `globalThis` anywhere, a class's `this` included, is refused as before where it also writes
+  computed keys.
 - The bare names `constructor`, `__proto__` and the Annex B `__defineGetter__` family stay refused by name.
 - A getter that code defines on `Object.prototype` under such a name sees `Object.prototype` as `this`, not the global
   object.
