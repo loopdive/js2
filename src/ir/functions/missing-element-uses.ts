@@ -5,7 +5,7 @@
  */
 import { isNumericCompoundAssignment, outermostParenthesized } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { isCondition } from "../analysis/i32-slots.js";
+import { isCondition, isDiscardedValue } from "../analysis/i32-slots.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { isNumericReaderOperator } from "../analysis/operand-admissibility.js";
 import type { CallsInSight, NamedFunction } from "./calls-in-sight.js";
@@ -19,12 +19,14 @@ export interface MissingElementProgram {
   /** A call of the built-in `Math`, which applies ToNumber to each argument. */
   readonly isMathCall: (call: ts.CallExpression) => boolean;
   readonly isNumberOrMissing: (value: ts.Expression) => boolean;
+  /** (#9091) The store into the element applies ToNumber. */
+  readonly storesNumber: (target: ts.Expression) => boolean;
   readonly isNumberParameter: (parameter: ts.ParameterDeclaration) => boolean;
 }
 
 /** Some use of the parameter tells `undefined` from NaN: it does more than apply ToNumber to it, or ask its truth. */
 export function missingShown(program: MissingElementProgram): (parameter: ts.ParameterDeclaration) => boolean {
-  const { solved, calls, declarationOf, isMathCall, isNumberOrMissing, isNumberParameter } = program;
+  const { solved, calls, declarationOf, isMathCall, isNumberOrMissing, storesNumber, isNumberParameter } = program;
   const showsMissing = solved((parameter: ts.ParameterDeclaration): boolean => {
     const shows = (node: ts.Node): boolean =>
       ts.isIdentifier(node) && node !== parameter.name && declarationOf(node) === parameter
@@ -40,7 +42,8 @@ export function missingShown(program: MissingElementProgram): (parameter: ts.Par
     if (ts.isCallExpression(user)) return isConvertedArgument(user, use);
     if (!ts.isBinaryExpression(user)) return false;
     const { kind } = user.operatorToken;
-    if (kind === ts.SyntaxKind.EqualsToken) return user.left === use;
+    if (kind === ts.SyntaxKind.EqualsToken)
+      return user.left === use || (isDiscardedValue(user) && storesNumber(user.left));
     if (SUMS.has(kind)) return isNumberOrMissing(user.left === use ? user.right : user.left);
     return isNumericReaderOperator(kind) || isNumericCompoundAssignment(kind);
   };

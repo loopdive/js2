@@ -22,6 +22,7 @@
  * anywhere widens all of it.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
+import { callsInSight } from "../functions/calls-in-sight.js";
 import {
   prepareOrdinaryObjectAccessResolver,
   type OrdinaryObjectAccess,
@@ -329,8 +330,7 @@ function provenanceWith(
     const node = skipOuterExpressions(expression);
     // An `=` or `,` evaluates to its right operand, even where the checker types an assignment declaration by its left.
     if (yieldsRight(node)) return walk(node.right, question);
-    if (numberVectors.isVector(node) || numberVectors.readsNumber(node) || numberVectors.readsBoolean(node))
-      return false;
+    if (numberVectors.isUnboxed(node)) return false;
     // Object literals and yield both reach the may-carry default. Asking TypeScript
     // for a computed generator method's contextual type can recurse through
     // the yield in its key back into the same object literal.
@@ -400,6 +400,7 @@ function provenanceWith(
             otherWrites,
             isHoisted: (declaration) => isHoistedVar(declaration, checker),
             isPristineGlobal: pristine,
+            calls: () => callsInSight(checker, sourceFiles, entrySource),
           }
         : undefined,
     );

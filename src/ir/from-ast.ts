@@ -76,6 +76,7 @@ import {
   type NumberBufferLoweringHost,
   type NumberBufferResolver,
 } from "./arrays/number-buffer-lowering.js";
+import { lowerTypedArrayAllocation } from "./arrays/typed-array-allocation-lowering.js";
 import { vectorNumberForUser, type VectorNumberResolver } from "./dynamic/vector-number-uses.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
 import { endsRefused, lowerOrThrow, throwsRefused } from "./control-flow/unsupported-throws.js";
@@ -4618,7 +4619,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     if (d.initializer) lowerIdentifierAssignment(d.name, d.initializer, cx);
     return;
   }
-  if (cx.resolver?.numberVectors?.buffers.bufferOf(d.name)) {
+  if (cx.resolver?.numberVectors?.buffers.memoryOf(d.name)?.buffer) {
     // Its memory has the elements from the start: only its name is initialized here.
     endTdz(cx.builder, cx.moduleBindings!.get(name)!);
     return;
@@ -5527,9 +5528,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   // by checking the resolver's `getExternClassInfo` before the slice-4
   // class-shape lookup.
   if (ts.isNewExpression(expr)) {
-    const hostDateSnapshot = lowerHostDateSnapshotExpression(expr, cx);
-    if (hostDateSnapshot !== undefined) return hostDateSnapshot;
-    return lowerNewExpression(expr, cx);
+    const own = lowerHostDateSnapshotExpression(expr, cx) ?? lowerTypedArrayAllocation(expr, numberBufferHost(cx));
+    return own ?? lowerNewExpression(expr, cx);
   }
   // (#7364) Lowering uses the same literal plan as selection.
   if (expr.kind === ts.SyntaxKind.RegularExpressionLiteral) {
@@ -7278,6 +7278,7 @@ function numberBufferHost(cx: LowerCtx): NumberBufferLoweringHost {
       const binding = cx.resolver?.resolveModuleBinding?.(name);
       if (binding) lowerResolvedModuleBindingTdzCheck(name.text, binding, cx);
     },
+    lowerArray: (array) => lowerExpr(array, cx, irDynamic()),
     lowerKey: (access) =>
       lowerElementKey(access, cx, (detail) => demoteToLegacy("element-access-unsupported", `ir/from-ast: ${detail}`)),
     lowerValue: (value) => lowerExpr(value, cx, IR_F64),

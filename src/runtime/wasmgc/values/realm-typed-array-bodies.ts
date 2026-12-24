@@ -17,10 +17,10 @@ import {
   realmArrayElements,
   type BigIntElement,
   type TypedArrayElement,
+  MAX_BYTE_LENGTH,
 } from "../../contracts/realm-buffer-family.js";
 import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
 import {
-  MAX_BYTE_LENGTH,
   allocate,
   byteBufferOf,
   byElement,

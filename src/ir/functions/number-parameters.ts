@@ -41,6 +41,7 @@ import { prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { type CallsInSight, type NamedFunction, passedArguments } from "./calls-in-sight.js";
 import { returnedExpressions } from "./function-body-shape.js";
 import { SUMS, missingShown } from "./missing-element-uses.js";
+import type { TypedArrayFlow } from "./typed-array-flow.js";
 
 /**
  * An element or a conversion method is read off `name`. The realm answers it, and a program holds what that takes only
@@ -76,6 +77,7 @@ export function numberParameters(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
   calls: CallsInSight,
+  typedArrays: Pick<TypedArrayFlow, "groupOf">,
 ): readonly ts.ParameterDeclaration[] {
   const isBuiltinMath = foldsBuiltinMember(checker, sources);
   const isBuiltinConstructor = pristineBuiltinGlobal(checker, sources);
@@ -129,13 +131,14 @@ export function numberParameters(
    */
   const isTypedArrayElement = ({ expression, argumentExpression, questionDotToken }: ts.ElementAccessExpression) => {
     const array = skipOuterExpressions(expression);
-    if (questionDotToken || !isTypedArray(array)) return false;
-    return (
-      isNumber(argumentExpression) ||
-      (isNumberOrMissing(argumentExpression) &&
-        !propertyMayBeMore(declarationOf(array as ts.Identifier) as ts.VariableDeclaration))
-    );
+    if (questionDotToken) return false;
+    const variable = typedArrayVariable(array);
+    return isNumber(argumentExpression)
+      ? isTypedArray(array)
+      : variable !== undefined && isNumberOrMissing(argumentExpression) && !propertyMayBeMore(variable);
   };
+  const isTypedArray = (array: ts.Expression): boolean =>
+    typedArrayVariable(array) !== undefined || typedArrays.groupOf(array) !== undefined;
   /** The property "undefined" of the typed array may hold something else than a number, or be inherited. */
   const propertyMayBeMore = solved((declaration: ts.VariableDeclaration): boolean => {
     const { name } = declaration;
@@ -155,15 +158,16 @@ export function numberParameters(
       )
     );
   });
-  const isTypedArray = (array: ts.Expression): boolean => {
+  /** The constant with the typed array it allocates. */
+  const typedArrayVariable = (array: ts.Expression): ts.VariableDeclaration | undefined => {
     const declaration = ts.isIdentifier(array) ? declarationOf(array) : undefined;
-    if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;
-    if ((ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return false;
+    if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return undefined;
+    if ((ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return undefined;
     const made = skipOuterExpressions(declaration.initializer);
     const maker = ts.isNewExpression(made) ? made.expression : undefined;
-    return (
-      maker !== undefined && ts.isIdentifier(maker) && NUMBER_ARRAYS.has(maker.text) && isBuiltinConstructor(maker)
-    );
+    const isMade =
+      maker !== undefined && ts.isIdentifier(maker) && NUMBER_ARRAYS.has(maker.text) && isBuiltinConstructor(maker);
+    return isMade ? declaration : undefined;
   };
   type Proof = (value: ts.Expression) => boolean;
   const onlyStores = (name: ts.Identifier, isProven: Proof): boolean =>
@@ -201,6 +205,8 @@ export function numberParameters(
     declarationOf,
     isMathCall,
     isNumberOrMissing,
+    storesNumber: (target) =>
+      ts.isElementAccessExpression(target) && isTypedArray(target.expression) && isNumber(target.argumentExpression),
     isNumberParameter: (parameter) => !parameterMayBeOther(parameter),
   });
   const parameterMayBeOther = solved((parameter: ts.ParameterDeclaration): boolean => {
