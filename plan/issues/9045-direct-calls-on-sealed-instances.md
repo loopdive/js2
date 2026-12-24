@@ -133,3 +133,35 @@ Not done:
 - The methods of deltablue's constraint classes stay generic: the `inheritsFrom` helper sets the prototypes, and the
   analysis does not treat the stores in a helper's body as certain, so `keptKeys` refuses them.
 - Constructors and plain function calls have no typed form. Integer fields are f64: 9099.
+
+## Independent review (2026-12-24)
+
+A reviewer with fresh context wrote about 130 small programs and a generator of random ones (methods with typed
+parameters, constants, script `var`s, null receivers, exceptions, recursion), and compared node, this branch and 8948.
+
+| Finding | Smallest program | Outcome |
+| --- | --- | --- |
+| **Wrong result**, on 8948 too: a script's `var` is a property of the global object, and the analysis did not see a store there when the file has an `export`. | `var s = 1; function P(x) { this.x = x; } globalThis.s = "q"; new P(s).x` gave NaN | fixed: `isScript` now decides everything that asks whether the file is a script, and `Names.reachAsProperty` opens the names that a use of the global object can reach. It replaces three scans of the whole text (`sourceMayWriteGlobalObject`, `sourceMayWriteBindingUnseen`, the names of all members). |
+| **Wrong result** with this branch alone: `s + p.x` was a sum of numbers. | the same with `s + new P(1).x` | fixed by the same change |
+| **A valid program traps**: a string parameter that the method, or a closure in it, reassigns. | `C.prototype.m = function (p) { p = this.s; return p; }` | fixed: such a parameter is a dynamic value |
+| The host can store any number in an exported variable, which counted as an int32. | `export var J = 5`, then `J.value = 2 ** 40` | fixed: an exported variable is open |
+| `sealed-callables.ts` had its own walk for `this`. | | fixed: uses `bodyReferencesOwnThis` |
+| "Acorn's module grows by 8 to 11 % without a gain" | Acorn in one file, compiled as a script | the growth is there, the missing gain is not: see below |
+
+- **Not confirmed:** a method replaced, deleted, shadowed or redefined before or after the call, `call`, `apply`, `bind`,
+  callbacks, `new p.m()`, missing and extra arguments, the order of null test, arguments and exception, a receiver that
+  its arguments replace, recursion and re-entrancy, several targets with unlike results, a returned call in strict code.
+- **Acorn.** Compiled as a script on main, its constructors are read as properties of the global object, so none of the
+  `new` places counts for the records of `compact-record-sites.ts`. With the facts of 8948 they are plain globals, 53
+  places count, and 186 closures get a copy with caches. That is the growth, and it makes Acorn faster. Compiled as a
+  module, Acorn has these caches on main too, and is smaller here.
+
+| Acorn in one file, bytes | Main (2d6da74dda) | 8948 (6282df60b4) | This branch |
+| --- | --- | --- | --- |
+| as a module | 1286988 | 1274793 | 1223198 |
+| as a script | 1247561 | 1383749 | 1353080 |
+| as a script, CPU µs per parse, min / median | 229 / 348 | 174 / 307 | 161 / 273 |
+
+- **Rebutted:** `from-ast.ts` keeps `liftSealedBody` and `liftSealedEntry`, since they need its `LowerCtx`; the choice
+  between the bodies is one line there.
+- **Verdict:** ready.

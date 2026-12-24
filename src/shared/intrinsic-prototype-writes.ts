@@ -542,7 +542,7 @@ export function isInertIntrinsicUse(reference: ts.Expression): boolean {
 }
 
 /** A `typeof`, `instanceof` or equality operand. */
-function isOperandUse(user: ts.Node): boolean {
+export function isOperandUse(user: ts.Node): boolean {
   if (ts.isTypeOfExpression(user)) return true;
   return (
     ts.isBinaryExpression(user) &&
