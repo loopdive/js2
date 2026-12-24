@@ -25,7 +25,9 @@ export function loopOf(body: string, others = ""): string {
   const store = "export function store() { BYTES[3] = 5; return 0; }";
   const ir = annotateIr("main.js", `${MODULE}${store}${others}\nexport function run() { ${body} }`);
   const loop = ir.lastIndexOf("for.loop ");
-  return ir.slice(loop, ir.indexOf("} condValue=", loop));
+  // The end of a loop inside it stands further in.
+  const margin = ir.slice(ir.lastIndexOf("//|", loop), loop);
+  return ir.slice(loop, ir.indexOf(`${margin}} condValue=`, loop));
 }
 
 /** Each program has one innermost loop, which is the last one. */

@@ -26,7 +26,7 @@ import { int32Range, rangeBetween, type IntegerRange } from "./integer-range.js"
 import { binaryRange, HOLDS, INT32, intrinsicRange, unaryRange } from "./operator-ranges.js";
 import { isSameRange, RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { LoopGrowth, type KnownRanges } from "./loop-growth.js";
-import { slotSsaOf, unguarded, type SlotDef, type SlotMerge, type SlotSsa } from "./slot-ssa.js";
+import { slotSsaOf, type IrLoop, type SlotDef, type SlotGuard, type SlotMerge, type SlotSsa } from "./slot-ssa.js";
 import type { SlotTest } from "./slot-tests.js";
 
 export type IrDefinitions = ReadonlyMap<IrValueId, IrInstr>;
@@ -44,7 +44,10 @@ export function definitionsOf(fn: IrFunction): IrDefinitions {
   return defs;
 }
 
-type SlotGuard = Extract<SlotDef, { kind: "guarded" }>;
+/** Where a slot gets a range of its own. */
+type SlotPlace = SlotMerge | SlotGuard;
+
+const isPlace = (def: SlotDef): def is SlotPlace => def.kind === "merge" || def.kind === "guarded";
 
 /** Every loop around another one can need the bound of the inner one first. */
 const NARROWING_ROUNDS = 4;
@@ -52,12 +55,12 @@ const NARROWING_ROUNDS = 4;
 /** The ranges of the values of one function. */
 export class IntegerRanges {
   readonly defs: IrDefinitions;
-  private readonly ssa: SlotSsa | undefined;
+  private readonly reaching: SlotSsa["reaching"];
   /** A value that is not in it has not been reached: it never runs, or its round is still to come. */
   private readonly values = new Map<IrValueId, Found>();
-  private readonly merges = new Map<SlotMerge, RangeJoin>();
-  /** What a round goes through: each value and each merge behind what flows to it, but for the way back of a loop. */
-  private readonly steps: (IrInstr | SlotMerge)[] = [];
+  private readonly places = new Map<SlotPlace, RangeJoin>();
+  /** What a round goes through: each value and each place behind what flows to it, but for the way back of a loop. */
+  private readonly steps: (IrInstr | SlotPlace)[] = [];
 
   constructor(
     fn: IrFunction,
@@ -65,13 +68,13 @@ export class IntegerRanges {
     private readonly held: (read: IrInstrGlobalGet | IrInstrBufferGet) => Found | undefined,
   ) {
     this.defs = definitionsOf(fn);
-    this.ssa = slotSsaOf(fn, this.defs);
+    this.reaching = slotSsaOf(fn, this.defs)?.reaching ?? new Map();
     for (const [value, def] of this.defs) {
-      this.addMerges(this.ssa?.reaching.get(value));
+      this.addPlaces(this.reaching.get(value));
       this.steps.push(def);
     }
     // The map grows while it is walked.
-    for (const { inputs } of this.merges.keys()) for (const input of inputs) this.addMerges(input);
+    for (const place of this.places.keys()) if (place.kind === "merge") place.inputs.forEach(this.addPlaces, this);
   }
 
   /** Adds what the ranges found so far let through, until nothing new comes. */
@@ -81,14 +84,19 @@ export class IntegerRanges {
 
   /** Takes back some of what the widening of a merge added too much, once nothing grows any more. */
   narrow(): void {
-    if (!this.ssa) return;
-    const headers = [...this.merges.keys()];
+    const headers = new Map<IrLoop, SlotMerge[]>();
+    for (const place of this.places.keys()) {
+      if (place.kind !== "merge" || !place.loop) continue;
+      const ofLoop = headers.get(place.loop);
+      if (ofLoop) ofLoop.push(place);
+      else headers.set(place.loop, [place]);
+    }
     const known: KnownRanges = {
       defs: this.defs,
-      ssa: this.ssa,
+      headers,
+      reaching: this.reaching,
       rangeOf: (value) => this.rangeOf(value),
       rangeOfDef: (def) => this.arriving(def) ?? undefined,
-      headersOf: (loop) => headers.filter((header) => header.loop === loop),
     };
     for (let round = 0; round < NARROWING_ROUNDS && this.runRound(new LoopGrowth(known)); round++);
   }
@@ -104,20 +112,18 @@ export class IntegerRanges {
     return range && range.min === range.max ? range.min : undefined;
   }
 
-  /** Adds `def` and the merges in front of it. A recursion would use up the stack in a long function. */
-  private addMerges(def: SlotDef | undefined): void {
-    const isNew = (each: SlotDef): each is SlotMerge => each.kind === "merge" && !this.merges.has(each);
-    const waiting = (def ? [unguarded(def)] : []).filter(isNew);
+  /** Adds `def` and the places in front of it. A recursion would use up the stack in a long function. */
+  private addPlaces(def: SlotDef | undefined): void {
+    const isNew = (each: SlotDef): each is SlotPlace => isPlace(each) && !this.places.has(each);
+    const waiting = (def ? [def] : []).filter(isNew);
     for (let next = waiting.at(-1); next; next = waiting.at(-1)) {
-      const inFront = next.inputs
-        .slice(0, next.loop ? 1 : undefined)
-        .map(unguarded)
-        .filter(isNew);
+      const flowing = next.kind === "guarded" ? [next.def] : next.inputs.slice(0, next.loop ? 1 : undefined);
+      const inFront = flowing.filter(isNew);
       waiting.push(...inFront);
       if (inFront.length > 0) continue;
       waiting.pop();
       if (!isNew(next)) continue;
-      this.merges.set(next, new RangeJoin());
+      this.places.set(next, new RangeJoin());
       this.steps.push(next);
     }
   }
@@ -126,10 +132,8 @@ export class IntegerRanges {
   private runRound(growth?: LoopGrowth): boolean {
     let changed = false;
     for (const step of this.steps) {
-      if (step.kind === "merge") {
-        const flowing = unionOfFound(step.inputs.map((input) => this.arriving(input)));
-        const found = growth ? this.withinGrowth(step, flowing, growth) : flowing;
-        if (this.merges.get(step)!.update(found, !growth)) changed = true;
+      if (step.kind === "merge" || step.kind === "guarded") {
+        if (this.updatePlace(step, growth)) changed = true;
         continue;
       }
       const next = this.rangeOfDefinition(step);
@@ -140,6 +144,13 @@ export class IntegerRanges {
     return changed;
   }
 
+  private updatePlace(place: SlotPlace, growth: LoopGrowth | undefined): boolean {
+    const join = this.places.get(place)!;
+    if (place.kind === "guarded") return join.update(this.letThrough(place), false);
+    const flowing = unionOfFound(place.inputs.map((input) => this.arriving(input)));
+    return growth ? join.update(this.withinGrowth(place, flowing, growth), false) : join.update(flowing, true);
+  }
+
   /** `flowing`, as far as the passes of its loop can have moved the slot. */
   private withinGrowth(header: SlotMerge, flowing: Found | undefined, growth: LoopGrowth): Found | undefined {
     const grown = flowing && header.loop && !int32Range(flowing) ? growth.rangeOf(header) : undefined;
@@ -147,8 +158,7 @@ export class IntegerRanges {
   }
 
   private arriving(def: SlotDef): Found | undefined {
-    if (def.kind === "merge") return this.merges.get(def)!.found;
-    if (def.kind === "guarded") return this.letThrough(def);
+    if (isPlace(def)) return this.places.get(def)!.found;
     return def.kind === "write" ? this.found(def.write.value) : null;
   }
 
@@ -217,7 +227,7 @@ export class IntegerRanges {
   }
 
   private rangeOfRead(read: IrValueId): Found | undefined {
-    const def = this.ssa?.reaching.get(read);
+    const def = this.reaching.get(read);
     return def ? this.arriving(def) : null;
   }
 

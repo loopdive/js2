@@ -7,7 +7,7 @@
  * found by walking the definitions back, over steps by an integer, to that merge. The steps only add up to that
  * difference where f64 rounds none of the sums, so each answer is checked against the farthest one of them.
  */
-import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrInstrBinary, IrValueId } from "../core/nodes.js";
 import {
   addRanges,
   multiplyRanges,
@@ -16,16 +16,16 @@ import {
   unionRange,
   type IntegerRange,
 } from "./integer-range.js";
-import type { IrLoop, SlotDef, SlotMerge, SlotSsa } from "./slot-ssa.js";
+import { unguarded, type IrLoop, type SlotDef, type SlotMerge, type SlotSsa } from "./slot-ssa.js";
 
 /** The ranges that are known so far. */
 export interface KnownRanges {
   readonly defs: ReadonlyMap<IrValueId, IrInstr>;
-  readonly ssa: SlotSsa;
+  /** The merges at the start of each loop. */
+  readonly headers: ReadonlyMap<IrLoop, readonly SlotMerge[]>;
+  readonly reaching: SlotSsa["reaching"];
   readonly rangeOf: (value: IrValueId) => IntegerRange | undefined;
   readonly rangeOfDef: (def: SlotDef) => IntegerRange | undefined;
-  /** The merges at the start of a loop. */
-  readonly headersOf: (loop: IrLoop) => readonly SlotMerge[];
 }
 
 interface Movement {
@@ -38,10 +38,14 @@ interface Movement {
 const NONE: IntegerRange = { min: 0, max: 0 };
 const NO_MOVEMENT: Movement = { by: NONE, reach: NONE };
 
+/** The walks give up at a value that is farther from where they start. It would use up the stack. */
+const MAX_DEPTH = 300;
+
 /** Asked while ranges get narrower. What it found with the ranges of that time stays true. */
 export class LoopGrowth {
   private readonly inPass = new Map<SlotMerge, Movement | undefined>();
   private readonly passes = new Map<IrLoop, IntegerRange | undefined>();
+  private depth = 0;
 
   constructor(private readonly known: KnownRanges) {}
 
@@ -61,13 +65,22 @@ export class LoopGrowth {
     return reach && { by, reach };
   }
 
+  /** What one step of a walk finds. */
+  deeper(find: () => Movement | undefined): Movement | undefined {
+    if (this.depth === MAX_DEPTH) return undefined;
+    this.depth++;
+    const found = find();
+    this.depth--;
+    return found;
+  }
+
   private movementInPass(header: SlotMerge): Movement | undefined {
     return remembered(this.inPass, header, () => new Walk(header, this.known, this).toDef(header.inputs[1]));
   }
 
   /** A slot that every pass moves on by at least `step` starts no more passes than its range has room for. */
   private passesOf(loop: IrLoop): IntegerRange | undefined {
-    const limits = this.known.headersOf(loop).flatMap((header) => {
+    const limits = this.known.headers.get(loop)!.flatMap((header) => {
       const range = this.known.rangeOfDef(header);
       const pass = range && this.movementInPass(header);
       if (!pass || !isExact(range, pass)) return [];
@@ -86,13 +99,9 @@ function remembered<K, V>(answers: Map<K, V>, key: K, find: () => V): V {
   return answers.get(key)!;
 }
 
-/** The walk gives up at a definition that is farther from the start of the pass. It would use up the stack. */
-const MAX_DEPTH = 100;
-
 /** The way of a slot from `start`, through one pass. */
 class Walk {
-  private readonly movements = new Map<SlotDef, Movement | undefined>();
-  private depth = 0;
+  private readonly movements = new Map<SlotDef | IrValueId, Movement | undefined>();
 
   constructor(
     private readonly start: SlotMerge,
@@ -101,48 +110,38 @@ class Walk {
   ) {}
 
   toDef(def: SlotDef | undefined): Movement | undefined {
-    if (def === this.start) return NO_MOVEMENT;
-    if (def === undefined || this.depth === MAX_DEPTH) return undefined;
-    if (!this.movements.has(def)) {
-      this.depth++;
-      this.movements.set(def, this.toOtherDef(def));
-      this.depth--;
-    }
-    return this.movements.get(def);
+    const value = def && unguarded(def);
+    if (value === undefined) return undefined;
+    return value === this.start ? NO_MOVEMENT : this.once(value, () => this.toOtherDef(value));
   }
 
-  private toOtherDef(def: SlotDef): Movement | undefined {
-    switch (def.kind) {
-      case "guarded":
-        return this.toDef(def.def);
-      case "write":
-        return this.toValue(def.write.value);
-      case "merge": {
-        if (def.loop) {
-          const before = this.toDef(def.inputs[0]);
-          return before && then(before, this.growth.movementOf(def));
-        }
-        return def.inputs.map((input) => this.toDef(input)).reduce(either);
-      }
-      default:
-        return undefined;
-    }
+  private toOtherDef(def: ReturnType<typeof unguarded>): Movement | undefined {
+    if (def.kind === "write") return this.toValue(def.write.value);
+    if (def.kind !== "merge") return undefined;
+    if (!def.loop) return def.inputs.map((input) => this.toDef(input)).reduce(either);
+    const before = this.toDef(def.inputs[0]);
+    return before && then(before, this.growth.movementOf(def));
   }
 
   private toValue(value: IrValueId): Movement | undefined {
-    const { defs, ssa, rangeOf } = this.known;
-    const def = defs.get(value);
-    if (def?.kind === "slot.read") return this.toDef(ssa.reaching.get(value));
-    if (def?.kind === "unary" && def.op === "f64.convert_i32_s") return this.toValue(def.rand);
-    if (def?.kind !== "binary") return undefined;
-    // An i32 sum without a range may wrap.
-    const isSum = def.op === "f64.add" || (def.op === "i32.add" && rangeOf(value));
-    const isDifference = def.op === "f64.sub" || (def.op === "i32.sub" && rangeOf(value));
-    if (!isSum && !isDifference) return undefined;
-    const left = this.toValue(def.lhs);
-    if (left) return then(left, stepBy(isSum ? rangeOf(def.rhs) : negated(rangeOf(def.rhs))));
-    const right = isSum ? this.toValue(def.rhs) : undefined;
-    return right && then(right, stepBy(rangeOf(def.lhs)));
+    const def = this.known.defs.get(value);
+    if (def?.kind === "slot.read") return this.toDef(this.known.reaching.get(value));
+    return def?.kind === "binary" ? this.once(value, () => this.toResult(def)) : undefined;
+  }
+
+  /** An i32 sum that may wrap has no range, and neither has a slot that it flows to. Nobody asks how that one moves. */
+  private toResult({ op, lhs, rhs }: IrInstrBinary): Movement | undefined {
+    const { rangeOf } = this.known;
+    const isSum = op === "f64.add" || op === "i32.add";
+    if (!isSum && op !== "f64.sub" && op !== "i32.sub") return undefined;
+    const left = this.toValue(lhs);
+    if (left) return then(left, stepBy(isSum ? rangeOf(rhs) : negated(rangeOf(rhs))));
+    const right = isSum ? this.toValue(rhs) : undefined;
+    return right && then(right, stepBy(rangeOf(lhs)));
+  }
+
+  private once(place: SlotDef | IrValueId, find: () => Movement | undefined): Movement | undefined {
+    return this.growth.deeper(() => remembered(this.movements, place, find));
   }
 }
 

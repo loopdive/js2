@@ -6,7 +6,8 @@
 // ask "what does this read see?". This analysis answers it without changing
 // the IR: for each `slot.read` it gives the reaching definition, which is one
 // `slot.write`, the function-entry default, or a merge at a loop header or
-// after a branch. A merge is the phi the IR does not materialize.
+// after a branch. A merge is the phi the IR does not materialize. Behind a
+// branch, the definition can carry what the branch tested.
 //
 // Precision is given up in one place only. `forof.*`, `try` and `switch` are
 // not modelled: every slot written inside one (including the slots the
@@ -37,8 +38,17 @@ export type SlotDef =
   | { readonly kind: "write"; readonly write: IrInstrSlotWrite }
   /** `loop` is set for a loop-header merge and absent for a join after a branch. */
   | { readonly kind: "merge"; readonly loop?: IrLoop; readonly inputs: readonly SlotDef[] }
-  /** The same value as `def`, on a way that is only taken where `test` holds. */
-  | { readonly kind: "guarded"; readonly def: SlotDef; readonly test: SlotTest };
+  | SlotGuard;
+
+/** The same value as `def`, on a way that is only taken where `test` holds. */
+export interface SlotGuard {
+  readonly kind: "guarded";
+  readonly def: SlotDef;
+  readonly test: SlotTest;
+  /** The definition behind all the tests, and how many they are. */
+  readonly tested: Exclude<SlotDef, SlotGuard>;
+  readonly tests: number;
+}
 
 export interface SlotSsa {
   /** Reaching definition of a `slot.read`, keyed by the read's result value. */
@@ -48,11 +58,9 @@ export interface SlotSsa {
 export type SlotMerge = Extract<SlotDef, { kind: "merge" }>;
 
 /** The definition that `def` has the value of. */
-export function unguarded(def: SlotDef): Exclude<SlotDef, { kind: "guarded" }> {
-  let seen = def;
-  while (seen.kind === "guarded") seen = seen.def;
-  return seen;
-}
+export const unguarded = (def: SlotDef): Exclude<SlotDef, SlotGuard> => (def.kind === "guarded" ? def.tested : def);
+
+const testsOf = (def: SlotDef): number => (def.kind === "guarded" ? def.tests : 0);
 
 const ENTRY: SlotDef = { kind: "entry" };
 const UNKNOWN: SlotDef = { kind: "unknown" };
@@ -69,9 +77,9 @@ interface Exits {
  * The SSA view of `fn`, or `undefined` when the function keeps slot state the
  * walk cannot see: a block that branches back, a suspension plan, or an
  * instruction that touches slots it does not name (`raw.wasm`, generator ops).
- * With the values that `guards` defines, it says what a read's branches tested.
+ * With the definitions of the values, it says what the branches in front of a read tested.
  */
-export function slotSsaOf(fn: IrFunction, guards?: ReadonlyMap<IrValueId, IrInstr>): SlotSsa | undefined {
+export function slotSsaOf(fn: IrFunction, defs?: ReadonlyMap<IrValueId, IrInstr>): SlotSsa | undefined {
   if (fn.asyncPlan) return undefined;
   const effects = new Map<IrInstr, ReturnType<typeof effectsOf>>();
   if (fn.blocks.some(({ instrs }) => instrs.some((instr) => effectsOf(instr, effects).allSlots))) return undefined;
@@ -91,12 +99,13 @@ export function slotSsaOf(fn: IrFunction, guards?: ReadonlyMap<IrValueId, IrInst
   /** A copy of `state` for the way that is taken where `condition` holds, or where it does not. */
   const guard = (state: State, condition: IrValueId, holds: boolean): State => {
     const guarded = fork(state);
-    if (!guarded || !guards) return guarded;
-    for (const test of slotTestsOf(condition, holds, guards)) {
+    if (!guarded || !defs) return guarded;
+    for (const test of slotTestsOf(condition, holds, defs)) {
       const def = guarded[test.slot]!;
+      const tested = unguarded(def);
       // The slot may have been written since the comparison read it.
-      const isTested = test.reads.every((read) => unguarded(reaching.get(read)!) === unguarded(def));
-      if (isTested) guarded[test.slot] = { kind: "guarded", def, test };
+      const isTested = test.reads.every((read) => unguarded(reaching.get(read)!) === tested);
+      if (isTested) guarded[test.slot] = { kind: "guarded", def, test, tested, tests: testsOf(def) + 1 };
     }
     return guarded;
   };
@@ -206,6 +215,18 @@ function join(states: readonly State[]): State {
     const inputs = live.map((state) => state[slot]!);
     if (inputs.every((input) => input === def)) return def;
     const value = unguarded(def);
-    return inputs.every((input) => unguarded(input) === value) ? value : { kind: "merge", inputs };
+    if (inputs.some((input) => unguarded(input) !== value)) return { kind: "merge", inputs };
+    return inputs.reduce(sharedDef);
   });
+}
+
+/** Of two definitions of one value, what both have in front of the branch that they part at. */
+function sharedDef(one: SlotDef, other: SlotDef): SlotDef {
+  let [longer, shorter] = [one, other];
+  while (longer !== shorter) {
+    if (testsOf(longer) < testsOf(shorter)) [longer, shorter] = [shorter, longer];
+    // Two different definitions of one value are not both without a test.
+    longer = (longer as SlotGuard).def;
+  }
+  return longer;
 }

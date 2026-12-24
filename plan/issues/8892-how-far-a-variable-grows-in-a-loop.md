@@ -49,8 +49,8 @@ The passes are counted by any variable of the loop that every pass moves on by a
 range: it cannot take more steps than fit. A pass's change is found by walking from the definition at the end of the loop
 back to its start. Where a sum on that way could leave the safe integers, f64 may round it, and the loop has no answer.
 
-**Removed:** the special cases for the condition of a loop in `value-ranges.ts` (`conditionsBefore`, `guardedReads`,
-`powerOf`): a loop's condition is a branch like any other.
+**Removed:** the special cases for the condition of a loop in `value-ranges.ts` (`conditionsBefore`, `guardedReads`): a
+loop's condition is a branch like any other. Where two ways join, a variable keeps the tests that both have in common.
 
 **Acceptance:** the loops of `INTEGER_LOOPS` in the test have no f64; programs that start or stop next to a bound answer
 what the JS engine answers on both backends; the tests of #7683 and #8891 pass; no unit over its budget.
@@ -61,8 +61,23 @@ TODO
 
 ## Tests
 
-- `tests/issue-8892-loop-growth.test.ts`: the IR of seven loops, and 26 programs next to a bound on both backends.
+- `tests/issue-8892-loop-growth.test.ts`: the IR of 15 loops, and on both backends 30 programs next to a bound and four
+  that are thousands of steps long or use each value twice.
 - `tests/issue-7683.test.ts`: a counter of a loop that tests behind its body is an i32 now, and one refused example got
   a step that really leaves both int32 and uint32.
 - `tests/issue-8891-integer-words.test.ts`: the index test, for an array beside the typed array.
 - `tests/helpers/integer-programs.ts`: the parts that the tests of #8891 and #8892 share.
+
+## Review (2026-12-24)
+
+An agent with fresh context reviewed the first version. It found no wrong result in about 95 programs of its own and 270
+random ones.
+
+| Finding | Outcome |
+|---|---|
+| A counter that the loop's body tests again became an f64: where the two ways of the `if` joined, the loop's condition was forgotten too | Fixed: `sharedDef`, with four loops in the test |
+| Compile time doubled with every `const b = a + a` in a loop, and 10,000 sums in a row used up the stack | Fixed: each value is asked once, and the depth has a limit |
+| 2,000 tests of one variable in a row took 9 s to compile | Fixed: a guarded definition has a range of its own, like a merge |
+| Compile time doubled with every `const d = c && c` | Fixed: each condition is asked once |
+| 20 of 32 deliberate mistakes in the new code made no test fail | Ten more programs and eight more loops |
+| Dead branches in the walk, siblings in two places, a misleading name, stale comments, a function without a view of its slots lost the narrowed ranges of globals | Fixed as proposed |

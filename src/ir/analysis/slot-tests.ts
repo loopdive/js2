@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What the condition of a branch says about the slots that it compares (#8892). */
 import type { IrInstr, IrInstrBinary, IrInstrSlotRead, IrValueId } from "../core/nodes.js";
-import { counterRelationOf, mirroredRelation, type CounterRelation } from "./counter-bounds.js";
+import { counterRelationOf, mirroredRelation, negatedRelation, type CounterRelation } from "./counter-bounds.js";
 
 /** `slot ** power <relation> bound` holds, where neither is NaN. */
 export interface SlotTest {
@@ -13,22 +13,26 @@ export interface SlotTest {
   readonly bound: IrValueId;
 }
 
-const NEGATED: Readonly<Record<CounterRelation, CounterRelation>> = { lt: "ge", le: "gt", gt: "le", ge: "lt" };
-
 /** What is known on the way that is taken where `condition` holds, or where it does not. */
 export function slotTestsOf(
   condition: IrValueId,
   holds: boolean,
   defs: ReadonlyMap<IrValueId, IrInstr>,
 ): readonly SlotTest[] {
-  const def = defs.get(condition);
-  if (def?.kind === "unary" && def.op === "i32.eqz") return slotTestsOf(def.rand, !holds, defs);
-  if (def?.kind === "binary") return testsOfComparison(def, holds, defs);
-  if (def?.kind !== "if") return [];
-  // `a && b` holds where both do, and `a || b` fails where both do.
-  const other = holds ? [def.elseValue, def.thenValue] : [def.thenValue, def.elseValue];
-  if (other[0] !== def.cond) return [];
-  return [def.cond, other[1]!].flatMap((operand) => slotTestsOf(operand, holds, defs));
+  const tests: SlotTest[] = [];
+  /** Whether each condition holds that decided this one. It grows while it is walked. */
+  const decided = new Map([[condition, holds]]);
+  for (const [value, isTrue] of decided) {
+    const def = defs.get(value);
+    if (def?.kind === "unary" && def.op === "i32.eqz") decided.set(def.rand, !isTrue);
+    else if (def?.kind === "binary") tests.push(...testsOfComparison(def, isTrue, defs));
+    else if (def?.kind === "if") {
+      // `a && b` holds where both do, and `a || b` fails where both do.
+      const [skipped, last] = isTrue ? [def.elseValue, def.thenValue] : [def.thenValue, def.elseValue];
+      if (skipped === def.cond) decided.set(def.cond, isTrue).set(last, isTrue);
+    }
+  }
+  return tests;
 }
 
 function testsOfComparison(
@@ -38,7 +42,7 @@ function testsOfComparison(
 ): readonly SlotTest[] {
   const asked = counterRelationOf(op);
   if (!asked) return [];
-  const relation = holds ? asked : NEGATED[asked];
+  const relation = holds ? asked : negatedRelation(asked);
   return [
     { ...slotPowerOf(lhs, defs), relation, bound: rhs },
     { ...slotPowerOf(rhs, defs), relation: mirroredRelation(relation), bound: lhs },
