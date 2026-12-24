@@ -87,15 +87,7 @@ import {
   buildOrdinaryDataGroup,
   buildOrdinaryFourCopies,
 } from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
-import {
-  buildFieldRead,
-  buildFieldTailRead,
-  buildPop,
-  buildPush,
-  buildShift,
-} from "../../../runtime/wasmgc/values/one-step-access-bodies.js";
-import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
-import { denseArrayOperations, type NativeDenseArrays } from "./native-dense-arrays.js";
+import { denseArrayOperations } from "./native-dense-arrays.js";
 import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import { buildNumberShortestExponentialBody } from "../../../runtime/wasmgc/values/number-shortest-exponential-body.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
@@ -175,6 +167,7 @@ import {
   buildHasBrandDefinition,
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import {
+  ARRAY_ACCESS_ROWS,
   nativePartialOwnKeyReceivers,
   nativeRealmOwnKeyListDefinition,
   type NativeIndexKeys,
@@ -412,18 +405,6 @@ function sourceFunctionInit(
 const RECORD_SIGNATURES = {
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
 } as const;
-/** An operation on a dense array: a program without arrays has none that it applies to. */
-function arrayOperation(
-  params: readonly ValType[],
-  build: (dense: NativeDenseArrays, operands: () => BuiltinFunctionPrototypeOperands) => SourceObjectDefinition,
-): Row {
-  const body: Body = ({ kernel, arrays }, tx) =>
-    arrays
-      ? build(arrays.dense, () => nativeBuiltinFunctionOperands(tx, kernel))
-      : { locals: [], body: [{ op: "value.null" }] };
-  return { signature: { params, results: [EXTERNREF] }, body };
-}
-
 function asciiCursorBody(kind: "methods" | "switch" | "word" | "dispatch" | "terminator" | "trivia"): Body {
   return (dependencies, tx) => {
     const { kernel, flatten, asciiMethodBag, toBoolean } = dependencies;
@@ -1082,17 +1063,7 @@ const ROWS = {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) => buildSourceObjectGetPrototypeOfDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
-  "js.object.try-array-push-one": arrayOperation([EXTERNREF, EXTERNREF], (dense) =>
-    buildPush(denseArrayOperations(dense)),
-  ),
-  "js.object.try-array-pop": arrayOperation([EXTERNREF], ({ types }) => buildPop(types)),
-  "js.object.try-array-shift": arrayOperation([EXTERNREF], ({ types }) => buildShift(types)),
-  "js.object.try-array-tail-read": arrayOperation([EXTERNREF, EXTERNREF], ({ types }, operands) =>
-    buildFieldTailRead(operands(), types),
-  ),
-  "js.object.try-element-field-read": arrayOperation([EXTERNREF, EXTERNREF], (_, operands) =>
-    buildFieldRead(operands()),
-  ),
+  ...ARRAY_ACCESS_ROWS,
   "js.object.try-copy-own-data": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) => buildOrdinaryDataGroup(nativeBuiltinFunctionOperands(tx, kernel), "copy"),

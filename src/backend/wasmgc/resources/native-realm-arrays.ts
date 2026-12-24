@@ -11,7 +11,7 @@ import type {
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { realmErrorThrow } from "./native-realm-error-throw.js";
@@ -29,6 +29,18 @@ import {
   nativeBuiltinFunctionOperands,
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
+import {
+  buildDenseElements,
+  buildDenseLength,
+  buildDenseNumber,
+  buildFieldRead,
+  buildFieldTailRead,
+  buildPop,
+  buildPush,
+  buildShift,
+} from "../../../runtime/wasmgc/values/one-step-access-bodies.js";
+import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
+import type { NativeSourceObjectRow as Row } from "./native-source-objects.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeValueReservations } from "./native-values.js";
 import {
@@ -66,6 +78,8 @@ export interface NativeRealmArrays {
 }
 
 const EXTERNREF = { kind: "externref" } as const;
+const I32 = { kind: "i32" } as const;
+const F64 = { kind: "f64" } as const;
 
 export function reserveNativeRealmArrays(
   tx: PhysicalModuleReservations,
@@ -265,3 +279,54 @@ export function nativeRealmOwnKeyListDefinition(
     anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
   });
 }
+
+/** What an operation answers where it does not apply, and the type of its answers. */
+interface ArrayMiss {
+  readonly type: ValType;
+  readonly miss: NeutralInstr;
+}
+const NULL_MISS: ArrayMiss = { type: EXTERNREF, miss: { op: "value.null" } };
+
+/** An operation on a dense array: a program without arrays has none that it applies to. */
+function arrayOperation(
+  params: readonly ValType[],
+  build: (
+    dense: NativeDenseArrays,
+    operands: () => BuiltinFunctionPrototypeOperands,
+    values: NativeValueReservations,
+  ) => ReturnType<typeof buildPop>,
+  { type, miss }: ArrayMiss = NULL_MISS,
+) {
+  return {
+    signature: { params, results: [type] },
+    body: ({ kernel, arrays, values }, tx) =>
+      arrays
+        ? build(arrays.dense, () => nativeBuiltinFunctionOperands(tx, kernel), values)
+        : { locals: [], body: [miss] },
+  } as const satisfies Row;
+}
+
+/** The operations that read or change a dense array without the way through its properties. */
+export const ARRAY_ACCESS_ROWS = {
+  "js.object.try-array-push-one": arrayOperation([EXTERNREF, EXTERNREF], (dense) =>
+    buildPush(denseArrayOperations(dense)),
+  ),
+  "js.object.try-array-pop": arrayOperation([EXTERNREF], ({ types }) => buildPop(types)),
+  "js.object.try-array-shift": arrayOperation([EXTERNREF], ({ types }) => buildShift(types)),
+  "js.object.dense-elements": arrayOperation([EXTERNREF], ({ types }) => buildDenseElements(types)),
+  "js.object.dense-length": arrayOperation([EXTERNREF], ({ types }) => buildDenseLength(types), {
+    type: I32,
+    miss: { op: "i32.const", value: -1 },
+  }),
+  "js.object.dense-number": arrayOperation(
+    [EXTERNREF, I32],
+    ({ types }, _, values) => buildDenseNumber(types, values.types.boxedNumber.typeIndex),
+    { type: F64, miss: { op: "f64.const", value: Number.NaN } },
+  ),
+  "js.object.try-array-tail-read": arrayOperation([EXTERNREF, EXTERNREF], ({ types }, operands) =>
+    buildFieldTailRead(operands(), types),
+  ),
+  "js.object.try-element-field-read": arrayOperation([EXTERNREF, EXTERNREF], (_, operands) =>
+    buildFieldRead(operands()),
+  ),
+} as const satisfies Record<string, Row>;
