@@ -137,10 +137,10 @@ Limits:
 
 ## Gates that count a program's functions
 
-The IR-only readiness gate, the standalone IR cutover corpus, the stack-balance ratchet and
-`tests/issue-3520-closure-host-bridge-abi.test.ts` compile the playground examples or a fixture and count functions,
-fixups or export names. The bridge's helpers are not the program's, so these four compile with `hostBridge: "off"`,
-which keeps their baselines as they were.
+The IR-only readiness gate, the standalone IR cutover corpus and the stack-balance ratchet count the functions and fixups
+of example programs. `tests/issue-3520-closure-host-bridge-abi.test.ts` counts export names, and `tests/issue-3565.test.ts`
+needs its function to be claimed by the IR. The bridge's helpers are not the program's, so these five compile with
+`hostBridge: "off"`, which keeps their expectations as they were.
 
 With the bridge on, the helpers compile on the direct route, and so does a function that a bridged export reaches: in
 `async.ts` the readiness gate counted 19 helpers and the file's 5 own units outside the IR. Results do not change (the
