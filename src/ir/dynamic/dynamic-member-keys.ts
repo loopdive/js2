@@ -11,9 +11,10 @@ import { irOperandFamily } from "../analysis/ir-operand-family.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { heldType } from "../functions/closure-captures.js";
-import { isFunctionObjectValue, onPreparedDynamicLane } from "../functions/prepared-lane.js";
+import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
+import { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane } from "../functions/prepared-lane.js";
 import { irTypeIsBoolean } from "../core/types.js";
-import type { CarrierReference } from "../lowering/object-environment.js";
+import type { CarrierReference } from "../lowering/reference-forms.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { WELL_KNOWN_SYMBOL_IDS, wellKnownSymbolId } from "../../runtime/contracts/well-known-symbols.js";
 import { REFERENCE_KEY_HELPER } from "../program/dynamic-realm-calls.js";
@@ -54,7 +55,7 @@ interface MemberKeyContext {
 }
 
 /** (#7106 S1c, #7354 O3) A raw externref receiver, which a member read or write boxes onto the dynamic carrier. */
-export function isRawExternrefReceiver(recvType: IrType, cx: MemberKeyContext): boolean {
+export function isRawExternrefReceiver(recvType: IrType, cx: Pick<MemberKeyContext, "resolver">): boolean {
   return asVal(recvType)?.kind === "externref" && cx.resolver?.stringIsExternref?.() !== true;
 }
 
@@ -147,6 +148,37 @@ function preparedIteratorKey(expr: ts.Expression, cx: MemberKeyContext): boolean
 export function dynamicElementReceiver(type: IrType, key: ts.Expression, cx: MemberKeyContext): boolean {
   return (
     type.kind === "dynamic" || isBoxedReceiver(type, cx) || (type.kind === "closure" && preparedIteratorKey(key, cx))
+  );
+}
+
+/** What the carrier-route predicates read: the lane, the string representation and the static types. */
+type CarrierRouteContext = {
+  readonly checker?: ts.TypeChecker;
+  readonly resolver?: Pick<
+    IrFromAstResolver,
+    "createsFunctionObjects" | "stringIsExternref" | "preparedAsyncNumberToStringTarget"
+  >;
+};
+
+/**
+ * The dynamic call protocol evaluates the receiver, reads its current property, then evaluates the arguments. On this
+ * lane the method call of a dynamic value, a raw externref, a function object or a primitive takes it. The planners
+ * know only the primitive arm (`primitiveRealmMethodCall`), the one a source type decides. A `toString` the native
+ * async family certified keeps that family's own number format.
+ */
+export function usesCarrierMethodCall(
+  access: ts.PropertyAccessExpression,
+  cx: CarrierRouteContext,
+  receiverType: IrType,
+): boolean {
+  const { parent } = access;
+  if (ts.isCallExpression(parent) && cx.resolver?.preparedAsyncNumberToStringTarget?.(parent)) return false;
+  return (
+    createsFunctionObjects(cx.resolver) &&
+    (receiverType.kind === "dynamic" ||
+      isRawExternrefReceiver(receiverType, cx) ||
+      isFunctionObjectValue(receiverType, cx.resolver) ||
+      primitiveRealmMethodCall(access, cx.checker, receiverType))
   );
 }
 

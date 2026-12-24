@@ -38,6 +38,7 @@ import {
   IrUnop,
   IrValueId,
   IrValueIdAllocator,
+  IrVecAccess,
   irFnctor,
   irTypeEquals,
 } from "./nodes.js";
@@ -53,10 +54,12 @@ import type { IrCountedStringAppendSiteId } from "./strings/counted-string-appen
 // defaulting to `producer.ts`'s) instead of reaching for the global inside
 // `emitUnbox`, and `emitUnbox`/`emitTagTest` take a neutral `TagId`. `js-tag.ts`
 // is no longer imported: the builder names no ECMAScript partition.
+import { loweringTrace } from "./lowering/lowering-trace.js";
 import { defaultTagDomain } from "./producer.js";
 import type { TagDomain, TagId } from "./tag-domain.js";
 import type { IrStringConcatMode, IrStringEncoding } from "./string-runtime.js";
 import { INTRINSIC_DEFINITIONS, type IntrinsicId } from "./intrinsics.js";
+import { BUFFER_LAYOUTS, type IrNumberBuffer } from "./core/number-buffers.js";
 import { readsCallFrame } from "./core/closure-invocation-callables.js";
 import { IrInvariantError } from "./outcomes.js";
 
@@ -264,7 +267,7 @@ export class IrFunctionBuilder {
       blockArgs: cur.blockArgs,
       blockArgTypes: cur.blockArgTypes,
       instrs: cur.instrs,
-      terminator,
+      terminator: loweringTrace.placed(terminator),
     });
     this.current = null;
   }
@@ -702,16 +705,15 @@ export class IrFunctionBuilder {
 
   /**
    * Emit `dyn.json_stringify{value}` — one-argument `JSON.stringify` over the
-   * boxed-any carrier (#7106 S1b); result is `string`. Routes to the native
-   * codec root via `IrDynamicLowering.emitJsonStringify`.
+   * boxed-any carrier (#7106 S1b); the result is `string`, or (#8632) dynamic
+   * on the Prepared path.
    */
-  emitDynJsonStringify(value: IrValueId): IrValueId {
+  emitDynJsonStringify(value: IrValueId, resultType: IrType): IrValueId {
     if (this.typeOf(value).kind !== "dynamic") {
       throw new Error(
         `IrFunctionBuilder: emitDynJsonStringify operand ${value} is not dynamic (#7106 S1b) (func ${this.id.name})`,
       );
     }
-    const resultType: IrType = { kind: "string" };
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.json_stringify", value, result, resultType });
     return result;
@@ -1658,14 +1660,14 @@ export class IrFunctionBuilder {
   }
 
   /**
-   * (#7850) Emit `gen.yield operand`; the result is the value the resuming `next` sends. (#8139) With `delegation`, the
-   * yield of a `yield*`, which writes how it was resumed to the delegation's slots instead.
+   * (#7850) Emit `gen.yield operand`; the result is the value the resuming `next` sends, or (#8139) with `delegation`,
+   * that of a `yield*`, is written to its slots.
    */
-  emitGenYield(operand: IrValueId, delegation?: IrInstrGenYield["delegation"]): IrValueId {
+  emitGenYield(operand: IrValueId, how: Pick<IrInstrGenYield, "delegation" | "mark"> = {}): IrValueId {
     return this.emitGenSuspend((result, resultType) => ({
       kind: "gen.yield",
       operand,
-      ...(delegation ? { delegation } : {}),
+      ...how,
       result,
       resultType,
     }));
@@ -1708,11 +1710,8 @@ export class IrFunctionBuilder {
    * the surrounding block's instr list.
    */
   private pushInstr(instr: IrInstr): void {
-    if (this.bodyBuffer !== null) {
-      this.bodyBuffer.push(instr);
-      return;
-    }
-    this.requireBlock().instrs.push(instr);
+    const buffer = this.bodyBuffer ?? this.requireBlock().instrs;
+    buffer.push(loweringTrace.placed(instr));
   }
 
   // --- slot allocation (slice 6 — #1169e) ---------------------------------
@@ -1787,22 +1786,36 @@ export class IrFunctionBuilder {
    * Index into a vec's data array. `indexI32` MUST be an i32-typed SSA value
    * (not f64). `elemType` is the element's IrType, and the result carries it.
    */
-  emitVecGet(vec: IrValueId, indexI32: IrValueId, elemType: IrType): IrValueId {
+  emitVecGet(vec: IrValueId, indexI32: IrValueId, elemType: IrType, access: IrVecAccess = {}): IrValueId {
     const result = this.freshValue(elemType);
-    this.pushInstr({ kind: "vec.get", vec, index: indexI32, result, resultType: elemType });
+    this.pushInstr({ kind: "vec.get", vec, index: indexI32, ...access, result, resultType: elemType });
     return result;
   }
 
   /** Store one value into a planned dense-vector element. */
-  emitVecSet(vec: IrValueId, indexI32: IrValueId, newValue: IrValueId): void {
+  emitVecSet(vec: IrValueId, indexI32: IrValueId, newValue: IrValueId, access: IrVecAccess = {}): void {
     this.pushInstr({
       kind: "vec.set",
       vec,
       index: indexI32,
       newValue,
+      ...access,
       result: null,
       resultType: null,
     });
+  }
+
+  /** Read an element the number buffer has. */
+  emitBufferGet(buffer: IrNumberBuffer, index: IrValueId): IrValueId {
+    const resultType = irVal({ kind: BUFFER_LAYOUTS[buffer.element].value });
+    const result = this.freshValue(resultType);
+    this.pushInstr({ kind: "buffer.get", buffer, index, result, resultType });
+    return result;
+  }
+
+  /** Store into an element the number buffer has. */
+  emitBufferSet(buffer: IrNumberBuffer, index: IrValueId, newValue: IrValueId): void {
+    this.pushInstr({ kind: "buffer.set", buffer, index, newValue, result: null, resultType: null });
   }
 
   /** Update the logical i32 length of an already-allocated vector. */

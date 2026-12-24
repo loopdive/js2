@@ -35,8 +35,38 @@ export const OBJECT_FIELD = Object.freeze({
   nextSeq: 5,
 } as const);
 
+/**
+ * The names of the fields an ordinary object has only in a program that needs them, after those of {@link OBJECT_FIELD}
+ * and in this order. Each holds a reference and is null in a new object, so one rule makes the initial values of every
+ * layout. That is why the identity's number is an i31 and not an i32: it has one bit less, and two objects that share a
+ * number cost a comparison.
+ */
+export const OPTIONAL_OBJECT_FIELD = Object.freeze({
+  privateElements: "[[PrivateElements]]",
+  identityHash: "[[IdentityHash]]",
+} as const);
+export type OptionalObjectField = keyof typeof OPTIONAL_OBJECT_FIELD;
+
+/** How many fields an ordinary object has without the optional ones. */
+export const OBJECT_FIELD_COUNT = Object.keys(OBJECT_FIELD).length;
+
+/** The types an ordinary object's fields refer to, and which optional fields it has. */
+export interface OpenObjectTypeKeys {
+  readonly object: string;
+  readonly propMap: string;
+  /** (#8385) Where the program has private elements: the type of an object's list of them, one more field. */
+  readonly privateElements?: string;
+  /** (#8482) Where the program has keyed collections: the number that stands for the object's identity, an i31. */
+  readonly identityHash?: true;
+}
+
 /** Self is symbolic until the physical ledger issues this final, parentless type. */
-export function createOpenObjectDeclaration(objectKey: string, mapKey: string): NativeDeclaredType {
+export function createOpenObjectDeclaration({
+  object: objectKey,
+  propMap: mapKey,
+  privateElements,
+  identityHash,
+}: OpenObjectTypeKeys): NativeDeclaredType {
   return {
     kind: "struct",
     name: "$Object",
@@ -47,13 +77,25 @@ export function createOpenObjectDeclaration(objectKey: string, mapKey: string): 
       { name: "tombstones", type: { kind: "i32" }, mutable: true },
       { name: "flags", type: { kind: "i32" }, mutable: true },
       { name: "nextSeq", type: { kind: "i32" }, mutable: true },
+      ...(privateElements === undefined
+        ? []
+        : [
+            {
+              name: OPTIONAL_OBJECT_FIELD.privateElements,
+              type: { kind: "ref_null" as const, typeKey: privateElements },
+              mutable: true,
+            },
+          ]),
+      ...(identityHash
+        ? [{ name: OPTIONAL_OBJECT_FIELD.identityHash, type: { kind: "eqref" as const }, mutable: true }]
+        : []),
     ],
   };
 }
 
 /** Explicit native-only opt-in for private-slot subtypes; the default layout stays final. */
-export function createExtensibleOpenObjectDeclaration(objectKey: string, mapKey: string): NativeDeclaredType {
-  const ordinary = createOpenObjectDeclaration(objectKey, mapKey);
+export function createExtensibleOpenObjectDeclaration(keys: OpenObjectTypeKeys): NativeDeclaredType {
+  const ordinary = createOpenObjectDeclaration(keys);
   if (ordinary.kind !== "struct") throw new Error("ordinary object declaration is not a struct");
   return { ...ordinary, parent: { kind: "root" }, final: false };
 }
@@ -61,10 +103,10 @@ export function createExtensibleOpenObjectDeclaration(objectKey: string, mapKey:
 /** Extend the exact canonical object fields with a single native internal slot. */
 export function createOpenObjectSubtypeDeclaration(
   name: string,
-  keys: { readonly object: string; readonly propMap: string },
+  keys: OpenObjectTypeKeys,
   slot: Extract<NativeDeclaredType, { readonly kind: "struct" }>["fields"][number],
 ): NativeDeclaredType {
-  const ordinary = createOpenObjectDeclaration(keys.object, keys.propMap);
+  const ordinary = createOpenObjectDeclaration(keys);
   if (ordinary.kind !== "struct") throw new Error("ordinary object declaration is not a struct");
   return {
     kind: "struct",

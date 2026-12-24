@@ -60,6 +60,7 @@
 import {
   identifierWritesOf,
   isBindingSiteName,
+  isLexicalBindingWrite,
   isNonReferenceName,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
@@ -95,6 +96,8 @@ const FUNCTION_SCOPE_KINDS = (node: ts.Node): boolean =>
  * it in the function is one, every read of it is in the scope of one, and a local that copies another name counts only
  * if that name does. A function declared outside every such scope may have the name (#8639): no read means it. Both
  * proofs have checked the stores into their variables.
+ * (#8433) A plain `let u;` starts as `undefined`, so it is none; nor is a module binding a function stores into: the
+ * proofs read only the module init's own writes, not `function f() { u = 5e9; }`.
  */
 export function computeI32PureNames(
   fn: ts.FunctionLikeDeclaration,
@@ -114,7 +117,7 @@ export function computeI32PureNames(
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
       const loop = counterLoop(node, checked);
       const scope = loop ?? (coerced.has(node.name.text) ? coercedScope(node) : undefined);
-      if (scope && !carrier(node)) {
+      if (scope && (node.initializer || node.type) && !carrier(node)) {
         proven.add(node);
         const { text } = node.name;
         scopes.set(text, [...(scopes.get(text) ?? []), isHoisted(node) ? fn : scope]);
@@ -148,6 +151,8 @@ export function computeI32PureNames(
   };
   for (const parameter of fn.parameters) check(parameter, false);
   check(region, false);
+  const owner = fn.body.statements[0]?.parent;
+  if (owner && ts.isSourceFile(owner)) refuseFunctionWrites(owner, refused);
 
   const names = new Set([...scopes.keys()].filter((name) => !refused.has(name)));
   for (let size = -1; size !== names.size; ) {
@@ -155,6 +160,16 @@ export function computeI32PureNames(
     for (const { name, source } of copies) if (!names.has(source)) names.delete(name);
   }
   return names;
+}
+
+/** Refuses every name a function of `source`, whose module init is asked about, stores into. */
+function refuseFunctionWrites(source: ts.SourceFile, refused: Set<string>): void {
+  const visit = (node: ts.Node, inFunction: boolean): void => {
+    if (inFunction && ts.isIdentifier(node) && isLexicalBindingWrite(node)) refused.add(node.text);
+    const nested = inFunction || FUNCTION_SCOPE_KINDS(node);
+    forEachChild(node, (child) => visit(child, nested));
+  };
+  visit(source, false);
 }
 
 /** The loop whose counter `declaration` is, if `detectI32LoopVar` accepts it. */
@@ -231,8 +246,8 @@ function isSignedBoundedBitwiseOpKind(k: ts.SyntaxKind): boolean {
 /** Whether an expression may evaluate to a BigInt; none can where the lane has no BigInt value. */
 export type MayBeBigInt = (e: ts.Expression) => boolean;
 
-/** {@link computesWithBigInt}'s answers. A node has one checker, so one answer; each is asked for at every nesting level. */
-const computedWithBigInt = new WeakMap<ts.Expression, boolean>();
+/** {@link computesWithBigInt}'s answers per predicate (a program's own); each is asked for at every nesting level. */
+const computedWithBigInt = new WeakMap<MayBeBigInt, WeakMap<ts.Expression, boolean>>();
 
 /**
  * Whether an operand `e` is computed from may be a BigInt. `undefined`: the program has no BigInt, and nothing is
@@ -242,14 +257,16 @@ const computedWithBigInt = new WeakMap<ts.Expression, boolean>();
 export function computesWithBigInt(e: ts.Expression, mayBeBigInt: MayBeBigInt | undefined): boolean {
   if (mayBeBigInt === undefined) return false;
   const inner = peel(e);
-  let found = computedWithBigInt.get(inner);
+  let answers = computedWithBigInt.get(mayBeBigInt);
+  if (answers === undefined) computedWithBigInt.set(mayBeBigInt, (answers = new WeakMap()));
+  let found = answers.get(inner);
   if (found === undefined) {
     found = ts.isBinaryExpression(inner)
       ? computesWithBigInt(inner.left, mayBeBigInt) || computesWithBigInt(inner.right, mayBeBigInt)
       : ts.isPrefixUnaryExpression(inner) || ts.isPostfixUnaryExpression(inner)
         ? computesWithBigInt(inner.operand, mayBeBigInt)
         : mayBeBigInt(inner);
-    computedWithBigInt.set(inner, found);
+    answers.set(inner, found);
   }
   return found;
 }

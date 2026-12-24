@@ -17,8 +17,8 @@ import { derivedConstructorPrototype } from "../src/runtime/wasmgc/values/builti
 import { buildPrimitiveWrapperDataDefinition } from "../src/runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import { buildLinkConstructorHeritageDefinition } from "../src/runtime/wasmgc/values/source-function-object-bodies.js";
 import { buildStringOwnKeysDefinition } from "../src/runtime/wasmgc/values/string-own-keys-body.js";
-import type { Instr } from "../src/wasm/model/instructions.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
+import { NO_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import type { FieldDef } from "../src/wasm/model/module-records.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 
@@ -59,7 +59,7 @@ const operands = <T extends object>(known: Partial<T>): T =>
   new Proxy(known, {
     get: (target, key) => (key in target ? target[key as keyof T] : String(key).startsWith("throw") ? () => [] : 1),
   }) as T;
-type Body = (firstSlot: number) => Instr[];
+type Body = (firstSlot: number) => NeutralInstr[];
 
 const BODIES: Readonly<Record<string, Body>> = {
   "date-time": (slot) => readRealmDateTime(CARRIER, slot).body,
@@ -131,7 +131,7 @@ const BODIES: Readonly<Record<string, Body>> = {
 
 function ofCarrier<T extends { readonly firstSlot: number }>(
   type: keyof T,
-  bodies: Readonly<Record<string, (d: T) => { readonly body: Instr[] }>>,
+  bodies: Readonly<Record<string, (d: T) => { readonly body: NeutralInstr[] }>>,
 ): Record<string, Body> {
   return Object.fromEntries(
     Object.entries(bodies).map(([name, build]) => [
@@ -141,13 +141,17 @@ function ofCarrier<T extends { readonly firstSlot: number }>(
   );
 }
 
-/** The body's instructions in order, with the ordinary fields' end `slot` taken off each slot access. */
-function relative(body: Instr[], slot: number): { instructions: string[]; slots: number } {
+/**
+ * The body's instructions in order, with the ordinary fields' end `slot` taken off each slot access, and without the
+ * nulls of a new object's optional fields (#8385, #8482), one for each field it has more.
+ */
+function relative(body: NeutralInstr[], slot: number): { instructions: string[]; slots: number } {
   let slots = 0;
   const instructions: string[] = [];
   walkInstructions(body, (instr) => {
-    const access = (instr.op === "struct.get" || instr.op === "struct.set") && instr.typeIdx === CARRIER;
-    const offset = access ? instr.fieldIdx - slot : -1;
+    if (instr.op === "object.null" && instr.type === NO_OBJECT) return;
+    const access = (instr.op === "record.get" || instr.op === "record.set") && instr.type === CARRIER;
+    const offset = access ? instr.field - slot : -1;
     if (offset >= 0) slots++;
     instructions.push(offset >= 0 ? `${instr.op} slot ${offset}` : instr.op);
   });
@@ -156,9 +160,9 @@ function relative(body: Instr[], slot: number): { instructions: string[]; slots:
 
 describe("slot accesses follow the ordinary object's field count (#8480)", () => {
   it.each(Object.keys(BODIES))("%s", (name) => {
-    const [six, eight] = [6, 8].map((slot) => relative(BODIES[name]!(slot), slot));
-    expect(six!.slots).toBeGreaterThan(0);
-    expect(eight).toStrictEqual(six);
+    const [fewest, most] = [6, 8].map((slot) => relative(BODIES[name]!(slot), slot));
+    expect(fewest!.slots).toBeGreaterThan(0);
+    expect(most).toStrictEqual(fewest);
   });
 
   it.each([6, 8])("the link of a derived constructor copies all %i ordinary fields of its bag", (count) => {
@@ -168,7 +172,7 @@ describe("slot accesses follow the ordinary object's field count (#8480)", () =>
     });
     const copied: number[] = [];
     walkInstructions(buildLinkConstructorHeritageDefinition(kernel, 901).body, (instr) => {
-      if (instr.op === "struct.get" && instr.typeIdx === CARRIER) copied.push(instr.fieldIdx);
+      if (instr.op === "record.get" && instr.type === CARRIER) copied.push(instr.field);
     });
     expect(copied).toStrictEqual(Array.from({ length: count }, (_, field) => field));
   });

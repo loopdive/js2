@@ -2,6 +2,7 @@
 
 import { ts } from "../../ts-api.js";
 import { occurrenceIsWriteTarget } from "../../shared/binding-writes.js";
+import { moduleRequests, type RequestsModule } from "./module-requests.js";
 
 /**
  * (#8093) Export resolution over the program's own modules (§16.2.1.6.3 ResolveExport), the one answer the call graph,
@@ -54,7 +55,8 @@ export interface ModuleExports {
   /**
    * `module`'s initializer runs before any other module's code that reads its bindings: it is on no import cycle and
    * no module on one imports it, directly or not, so its own prologue may create them. A module that imports no other
-   * counts too, although one on a cycle may import it: this path evaluates it before every module that does (#8616).
+   * counts too, although one on a cycle may import it: it runs before every module that does, and a read by a function
+   * such a module's own imports called earlier is refused (#8828, `early-module-reads.ts`).
    */
   initializesBeforeItsReaders(module: ts.SourceFile): boolean;
   /** Whether `module` imports itself, so that code of it may read its bindings under other names. */
@@ -96,11 +98,9 @@ export function createModuleExports(
     if (resolution === undefined) byName.set(name, (resolution = resolveExport(checker, moduleOf, module, name)));
     return resolution;
   };
-  // The evaluation order follows a type-only import too (`analyzeMultiSource`), so a cycle through one counts.
-  const countsAsRequest = (): boolean => true;
   let graph: ImportGraph | undefined;
   const imports = (): ImportGraph =>
-    (graph ??= importGraph(sourceFiles, moduleOf, countsAsRequest, resolvedDependencies));
+    (graph ??= importGraph(sourceFiles, moduleOf, moduleRequests(checker), resolvedDependencies));
   let early: ReadonlySet<ts.SourceFile> | undefined;
   const importsOf = (module: ts.SourceFile): readonly ts.SourceFile[] => imports().get(module)!;
   const mayRunBeforeItsImports = (module: ts.SourceFile): boolean =>
@@ -144,7 +144,7 @@ function importedName(binding: ts.ImportClause | ts.ImportSpecifier): string {
 }
 
 export type ResolvedDependencies = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
-/** The program modules each module imports or re-exports from, itself included. */
+/** The program modules each module requests (`moduleRequests`), itself included. */
 type ImportGraph = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
 export type ModuleOf = (specifier: ts.Expression | undefined) => ts.SourceFile | undefined;
 export type ModuleRequest = ts.ImportDeclaration | ts.ExportDeclaration;
@@ -152,11 +152,10 @@ export type ModuleRequest = ts.ImportDeclaration | ts.ExportDeclaration;
 export const isModuleRequest = (statement: ts.Statement): statement is ModuleRequest =>
   ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement);
 
-/** `requestsModule`: which of the statements that name a module count. */
 export function importGraph(
   sourceFiles: readonly ts.SourceFile[],
   moduleOf: ModuleOf,
-  requestsModule: (statement: ModuleRequest) => boolean,
+  requestsModule: RequestsModule,
   resolvedDependencies: ResolvedDependencies | undefined,
 ): ImportGraph {
   return new Map(

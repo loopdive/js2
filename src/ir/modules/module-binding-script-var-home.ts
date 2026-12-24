@@ -43,6 +43,7 @@ import {
 } from "./module-bindings.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { moduleDeclares } from "./module-declares.js";
+import { programParts } from "../realm-library/program-parts.js";
 import type { ModuleExports } from "./module-export-resolution.js";
 
 /** The types a `let`/`const` has a typed global for: none for a union of them, a BigInt or (#8769) a string. */
@@ -72,7 +73,8 @@ export function irOwnedScriptVarHome(
   storesDynamic?: (declaration: ts.VariableDeclaration) => boolean,
   entrySource?: ts.SourceFile,
 ): (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined {
-  const soleSource = startupSources.length === 1 ? startupSources[0] : undefined;
+  // (#8373) A realm library is the sole source of its own part, and leaves the program's sole source the sole one.
+  const soleSources = new Set(programParts(startupSources).flatMap((part) => (part.length === 1 ? part : [])));
   const presentsExports =
     storesDynamic !== undefined && entrySource !== undefined && entryExportsOnlyLocalBindings(checker, entrySource);
   // (#7715, #8569) Such a module's initializer runs before any importer can call back into it. Importers read the same
@@ -81,7 +83,7 @@ export function irOwnedScriptVarHome(
     const source = declaration.getSourceFile();
     const binding = checker.getSymbolAtLocation(declaration.name);
     return (
-      source === soleSource ||
+      soleSources.has(source) ||
       (initializesBeforeItsReaders(source) &&
         binding !== undefined &&
         (presentsExports || !sourceModuleExportsSymbol(source, binding, checker)))

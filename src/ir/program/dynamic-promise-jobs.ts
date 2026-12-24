@@ -16,12 +16,12 @@ import {
   type AbstractFunction,
   type PromiseAbstractFunction,
 } from "../../shared/contracts/promise-members.js";
-import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_BIND } from "../core/closure-invocation-callables.js";
+import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { seedBoundFunction } from "./dynamic-function-methods.js";
+import { anonymousBuiltin } from "./dynamic-function-methods.js";
 import {
   argumentCount,
   argumentOf,
@@ -60,18 +60,8 @@ export function promiseFunction(
   state: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {
-  const { id, length } = typeof kind === "string" ? PROMISE_ABSTRACT_FUNCTIONS[kind] : kind;
-  const [absent, target, bindings, name, nameValue, count] = Array.from({ length: 6 }, b.fresh);
-  return [
-    b.intrinsic(instr, "js.value.undefined", [], absent),
-    ...b.realmIntrinsic(id, target),
-    ...vectorOf(b, [absent, ...state], bindings),
-    closureCall(IR_CLOSURE_BIND, [target, bindings], result),
-    b.text("", name),
-    carried(name, nameValue),
-    numberConst(length, count),
-    ...seedBoundFunction(b, result, nameValue, count),
-  ];
+  const builtin = typeof kind === "string" ? PROMISE_ABSTRACT_FUNCTIONS[kind] : kind;
+  return anonymousBuiltin(b, instr, builtin, state, result);
 }
 
 /**
@@ -195,10 +185,9 @@ function reactionJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId, st
   const [offset, position, handler, fulfilled, isFulfilled, absent] = Array.from({ length: 6 }, b.fresh);
   const settle = settlement(b, instr, resolve.value, reject.value);
   const unhandled = b.holds(instr, handler, ["undefined"]);
-  // (#8333) Only an Await's reaction has no capability, so only a program with an async function asks.
-  const withoutCapability = holdsFamily(b.program, "asyncFunction")
-    ? b.holds(instr, resolve.value, ["undefined"])
-    : undefined;
+  // (#8333) Only an Await's reaction has no capability, so only a program with an async function or generator asks.
+  const awaits = holdsFamily(b.program, "asyncFunction") || holdsFamily(b.program, "asyncGenerator");
+  const withoutCapability = awaits ? b.holds(instr, resolve.value, ["undefined"]) : undefined;
   return [
     ...reaction.instrs,
     ...argument.instrs,

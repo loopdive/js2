@@ -4,7 +4,7 @@ title: "Prepared path: import(), its options, and import.meta"
 status: done
 sprint: current
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 priority: medium
 horizon: l
 feasibility: hard
@@ -32,7 +32,7 @@ Measured 2026-12-23 on main `6e143a4f4e`, Prepared path, standalone, the 502 pos
 `language/module-code/import-attributes` without the `import.defer` and `import.source` proposals: 23 pass, 455 do not
 compile, 24 fail. The first gap is `ImportKeyword` (about 280 files).
 
-Stacked on #8722's branch, which holds #8162's namespace objects: `import()` answers that object.
+It builds on #8722 and on #8162's namespace objects, both on main since 2026-12-24: `import()` answers that object.
 
 ## Implementation Plan
 
@@ -115,6 +115,6 @@ Findings of a fresh reviewer on `db2c55de50`, 2026-12-23, each answered with a t
 4. **`import.meta` answered `undefined` in some forms.** Destructuring, `in`, a computed key, spread and `for-in` are
    refused like `import.meta.url`; a static key Node does not define is answered.
 5. **An entry that throws still loads its modules.** Under known limits.
-6. **Two import graphs.** `importGraph` and `reachable` are the one builder, which takes the `moduleOf` and the statements
-   that count. The cycle analysis counts a type-only import, as the evaluation order of this base does. #8828 on main has
-   one predicate for both (`moduleRequests`), which goes in here when main is merged.
+6. **Two import graphs.** `importGraph` and `reachable` are the one builder, and `moduleRequests` (#8828) the one answer
+   to which statements request a module. An evaluation calls the inits of the modules it requests depth first in source
+   order, as `moduleEvaluationOrder` does at startup; a test runs one graph both ways.

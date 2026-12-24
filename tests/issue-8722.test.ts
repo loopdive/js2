@@ -131,7 +131,9 @@ describe("#8722 top-level await", { timeout: 240_000 }, () => {
     const using = "await using x = { [Symbol.dispose]() {} };";
     const heads = ["for (await using x of [null]);", "for (await using x = null; ; ) break;"];
     for (const code of [`{ ${using} }`, `await 0; { ${using} }`, `await (async () => { ${using} })();`, ...heads])
-      expect(await modulesRefusal({ "entry.mjs": code })).toContain("'await using' declaration in <module-init>");
+      expect(await modulesRefusal({ "entry.mjs": code })).toContain(
+        "'await using' declaration without a scope that disposes it in <module-init>",
+      );
     expect(await modulesRefusal({ "entry.mjs": "var out = await 2 ** 2;" })).toContain("exponentiation expression");
   });
 });

@@ -12,20 +12,27 @@
 //
 // (#8333) An async function's body is such a unit too, a coroutine: each `await` suspends its frame with the awaited
 // value, and its closure answers the promise AsyncFunctionStart makes for it (`IR_DYN_ASYNC_START`), which resumes
-// the frame as the awaited promises settle (`dynamic-async-functions.ts`).
+// the frame as the awaited promises settle (`dynamic-async-functions.ts`). (#8386) So is an async generator's, whose
+// frame suspends at each `yield` too, and whose closure answers an object of its own over that coroutine
+// (`dynamic-async-generators.ts`).
 
-import { IR_DYN_ASYNC_START } from "../../shared/contracts/async-function-helper.js";
-import { ts } from "../../ts-api.js";
+import {
+  IR_DYN_ASYNC_GENERATOR_START,
+  IR_DYN_ASYNC_REJECTED,
+  IR_DYN_ASYNC_START,
+} from "../../shared/contracts/async-function-helper.js";
+import type { ts } from "../../ts-api.js";
 import type { ArgumentsFrame } from "../functions/arguments-object.js";
 import { unframedGeneratorBody } from "./async-linear-prepare.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef, irUnitFuncRef } from "../callable-bindings.js";
 import { heldType } from "../functions/closure-captures.js";
+import { bindInitializedCell } from "../functions/entry-lexical-cells.js";
 import type { ScopeBinding } from "../from-ast.js";
 import { isFrameViewed } from "../core/frame-forms.js";
 import { liftSourceBody, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
-import { isClassGeneratorMethod } from "./generator-selection.js";
+import { asyncEntryCanThrow, isClassFrameMethod } from "./generator-selection.js";
 import { demoteToLegacy } from "../outcomes.js";
 
 /**
@@ -39,6 +46,8 @@ interface EntryValue {
   readonly value: IrValueId;
   readonly slot: boolean;
   readonly held?: IrType;
+  /** (#8477) The cell that says whether the binding of the entry before this one, of the same name, is initialized. */
+  readonly initialized?: true;
 }
 
 /** The slice of the closure body's lowering context the generator start reads. */
@@ -62,16 +71,22 @@ export interface GeneratorBodyLowering<C extends GeneratorClosureContext> {
   storeSlot(binding: EntryValue, cx: C): void;
   /** The source body, in the body unit: a statement list, or (#8333) an async arrow's concise body. */
   lowerBody(cx: C): void;
-  /** (#8333) An async function's: the closure returns the promise its body unit's coroutine settles. */
-  readonly async?: true;
+  readonly kind: FrameKind;
 }
+
+/**
+ * What the closure answers over its body unit's frame: a generator object, (#8333) an async function's promise or
+ * (#8386) an async generator object. The last two resume the frame from a driver, as a coroutine.
+ */
+export type FrameKind = "generator" | "async-function" | "async-generator";
 
 /**
  * End the closure or unit of a generator expression, (#8125) declaration or (#8124) method, whose entry `cx` has bound,
  * with `return body(F, ...entry, ...argumentsFrame)`: `F` is the function object, `entry` the value of every entry
  * binding, followed by the argument values captured before suspension. A binding that holds `self` (a named expression's
  * own name; a declaration or class method has none) is `F` in the body. (#8722) A module's binding stays in its home,
- * which the body unit reaches too. (#8333) An async function's returns the promise its body unit's coroutine settles.
+ * which the body unit reaches too. (#8333, #8386) `lowering.kind` says what a coroutine's closure returns instead
+ * ({@link FrameKind}).
  */
 export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   self: IrValueId | undefined,
@@ -93,12 +108,17 @@ export function startGeneratorBody<C extends GeneratorClosureContext>(
   const transfer = generatorArguments(cx);
   const selfNames: string[] = [];
   const entry: EntryValue[] = [];
+  const passView = (name: string, value: IrValueId, type: IrType, initialized?: true): void => {
+    const view = cx.builder.emitCoerceToExternref(value, true);
+    entry.push({ name, type: cx.builder.typeOf(view), value: view, slot: false, held: type, initialized });
+  };
   const homes: [string, ScopeBinding][] = [];
   for (const [name, binding] of cx.scope) {
     if (binding.kind === "local" && binding.value === self) selfNames.push(name);
     else if (binding.kind === "local" && isFrameViewed(binding.type)) {
-      const view = cx.builder.emitCoerceToExternref(binding.value, true);
-      entry.push({ name, type: cx.builder.typeOf(view), value: view, slot: false, held: binding.type });
+      passView(name, binding.value, binding.type);
+      const initialized = binding.entry?.initialized;
+      if (initialized !== undefined) passView(name, initialized, cx.builder.typeOf(initialized), true);
     } else if (binding.kind === "local") entry.push({ name, type: binding.type, value: binding.value, slot: false });
     else if (binding.kind === "slot") {
       const type = heldType(binding)!;
@@ -135,16 +155,12 @@ export function startGeneratorBody<C extends GeneratorClosureContext>(
         if (binding.slot) lowering.storeSlot(received, bodyCx);
         else {
           const value = binding.held ? builder.emitFrameHeld(received.value, binding.held) : received.value;
-          scope.set(binding.name, { kind: "local", value, type: binding.held ?? binding.type });
+          if (binding.initialized) bindInitializedCell(binding.name, value, scope);
+          else scope.set(binding.name, { kind: "local", value, type: binding.held ?? binding.type });
         }
       });
-      // A coroutine is no object a program reads: its frame starts from a null-prototype object, so that the frame's
-      // object is made without the read of `prototype` a generator function's is made with (§27.5.3.1).
-      builder.emitGenStart(
-        lowering.async
-          ? builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], irVal({ kind: "externref" }))!
-          : fn,
-      );
+      if (lowering.kind === "generator") builder.emitGenStart(fn);
+      else emitCoroutineStart(builder);
       lowering.lowerBody(bodyCx);
     },
   );
@@ -152,22 +168,41 @@ export function startGeneratorBody<C extends GeneratorClosureContext>(
   if (unframed) demoteToLegacy("body-shape-rejected", `ir/from-ast: ${name}: ${unframed}`);
   const call = [functionObject, ...entry.map((binding) => binding.value), ...transfer.values];
   const generator = cx.builder.emitCall(irUnitFuncRef(body), call, irDynamic())!;
-  return lowering.async
-    ? cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_START), [generator], irDynamic())!
-    : generator;
+  const start = (helper: string, args: readonly IrValueId[]) =>
+    cx.builder.emitCall(irRuntimeFuncRef(helper), args, irDynamic())!;
+  if (lowering.kind === "generator") return generator;
+  return lowering.kind === "async-function"
+    ? start(IR_DYN_ASYNC_START, [generator])
+    : start(IR_DYN_ASYNC_GENERATOR_START, [functionObject, generator]);
 }
 
 /**
- * (#8333) An async function's entry runs before its coroutine starts, so a throw of its parameter binding (a default's
- * initializer, a pattern's read) would leave the call where §27.7.5.1 rejects the promise: such a function refuses by
- * name until its binding runs in the coroutine.
+ * Start the frame of a coroutine. It is no object a program reads, so its frame starts from a null-prototype object:
+ * the frame's object is made without the read of `prototype` a generator function's is made with (§15.5.2).
  */
-export function refuseThrowingAsyncEntry(parameters: readonly ts.ParameterDeclaration[], name: string): void {
-  if (parameters.some((parameter) => parameter.initializer !== undefined || !ts.isIdentifier(parameter.name)))
-    demoteToLegacy(
-      "body-shape-rejected",
-      `ir/from-ast: an async function whose parameter binding can throw must reject its promise (${name})`,
-    );
+export function emitCoroutineStart(builder: IrFunctionBuilder): void {
+  builder.emitGenStart(
+    builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], irVal({ kind: "externref" }))!,
+  );
+}
+
+/**
+ * Run `bind`, the parameter binding of `fn`'s entry. (#8421) No `await` can suspend it, so an async function's runs before
+ * its coroutine starts, but its throw rejects the function's promise (§15.8.4, §15.9.3) instead of leaving the call; a
+ * generator's, sync or async, does leave it (§15.5.2, §15.6.2), as any other function's does.
+ */
+export function bindFrameEntry(fn: ts.Node, builder: IrFunctionBuilder, bind: () => void): void {
+  if (!asyncEntryCanThrow(fn)) {
+    bind();
+    return;
+  }
+  const payloadSlot = builder.declareSlot("__entry_error", { kind: "externref" });
+  const body = builder.collectBodyInstrs(bind);
+  const caught = builder.collectBodyInstrs(() => {
+    const error = builder.emitSlotReadAs(payloadSlot, irDynamic());
+    builder.emitEarlyReturn(builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_REJECTED), [error], irDynamic()));
+  });
+  builder.emitTry({ body, catchClause: { payloadSlot, body: caught } });
 }
 
 /** Capture at invocation, never at next(). The body has its own SSA
@@ -200,7 +235,7 @@ function generatorArguments(cx: GeneratorClosureContext) {
   return { values, restore };
 }
 
-/** (#8124) A class generator method's leading parameter, its function object (`leadingFunctionObject`). */
+/** (#8124, #8364) A class generator or async method's leading parameter, its function object (`leadingFunctionObject`). */
 export function leadingFunctionObject(fn: ts.Node, builder: IrFunctionBuilder): IrValueId | undefined {
-  return isClassGeneratorMethod(fn) ? builder.addParam("__function", irDynamic()) : undefined;
+  return isClassFrameMethod(fn) ? builder.addParam("__function", irDynamic()) : undefined;
 }

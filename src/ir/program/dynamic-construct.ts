@@ -8,22 +8,23 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { taggedArity } from "../core/closure-invocation-callables.js";
+import { isTypedArrayFamily } from "./builtin-prototype-keys.js";
 import { inCarrierForm } from "./dynamic-carrier-types.js";
 import { constructValue, whereSourceClosure, type Construct } from "./dynamic-function-operations.js";
 import { constructHeldThroughValue, constructsByIdentity } from "./dynamic-held-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { proxyInvoke } from "./dynamic-proxy-invocation.js";
+import { constructThroughProxies } from "./dynamic-proxy-invocation.js";
+import { mayBeProxy } from "./proxy-target-checks.js";
 import { realmConstructorOf } from "./dynamic-realm-calls.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue } from "./dynamic-typed-array.js";
 import { CARRIER, type Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
-import { sharedConversionCall, type SharedFunction } from "./to-primitive-variants.js";
+import { sharedCall, type SharedFunction } from "./shared-function-family.js";
+import { CONSTRUCT_HELPER } from "./to-primitive-variants.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 
-/** The helper symbol of the shared function that constructs with so many arguments: the callee, then the arguments. */
-const CONSTRUCT_HELPER = "__ir_construct:";
 export const isConstructHelper = (symbol: string): boolean => taggedArity(symbol, CONSTRUCT_HELPER) !== undefined;
 
 /**
@@ -42,7 +43,7 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   const { callee, args } = instr;
   const result = instr.result!;
   const ctor = realmConstructorOf(callee, b.definitions);
-  if (ctor !== undefined && !(ctor.family === "typedArray" && callsShared(b, args, true)))
+  if (ctor !== undefined && !(isTypedArrayFamily(ctor.family) && callsShared(b, args, true)))
     return dynamicRealmConstruction(b, instr, ctor, args);
   b.kinds.learn(result, b.functionOperations.objects);
   const ofSource = constructValue(b.functionOperations, instr, callee, args, candidate);
@@ -51,7 +52,7 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   if (!callsShared(b, args, onlyTypedArray) || (candidate !== undefined && !beyondSource))
     return generalConstruct(b, instr, ofSource);
   const symbol = CONSTRUCT_HELPER + args.length;
-  const shared: Arm = (r) => [sharedConversionCall(instr, symbol, [callee, ...args], r, CARRIER)];
+  const shared: Arm = (r) => [sharedCall(instr, symbol, [callee, ...args], r, CARRIER)];
   if (candidate === undefined) return shared(result);
   // The layout test takes any value, and spares the named function the tests of the realm's constructors.
   return whereSourceClosure(b.functionOperations, callee, ofSource, shared)(result);
@@ -66,7 +67,6 @@ export function constructFunction(b: ObjectStaticBuilders, call: Call): IrInstr[
 
 const mayBeTypedArray = (b: ObjectStaticBuilders, callee: IrValueId): boolean =>
   holdsFamily(b.program, "typedArray") && b.kinds.kindsOf(callee).includes("function");
-const mayBeProxy = (b: ObjectStaticBuilders, callee: IrValueId): boolean => b.kinds.kindsOf(callee).includes("proxy");
 
 /**
  * Whether a site calls the shared function. A TypedArray's construction is long only from an object (`fromObject`), so
@@ -91,15 +91,6 @@ function generalConstruct(b: ObjectStaticBuilders, instr: Construct, ofSource: A
       mayBeTypedArray(b, callee)
         ? (r) => constructTypedArrayThroughValue(b, { ...instr, result: r }, ofSource)
         : ofSource,
-    );
-  if (!mayBeProxy(b, callee)) return unproxied(instr.result!);
-  return b.answeringProxies.splitKinds(
-    instr,
-    callee,
-    (kind) => kind === "proxy",
-    proxyInvoke(b, instr, callee, args),
-    () => (r) => unproxied(r).map(inCarrierForm),
-    instr.result!,
-    CARRIER,
-  );
+    ).map(inCarrierForm);
+  return constructThroughProxies(b, instr, callee, args, () => unproxied)(instr.result!);
 }

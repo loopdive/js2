@@ -78,13 +78,21 @@ it(
 );
 
 it(
-  "a proxy that lists its keys aborts by name",
+  "a proxy lists its properties by its traps",
   async () => {
-    await abortsAtRunTime(
-      `Object.entries(new Proxy({}, { ownKeys: function () { return []; } }));`,
-      runnerOptions(),
-      "call of a Proxy",
-    );
+    await agrees(`
+    var log = "";
+    var target = { a: 1, b: 2 };
+    target[Symbol.iterator] = 3;
+    var traced = new Proxy(target, {
+      ownKeys: function (t) { log += "k"; return Reflect.ownKeys(t); },
+      getOwnPropertyDescriptor: function (t, k) { log += "d" + String(k); return Reflect.getOwnPropertyDescriptor(t, k); },
+      get: function (t, k) { log += "g" + String(k); return t[k]; },
+    });
+    var out = Object.entries(traced).join("|") + Object.values(new Proxy({ x: 5 }, {})).join("|") + log;
+    log = "";
+    out += Object.keys({ ...traced }).join() + Object.values(Object.assign({}, traced)).join() + log;
+  `);
   },
   SLOW,
 );

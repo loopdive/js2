@@ -9,15 +9,16 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { selectInto, type Iteration } from "./dynamic-array-callback.js";
-import { indexKey, requireInBounds } from "./dynamic-array-like.js";
+import { requireInBounds } from "./dynamic-array-like.js";
 import { indexLoop, readSlot } from "./dynamic-index-loop.js";
 import { relativeRange } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { copyElements, setTypedArrayElement, whereAny } from "./dynamic-typed-array-elements.js";
+import { unlessFollowing, withinLength } from "./dynamic-typed-array-resize.js";
 import { typedArraySpeciesCreate } from "./dynamic-typed-array-species.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { carried, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
 /** %TypedArray%.prototype.map (§23.2.3.19): the new TypedArray of the length, then each element's answer Set. */
 export const typedArrayMap: Iteration = (b, instr, v, length, result) => {
@@ -26,12 +27,8 @@ export const typedArrayMap: Iteration = (b, instr, v, length, result) => {
     ...v.start,
     ...typedArraySpeciesCreate(b, instr, v.object, length, target),
     ...indexLoop(b, "map index", v.zero, length, (index) => {
-      const [key, value, mapped] = [b.fresh(), b.fresh(), b.fresh()];
-      return [
-        ...indexKey(b, index, key),
-        ...v.call(index, key, value, mapped),
-        ...setTypedArrayElement(b, instr, target, index, mapped),
-      ];
+      const [value, mapped] = [b.fresh(), b.fresh()];
+      return [...v.call(index, value, mapped), ...setTypedArrayElement(b, instr, target, index, mapped)];
     }),
     carried(target, result),
   ];
@@ -59,7 +56,7 @@ export const typedArrayFilter: Iteration = (b, instr, v, length, result) => {
 /**
  * %TypedArray%.prototype.slice (§23.2.3.26) of the validated receiver: the relative range, the new TypedArray of its
  * count, (#8168) the TypeError where a conversion left the receiver out of bounds and the count is not 0, then each
- * element of the range Set at its offset.
+ * element of the range Set at its offset, (#8692) as many as a resized buffer leaves.
  */
 export const typedArraySlice =
   (b: ObjectStaticBuilders, call: BuiltinCall): Arm =>
@@ -71,13 +68,15 @@ export const typedArraySlice =
     } = call;
     const [length, target, zero] = [b.fresh(), b.fresh(), b.fresh()];
     const range = relativeRange(b, instr, start, end, length);
+    const left = withinLength(b, instr, receiver, range.to);
     return [
       realmCall("js.object.typed-array-count", [receiver], length),
       ...range.instrs,
       ...typedArraySpeciesCreate(b, instr, receiver, range.count, target),
       numberConst(0, zero),
       ...whereAny(b, range.count, requireInBounds(b, receiver)),
-      ...copyElements(b, instr, "slice index", receiver, [range.from, range.to], target, zero),
+      ...left.instrs,
+      ...copyElements(b, instr, "slice index", receiver, [range.from, left.end], target, zero),
       carried(target, r),
     ];
   };
@@ -85,7 +84,8 @@ export const typedArraySlice =
 /**
  * %TypedArray%.prototype.subarray (§23.2.3.29) of a TypedArray receiver: the relative range (over length 0 where it
  * is out of bounds, (#8168) as its buffer's view then throws), then the new TypedArray of the species on the
- * receiver's buffer, from the byte offset of the range's first element, of its count.
+ * receiver's buffer, from the byte offset of the range's first element, of its count, (#8692) which a receiver that
+ * follows its buffer's length leaves out where `end` is absent, so that the answer follows it too.
  */
 export const typedArraySubarray =
   (b: ObjectStaticBuilders, call: BuiltinCall): Arm =>
@@ -105,6 +105,9 @@ export const typedArraySubarray =
       realmCall("js.object.typed-array-byte-offset", [receiver, range.from], offset),
       b.intrinsic(instr, "js.number.box", [offset], boxedOffset),
       b.intrinsic(instr, "js.number.box", [range.count], boxedCount),
-      ...typedArraySpeciesCreate(b, instr, receiver, [buffer, boxedOffset, boxedCount], r),
+      ...unlessFollowing(b, call, end, {
+        following: (s) => typedArraySpeciesCreate(b, instr, receiver, [buffer, boxedOffset], s),
+        counted: (s) => typedArraySpeciesCreate(b, instr, receiver, [buffer, boxedOffset, boxedCount], s),
+      })(r),
     ];
   };

@@ -59,22 +59,24 @@ var out = kinds.join() + holder.C(2).length + new holder.C(1, 2).length;`,
   ],
 ])("%s", async (_name, source) => agreesWithNode(ID + source, false, runnerOptions()), SLOW);
 
-it.each([
-  [
-    "RegExp in a program that names `Symbol`",
-    `var match = Symbol.match; var out = typeof id(RegExp) + id(TypeError)("m").message;`,
-    `new (id(RegExp))("a");`,
-  ],
-  [
-    "TypeError in a program with its own `Symbol` binding",
-    `function own(Symbol) { return Symbol; } var out = own(typeof id(TypeError));`,
-    `id(TypeError)("m");`,
-  ],
-])(
-  "a constructor whose construction the program refuses is a value, and its construction the named abort: %s",
-  async (_name, held, constructed) => {
-    await agreesWithNode(ID + held, false, runnerOptions());
-    expect(await abortsAtRunTime(ID + held + constructed, runnerOptions())).toBe(ABORT);
+it(
+  "a RegExp is constructed through a value in a program that names `Symbol`",
+  async () =>
+    agreesWithNode(
+      ID +
+        `var match = Symbol.match; var out = typeof id(RegExp) + id(TypeError)("m").message + new (id(RegExp))("a").test("ba");`,
+      false,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+it(
+  "a constructor whose construction the program refuses is a value, and its construction the named abort: TypeError in a program with its own `Symbol` binding",
+  async () => {
+    const held = `${ID}function own(Symbol) { return Symbol; } var out = own(typeof id(TypeError));`;
+    await agreesWithNode(held, false, runnerOptions());
+    expect(await abortsAtRunTime(`${held}id(TypeError)("m");`, runnerOptions())).toBe(ABORT);
   },
   SLOW,
 );
@@ -99,7 +101,11 @@ var out = [new Error("m", proxy).cause, log.join("-"), new Error("m", f).cause,
 );
 
 it(
-  "Date without `new` ends at its named abort: its answer needs Date.prototype.toString",
-  async () => expect(await abortsAtRunTime(`${ID}var out = id(Date)(0);`, runnerOptions())).toBe(ABORT),
+  "Date without `new` answers the frozen clock's string (#8297) and ignores its arguments",
+  async () => {
+    const source = (check: string) => `${ID}var s = id(Date)(5); if (!(${check})) throw 1; var out = "ran";`;
+    await agreesWithNode(source(`typeof s === "string"`), false, runnerOptions());
+    await agreesWithNode(source(`id(Date)(2000, 1) === new Date().toString()`), false, runnerOptions());
+  },
   SLOW,
 );

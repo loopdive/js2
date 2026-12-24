@@ -10,7 +10,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { emitThrowTypeErrorAlways, type TypeErrorMaker } from "../realm/throw-type-error.js";
-import type { CarrierReference } from "./object-environment.js";
+import type { CarrierReference } from "./reference-forms.js";
 
 /** What an immutable binding's reference lowers through; `read` is the ordinary read, as a dynamic value. */
 interface ImmutableReferenceHost {
@@ -25,7 +25,7 @@ interface ImmutableReferenceHost {
  * SetMutableBinding (§9.1.1.1.5): a ReferenceError before the initialization, by the binding's read, then a TypeError.
  * An import and a function expression's own name are always initialized (whatever the state of the binding an import
  * names, §9.1.1.5.5), and a sloppy write to the latter does nothing. (#8660) So is a constant of the global object,
- * whose write is that object's failing [[Set]] (§6.2.5.6 step 3.c).
+ * whose write is that object's failing [[Set]] (§6.2.5.6 step 3.c), which sloppy code ignores as well.
  */
 export function immutableReference(id: ts.Identifier, host: ImmutableReferenceHost): CarrierReference | undefined {
   const binding = immutableBindingOf(id);

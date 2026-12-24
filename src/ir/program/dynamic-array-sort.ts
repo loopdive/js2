@@ -13,18 +13,18 @@ import {
   arrayLikeElements,
   deleteOrThrow,
   emptyArray,
-  getIndex,
-  indexKey,
   presentElement,
   setOrThrow,
   STRING_ELEMENTS,
   type ElementsOf,
 } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { INDEX, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { mergeSort, type SortAfter } from "./dynamic-merge-sort.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { type Arm, i32Const } from "./dynamic-value-chains.js";
+import { holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 
 /** What tells the two sorts apart. */
@@ -67,7 +67,7 @@ const sortOf =
     const byDefault = order.byDefault(b, instr);
     if (comparefn === undefined) return elements.receive(sorted(byDefault), result, STRING_ELEMENTS);
     const absent = b.holds(instr, comparefn, ["undefined"]);
-    const callable = b.holds(instr, comparefn, ["function"]);
+    const callable = b.callable(instr, comparefn);
     const valid = b.fresh();
     const compared: SortAfter = (x, y, after) => [
       b.branch(
@@ -109,8 +109,7 @@ function sortedElements(
   const listed = b.slot("sort item count", INDEX);
   const append = (value: IrValueId): IrInstr[] => appendAt(b, listed, list, value);
   const collect = (index: IrValueId): IrInstr[] => {
-    const key = b.fresh();
-    if (order.skipsHoles) return [...indexKey(b, index, key), ...presentElement(b, object, key, append)];
+    if (order.skipsHoles) return presentElement(b, object, index, append);
     const value = b.fresh();
     return [...getIndex(b, object, index, value), ...append(value)];
   };
@@ -129,17 +128,10 @@ const inPlace: Placing = (b, instr, order, object, length, after) => (r) => {
   const list = b.fresh();
   const { zero, count, sorted, instrs } = sortedElements(b, instr, order, object, length, after, list);
   const writeBack = (index: IrValueId): IrInstr[] => {
-    const [key, value] = [b.fresh(), b.fresh()];
-    return [
-      ...indexKey(b, index, key),
-      ...getIndex(b, sorted, index, value),
-      ...setOrThrow(b, "sort", object, key, value),
-    ];
+    const value = b.fresh();
+    return [...getIndex(b, sorted, index, value), ...setOrThrow(b, "sort", object, index, value)];
   };
-  const removeHole = (index: IrValueId): IrInstr[] => {
-    const key = b.fresh();
-    return [...indexKey(b, index, key), ...deleteOrThrow(b, "sort", object, key)];
-  };
+  const removeHole = (index: IrValueId): IrInstr[] => deleteOrThrow(b, "sort", object, index);
   return [
     ...emptyArray(b, list),
     ...instrs,
@@ -218,11 +210,34 @@ const ARRAY_ORDER: SortOrder = {
 
 /**
  * CompareTypedArrayElements (§23.2.4.7): by default numeric, NaN after every other Number and -0 before +0, as
- * `x > y`, or `x` NaN and `y` not, or `x` equal to `y` with `1 / x > 1 / y` (only +0 after -0).
+ * `x > y`, or `x` NaN and `y` not, or `x` equal to `y` with `1 / x > 1 / y` (only +0 after -0). (#8653) Two BigInts
+ * have no comparison yet: the run-time abort.
  */
 const TYPED_ARRAY_ORDER: SortOrder = {
   skipsHoles: false,
-  byDefault: (b, instr) => (x, y, after) => {
+  byDefault: (b, instr) => {
+    const numeric = numericOrder(b, instr);
+    if (!holdsFamily(b.program, "bigintArray")) return numeric;
+    return (x, y, after) => {
+      const bigint = b.fresh();
+      return [
+        ...b.anyKind(instr, ["bigint"], x, bigint),
+        b.branch(
+          bigint,
+          (r) => b.abortAs(instr, "%TypedArray%.prototype.sort of BigInts without a comparator", r, BOOLEAN),
+          (r) => numeric(x, y, r),
+          after,
+          BOOLEAN,
+        ),
+      ];
+    };
+  },
+};
+
+/** The default order of two Number elements. */
+const numericOrder =
+  (b: ObjectStaticBuilders, instr: IrInstr): SortAfter =>
+  (x, y, after) => {
     const [nx, ny, greater, xNaN, yNaN, yNumber, nanAfter, equal, one, xInverse, yInverse, inverseGreater] = Array.from(
       { length: 12 },
       b.fresh,
@@ -245,8 +260,7 @@ const TYPED_ARRAY_ORDER: SortOrder = {
       booleanOf("i32.or", greater, nanAfter, either),
       booleanOf("i32.or", either, signAfter, after),
     ];
-  },
-};
+  };
 
 /** Array.prototype.sort over any array-like. */
 export const arraySort = (elementsOf: ElementsOf) => sortOf("sort", elementsOf, ARRAY_ORDER, inPlace);

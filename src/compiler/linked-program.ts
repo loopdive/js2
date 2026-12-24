@@ -13,7 +13,6 @@ import type { MultiTypedAST } from "../checker/index.js";
 import {
   literalModuleOf,
   programDynamicImports,
-  requestsAtRunTime,
   type LoadError,
   type UnlinkedModules,
 } from "../ir/modules/dynamic-imports.js";
@@ -24,6 +23,7 @@ import {
   type ModuleOf,
   type ModuleRequest,
 } from "../ir/modules/module-export-resolution.js";
+import { moduleRequests, type RequestsModule } from "../ir/modules/module-requests.js";
 import { ts } from "../ts-api.js";
 import { detectEarlyErrors } from "./early-errors/index.js";
 import { repeatedModuleName } from "./early-errors/module-names.js";
@@ -46,7 +46,11 @@ export function linkedProgram(ast: MultiTypedAST): LinkedProgram {
   const { checker, sourceFiles, entryFile: entrySource } = ast;
   const { deferred, targets } = programDynamicImports({ checker, sourceFiles, entrySource });
   if (deferred.size === 0) return { ast, unlinked: new Map() };
-  const requests = { moduleOf: literalModuleOf(checker, sourceFiles), modules: deferred };
+  const requests: Requests = {
+    moduleOf: literalModuleOf(checker, sourceFiles),
+    requestsModule: moduleRequests(checker),
+    modules: deferred,
+  };
   const moduleExports = createModuleExports(checker, sourceFiles);
   const textErrors = new Map([...deferred].map((module) => [module, textError(ast, module)]));
   const failed = new Map<ts.SourceFile, Failure>();
@@ -92,6 +96,7 @@ function textError({ syntacticDiagnostics }: MultiTypedAST, module: ts.SourceFil
 /** How the modules that only an `import()` reaches request others. */
 interface Requests {
   readonly moduleOf: ModuleOf;
+  readonly requestsModule: RequestsModule;
   readonly modules: ReadonlySet<ts.SourceFile>;
 }
 
@@ -110,7 +115,7 @@ function firstFailure(
   const own = failureOf(module);
   if (own) return own;
   for (const statement of module.statements) {
-    if (!isModuleRequest(statement) || !statement.moduleSpecifier || !requestsAtRunTime(statement)) continue;
+    if (!isModuleRequest(statement) || !statement.moduleSpecifier || !requests.requestsModule(statement)) continue;
     const requested = requests.moduleOf(statement.moduleSpecifier);
     const failure = requested ? firstFailure(requests, requested, failureOf, visited) : missingModule(statement);
     if (failure) return failure;

@@ -28,7 +28,7 @@ export function emitVecInstr<S>(instr: VecInstr, ctx: IrBodyLoweringContext<S>, 
       emitValue(instr.vec, out);
       emitter.emitVecDataPtr(vec, out);
       emitValue(instr.index, out);
-      emitter.emitElemGet(vec, out);
+      emitter.emitElemGet(vec, out, instr.inBounds);
       return;
     }
     case "vec.set": {
@@ -38,7 +38,7 @@ export function emitVecInstr<S>(instr: VecInstr, ctx: IrBodyLoweringContext<S>, 
       emitter.emitVecDataPtr(vec, out);
       emitValue(instr.index, out);
       emitValue(instr.newValue, out);
-      emitter.emitElemSet(vec, ensureVecElementScratch(vec.elementValType), out);
+      emitter.emitElemSet(vec, ensureVecElementScratch(vec.elementValType), out, instr.inBounds);
       return;
     }
     case "vec.set_length": {

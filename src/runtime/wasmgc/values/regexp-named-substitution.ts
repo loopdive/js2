@@ -1,23 +1,27 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { ReplaceFrame } from "./realm-regexp-replace.js";
 import { blockLoop, i32Const as int, ifEmpty as when, localGet as get, localSet as set } from "./emit-idioms.js";
 import { REGEXP_PREPARED_NAMES_FIELD } from "./regexp-carrier-layouts.js";
 
 /** GetSubstitution after a "$<". An unterminated token and an unnamed pattern preserve the literal text.
  * A complete token for an unknown or nonparticipating capture substitutes an empty string. */
-export function namedSubstitution(f: ReplaceFrame): Instr[] {
+export function namedSubstitution(f: ReplaceFrame): NeutralInstr[] {
   const { names, remaining, cursor, keySize, keyIndex, run, index, step, t } = f;
-  const plus = (value: number, amount: number): Instr[] => [get(value), int(amount), { op: "i32.add" }];
-  const advance = (value: number): Instr[] => [...plus(value, 1), set(value)];
-  const word = (offset: Instr[]): Instr[] => [get(names), ...offset, { op: "array.get", typeIdx: f.d.words }];
-  const capture = (end: number): Instr[] =>
+  const plus = (value: number, amount: number): NeutralInstr[] => [get(value), int(amount), { op: "i32.add" }];
+  const advance = (value: number): NeutralInstr[] => [...plus(value, 1), set(value)];
+  const word = (offset: NeutralInstr[]): NeutralInstr[] => [
+    get(names),
+    ...offset,
+    { op: "sequence.get", type: f.d.words },
+  ];
+  const capture = (end: number): NeutralInstr[] =>
     f.slot([get(index), int(2), { op: "i32.mul" }, int(end), { op: "i32.add" }]);
   return [
     int(1),
     set(step),
     get(f.d.regexp),
-    { op: "struct.get", typeIdx: f.d.carrier, fieldIdx: REGEXP_PREPARED_NAMES_FIELD },
+    { op: "record.get", type: f.d.carrier, field: REGEXP_PREPARED_NAMES_FIELD },
     set(names),
     ...word([int(0)]),
     set(remaining),

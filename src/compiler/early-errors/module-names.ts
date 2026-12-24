@@ -5,8 +5,9 @@
  * passes, what this reports of a module is an error for certain, so an `import()` of it can reject.
  */
 import { ownExportedNames } from "../../ir/modules/module-export-resolution.js";
+import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
-import { collectVarDeclaredNames, isLexicalDeclarationList } from "./duplicates.js";
+import { collectVarDeclaredNames } from "./duplicates.js";
 import { collectBindingNamesWithDuplicateCheck } from "./predicates.js";
 
 /** What is wrong with the names of `module`, if anything is. */
@@ -32,10 +33,10 @@ const isEvaluated = (statement: ts.Statement): boolean =>
 function lexicalNames(statement: ts.Statement): readonly ts.BindingName[] {
   if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement))
     return statement.name ? [statement.name] : [];
-  if (ts.isVariableStatement(statement)) {
-    const { flags, declarations } = statement.declarationList;
-    return isLexicalDeclarationList(flags) ? declarations.map(({ name }) => name) : [];
-  }
+  if (ts.isVariableStatement(statement))
+    return isVarDeclarationList(statement.declarationList)
+      ? []
+      : statement.declarationList.declarations.map(({ name }) => name);
   if (!ts.isImportDeclaration(statement) || !statement.importClause) return [];
   const { name, namedBindings: bindings } = statement.importClause;
   const named = !bindings ? [] : ts.isNamespaceImport(bindings) ? [bindings] : bindings.elements;

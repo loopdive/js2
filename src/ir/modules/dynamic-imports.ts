@@ -15,14 +15,15 @@ import {
   stripMultiFileExtension,
 } from "../../checker/multi-file-paths.js";
 import { forEachChild, ts } from "../../ts-api.js";
+import { ownSources, programParts } from "../realm-library/program-parts.js";
 import {
   importGraph,
   programModuleOf,
   reachable,
   type ModuleOf,
-  type ModuleRequest,
   type ResolvedDependencies,
 } from "./module-export-resolution.js";
+import { moduleRequests } from "./module-requests.js";
 
 /** Why a module of the program loads nowhere: what its `import()` rejects with. */
 export interface LoadError {
@@ -96,10 +97,6 @@ const modulePaths = (module: ts.SourceFile): readonly string[] => [
 /** The directory a computed specifier of `importer` is resolved against, with the slash it ends with. */
 export const importerDirectory = (importer: ts.SourceFile): string => modulePath(importer).replace(/[^/]*$/, "");
 
-/** Whether `statement` requests its module when it runs: a type-only one does not. */
-export const requestsAtRunTime = (statement: ModuleRequest): boolean =>
-  (ts.isImportDeclaration(statement) ? statement.importClause : statement)?.isTypeOnly !== true;
-
 /** The module of `modules` a literal specifier names: the checker's, or for one that it knows as no module, by name. */
 export function literalModuleOf(checker: ts.TypeChecker, modules: readonly ts.SourceFile[]): ModuleOf {
   const checked = programModuleOf(checker, modules);
@@ -130,9 +127,11 @@ export function programDynamicImports({
   inventoryOptions,
   unlinkedModules = new Map(),
 }: DynamicImportProgram): DynamicImports {
-  const calls = sourceFiles.flatMap(importCalls);
+  // (#8373) A realm library is no module of the program: startup runs it, and no `import()` names it.
+  const own = ownSources(sourceFiles);
+  const calls = own.flatMap(importCalls);
   if (calls.length === 0) return NO_DYNAMIC_IMPORTS;
-  const modules = [...sourceFiles, ...unlinkedModules.keys()];
+  const modules = [...own, ...unlinkedModules.keys()];
   const moduleOf = literalModuleOf(checker, modules);
   const targetsByPath = new Map<string, DynamicImportTarget>();
   for (const module of modules)
@@ -154,9 +153,9 @@ export function programDynamicImports({
       .filter(isLoadable)
       .map((row) => row.module),
   );
-  const imports = importGraph(sourceFiles, moduleOf, requestsAtRunTime, inventoryOptions?.resolvedDependencies);
+  const imports = importGraph(own, moduleOf, moduleRequests(checker), inventoryOptions?.resolvedDependencies);
   const eager = reachable(imports, [entrySource]);
-  const deferred = new Set(sourceFiles.filter((module) => ts.isExternalModule(module) && !eager.has(module)));
+  const deferred = new Set(own.filter((module) => ts.isExternalModule(module) && !eager.has(module)));
   return {
     targets,
     loaded,
@@ -168,10 +167,14 @@ export function programDynamicImports({
 
 /**
  * The sources whose bindings' value homes are decided together: the modules, an entry with the Module goal among them; a
- * Script entry is on its own, since its scope is the realm's.
+ * Script entry is on its own, since its scope is the realm's. So is each realm library.
  */
-export const valueHomeGroups = (
+export function valueHomeGroups(
   startupSources: readonly ts.SourceFile[],
   { deferred }: DynamicImports,
-): readonly (readonly ts.SourceFile[])[] =>
-  startupSources.every(ts.isExternalModule) ? [[...startupSources, ...deferred]] : [startupSources, [...deferred]];
+): readonly (readonly ts.SourceFile[])[] {
+  const [own, ...libraries] = programParts(startupSources);
+  if (deferred.size === 0) return [own, ...libraries];
+  const groups = own.every(ts.isExternalModule) ? [[...own, ...deferred]] : [own, [...deferred]];
+  return [...groups, ...libraries];
+}

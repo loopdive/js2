@@ -6,7 +6,8 @@
  * beside the value, getter and setter. Every read and define goes through the kernel's roles, which serve ordinary
  * and function objects alike (`bag`), so the define logic stays the pack's ValidateAndApplyPropertyDescriptor.
  */
-import type { FuncHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { abortOnProxy, type ProxyOperand } from "./proxy-realm-bodies.js";
@@ -23,27 +24,27 @@ export interface DescriptorRecordOperands extends ProxyOperand {
   readonly get: FuncHandle;
   readonly defineData: FuncHandle;
   readonly defineAccessor: FuncHandle;
-  readonly undefinedValue: readonly Instr[];
+  readonly undefinedValue: readonly NeutralInstr[];
   /** The externref of a realm string literal. */
-  readonly key: (text: string) => Instr[];
+  readonly key: (text: string) => NeutralInstr[];
   /** A thrown TypeError with `message`, under the program's exception tag. */
-  readonly typeError: (message: string) => Instr[];
+  readonly typeError: (message: string) => NeutralInstr[];
 }
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const n = (value: number): Instr => ({ op: "i32.const", value });
-const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
-const when = (then: Instr[]): Instr => ({ op: "if", blockType: { kind: "empty" }, then });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const n = (value: number): PlainInstr => ({ op: "i32.const", value });
+const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
+const when = (then: NeutralInstr[]): NeutralInstr => ({ op: "if", blockType: { kind: "empty" }, then });
 
 /** Whether the carrier in `local` is an object the kernel's roles serve: an ordinary object or a function object. */
-function isServedObject(d: DescriptorRecordOperands, local: number): Instr[] {
+function isServedObject(d: DescriptorRecordOperands, local: number): NeutralInstr[] {
   return [
     get(local),
     call(d.match),
     get(local),
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: d.objectTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.is", type: d.objectTypeIdx },
     { op: "i32.or" },
   ];
 }
@@ -53,7 +54,12 @@ function isServedObject(d: DescriptorRecordOperands, local: number): Instr[] {
  * calls it with `object` as the receiver), so the status is "present"; the kernel's other statuses (absent, unknown
  * carrier) cannot occur for a key just found present on a served object.
  */
-export function getField(d: DescriptorRecordOperands, object: number, key: Instr[], result: number): Instr[] {
+export function getField(
+  d: DescriptorRecordOperands,
+  object: number,
+  key: NeutralInstr[],
+  result: number,
+): NeutralInstr[] {
   return [get(object), ...key, get(object), call(d.get), set(result), { op: "drop" }];
 }
 
@@ -84,26 +90,27 @@ export const DESCRIPTOR_RECORD_LITERALS: readonly string[] = [
 /**
  * ToPropertyDescriptor(attributes) -> (word, value, get, set). A non-object is a TypeError; the realm's error object
  * (whose properties the kernel does not serve) is the run-time abort. Each present field is read once (HasProperty,
- * then Get); a flag is its value's ToBoolean (`toBoolean`); `get` / `set` must be callable or `undefined`; accessor and
- * data fields together are a TypeError.
+ * then Get); a flag is its value's ToBoolean (`toBoolean`); `get` / `set` must be callable (`isCallable`) or
+ * `undefined`; accessor and data fields together are a TypeError.
  */
 export function buildToPropertyDescriptorDefinition(
   d: DescriptorRecordOperands,
   toBoolean: FuncHandle,
+  isCallable: FuncHandle,
 ): SourceObjectDefinition {
   const record = descriptorRecordLocals(1);
   const [word, value, getter, setter] = record.slots as [number, number, number, number];
   const field = 5;
   const slots = { value, getter, setter };
-  const addBit = (bit: number): Instr[] => [get(word), n(bit), { op: "i32.or" }, set(word)];
-  const readField = (row: (typeof FIELDS)[number]): Instr[] => {
-    const use: Instr[] =
+  const addBit = (bit: number): NeutralInstr[] => [get(word), n(bit), { op: "i32.or" }, set(word)];
+  const readField = (row: (typeof FIELDS)[number]): NeutralInstr[] => {
+    const use: NeutralInstr[] =
       "flag" in row
         ? [get(field), call(toBoolean), when(addBit(row.flag))]
         : "accessor" in row
           ? [
               get(field),
-              call(d.match),
+              call(isCallable),
               ...buildClosureUndefinedTest(field, d.anyValueTypeIdx),
               { op: "i32.or" },
               { op: "i32.eqz" },
@@ -121,7 +128,7 @@ export function buildToPropertyDescriptorDefinition(
       when([...addBit(row.present), ...getField(d, 0, d.key(row.name), field), ...use]),
     ];
   };
-  const bits = (mask: number): Instr[] => [get(word), n(mask), { op: "i32.and" }, n(0), { op: "i32.ne" }];
+  const bits = (mask: number): NeutralInstr[] => [get(word), n(mask), { op: "i32.and" }, n(0), { op: "i32.ne" }];
   return {
     locals: [...record.locals, { name: "field", type: { kind: "externref" } }],
     body: [
@@ -129,8 +136,8 @@ export function buildToPropertyDescriptorDefinition(
       { op: "i32.eqz" },
       when([
         get(0),
-        { op: "any.convert_extern" },
-        { op: "ref.test", typeIdx: d.errorTypeIdx },
+        { op: "value.to_object" },
+        { op: "object.is", type: d.errorTypeIdx },
         when([{ op: "unreachable" }]),
         ...abortOnProxy(d, 0),
         ...d.typeError(DESCRIPTOR_RECORD_MESSAGES.notObject),
@@ -157,7 +164,7 @@ export function descriptorRecordLocals(first: number): { readonly locals: LocalD
 }
 
 /** Pop a record (word, value, get, set) off the stack into its four `slots`. */
-export function storeDescriptorRecord(slots: readonly number[]): Instr[] {
+export function storeDescriptorRecord(slots: readonly number[]): NeutralInstr[] {
   return [...slots].reverse().map(set);
 }
 
@@ -168,11 +175,11 @@ export function storeDescriptorRecord(slots: readonly number[]): Instr[] {
  */
 export function definePropertyOrThrow(
   d: DescriptorRecordOperands,
-  target: Instr[],
-  key: Instr[],
+  target: NeutralInstr[],
+  key: NeutralInstr[],
   [word, value, getter, setter]: readonly number[],
-): Instr[] {
-  const flagsWord: Instr[] = [get(word!), { op: "f64.convert_i32_u" }];
+): NeutralInstr[] {
+  const flagsWord: NeutralInstr[] = [get(word!), { op: "f64.convert_i32_u" }];
   return [
     get(word!),
     n(flags.getterSpecified | flags.setterSpecified),
@@ -193,13 +200,13 @@ export function definePropertyOrThrow(
  */
 export function fromPropertyDescriptor(
   d: DescriptorRecordOperands,
-  defineOwn: (name: string, value: Instr[]) => Instr[],
+  defineOwn: (name: string, value: NeutralInstr[]) => NeutralInstr[],
   [entryFlags, value, getter, setter]: readonly number[],
-): Instr[] {
+): NeutralInstr[] {
   const flag = (bit: number) => booleanOfBit(d, entryFlags!, bit);
-  const half = (local: number): Instr[] => [
+  const half = (local: number): NeutralInstr[] => [
     get(local),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
@@ -223,15 +230,15 @@ export function fromPropertyDescriptor(
 }
 
 /** The boxed Boolean of the bit `bit` of the word in `word`. */
-function booleanOfBit(d: DescriptorRecordOperands, word: number, bit: number): Instr[] {
+function booleanOfBit(d: DescriptorRecordOperands, word: number, bit: number): NeutralInstr[] {
   return [
     get(word),
     n(bit),
     { op: "i32.and" },
     n(0),
     { op: "i32.ne" },
-    { op: "struct.new", typeIdx: d.boxedBooleanTypeIdx },
-    { op: "extern.convert_any" },
+    { op: "record.new", type: d.boxedBooleanTypeIdx },
+    { op: "value.from_object" },
   ];
 }
 
@@ -246,9 +253,9 @@ const FROM_DESCRIPTOR_FIELDS = ["value", "writable", "get", "set", "enumerable",
  */
 export function fromDescriptorRecord(
   d: DescriptorRecordOperands,
-  defineOwn: (name: string, value: Instr[]) => Instr[],
+  defineOwn: (name: string, value: NeutralInstr[]) => NeutralInstr[],
   slots: readonly number[],
-): Instr[] {
+): NeutralInstr[] {
   const [word, value, getter, setter] = slots as [number, number, number, number];
   const locals = { value, getter, setter };
   return FROM_DESCRIPTOR_FIELDS.flatMap((row) => [

@@ -7,7 +7,6 @@ import {
   freshRealmOut,
   runPrepared,
   runnerOptions,
-  unbuiltObjectStatic,
 } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -131,10 +130,4 @@ it("holds Math's functions without pinning Object's statics for an unrelated des
   const held = issued.mock.results.flatMap((r) => (r.type === "return" ? (r.value?.description.intrinsics ?? []) : []));
   expect(held).toContain("%Math.sin%");
   expect(held).not.toContain("%Object.groupBy%");
-}, 120_000);
-
-it("traps when calling an unavailable Object algorithm through its function value", async () => {
-  expect(
-    await abortsAtRunTime(`var f = Object.${unbuiltObjectStatic()}; var out = f({ x: 1 }, null).x;`, runnerOptions()),
-  ).toBe("__js_value_unsupported_at");
 }, 120_000);

@@ -61,6 +61,23 @@ describe("#8844: an import() evaluates its module", () => {
     });
   });
 
+  it("in the order startup has (#8828), for modules it shares with startup and for those it does not", async () => {
+    const modules = {
+      "z.mjs": `console.log("z"); export var unset; export let empty; export class C { m() { return "m"; } }`,
+      "m.mjs": `import "./z.mjs"; import "./b.mjs"; console.log("m");`,
+      "b.mjs": `export * from "./z.mjs"; import "./shared.mjs"; console.log("b");`,
+      "shared.mjs": `console.log("shared");`,
+      "a.mjs": `export * from "./m.mjs"; import { C } from "./z.mjs"; import "./b.mjs"; console.log("a", new C().m());
+        export * from "./z.mjs";`,
+    };
+    const tell = `console.log(Object.keys(ns).join(), ns.unset, ns.empty, new ns.C().m());`;
+    await modulesPrintAsNode({ ...modules, "entry.mjs": `import * as ns from "./a.mjs"; ${tell}` });
+    await modulesPrintAsNode({
+      ...modules,
+      "entry.mjs": `import "./shared.mjs"; console.log("entry"); import("./a.mjs").then((ns) => { ${tell} });`,
+    });
+  });
+
   it("that startup evaluated already: not again, the entry itself among them", async () => {
     await modulesPrintAsNode({
       "dep.mjs": `console.log("dep"); export let v = 1;`,

@@ -3,7 +3,6 @@
 // (#1713, #8405) The emitter of the Wasm backends. It writes neutral object operations: WasmGC resolves the finished body
 // to GC instructions (`neutral-to-gc.ts`), linear memory lowers it to addresses.
 
-import type { IrBackendKind } from "./legality.js";
 import { emitConstInstr } from "./wasm-constants.js";
 import type { IrLowerResolver } from "./lower-contracts.js";
 import {
@@ -47,10 +46,9 @@ import type {
 } from "./handles.js";
 
 export class NeutralEmitter implements BackendEmitter {
-  constructor(
-    private readonly stringRuntime?: IrLowerResolver,
-    readonly backend: IrBackendKind = "wasmgc",
-  ) {}
+  /** The dialect of the bodies it writes, which both backends take (#8427); the name is WasmGC's from before there was one. */
+  readonly backend = "wasmgc" as const;
+  constructor(private readonly stringRuntime?: IrLowerResolver) {}
 
   // #1584: the sink is a plain array and the raw escape hatch a direct `push`.
   newSink(): LoweredInstr[] {
@@ -170,12 +168,20 @@ export class NeutralEmitter implements BackendEmitter {
     });
   }
 
-  emitElemGet(layout: IrVecLowering, out: LoweredInstr[]): void {
-    out.push({ op: "sequence.get", type: layout.arrayTypeIdx });
+  emitElemGet(layout: IrVecLowering, out: LoweredInstr[], inBounds?: true): void {
+    out.push({ op: "sequence.get", type: layout.arrayTypeIdx, inBounds });
   }
 
-  emitElemSet(layout: IrVecLowering, _valueScratchLocal: number, out: LoweredInstr[]): void {
-    out.push({ op: "sequence.set", type: layout.arrayTypeIdx });
+  emitElemSet(layout: IrVecLowering, _valueScratchLocal: number, out: LoweredInstr[], inBounds?: true): void {
+    out.push({ op: "sequence.set", type: layout.arrayTypeIdx, inBounds });
+  }
+
+  emitBufferGet(array: number, packed: boolean, out: LoweredInstr[]): void {
+    out.push({ op: packed ? "sequence.get_unsigned" : "sequence.get", type: array, inBounds: true });
+  }
+
+  emitBufferSet(array: number, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.set", type: array, inBounds: true });
   }
 
   emitVecSetLength(layout: IrVecLowering, out: LoweredInstr[]): void {
@@ -308,7 +314,7 @@ export class NeutralEmitter implements BackendEmitter {
   }
 
   emitLoop(blockType: BlockType, body: LoweredInstr[], out: LoweredInstr[]): void {
-    out.push({ op: "loop", blockType, body });
+    out.push({ op: "loop", blockType, body, ofProgram: true });
   }
 
   // ---- (a6) union/boxing family (#2953) ----

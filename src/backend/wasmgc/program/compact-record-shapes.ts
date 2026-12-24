@@ -9,7 +9,7 @@ import {
   whileLoopInstrs,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { literalPropertyKey } from "./literal-property-key.js";
@@ -19,13 +19,13 @@ const edgeBits = 9,
   literalProbes = 16,
   multiplier = 0x9e3779b1 | 0;
 const ref = (typeIdx: number) => ({ kind: "ref", typeIdx }) as const;
-const global = (index: number): Instr => ({ op: "global.get", index });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
 const i32 = { kind: "i32" } as const;
 export const LOOKUP_ONLY_ORDINAL = -1;
 
 // A shared row may outlive every instance using it. Admit only references already
 // rooted by immutable globals. The hash selects candidates, never proves membership.
-function literalPool(d: RecordLayout, globals: GlobalDef[], hashOffset: number) {
+function literalPool(d: RecordLayout, globals: GlobalDef<NeutralInstr>[], hashOffset: number) {
   const keys = globals.flatMap((key, index) => {
     const { type, init } = key;
     const hash = init.at(-hashOffset);
@@ -42,7 +42,7 @@ function literalPool(d: RecordLayout, globals: GlobalDef[], hashOffset: number) 
     const start = Math.imul(hash, multiplier) >>> (32 - bits);
     for (let i = 0; i < literalProbes; i++) {
       const slot = (start + i) & (size - 1);
-      if (pool[slot]!.op !== "ref.null") continue;
+      if (pool[slot]!.op !== "object.null") continue;
       pool[slot] = global(index);
       break;
     }
@@ -50,7 +50,14 @@ function literalPool(d: RecordLayout, globals: GlobalDef[], hashOffset: number) 
   return { bits, pool };
 }
 
-function probe(bits: number, limit: number, index: number, budget: number, body: Instr[], shape: number): Instr[] {
+function probe(
+  bits: number,
+  limit: number,
+  index: number,
+  budget: number,
+  body: NeutralInstr[],
+  shape: number,
+): NeutralInstr[] {
   return [
     n(multiplier),
     { op: "i32.mul" },
@@ -77,7 +84,7 @@ function probe(bits: number, limit: number, index: number, budget: number, body:
   ];
 }
 
-function transition(d: RecordLayout, edges: number, literals: number, bits: number): WasmFunction {
+function transition(d: RecordLayout, edges: number, literals: number, bits: number): WasmFunction<NeutralInstr> {
   const { at, locals } = localSlotTable(4, {
     hash: { name: "hash", type: i32 },
     slot: { name: "slot", type: i32 },
@@ -113,18 +120,18 @@ function transition(d: RecordLayout, edges: number, literals: number, bits: numb
         [
           global(d.emptyShape + 1),
           get(at.slot),
-          { op: "array.get", typeIdx: edges },
+          { op: "sequence.get", type: edges },
           tee(at.candidate),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "br_if", depth: 1 },
           get(at.candidate),
           field(d.shape, 0),
           get(0),
-          { op: "ref.eq" },
+          { op: "object.same" },
           get(at.candidate),
           field(d.shape, 1),
           get(1),
-          { op: "ref.eq" },
+          { op: "object.same" },
           { op: "i32.and" },
           ifEmpty([get(at.candidate), { op: "return" }]),
         ],
@@ -144,9 +151,9 @@ function transition(d: RecordLayout, edges: number, literals: number, bits: numb
         [
           global(d.emptyShape + 2),
           get(at.literal),
-          { op: "array.get", typeIdx: literals },
+          { op: "sequence.get", type: literals },
           get(1),
-          { op: "ref.eq" },
+          { op: "object.same" },
           { op: "br_if", depth: 1 },
         ],
         d.shape,
@@ -156,7 +163,7 @@ function transition(d: RecordLayout, edges: number, literals: number, bits: numb
       get(0),
       get(1),
       get(at.hash),
-      ...recordSlots.flatMap((i): Instr[] => [
+      ...recordSlots.flatMap((i): NeutralInstr[] => [
         get(2),
         n(i),
         { op: "i32.eq" },
@@ -167,9 +174,9 @@ function transition(d: RecordLayout, edges: number, literals: number, bits: numb
           else: [get(0), shapeKey(d, i)],
         },
       ]),
-      { op: "struct.new", typeIdx: d.shape },
+      { op: "record.new", type: d.shape },
       tee(at.candidate),
-      { op: "array.set", typeIdx: edges },
+      { op: "sequence.set", type: edges },
       get(at.candidate),
     ],
   };
@@ -177,7 +184,7 @@ function transition(d: RecordLayout, edges: number, literals: number, bits: numb
 
 export function installRecordShapes(
   d: RecordLayout,
-  { types, globals, functions }: Pick<PhysicalModuleStorage, "types" | "globals" | "functions">,
+  { types, globals, functions }: Pick<PhysicalModuleStorage<NeutralInstr>, "types" | "globals" | "functions">,
   edges: number,
   stringFields: number,
 ) {
@@ -198,20 +205,20 @@ export function installRecordShapes(
         nil(d.hashedString),
         n(0),
         ...recordSlots.map(() => nil(d.hashedString)),
-        { op: "struct.new", typeIdx: d.shape },
+        { op: "record.new", type: d.shape },
       ],
     },
     {
       name: "recordTransitions",
       type: ref(edges),
       mutable: false,
-      init: [n(1 << edgeBits), { op: "array.new_default", typeIdx: edges }],
+      init: [n(1 << edgeBits), { op: "sequence.new_default", type: edges }],
     },
     {
       name: "recordLiterals",
       type: ref(literals),
       mutable: false,
-      init: [...pool, { op: "array.new_fixed", typeIdx: literals, length: pool.length }],
+      init: [...pool, { op: "sequence.new_fixed", type: literals, length: pool.length }],
     },
   );
   functions.push(transition(d, edges, literals, bits));

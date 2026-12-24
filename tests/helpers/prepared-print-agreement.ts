@@ -3,25 +3,31 @@
 // (#8071, #8091) Node agreement of a program's printed lines once its jobs have run: the Prepared program prints
 // through `print` (console.log, the native stdout sink the test262 worker reads) and its initializer drains the
 // realm's job queue; node runs the same source and prints once its microtasks have run.
+import { runInNewContext } from "node:vm";
 import { expect } from "vitest";
 import { captureNativeStdout } from "../../scripts/test262-native-drain.mjs";
 import { instantiatePreparedArtifact } from "../../src/test262/test262-prepared-runtime.js";
+import { laneOptions } from "./backend-parity.js";
+import type { Backend } from "./neutral-programs.js";
 import { compileAfterRpc } from "./prepared-compile-after-rpc.js";
 import { runnerOptions } from "./prepared-node-agreement.js";
 
 const PRINT = "var print = function (value) { console.log(value); };\n";
 
-/** The lines node prints for `body` once its jobs have run. */
-async function nodeLines(body: string): Promise<string[]> {
+/**
+ * The lines node prints for `body`, after `prelude`, once its jobs have run. A realm of its own, because the compiler
+ * trusts no check it has made once a program has changed the prototypes of the realm it runs in.
+ */
+async function nodeLines(body: string, prelude: string): Promise<string[]> {
   const lines: string[] = [];
-  new Function("print", body)((value: unknown) => lines.push(String(value)));
+  runInNewContext(prelude + body, { print: (value: unknown) => lines.push(String(value)) });
   await new Promise((resolve) => setTimeout(resolve, 0));
   return lines;
 }
 
-/** The lines the Prepared program of `body` prints; its initializer drains the jobs. */
-export async function preparedLines(body: string): Promise<string[]> {
-  const result = await compileAfterRpc(PRINT + body, runnerOptions());
+/** The lines the Prepared program of `body` prints on `backend`; its initializer drains the jobs. */
+export async function preparedLines(body: string, backend: Backend = "wasmgc"): Promise<string[]> {
+  const result = await compileAfterRpc(PRINT + body, { ...runnerOptions(), ...laneOptions(backend) });
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   const exports = instantiatePreparedArtifact(result).instance.exports;
   (exports.__module_init as () => void)();
@@ -30,13 +36,33 @@ export async function preparedLines(body: string): Promise<string[]> {
   return lines;
 }
 
-/** `body` prints `lines` on the Prepared path, where node's answer is not the specification's. */
+/** `body` prints `lines` on the Prepared path: node's, or those of a program node may not parse or answers otherwise. */
 export const prints = async (body: string, lines: readonly string[]): Promise<void> =>
   expect(await preparedLines(body)).toEqual(lines);
 
-/** `body` prints more than one line, and the same lines in node and on the Prepared path. */
-export async function printsAsNode(body: string): Promise<void> {
-  const expected = await nodeLines(body);
+/**
+ * `body` prints more than one line, and the same lines in node and on the Prepared path of each of `backends`.
+ * `nodePrelude` gives node a built-in it lacks.
+ */
+export async function printsAsNode(
+  body: string,
+  backends: readonly Backend[] = ["wasmgc"],
+  nodePrelude = "",
+): Promise<void> {
+  const expected = await nodeLines(body, nodePrelude);
   expect(expected.length).toBeGreaterThan(1);
-  expect(await preparedLines(body)).toEqual(expected);
+  for (const backend of backends) expect(await preparedLines(body, backend), backend).toEqual(expected);
 }
+
+/**
+ * A program's prelude: `ticks(n)` numbers `n` microtasks and `on` prints a promise's result with the number it falls in,
+ * so a missing or an extra await changes the output.
+ */
+export const TICKS = `var tick = 0;
+function ticks(n) { if (n) Promise.resolve().then(function () { tick++; ticks(n - 1); }); }
+function on(name, promise) {
+  promise.then(
+    function (r) { print(tick + " " + name + " " + (typeof r === "object" ? r.value + ":" + r.done : r)); },
+    function (e) { print(tick + " " + name + " threw " + (e && e.name ? e.name : e)); });
+}
+`;

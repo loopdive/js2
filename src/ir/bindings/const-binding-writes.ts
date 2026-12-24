@@ -15,13 +15,9 @@
 import { ts, forEachChild } from "../../ts-api.js";
 import { GLOBAL_CONSTANTS, isUndeclaredInFile } from "../../shared/ambient-intrinsics.js";
 import { isLexicalBindingWrite, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
-import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
-import {
-  collectPatternBindingNames,
-  functionBodyBinds,
-  importedNames,
-  isFunctionScopeBoundary,
-} from "../analysis/ast-scope.js";
+import { isConstantDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { collectPatternBindingNames, functionBodyBinds, importedNames } from "../analysis/ast-scope.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /**
  * The first identifier in `root` that writes a `const` binding: any assignment,
@@ -44,7 +40,7 @@ export function storesBinding(id: ts.Identifier): boolean {
   return isLexicalBindingWrite(id) && immutableBindingOf(id) === undefined;
 }
 
-type ImmutableBinding = "const" | "import" | "function name";
+type ImmutableBinding = "const" | "import" | "function name" | "global constant";
 /** What declares a name in a block-level scope. */
 type BlockBinding = "mutable" | "const" | "import";
 
@@ -61,7 +57,7 @@ type BlockBinding = "mutable" | "const" | "import";
  * `GLOBAL_CONSTANTS` that reaches the script's scope is the global object's: a
  * Script's `var` of that name declares nothing new (§9.1.1.4.17).
  */
-export function immutableBindingOf(id: ts.Identifier): ImmutableBinding | "global constant" | undefined {
+export function immutableBindingOf(id: ts.Identifier): ImmutableBinding | undefined {
   const binds = (name: ts.BindingName): boolean => [...collectPatternBindingNames(name)].includes(id.text);
   const declares = (list: ts.VariableDeclarationList): boolean => list.declarations.some((d) => binds(d.name));
   for (let child: ts.Node = id, n = child.parent; n; child = n, n = child.parent) {
@@ -73,7 +69,7 @@ export function immutableBindingOf(id: ts.Identifier): ImmutableBinding | "globa
     if ((ts.isForOfStatement(n) || ts.isForInStatement(n) || ts.isForStatement(n)) && n.initializer) {
       const init = n.initializer;
       if (ts.isVariableDeclarationList(init) && !isVarDeclarationList(init) && declares(init)) {
-        return init.flags & ts.NodeFlags.Const ? "const" : undefined;
+        return isConstantDeclarationList(init) ? "const" : undefined;
       }
     }
     if (ts.isCatchClause(n) && n.variableDeclaration && binds(n.variableDeclaration.name)) return undefined;
@@ -105,9 +101,22 @@ export function declarationBindingWritten(declaration: ts.VariableDeclaration): 
   );
 }
 
+/**
+ * Is the top-level `let` or `const` `declaration` written in a function declaration beside it? Such a function is a unit
+ * of its own: the module's initialization, which holds the variable, does not show the write. By name, as above.
+ */
+export function writtenInTopLevelFunction(declaration: ts.VariableDeclaration): boolean {
+  const { parent: file } = declaration.parent.parent;
+  if (!ts.isIdentifier(declaration.name) || !file || !ts.isSourceFile(file)) return false;
+  const { text } = declaration.name;
+  return file.statements.some(
+    (statement) => ts.isFunctionDeclaration(statement) && scopeWrites(statement).targets.has(text),
+  );
+}
+
 function bindingScopeOf(declaration: ts.VariableDeclaration): ts.Node {
   const list = declaration.parent;
-  if (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) {
+  if (list.flags & ts.NodeFlags.BlockScoped) {
     return ts.isVariableStatement(list.parent) ? blockScopeOf(list.parent.parent) : list.parent;
   }
   let scope: ts.Node = list;
@@ -169,7 +178,7 @@ function collectBlockDeclarations(statements: readonly ts.Statement[]): Readonly
   for (const st of statements) {
     if (ts.isVariableStatement(st)) {
       if (isVarDeclarationList(st.declarationList)) continue;
-      const binding = st.declarationList.flags & ts.NodeFlags.Const ? "const" : "mutable";
+      const binding = isConstantDeclarationList(st.declarationList) ? "const" : "mutable";
       for (const d of st.declarationList.declarations) {
         for (const name of collectPatternBindingNames(d.name)) declare(name, binding);
       }

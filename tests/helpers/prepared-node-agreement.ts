@@ -15,7 +15,6 @@ import {
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../../src/test262/test262-prepared-entry.js";
-import { HELD_OBJECT_STATICS, OBJECT_STATIC_NAMES } from "../../src/runtime/contracts/native-realm-catalog.js";
 import { abortSiteOf, wasmErrorSite } from "../../scripts/lib/wasm-exn-render.mjs";
 import { captureNativeStdout } from "../../scripts/test262-native-drain.mjs";
 import { nodeOut } from "./node-out.js";
@@ -23,17 +22,6 @@ import { compileAfterRpc } from "./prepared-compile-after-rpc.js";
 
 export { freshRealmOut, nodeOut, scriptRealmOut } from "./node-out.js";
 export { yieldToRpc } from "./prepared-compile-after-rpc.js";
-
-/**
- * An `Object` static the realm catalogues without an algorithm, for the rows on what such a static does. A row that
- * calls it passes `null` second, as `setPrototypeOf` needs in node. Once each has an algorithm, those rows go.
- */
-export function unbuiltObjectStatic(): string {
-  const unbuilt = OBJECT_STATIC_NAMES.find((name) => !HELD_OBJECT_STATICS.includes(name));
-  if (unbuilt === undefined)
-    throw new Error("every Object static is built: delete the rows that use unbuiltObjectStatic");
-  return unbuilt;
-}
 
 export const preparedOptions = (): Test262CompileOptions =>
   ({
@@ -62,6 +50,22 @@ export const runnerOptions = (): Test262CompileOptions => ({
 /** Error diagnostics only: a catch binding read is a harmless warning (`'e' is of type 'unknown'`). */
 const errors = (result: { errors: readonly { message: string; severity?: string }[] }) =>
   result.errors.filter((error) => error.severity !== "warning").map((error) => error.message);
+
+/**
+ * (#8016) Compile `source` as the standalone lane compiles a typed module (the host calls `__module_init`, then the
+ * program's exports); it must compile without errors.
+ */
+export async function compileDeferredModule(source: string, extra: Partial<Test262CompileOptions> = {}) {
+  const result = await compileAfterRpc(source, {
+    ...preparedOptions(),
+    fileName: "test.ts",
+    skipSemanticDiagnostics: true,
+    deferTopLevelInit: true,
+    ...extra,
+  });
+  expect(errors(result)).toEqual([]);
+  return result;
+}
 
 /** Compile `source` through the strict Prepared entry; it must compile and validate. */
 async function compilePrepared(source: string, options: Test262CompileOptions): Promise<CompileResult> {

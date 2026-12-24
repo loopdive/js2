@@ -10,7 +10,7 @@
  * - Decode copies any code unit but `%`; the `%XX` octets of one UTF-8 sequence become its code point, but an escape of
  *   the preserved set stays as it is spelled. Anything else after a `%` is a URIError.
  */
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   blockLoop,
   equals,
@@ -39,9 +39,9 @@ export interface UriBindings extends StringScanBindings {
   /** The parameters of the function, the string first. */
   readonly params: number;
   /** Leaves an i32: whether the function is `encodeURI` / `decodeURI`, which keep the reserved set as it is. */
-  readonly keepsReserved: () => readonly Instr[];
+  readonly keepsReserved: () => readonly NeutralInstr[];
   /** Throws the URIError. A new sequence each time: legacy's late import shift rewrites a call's index in place. */
-  readonly malformed: () => Instr[];
+  readonly malformed: () => NeutralInstr[];
 }
 
 /** The URIError's message (V8's). */
@@ -60,13 +60,13 @@ const LEAD_OCTET = { 1: 0, 2: 0xc0, 3: 0xe0, 4: 0xf0 } as const;
 const CONTINUATION_OCTET = 0x80;
 
 /** The code unit in local `unit` is in the reserved set the function keeps, as an i32. */
-const keptReserved = ({ keepsReserved }: UriBindings, unit: number): Instr[] => [
+const keptReserved = ({ keepsReserved }: UriBindings, unit: number): NeutralInstr[] => [
   ...keepsReserved(),
   i32If(inCodeUnitSet(unit, RESERVED), [i32Const(0)]),
 ];
 
 /** `local & mask === value`, an i32 truth value. */
-const masked = (local: number, mask: number, value: number): Instr[] => [
+const masked = (local: number, mask: number, value: number): NeutralInstr[] => [
   localGet(local),
   i32Const(mask),
   { op: "i32.and" },
@@ -81,7 +81,7 @@ export function buildUriEncodeDefinition(bindings: UriBindings): StringScanDefin
   const scan = stringScan(bindings, extra, params);
   const { c, i, end, cp, octet, low } = scan.at;
   /** `%XX` of the octet `value` leaves. */
-  const percent = (value: readonly Instr[]): Instr[] => [
+  const percent = (value: readonly NeutralInstr[]): NeutralInstr[] => [
     ...value,
     localSet(octet),
     ...scan.put([i32Const(PERCENT)]),
@@ -89,21 +89,21 @@ export function buildUriEncodeDefinition(bindings: UriBindings): StringScanDefin
     ...scan.put(hexDigitCodeUnit(shifted(octet, 0, 0xf))),
   ];
   /** The escapes of `cp`'s UTF-8 sequence of `length` octets (RFC 3629). */
-  const utf8 = (length: keyof typeof LEAD_OCTET): Instr[] =>
+  const utf8 = (length: keyof typeof LEAD_OCTET): NeutralInstr[] =>
     Array.from({ length }, (_, position) => {
       const shift = 6 * (length - 1 - position);
-      const lead: Instr[] = [localGet(cp), i32Const(shift), { op: "i32.shr_u" }, i32Const(LEAD_OCTET[length])];
+      const lead: NeutralInstr[] = [localGet(cp), i32Const(shift), { op: "i32.shr_u" }, i32Const(LEAD_OCTET[length])];
       const continuation = [...shifted(cp, shift, 0x3f), i32Const(CONTINUATION_OCTET)];
       return percent([...(position === 0 ? lead : continuation), { op: "i32.or" }]);
     }).flat();
-  const upTo = (last: number, then: Instr[], otherwise: Instr[]): Instr[] => [
+  const upTo = (last: number, then: NeutralInstr[], otherwise: NeutralInstr[]): NeutralInstr[] => [
     localGet(cp),
     i32Const(last),
     { op: "i32.le_u" },
     ifEmpty(then, otherwise),
   ];
   /** §11.1.4 CodePointAt with step 4.d.ii: `cp` of the pair at `i`, which moves to its low surrogate. */
-  const pair: Instr[] = [
+  const pair: NeutralInstr[] = [
     ...increment(i),
     localGet(i),
     localGet(end),
@@ -166,7 +166,7 @@ export function buildUriDecodeDefinition(bindings: UriBindings): StringScanDefin
   const scan = stringScan(bindings, extra, params);
   const { c, i, end, digit, octet, left, cp, least } = scan.at;
   /** §19.2.6.7 ParseHexOctet after the `%` at `i`: the `%XX` there into `octet`; `i` moves to its last digit. */
-  const readOctet = (): Instr[] => [
+  const readOctet = (): NeutralInstr[] => [
     ...increment(i, 2),
     localGet(i),
     localGet(end),
@@ -189,7 +189,7 @@ export function buildUriDecodeDefinition(bindings: UriBindings): StringScanDefin
     ifEmpty(malformed()),
   ];
   /** Step 4.c.vii: the code point of the sequence `octet` leads, into `cp`. */
-  const sequence: Instr[] = [
+  const sequence: NeutralInstr[] = [
     // The leading ones of the octet are the sequence's length: two to four.
     localGet(octet),
     i32Const(24),
@@ -248,7 +248,7 @@ export function buildUriDecodeDefinition(bindings: UriBindings): StringScanDefin
     ifEmpty(malformed()),
   ];
   /** §11.1.1 UTF16EncodeCodePoint of `cp`. */
-  const putCodePoint: Instr[] = [
+  const putCodePoint: NeutralInstr[] = [
     localGet(cp),
     i32Const(FIRST_ASTRAL),
     { op: "i32.lt_u" },

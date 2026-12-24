@@ -6,7 +6,8 @@
  * IR reads. An [[AlreadyResolved]] record is an argument vector too: empty until its claim, which sets its length. The queue is one global
  * argument vector of jobs, taken whole by the drain, so a job a job enqueues runs in a later batch, in order.
  */
-import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { PROMISE_STATE } from "../../../shared/contracts/promise-members.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
@@ -29,35 +30,35 @@ export interface PromiseOperands {
   readonly push: FuncHandle;
 }
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const promise = (d: PromiseOperands): Instr[] => [
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const promise = (d: PromiseOperands): NeutralInstr[] => [
   get(0),
-  { op: "any.convert_extern" },
-  { op: "ref.cast", typeIdx: d.promiseTypeIdx },
+  { op: "value.to_object" },
+  { op: "object.as", type: d.promiseTypeIdx },
 ];
-const slot = (d: PromiseOperands, offset: number): Instr[] => [
+const slot = (d: PromiseOperands, offset: number): NeutralInstr[] => [
   ...promise(d),
-  { op: "struct.get", typeIdx: d.promiseTypeIdx, fieldIdx: d.firstSlot + offset },
+  { op: "record.get", type: d.promiseTypeIdx, field: d.firstSlot + offset },
 ];
-const store = (d: PromiseOperands, offset: number, value: Instr[]): Instr[] => [
+const store = (d: PromiseOperands, offset: number, value: NeutralInstr[]): NeutralInstr[] => [
   ...promise(d),
   ...value,
-  { op: "struct.set", typeIdx: d.promiseTypeIdx, fieldIdx: d.firstSlot + offset },
+  { op: "record.set", type: d.promiseTypeIdx, field: d.firstSlot + offset },
 ];
-const definition = (body: Instr[], locals: SourceObjectDefinition["locals"] = []): SourceObjectDefinition => ({
+const definition = (body: NeutralInstr[], locals: SourceObjectDefinition["locals"] = []): SourceObjectDefinition => ({
   locals,
   body,
 });
 
 /** `() -> promise`: a new pending promise whose [[Prototype]] `prototype` pushes (§27.2.3.1 steps 3-7). */
-export function buildPromiseCreate(d: PromiseOperands, prototype: readonly Instr[]): SourceObjectDefinition {
+export function buildPromiseCreate(d: PromiseOperands, prototype: readonly NeutralInstr[]): SourceObjectDefinition {
   return definition([
-    ...nativeObjectHeader(d.objectTypeIdx, d.mapTypeIdx, prototype),
+    ...nativeObjectHeader(d, prototype),
     { op: "i32.const", value: PROMISE_STATE.pending },
-    { op: "ref.null.extern" },
+    { op: "value.null" },
     { op: "call", funcIdx: d.newVector },
-    { op: "struct.new", typeIdx: d.promiseTypeIdx },
-    { op: "extern.convert_any" },
+    { op: "record.new", type: d.promiseTypeIdx },
+    { op: "value.from_object" },
   ]);
 }
 
@@ -65,8 +66,8 @@ export function buildPromiseCreate(d: PromiseOperands, prototype: readonly Instr
 export function buildPromiseState(d: PromiseOperands): SourceObjectDefinition {
   return definition([
     get(0),
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: d.promiseTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.is", type: d.promiseTypeIdx },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "f64" } },
@@ -97,10 +98,10 @@ export function buildPromiseSettle(d: PromiseOperands): SourceObjectDefinition {
 export const buildPromiseReact = (d: PromiseOperands): SourceObjectDefinition =>
   definition([...slot(d, PROMISE_SLOT.reactions), get(1), { op: "call", funcIdx: d.push }]);
 
-const record = (d: PromiseOperands): Instr[] => [
+const record = (d: PromiseOperands): NeutralInstr[] => [
   get(0),
-  { op: "any.convert_extern" },
-  { op: "ref.cast", typeIdx: d.vectorTypeIdx },
+  { op: "value.to_object" },
+  { op: "object.as", type: d.vectorTypeIdx },
 ];
 
 /** `(record) -> claimed`: whether the [[AlreadyResolved]] record was still empty; it is marked (length 1) either way. */
@@ -109,12 +110,12 @@ export function buildPromiseClaim(d: PromiseOperands): SourceObjectDefinition {
   return definition(
     [
       ...record(d),
-      { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: VECTOR_LENGTH },
+      { op: "record.get", type: d.vectorTypeIdx, field: VECTOR_LENGTH },
       { op: "i32.eqz" },
       { op: "local.set", index: CLAIMED },
       ...record(d),
       { op: "i32.const", value: 1 },
-      { op: "struct.set", typeIdx: d.vectorTypeIdx, fieldIdx: VECTOR_LENGTH },
+      { op: "record.set", type: d.vectorTypeIdx, field: VECTOR_LENGTH },
       get(CLAIMED),
     ],
     [{ name: "claimed", type: { kind: "i32" } }],
@@ -125,18 +126,18 @@ export function buildPromiseClaim(d: PromiseOperands): SourceObjectDefinition {
 export const buildPromiseRecordSet = (d: PromiseOperands): SourceObjectDefinition =>
   definition([
     ...record(d),
-    { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: VECTOR_DATA },
+    { op: "record.get", type: d.vectorTypeIdx, field: VECTOR_DATA },
     get(1),
     { op: "i32.trunc_sat_f64_s" },
     get(2),
-    { op: "array.set", typeIdx: d.vectorArrayTypeIdx },
+    { op: "sequence.set", type: d.vectorArrayTypeIdx },
   ]);
 
 /** `(job)`: appends a job to the queue in the global `queue`, which it makes where there is none. */
 export function buildEnqueueJob(d: Pick<PromiseOperands, "newVector" | "push">, queue: number): SourceObjectDefinition {
   return definition([
     { op: "global.get", index: queue },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -153,4 +154,4 @@ export function buildEnqueueJob(d: Pick<PromiseOperands, "newVector" | "push">, 
 
 /** `() -> jobs`: the queued jobs (null for none), leaving the queue empty. */
 export const buildTakeJobs = (queue: number): SourceObjectDefinition =>
-  definition([{ op: "global.get", index: queue }, { op: "ref.null.extern" }, { op: "global.set", index: queue }]);
+  definition([{ op: "global.get", index: queue }, { op: "value.null" }, { op: "global.set", index: queue }]);

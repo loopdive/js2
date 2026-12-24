@@ -6,13 +6,14 @@
 import { emitBindingReferenceError } from "../realm/throw-reference-error.js";
 import { ts } from "../../ts-api.js";
 import { identifierWritesOf, isNonReferenceName } from "../../shared/binding-writes.js";
-import { collectReferencedIdentifiers, isFunctionScopeBoundary } from "../analysis/ast-scope.js";
+import { collectReferencedIdentifiers } from "../analysis/ast-scope.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { declaresOverNonSimpleParameters, parameterNames } from "./function-hoisting.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { IrClosureSignature, IrType, IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /** A parameter its function binds in the entry: its raw argument, and the type the entry binds it at. */
 export interface PendingParameterBinding {
@@ -91,8 +92,20 @@ export function refuseParameterTdzReads(
 }
 
 /**
+ * (#8490) A write in the parameter list to a parameter without storage of its own: one a closure shares, whose cell the
+ * body's entry makes, has none while the list is bound.
+ */
+export function refuseParameterListWrite(target: ts.Identifier, funcName: string): void {
+  if (ts.findAncestor(target, (node) => (ts.isBlock(node) ? "quit" : ts.isParameter(node))))
+    demoteToLegacy(
+      "param-shape-rejected",
+      `ir/from-ast: a parameter list writes its parameter "${target.text}" (${funcName})`,
+    );
+}
+
+/**
  * A closure in the parameter list that names a parameter the function writes. A written parameter a closure shares
- * lives in a cell the body's entry makes (`sharesCell`), after the list is bound, so a closure made in the list has no
+ * lives in a cell the body's entry makes (`sharedStorage`), after the list is bound, so a closure made in the list has no
  * binding to share with the body. By name, as the TDZ rule is: a write of a shadowing binding only costs a refusal.
  */
 function listClosureSharesWrittenParameter(parameters: readonly ts.ParameterDeclaration[], body: ts.Block): boolean {

@@ -16,6 +16,8 @@ import type { Arm } from "./dynamic-value-chains.js";
 import { objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, statementIf } from "./dynamic-value-types.js";
 
+type Call = Extract<IrInstr, { kind: "call" }>;
+
 /** Where a resource holds what: its arguments follow. */
 const RESOURCE = { method: 0, self: 1, previous: 2, arguments: 3 } as const;
 
@@ -54,7 +56,7 @@ function disposeMethodOf(b: ObjectStaticBuilders, instr: IrInstr, value: IrValue
     b.kinds.learn(key, ["symbol"]);
     const site = { instr, recv: object, key, wellKnown: "dispose", mode: { kind: "read" } } as const;
     const read = computedMemberAccess(b.memberAccess, site, method);
-    const callable = b.holds(instr, method, ["function"]);
+    const callable = b.callable(instr, method);
     return [
       carried(value, object),
       ...wellKnownSymbol(b, "dispose", key),
@@ -70,12 +72,14 @@ function disposeMethodOf(b: ObjectStaticBuilders, instr: IrInstr, value: IrValue
     ];
   };
   const object = b.holds(instr, value, objects);
+  const noObject = invalid("A disposable resource must be an object, null or undefined");
   return [
     ...object.instrs,
     b.branch(
       object.cond,
-      lookup,
-      invalid("A disposable resource must be an object, null or undefined"),
+      // The legalization may know that the value is no Object (`using x = null`): no kind is left to read a method of.
+      objects.length === 0 ? noObject : lookup,
+      noObject,
       result,
       CARRIER,
     ),
@@ -103,8 +107,8 @@ export function addDisposableResource(
 
 /** The completion DisposeResources carries from one disposal to the next: whether it is a throw, and what it throws. */
 interface PendingThrow {
-  /** The completion as normal: before the first disposal. */
-  readonly open: IrInstr[];
+  /** The completion before the first disposal: a throw of `error`, or a normal one. */
+  readonly open: (error?: IrValueId) => IrInstr[];
   /**
    * `step`, one Dispose. What it throws becomes the completion's value, or, where a throw is already pending, a
    * SuppressedError of both (DisposeResources step 1.b).
@@ -112,6 +116,8 @@ interface PendingThrow {
   readonly run: (step: IrInstr[]) => IrInstr;
   /** The throw, where the completion is one; else what follows runs. */
   readonly close: () => IrInstr[];
+  /** What the completion, a throw, throws. */
+  readonly error: (result: IrValueId) => IrInstr;
 }
 
 function pendingThrow(b: ObjectStaticBuilders): PendingThrow {
@@ -129,7 +135,12 @@ function pendingThrow(b: ObjectStaticBuilders): PendingThrow {
     ];
   };
   return {
-    open: writeThrown(false),
+    // The value is written for a normal completion too: a generator's frame joins only slots every path has written.
+    open: (error) => {
+      const none = b.fresh();
+      const written = error === undefined ? [noResources(none), writeSlot(value, none)] : [writeSlot(value, error)];
+      return [...writeThrown(error !== undefined), ...written];
+    },
     run: (step) =>
       attempt(b, "disposal", step, (error) =>
         whereThrown(
@@ -141,19 +152,18 @@ function pendingThrow(b: ObjectStaticBuilders): PendingThrow {
         ),
       ),
     close: () => whereThrown((pending) => [{ kind: "throw", value: pending, result: null, resultType: null }]),
+    error: (result) => readSlot(value, result, CARRIER),
   };
 }
 
-/** DisposeResources of `resources`, whose completion is normal before the first one is disposed. */
-export function disposeResources(b: ObjectStaticBuilders, resources: IrValueId): IrInstr[] {
+/** Dispose of each of `resources`, from the last one added, in `completion`. */
+function disposeEach(b: ObjectStaticBuilders, resources: IrValueId, completion: PendingThrow): IrInstr[] {
   const next = b.slot("resource to dispose", VALUE);
-  const completion = pendingThrow(b);
   const [current, last, more, disposed, tail] = Array.from({ length: 5 }, b.fresh);
   const [method, self, previous] = [RESOURCE.method, RESOURCE.self, RESOURCE.previous].map((index) =>
     argumentOf(b, disposed, index),
   ) as [ReturnType<typeof argumentOf>, ReturnType<typeof argumentOf>, ReturnType<typeof argumentOf>];
   return [
-    ...completion.open,
     writeSlot(next, resources),
     {
       kind: "while.loop",
@@ -175,6 +185,37 @@ export function disposeResources(b: ObjectStaticBuilders, resources: IrValueId):
       result: null,
       resultType: null,
     },
-    ...completion.close(),
   ];
+}
+
+/** DisposeResources(`resources`, NormalCompletion): what the disposals throw is thrown. */
+export function disposeResources(b: ObjectStaticBuilders, resources: IrValueId): IrInstr[] {
+  const completion = pendingThrow(b);
+  return [...completion.open(), ...disposeEach(b, resources, completion), ...completion.close()];
+}
+
+/** `IR_DYN_RESOURCE_ADD(resources, value)`: AddDisposableResource, whose answer is the resources with `value`'s. */
+export function dynamicResourceAdd(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [resources, value] = instr.args as [IrValueId, IrValueId];
+  const all = b.slot("resources", VALUE);
+  const add = (method: IrValueId): IrInstr[] => {
+    const added = b.fresh();
+    return [...resource(b, resources, method, value, [], added), writeSlot(all, added)];
+  };
+  return [
+    writeSlot(all, resources),
+    ...addDisposableResource(b, instr, value, add),
+    readSlot(all, instr.result!, CARRIER),
+  ];
+}
+
+/** `IR_DYN_RESOURCES_DISPOSE(resources)`: DisposeResources of a normal completion. */
+export const dynamicResourcesDispose = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  disposeResources(b, instr.args[0]!);
+
+/** `IR_DYN_RESOURCES_DISPOSE_THROW(resources, error)`: DisposeResources of a throw completion; its error answers. */
+export function dynamicResourcesDisposeThrow(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [resources, error] = instr.args as [IrValueId, IrValueId];
+  const completion = pendingThrow(b);
+  return [...completion.open(error), ...disposeEach(b, resources, completion), completion.error(instr.result!)];
 }
