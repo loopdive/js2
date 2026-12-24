@@ -97,7 +97,4 @@ Measured on that merge, `TEST262_COMPILER_PATH=ir`, standalone, against main wit
   string (`Promise.all("ab")`). `Promise["all"]("ab")`, `Promise.all.call(Promise, "ab")` and an untyped parameter abort
   by name unless the program iterates a string elsewhere. In a program without another array, a method of the result
   (`v.join()`) aborts.
-- `v instanceof C` traps in a program that names `Symbol` and a keyed combinator, as it does on main beside
-  `Object.assign` of a parameter or an object rest: the own-key list completes Function.prototype, whose own
-  @@hasInstance `ordinaryHasInstanceTest` then takes for a method of the program.
 - The keyed combinators are a proposal; the steps are those the test262 files quote.
