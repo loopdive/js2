@@ -28,7 +28,8 @@ import {
 } from "./dynamic-builtin-methods.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import { functionSourceText } from "./dynamic-function-operations.js";
-import { byProxy, objectStatic, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { objectStatic, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { byProxy } from "./proxy-dispatch.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { I32, type Arm } from "./dynamic-value-chains.js";
 import { getNamedOf } from "./dynamic-object-operations.js";

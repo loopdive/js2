@@ -329,7 +329,7 @@ const iteratesValue = (node: ts.Node): boolean => {
   );
 };
 
-/** A call or a `new` whose argument list has a spread (`spread-arguments.ts`). */
+/** A call or a `new` whose argument list has a spread (`array-accumulation.ts`). */
 const spreadsArguments = (node: ts.Node): boolean =>
   (ts.isCallExpression(node) || ts.isNewExpression(node)) && hasSpreadArgument(node);
 

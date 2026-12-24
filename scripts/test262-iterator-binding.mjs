@@ -42,7 +42,9 @@ const requireParser = createRequire(import.meta.url);
 // statics because the set is engine-dependent — CI runs a newer Node than a
 // dev container, and a hand list silently omits whatever the newer engine
 // added. `length`/`name`/`prototype` are excluded so the shim keeps its own
-// (`Iterator.name === "Iterator"`, arity 0). Written in the plainest possible
+// (`Iterator.name === "Iterator"`, arity 0). (#8982) A static is copied with its
+// descriptor: an assignment would make it enumerable, which the `prop-desc.js`
+// files of the statics check. Written in the plainest possible
 // dialect (no IIFE, no spread, no `isPrototypeOf`, no `for…of`) because this
 // source is compiled by js2 itself.
 export const ITERATOR_BINDING_PREAMBLE = `
@@ -57,7 +59,11 @@ if (typeof __js2wasmIteratorIntrinsic === "function") {
     if (__js2wasmIteratorKey === "name") continue;
     if (__js2wasmIteratorKey === "prototype") continue;
     if (typeof __js2wasmIteratorIntrinsic[__js2wasmIteratorKey] !== "function") continue;
-    Iterator[__js2wasmIteratorKey] = __js2wasmIteratorIntrinsic[__js2wasmIteratorKey];
+    Object.defineProperty(
+      Iterator,
+      __js2wasmIteratorKey,
+      Object.getOwnPropertyDescriptor(__js2wasmIteratorIntrinsic, __js2wasmIteratorKey)
+    );
   }
 }
 `;

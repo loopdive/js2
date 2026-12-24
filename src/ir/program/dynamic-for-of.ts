@@ -11,9 +11,9 @@
  * - `IR_DYN_LENGTH_OF_ARRAY_LIKE` is LengthOfArrayLike (§7.3.18), which `next` reads on every step.
  *
  * (#8083) {@link iteratorMethodOf} also answers a built-in that reads an object without an iterator as an array-like
- * (Array.from, a TypedArray constructor), and (#8097) {@link forEachIterated} one that iterates (the Map and Set
- * constructors, the Promise combinators), each over a default iterator's indices or a program iterator's protocol
- * (`dynamic-iterator-protocol.ts`).
+ * (Array.from, a TypedArray constructor), and (#8097) `forEachIterated` (`dynamic-iterator-record.ts`) one that
+ * iterates (the Map and Set constructors, the Promise combinators), each over a default iterator's indices or a
+ * program iterator's protocol (`dynamic-iterator-protocol.ts`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
@@ -134,24 +134,6 @@ export function defaultIteratedArray(
   return getIterator(b, instr, value, "for-of", iterated, result);
 }
 
-/**
- * (#8097) `step` of each value `iterable` yields (GetIterator, then IteratorStepValue until done), for `what`: a
- * default iterator's walk over indices or a program iterator's protocol, whose `step` closes it where it throws.
- * The kind chain joins its arms at a value: the loop answers `undefined`, which no caller reads.
- */
-export function forEachIterated(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  iterable: IrValueId,
-  what: string,
-  step: ValueStep,
-): IrInstr[] {
-  const iterated =
-    (values: ValueLoop): Arm =>
-    (r) => [...values(step), b.intrinsic(instr, "js.value.undefined", [], r)];
-  return getIterator(b, instr, iterable, what, iterated, b.fresh());
-}
-
 /** `IR_DYN_LENGTH_OF_ARRAY_LIKE(array)`: the Number LengthOfArrayLike of an array the precondition passed. */
 export function dynamicLengthOfArrayLike(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   return lengthOfArrayLike(b, instr, instr.args[0]!, instr.result!).instrs;
@@ -177,7 +159,7 @@ export type Iterated = (values: ValueLoop, family: IteratedFamily, record?: () =
  * Get of the index while it is below; the index lives in the slot `${what} index`. What `step` throws closes the
  * iterator (`closingDefaultIterator`).
  */
-const indexedValues =
+export const indexedValues =
   (b: ObjectStaticBuilders, instr: IrInstr, what: string, object: IrValueId, family: IndexedFamily): ValueLoop =>
   (step) => {
     const zero = b.fresh();

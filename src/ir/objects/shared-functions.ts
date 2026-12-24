@@ -37,8 +37,8 @@ function liftShared(host: LiftedFunctionHost, symbol: string): IrFuncRef | undef
     sharedRealmArray(symbol) ??
     sharedPropertyError(symbol);
   if (shared === undefined) return undefined;
-  const { name, parameters, result: resultType, realmOfParameter } = shared;
-  return liftHelperFunction(host, name, symbol, parameters, { resultType, realmOfParameter });
+  const { name, parameters, result: resultType, parameterTypes, realmOfParameter } = shared;
+  return liftHelperFunction(host, name, symbol, parameters, { resultType, parameterTypes, realmOfParameter });
 }
 
 /**

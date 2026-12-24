@@ -86,9 +86,9 @@ export function liftSourceBody(
 }
 
 /**
- * Lift `name`: `(...parameters) -> helper(...parameters)`, dynamic operands and a dynamic result by default; with
- * `closure`, that closure's function; (#8781) with `realmOfParameter`, one that runs in the realm of that
- * parameter's built-in (a program that makes realms: `backend/wasmgc/program/realm-copies.ts`).
+ * Lift `name`: `(...parameters) -> helper(...parameters)`, dynamic operands but those of `parameterTypes`, and a dynamic
+ * result by default; with `closure`, that closure's function; (#8781) with `realmOfParameter`, one that runs in the
+ * realm of that parameter's built-in (a program that makes realms: `backend/wasmgc/program/realm-copies.ts`).
  */
 export function liftHelperFunction(
   cx: LiftedFunctionHost,
@@ -98,14 +98,20 @@ export function liftHelperFunction(
   {
     closure,
     resultType = DYNAMIC,
+    parameterTypes = new Map(),
     realmOfParameter,
-  }: { closure?: IrClosureSignature; resultType?: IrType; realmOfParameter?: number } = {},
+  }: {
+    closure?: IrClosureSignature;
+    resultType?: IrType;
+    parameterTypes?: ReadonlyMap<string, IrType>;
+    realmOfParameter?: number;
+  } = {},
 ): IrFuncRef {
-  const dynamic = parameters.map((parameter) => [parameter, DYNAMIC] as const);
+  const typed = parameters.map((parameter) => [parameter, parameterTypes.get(parameter) ?? DYNAMIC] as const);
   const fill = (builder: IrFunctionBuilder, args: readonly IrValueId[]) => [
     builder.emitCall(irRuntimeFuncRef(helper), args, resultType)!,
   ];
-  const ref = liftFunction(cx, name, dynamic, [resultType], fill, closure);
+  const ref = liftFunction(cx, name, typed, [resultType], fill, closure);
   if (realmOfParameter !== undefined) {
     // The function lifted last; a closure's takes `__self` first.
     const at = cx.lifted.length - 1;

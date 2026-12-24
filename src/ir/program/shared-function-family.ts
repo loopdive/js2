@@ -4,10 +4,11 @@ import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 
-/** A shared function: its dynamic parameters, and its result unless dynamic. */
+/** A shared function: its parameters, and the types of those that are not dynamic, and its result unless dynamic. */
 export interface SharedFunction {
   readonly name: string;
   readonly parameters: readonly string[];
+  readonly parameterTypes?: ReadonlyMap<string, IrType>;
   readonly result?: IrType;
   /** (#8781) The parameter whose built-in's realm the function runs in (`IrFunction.realmOfParameter`). */
   readonly realmOfParameter?: number;
