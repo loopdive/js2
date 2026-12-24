@@ -42,7 +42,7 @@ their size. Quality: one reader of the name a pattern's element takes.
 
 - html-escaper: 2 of 2 sample calls are Node's (none before).
 - `tests/issue-9085-destructured-string-methods.test.ts`.
-- `scripts/prepared-byte-identity.mts`: BYTES
+- `scripts/prepared-byte-identity.mts`: all 805 outcomes are those of main (afad3265d0, 2026-12-24).
 
 - Cost: a pattern on a union such as `"none" | { match }` now holds what `value.match` holds (45,852 to 125,600 bytes
   in the review's program, 125,432 written as a member read on main).
