@@ -7,15 +7,16 @@
  */
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
-import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
-import { applyOptimize, sourceFailsCompileGates } from "../compiler.js";
+import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
+import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
+import { requestedCompileTarget } from "../target-profile.js";
 import { compileMulti, requiredPreparedAbortBodies } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
-import { bridgedExports, type BridgedExport } from "../value-bridge-exports.js";
+import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
 import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
-import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { applyDefineSubstitutions } from "./define-substitution.js";
+import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram } from "./ir-path-sources.js";
 import { failResult, generateDts } from "./output.js";
 
 export interface IrPathProgram {
@@ -25,140 +26,141 @@ export interface IrPathProgram {
   readonly resolutions?: ProjectModuleResolutions;
 }
 
-/** What the IR path takes from the caller; it refuses `sourceMap` itself. */
-const FORWARDED = ["target", "sourceMap", "platform", "skipSemanticDiagnostics", "allocator"] as const;
+const FORWARDED = ["target", "platform", "skipSemanticDiagnostics", "allocator"] as const;
+const REFUSED = ["sourceMap", "wit", "link", "utf8Storage"] as const;
 
-const TYPESCRIPT = /(?<!\.d)\.([cm]?)tsx?$/;
-
-const withoutTypes = (name: string): string => name.replace(TYPESCRIPT, ".$1js");
-
-function stripTypes(fileName: string, text: string): string {
-  if (!TYPESCRIPT.test(fileName)) return text;
-  return ts.transpileModule(text, {
-    fileName,
-    compilerOptions: {
-      target: ts.ScriptTarget.ESNext,
-      module: ts.ModuleKind.ESNext,
-      rewriteRelativeImportExtensions: true,
-    },
-  }).outputText;
+function entryRow(file: string, message: string, severity: "error" | "warning"): CompileError {
+  return { message, line: 1, column: 1, severity, file };
 }
 
-function stripResolutions(resolutions: ProjectModuleResolutions): ProjectModuleResolutions {
-  return Object.fromEntries(
-    Object.entries(resolutions).map(([importer, edges]) => [
-      withoutTypes(importer),
-      Object.fromEntries(
-        Object.entries(edges).map(([specifier, target]) => [
-          specifier.startsWith(".") ? withoutTypes(specifier) : specifier,
-          withoutTypes(target),
-        ]),
-      ),
-    ]),
-  );
+/** What the caller asked for and this path does not have. */
+function requestErrors({ files, entry }: IrPathProgram, options: CompileOptions): CompileError[] {
+  const reasons: string[] = REFUSED.filter((key) => options[key]).map((key) => `the option '${key}'`);
+  if (requestedCompileTarget(options) === "wasi") reasons.push("the target 'wasi'");
+  if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
+  if (Object.values(files).some((text) => text.includes(VALUE_BRIDGE_PREFIX))) {
+    reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
+  }
+  return reasons.map((reason) => entryRow(entry, `The IR path does not support ${reason} yet.`, "error"));
 }
 
-function diagnosticRow(diagnostic: ts.Diagnostic, severity: CompileError["severity"]): CompileError {
-  const at = diagnostic.file?.getLineAndCharacterOfPosition(diagnostic.start ?? 0);
-  return {
-    message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
-    line: (at?.line ?? 0) + 1,
-    column: (at?.character ?? 0) + 1,
-    severity,
-    code: diagnostic.code,
-    ...(diagnostic.file ? { file: diagnostic.file.fileName } : {}),
-  };
-}
-
-/** The checker's errors in the TypeScript sources: errors where the ordinary path refuses the source, else warnings. */
-function typeErrors(ast: MultiTypedAST, options: CompileOptions): CompileError[] {
-  const typed = ast.sourceFiles.filter((source) => TYPESCRIPT.test(source.fileName));
-  return typed.flatMap((source) => {
-    const severity = sourceFailsCompileGates(source, ast, options) ? "error" : "warning";
-    return ast.diagnostics
-      .filter((diagnostic) => diagnostic.file === source && diagnostic.category === ts.DiagnosticCategory.Error)
-      .map((diagnostic) => diagnosticRow(diagnostic, severity));
-  });
-}
-
-/** Exports that are no functions have no form on this path. */
-function lostExports(ast: MultiTypedAST, kept: readonly BridgedExport[]): CompileError[] {
-  const module = ast.checker.getSymbolAtLocation(ast.entryFile);
-  if (!module) return [];
-  const names = new Set(kept.map(({ exportName }) => exportName));
-  return ast.checker
-    .getExportsOfModule(module)
-    .filter((symbol) => !names.has(symbol.name) && (symbol.flags & ts.SymbolFlags.Type) === 0)
-    .map((symbol) => ({
-      message: `The IR path does not export '${symbol.name}': JavaScript can call exported functions that take and return data.`,
-      line: 1,
-      column: 1,
-      severity: "warning",
-      file: ast.entryFile.fileName,
-    }));
+/** The checker's errors in the TypeScript sources, as the default path grades them. */
+function typeErrors(ast: MultiTypedAST): CompileError[] {
+  return ast.diagnostics
+    .filter(({ file, category }) => file && category === ts.DiagnosticCategory.Error && isTypeScriptName(file.fileName))
+    .map((diagnostic) => {
+      const { line, character } = diagnostic.file!.getLineAndCharacterOfPosition(diagnostic.start ?? 0);
+      return {
+        message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
+        line: line + 1,
+        column: character + 1,
+        severity: diagnosticSeverity(diagnostic, ast.checker),
+        code: diagnostic.code,
+        file: diagnostic.file!.fileName,
+      };
+    });
 }
 
 /** The program's callable exports, under names of their own; without the bridge only those that take numbers. */
-function callableExports(ast: MultiTypedAST, options: CompileOptions): BridgedExport[] {
-  const js = !TYPESCRIPT.test(ast.entryFile.fileName);
-  return bridgedExports(ast.entryFile, ast.checker, js, undefined, true)
-    .filter((target) => (options.hostBridge ?? "auto") === "auto" || takesOnlyNumbers(target))
-    .map((target, index) => ({ ...target, localName: `${VALUE_BRIDGE_PREFIX}e${index}`, from: undefined }));
+function programExports({ entryFile, checker }: MultiTypedAST, options: CompileOptions): BridgedExport[] {
+  return callableExports(entryFile, checker, !isTypeScriptName(entryFile.fileName))
+    .map((target, index) => ({ ...target, localName: `${VALUE_BRIDGE_PREFIX}e${index}` }))
+    .filter((target) => options.hostBridge !== "off" || takesOnlyNumbers(target));
 }
 
-/** The JavaScript form of a source, with the `define` substitutions made. */
-function javaScriptOf(name: string, text: string, { define }: CompileOptions): string {
-  return stripTypes(name, define ? applyDefineSubstitutions(text, define) : text);
+function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly BridgedExport[]): CompileError[] {
+  const module = checker.getSymbolAtLocation(entryFile);
+  const names = new Set(kept.map(({ exportName }) => exportName));
+  const isValue = (symbol: ts.Symbol): boolean => {
+    const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+    return (target.flags & ts.SymbolFlags.Value) !== 0;
+  };
+  return (module ? checker.getExportsOfModule(module) : [])
+    .filter((symbol) => !names.has(symbol.name) && isValue(symbol))
+    .map(({ name }) =>
+      entryRow(entryFile.fileName, `The IR path does not export '${name}', only functions that carry data.`, "warning"),
+    );
+}
+
+/** Joins the value bridge to the program and answers the new entry. */
+function addBridge(program: JavaScriptProgram, targets: readonly BridgedExport[], ast: MultiTypedAST): string {
+  const directory = program.entry.slice(0, program.entry.lastIndexOf("/") + 1);
+  const { bridge, entry } = handleBridge(
+    targets,
+    { program: `./${program.entry.slice(directory.length)}`, bridge: `./${VALUE_BRIDGE_PREFIX}values.js` },
+    (pattern) => ast.sourceFiles.some((source) => pattern.test(source.text)),
+  );
+  program.files[`${directory}${VALUE_BRIDGE_PREFIX}values.js`] = bridge;
+  program.files[`${directory}${VALUE_BRIDGE_PREFIX}entry.ts`] = entry;
+  return `${directory}${VALUE_BRIDGE_PREFIX}entry.ts`;
+}
+
+/** A warning for each function that stops the program, at its declaration. */
+function abortWarnings(result: CompileResult, ast: MultiTypedAST): CompileError[] {
+  const declarationOf = (name: string): ts.Node | undefined => {
+    const find = (node: ts.Node): ts.Node | undefined =>
+      ts.isFunctionLike(node) && node.name?.getText() === name ? node : ts.forEachChild(node, find);
+    for (const source of ast.sourceFiles) {
+      const found = find(source);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  return (requiredPreparedAbortBodies(result) ?? []).map(({ name, detail, code }) => {
+    const node = declarationOf(name) ?? ast.entryFile;
+    const source = node.getSourceFile();
+    const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
+    const message = `Calling '${name}' stops the program: the IR path cannot compile it (${detail}).`;
+    return { message, line: line + 1, column: character + 1, severity: "warning", code, file: source.fileName };
+  });
+}
+
+function isAsync(ast: MultiTypedAST, name: string): boolean {
+  return ast.entryFile.statements.some(
+    (statement) =>
+      ts.isFunctionDeclaration(statement) &&
+      statement.name?.text === name &&
+      statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword),
+  );
 }
 
 export async function compileOnIrPath(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
+  const refused = requestErrors(program, options);
+  if (refused.length > 0) return failResult(refused);
+  const { define } = options;
+  const files = Object.fromEntries(
+    Object.entries(program.files).map(([name, text]) => [name, define ? applyDefineSubstitutions(text, define) : text]),
+  );
   const ast = analyzeMultiSource(
-    { ...program.files },
+    files,
     program.entry,
     undefined,
     { allowJs: true, skipSemanticDiagnostics: options.skipSemanticDiagnostics, platform: options.platform },
     program.resolutions,
   );
-  const errors = typeErrors(ast, options);
-  if (errors.some(({ severity }) => severity === "error")) return failResult(errors);
+  const errors = typeErrors(ast);
+  const fails = (source: ts.SourceFile): boolean =>
+    isTypeScriptName(source.fileName) && sourceFailsCompileGates(source, ast, options);
+  if (ast.sourceFiles.some(fails)) return failResult(errors);
 
-  const targets = callableExports(ast, options);
-  errors.push(...lostExports(ast, targets));
-  const files = Object.fromEntries(
-    Object.entries(program.files).map(([name, text]) => [withoutTypes(name), javaScriptOf(name, text, options)]),
-  );
-  let entry = withoutTypes(program.entry);
-  if (ts.isExternalModule(ast.entryFile)) {
-    const directory = entry.slice(0, entry.lastIndexOf("/") + 1);
-    const sources = handleBridge(
-      targets,
-      { program: `./${entry.slice(directory.length)}`, bridge: `./${VALUE_BRIDGE_PREFIX}values.js` },
-      (pattern) => ast.sourceFiles.some((source) => pattern.test(source.text)),
-    );
-    files[`${directory}${VALUE_BRIDGE_PREFIX}values.js`] = sources.bridge;
-    entry = `${directory}${VALUE_BRIDGE_PREFIX}entry.ts`;
-    files[entry] = sources.entry;
-  }
-
-  const result = await compileMulti(files, entry, {
+  const targets = programExports(ast, options);
+  const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
+  const entry = ts.isExternalModule(ast.entryFile) ? addBridge(javaScript, targets, ast) : javaScript.entry;
+  const result = await compileMulti(javaScript.files, entry, {
     allowJs: true,
     ...Object.fromEntries(FORWARDED.flatMap((key) => (options[key] === undefined ? [] : [[key, options[key]]]))),
-    ...(program.resolutions ? { projectResolutions: stripResolutions(program.resolutions) } : {}),
+    ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
     wholeProgram: { kind: "prepared-program-required", version: 1 },
   });
-  const aborts = (requiredPreparedAbortBodies(result) ?? []).map(
-    (row): CompileError => ({
-      message: `Calling '${row.name}' stops the program: the IR path cannot compile it (${row.detail}).`,
-      line: row.line,
-      column: row.column,
-      severity: "warning",
-      code: row.code,
-    }),
-  );
   const own: CompileResult = {
     ...result,
-    errors: [...errors, ...result.errors, ...aborts],
-    dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: new Set() }),
+    errors: [
+      ...errors,
+      ...lostExports(ast, targets),
+      ...result.errors.map(javaScript.locate),
+      ...abortWarnings(result, ast),
+    ],
+    dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
   };
   return applyOptimize(own, options, ast.entryFile);
 }

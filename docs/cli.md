@@ -165,8 +165,9 @@ What it does not do yet:
 - It refuses some programs, with an error that names the place.
 - A function it cannot compile is a warning, and calling that function stops the
   program. Examples are a tagged template and `JSON.stringify` of a `Date`.
-- `--target wasi` cannot print, and `--target linear` has no input or output.
-- There is no source map, and exported values that are no functions are left out.
+- It refuses `--target wasi`, source maps, `--wit`, `--link`, `--utf8-storage` and
+  `.cts` files. `--target linear` has no input or output.
+- Exported values that are no functions are left out, with a warning.
 - The module can be larger and slower. TypeScript types do not speed it up: code
   with typed arrays took 9 times as long as on the default path in our test, and a
   recursive number function 8 times.

@@ -57,6 +57,15 @@ class ValueBridge {
   }
 
   call(wrapper: Function, hasRest: boolean, result: string, args: readonly unknown[]): unknown {
+    try {
+      const value = this.callWithValues(wrapper, hasRest, args);
+      return result === "any" ? value : asTypedArray(value, result);
+    } finally {
+      this.release();
+    }
+  }
+
+  private callWithValues(wrapper: Function, hasRest: boolean, args: readonly unknown[]): unknown {
     const count = passedCount(args);
     const seen = new Map<object, Handle>();
     const params: Handle[] = [];
@@ -65,23 +74,22 @@ class ValueBridge {
     for (let index = 0; index < slots; index++) {
       params.push(this.toModule(index < restAt ? args[index] : args.slice(index), seen));
     }
-    const handle = this.run(wrapper, count, params);
+    const handle = this.run(wrapper, count, ...params);
     const threw = this.invoke("take_threw") === 1;
-    let value = this.toHost(handle, new Map());
-    if (result !== "any") value = asTypedArray(value, result);
+    const value = this.toHost(handle, new Map());
     this.checkpoint();
-    this.release();
     if (threw) throw value;
     return value;
   }
 
-  /** The IR path leaves the number of the operation it cannot do in a global when a program reaches one. */
-  private run(wrapper: Function, count: number, params: readonly Handle[]): Handle {
+  /** Names the reason when a program on the IR path reaches an operation that path cannot do: it traps there. */
+  private run(code: Function, ...args: unknown[]): Handle {
     try {
-      return wrapper(count, ...params);
+      return code(...args);
     } catch (error) {
       const site = this.exports.__js_value_unsupported_site?.value;
-      if (site === undefined || !(error instanceof WebAssembly.RuntimeError)) throw error;
+      const stopped = site >= 0 || (site !== undefined && String(error).includes("unreachable"));
+      if (!stopped || !(error instanceof WebAssembly.RuntimeError)) throw error;
       throw new Error("The program reached something that the IR path cannot compile yet", { cause: error });
     }
   }
@@ -288,14 +296,18 @@ class ValueBridge {
     });
   }
 
-  /** A module that names its values by number keeps them until none is needed any more. */
+  /** A module that names its values by number forgets them after a call, up to the last one a promise waits for. */
   private release(): void {
-    if (this.pending.length === 0) this.exports[`${VALUE_BRIDGE_PREFIX}release`]?.();
+    const release = this.exports[`${VALUE_BRIDGE_PREFIX}release`];
+    if (!release) return;
+    const kept = this.pending.map(({ state }) => (state as number) + 1);
+    release(Math.max(0, ...kept));
   }
 
   private checkpoint(): void {
     scheduleNativeMicrotaskCheckpoint(this.exports);
-    this.exports[`${VALUE_BRIDGE_PREFIX}run_jobs`]?.();
+    const jobs = this.exports[`${VALUE_BRIDGE_PREFIX}run_jobs`];
+    if (jobs) this.run(jobs);
     if (this.pending.length > 0) queueMicrotask(() => this.settle());
   }
 

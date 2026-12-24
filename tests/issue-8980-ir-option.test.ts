@@ -114,6 +114,67 @@ describe("#8980 compile(source, { ir: true })", () => {
     if (exports.length > 0) expect((await load(result)).f!("is ")).toBe("ison");
   });
 
+  it("exports functions of every form, also from files that hold nothing else", async () => {
+    const files = {
+      "main.ts": [
+        'export { default as shout, twice, type Text } from "./lib.ts";',
+        "export { Text as Plain, count as delete } from './lib.ts';",
+        "export default (s: string) => s + '!';",
+        "export function not(b: boolean) { return b === true ? 'yes' : 'no'; }",
+        "export function rest(s: string, ...more: number[]) { return s + more.length; }",
+      ].join("\n"),
+      "lib.ts": [
+        "export type Text = string;",
+        "export default function (s: Text) { return s.toUpperCase(); }",
+        "export function twice(s: Text) { return s + s; }",
+        "export function count(on: boolean) { return on === true ? 7 : 8; }",
+      ].join("\n"),
+    };
+    const result = await compileMulti(files, "main.ts", { ir: true });
+    expect(result.errors).toEqual([]);
+    const api = await load(result);
+    expect([api.default!("a"), api.shout!("a"), api.twice!("a")]).toEqual(["a!", "A", "aa"]);
+    expect([api.not!(true), api.not!(false), api.delete!(true)]).toEqual(["yes", "no", 7]);
+    expect(api.rest!("a", 1, 2)).toBe("a2");
+  });
+
+  it("forgets the values of a call while a promise is still open", async () => {
+    const source =
+      "export function never() { return new Promise(() => {}); }\nexport function twice(s) { return s + s; }";
+    const result = await compile(source, { ir: true, fileName: "open.js" });
+    const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
+    const api = wrapCompiledExports(result, instance) as Api;
+    void api.never!();
+    const held = (): number => (instance.exports as Api).__js2b_run_jobs!();
+    const before = held();
+    for (let call = 0; call < 20; call++) api.twice!("ab");
+    expect(held()).toBe(before);
+  });
+
+  it("places a warning at the function in the TypeScript source", async () => {
+    const source =
+      "interface A { a: number }\n\nexport function run(code: string): A {\n  return new Function(code)();\n}";
+    const { errors } = await compile(source, { ir: true });
+    expect(errors).toEqual([expect.objectContaining({ severity: "warning", line: 3, file: "input.ts" })]);
+  });
+
+  it("does not blame the IR path for the program's own stack overflow", async () => {
+    const source = "export function f(s: string): string { return f(s) + 1; }";
+    const api = await load(await compile(source, { ir: true }));
+    expect(() => api.f!("a")).toThrow(RangeError);
+  });
+
+  it.each<[string, Record<string, string>, CompileOptions]>([
+    ["target 'wasi'", { "a.ts": "export function f() {}" }, { target: "wasi" }],
+    ["option 'wit'", { "a.ts": "export function f() {}" }, { wit: true }],
+    [".cts files", { "a.ts": "export function f() {}", "b.cts": "export const q = 1;" }, {}],
+    ["names with '__js2b_'", { "a.ts": "export function f(__js2b_values: number) {}" }, {}],
+  ])("refuses %s", async (what, files, options) => {
+    const { success, errors } = await compileMulti(files, "a.ts", { ...options, ir: true });
+    expect(success).toBe(false);
+    expect(errors.map(({ message }) => message)).toEqual([expect.stringContaining(what)]);
+  });
+
   it("is a flag of the command line", () => {
     const directory = mkdtempSync(join(tmpdir(), "js2-ir-"));
     writeFileSync(

@@ -42,8 +42,10 @@ TypeScript functions.
   functions only, so `src/value-bridge-handles.ts` gives each crossing value a number, its place in a table that the
   driver empties after the call. Two generated sources join the program: the table and helpers in JavaScript, and a typed
   entry.
+- `src/compiler/ir-path-sources.ts` makes the JavaScript form of the program and leads the places of errors back to the
+  TypeScript source.
 - Promise jobs ran only when the program's start ended. The bridge calls one reserved name that the IR lowers as the run
-  of the realm's job queue (`lowerRunRealmJobs`).
+  of the realm's job queue (`src/ir/realm/run-realm-jobs.ts`).
 - A function that cannot be compiled becomes a warning. A run that reaches an unsupported operation throws an error that
   says so.
 
@@ -59,7 +61,8 @@ Acceptance: the calls of `tests/issue-8932-value-bridge.test.ts` and the program
 and `JSON.stringify` of a `Date` stop with an error.
 
 Found on the way: in a Prepared program without any top-level statement, a function that calls a static built-in such as
-`String.fromCharCode` traps with `unreachable`, because the realm is never set up. The bridge's module always has one.
+`String.fromCharCode` traps with `unreachable`, because the realm is never set up. So do a spread call of a declared function and a read of one as a value: such a module has no
+place for function values. `ir-path-sources.ts` gives each module of declarations only one statement.
 
 `-O3`, Node 22, 2026-12-24, on a 4-core VM (best of 3):
 
@@ -73,3 +76,17 @@ Found on the way: in a Prepared program without any top-level statement, a funct
 | 5 x 10^6 `Uint32Array` updates | 91 ms | 809 ms | 813 ms |
 
 Limits are listed for users in `docs/cli.md` under `--ir`.
+
+## Review
+
+A reviewer with fresh context got the diff and this plan, and found 14 problems. All are fixed, each with a test or a
+check by hand:
+
+- booleans arrived as numbers; exports with rest parameters or `arguments` trapped; anonymous default exports,
+  re-exported types and exports named by a reserved word failed;
+- `wasi`, `.cts`, `wit`, `link`, `utf8Storage` and `sourceMap` failed late or were ignored; they are refused at once;
+- values stayed in the table while any promise was open, or after a throw; a stack overflow was reported as an
+  unsupported operation;
+- errors pointed at the JavaScript form; `define` was applied after the type check; the severity rule was a copy;
+- quality: `lowerRunRealmJobs` sat in the module-init lowering, `handleBridge` was one long function, `bridgedExports`
+  had a flag for a second caller. Each is split.

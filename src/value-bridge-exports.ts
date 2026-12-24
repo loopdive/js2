@@ -165,14 +165,27 @@ function resultTypedArray(checker: ts.TypeChecker, type: ts.Type): TypedArrayNam
   return typedArrayOf(checker.getNonNullableType(checker.getAwaitedType(type) ?? type));
 }
 
-/** The exports of the entry file that JavaScript cannot call as they are, or `every` one that can be called. */
-export function bridgedExports(
+/** An exported function whose signature holds data only. */
+export interface CallableExport extends Omit<BridgedExport, "localName"> {
+  /** `undefined` for an anonymous default export. */
+  readonly localName: string | undefined;
+  /** JavaScript can call the module's own export as it is. */
+  readonly unaided: boolean;
+}
+
+/** The exports of the entry file that JavaScript cannot call as they are. */
+export function bridgedExports(...program: Parameters<typeof callableExports>): BridgedExport[] {
+  return callableExports(...program).filter(
+    (target): target is CallableExport & BridgedExport => !target.unaided && target.localName !== undefined,
+  );
+}
+
+export function callableExports(
   entry: ts.SourceFile,
   checker: ts.TypeChecker,
   js: boolean,
   claims?: DtsEntrypointSeeds,
-  every = false,
-): BridgedExport[] {
+): CallableExport[] {
   const module = checker.getSymbolAtLocation(entry);
   if (!module) return [];
   const typeOf = (parameter: ts.Symbol): ts.Type => checker.getTypeOfSymbolAtLocation(parameter, entry);
@@ -183,7 +196,7 @@ export function bridgedExports(
   const callable = (type: ts.Type): boolean => checker.getNonNullableType(type).getCallSignatures().length > 0;
 
   const oracle = checkerOracleOf(checker);
-  const bridged: BridgedExport[] = [];
+  const exports: CallableExport[] = [];
   for (const exported of checker.getExportsOfModule(module)) {
     const signatures = checker.getTypeOfSymbolAtLocation(exported, entry).getCallSignatures();
     // `export { f as "a name" }` has no wrapper: its name would have to be one.
@@ -193,19 +206,19 @@ export function bridgedExports(
     if (types.some(callable)) continue;
     const from = importSource(entry, checker, exported);
     // A re-export or `export const f = () => …` is not an export of the module by itself; its wrapper makes it one.
-    const isExport = !from && exported.declarations?.every((declaration) => isFunctionDeclared(declaration, checker));
-    if (!every && isExport && types.every(crossesUnaided)) continue;
-    const localName = from ? `${B}from_${bridged.length}` : localNameOf(exported);
-    if (localName === undefined) continue;
-    bridged.push({
+    const isExport =
+      !from && (exported.declarations?.every((declaration) => isFunctionDeclared(declaration, checker)) ?? false);
+    const localName = from ? `${B}from_${exports.length}` : localNameOf(exported);
+    exports.push({
       exportName: exported.name,
       localName,
       from,
-      ...describeCall(signatures, typeOf, oracle, js, claims?.get(localName)),
+      unaided: isExport && types.every(crossesUnaided),
+      ...describeCall(signatures, typeOf, oracle, js, localName === undefined ? undefined : claims?.get(localName)),
       result: resultTypedArray(checker, signatures[0]!.getReturnType()) ?? "any",
     });
   }
-  return bridged;
+  return exports;
 }
 
 function isNumberByUse(oracle: TypeOracle, parameter: ts.ParameterDeclaration, index: number): boolean {

@@ -26,7 +26,6 @@ import {
 } from "../functions/function-declaration-values.js";
 import { emitRealmBuiltinCaller } from "../realm/realm-builtin-caller.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
-import { RUN_REALM_JOBS } from "../../shared/contracts/value-bridge-abi.js";
 import { REALM_DRAIN_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
@@ -192,13 +191,4 @@ function liftChunkFunction(
     fill(builder);
     return [];
   });
-}
-
-/**
- * (#8980) The value bridge's `RUN_JOBS()`: a caller outside the module has no other way to run the jobs a call queued.
- */
-export function lowerRunRealmJobs(call: ts.CallExpression, { builder, resolver }: ModuleInitChunkHost): boolean {
-  if (!ts.isIdentifier(call.expression) || call.expression.text !== RUN_REALM_JOBS) return false;
-  if (resolver?.realmJobs?.() === true) builder.emitCall(irRuntimeFuncRef(REALM_DRAIN_JOBS_HELPER), [], null);
-  return true;
 }

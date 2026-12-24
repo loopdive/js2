@@ -43,7 +43,56 @@ function ${B}keep(value) {
 }
 `;
 
-const isValue = (type: string): boolean => type !== "number" && type !== "boolean" && type !== "void";
+/**
+ * The IR path sets up the built-ins and the function values of a module where its statements run. A module of
+ * declarations only has none, so its functions would find neither.
+ */
+export const STARTUP_STATEMENT = `let ${B}started = 1;\n`;
+
+const isValue = (type: ParamType | string): boolean => type !== "number" && type !== "boolean" && type !== "void";
+
+/** Collects the two sources: a function of the bridge and the typed export that calls it. */
+class BridgeSources {
+  private bridge = "";
+  private readonly imported: string[] = [];
+  private entry = "";
+
+  add(text: string): void {
+    this.bridge += text;
+  }
+
+  /** `body` over number parameters, exported as `publicName`. The entry's own name for it can hide no built-in. */
+  number(publicName: string, params: readonly string[], result: "void" | "number", body: string): void {
+    const inner = `${B}f${this.imported.length}`;
+    const list = params.join(", ");
+    this.bridge += `export function ${inner}(${list}) { ${body} }\n`;
+    this.imported.push(inner);
+    const typed = params.map((param) => `${param}: number`).join(", ");
+    const call = result === "void" ? `${inner}(${list});` : `return Number(${inner}(${list}));`;
+    this.entry += `function ${B}x_${inner}(${typed}): ${result} { ${call} }\nexport { ${B}x_${inner} as ${publicName} };\n`;
+  }
+
+  /** A helper of the bridge under its own name, and its form that takes and returns the numbers of values. */
+  readonly helper: HelperWriter = (name, params, result, body) => {
+    const list = Object.keys(params);
+    const args = list.map((param) => (isValue(params[param]!) ? `${B}values[${param}]` : param));
+    const call = `${B}${name}(${args.join(", ")})`;
+    this.bridge += `function ${B}${name}(${list.join(", ")}) { ${body} }\n`;
+    const publicName = `${B}${name}`;
+    this.number(
+      publicName.startsWith(PLAIN_NUMBERS_PREFIX) ? publicName.slice(PLAIN_NUMBERS_PREFIX.length) : publicName,
+      list,
+      result === "void" ? "void" : "number",
+      result === "void" ? `${call};` : `return ${isValue(result) ? `${B}keep(${call})` : call};`,
+    );
+    return "";
+  };
+
+  finish(bridgeSpecifier: string): HandleBridge {
+    const imports = `import { ${this.imported.join(", ")} } from ${JSON.stringify(bridgeSpecifier)};\n`;
+    return { bridge: this.bridge, entry: imports + this.entry };
+  }
+}
 
 /** The two sources for `targets`, which `program` (a module specifier) exports. */
 export function handleBridge(
@@ -51,69 +100,53 @@ export function handleBridge(
   specifiers: { readonly program: string; readonly bridge: string },
   names: PreludeTarget["names"],
 ): HandleBridge {
-  const plain = targets.filter(takesOnlyNumbers);
-  const bridged = targets
-    .filter((target) => !takesOnlyNumbers(target))
-    .map((target) => ({ ...target, slots: target.slots.map(() => undefined) }));
-  const exported: string[] = [];
-  const entry: string[] = [];
-  // A program that runs nothing at its start never sets up the built-ins its functions call.
-  let bridge = `import ${JSON.stringify(specifiers.program)};\nlet ${B}started = 1;\n`;
-
-  const publish = (inner: string, name: string, params: readonly string[], isVoid: boolean): void => {
-    exported.push(inner);
-    const call = `${inner}(${params.join(", ")})`;
-    entry.push(
-      `export ${name === "default" ? "default function" : `function ${name}`}(` +
-        `${params.map((param) => `${param}: number`).join(", ")}): ${isVoid ? "void" : "number"} ` +
-        `{ ${isVoid ? call : `return Number(${call})`}; }\n`,
-    );
-  };
-  const helper: HelperWriter = (name, params, result, body) => {
-    const list = Object.entries(params) as [string, ParamType][];
-    const text = list.map(([param]) => param).join(", ");
-    const args = list.map(([param, type]) => (isValue(type) ? `${B}values[${param}]` : param)).join(", ");
-    const call = `${B}${name}(${args})`;
-    const publicName = `${B}${name}`;
-    const inner = `${B}n_${name}`;
-    bridge += `function ${B}${name}(${text}) { ${body} }\n`;
-    bridge += `export function ${inner}(${text}) { ${result === "void" ? call : `return ${isValue(result) ? `${B}keep(${call})` : call}`}; }\n`;
-    publish(
-      inner,
-      publicName.startsWith(PLAIN_NUMBERS_PREFIX) ? publicName.slice(PLAIN_NUMBERS_PREFIX.length) : publicName,
-      list.map(([param]) => param),
-      result === "void",
-    );
-    return "";
-  };
-
-  for (const target of targets) {
-    bridge += `import { ${target.exportName} as ${target.localName} } from ${JSON.stringify(specifiers.program)};\n`;
+  const sources = new BridgeSources();
+  const program = JSON.stringify(specifiers.program);
+  sources.add(`import ${program};\n`);
+  for (const { exportName, localName } of targets) {
+    sources.add(`import { ${exportName} as ${localName} } from ${program};\n`);
   }
-  if (bridged.length > 0) {
-    // What `valuePrelude` returns are the lines between the helpers: the bridge's own variables.
-    const variables = valuePrelude(bridged, { ...preludeTarget(true, names), helper });
-    bridge += TABLE + variables;
-    // The jobs a call queued. Only a function that handles values can run them, hence the text.
-    helper("run_jobs", {}, "void", `${RUN_REALM_JOBS}(); ${B}text = String(${B}values.length);`);
-    // The IR path tells typed arrays apart, so the caller need not know the declared type.
-    const views = usedTypedArrays(names).map((name) => `if (v instanceof ${name}) return "${name}"; `);
-    if (views.length > 0) helper("view_name", { v: "any" }, "string", `${views.join("")}return "Array";`);
-    helper("release", {}, "void", `${B}values = []; ${B}numbers = new Map();`);
-  }
-  for (const target of plain) {
-    const inner = `${B}n_${target.localName}`;
-    const params = target.slots.map((_, index) => `a${index}`);
-    bridge += `export function ${inner}(${params.join(", ")}) { return ${target.localName}(${params.join(", ")}); }\n`;
-    publish(inner, target.exportName, params, target.scalars!.result === "void");
-  }
-  return {
-    bridge,
-    entry: `import { ${exported.join(", ")} } from ${JSON.stringify(specifiers.bridge)};\n${entry.join("")}`,
-  };
+  sources.add(STARTUP_STATEMENT);
+  for (const target of targets.filter(takesOnlyNumbers)) addNumberFunction(sources, target);
+  const bridged = targets.filter((target) => !takesOnlyNumbers(target));
+  if (bridged.length > 0) addValueFunctions(sources, bridged, names);
+  return sources.finish(specifiers.bridge);
 }
 
-/** JavaScript can call the export as it is. */
+function addValueFunctions(
+  sources: BridgeSources,
+  targets: readonly BridgedExport[],
+  names: PreludeTarget["names"],
+): void {
+  const { helper } = sources;
+  sources.add(TABLE);
+  // Untyped code takes any value as it is. What `valuePrelude` returns are the lines between the helpers.
+  const untyped = targets.map((target) => ({ ...target, slots: target.slots.map(() => undefined) }));
+  sources.add(valuePrelude(untyped, { ...preludeTarget(true, names), helper }));
+  // Only a function that handles values can run the jobs a call queued, hence the table's length.
+  helper("run_jobs", {}, "number", `${RUN_REALM_JOBS}(); return ${B}values.length;`);
+  // The IR path tells typed arrays apart, so the caller need not know the declared type.
+  const views = usedTypedArrays(names).map((name) => `if (v instanceof ${name}) return "${name}"; `);
+  if (views.length > 0) helper("view_name", { v: "any" }, "string", `${views.join("")}return "Array";`);
+  helper(
+    "release",
+    { from: "number" },
+    "void",
+    `for (let i = from; i < ${B}values.length; i++) ${B}numbers.delete(${B}values[i]); ` +
+      `if (from < ${B}values.length) ${B}values.length = from;`,
+  );
+}
+
+function addNumberFunction(sources: BridgeSources, { exportName, localName, scalars }: BridgedExport): void {
+  const { params, result } = scalars!;
+  const names = params.map((_, index) => `a${index}`);
+  const args = params.map((type, index) => (type === "boolean" ? `a${index} !== 0` : `a${index}`));
+  const call = `${localName}(${args.join(", ")});`;
+  if (result === "void") sources.number(exportName, names, "void", call);
+  else sources.number(exportName, names, "number", `return ${call}`);
+}
+
+/** Only numbers and booleans cross, and none is optional: JavaScript can call the export without the bridge. */
 export function takesOnlyNumbers({ scalars, slots, required }: BridgedExport): boolean {
   return (
     scalars !== undefined &&
