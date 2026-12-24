@@ -111,6 +111,8 @@ const SPELLED_KEY_OWNER_HELD: ReadonlyMap<
   // Function.prototype is on every function's chain, so it counts wherever a value may be a function.
   [FUNCTION_PROTOTYPE_ID, (_program, admitted) => admitted.includes("function")],
   ["%Array.prototype%", (program) => holdsFamily(program, "array")],
+  ["%Date.prototype%", (program) => holdsFamily(program, "date")],
+  [FAMILY_PRIMITIVES.symbol.prototype, (program) => holdsFamily(program, "symbol")],
 ]);
 
 /**
@@ -175,8 +177,8 @@ export function wellKnownSymbolOf(
  * leaves out, by symbol: a walk for the key that reaches one unanswered has no exact answer. (#8119) A default
  * iterator (`DEFAULT_ITERATORS`: Array.prototype's, %TypedArray%.prototype's, %IteratorPrototype%'s) is held wherever
  * the program reads @@iterator, so no walk for that key finds its owner unanswered; (#8589) Function.prototype's
- * @@hasInstance and Array.prototype's @@unscopables only where the source reads the key by name (`readsSymbolKey`) and
- * the realm holds their owner (`heldSpelledValues`).
+ * @@hasInstance, Array.prototype's @@unscopables and the @@toPrimitive of Date.prototype and Symbol.prototype only
+ * where the source reads the key by name (`readsSymbolKey`) and the realm holds their owner (`heldSpelledValues`).
  */
 export function unheldSymbolKeyOwners(
   program: LegalizationProgram,
@@ -202,13 +204,6 @@ export function unheldSymbolKeyOwners(
     ["dispose", iteratorDispose],
     ["asyncDispose", asyncIteratorDispose],
     ...unread,
-    [
-      "toPrimitive",
-      [
-        ...(holdsFamily(program, "date") ? ["%Date.prototype%"] : []),
-        ...(holdsFamily(program, "symbol") ? [FAMILY_PRIMITIVES.symbol.prototype] : []),
-      ],
-    ],
   ]);
 }
 

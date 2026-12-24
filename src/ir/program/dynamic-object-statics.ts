@@ -100,6 +100,8 @@ export type ObjectStaticBuilders = ChainBuilders & {
   readonly toNumber: Conversion;
   /** (#8297) ToPrimitive under a hint (`conversionBuilders`' `primitiveOf`): its steps and the primitive carrier. */
   readonly primitiveOf: ReturnType<typeof conversionBuilders>["primitiveOf"];
+  /** OrdinaryToPrimitive of an object under a variant, without its `@@toPrimitive`. */
+  readonly ordinaryPrimitive: ReturnType<typeof conversionBuilders>["ordinaryPrimitive"];
   /** (#8378) `Number(v)` of a once-evaluated carrier: {@link toNumber}, but a BigInt converts. */
   readonly numberOfNumeric: Conversion;
   /** (#7561) What the program allows its values (the wrapper kinds it can hold). */

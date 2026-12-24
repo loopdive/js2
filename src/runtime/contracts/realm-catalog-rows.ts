@@ -47,7 +47,7 @@ export interface NativeRealmIntrinsic {
   readonly initialStringKeys?: readonly string[];
   /**
    * (#8138) `properties` lists every own key, string and symbol: where a realm holds each, an own-key walk is exact.
-   * Without it an object may own a key the catalog does not list (%Date.prototype%'s @@toPrimitive).
+   * Without it an object may own a key the catalog does not list (%Map%'s `groupBy`).
    */
   readonly listsEveryOwnKey?: true;
   /**
@@ -185,6 +185,23 @@ export const toStringTag = (value: string): NativeRealmProperty => ({
   ...data("", { kind: "string", value }, false),
   key: TO_STRING_TAG_KEY,
 });
+type Implementation = NonNullable<NativeRealmIntrinsic["callable"]>["implementation"];
+/** The function of `owner` under the well-known symbol `symbol`: held with itself, as a program names it. */
+export const symbolMethodRow = (
+  owner: string,
+  symbol: WellKnownSymbolName,
+  length: number,
+  requires: readonly string[],
+  implementation: Implementation,
+): NativeRealmIntrinsic => {
+  const id = `%${owner}[@@${symbol}]%`;
+  const algorithm = `${owner} [ @@${symbol} ]`;
+  return {
+    ...callable(id, `[Symbol.${symbol}]`, length, algorithm, requires, [], false, implementation),
+    heldWith: id,
+  };
+};
+
 /** `property` under the well-known symbol `value` instead of its string key. */
 export const symbolKeyed = (
   property: NativeRealmProperty,

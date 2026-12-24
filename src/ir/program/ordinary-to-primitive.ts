@@ -63,7 +63,10 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
    * `object`, a carrier string into `result`, or the run-time abort where its chain may not end at the root.
    */
   readonly rootToString?: (object: IrValueId, result: IrValueId) => IrInstr[];
-  /** Where the program holds Dates: whether `object` is one (its brand), into the i32 `result`. */
+  /**
+   * Where the program holds Dates and the realm not their @@toPrimitive: whether `object` is one (its brand), into the
+   * i32 `result`.
+   */
   readonly isDate?: (object: IrValueId, result: IrValueId) => IrInstr[];
 }
 

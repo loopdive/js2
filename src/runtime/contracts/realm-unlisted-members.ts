@@ -13,6 +13,7 @@ import {
   realmMethodId,
   reference,
   symbolKeyed,
+  symbolMethodRow,
   type NativeRealmIntrinsic,
   type NativeRealmProperty,
 } from "./realm-catalog-rows.js";
@@ -41,29 +42,24 @@ const method =
     };
   };
 const symbolMethod =
-  (owner: string, writable = true) =>
-  (symbol: WellKnownSymbolName, length: number, requires: readonly string[]): UnlistedMembers => {
-    const id = `%${owner}[@@${symbol}]%`;
-    return {
-      properties: [symbolKeyed(reference("", id, writable), `Symbol.${symbol}`)],
-      rows: [heldAlone(callable(id, `[Symbol.${symbol}]`, length, `${owner} [ @@${symbol} ]`, requires))],
-    };
+  (owner: string) =>
+  (symbol: WellKnownSymbolName): UnlistedMembers => {
+    const row = symbolMethodRow(owner, symbol, 0, ["GetMethod", "Call"], "unavailable");
+    return { properties: [symbolKeyed(reference("", row.id), `Symbol.${symbol}`)], rows: [row] };
   };
 /** The global function `name`, which `Number` holds too (§21.1.2.12-13); the catalog has its row (#8213). */
 const globalFunction = (name: string): UnlistedMembers => ({ properties: [reference(name, `%${name}%`)], rows: [] });
 
 const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
-  "%AsyncIteratorPrototype%": [symbolMethod("AsyncIteratorPrototype")("asyncDispose", 0, ["GetMethod", "Call"])],
-  "%Date.prototype%": [symbolMethod("Date.prototype", false)("toPrimitive", 1, ["OrdinaryToPrimitive"])],
+  "%AsyncIteratorPrototype%": [symbolMethod("AsyncIteratorPrototype")("asyncDispose")],
   // V8's additions, not the specification's: Node's and Deno's primordials copy them, and a missing key would be silent.
   "%Error%": [
     method("Error")([ERROR_CAPTURE_STACK_TRACE, 2, ["RequireObject"]]),
     { properties: [data(ERROR_STACK_TRACE_LIMIT, { kind: "number", value: 10 }, true, true, true)], rows: [] },
   ],
-  "%IteratorPrototype%": [symbolMethod("IteratorPrototype")("dispose", 0, ["GetMethod", "Call"])],
+  "%IteratorPrototype%": [symbolMethod("IteratorPrototype")("dispose")],
   "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
   "%Number%": [globalFunction("parseFloat"), globalFunction("parseInt")],
-  "%Symbol.prototype%": [symbolMethod("Symbol.prototype", false)("toPrimitive", 1, ["ThisSymbolValue"])],
 };
 
 /** The properties the catalog row `owner` leaves out. */

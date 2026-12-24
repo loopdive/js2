@@ -61,6 +61,7 @@ import {
   carrierKindOf,
   holdsFamily,
   holdsRealmObject,
+  holdsToPrimitiveMethods,
   objectKinds,
   isSymbolKind,
   type CarrierKind,
@@ -519,7 +520,7 @@ export function conversionBuilders(
     return tagged ? (object, r) => tag(object)(r) : undefined;
   };
   /** OrdinaryToPrimitive of `value` under `variant`, written out: the primitive, a carrier, into `result`. */
-  const toPrimitiveBody = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
+  const ordinaryPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     const { hint } = variant;
     const unknownText: Arm = (r) => builders.abort(instr, SOURCE_TEXT[hint === "number" ? "default" : hint], r);
     // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
@@ -561,16 +562,20 @@ export function conversionBuilders(
               },
           }
         : { rootToString: rootToString(instr) }),
-      ...(holdsFamily(program, "date")
+      // A Date whose own @@toPrimitive the caller looked up and did not find is an object like any other.
+      ...(holdsFamily(program, "date") && !(admitted.includes("symbol") && holdsToPrimitiveMethods(program.objects))
         ? {
             isDate: (object: IrValueId, r: IrValueId) => hasBrand(builders, object, REALM_BRAND.date, r),
           }
         : {}),
     };
-    const ordinary: Arm = (r) => ordinaryToPrimitive(b, value, variant, r);
-    // (#7934) §7.1.1 step 1.a: GetMethod(input, @@toPrimitive) first, where the program can name the key.
+    return ordinaryToPrimitive(b, value, variant, result);
+  };
+  /** (#7934) §7.1.1 step 1.a: GetMethod(input, @@toPrimitive) first, where the program can name the key. */
+  const toPrimitiveBody = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
+    const ordinary: Arm = (r) => ordinaryPrimitive(instr, value, variant, r);
     return admitted.includes("symbol")
-      ? exoticToPrimitive(builders, program, instr, value, askedHint(hint), primitives, ordinary, result)
+      ? exoticToPrimitive(builders, program, instr, value, askedHint(variant.hint), primitives, ordinary, result)
       : ordinary(result);
   };
   /** The primitive of `value` under `variant`, a carrier into `result`: the shared helper's call, or its body. */
@@ -756,5 +761,13 @@ export function conversionBuilders(
     const variant = toPrimitiveVariantOfHelper(symbol);
     if (variant !== undefined) return toPrimitiveBody(instr, instr.args[0]!, variant, instr.result!);
   };
-  return { stringOf, keyTextOf, toNumber, primitiveOf, primitivesOf, sharedConversion };
+  return {
+    stringOf,
+    keyTextOf,
+    toNumber,
+    primitiveOf,
+    primitivesOf,
+    ordinaryPrimitive,
+    sharedConversion,
+  };
 }

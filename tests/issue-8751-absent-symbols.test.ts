@@ -83,17 +83,6 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
     SLOW,
   );
 
-  it.each([["Date.prototype", "toPrimitive"]])(
-    "a Symbol key the realm leaves out ends at the abort: %s[Symbol.%s]",
-    async (owner, symbol) =>
-      abortsAtRunTime(
-        `var out = typeof ${owner}[Symbol.${symbol}];`,
-        runnerOptions(),
-        `a Symbol.${symbol} key reaches an unmodelled builtin object`,
-      ),
-    SLOW,
-  );
-
   it("no Symbol counts as absent that node's object owns", () => {
     const iteratorPrototype = (iterable: Iterable<unknown>): object =>
       Object.getPrototypeOf(iterable[Symbol.iterator]());

@@ -79,7 +79,7 @@ var out = kept + ";" + deleted;`,
   );
 
   // Only a row that lists every own key (`listsEveryOwnKey`, %GeneratorFunction.prototype%'s) is walked whole by a
-  // for-in: %Date.prototype% beside a computed-key query holds every member but its row lists no @@toPrimitive.
+  // for-in: %Date.prototype% beside a computed-key query holds every member but its row (#9077) gets @@toPrimitive only where a program names it.
   // (#8117) Already failed on main before this file was touched (#8547): expected to fail until triaged.
   it.fails.each([["a for-in", "(function () { var n = 0; for (var x in Date.prototype) n++; return n; })()"]])(
     "ends at the run-time abort for %s over %Date.prototype% held whole",

@@ -484,6 +484,9 @@ export const mayReplaceSymbolMethod = (
 /** (#8589) Whether the source reads the well-known symbol `name` by name (`symbolKeys`). */
 export const readsSymbolKey = (objects: Pick<ProgramObjects, "symbolKeys">, name: WellKnownSymbolName): boolean =>
   objects.symbolKeys?.has(name) === true;
+/** (#9077) Whether the realm holds the `@@toPrimitive` methods of the families the program holds. */
+export const holdsToPrimitiveMethods = (objects: Pick<ProgramObjects, "symbolKeys" | "queriesOwnKeys">): boolean =>
+  readsSymbolKey(objects, "toPrimitive") || objects.queriesOwnKeys === true;
 
 /**
  * (#8358) Whether a call of the program may reach %IteratorPrototype%'s own functions: it holds the object, and not only

@@ -74,6 +74,7 @@ import {
   realmMethodId,
   reference,
   symbolKeyed,
+  symbolMethodRow,
   throwTypeError,
   toStringTag,
   type NativeRealmIntrinsic,
@@ -279,6 +280,9 @@ export const FUNCTION_PROTOTYPE_ID = functionPrototype;
 export const HAS_INSTANCE_ID = "%Function.prototype[@@hasInstance]%";
 /** (#8547) §23.1.3.41: the object Array.prototype[@@unscopables] holds. */
 const ARRAY_UNSCOPABLES_ID = "%Array.prototype[@@unscopables]%";
+/** §21.4.4.45 Date.prototype[@@toPrimitive] and §20.4.3.5 Symbol.prototype[@@toPrimitive]. */
+export const DATE_TO_PRIMITIVE_ID = "%Date.prototype[@@toPrimitive]%";
+export const SYMBOL_TO_PRIMITIVE_ID = "%Symbol.prototype[@@toPrimitive]%";
 /** (#7350 B3a) The primitive wrapper constructors (§22.1.1, §21.1.1, §20.3.1). */
 export const NATIVE_WRAPPER_CONSTRUCTORS = Object.freeze(["String", "Number", "Boolean"] as const);
 export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[number];
@@ -717,6 +721,11 @@ const DISPOSERS: ReadonlyMap<string, string> = new Map([
 ]);
 /** (#8589) §23.1.3.41: the owner of an `@@unscopables` object, with the object. */
 const UNSCOPABLES_OBJECTS: ReadonlyMap<string, string> = new Map([["%Array.prototype%", ARRAY_UNSCOPABLES_ID]]);
+/** The owners of an `@@toPrimitive`, each with the function it holds. */
+const TO_PRIMITIVE_METHODS: ReadonlyMap<string, string> = new Map([
+  ["%Date.prototype%", DATE_TO_PRIMITIVE_ID],
+  ["%Symbol.prototype%", SYMBOL_TO_PRIMITIVE_ID],
+]);
 /**
  * (#8589) The values under a well-known symbol that the realm holds only where the source reads the key by name, by
  * symbol, each with its owner: that read (`Symbol.hasInstance`) names them, and elsewhere their owners are unheld for
@@ -725,26 +734,24 @@ const UNSCOPABLES_OBJECTS: ReadonlyMap<string, string> = new Map([["%Array.proto
 export const SPELLED_SYMBOL_KEYED_VALUES: ReadonlyMap<WellKnownSymbolName, ReadonlyMap<string, string>> = new Map([
   ["hasInstance", new Map([[FUNCTION_PROTOTYPE_ID, HAS_INSTANCE_ID]])],
   ["unscopables", UNSCOPABLES_OBJECTS],
+  ["toPrimitive", TO_PRIMITIVE_METHODS],
 ]);
-/**
- * The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's `@@species` accessor
- * (getter-only, configurable), (#8119) a default iterator's owner's `@@iterator` and (#8565) a disposer's owner's
- * `@@dispose` (writable, configurable), (#8589) then an `@@unscopables` owner's object (read-only, configurable).
- */
+/** The values of the rows' own symbol-keyed properties, by symbol, each with its owner; all are configurable. */
+const SYMBOL_KEYED_VALUES = [
+  { key: "Symbol.iterator", owners: DEFAULT_ITERATORS, writable: true },
+  { key: "Symbol.dispose", owners: DISPOSERS, writable: true },
+  { key: "Symbol.unscopables", owners: UNSCOPABLES_OBJECTS, writable: false },
+  { key: "Symbol.toPrimitive", owners: TO_PRIMITIVE_METHODS, writable: false },
+] as const;
+/** The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's accessor (getter-only) first. */
 function withSymbolKeys(rows: readonly NativeRealmIntrinsic[]): NativeRealmIntrinsic[] {
   return rows.map((row) => {
-    const [getter, iterator, disposer, unscopables] = [
-      SPECIES_ROWS,
-      DEFAULT_ITERATORS,
-      DISPOSERS,
-      UNSCOPABLES_OBJECTS,
-    ].map((owners) => owners.get(row.id));
-    const own = [
-      ...(getter === undefined ? [] : [symbolKeyed(accessor("", getter), "Symbol.species")]),
-      ...(iterator === undefined ? [] : [symbolKeyed(reference("", iterator), "Symbol.iterator")]),
-      ...(disposer === undefined ? [] : [symbolKeyed(reference("", disposer), "Symbol.dispose")]),
-      ...(unscopables === undefined ? [] : [symbolKeyed(reference("", unscopables, false), "Symbol.unscopables")]),
-    ];
+    const getter = SPECIES_ROWS.get(row.id);
+    const values = SYMBOL_KEYED_VALUES.flatMap(({ key, owners, writable }) => {
+      const value = owners.get(row.id);
+      return value === undefined ? [] : [symbolKeyed(reference("", value, writable), key)];
+    });
+    const own = getter === undefined ? values : [symbolKeyed(accessor("", getter), "Symbol.species"), ...values];
     return own.length === 0 ? row : { ...row, properties: [...row.properties, ...own] };
   });
 }
@@ -1353,7 +1360,7 @@ function dateRows(): NativeRealmIntrinsic[] {
     {
       ...prototype,
       knownStringShape: true as const,
-      // Every initial string key is known, while @@toPrimitive is still unmodelled.
+      // Every initial string key is known; the realm holds @@toPrimitive only where a program names it.
       identityOnly: keys,
       initialStringKeys: keys,
     },
@@ -1489,7 +1496,7 @@ const SYMBOL_VALUE_KEYS = [
   "asyncDispose",
 ] as const satisfies readonly WellKnownSymbolName[];
 
-/** §20.4.1-3. The constructor's own keys are complete. Its prototype still lacks @@toPrimitive. */
+/** §20.4.1-3. The constructor's own keys are complete. */
 function symbolRows(): NativeRealmIntrinsic[] {
   const [ctor, ...rows] = familyRows(
     "Symbol",
@@ -2022,19 +2029,9 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     }),
     ...members("Object.prototype", legacyMethods, true),
     ...members("Function.prototype", functionMethods),
-    {
-      ...callable(
-        HAS_INSTANCE_ID,
-        "[Symbol.hasInstance]",
-        1,
-        "OrdinaryHasInstance",
-        ["OrdinaryHasInstance"],
-        [],
-        false,
-        "native",
-      ),
-      heldWith: HAS_INSTANCE_ID,
-    },
+    symbolMethodRow("Function.prototype", "hasInstance", 1, ["OrdinaryHasInstance"], "native"),
+    symbolMethodRow("Date.prototype", "toPrimitive", 1, ["OrdinaryToPrimitive"], "native"),
+    symbolMethodRow("Symbol.prototype", "toPrimitive", 1, ["ThisSymbolValue"], "native"),
     ...NATIVE_ERROR_CONSTRUCTORS.flatMap(errorRows),
     ...NATIVE_WRAPPER_CONSTRUCTORS.flatMap(wrapperRows),
     globalObjectRow,
@@ -2245,6 +2242,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ERROR_CAPTURE_STACK_TRACE_ID,
   // (#8847) Appended alike.
   REGEXP_ESCAPE_ID,
+  // Appended alike: the methods a read of `Symbol.toPrimitive` names.
+  ...TO_PRIMITIVE_METHODS.values(),
 ]);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
