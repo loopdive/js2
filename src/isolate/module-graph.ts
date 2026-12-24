@@ -1,134 +1,107 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** What each file imports and exports, as far as isolating the files from each other needs it. */
+/** Groups the files of a program into boxes and finds what each box needs from the others. */
 
-import { ts } from "../ts-api.js";
-
-export interface ImportedName {
-  /** The file it comes from. */
-  file: string;
-  /** Its name there, `default` for a default export. */
-  name: string;
-}
+import { parseFile, type FunctionKind, type ImportedName, type ParsedFile } from "./parse-file.js";
 
 /** A function with the most arguments it looks at, or a value, which is copied once. */
-export type ExportKind = { parameters: number } | "value";
+export type ExportKind = FunctionKind | "value";
 
-export interface IsolatedFile {
-  file: string;
-  /** With the full relative path in place of each import's specifier. */
-  source: string;
-  imports: ImportedName[];
-  /** By exported name. */
-  exports: Map<string, ExportKind>;
+export interface Export extends ImportedName {
+  kind: ExportKind;
 }
 
-/** The files that `entry` needs, each behind those it imports. */
-export function moduleGraph(files: Readonly<Record<string, string>>, entry: string): IsolatedFile[] {
-  const ordered = new Map<string, IsolatedFile>();
-  const open = new Set<string>();
-  const visit = (file: string) => {
-    if (ordered.has(file)) return;
-    // A cycle would let a module be entered again while it waits for a call.
-    if (open.has(file)) throw new Error(`Cannot isolate files that import each other: ${[...open, file].join(" -> ")}`);
-    open.add(file);
-    const parsed = parseFile(files, file);
-    for (const imported of parsed.imports) visit(imported.file);
-    open.delete(file);
-    ordered.set(file, parsed);
+/** Files that share a memory. */
+export interface Box {
+  name: string;
+  /** Their sources by file, with the full relative path in place of each import's specifier. */
+  files: Map<string, string>;
+  /** What its files import from other boxes. */
+  imports: ImportedName[];
+  /** What other boxes import from it. For the first file of the program, that file's exports come first. */
+  exports: Export[];
+}
+
+/** The boxes that the file `entry` needs, each behind those it imports from. `boxOf` names the box of a file. */
+export function moduleGraph(
+  files: Readonly<Record<string, string>>,
+  entry: string,
+  boxOf: (file: string) => string,
+): Box[] {
+  const parsed = new Map<string, ParsedFile>();
+  const boxes = new Map<string, Box>();
+  const visit = (file: string): void => {
+    if (parsed.has(file)) return;
+    const result = parseFile(files, file);
+    parsed.set(file, result);
+    boxAt(boxes, boxOf(file)).files.set(file, result.source);
+    for (const { from } of result.imports) visit(from.file);
   };
   visit(entry);
-  return [...ordered.values()];
-}
 
-function parseFile(files: Readonly<Record<string, string>>, file: string): IsolatedFile {
-  const tree = ts.createSourceFile(file, files[file]!, ts.ScriptTarget.Latest, true);
-  const refuse = (node: import("typescript").Node, what: string): never => {
-    const { line } = tree.getLineAndCharacterOfPosition(node.getStart());
-    throw new Error(`Cannot isolate ${file}:${line + 1}: ${what}`);
+  const share = (exported: ImportedName, refuse: (reason: string) => never) => {
+    const kind = exportKind(parsed, exported, refuse);
+    const { exports } = boxes.get(boxOf(exported.file))!;
+    if (!exports.some((known) => isSame(known, exported))) exports.push({ ...exported, kind });
   };
-  const imports: ImportedName[] = [];
-  let source = "";
-  let copied = 0;
-  const exports: IsolatedFile["exports"] = new Map();
-  const functions = new Map<string, ExportKind>();
-
-  for (const node of tree.statements) {
-    if (ts.isImportDeclaration(node)) {
-      const specifier = node.moduleSpecifier as import("typescript").StringLiteral;
-      const from = resolveImport(files, file, specifier.text);
-      source += tree.text.slice(copied, specifier.getStart()) + JSON.stringify(relativePath(file, from));
-      copied = specifier.end;
-      const clause = node.importClause;
-      if (clause?.name) imports.push({ file: from, name: "default" });
-      const bindings = clause?.namedBindings;
-      if (bindings && ts.isNamespaceImport(bindings)) refuse(node, "import * as a namespace");
-      if (bindings && ts.isNamedImports(bindings)) {
-        for (const { name, propertyName } of bindings.elements) {
-          imports.push({ file: from, name: (propertyName ?? name).text });
-        }
-      }
-      if (!clause) refuse(node, "import without names");
-    } else if (ts.isFunctionDeclaration(node)) {
-      if (node.name) functions.set(node.name.text, functionKind(node));
-      const kind = ts.getCombinedModifierFlags(node);
-      if (kind & ts.ModifierFlags.Export) {
-        if (node.asteriskToken || kind & ts.ModifierFlags.Async) refuse(node, "exported async or generator function");
-        exports.set(kind & ts.ModifierFlags.Default ? "default" : node.name!.text, functionKind(node));
-      }
-    } else if (ts.isVariableStatement(node)) {
-      const exported = node.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword);
-      for (const { name, initializer } of node.declarationList.declarations) {
-        if (!ts.isIdentifier(name)) {
-          if (exported) refuse(node, "exported destructuring");
-          continue;
-        }
-        const kind = initializer ? expressionKind(initializer, functions) : "value";
-        if (kind !== "value") functions.set(name.text, kind);
-        if (exported) exports.set(name.text, kind);
-      }
-    } else if (ts.isExportAssignment(node)) {
-      exports.set("default", expressionKind(node.expression, functions));
-    } else if (ts.isExportDeclaration(node)) {
-      if (node.moduleSpecifier || !node.exportClause || !ts.isNamedExports(node.exportClause)) {
-        return refuse(node, "export from another file");
-      }
-      for (const { name, propertyName } of node.exportClause.elements) {
-        exports.set(name.text, functions.get((propertyName ?? name).text) ?? "value");
-      }
-    } else if (ts.isClassDeclaration(node) && ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) {
-      refuse(node, "exported class");
+  for (const name of parsed.get(entry)!.exports.keys()) {
+    share({ file: entry, name }, (reason) => refuseAt(entry, 1, reason));
+  }
+  for (const [file, { imports }] of parsed) {
+    const box = boxes.get(boxOf(file))!;
+    for (const { from, line } of imports) {
+      if (boxOf(from.file) === box.name) continue;
+      share(from, (reason) => refuseAt(file, line, reason));
+      if (!box.imports.some((known) => isSame(known, from))) box.imports.push(from);
     }
   }
-  return { file, source: source + tree.text.slice(copied), imports: unique(imports), exports };
+  return inOrder(boxes, boxOf(entry), boxOf);
 }
 
-/** The most arguments that a call of a function without a fixed number of parameters can pass. */
-const MOST_ARGUMENTS = 8;
-
-function functionKind(node: import("typescript").SignatureDeclaration): ExportKind {
-  const isVariadic =
-    node.parameters.some((parameter) => parameter.dotDotDotToken) || /\barguments\b/.test(node.getText());
-  return { parameters: isVariadic ? MOST_ARGUMENTS : node.parameters.length };
+function boxAt(boxes: Map<string, Box>, name: string): Box {
+  let box = boxes.get(name);
+  if (!box) boxes.set(name, (box = { name, files: new Map(), imports: [], exports: [] }));
+  return box;
 }
 
-function expressionKind(node: import("typescript").Expression, functions: ReadonlyMap<string, ExportKind>): ExportKind {
-  if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) return functionKind(node);
-  return (ts.isIdentifier(node) && functions.get(node.text)) || "value";
+/** Follows exports that pass on what another file exports. */
+function exportKind(
+  parsed: ReadonlyMap<string, ParsedFile>,
+  exported: ImportedName,
+  refuse: (reason: string) => never,
+): ExportKind {
+  const followed: ImportedName[] = [];
+  for (let at = exported; ; ) {
+    if (at.name === "*") return refuse("import * as a namespace");
+    if (at.name === "") return refuse("import without names");
+    if (followed.some((known) => isSame(known, at))) return refuse(`${at.name} is only exported in a circle`);
+    followed.push(at);
+    const found = parsed.get(at.file)!.exports.get(at.name);
+    if (!found) return refuse(`${at.file} has no export ${at.name} that can be found without running it`);
+    if (found === "value" || "parameters" in found) return found;
+    if ("refused" in found) return refuse(found.refused);
+    at = found;
+  }
 }
 
-/** `to` as the file `from` names it in an import. */
-export const relativePath = (from: string, to: string): string =>
-  `${"../".repeat(from.split("/").length - 1) || "./"}${to}`;
+function inOrder(boxes: ReadonlyMap<string, Box>, first: string, boxOf: (file: string) => string): Box[] {
+  const ordered = new Set<Box>();
+  const open = new Set<string>();
+  const visit = (name: string) => {
+    const box = boxes.get(name)!;
+    if (ordered.has(box)) return;
+    // A cycle would let a box be entered again while it waits for a call.
+    if (open.has(name)) throw new Error(`Cannot isolate files that import each other: ${[...open, name].join(" -> ")}`);
+    open.add(name);
+    for (const { file } of box.imports) visit(boxOf(file));
+    open.delete(name);
+    ordered.add(box);
+  };
+  visit(first);
+  return [...ordered];
+}
 
-const unique = (imports: ImportedName[]): ImportedName[] => [
-  ...new Map(imports.map((entry) => [`${entry.file} ${entry.name}`, entry])).values(),
-];
+const isSame = (a: ImportedName, b: ImportedName): boolean => a.file === b.file && a.name === b.name;
 
-function resolveImport(files: Readonly<Record<string, string>>, from: string, specifier: string): string {
-  const path = specifier.startsWith(".")
-    ? new URL(specifier, `file:///${from}`).pathname.slice(1)
-    : `node_modules/${specifier}`;
-  const found = [path, `${path}.js`, `${path}/index.js`].find((candidate) => candidate in files);
-  if (!found) throw new Error(`${from} imports ${specifier}, which is not among the files`);
-  return found;
+function refuseAt(file: string, line: number, reason: string): never {
+  throw new Error(`Cannot isolate ${file}:${line}: ${reason}`);
 }

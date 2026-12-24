@@ -7,6 +7,7 @@ import {
   type ContainedModule,
   type LinkResult,
 } from "../src/link/index.js";
+import { ByteReader } from "../src/link/byte-reader.js";
 import { buildTestObject } from "./link-helpers.js";
 
 const I32 = 0x7f;
@@ -116,6 +117,26 @@ describe("#9056: the check of a linked module", () => {
       where: "import",
       target: '"clock" of "env"',
     });
+  });
+
+  it("finds an export that is no function", () => {
+    const withGlobal = buildTestObject({
+      name: "a",
+      types: [{ params: [], results: [I32] }],
+      functions: [{ typeIdx: 0, exported: true, name: "run", body: load }],
+      memories: [{ min: 1 }],
+      globals: [{ type: I32, mutable: true, exported: true, name: "all" }],
+    });
+    const { binary: open, layout } = linked({ a: withGlobal });
+    expect(checkContainment(open, [{ ...layout[0]!, mayCall: [] }], "a")).toEqual([
+      { module: "linked module", where: 'export "all"', target: "global 0" },
+    ]);
+  });
+
+  it("refuses an index that is longer than the engine would read", () => {
+    expect(() => new ByteReader(new Uint8Array([0x80, 0x80, 0x80, 0x80, 0x10])).u32()).toThrow("more than 32 bits");
+    expect(() => new ByteReader(new Uint8Array([0x80, 0x80, 0x80, 0x80, 0x80, 0x00])).u32()).toThrow();
+    expect(new ByteReader(new Uint8Array([0xff, 0xff, 0xff, 0xff, 0x0f])).u32()).toBe(0xffffffff);
   });
 
   it("finds a call that nobody allowed, and accepts it once allowed", () => {

@@ -33,8 +33,26 @@ ${others.map((call) => `export function ${call.name}(): void { ${test(call)} gat
 `;
 }
 
+/** What in a source can make a byte array. The support for them is a quarter of a small module. */
+export const usesBytes = (source: string): boolean => /Uint8|TextEncoder|Buffer/.test(source);
+
+const ENCODE_BYTES = `else if (value instanceof Uint8Array) {
+    const length = +value.length;
+    put(6);
+    put(length);
+    for (let i = 0; i < length; i++) put(+value[i]);
+  } `;
+
+const DECODE_BYTES = `if (kind === 6) {
+    const length = take();
+    const bytes = new Uint8Array(length);
+    for (let i = 0; i < length; i++) bytes[i] = take();
+    return bytes;
+  }
+  `;
+
 /** JavaScript, because it handles values of any type. `+` tells the compiler which of them are numbers. */
-export const codecSource = (gates: string): string => `import { begin, put, take } from "${gates}";
+export const codecSource = (gates: string, withBytes: boolean): string => `import { begin, put, take } from "${gates}";
 
 export function putListHeader(length) { put(7); put(+length); }
 
@@ -58,12 +76,7 @@ export function encode(value) {
   else if (value === true) put(3);
   else if (typeof value === "number") { put(4); put(+value); }
   else if (typeof value === "string") { put(5); putString(value); }
-  else if (value instanceof Uint8Array) {
-    const length = +value.length;
-    put(6);
-    put(length);
-    for (let i = 0; i < length; i++) put(+value[i]);
-  } else if (Array.isArray(value)) {
+  ${withBytes ? ENCODE_BYTES : ""}else if (Array.isArray(value)) {
     const length = +value.length;
     putListHeader(length);
     for (let i = 0; i < length; i++) encode(value[i]);
@@ -84,13 +97,7 @@ export function decode() {
   if (kind === 3) return true;
   if (kind === 4) return take();
   if (kind === 5) return takeString();
-  if (kind === 6) {
-    const length = take();
-    const bytes = new Uint8Array(length);
-    for (let i = 0; i < length; i++) bytes[i] = take();
-    return bytes;
-  }
-  if (kind === 7) {
+  ${withBytes ? DECODE_BYTES : ""}if (kind === 7) {
     const length = take();
     const items = [];
     for (let i = 0; i < length; i++) items.push(decode());
@@ -107,7 +114,7 @@ export function decode() {
     }
     return object;
   }
-  throw new TypeError("An isolated module sent something that is no value");
+  throw new TypeError("An isolated module sent a value of an unknown kind");
 }
 
 export function succeed(value) {
