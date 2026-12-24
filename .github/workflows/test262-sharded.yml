@@ -1337,6 +1337,7 @@ jobs:
           sparse-checkout: |
             scripts/test262-current-edition.json
             scripts/queue-test262-batch.mjs
+            scripts/lib/queue-share.mjs
           sparse-checkout-cone-mode: false
       # (#8956) This step may wait (at most 20 minutes) for the entry ahead to land.
       - name: Identify a live combined Test262 run
