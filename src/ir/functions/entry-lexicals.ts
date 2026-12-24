@@ -92,16 +92,21 @@ function madeAtEntry(
   );
 }
 
-function lexicalNames(list: LexicalList): LexicalDeclaration[] {
+/** What the `let`, `const` and class statements of `list` declare. */
+export function lexicalNames(list: LexicalList): LexicalDeclaration[] {
   return blockScopeStatements(list).flatMap((statement) => {
     if (ts.isClassDeclaration(statement)) return isClassDefinition(statement) ? [statement as LexicalDeclaration] : [];
-    if (!ts.isVariableStatement(statement)) return [];
-    const kind = statement.declarationList.flags & ts.NodeFlags.BlockScoped;
-    if (kind !== ts.NodeFlags.Let && kind !== ts.NodeFlags.Const) return [];
-    return statement.declarationList.declarations.flatMap((declaration) =>
-      ts.isIdentifier(declaration.name) ? [declaration as LexicalDeclaration] : [...patternLeaves(declaration.name)],
-    );
+    return ts.isVariableStatement(statement) ? lexicalListNames(statement.declarationList) : [];
   });
+}
+
+/** What `list` declares if it is a `let` or `const` list. */
+export function lexicalListNames({ flags, declarations }: ts.VariableDeclarationList): LexicalDeclaration[] {
+  const kind = flags & ts.NodeFlags.BlockScoped;
+  if (kind !== ts.NodeFlags.Let && kind !== ts.NodeFlags.Const) return [];
+  return declarations.flatMap((declaration) =>
+    ts.isIdentifier(declaration.name) ? [declaration as LexicalDeclaration] : [...patternLeaves(declaration.name)],
+  );
 }
 
 /** Whether `name` is the declared name, or stands in the class it names, whose own binding it reads (§15.7.14 step 3). */
