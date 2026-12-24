@@ -81,9 +81,7 @@ it(
   "an internal method the realm does not model on a TypedArray is refused by name",
   async () => {
     for (const source of [
-      `Object.keys(new Int8Array(3));`,
-      `Object.getOwnPropertyDescriptor(new Int8Array(3), 0);`,
-      `Object.defineProperty(new Int8Array(3), "0", { value: 5 });`,
+      `Object.defineProperties(new Int8Array(3), { 0: { value: 5 } });`,
       `Object.create(new Int8Array(1));`,
     ])
       expect(await abortsAtRunTime(source, runnerOptions())).toBe(

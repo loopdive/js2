@@ -33,13 +33,15 @@ import { type DynamicImports, importingParts, NO_DYNAMIC_IMPORTS } from "../modu
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { countedArguments } from "../functions/counted-arguments.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
+import { isPassedAsNumber } from "../../shared/passed-as-number.js";
 import { ts } from "../../ts-api.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction } from "../core/nodes.js";
 import { irIntrinsicFuncRef, irUnitFuncRef } from "../core/callable-bindings.js";
 import { buildSharedPropertyReadBase } from "../objects/property-read-base-helper.js";
+import type { AbortAnswer } from "../program/dynamic-value-chains.js";
 import { IrUnsupportedError } from "../outcomes.js";
-import { ownRefusal } from "../control-flow/abort-bodies.js";
+import { ownRefusal, type AbortBodies } from "../control-flow/abort-bodies.js";
 import { isAsyncFunction } from "../async/generator-selection.js";
 import { unframedGeneratorBody } from "../async/async-linear-prepare.js";
 import type { IrUnitId } from "../identity.js";
@@ -553,13 +555,13 @@ export interface RefusalOwners {
   readonly declarationOf: (unit: IrUnitId) => ts.Node | undefined;
   /** (#8402) The source function a lowered function's body is written in: also a lifted one's (`sourceFunctionOf`). */
   readonly sourceOf: (unit: IrUnitId) => ts.Node | undefined;
-  /** The function's body is the abort: its statements were never lowered, so no rule reads them. */
-  readonly aborted: (fn: ts.FunctionLikeDeclaration) => boolean;
+  /** The function's body is the abort, or (#9021) the statement its throw: no rule reads what was never lowered. */
+  readonly aborted: (node: ts.Node) => boolean;
   /**
    * (#7486) The program-wide id of a run-time abort site in `fn` with `reason`, where the build records them; (#7732)
    * `shared`: the program's one site with `reason`.
    */
-  readonly abortSite: (fn: IrFunction, reason: string, shared?: boolean) => number | undefined;
+  readonly abortSite: (fn: IrFunction, reason: string, shared?: boolean) => AbortAnswer | undefined;
 }
 
 export interface DynamicSourceInput {
@@ -575,6 +577,8 @@ export interface DynamicSourceInput {
   /** Explicit goal for the entry only. */
   readonly entrySourceGoal?: "script" | "module";
   readonly codeStrictness?: (node: ts.Node) => boolean;
+  /** (#7354 U) What the code that cannot be lowered does (`IrProgramSourceInput.unlowerableBodies`). */
+  readonly unlowerableBodies?: Pick<AbortBodies, "throwsErrors">;
   readonly inventoryOptions?: {
     readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
   };
@@ -808,6 +812,7 @@ export function programDynamicContracts(
       inPlaceFunctions: (holdsBigInts) => provenanceOf(holdsBigInts).numberVectors.isInPlace,
       ...memberOwnersOf(checker),
       moduleNamespaces: declarationValues.some(ts.isSourceFile),
+      throwsErrors: input.unlowerableBodies?.throwsErrors,
       onlyRegExpPatterns: onlyRegExpPatternsOf(checker, sourceFiles, input.oracle),
     },
   });
@@ -1043,7 +1048,7 @@ function refuseImplicitDynamicFlows(
   policy: LanePolicy,
   roots: readonly ts.Node[],
   { carries, preparedOrdinaryPropertyRead, numberVectors }: SourceDynamicProvenance,
-  runsNever: (fn: ts.FunctionLikeDeclaration) => boolean,
+  runsNever: (node: ts.Node) => boolean,
   globals: RealmGlobals,
   converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
   landsReturn: (fn: ts.Node) => boolean,
@@ -1056,6 +1061,7 @@ function refuseImplicitDynamicFlows(
     const value = skipOuterExpressions(node);
     return value !== node && (checker.getTypeAtLocation(value).flags & ts.TypeFlags.NumberLike) !== 0;
   };
+  const oracle = checkerOracleOf(checker);
   // (#8886) The store into a typed array applies ToNumber.
   const isStoredIntoBuffer = ({ parent }: ts.Expression): boolean =>
     ts.isBinaryExpression(parent) &&
@@ -1063,7 +1069,7 @@ function refuseImplicitDynamicFlows(
     isPlainAssignmentTarget(parent.left) &&
     numberVectors.buffers.bufferOf(parent.left.expression) !== undefined;
   const visit = (node: ts.Node): void => {
-    if ((ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && runsNever(node)) return;
+    if (runsNever(node)) return;
     const { parent } = node;
     const converted =
       (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression !== node && converts(parent);
@@ -1074,6 +1080,7 @@ function refuseImplicitDynamicFlows(
       realmBuiltinOperand(e, globals) ||
       ts.isSpreadAssignment(parent) ||
       isStoredIntoBuffer(e) ||
+      isPassedAsNumber(e, oracle) ||
       isAssignmentPatternPart(e) ||
       // (#8668) The plan of the read types the function a getter returns.
       (ts.isPropertyAccessExpression(e) && preparedOrdinaryPropertyRead(e)?.resultType.kind === "callable");
@@ -1294,8 +1301,9 @@ function legalizeSourceDynamicValues(
       if (returnLands(checker, policy, fn, owner)) landingReturns.add(owner);
     }
     // (#8477) No value flows in a declaration that only dead code would make.
-    const runsNever = (fn: ts.FunctionLikeDeclaration): boolean =>
-      owners.aborted(fn) || (ts.isFunctionDeclaration(fn) && isFunctionLocalDeclaration(fn) && !lowered.has(fn));
+    const runsNever = (node: ts.Node): boolean =>
+      owners.aborted(node) ||
+      (ts.isFunctionDeclaration(node) && isFunctionLocalDeclaration(node) && !lowered.has(node));
     // (#8537) The method that a callback in place answers takes a number, or converts the value to its truth.
     const landsReturn = (fn: ts.Node): boolean => landingReturns.has(fn) || isInPlace(fn);
     refuseImplicitDynamicFlows(checker, policy, roots, provenance, runsNever, globals, converts, landsReturn);

@@ -7,7 +7,7 @@
 // it runs the iteration's steps (`dynamic-iteration.ts`), which close the iterator. (#8113) An assignment pattern
 // (§13.15.5) runs the same walk over its own shape (`destructuring-pattern-shape.ts`). from-ast owns the leaves'
 // references and stores and the lowering of an initializer or a computed key.
-import { iterationArray, type IterationSteps } from "./iteration-array.js";
+import { arrayRest, type IterationSteps } from "./iteration-array.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../../shared/contracts/dynamic-for-of-helper.js";
 import { ts } from "../../ts-api.js";
 import type { BindingLeaf } from "../bindings/binding-pattern-plan.js";
@@ -194,16 +194,6 @@ function arrayIteratorStep(array: IrValueId, done: number, index: IrValueId, bui
   );
   builder.emitSlotWrite(done, builder.emitUnary("i32.eqz", live, irBool()));
   return live;
-}
-
-/**
- * A rest element (§8.6.2 BindingRestElement): a new realm array of the values the remaining steps yield, each one
- * created as an own data property (CreateDataPropertyOrThrow), so a setter on %Array.prototype% is not called.
- */
-function arrayRest(steps: IterationSteps, from: number, builder: IrFunctionBuilder): IrValueId {
-  const rest = iterationArray(builder);
-  rest.consume(steps, from);
-  return rest.array;
 }
 
 /** A pattern's rest element, where it has one: its target stores what `read` collects. */
