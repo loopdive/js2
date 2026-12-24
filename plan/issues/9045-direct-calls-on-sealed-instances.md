@@ -13,7 +13,7 @@ area: ir
 goal: ir-full-coverage
 sprint: current
 parent: 8837
-related: [8944, 8948, 8606]
+related: [8944, 8948, 8606, 9099]
 assignee: "ttraenkler/claude-octane"
 # 2026-12-24: hooks only (the body and entry of a typed function, the slot of a typed local, a proven sum); the logic is
 # in `src/ir/classes/sealed-*.ts`.
@@ -99,14 +99,37 @@ min / median, on a shared box under load (8 to 11), so differences below about 1
 
 - In richards every member call of the program itself is direct.
 - The first 400 programs of `scripts/prepared-byte-identity.mts` are the same as at the branch point.
-- **Cost:** the module of crypto grows from 427 to 642 kB and that of raytrace from 266 to 487 kB, without a gain in
-  speed. The added code is property sites of the compact records (`record-site-access.ts`), a pass that did not apply to
-  these two programs before. Why it applies now is not known.
+
+Second measurement, 2026-12-24, after the merge of 8948 (6282df60b4, which contains main 2d6da74dda), alternating, CPU µs
+per run, min / median, load 10 to 12 on 4 cores:
+
+| Program | 8b68f77943 | 8948 (6282df60b4) | Main (2d6da74dda) |
+| --- | --- | --- | --- |
+| richards | 353 / 490 | 769 / 1173 | 1399 / 1996 |
+| deltablue | 1556 / 2461 | 1845 / 2957 | 2300 / 3559 |
+| splay | 6736 / 8518 | 6189 / 7848 | 6175 / 9414 |
+| crypto | 72907 / 96566 | 74958 / 98494 | 87809 / 106665 |
+| raytrace | 57790 / 85115 | 55775 / 81834 | 54566 / 79715 |
+
+splay spends 70 % of its time in the garbage collector, so its numbers scatter.
+
+**Size.** The merged branch made crypto 590 and raytrace 480 kB, without a gain in speed. The cause is the choice of
+`compact-record-sites.ts`, which asks whether at least half of the `new` places name a constructor it knows. The places
+that make sealed instances were gone from its count, so in crypto the six that are left (all known) counted as most of
+the program; in raytrace the facts gave `BenchmarkResult` a `this` that is an object, which made it the one constructor
+with records. One such constructor gives every generic read and write of the program a cache. The choice now counts the
+places that make sealed instances, and a program below the half gets no records.
+
+| Bytes, plain | 8b68f77943 | Merged | 8948 | Main |
+| --- | --- | --- | --- | --- |
+| richards | 199793 | 278534 | 303756 | 326892 |
+| deltablue | 231018 | 364292 | 390874 | 413288 |
+| splay | 197001 | 277646 | 284004 | 284956 |
+| crypto | 369802 | 590201 | 381266 | 378916 |
+| raytrace | 254379 | 480282 | 258442 | 249639 |
 
 Not done:
 
 - The methods of deltablue's constraint classes stay generic: the `inheritsFrom` helper sets the prototypes, and the
   analysis does not treat the stores in a helper's body as certain, so `keptKeys` refuses them.
-- Constructors and plain function calls have no typed form. Integer fields are f64.
-- main is not merged: `ir-program-presentation.ts`, `source-index.ts` and `from-ast.ts` (`lowerVariableDeclaration`)
-  conflict.
+- Constructors and plain function calls have no typed form. Integer fields are f64: 9099.

@@ -3,8 +3,8 @@
  * #9045: a call whose function the facts know goes to a body with typed `this`, parameters and result. Each program
  * runs with such calls, without them, and in the JS engine; the three answers are the same.
  */
-import { describe, it } from "vitest";
-import { checkCalls as check } from "./helpers/sealed-programs.js";
+import { describe, expect, it } from "vitest";
+import { binaryOf, checkCalls as check } from "./helpers/sealed-programs.js";
 
 const POINT = `
 function P(x, y) { this.x = x; this.y = y; this.next = null; }
@@ -227,5 +227,18 @@ describe("#9045 direct calls on instances of sealed constructors", { timeout: 12
       function test() { var p = new P(1, 2); g = 6; return p.via(); }`,
       ["p.via"],
     );
+  });
+
+  it("gives the reads that are left no caches for records where most objects are structs", async () => {
+    const program = (code: string) => `${POINT} function R(a, b, c) { this.a = a; this.b = b; this.c = c; }
+      function test() { var r = new R(1, 2, 3), n = new String("text"), s = 0; ${code}
+        return [Object.keys(r).join(), n.length, r.a + r.b + r.c, s].join(); }`;
+    const hasRecords = async (source: string) =>
+      Buffer.from(await binaryOf(source, "real")).includes("__create_compact_record");
+    const structs = "var p = new P(1, 2), q = new P(3, 4); s = p.add(q).dot(q);";
+    const records = "r = new R(1, 2, 3); r = new R(4, 5, 6); r = new R(7, 8, 9);";
+    expect(await hasRecords(program(""))).toBe(true);
+    expect(await hasRecords(program(structs))).toBe(false);
+    expect(await hasRecords(program(structs + records))).toBe(true);
   });
 });

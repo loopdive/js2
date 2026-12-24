@@ -50,6 +50,8 @@ export interface NativeReceiverSlots {
     readonly undefinedGlobal: number;
   };
   readonly recordsOnly?: boolean;
+  /** (#9045) The places that make instances of sealed constructors, which are no records. */
+  readonly sealedAllocations?: number;
   readonly cursor?: {
     readonly functions: readonly number[];
     readonly methodBag?: number;
