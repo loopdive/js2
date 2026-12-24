@@ -48,6 +48,23 @@ export function capturePreparedJobRequest(options, targetOverride) {
 }
 
 /**
+ * What the prepared compile of a worker job takes beside its request: the goal the metadata states and (#8894) the
+ * fixtures an `import()` of the row may load. A row that is compiled as a single source keeps its own name, which the
+ * specifiers are relative to.
+ */
+export function preparedJobOptions({ inferModuleStrictArguments, dynamicFixtureFiles, entryFile }, fixtureGraph) {
+  return {
+    moduleGoal: inferModuleStrictArguments === true,
+    importableModules: importableFixtures(dynamicFixtureFiles),
+    ...(fixtureGraph || entryFile === undefined ? {} : { fileName: entryFile }),
+  };
+}
+
+/** The fixtures an `import()` may load: those that exist. */
+const importableFixtures = (fixtures) =>
+  Object.fromEntries(Object.entries(fixtures ?? {}).filter(([, source]) => source !== null));
+
+/**
  * The worker's one compile-refusal rule, for both lanes: an unsuccessful result or an error-severity diagnostic.
  * A warning, such as a TypeScript error the compiler tolerates in JS input, does not refuse a compile.
  */
@@ -249,6 +266,7 @@ export function capturePreparedFrontendJobExpectation(job) {
     entryFile: data(job, "entryFile"),
     requiresEntrySelfImportGraph: data(job, "requiresEntrySelfImportGraph"),
     fixtureFiles: fixtures,
+    importableFiles: frontendData(importableFixtures(data(job, "dynamicFixtureFiles"))),
   });
 }
 
@@ -307,18 +325,15 @@ function frontendExpectedSources(expectation, source) {
   if (typeof source !== "string") fail("active frontend source missing");
   const fixtures = data(expectation, "fixtureFiles");
   const entryFile = data(expectation, "entryFile");
+  const importable = data(expectation, "importableFiles");
   const graph =
     fixtures !== undefined &&
     (Reflect.ownKeys(fixtures).length > 0 || data(expectation, "requiresEntrySelfImportGraph") === true);
-  if (!graph)
-    return frontendSources([
-      { file: data(expectation, "originalHarness") === true ? "test.js" : "test.ts", text: source },
-    ]);
-  if (data(expectation, "originalHarness") !== true || typeof entryFile !== "string")
+  if (graph && (data(expectation, "originalHarness") !== true || typeof entryFile !== "string"))
     fail("active frontend fixture entry missing");
-  const rows = Reflect.ownKeys(fixtures).map((file) => ({ file, text: data(fixtures, file) }));
-  rows.push({ file: entryFile, text: source });
-  return frontendSources(rows);
+  const entry = entryFile ?? (data(expectation, "originalHarness") === true ? "test.js" : "test.ts");
+  const files = [...Object.entries(importable), ...(graph ? Object.entries(fixtures) : []), [entry, source]];
+  return frontendSources(files.map(([file, text]) => ({ file, text })));
 }
 
 function frontendAssociation(request, source, jobId, workerPid, expectation) {
