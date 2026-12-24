@@ -12,6 +12,7 @@ import { projectTruth } from "../passes/project-truth.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js";
 import { deadCode } from "../passes/dead-code.js";
+import { slotsToValues } from "../passes/slots-to-values.js";
 import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { monomorphize } from "../passes/monomorphize.js";
@@ -143,7 +144,7 @@ export function optimizePreparedIrProgramIr(
         batch === "off"
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
-      return validate(branchOnOperands(batched));
+      return validate(branchOnOperands(hygiene(slotsToValues(batched))));
     }),
   };
   assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });
