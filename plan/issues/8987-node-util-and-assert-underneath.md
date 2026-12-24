@@ -1,10 +1,11 @@
 ---
 id: 8987
 title: "Node's util and assert: the bindings they need, and the internal slots only the compiler can name"
-status: in-progress
+status: done
 assignee: ttraenkler/claude-node-path
 created: 2026-12-24
 updated: 2026-12-24
+completed: 2026-12-24
 priority: high
 horizon: s
 feasibility: medium
@@ -49,6 +50,11 @@ error of `assert.strictEqual`, main `be2e654e7` with #8927, #8976 and three othe
 Acceptance: both programs print in Node what Node's own modules print; the slots are right on the Prepared path, also in
 a program without promises or proxies; a program that binds the two names itself keeps them; 805 byte-identity programs
 unchanged. Quality: no second copy of a brand test, no growth of `function-object-lowering.ts`.
+
+## Result
+
+With #8976, #9009, #9011, #9020 and #9029 the whole programs compile (`util` in 343 s, `assert` in 425 s) and print
+what Node prints for the two acceptance programs (2026-12-24, main `5d460360d` with those changes).
 
 ## Not covered
 

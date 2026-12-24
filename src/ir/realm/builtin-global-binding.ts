@@ -33,6 +33,7 @@ import {
 } from "../../shared/binding-writes.js";
 import { ANY, declaredBinding, mayIntroduceGlobal } from "./declared-name-binding.js";
 import { mayWriteGlobal, nameWrites } from "./name-writes.js";
+import { type CallsInSight, callsInSight } from "../functions/calls-in-sight.js";
 import { keyValues } from "../objects/key-values.js";
 import { isExactMathCallee } from "./math-method-table.js";
 import {
@@ -106,8 +107,14 @@ interface BindingFacts {
   readonly createCallees: readonly ts.Identifier[];
 }
 
+const NO_CALLS: CallsInSight = new Map();
+
 /** The facts of `sourceFiles`. A declaration in `repeated` binds nothing. */
-function bindingFacts(sourceFiles: readonly ts.SourceFile[], repeated: RepeatedGlobals): BindingFacts {
+function bindingFacts(
+  sourceFiles: readonly ts.SourceFile[],
+  repeated: RepeatedGlobals,
+  calls: CallsInSight,
+): BindingFacts {
   const bindings = new Map<string, NameBinding[]>();
   const rebound = new Set<string>();
   const stores = new Set<string>();
@@ -127,7 +134,7 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[], repeated: RepeatedG
     // A module's top level is a scope of its own.
     const globalNames = isModuleSourceFile(file) ? [declared] : [declared, rebound];
     const visitName = (name: ts.Identifier): void => {
-      const binding = repeated.has(name.parent) ? undefined : declaredBinding(name);
+      const binding = repeated.has(name.parent) ? undefined : declaredBinding(name, calls);
       if (binding) {
         bind(name.text, binding);
         if (mayIntroduceGlobal(name)) for (const names of globalNames) names.add(name.text);
@@ -170,7 +177,7 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[], repeated: RepeatedG
  */
 export function mayReadByKey(sourceFile: ts.SourceFile, names: ReadonlySet<string>): boolean {
   // A repeated global (#7672) as a key is a function's or a namespace's text, no member's name either way.
-  const { bindings, writes } = bindingFacts([sourceFile], NO_REPEATED);
+  const { bindings, writes } = bindingFacts([sourceFile], NO_REPEATED, NO_CALLS);
   const spelled = new Set(writes.flatMap((write) => ("key" in write && write.key !== undefined ? [write.key] : [])));
   const namesKnown = sourceMayWriteGlobalObject(sourceFile) ? undefined : nameKeyValues(bindings, spelled);
   return writes.some((write) => {
@@ -239,6 +246,7 @@ function builtinGlobalFacts(
   const { bindings, rebound, stores, declarations, written, writes, createCallees, ...found } = bindingFacts(
     sourceFiles,
     repeated,
+    callsInSight(checker, sourceFiles),
   );
   const stored = globalNamesByKey(sourceFiles);
   const live = new Set<string>();
