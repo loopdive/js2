@@ -14,9 +14,10 @@ import { createArrayIterator } from "./dynamic-array-iterators.js";
 import type { Iterated } from "./dynamic-for-of.js";
 import { advanceIterator } from "./dynamic-iterator-objects.js";
 import { iteratorStep, recordOf, type IteratorRecord, type RecordRead } from "./dynamic-iterator-protocol.js";
+import { pairOf } from "./dynamic-iterator-pair.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentOf, vectorOf } from "./dynamic-realm-calls.js";
+import { vectorOf } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import type { ProgramObjects } from "./dynamic-value-kinds.js";
 import { statementIf } from "./dynamic-value-types.js";
@@ -59,22 +60,12 @@ export const helperObject =
     ];
   };
 
-/** The record the vector `pair` holds. */
-export function recordIn(b: ObjectStaticBuilders, pair: IrValueId): RecordRead {
-  const [iterator, next] = [argumentOf(b, pair, 0), argumentOf(b, pair, 1)];
-  return { record: { iterator: iterator.value, next: next.value }, instrs: [...iterator.instrs, ...next.instrs] };
-}
-
-/** The vector of the record `read` answers. */
-export const pairOf =
-  (b: ObjectStaticBuilders, { instrs, record }: RecordRead): Arm =>
-  (r) => [...instrs, ...vectorOf(b, [record.iterator, record.next], r)];
-
 /** GetIterator's {@link pairOf} over `iterable`: an array's or a TypedArray's default iterator has no record, and is made. */
 export const openedPair =
   (b: ObjectStaticBuilders, iterable: IrValueId): Iterated =>
-  (_values, _family, read) =>
-    pairOf(b, read?.() ?? recordOf(b, (r) => createArrayIterator(b, iterable, "values", r)));
+  (_family, read) =>
+  (result) =>
+    pairOf(b, read?.() ?? recordOf(b, (r) => createArrayIterator(b, iterable, "values", r)))(result);
 
 /**
  * (#8371) A new helper object of `kind` over the iterator of `record`: its source is the argument vector « iterator,

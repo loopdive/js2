@@ -19,8 +19,8 @@ const FUNCTIONS = [
   "var list = [3, 1].map(function (v) { return v * 2; }).join();",
 ];
 
-/** Every type, function and global a compile reserves, by key, with type indices replaced by the keys they stand for. A
- * global as reserved: what it is filled with is not compared, nor is a function's body. */
+/** Every type, function and global a compile reserves, by key, with the indices of types and globals replaced by the keys
+ * they stand for. A function's body is not compared. */
 async function ledger(fileName: string, source: string) {
   const types: TypeReservation[] = [];
   const functions: { key: string; signature: unknown }[] = [];
@@ -70,9 +70,11 @@ async function ledger(fileName: string, source: string) {
         ? undefined
         : typeof part === "bigint"
           ? `${part}n`
-          : name === "typeIdx" || name === "superTypeIdx"
+          : name === "typeIdx" || name === "superTypeIdx" || (name === "type" && typeof part === "number")
             ? (keyOf.get(part) ?? part)
-            : part,
+            : part?.op === "global.get"
+              ? { op: part.op, global: globals[part.index]!.key }
+              : part,
     );
   return new Map<string, string>([
     ...types.map((token): [string, string] => [
@@ -91,7 +93,8 @@ describe("#8584 resource keys from content", () => {
   it("gives one key to one resource in programs compiled apart", async () => {
     const one = await ledger("one.js", FUNCTIONS.join("\n"));
     const two = await ledger("dir/two.js", [...FUNCTIONS].reverse().join("\n"));
-    const three = await ledger("three.js", FUNCTIONS[1]!);
+    // With the list: the type of an ordinary object is open in a program with arrays, which are its subtype.
+    const three = await ledger("three.js", [FUNCTIONS[1], FUNCTIONS[3]].join("\n"));
     expect(closureKeys(one.keys()).filter((key) => key.startsWith("closure-capture:")).length).toBeGreaterThan(0);
     expect(closureKeys(two.keys())).toEqual(closureKeys(one.keys()));
     expect(closureKeys(one.keys())).toEqual(expect.arrayContaining(closureKeys(three.keys())));

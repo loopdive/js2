@@ -189,11 +189,8 @@ function sameValue(x: Operand, y: Operand, b: IrFunctionBuilder): IrValueId {
   if (x.family === "number" || y.family === "number") return sameValueWithNumber(x, y, b);
   if (x.family !== y.family) return booleanConst(false, b);
   switch (x.family) {
-    case "string": {
-      // `string.eq` answers a bare i32; the predicate answers a JS boolean (the `irBool` brand).
-      const equal = b.emitStringEq(x.value!, y.value!, false);
-      return b.emitBinary("i32.ne", equal, booleanConst(false, b), IR_BOOL);
-    }
+    case "string":
+      return b.emitStringEq(x.value!, y.value!, false);
     case "boolean":
       return b.emitBinary("i32.eq", x.value!, y.value!, IR_BOOL);
     default:
