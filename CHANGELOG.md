@@ -4,6 +4,7 @@
 
 ### Fixed: wrong results
 
+- With `ir: true`, `setTimeout` and `setInterval` work. Timers run in the right order, but no real time passes.
 - Parsed JSON typed with an `interface` behaves as in JavaScript: a missing number is
   `undefined`, `null` stays `null`, and a callback with a typed parameter works
   (default path).
