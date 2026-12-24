@@ -406,6 +406,10 @@ export interface LegalizationProgram {
   readonly ownDataGroups?: boolean;
   /** What the program's source allows its objects (`source-plain-objects.ts`). */
   readonly objects: ProgramObjects;
+  /** (#8624) A String.prototype method read off a string is the realm's (`pristine-prototypes.ts`). */
+  readonly stringMethodsArePristine?: boolean;
+  /** (#8624) No object of the program has a member of this name but the ones the realm made. */
+  readonly memberIsRealms?: (name: string) => boolean;
   /** Whether the program reads a catch binding (not only rethrows it): a value thrown here is read back as dynamic. */
   readonly catches: boolean;
   /**

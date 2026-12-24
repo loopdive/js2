@@ -15,7 +15,7 @@
  * - every element read finds an element (`number-vector-elements.ts`), or is consumed as a number. A missing element is
  *   `undefined`, which the vector reads as NaN: the same value once ToNumber is applied to it, a different one to
  *   `=== undefined`, `typeof` or a copy;
- * - a missing element inherits nothing (`arrayPrototypesArePristine`).
+ * - a missing element inherits nothing (`prototypesArePristine`).
  *
  * An array may take its numbers from another one (`a.push(b[0] * 2)`), a local or a function result between them, and
  * the other way round. So each question here asks for what is no number, and is answered in one fixpoint with what
@@ -44,7 +44,7 @@ import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { enclosingFunction, enclosingFunctionBody } from "../functions/function-declaration-values.js";
 import { inPlaceCall } from "../functions/in-place-callback.js";
-import { arrayPrototypesArePristine } from "../realm/pristine-prototypes.js";
+import { prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { normalCompletion } from "./normal-completion.js";
 import { isUpdate, mayBeMissingElement, numberConsumers } from "./number-consumers.js";
 import { type VectorGroup, vectorElements } from "./number-vector-elements.js";
@@ -176,7 +176,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     solved,
   });
   const mayInheritElements = solved(
-    (files: readonly ts.SourceFile[]) => !arrayPrototypesArePristine(files, isTypedNumber),
+    (files: readonly ts.SourceFile[]) => !prototypesArePristine("Array", files, isTypedNumber),
   );
   const buffers = sourceNumberBuffers({
     sourceFiles,
