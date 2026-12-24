@@ -14,6 +14,7 @@ import {
 import { freezePreparedIrValue } from "./data.js";
 import { F64, STRING } from "./dynamic-value-types.js";
 import { preparedIrRuntimeAbiAnchor, preparedIrRuntimeCallableBindingId } from "./runtime-abi-identity.js";
+import type { PreparedIrProgram } from "./prepared-contracts.js";
 import type { IrFormatterKernelRole, IrNumberFormatRadixSupport, IrRuntimeSupportCallable } from "./runtime-support.js";
 
 /** One signature authority shared by the frontend producer and program validation. */
@@ -65,11 +66,13 @@ export function numberFormatRadixSupportDeclarations(sourceId: IrSourceId): {
  * (#7354 Str2) The formatter setup functions bound to a canonical callable rather than a setup-derived binding, by
  * setup role: the batch's kernels and radix body (support callables), and the native adapter (intrinsic). One table
  * for the physical plan, which binds them, and the Prepared provider census, which authenticates those bindings.
+ * (#9129) The adapter is one of them only where the program plans it, that is, calls it.
  */
-export function numberFormatSetupAssociations(inventory: IrUnitInventory) {
+export function numberFormatSetupAssociations({ inventory, abi }: Pick<PreparedIrProgram, "inventory" | "abi">) {
   const canonical = numberFormatRadixSupportDeclarations(preparedIrRuntimeAbiAnchor(inventory).id);
   const adapter = NATIVE_ASYNC_CALLABLE_DECLARATIONS.find((row) => row.feature === "async.native.number-to-string")!;
-  return [
+  const planned = new Set(abi.entries.map(({ plan }) => plan.id));
+  const associations = [
     ...canonical.kernels.map((row) => ({ ...row, origin: "support" as const })),
     { ...canonical.implementation, role: "radix-body", origin: "support" as const },
     { ...adapter, role: "native-to-string", origin: "intrinsic" as const },
@@ -81,6 +84,7 @@ export function numberFormatSetupAssociations(inventory: IrUnitInventory) {
         ? row.ref.binding.bindingId
         : preparedIrRuntimeCallableBindingId(inventory, row.ref),
   }));
+  return associations.filter(({ origin, bindingId }) => origin === "support" || planned.has(bindingId));
 }
 
 /** The canonical declaration of a formatter entry a call reaches. */

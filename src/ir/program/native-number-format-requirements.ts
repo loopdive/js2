@@ -177,9 +177,13 @@ export function deriveNativeNumberFormatRequirements(
   const policyMismatch = nativeAsyncCallablePolicyMismatch("async.native.number-to-string", manifest.policy);
   if (policyMismatch !== undefined) fail(policyMismatch);
   const providers = manifest.providers.filter((provider) => provider.feature === "async.native.number-to-string");
-  if (providers.length !== 1) fail("missing or duplicate formatter provider");
-  const mismatch = nativeAsyncProviderMismatch(providers[0]!);
-  if (mismatch !== undefined) fail(mismatch);
+  // (#9129) Without a call of the adapter, once every radix is folded, the calls are the support's own body.
+  const callsAdapter = calls.some(({ instruction }) => instruction.target.binding.kind !== "support");
+  if (providers.length !== Number(callsAdapter)) fail("missing or duplicate formatter provider");
+  for (const provider of providers) {
+    const mismatch = nativeAsyncProviderMismatch(provider);
+    if (mismatch !== undefined) fail(mismatch);
+  }
   const batch = program.runtimeSupport?.batches[0];
   if (!batch) fail("missing formatter support batch");
   for (const view of ["program", "projection"] as const) {
