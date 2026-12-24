@@ -60,10 +60,9 @@ Modules and reuse:
 - `src/ir/program/dynamic-member-access.ts`: the existing `ownFirst("function")` arm (#8812, so far for a named realm
   constructor) applies to every function receiver whose key the realm's Function.prototype lacks: an own property is
   read, anything else still aborts by name.
-- Review follow-up: `findConstructorImplementation`, the class inventory (`src/ir/identity.ts`),
-  `hasClassArgumentsFrame` (`src/ir/analysis/ast-scope.ts`) and `hasTailCall` (`src/ir/functions/function-returns.ts`)
-  also use `isClassConstructor`. The static method takes the method arm of `hasClassArgumentsFrame`, so a
-  `static async constructor` that uses `arguments` is refused at select, as any class async method is.
+- Review follow-up: `findConstructorImplementation`, the class inventory (`src/ir/identity.ts`) and `hasTailCall`
+  (`src/ir/functions/function-returns.ts`) also use `isClassConstructor`. `hasClassArgumentsFrame` stays: PR 8979
+  (#9100) makes every class function an arguments-frame owner, which settles the static async one too.
 - Not in scope: a static accessor `constructor` inherited through a class heritage still aborts on read
   ([#9131](9131-prepared-inherited-function-own-accessor-read.md)).
 

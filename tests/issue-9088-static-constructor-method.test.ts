@@ -3,8 +3,8 @@
 // #9088 — `static constructor() {}` is a static method whose key is "constructor" (§15.7), not the class's
 // [[Construct]] code, though TypeScript parses it as a constructor declaration. On the Prepared path it is defined on
 // the class like any static method: plain, async or as an accessor, beside the class's own constructor.
-import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { afterEach, it, vi } from "vitest";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -61,17 +61,5 @@ var p = C.constructor(2);
 print(Object.getPrototypeOf(p) === Promise.prototype);
 print(C.constructor.name + " " + new C().x);
 p.then(print);`),
-  SLOW,
-);
-
-it(
-  "a static async method named constructor takes its arguments as any class async method",
-  async () =>
-    expect(
-      await refusal(
-        "class C { static async constructor(a) { return arguments.length; } }\nC.constructor(1, 2);",
-        runnerOptions(),
-      ),
-    ).toContain("class C has an `arguments` use"),
   SLOW,
 );

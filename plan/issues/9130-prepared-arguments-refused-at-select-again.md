@@ -29,6 +29,9 @@ lowering message, not the select message "has an `arguments` use".
 Cause: #8886 (`aff4a10414`) removed the select-stage refusal of an `arguments` use for this shape. #9088 re-pinned
 the row to the lowering message so the file is green, and links this issue.
 
+Open PR 8979 (#9100, arguments in suspending class members, 2026-12-24) gives class generators an arguments frame and
+replaces this row. If it lands, re-check the row and close this issue with it.
+
 ## Implementation Plan
 
 - Find the select-stage predicate #8886 narrowed (`src/ir/analysis/ast-scope.ts`, `hasArgumentsFrame` /
