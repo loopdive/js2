@@ -2,8 +2,23 @@
 
 ## Unreleased
 
-Draft of the notes for v0.72.0. Turn this section into `## v0.72.0 - YYYY-MM-DD` **before** running
-`node scripts/release.mjs 0.72.0`: the script refuses to cut a version that has no entry here.
+### Fixed: wrong results
+
+- Parsed JSON typed with an `interface` behaves as in JavaScript: a missing number is
+  `undefined`, `null` stays `null`, and a callback with a typed parameter works
+  (default path).
+- `console.log` prints objects, arrays, maps, sets, dates and `%s` / `%d` formats as
+  Node does, on both paths. It printed `[object Object]`, or `[object]` under WASI. A
+  program that prints such values grows by about 340 KB (240 KB with `-O3`) and takes
+  some seconds longer to compile. Classes, typed arrays, error stacks and symbol keys
+  are still shortened on the default path.
+- Under WASI, `console.log("caught: " + e.message)` and other text that is known only
+  at run time print the text instead of `[object]`.
+- Under WASI, `new Promise((r) => setTimeout(r, ms))` settles, `await` at top level
+  waits, and an unhandled rejection prints its error and ends the program with exit
+  code 1. The program went on or ended silently.
+
+## v0.72.0 - 2026-12-24
 
 **This release has breaking changes.** The compiler now only produces modules
 that run without a JavaScript host. If you compile for the browser or Node.js
@@ -62,29 +77,22 @@ and call host APIs from the compiled code, stay on 0.71.0 or use the branch
   type is wrong: a missing member is `undefined`, `null` stays `null`, and
   `JSON.stringify` keeps members that the type does not name. Arrays of objects
   trapped, and optional numbers were `NaN`.
-- `console.log` prints objects, arrays, maps, sets, dates and `%s` / `%d` formats as
-  Node does. It printed `[object Object]`, or `[object]` under WASI. A program that
-  prints such values grows by about 340 KB (240 KB with `-O3`) and takes some seconds
-  longer to compile.
-- Under WASI, `console.log("caught: " + e.message)` and other text that is known only
-  at run time print the text instead of `[object]`.
-- Under WASI, `new Promise((r) => setTimeout(r, ms))` settles, `await` at top level
-  waits, and an unhandled rejection prints its error and ends the program with exit
-  code 1. The program went on or ended silently.
 - `Object.keys`, `for…in` and spread see the properties of an object that is typed
   with an `interface` and passed on as `any`.
 
 ### Test262
 
-| Standalone | v0.71.0 | now | Change |
+| Standalone | v0.71.0 | v0.72.0 | Change |
 | --- | ---: | ---: | ---: |
-| Official tests | 33,687 / 48,232 (69.8 %) | **42,506 / 48,232 (88.1 %)** | **+8,819** |
+| Official tests, default path | 33,687 / 48,232 (69.8 %) | **42,560 / 48,232 (88.2 %)** | **+8,873** |
+| Official tests, `ir: true` | | **45,609 / 48,232 (94.6 %)** | |
 
-ES5 passes completely (8,987 of 8,987), ES2015 11,594 of 11,729 (98.8 %).
+On the default path ES5 passes completely (8,987 of 8,987) and ES2015 passes 11,594 of 11,729
+(98.8 %).
 
-Sources: v0.71.0 from its release notes (snapshot `35d7edf5`), the new figure from the
-full run of 2026-12-24 at `cbb0964c`
-(`benchmarks/results/test262-standalone-current.json`).
+Sources: v0.71.0 from its release notes (snapshot `35d7edf5`), the new figures from the
+[full run of 2026-12-24](https://github.com/loopdive/js2/actions/runs/51630333097) at
+`d554daa4`.
 
 ### New
 
@@ -99,10 +107,12 @@ full run of 2026-12-24 at `cbb0964c`
 
 ### Known limits
 
-- **Printed objects are shortened in places.** `console.log` prints a class as a
-  function, a typed array as an array, an `ArrayBuffer` without its bytes, an error
-  without its stack, and no symbol keys. A program that replaces `console.log` or
-  names a variable `console` still prints `[object Object]`.
+- **`--target wasi` prints `[object]`** when `console.log` gets a value whose
+  static type is not a plain string, number or boolean, for example
+  `console.log("caught: " + e.message)`. A few programs that printed correctly
+  with 0.71.0 are affected
+  ([issue 7172](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7172-wasi-console-log-join-object)).
+  Assigning the text to a `const` first avoids it in this example.
 - **The default path still gives wrong answers for some everyday programs**, and
   `ir: true` gets them right:
   - `list.push(...more)` on an array of numbers loses elements, and on an array of
@@ -132,8 +142,11 @@ full run of 2026-12-24 at `cbb0964c`
   module that the package does not contain. Such a module does not instantiate
   with `{}`.
 - `Intl` is limited to `Intl.ListFormat`.
-- **Timers work only with `wasi`.** With `standalone`, `setTimeout` needs a host
-  import. With `ir: true`, it is not defined.
+- **Timers do not work.** With `standalone`, `setTimeout` needs a host import. With
+  `wasi`, a program that waits for `new Promise((r) => setTimeout(r, ms))` ends
+  without an error and without the rest of its output
+  ([issue 8917](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8917-wasi-timer-with-promise-resolver)).
+  With `ir: true`, `setTimeout` is not defined.
 - With `--target wasi` a module is a program: its exports do not take or return
   strings, arrays or objects.
 - `--target linear` supports a small part of the language on the default path. With

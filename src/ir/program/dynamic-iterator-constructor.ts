@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8397) %Iterator% (§27.1.3.1) in the dynamic-value legalization: a call and `new` of itself are the TypeError. The
- * program reaches it as a value only, so it is told by identity. Its [[Construct]] for another new.target is among the
+ * (#8397) %Iterator% (§27.1.3.1) in the dynamic-value legalization: a call and `new` of itself are the TypeError.
+ * Where the program holds it as a value it is told by identity. Its [[Construct]] for another new.target is among the
  * other built-ins' (`dynamic-builtin-construction.ts`).
  */
 import { ITERATOR_ID } from "../../shared/contracts/iterator-members.js";

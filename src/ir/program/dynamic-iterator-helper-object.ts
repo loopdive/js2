@@ -73,8 +73,9 @@ export const pairOf =
 /** GetIterator's {@link pairOf} over `iterable`: an array's or a TypedArray's default iterator has no record, and is made. */
 export const openedPair =
   (b: ObjectStaticBuilders, iterable: IrValueId): Iterated =>
-  (_values, _family, read) =>
-    pairOf(b, read?.() ?? recordOf(b, (r) => createArrayIterator(b, iterable, "values", r)));
+  (_family, read) =>
+  (result) =>
+    pairOf(b, read?.() ?? recordOf(b, (r) => createArrayIterator(b, iterable, "values", r)))(result);
 
 /**
  * (#8371) A new helper object of `kind` over the iterator of `record`: its source is the argument vector « iterator,

@@ -110,19 +110,24 @@ describe("#8806: a name the program rebinds is not the built-in", () => {
     ["a script's function", `function Map() { return 1; } Map();`],
     ["a write in a function beside another function's local", `function w() { Map = 1; } w();`],
     ["a write by a pattern", `[Map] = [1];`],
-    ["a write of the global object's member", `globalThis.Map = 1;`],
-    ["a delete", `delete globalThis.Map;`],
     ["a write in a block whose const ended", `{ const Map = 2; } Map = 1;`],
   ])(
     "%s",
     async (_how, write) => {
       const source = `function local(Map) { return Map; } ${write} var out = local(1) + typeof Map;`;
       const { success } = await compileAfterRpc(source, runnerOptions());
-      // The Prepared path has no store for a replaced built-in: it may refuse or abort, but not answer "function".
+      // The Prepared path has no store for a built-in replaced this way: it may refuse or abort, but not answer "function".
       if (success) await abortsAtRunTime(source, runnerOptions(), undefined, freshRealmOut);
     },
     180000,
   );
+
+  // (#8762) The global object stores a built-in the program writes as its member.
+  row(
+    "a write of the global object's member",
+    `function local(Map) { return Map; } globalThis.Map = 1; var out = local(1) + typeof Map;`,
+  );
+  row("a delete", `function local(Map) { return Map; } delete globalThis.Map; var out = local(1) + typeof Map;`);
 });
 
 it("#8806: a module's own binding leaves the built-in to its other uses", async () => {

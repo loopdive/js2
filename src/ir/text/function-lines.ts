@@ -31,7 +31,7 @@ export interface IrTextLine {
 const HIDDEN_FIELDS: ReadonlySet<string> = new Set(["kind", "result", "resultType", "site", "alloc", "version"]);
 
 /** Operands that a nested buffer usually defines: named after the buffers, where their values are known. */
-const REGION_RESULTS: ReadonlySet<string> = new Set(["condValue", "thenValue", "elseValue"]);
+const REGION_RESULTS: ReadonlySet<string> = new Set(["condValue", "nexts", "thenValue", "elseValue"]);
 
 /** A nested buffer with the name it is shown under: a switch has one per clause, a catch clause names its slot. */
 interface Region {
@@ -137,9 +137,9 @@ class FunctionText {
   }
 
   private instruction(depth: number, instr: IrInstr): void {
-    const operands = operandFields(instr.kind);
-    const buffers = bufferFields(instr.kind);
     const fields = instr as unknown as Readonly<Record<string, never>>;
+    const operands = operandFields(instr.kind).filter((name) => fields[name] !== undefined);
+    const buffers = bufferFields(instr.kind);
     const regions = buffers.flatMap((name) => this.regions(name, fields[name]));
     const data = Object.keys(fields)
       .filter(

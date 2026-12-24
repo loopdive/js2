@@ -5,9 +5,10 @@
  * stores none and aborts: a table of such reads would make the realm hold a family for each. Nor does a presence test
  * (`"Map" in this`), which needs no value: (#8414) the object's key table answers it.
  *
- * The realm stores exactly these on its global object. The set decides coverage, not correctness: a name it misses (an
- * alias of the object, a composed name) is not stored, so an access of it still aborts by name. Which of them a bare
- * reference reads from the object is `builtin-global-binding.ts`'s answer.
+ * The realm stores these on its global object, (#8762) and the built-ins the program writes. The set decides coverage,
+ * not correctness: a name it misses (an alias of the object, a composed name) is not stored, so an access of it still
+ * aborts by name. Which names the program writes, and which a bare reference reads from the object, is
+ * `builtin-global-binding.ts`'s answer.
  */
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
