@@ -61,10 +61,8 @@ const names: Row = (call) => call.in.array(call.at, STRING);
 export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   "Function.prototype.call": ({ self, args: { listed, more }, at, in: { machine } }) =>
     machine.call(self, argument({ listed, more }, 0), { listed: listed.slice(1), more }, at),
-  "Function.prototype.apply": ({ self, args, at, in: builtIns }) => {
-    const more = builtIns.machine.elements(argument(args, 1), at);
-    return builtIns.machine.call(self, argument(args, 0), { listed: [], more }, at);
-  },
+  "Function.prototype.apply": ({ self, args, at, in: { machine } }) =>
+    machine.call(self, argument(args, 0), machine.spread(argument(args, 1), at), at),
   "Function.prototype.bind": ({ self, args, at, in: builtIns }) => {
     const { machine } = builtIns;
     // What is bound can grow after the bound function was made.
@@ -117,12 +115,10 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
     machine.store(made, ANY, machine.elements(machine.iterate(first(call), call.at), call.at));
     return made;
   },
-  "Reflect.apply": ({ args, at, in: { machine } }) => {
-    const more = machine.elements(argument(args, 2), at);
-    return machine.call(argument(args, 0), argument(args, 1), { listed: [], more }, at);
-  },
+  "Reflect.apply": ({ args, at, in: { machine } }) =>
+    machine.call(argument(args, 0), argument(args, 1), machine.spread(argument(args, 2), at), at),
   "Reflect.construct": ({ args, at, in: { machine } }) =>
-    machine.construct(argument(args, 0), { listed: [], more: machine.elements(argument(args, 1), at) }, at),
+    machine.construct(argument(args, 0), machine.spread(argument(args, 1), at), at),
   "Reflect.defineProperty": defineOne(() => BOOLEAN),
   "Reflect.deleteProperty": (call) => {
     forKeys(call, (key) => call.in.machine.remove(first(call), key));

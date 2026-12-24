@@ -5,13 +5,15 @@
 import type ts from "typescript";
 import { BuiltIns, type Machine, PROTOTYPE_OWNERS } from "./built-ins.js";
 import { PROMISE } from "./built-ins/calls.js";
+import { Clock } from "./clock.js";
+import { Contexts } from "./contexts.js";
 import { Functions } from "./functions.js";
 import {
   isPrimitive,
   join,
   type Known,
   NONE,
-  NUMBER,
+  INT32,
   objectPart,
   objectsOf,
   only,
@@ -63,11 +65,13 @@ const isElsewhere = (callee: Known): boolean => callee.open !== undefined || cal
 export class ProgramFlow implements Machine {
   readonly growth = new Growth();
   readonly builtIns: BuiltIns;
+  readonly contexts = new Contexts();
+  readonly clock = new Clock();
   readonly functions = new Functions(this);
   readonly outside: Outside;
   readonly thrown = new Cell(this.growth);
-  readonly #cells = new Map<ts.Node, Map<string, Cell>>();
-  readonly #objects = new Map<ts.Node | string, Map<string, AbstractObject>>();
+  readonly #cells = new Map<object, Map<string, Cell>>();
+  readonly #objects = new Map<object | string, Map<string, AbstractObject>>();
 
   constructor(
     private readonly source: ts.SourceFile,
@@ -80,23 +84,34 @@ export class ProgramFlow implements Machine {
   cell = (): Cell => new Cell(this.growth);
 
   cellAt(at: ts.Node, role: string): Cell {
-    if (!this.#cells.has(at)) this.#cells.set(at, new Map());
-    const roles = this.#cells.get(at)!;
+    const site = this.contexts.copy(at, at);
+    if (!this.#cells.has(site)) this.#cells.set(site, new Map());
+    const roles = this.#cells.get(site)!;
     if (!roles.has(role)) roles.set(role, this.cell());
     return roles.get(role)!;
   }
 
   objectAt(at: ts.Node | string, role: string, shape: Shape): AbstractObject {
-    if (!this.#objects.has(at)) this.#objects.set(at, new Map());
-    const roles = this.#objects.get(at)!;
-    if (!roles.has(role)) roles.set(role, new AbstractObject(at, shape, this.growth));
+    const site = this.#site(at);
+    if (!this.#objects.has(site)) this.#objects.set(site, new Map());
+    const roles = this.#objects.get(site)!;
+    if (!roles.has(role)) roles.set(role, new AbstractObject({ at, site }, shape, this.growth));
     const object = roles.get(role)!;
     if (shape.prototype) object.prototypes.add(objectPart(shape.prototype));
     return object;
   }
 
   madeAt(at: ts.Node | string, role: string): AbstractObject | undefined {
-    return this.#objects.get(at)?.get(role);
+    return this.#objects.get(this.#site(at))?.get(role);
+  }
+
+  /** What was made together with `object`, such as the prototype of a function. */
+  madeWith({ origin }: AbstractObject, role: string): AbstractObject | undefined {
+    return this.#objects.get(origin.site)?.get(role);
+  }
+
+  #site(at: ts.Node | string): object | string {
+    return typeof at === "string" ? at : this.contexts.copy(at, at);
   }
 
   *objects(): Iterable<AbstractObject> {
@@ -117,6 +132,20 @@ export class ProgramFlow implements Machine {
     return join(this.#lookUp(of, INDEX, at, NONE), ...objectsOf(of).map((object) => object.iterated));
   }
 
+  spread(list: Known, at: ts.Node): Arguments {
+    const more = this.elements(list, at);
+    const [passed, ...others] = objectsOf(list);
+    const { shortest } = passed ?? {};
+    if (shortest === undefined || others.length > 0 || list.open) return { listed: [], more };
+    const names = passed!.names();
+    if (!names) return { listed: [], more };
+    const length = Math.max(0, ...names.filter(isIndexName).map((name) => Number(name) + 1));
+    const listed = Array.from({ length }, (_, index) =>
+      join(this.stored(list, String(index), at), passed!.iterated, index < shortest ? NONE : UNDEFINED),
+    );
+    return { listed };
+  }
+
   #lookUp(of: Known, key: Key, at: ts.Node, absent: Known, self?: Known): Known {
     const found = new Cell();
     found.add(openPart(of));
@@ -129,7 +158,7 @@ export class ProgramFlow implements Machine {
       const run = (getter: Known): Known => this.call(getter, self ?? only(type), { listed: [] }, at);
       if (typeof type !== "string") type.read(key, run, found, absent);
       else if (!isPrimitive(type)) found.add(open("property of an object that the file does not create", at));
-      else if (type === "string" && key === "length") found.add(NUMBER);
+      else if (type === "string" && key === "length") found.add(INT32);
       else if (type === "string" && (key === INDEX || (typeof key === "string" && isIndexName(key))))
         found.add(join(STRING, absent));
       else {
@@ -155,7 +184,7 @@ export class ProgramFlow implements Machine {
       if (key === "__proto__") object.prototypes.add(objectPart(value));
       else object.store(key, value, (setter) => this.call(setter, self, { listed: [value] }, this.source));
       if (CALLED_UNSEEN.has(key)) this.outside.touch(self);
-      if (object.isBuiltIn) this.outside.handOut(value, this.outside.anything);
+      if (object.isBuiltIn && this.outside.mayRead(key)) this.outside.handOut(value, this.outside.anything);
     }
   }
 
@@ -201,7 +230,7 @@ export class ProgramFlow implements Machine {
     if (isElsewhere(callee)) {
       const unknown = callee.open ? openPart(callee) : open("result of a function that the file does not create", at);
       results.push(unknown);
-      this.callOutside(self, args);
+      this.outside.call(self, args);
     }
     return join(...results);
   }
@@ -230,14 +259,9 @@ export class ProgramFlow implements Machine {
     });
     if (isElsewhere(callee)) {
       results.push(open("object that a function outside the file makes", at));
-      this.callOutside(NONE, args);
+      this.outside.call(NONE, args);
     }
     return join(...results);
-  }
-
-  callOutside(self: Known, args: Arguments): void {
-    this.outside.handOut(join(self, argumentsFrom(args, 0)));
-    this.thrown.add(open("error from outside the file", this.source));
   }
 
   /** What a `then` of the file hands on. */

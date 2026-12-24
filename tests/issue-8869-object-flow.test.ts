@@ -96,7 +96,7 @@ const PROGRAMS: [what: string, source: string, types: string[]][] = [
   [
     "keeps `this` of a method that is taken off its object",
     `"use strict"; const o = { m() { return this; } }, loose = o.m, r = loose(), s = o.m(); [r, s]`,
-    ["Record<string, any> | undefined", "Record<string, any> | undefined"],
+    ["undefined", "Record<string, any>"],
   ],
   ["binds", `function f(a, b) { return b; } var g = f.bind(null, 1), r = g('s'); [r]`, ["string"]],
   [
@@ -112,7 +112,7 @@ describe("#8869 — the types of objects", () => {
     expect((await checkClaims(source)).wrong).toEqual([]);
   });
 
-  it.each(["built-ins", "calls", "everyday", "libraries", "methods", "properties"])(
+  it.each(["built-ins", "calls", "everyday", "libraries", "methods", "numbers", "properties", "start-up"])(
     "states no type that a value does not have: %s",
     async (file) => {
       const wrong: string[] = [];

@@ -5,7 +5,9 @@
 import type ts from "typescript";
 import {
   BOOLEAN,
+  isNumber,
   join,
+  keep,
   type Known,
   NONE,
   NUMBER,
@@ -40,12 +42,14 @@ import { OBJECTS_AND_FUNCTIONS } from "./built-ins/objects-and-functions.js";
 import { RESULTS } from "./built-ins/primitive-results.js";
 import { PROMISES } from "./built-ins/promises.js";
 import { STRINGS } from "./built-ins/strings.js";
+import { AFTER_THE_FILE, type Clock } from "./clock.js";
 import { engineIterator, engineProperty, isEngineFunction } from "./engine-properties.js";
 import type { Outside } from "./outside.js";
 
 /** What the tables ask of the analysis. */
 export interface Machine {
   readonly growth: Growth;
+  readonly clock: Clock;
   cell(): Cell;
   /** A cell that `at` keeps from round to round; `role` tells those of one place apart. */
   cellAt(at: ts.Node, role: string): Cell;
@@ -62,6 +66,8 @@ export interface Machine {
   iterate(value: Known, at: ts.Node): Known;
   /** What an array, or an object like one, holds under its indexes. */
   elements(of: Known, at: ts.Node): Known;
+  /** What a call passes that takes its arguments from `list`. */
+  spread(list: Known, at: ts.Node): Arguments;
   /** What `await` gives. */
   settled(value: Known, at: ts.Node): Known;
   /** Everything that a `throw` or a rejection hands on. */
@@ -92,7 +98,7 @@ interface Generator {
 export class BuiltIns {
   #depth = 0;
   /** What built-ins that other built-ins call have run on, and how much was known then. */
-  readonly #nested = new Map<string, { readonly inputs: Cell; readonly result: Cell; growth: number }>();
+  readonly #nested = new Map<string, { readonly inputs: Cell; readonly result: Cell; growth: number; since: number }>();
   readonly #rows = new Map<string, Row>(
     [ARRAYS, STRINGS, COLLECTIONS, PROMISES, OBJECTS_AND_FUNCTIONS].flatMap((table) => Object.entries(table)),
   );
@@ -279,7 +285,12 @@ export class BuiltIns {
   #called(path: string, call: Call): Known {
     const { self, args, at } = call;
     const { global } = CALLED_AS_NEW.exec(path)?.groups ?? {};
-    if (global === "Array") return this.array(at, UNDEFINED, argumentsFrom(args, 0));
+    if (global === "Array") {
+      // A single number is the length.
+      const isLength = args.listed.length === 1 && !args.more;
+      const elements = argumentsFrom(args, 0);
+      return this.array(at, UNDEFINED, isLength ? keep(elements, (type) => !isNumber(type)) : elements);
+    }
     if (global === "Object" && args.listed.length === 0 && !args.more) return only(this.object(at, "new"));
     const made = global && constructorAt(path);
     if (made) {
@@ -318,13 +329,20 @@ export class BuiltIns {
   #run(path: string, call: Call): Known {
     if (this.#depth === 0) return this.#deeper(() => this.#result(path, call));
     if (!this.#nested.has(path))
-      this.#nested.set(path, { inputs: this.machine.cell(), result: this.machine.cell(), growth: -1 });
+      this.#nested.set(path, {
+        inputs: this.machine.cell(),
+        result: this.machine.cell(),
+        growth: -1,
+        since: AFTER_THE_FILE,
+      });
     const last = this.#nested.get(path)!;
     last.inputs.add(join(call.self, argumentsFrom(call.args, 0)));
-    const { growth } = this.machine;
+    const { growth, clock } = this.machine;
     // Deeper than there are rows, something has changed on the way, and the next round goes on from there.
-    if (last.growth !== growth.count && this.#depth <= this.#rows.size) {
+    const isNew = last.growth !== growth.count || clock.now < last.since;
+    if (isNew && this.#depth <= this.#rows.size) {
       last.growth = growth.count;
+      last.since = Math.min(last.since, clock.now);
       last.result.add(this.#deeper(() => this.#result(path, call)));
     }
     return last.result;
@@ -374,6 +392,7 @@ export class BuiltIns {
 export const PROTOTYPE_OWNERS: Readonly<Record<string, string>> = {
   string: "String",
   number: "Number",
+  int32: "Number",
   boolean: "Boolean",
   bigint: "BigInt",
   symbol: "Symbol",

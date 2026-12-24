@@ -6,7 +6,7 @@
 import { stripTypeScriptTypes } from "node:module";
 import type ts from "typescript";
 import { ts as api } from "../../../src/ts-api.ts";
-import type { Known } from "../../../src/ir/analysis/object-flow/known.ts";
+import { type Known, withoutInt32 } from "../../../src/ir/analysis/object-flow/known.ts";
 import { contradicts, knownTypes } from "../../../src/ir/analysis/object-flow/known-types.ts";
 import { type Observation, observeTypes, typeIn } from "./observe.mts";
 import {
@@ -58,7 +58,8 @@ export function viewTypes(fileName: string, text: string): TypeView {
   const known = knownTypes(bare.source, bare.checker, (node) => typeIn(bare, node));
   const annotations = annotationsOf(written.source);
 
-  const spotOf = (kind: Spot["kind"], node: Spot["node"], what: Known): Spot => {
+  const spotOf = (kind: Spot["kind"], node: Spot["node"], found: Known): Spot => {
+    const what = withoutInt32(found);
     const annotation = kind === "expression" ? undefined : annotations.get(annotationKey(node));
     const given = (types: Observation): string | undefined => {
       const type = typeIn(types, node);

@@ -13,6 +13,8 @@ import {
   logical,
   NONE,
   NUMBER,
+  INT32,
+  map,
   numeric,
   only,
   open,
@@ -24,6 +26,8 @@ import { type AbstractObject, ANY, type Arguments, Cell, INDEX, type Key, SYMBOL
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
+import { keysOfType, textOfConstant } from "./keys.js";
+import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { isTruth, shortCircuitOperator } from "./operators.js";
 import type { Names } from "./names.js";
 import type { Activation } from "./functions.js";
@@ -87,9 +91,11 @@ export class Evaluation {
   /** One round over all code that is reached so far. */
   round(functions: readonly ts.Node[]): void {
     this.place = {};
-    api.forEachChild(this.source, this.statements.statement);
+    for (const statement of this.source.statements)
+      this.flow.clock.at(statement.pos, () => this.statements.statement(statement));
     for (const fn of functions)
-      if (isFunction(fn) && this.flow.functions.activation(fn).isReached) this.definitions.body(fn);
+      if (isFunction(fn))
+        this.flow.contexts.each(fn, () => this.flow.functions.whenReached(fn, () => this.definitions.body(fn)));
   }
 
   within<T>(place: Place, walk: () => T): T {
@@ -178,7 +184,7 @@ export class Evaluation {
       return UNDEFINED;
     }
     if (api.isDeleteExpression(node)) return this.#delete(node);
-    if (api.isNumericLiteral(node)) return NUMBER;
+    if (api.isNumericLiteral(node)) return literal(node);
     if (api.isBigIntLiteral(node)) return only("bigint");
     if (api.isStringLiteralLike(node)) return STRING;
     if (api.isRegularExpressionLiteral(node))
@@ -228,10 +234,10 @@ export class Evaluation {
     if (node.text === "arguments" && this.place.own && !this.names.isGlobalWritten(node.text))
       return only(this.place.own.all);
     const builtIn = this.flow.builtIns.global(node.text);
-    const isWritten =
-      this.names.isDynamic ||
-      this.names.isGlobalWritten(node.text) ||
-      symbol?.valueDeclaration?.getSourceFile() === this.source;
+    const declaration = symbol?.valueDeclaration;
+    // `Object.extend = f` declares `Object` too where the checker has no library.
+    const isDeclared = declaration?.getSourceFile() === this.source && !api.isIdentifier(declaration);
+    const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
     if (isWritten) return join(builtIn ?? NONE, open("global name that the file writes", node));
     return builtIn ?? open("global or imported name", node);
   }
@@ -259,7 +265,13 @@ export class Evaluation {
     if (isTruth(node)) return BOOLEAN;
     const shortCircuit = shortCircuitOperator(node);
     const isPlus = kind === api.SyntaxKind.PlusToken || kind === api.SyntaxKind.PlusEqualsToken;
-    const value = shortCircuit ? logical(shortCircuit, a, b) : isPlus ? add(a, b) : arithmetic(a, b);
+    const value = shortCircuit
+      ? logical(shortCircuit, a, b)
+      : isPlus
+        ? add(a, b)
+        : isBitOperation(node)
+          ? toInt32(arithmetic(a, b))
+          : arithmetic(a, b);
     if (kind >= api.SyntaxKind.FirstAssignment && kind <= api.SyntaxKind.LastAssignment)
       this.stores.assign(left, shortCircuit ? b : value);
     return value;
@@ -268,11 +280,22 @@ export class Evaluation {
   #unary(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): Known {
     const value = this.expression(node.operand);
     if (node.operator === api.SyntaxKind.ExclamationToken) return BOOLEAN;
-    if (node.operator === api.SyntaxKind.PlusToken) return NUMBER;
-    const result = numeric(value);
+    if (node.operator === api.SyntaxKind.PlusToken) return isOnlyInt32(value) ? value : NUMBER;
+    if (node.operator === api.SyntaxKind.TildeToken) return toInt32(value);
+    if (isNegativeInt32(node)) return INT32;
+    const result = this.#stepped(node, value);
     const isStore = node.operator === api.SyntaxKind.PlusPlusToken || node.operator === api.SyntaxKind.MinusMinusToken;
     if (isStore) this.stores.assign(node.operand, result);
     return result;
+  }
+
+  /** A step of a counter leaves an int32 where nothing else in the loop changes it. */
+  #stepped(step: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression, value: Known): Known {
+    const limit = limitOfStep(step);
+    const symbol = limit && this.symbolOf(step.operand as ts.Identifier);
+    if (!symbol || !isOnlyInt32(value) || !this.names.isWrittenOnlyBy(symbol, step)) return numeric(value);
+    const below = this.expression(limit);
+    return below.open ? NUMBER : map(below, (type) => (type === "int32" ? type : "number"));
   }
 
   #access(node: Access): Reached {
@@ -359,31 +382,6 @@ export class Evaluation {
       for (const key of this.keysOf(node.argumentExpression)) this.flow.remove(object, key);
     } else this.expression(node);
     return BOOLEAN;
-  }
-}
-
-/** The text of `const NAME = "text"`. */
-function textOfConstant({ valueDeclaration: declaration }: ts.Symbol): string | undefined {
-  if (!declaration || !api.isVariableDeclaration(declaration) || !api.isIdentifier(declaration.name)) return undefined;
-  const { initializer, parent } = declaration;
-  const isConstant = (parent.flags & api.NodeFlags.Const) !== 0;
-  return isConstant && initializer && api.isStringLiteralLike(initializer) ? initializer.text : undefined;
-}
-
-/** What a value of `type` spells as a key. */
-function keysOfType(type: Type): readonly Key[] {
-  switch (type) {
-    case "number":
-      return [INDEX];
-    case "symbol":
-      return [SYMBOL];
-    case "undefined":
-    case "null":
-      return [type];
-    case "boolean":
-      return ["true", "false"];
-    default:
-      return [ANY];
   }
 }
 

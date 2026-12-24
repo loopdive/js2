@@ -51,6 +51,7 @@ function holds({ types }: Known, value: unknown): boolean {
   const kind = value === null ? "null" : typeof value;
   return [...types].some((type) => {
     const name = typeof type === "string" ? type : type.name;
+    if (name === "int32") return Object.is(value, (value as number) | 0);
     if (kind !== "object") return name === kind || (kind === "function" && name === "Function");
     // An object of the file has the name of its class, which can be any.
     const isObject = typeof type !== "string" || /[A-Z]|\[\]/.test(name);

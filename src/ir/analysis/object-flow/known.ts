@@ -28,14 +28,26 @@ export const OBJECT = "Record<string, any>";
 export const NONE: Known = { types: new Set() };
 export const only = (...types: Type[]): Known => ({ types: new Set(types) });
 export const NUMBER = only("number");
+/** A number that is certainly an int32 and not -0; it can stand next to "number", which covers it. */
+export const INT32 = only("int32");
 export const STRING = only("string");
 export const BOOLEAN = only("boolean");
 export const UNDEFINED = only("undefined");
 const NUMERIC = only("number", "bigint");
 
-const PRIMITIVES: ReadonlySet<Type> = new Set(["number", "string", "boolean", "undefined", "null", "bigint", "symbol"]);
+const PRIMITIVES: ReadonlySet<Type> = new Set([
+  "number",
+  "int32",
+  "string",
+  "boolean",
+  "undefined",
+  "null",
+  "bigint",
+  "symbol",
+]);
 const isNullish = (type: Type): boolean => type === "undefined" || type === "null";
 export const isPrimitive = (type: Type): type is string => PRIMITIVES.has(type);
+export const isNumber = (type: Type): boolean => type === "number" || type === "int32";
 const canBeFalsy = (type: Type): boolean => PRIMITIVES.has(type) && type !== "symbol";
 
 export const open = (reason: string, at: ts.Node): Known => ({ types: NONE.types, open: { reason, at } });
@@ -66,6 +78,14 @@ export const keep = ({ types, open }: Known, holds: (type: Type) => boolean): Kn
   types: new Set([...types].filter(holds)),
   open,
 });
+
+export const map = ({ types, open }: Known, change: (type: Type) => Type): Known => ({
+  types: new Set([...types].map(change)),
+  open,
+});
+
+/** The same without telling int32 from other numbers. */
+export const withoutInt32 = (known: Known): Known => map(known, (type) => (isNumber(type) ? "number" : type));
 
 /** The value where it is neither undefined nor null, as after a property of it was read. */
 export const present = (known: Known): Known => keep(known, (type) => !isNullish(type));

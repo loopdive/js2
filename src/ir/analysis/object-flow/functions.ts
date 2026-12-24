@@ -4,6 +4,7 @@
 import type ts from "typescript";
 import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { ts as api } from "../../../ts-api.js";
+import { AFTER_THE_FILE } from "./clock.js";
 import { fieldsFromTheStart, type Start } from "./constructor-fields.js";
 import {
   isPrimitive,
@@ -25,6 +26,8 @@ import { type FunctionNode, hasModifier } from "./source-index.js";
 /** What reaches one function, over all its calls. */
 export interface Activation {
   isReached: boolean;
+  /** The first moment at which it runs. */
+  since: number;
   readonly self: Cell;
   readonly parameters: readonly Cell[];
   readonly all: AbstractObject;
@@ -34,16 +37,18 @@ export interface Activation {
 }
 
 export class Functions {
-  readonly #activations = new Map<ts.Node, Activation>();
+  readonly #activations = new Map<object, Activation>();
 
   constructor(private readonly flow: ProgramFlow) {}
 
   activation(fn: ts.Node): Activation {
-    const known = this.#activations.get(fn);
+    const run = this.flow.contexts.run(fn);
+    const known = this.#activations.get(run);
     if (known) return known;
     const parameters = api.isFunctionLike(fn) ? fn.parameters : [];
     const made: Activation = {
       isReached: false,
+      since: AFTER_THE_FILE,
       self: this.flow.cell(),
       parameters: parameters.map(this.flow.cell),
       all: this.flow.objectAt(fn, "arguments", {
@@ -56,15 +61,29 @@ export class Functions {
       yielded: this.flow.cell(),
       sent: this.flow.cell(),
     };
-    this.#activations.set(fn, made);
+    this.#activations.set(run, made);
     return made;
+  }
+
+  /** Walks the body at the first moment that it runs. */
+  whenReached(fn: ts.Node, walk: () => void): void {
+    if (this.isReached(fn)) this.flow.clock.at(this.activation(fn).since, walk);
+  }
+
+  isReached(fn: ts.Node): boolean {
+    return this.#activations.get(this.flow.contexts.run(fn))?.isReached === true;
   }
 
   /** `fn` runs with these values. */
   enter(fn: ts.Node, self: Known, { listed, more }: Arguments): Activation {
+    const { now } = this.flow.clock;
     const activation = this.activation(fn);
     if (!activation.isReached) this.flow.growth.count++;
     activation.isReached = true;
+    if (now < activation.since) {
+      activation.since = now;
+      this.flow.growth.count++;
+    }
     activation.self.add(self);
     activation.parameters.forEach((cell, index) => {
       const isRest = api.isFunctionLike(fn) && fn.parameters[index]!.dotDotDotToken;
@@ -72,7 +91,7 @@ export class Functions {
         return cell.add(this.flow.builtIns.array(fn.parameters[index]!, argumentsFrom({ listed, more }, index)));
       cell.add(argument({ listed, more }, index));
     });
-    activation.all.elements.add(argumentsFrom({ listed, more }, 0));
+    activation.all.pass({ listed, more });
     return activation;
   }
 
@@ -99,10 +118,15 @@ export class Functions {
   functionObject(fn: FunctionNode, name: string): AbstractObject {
     const kind = `${hasModifier(fn, api.ModifierFlags.Async) ? "Async" : ""}${fn.asteriskToken ? "Generator" : ""}Function`;
     const isConstructor = kind === "Function" && (api.isFunctionExpression(fn) || api.isFunctionDeclaration(fn));
-    const call = (self: Known, args: Arguments): Known => this.#run(fn, self, args);
+    const { contexts } = this.flow;
+    const around = contexts.at(fn);
+    const call = (self: Known, args: Arguments, at: ts.Node): Known =>
+      contexts.within(around ?? contexts.ofCall(fn, at), () => this.#run(fn, self, args));
     const create = (): AbstractObject => {
       const { parameters, body } = fn as ts.FunctionDeclaration;
-      return this.#instance(fn, name, this.functionObject(fn, name), { parameters, body });
+      return contexts.within(around, () =>
+        this.#instance(fn, name, this.functionObject(fn, name), { parameters, body }),
+      );
     };
     const object = this.flow.objectAt(fn, "function", {
       ...this.#functionShape,
@@ -120,6 +144,8 @@ export class Functions {
       (member): member is ts.ConstructorDeclaration =>
         api.isConstructorDeclaration(member) && member.body !== undefined,
     );
+    const { contexts } = this.flow;
+    const around = contexts.at(node);
     const construct = (self: Known, args: Arguments, at: ts.Node): Known => {
       this.enter(node, self, { listed: [] });
       if (!parent) return ctor ? this.#run(ctor, self, args) : NONE;
@@ -132,14 +158,16 @@ export class Functions {
       prototype: parent ? objectPart(parent) : shape.prototype,
       code: {
         call: () => NONE,
-        construct,
+        construct: (self, args, at) => contexts.within(around, () => construct(self, args, at)),
         create: () => {
           const { parameters, body } = ctor ?? {};
           const fields = node.members.filter(
             (member): member is ts.PropertyDeclaration =>
               api.isPropertyDeclaration(member) && !hasModifier(member, api.ModifierFlags.Static),
           );
-          return this.#instance(node, name, object, parent ? {} : { fields, parameters, body });
+          return contexts.within(around, () =>
+            this.#instance(node, name, object, parent ? {} : { fields, parameters, body }),
+          );
         },
         isClass: true,
       },
@@ -152,7 +180,7 @@ export class Functions {
   constructParent(node: ts.ClassLikeDeclaration, self: Known, args: Arguments, at: ts.Node): Known {
     const { prototypes } = this.flow.madeAt(node, "function")!;
     const results = objectsOf(prototypes).map(({ code }) => code?.construct?.(self, args, at) ?? NONE);
-    if (prototypes.open) this.flow.callOutside(self, args);
+    if (prototypes.open) this.flow.outside.call(self, args);
     const { result } = this.activation(node);
     result.add(only(...objectsOf(join(...results))));
     return result;

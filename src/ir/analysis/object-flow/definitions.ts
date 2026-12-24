@@ -22,16 +22,16 @@ export class Definitions {
     private readonly checker: ts.TypeChecker,
   ) {}
 
-  readonly #places = new Map<ts.Node, Place>();
+  readonly #places = new Map<object, Place>();
 
   /** The place of the code around a function or class is kept for its body. */
   #enclosed(node: ts.Node): void {
-    this.#places.set(node, this.evaluation.place);
+    this.#places.set(this.evaluation.flow.contexts.copy(node, node), this.evaluation.place);
   }
 
   body(fn: FunctionNode): void {
     const activation = this.evaluation.flow.functions.activation(fn);
-    const around = this.#places.get(fn) ?? {};
+    const around = this.#places.get(this.evaluation.flow.contexts.copy(fn, fn)) ?? {};
     const own = api.isArrowFunction(fn) ? around.own : activation;
     this.evaluation.within({ ...around, fn: activation, own }, () => {
       fn.parameters.forEach((parameter, index) => {
@@ -42,7 +42,7 @@ export class Definitions {
         this.evaluation.stores.assign(parameter.name, this.evaluation.stores.orDefault(value, parameter.initializer));
         // In sloppy code a store in a parameter shows in `arguments`.
         const held = !isStrictContext(fn) && this.evaluation.names.declared(parameter);
-        if (held) activation.all.elements.add(held);
+        if (held) activation.all.put(index, held);
       });
       if (!fn.body) return;
       if (!api.isBlock(fn.body)) return activation.result.add(this.evaluation.expression(fn.body));

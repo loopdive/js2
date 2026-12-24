@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) The functions of the language that give one primitive type and store nothing.
-import { BOOLEAN, type Known, NUMBER, only, STRING, UNDEFINED } from "../known.js";
+import { BOOLEAN, INT32, type Known, NUMBER, only, STRING, UNDEFINED } from "../known.js";
 
 /** By owner, the names of its functions. */
 export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [
@@ -13,12 +13,13 @@ export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [
       "Date.prototype":
         "getDate getDay getFullYear getHours getMilliseconds getMinutes getMonth getSeconds getTime getTimezoneOffset getUTCDate getUTCDay getUTCFullYear getUTCHours getUTCMilliseconds getUTCMinutes getUTCMonth getUTCSeconds setTime valueOf",
       Date: "now parse UTC",
-      Math: "abs acos acosh asin asinh atan atan2 atanh cbrt ceil clz32 cos cosh exp expm1 floor fround hypot imul log log10 log1p log2 max min pow random round sign sin sinh sqrt tan tanh trunc",
+      Math: "abs acos acosh asin asinh atan atan2 atanh cbrt ceil cos cosh exp expm1 floor fround hypot log log10 log1p log2 max min pow random round sign sin sinh sqrt tan tanh trunc",
       Number: "parseFloat parseInt",
       "Number.prototype": "valueOf",
       "": "Number parseFloat parseInt",
     },
   ],
+  [INT32, { Math: "clz32 imul" }],
   [
     STRING,
     {

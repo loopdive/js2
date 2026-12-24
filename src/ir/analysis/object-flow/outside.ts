@@ -9,16 +9,54 @@
 // open value happens to it, and each object that was handed out has its properties too.
 import type ts from "typescript";
 import { join, type Known, NONE, OBJECT, objectsOf, only, open } from "./known.js";
-import { AbstractObject, ANY, type Cell, SYMBOL } from "./objects.js";
+import {
+  AbstractObject,
+  ANY,
+  type Arguments,
+  argumentsFrom,
+  type Cell,
+  INDEX,
+  isIndexName,
+  type Key,
+  SYMBOL,
+} from "./objects.js";
+import { AFTER_THE_FILE } from "./clock.js";
 import type { ProgramFlow } from "./program-flow.js";
 
 const fromOutside = (at: ts.Node): Known => open("value from outside the file", at);
+
+/**
+ * What the language looks up by name on objects that it did not get for that purpose, such as `Object.prototype`. Any
+ * other property that a file adds to a built-in object, as in `Object.prototype.inheritsFrom = …`, only the file reads.
+ */
+const READ_BY_BUILT_INS: ReadonlySet<Key> = new Set<Key>([
+  ANY,
+  INDEX,
+  SYMBOL,
+  // Conversions, errors and constructors.
+  ..."constructor prototype toString toLocaleString toISOString toJSON valueOf join name message cause stack".split(
+    " ",
+  ),
+  // Iterators, promises, collections and set-like objects.
+  ..."next return throw done value then resolve length add has get set keys size".split(" "),
+  // Regular expressions and template strings.
+  ..."exec flags global hasIndices ignoreCase lastIndex multiline source sticky unicode unicodeSets dotAll".split(" "),
+  ..."index groups raw".split(" "),
+  // Property descriptors and the traps of a proxy.
+  ..."configurable enumerable writable apply construct defineProperty deleteProperty getOwnPropertyDescriptor".split(
+    " ",
+  ),
+  ..."getPrototypeOf isExtensible ownKeys preventExtensions setPrototypeOf".split(" "),
+]);
 
 export class Outside {
   readonly anything: Known;
   /** With what `this` is in a call, besides the objects that the function is stored in. */
   readonly #handedOut = new Map<AbstractObject, Cell>();
   readonly #anyHandedOut: AbstractObject;
+  #isCalled = false;
+  /** The first moment at which it can be used from outside. */
+  readonly #since = new Map<AbstractObject, number>();
   readonly #touched = new Set<AbstractObject>();
   readonly #unseen = new Set<AbstractObject>();
 
@@ -27,16 +65,40 @@ export class Outside {
     private readonly source: ts.SourceFile,
   ) {
     this.anything = fromOutside(source);
-    this.#anyHandedOut = new AbstractObject("outside", { name: OBJECT, isIterable: true }, flow.growth);
+    this.#anyHandedOut = new AbstractObject(
+      { at: "outside", site: "outside" },
+      { name: OBJECT, isIterable: true },
+      flow.growth,
+    );
+  }
+
+  /** From now on, code that the file does not show can use the object in this way. */
+  #give(object: AbstractObject, given: { has(object: AbstractObject): boolean }, add: () => void): void {
+    const { now } = this.flow.clock;
+    const since = this.#since.get(object) ?? AFTER_THE_FILE;
+    if (given.has(object) && since <= now) return;
+    add();
+    this.#since.set(object, Math.min(since, now));
+    this.flow.growth.count++;
   }
 
   /** Code that gets an object may read and write its properties, which runs the accessors. */
   touch(values: Known): void {
-    for (const object of objectsOf(values)) {
-      if (object.isBuiltIn || this.#touched.has(object)) continue;
-      this.#touched.add(object);
-      this.flow.growth.count++;
-    }
+    for (const object of objectsOf(values))
+      if (!object.isBuiltIn) this.#give(object, this.#touched, () => this.#touched.add(object));
+  }
+
+  /** Whether anything but the file reads what the file stores as `key` of a built-in object. */
+  mayRead(key: Key): boolean {
+    return this.#isCalled || READ_BY_BUILT_INS.has(key) || (typeof key === "string" && isIndexName(key));
+  }
+
+  /** Code outside the file runs with these values, and with what the file adds to built-in objects. */
+  call(self: Known, args: Arguments): void {
+    if (!this.#isCalled) this.flow.growth.count++;
+    this.#isCalled = true;
+    this.handOut(join(self, argumentsFrom(args, 0)));
+    this.flow.thrown.add(open("error from outside the file", this.source));
   }
 
   /** The objects that a store into one of the values can change. */
@@ -54,53 +116,59 @@ export class Outside {
     this.touch(values);
     for (const object of objectsOf(values)) {
       if (object.isBuiltIn) continue;
-      if (!this.#handedOut.has(object)) {
-        this.#handedOut.set(object, this.flow.cell());
+      this.#give(object, this.#handedOut, () => {
+        if (!this.#handedOut.has(object)) this.#handedOut.set(object, this.flow.cell());
         object.release(this.#anyHandedOut);
-        this.flow.growth.count++;
-      }
+      });
       this.#handedOut.get(object)!.add(self);
     }
   }
 
   /** The language itself may call the functions, as it does `toString`; what they give stays in the file. */
   callUnseen(functions: Known): void {
-    for (const object of objectsOf(functions)) {
-      if (object.isBuiltIn || !object.code || this.#unseen.has(object)) continue;
-      this.#unseen.add(object);
-      this.flow.growth.count++;
+    for (const object of objectsOf(functions))
+      if (!object.isBuiltIn && object.code) this.#give(object, this.#unseen, () => this.#unseen.add(object));
+  }
+
+  /** Runs what was handed out, each at the first moment that it can. */
+  callFromOutside(): void {
+    const { clock } = this.flow;
+    const runEach = (objects: Iterable<AbstractObject>, run: (object: AbstractObject) => void): void => {
+      for (const object of objects) clock.at(this.#since.get(object)!, () => run(object));
+    };
+    runEach(this.#touched, (object) => this.#runAccessors(object));
+    const holdersOf = this.#holders();
+    runEach(this.#unseen, (object) => {
+      const self = holdersOf(object) ?? this.anything;
+      this.touch(object.code!.call(self, { listed: [], more: this.anything }, this.source));
+    });
+    runEach(this.#handedOut.keys(), (object) => this.#use(object, holdersOf(object)));
+  }
+
+  #runAccessors(object: AbstractObject): void {
+    for (const each of object.chain()) {
+      this.handOut(this.flow.call(each.accessors("get"), only(object), { listed: [] }, this.source));
+      this.flow.call(each.accessors("set"), only(object), { listed: [this.anything] }, this.source);
     }
   }
 
-  /** Runs what was handed out: a constructor with `new`, and a method on the objects that have it. */
-  callFromOutside(): void {
-    for (const object of this.#touched)
-      for (const each of object.chain()) {
-        this.handOut(this.flow.call(each.accessors("get"), only(object), { listed: [] }, this.source));
-        this.flow.call(each.accessors("set"), only(object), { listed: [this.anything] }, this.source);
-      }
-    const holdersOf = this.#holders();
-    for (const object of this.#unseen) {
-      const self = holdersOf(object) ?? this.anything;
-      this.touch(object.code!.call(self, { listed: [], more: this.anything }, this.source));
-    }
-    for (const [object, self] of this.#handedOut) {
-      for (const key of [ANY, SYMBOL] as const) this.handOut(this.flow.read(only(object), key, this.source), self);
-      const { at, code } = object;
-      if (!code) continue;
-      const any = fromOutside(typeof at === "string" ? this.source : at);
-      const args = { listed: [], more: any };
-      const isConstructor = this.#isConstructor(object);
-      if (isConstructor) this.handOut(this.flow.construct(only(object), args, this.source), self);
-      if (!isConstructor || self.open)
-        this.handOut(code.call(join(self, holdersOf(object) ?? any), args, this.source), self);
-    }
+  /** Reads all of an object, and calls it: a constructor with `new`, and a method on the objects that have it. */
+  #use(object: AbstractObject, holders: Known | undefined): void {
+    const self = this.#handedOut.get(object)!;
+    for (const key of [ANY, SYMBOL] as const) this.handOut(this.flow.read(only(object), key, this.source), self);
+    const { code, origin } = object;
+    if (!code) return;
+    const any = fromOutside(typeof origin.at === "string" ? this.source : origin.at);
+    const args = { listed: [], more: any };
+    const isConstructor = this.#isConstructor(object);
+    if (isConstructor) this.handOut(this.flow.construct(only(object), args, this.source), self);
+    if (!isConstructor || self.open) this.handOut(code.call(join(self, holders ?? any), args, this.source), self);
   }
 
   /** The file makes objects with it, or gives it methods. */
-  #isConstructor({ code, at }: AbstractObject): boolean {
-    const methods = this.flow.madeAt(at, "prototype")?.names() ?? [];
-    return code?.isClass === true || this.flow.madeAt(at, "instance") !== undefined || methods.length > 1;
+  #isConstructor(object: AbstractObject): boolean {
+    const methods = this.flow.madeWith(object, "prototype")?.names() ?? [];
+    return object.code?.isClass === true || this.flow.madeWith(object, "instance") !== undefined || methods.length > 1;
   }
 
   /** Gives the objects that a function is stored in, and those that inherit from them. */
@@ -118,7 +186,7 @@ export class Outside {
     const unknown = new Set(objectsOf(this.#anyHandedOut.held()));
     return (fn) => {
       // Its own `prototype.constructor` is no place to call it from.
-      const own = this.flow.madeAt(fn.at, "prototype");
+      const own = this.flow.madeWith(fn, "prototype");
       const found = new Set((holders.get(fn) ?? []).filter((object) => object !== own));
       for (const object of found) for (const heir of heirs.get(object) ?? []) found.add(heir);
       // Stored in an open value, it can be called on anything.

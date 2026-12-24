@@ -4,10 +4,6 @@
 // counts as the whole program.
 import type ts from "typescript";
 import { isHoistedVar } from "../../functions/function-hoisting.js";
-import {
-  type NamedVariableDeclaration,
-  scriptVarReadsFollowInitializer,
-} from "../../modules/module-binding-script-var.js";
 import { annexBDeclaringRange, enclosingVarScope } from "../../../shared/annexb-block-functions.js";
 import {
   hasDynamicScope,
@@ -23,7 +19,7 @@ import {
   sourceRunsDynamicCode,
 } from "../../../shared/intrinsic-prototype-writes.js";
 import { isStrictContext } from "../../../shared/is-strict-function.js";
-import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
+import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
 
 export type FunctionNode = ts.FunctionLikeDeclaration;
@@ -160,8 +156,14 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
     if (!isVarDeclarationList(list) || !api.isIdentifier(declaration.name)) return false;
     return api.findAncestor(declaration, api.isFunctionLike)
       ? isHoistedVar(declaration, checker)
-      : !scriptVarReadsFollowInitializer(checker, declaration as NamedVariableDeclaration);
+      : !isTopLevelStatementDeclaration(declaration);
   };
+
+  const importsFiles = source.statements.some(
+    (each) => api.isImportDeclaration(each) || (api.isExportDeclaration(each) && each.moduleSpecifier !== undefined),
+  );
+  /** Other code gets it once the file has run; a file that imports others may be in a cycle with them. */
+  const isOnlyExported = (declaration: ts.Declaration): boolean => isExported(declaration) && !importsFiles;
 
   /** Whether code outside the file, or code that does not spell the name, may take its value. */
   const isReachedOutside = (declaration: ts.Declaration): boolean =>
@@ -173,5 +175,5 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
   const isAtTop = (declaration: ts.Declaration): boolean =>
     varScopeOf(declaration) === source || !api.findAncestor(declaration.parent, isScope);
 
-  return { ...index, isAtTop, isDynamic, hiddenName, startsUndefined, isReachedOutside };
+  return { ...index, isAtTop, isDynamic, hiddenName, startsUndefined, isReachedOutside, isOnlyExported };
 }

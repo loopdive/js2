@@ -5,12 +5,16 @@
 // annotation, so a binding it gives `number | string` never holds anything else. The file counts as the whole program.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
+import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { Evaluation } from "./evaluation.js";
-import { isPrimitive, type Known, NONE, only } from "./known.js";
+import { isPrimitive, join, type Known, NONE, only } from "./known.js";
 import { Names } from "./names.js";
+import { isOnlyInt32 } from "./numbers.js";
+import type { ProgramFlow } from "./program-flow.js";
 import { indexSource, isBinding, isFunction, type Solved } from "./source-index.js";
 
 interface KnownTypes {
+  readonly flow: ProgramFlow;
   expression(node: ts.Expression): Known;
   /** What a name is bound to, or what a function returns. */
   declared(node: Solved): Known;
@@ -18,7 +22,7 @@ interface KnownTypes {
 
 /** The compiler holds the value as such a type for a reason of its own where the file shows another one. */
 export const contradicts = (type: string, { types, open }: Known): boolean =>
-  !open && types.size > 0 && isPrimitive(type) && !types.has(type);
+  !open && types.size > 0 && isPrimitive(type) && !types.has(type) && !(type === "number" && types.has("int32"));
 
 /** `proven`: the type that something else proves for a node, without TypeScript's types and without annotations. */
 export function knownTypes(
@@ -31,7 +35,7 @@ export function knownTypes(
     const type = proven?.(node);
     if (type === undefined) return value;
     const held = type === "void" ? "undefined" : type;
-    if (contradicts(held, value)) return value;
+    if (contradicts(held, value) || (held === "number" && isOnlyInt32(value))) return value;
     if (isPrimitive(held)) return only(held);
     return value.open ? { types: new Set([...value.types, held]) } : value;
   };
@@ -45,24 +49,32 @@ export function knownTypes(
       evaluation.round(functions);
     }
   };
+  // What is handed out here is called by others once the file has run, or by code that can run at any time.
+  const since = index.isDynamic ? BEFORE_THE_FILE : AFTER_THE_FILE;
   for (let before = -1; before !== flow.growth.count; ) {
     settle();
     before = flow.growth.count;
     flow.outside.callFromOutside();
     if (before !== flow.growth.count) continue;
     for (const fn of functions) {
-      const object = flow.madeAt(fn, "function");
-      if (!object) continue;
+      const isCalled = isLibrary && flow.contexts.each(fn, () => flow.functions.isReached(fn)).some(Boolean);
+      const objects = only(...flow.contexts.each(fn, () => flow.madeAt(fn, "function")).filter((made) => !!made));
       // `with` or `eval` can call anything, and what a library never calls itself is there for others to call.
-      if (index.isDynamic) flow.outside.handOutLoose(only(object));
-      else if (isLibrary && !flow.functions.activation(fn).isReached) flow.outside.handOut(only(object));
+      flow.clock.at(since, () => {
+        if (index.isDynamic) flow.outside.handOutLoose(objects);
+        else if (isLibrary && !isCalled) flow.outside.handOut(objects);
+      });
     }
   }
   return {
+    flow,
     expression: (node) => evaluation.valueOf(node),
     declared: (node) => {
-      if (isFunction(node)) return flow.functions.activation(node).isReached ? flow.functions.resultOf(node) : NONE;
-      return isBinding(node) ? (names.declared(node) ?? NONE) : NONE;
+      const declared = (): Known | undefined => {
+        if (isFunction(node)) return flow.functions.isReached(node) ? flow.functions.resultOf(node) : undefined;
+        return isBinding(node) ? names.declared(node) : undefined;
+      };
+      return join(...flow.contexts.each(node, declared).map((known) => known ?? NONE));
     },
   };
 }

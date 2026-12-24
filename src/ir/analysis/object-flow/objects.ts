@@ -90,6 +90,14 @@ export interface Shape {
   readonly isBuiltIn?: boolean;
 }
 
+/** Where an object comes from. */
+export interface Origin {
+  /** The code that creates it, or the path of a built-in. */
+  readonly at: ts.Node | string;
+  /** The same, told apart by context. */
+  readonly site: object | string;
+}
+
 export class AbstractObject {
   readonly #properties = new Map<string, Cell>();
   readonly #accessors: Record<Accessor, Map<string, Cell>> = { get: new Map(), set: new Map() };
@@ -101,12 +109,12 @@ export class AbstractObject {
   /** Properties that every such object has before anything can read them. */
   readonly #always = new Set<string>();
   readonly #removed = new Set<Key>();
+  #shortest = Number.POSITIVE_INFINITY;
   /** Stands for every object that code outside the file has, once this is one of them. */
   #anyHandedOut?: AbstractObject;
 
   constructor(
-    /** The code that creates it, or the path of a built-in. */
-    readonly at: ts.Node | string,
+    readonly origin: Origin,
     private readonly shape: Shape,
     private readonly growth: Growth,
   ) {
@@ -147,6 +155,25 @@ export class AbstractObject {
     if (this.isIterable && (isIndex(key) || key === "length")) this.#iterated.add(UNDEFINED);
     this.#cellFor(key).add(value);
     for (const each of this.chain()) for (const setter of each.#found(each.#accessors.set, key)) run(setter);
+  }
+
+  /** Holds `value` at `index` from the start, which leaves no hole. */
+  put(index: number, value: Known): void {
+    this.#cellIn(this.#properties, String(index)).add(value);
+  }
+
+  /** It is the `arguments` of a call with these. */
+  pass({ listed, more }: Arguments): void {
+    listed.forEach((value, index) => this.put(index, value));
+    if (more) this.elements.add(more);
+    if (this.#shortest <= listed.length) return;
+    this.#shortest = listed.length;
+    this.growth.count++;
+  }
+
+  /** How many arguments every call passed at least, where it is an `arguments`. */
+  get shortest(): number | undefined {
+    return this.#shortest === Number.POSITIVE_INFINITY ? undefined : this.#shortest;
   }
 
   define(accessor: Accessor, key: Key, fn: Known): void {

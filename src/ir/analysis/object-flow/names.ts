@@ -3,16 +3,26 @@
 // (#8869) The values that the names of a file hold.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
-import { join, type Known, open, UNDEFINED } from "./known.js";
+import { join, type Known, NONE, open, UNDEFINED } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
+import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
+import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
+import { isInside } from "./contexts.js";
 import { type indexSource, isBinding } from "./source-index.js";
 
+const isVar = ({ parent }: ts.VariableDeclaration): boolean =>
+  api.isVariableDeclarationList(parent) && isVarDeclarationList(parent);
+
 export class Names {
-  readonly #cells = new Map<ts.Symbol, Cell>();
+  readonly #cells = new Map<object, Cell>();
+  /** What a name holds before anything is stored in it. */
+  readonly #first = new Map<ts.Symbol, Known>();
   readonly #globalWrites = new Set<string>();
-  /** Names whose value code can take without spelling them. */
-  readonly #hidden = new Set<ts.Symbol>();
+  /** Names whose value code can take without spelling them, and since when. */
+  readonly #hidden = new Map<ts.Symbol, number>();
+  /** The first `var` at the top of the file that stores in the name, which holds undefined before. */
+  readonly #vars = new Map<ts.Symbol, ts.VariableDeclaration>();
   readonly #atTop = new Map<string, ts.Symbol>();
 
   constructor(
@@ -28,10 +38,14 @@ export class Names {
       if (index.isAtTop(declaration)) this.#atTop.set(symbol.name, symbol);
       const hidden = index.hiddenName(declaration);
       if (hidden) {
-        this.#hidden.add(symbol);
-        this.#cell(symbol).add(open(hidden, declaration));
-      } else if (index.isReachedOutside(declaration)) this.#hidden.add(symbol);
-      if (api.isVariableDeclaration(declaration) && index.startsUndefined(declaration)) this.bind(symbol, UNDEFINED);
+        this.#hidden.set(symbol, BEFORE_THE_FILE);
+        this.#start(symbol, open(hidden, declaration));
+      } else if (index.isReachedOutside(declaration))
+        this.#hidden.set(symbol, index.isOnlyExported(declaration) ? AFTER_THE_FILE : BEFORE_THE_FILE);
+      if (!api.isVariableDeclaration(declaration)) continue;
+      if (index.startsUndefined(declaration)) this.#start(symbol, UNDEFINED);
+      else if (isTopLevelStatementDeclaration(declaration) && !this.#vars.has(symbol) && isVar(declaration))
+        this.#vars.set(symbol, declaration);
     }
   }
 
@@ -43,13 +57,16 @@ export class Names {
   bind(symbol: ts.Symbol | undefined, value: Known): void {
     if (!symbol) return;
     this.#cell(symbol).add(value);
-    if (this.#hidden.has(symbol)) this.flow.outside.handOut(value);
+    const since = this.#hidden.get(symbol);
+    if (since !== undefined) this.flow.clock.at(since, () => this.flow.outside.handOut(value));
   }
 
   read(symbol: ts.Symbol | undefined, at: ts.Identifier): Known {
     const declaration = symbol?.valueDeclaration;
     if (!symbol || !declaration) return open("global or imported name", at);
     const value = this.#cell(symbol);
+    const first = this.#vars.get(symbol);
+    if (first && this.flow.clock.isBefore(first, at)) value.add(UNDEFINED);
     // The checker does not say what a name inside `with` declares.
     if (this.isDynamic) return join(value, open("name that code the file does not spell out can reach", at));
     return isBinding(declaration) ? this.refine(declaration, value) : value;
@@ -58,11 +75,22 @@ export class Names {
   /** What `declaration` declares holds. */
   declared(declaration: ts.NamedDeclaration): Known | undefined {
     const symbol = declaration.name && this.checker.getSymbolAtLocation(declaration.name);
-    return symbol && this.#cells.get(symbol);
+    return symbol && this.#cells.get(this.#key(symbol));
   }
 
   isWrittenOnce(symbol: ts.Symbol): boolean {
     return this.index.stores.get(symbol)?.length === 1;
+  }
+
+  /** Nothing in the loop around `step`, or in another function, stores in the name. */
+  isWrittenOnlyBy(symbol: ts.Symbol, step: ts.Expression): boolean {
+    const { parent: loop } = step;
+    const own = api.findAncestor(loop, api.isFunctionLike);
+    const isElsewhere = ({ target }: { readonly target: ts.Node }): boolean =>
+      api.findAncestor(target, api.isFunctionLike) !== own ||
+      isInside(target, (loop as ts.ForStatement).statement) ||
+      isInside(target, (loop as ts.ForStatement).condition!);
+    return !this.#hidden.has(symbol) && !(this.index.stores.get(symbol) ?? []).some(isElsewhere);
   }
 
   /** Code can mean something else by any name. */
@@ -80,7 +108,20 @@ export class Names {
   isGlobalWritten = (name: string): boolean => this.#globalWrites.has(name);
 
   #cell(symbol: ts.Symbol): Cell {
-    if (!this.#cells.has(symbol)) this.#cells.set(symbol, this.flow.cell());
-    return this.#cells.get(symbol)!;
+    const key = this.#key(symbol);
+    if (!this.#cells.has(key)) {
+      this.#cells.set(key, this.flow.cell());
+      this.#cells.get(key)!.add(this.#first.get(symbol) ?? NONE);
+    }
+    return this.#cells.get(key)!;
+  }
+
+  #key(symbol: ts.Symbol): object {
+    return symbol.valueDeclaration ? this.flow.contexts.copy(symbol, symbol.valueDeclaration) : symbol;
+  }
+
+  #start(symbol: ts.Symbol, value: Known): void {
+    this.#first.set(symbol, join(this.#first.get(symbol) ?? NONE, value));
+    this.#cell(symbol).add(value);
   }
 }
