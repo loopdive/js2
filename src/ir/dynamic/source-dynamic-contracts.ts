@@ -74,6 +74,7 @@ import {
 import { iteratesByProtocol, type LegalizationProgram } from "../program/dynamic-value-kinds.js";
 import type { IrFunctionIdentity, IrSourceId } from "../../shared/contracts/ir-identity.js";
 import { numberFormatRadixSupportDeclarations } from "../program/formatter-support.js";
+import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { ValType } from "../../wasm/model/instructions.js";
@@ -788,7 +789,11 @@ export function programDynamicContracts(
       nativeDynamicLane(policy),
       moduleExports,
       input.entrySource,
-      (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
+      (id) =>
+        evalGlobalNames.has(id.text) ||
+        propertyVars?.resolves(id) === true ||
+        // (#9132) A built-in's name that code may replace is read off the global object, where it stands for that.
+        (globalNames.live.has(id.text) && !resolvesToSourceBinding(id)),
       (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
       (declaration, parameter) =>
         ts.isFunctionDeclaration(declaration)

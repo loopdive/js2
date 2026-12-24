@@ -880,7 +880,10 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  reserveGlobalNames(readsGlobal, realmFamilies, wrappers, methodValues);
+  reserveGlobalNames(readsGlobal, realmFamilies, wrappers);
+  const readConstructors = constructorsReadAsValues(readsGlobal, globalNames === "all");
+  for (const { name } of readConstructors) methodValues.add(name);
+  iterates ||= readConstructors.some(iteratesArgument);
   if (listsOwnKeys) {
     realmFamilies.add("array").add("symbol");
     // A method the program may have copied under a name of its own (#8805), or reaches without a name, is read as a value.
@@ -1143,15 +1146,18 @@ function reserveGlobalNames(
   readsGlobal: (name: string) => boolean,
   realmFamilies: Set<RealmFamily>,
   wrappers: Set<PrimitiveObjectConstructor>,
-  methodValues: Set<string>,
 ): void {
   for (const { name, family } of HELD_GLOBALS.values()) if (readsGlobal(name)) realmFamilies.add(family);
-  for (const wrapper of Object.values(OBJECT_OF_PRIMITIVE)) {
-    if (!readsGlobal(wrapper)) continue;
-    wrappers.add(wrapper);
-    if (VALUE_CONSTRUCTORS.some(({ name }) => name === wrapper)) methodValues.add(wrapper);
-  }
+  for (const wrapper of Object.values(OBJECT_OF_PRIMITIVE)) if (readsGlobal(wrapper)) wrappers.add(wrapper);
 }
+
+/**
+ * (#9132) The constructors a program reads off the global object, which it may call and construct as values. Where it may
+ * read `every` one, it holds the primitives' alone (#8679 measured what holding all costs), and a call of another aborts
+ * by name.
+ */
+const constructorsReadAsValues = (readsGlobal: (name: string) => boolean, every: boolean) =>
+  VALUE_CONSTRUCTORS.filter(({ name, family }) => readsGlobal(name) && (!every || family === "wrapper"));
 
 /** Whether one of `names` makes a RegExp of its argument: a String method, not `exec`. */
 const readsRegExpPattern = (names: ReadonlySet<string>): boolean =>

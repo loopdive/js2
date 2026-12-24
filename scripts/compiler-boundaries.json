@@ -14780,6 +14780,14 @@
       "nextBoundary": "Move the direct eval caller binding proof with literal eval admission into the frontend."
     },
     {
+      "path": "src/ir/eval/function-site-texts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Move the site texts with literal dynamic code admission into the frontend."
+    },
+    {
       "path": "src/ir/eval/known-function-texts.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
