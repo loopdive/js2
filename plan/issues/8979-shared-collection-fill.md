@@ -31,7 +31,8 @@ name, `__construct:1` alone has 202 kB. Node's `primordials.js` is such a progra
   `dynamic-shared-member-access.ts` (#8863) does for member accesses.
 - `dynamic-collections.ts`: `dynamicCollectionConstruction` calls it, and `addEntries` is its body, unchanged. `new`,
   `super(…)`, `Reflect.construct` and a construction through a value all go through that one place.
-- The rule of #8863 holds: an iterable of a known kind (an array literal) leaves a short loop, which the site writes.
+- The rule of #8863 holds: an iterable of a known kind (an array literal) leaves a loop the site writes.
+  It is about 3.8 kB where the shared function is about 8 kB, so one site is smaller without it and several are not.
 - `sharesConverting` decides whether the program may hold such functions, as for `__construct:N`.
 
 **Correctness:** the same steps in the same order. **Quality:** no second fill, no new mechanism. **Performance:** filling a

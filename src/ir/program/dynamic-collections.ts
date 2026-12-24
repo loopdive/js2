@@ -364,12 +364,11 @@ export function dynamicCollectionConstruction(
   const create = allocate((r) => b.selectorCall("js.object.create-collection", [], ctor.selector, r));
   if (iterable === undefined) return create(result);
   const collection = KEYED_COLLECTIONS[ctor.selector]!;
-  const helper = SHARED_COLLECTION_FILL.helperOf(collection.name);
   const target = b.fresh();
   const fill: Arm = (r) =>
-    // One of a known kind leaves a short loop, which the site writes.
+    // One of a known kind leaves a loop shorter than the shared function, which the site writes.
     sharesConverting(b.program) && b.kinds.kindsOf(iterable).length > 1
-      ? [sharedCall(instr, helper, [target, iterable], r, CARRIER)]
+      ? [sharedCall(instr, SHARED_COLLECTION_FILL.helperOf(collection.name), [target, iterable], r, CARRIER)]
       : addEntries(b, instr, collection, target, iterable, r);
   const absent = b.holds(instr, iterable, ["undefined", "null"]);
   return [
