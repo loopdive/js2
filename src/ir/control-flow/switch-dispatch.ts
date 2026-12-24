@@ -32,12 +32,14 @@ export interface SwitchDiscriminant {
  * discriminant directly; string literal tests compare a string one by `string.eq`. (#7354 L0b) On the Prepared lane
  * any other discriminant, and mixed or non-literal tests, take the carrier dispatch. So does an `i32` discriminant
  * there: it may be a Boolean, which strict equality never equates with a number (`switch (true) { case 1: }`).
+ * `host` lowers the discriminant and `enterCaseBlock` answers the one that lowers the tests, which read the block's
+ * bindings.
  */
 export function switchDiscriminant(
   stmt: ts.SwitchStatement,
   host: FunctionObjectLoweringHost,
   lowerDisc: (hint: IrType) => IrValueId,
-  enterCaseBlock: () => void,
+  enterCaseBlock: () => FunctionObjectLoweringHost,
 ): SwitchDiscriminant {
   // The selector's own predicate: the Prepared path has no selector, and the string dispatch skips non-literals.
   const caseTests = switchCaseTests(stmt);
@@ -55,8 +57,7 @@ export function switchDiscriminant(
         ? irVal({ kind: "f64" })
         : irDynamic();
   const disc = lowerDisc(hint);
-  // The case tests read the block's bindings; the discriminant does not.
-  enterCaseBlock();
+  const testHost = enterCaseBlock();
   const discType = host.builder.typeOf(disc);
   const discKind = asVal(discType)?.kind ?? discType.kind;
   if (caseTests.kind === "string" && discKind === "string")
@@ -74,7 +75,7 @@ export function switchDiscriminant(
       return { disc: numericCarrierKey(carrier, miss, host.builder), byIndex: false };
     }
   }
-  if (carrier !== null) return { disc: carrierDispatch(carrier, stmt, host), byIndex: true };
+  if (carrier !== null) return { disc: carrierDispatch(carrier, stmt, testHost), byIndex: true };
   if (caseTests.kind === "string")
     // Selector mirror (`switch-disc-not-string`): a named Unsupported reason demotes cleanly under IR-first (#2138).
     throw new IrUnsupportedError(

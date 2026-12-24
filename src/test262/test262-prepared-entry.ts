@@ -36,6 +36,7 @@ import {
 } from "../ir/eval/literal-dynamic-code.js";
 import { failResult } from "../compiler/output.js";
 import { normalizeScriptHtmlLikeComments } from "../compiler/html-like-comments.js";
+import { endLetStatements } from "../compiler/let-statements.js";
 import { STANDALONE_SOURCE_ANALYSIS } from "../compiler/prepared-source-analysis.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
@@ -572,14 +573,14 @@ function present(
   };
   // The parser sees an offset-preserving mask. Frontend receipts keep the original input graph.
   const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
-  const maskComments =
+  const isJsScript =
     singleSource &&
     standalone &&
     scriptGoal &&
     !options.sourceMap &&
     multiFileScriptKind(normalizeMultiFileName(entryFile)) === ts.ScriptKind.JS;
   const source = exactFiles[entryFile]!;
-  const lexed = maskComments ? normalizeScriptHtmlLikeComments(source, true) : source;
+  const lexed = isJsScript ? endLetStatements(normalizeScriptHtmlLikeComments(source, true)) : source;
   // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
   const { files: parserFiles, ast: suppliedAst } = linkedGraph(
     lexed === source ? exactFiles : { ...exactFiles, [entryFile]: lexed },

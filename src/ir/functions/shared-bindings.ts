@@ -9,6 +9,7 @@ import { ts } from "../../ts-api.js";
 import { hasDynamicScope, identifierValueSymbol, identifierWritesOf } from "../../shared/binding-writes.js";
 import { argumentsUsePlan } from "../analysis/ast-scope.js";
 import type { InPlaceResolver } from "./in-place-callback.js";
+import { patternLeaves } from "../bindings/binding-pattern-plan.js";
 import { storesBinding } from "../bindings/const-binding-writes.js";
 
 /** A declaration that binds a local name. */
@@ -26,7 +27,8 @@ const analysed = new WeakMap<ts.Node, NamedSymbols>();
 
 /**
  * The storage of `declaration`'s binding, or `undefined` where no function inside uses it. Also `undefined` for a written
- * head of a `for` statement, which each iteration copies (`loop-iteration-bindings.ts`).
+ * head of a `for` statement that only its body's closures share: the body has a cell of its own for each iteration
+ * (`loop-iteration-bindings.ts`).
  */
 export function sharedStorage(
   declaration: LocalDeclaration,
@@ -45,7 +47,27 @@ export function sharedStorage(
     symbol.declarations?.length !== 1 ||
     (ts.isParameter(declaration) && writesThroughArguments(declaration.parent));
   if (!mayBeWritten) return "copy";
-  return forStatementOf(declaration) ? undefined : "cell";
+  const loop = forStatementOf(declaration);
+  return loop === undefined || sharesHead(loop, checker, resolver) ? "cell" : undefined;
+}
+
+/** The names a `for` head declares with `let`, whose bindings each iteration copies (§14.7.4.4). */
+export function iterationNames({ initializer: list }: ts.ForStatement): readonly ts.Identifier[] {
+  if (list === undefined || !ts.isVariableDeclarationList(list) || !(list.flags & ts.NodeFlags.Let)) return [];
+  return list.declarations.flatMap(({ name }) =>
+    ts.isIdentifier(name) ? [name] : [...patternLeaves(name)].map((leaf) => leaf.name),
+  );
+}
+
+/** Whether a closure made in the head of `loop` itself captures a written name of the head. */
+function sharesHead(loop: ts.ForStatement, checker: ts.TypeChecker, resolver: InPlaceResolver | undefined): boolean {
+  const { nested, written } = namedSymbols(loop, checker);
+  return iterationNames(loop).some((name) => {
+    const symbol = checker.getSymbolAtLocation(name);
+    if (symbol === undefined || !(written.has(symbol) || hasDynamicScope(loop))) return false;
+    const inHead = nested.get(symbol)?.filter((id) => !ts.findAncestor(id, (node) => node === loop.statement));
+    return areCaptures(inHead, loop, resolver);
+  });
 }
 
 /** What `region` alone asks of `symbol`'s storage. A name that `eval` or a `with` body may reach counts as written. */
@@ -77,7 +99,7 @@ export function areCaptures(
   return references?.some(isCapture) === true;
 }
 
-const ownsBindings = (node: ts.Node): boolean =>
+export const ownsBindings = (node: ts.Node): boolean =>
   ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node) || ts.isSourceFile(node);
 
 function namedSymbols(region: ts.Node, checker: ts.TypeChecker): NamedSymbols {

@@ -39,7 +39,8 @@ import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-de
 import { isGlobalConstantVar } from "../modules/module-init-vars.js";
 import { sharesFunctionBinding } from "../modules/script-function-bindings.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
-import { areCaptures, sharedStorage } from "./shared-bindings.js";
+import { isRepeatedVarBinding } from "./function-local-var.js";
+import { areCaptures, ownsBindings, sharedStorage, type LocalDeclaration } from "./shared-bindings.js";
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
 import type { ObjectEnvironment } from "../lowering/object-environment.js";
 import { parametersOf, type VarScope } from "../../shared/var-scopes.js";
@@ -221,9 +222,10 @@ const analysed = new WeakMap<ts.Block, BodyBindings>();
 /**
  * The names `body` binds at entry besides its top-level function declarations: a `var` that a function inside the
  * body reads or writes (one cell per activation, wherever the function is created), or that code reaches outside the
- * statement declaring it or before its declaration (from-ast binds a declaration where it stands), and the var binding
- * of each Annex B function (B.3.3.1). A `for-in` or (#8115) `for-of` head, a pattern's leaves too, writes the hoisted
- * `var`, and (#8135) so does a `with` body's initializer, through the object Environment Records past which the
+ * statement declaring it or before its declaration (from-ast binds a declaration where it stands), or (#9101) whose
+ * name another declaration of the body has too, and the var binding of each Annex B function (B.3.3.1). A `for-in` or
+ * (#8115) `for-of` head, a pattern's leaves too, writes the hoisted `var`, and (#8135) so does a `with` body's
+ * initializer, through the object Environment Records past which the
  * `var` is bound. Analysed once per body.
  */
 export function hoistedBodyNames(
@@ -281,6 +283,7 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
         (d) => ts.isForInStatement(d.parent.parent) || ts.isForOfStatement(d.parent.parent) || isInWithBody(d),
       ) ||
       readByFunction.has(symbol) ||
+      declared.some((d) => isRepeatedVarBinding(d, symbol.name)) ||
       references.get(symbol)!.some((r) => declared.some((d) => outside(r, d)))
     )
       hoisted.add(symbol.name);
@@ -459,11 +462,12 @@ export function functionMutations(
   };
 }
 
-/** Whether a write reaches `parameter` itself, not an inner declaration of its name. */
-function mayBeWritten(parameter: ts.ParameterDeclaration, checker: ts.TypeChecker | undefined): boolean {
-  const symbol = checker?.getSymbolAtLocation(parameter.name);
-  if (!checker || symbol?.declarations?.length !== 1 || hasDynamicScope(parameter.parent)) return true;
-  return bindingWrites(checker, [parameter.getSourceFile()], symbol).length > 0;
+/** Whether a write reaches `declaration`'s binding itself, not an inner declaration of its name. */
+export function mayBeWritten(declaration: LocalDeclaration, checker: ts.TypeChecker | undefined): boolean {
+  const symbol = checker?.getSymbolAtLocation(declaration.name);
+  const owner = ts.findAncestor(declaration, ownsBindings)!;
+  if (!checker || symbol?.declarations?.length !== 1 || hasDynamicScope(owner)) return true;
+  return bindingWrites(checker, [declaration.getSourceFile()], symbol).length > 0;
 }
 
 /**

@@ -311,7 +311,13 @@ import {
   writeCell,
 } from "./functions/entry-lexical-cells.js";
 import { blockScopeStatements } from "../shared/annexb-block-functions.js";
-import { bindIteration, writtenByIteration, type IterationBindings } from "./functions/loop-iteration-bindings.js";
+import {
+  bindIteration,
+  bindSharedHead,
+  writtenByIteration,
+  type IterationBindings,
+  type SharedHead,
+} from "./functions/loop-iteration-bindings.js";
 import * as annexB from "./functions/annexb-block-function-lowering.js";
 import { sameIrGlobalBinding } from "./abi-bindings.js";
 import { HOST_CALLBACK_WRAP_CAPABILITY_RECORD } from "./runtime-host-capabilities.js";
@@ -2651,7 +2657,7 @@ function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx):
 
 /** The entry of a block or a case block: the bindings of function code, then a script's block functions. */
 function enterBlock(block: ts.Block | ts.CaseBlock, cx: LowerCtx): LowerCtx {
-  const own = ts.isBlock(block) ? hideShadowed(block, cx) : cx;
+  const own = hideShadowed(block, cx);
   hoistBlockFunctions(blockScopeStatements(block), own);
   annexB.instantiateBlockFunctions(block, annexBHost(own));
   return own;
@@ -4438,12 +4444,13 @@ function moduleLeafBinder(cx: LowerCtx): LeafBinder {
   };
 }
 
-/** A leaf's value as the dynamic carrier: already one, or its literal source's box. */
+/** A leaf's value as the dynamic carrier: already one, or the box of its literal source or of an array's length. */
 function leafAsDynamic(leaf: BindingLeaf, value: IrValueId, cx: LowerCtx): IrValueId | null {
   const type = cx.builder.typeOf(value);
   if (type.kind === "dynamic") return value;
   const source = literalLeafSource(leaf);
-  return source === undefined || typeof source === "string" ? null : boxConcreteToDynamic(value, type, source, cx);
+  if (source === "length") return cx.builder.emitBox(value, irDynamic(JS_TAG_IDS.NumberF64));
+  return source === undefined || source === "undefined" ? null : boxConcreteToDynamic(value, type, source, cx);
 }
 
 /**
@@ -4935,11 +4942,13 @@ function bindLocalName(
     }
     // (#7014) No slot representation (`let a = { x: 1 }; a = { x: 2 }`): an
     // SSA `local` here made the later write an untyped invariant that failed
-    // the compile once #5163 (7e0180ea63) claimed mutating statements. Demote.
-    demoteToLegacy(
-      "body-shape-rejected",
-      `ir/from-ast: mutable binding '${name}' (${describeIrType(inferred)}) has no slot representation in ${cx.funcName}`,
-    );
+    // the compile once #5163 (7e0180ea63) claimed mutating statements. Demote,
+    // unless (#9101) only another binding of the name is written.
+    if (!functionObjects.onPreparedDynamicLane(cx.resolver) || hoisting.mayBeWritten(declaration, cx.checker))
+      demoteToLegacy(
+        "body-shape-rejected",
+        `ir/from-ast: mutable binding '${name}' (${describeIrType(inferred)}) has no slot representation in ${cx.funcName}`,
+      );
   }
   cx.scope.set(name, { kind: "local", value, type: inferred, ...(stringEncoding ? { stringEncoding } : {}) });
 }
@@ -11943,6 +11952,12 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   if (stmt.initializer && scriptVarHead) lowerForInitializer(stmt.initializer, { ...cx, pendingLoopLabel: undefined });
   const innerCx = hideShadowed<LowerCtx>(stmt, { ...cx, scope: new Map(cx.scope), pendingLoopLabel: undefined });
   if (stmt.initializer && !scriptVarHead) lowerForInitializer(stmt.initializer, innerCx);
+  const sharedHead = bindSharedHead(stmt, innerCx);
+  if (sharedHead) {
+    lowerSharedHeadLoop(stmt, sharedHead, { ...innerCx, pendingLoopLabel: loopLabel });
+    joinScopeStringEncodingFacts(cx.scope, [innerCx.scope]);
+    return;
+  }
 
   const loopCx: LowerCtx = { ...innerCx, scope: conservativeLoopStringEncodingScope(stmt, innerCx) };
 
@@ -12085,6 +12100,41 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
     loopLabel,
   });
   joinScopeStringEncodingFacts(cx.scope, [loopCx.scope]);
+}
+
+/**
+ * (#9101) The iterations of a `for` loop whose head's closures share its bindings (`loop-iteration-bindings.ts`). The
+ * update, the condition and the body that follow one copy of the bindings run in one step; the first has no update.
+ */
+function lowerSharedHeadLoop(stmt: ts.ForStatement, head: SharedHead, cx: LowerCtx): void {
+  const { builder } = cx;
+  const { incrementor, condition } = stmt;
+  const flag = (value: number): IrValueId => builder.emitConst({ kind: "i32", value }, IR_BOOL);
+  const started = incrementor && builder.declareSlot("__for_started", { kind: "i32" });
+  if (started !== undefined) builder.emitSlotWrite(started, flag(0));
+  lowerCountedLoop(stmt, cx, {
+    cond: () => flag(1),
+    step: (bodyCx) => {
+      head.copyInto(bodyCx);
+      if (started !== undefined) {
+        const then = builder.collectBodyInstrs(() => lowerForUpdateExpr(incrementor!, bodyCx));
+        builder.emitIfStmt({ cond: builder.emitSlotRead(started), then, else: [] });
+        builder.emitSlotWrite(started, flag(1));
+      }
+      if (condition) {
+        const goesOn = coerceLoopCondToBool(
+          lowerExpr(condition, bodyCx, irVal({ kind: "i32" })),
+          condition,
+          bodyCx,
+          "for",
+        );
+        const then = builder.collectBodyInstrs(() => builder.emitBrLabel(bodyCx.loopLabel!, "break"));
+        builder.emitIfStmt({ cond: builder.emitUnary("i32.eqz", goesOn, IR_BOOL), then, else: [] });
+      }
+      lowerStmt(stmt.statement, bodyCx);
+    },
+    update: head.keep,
+  });
 }
 
 /** Slice 12 (#1280): the update clause of a `for` loop, whose value is dropped: a mutation as a statement. */
@@ -12251,8 +12301,8 @@ function forOfHeadStore(stmt: ts.ForOfStatement, cx: LowerCtx): (value: IrValueI
 }
 
 /**
- * (#7377, #7839) The counted loop the dynamic for-in and for-of share. `cond` is lowered first, outside the frame;
- * `step` binds the head in the body scope and lowers the body; `update` advances.
+ * (#7377, #7839) The loop frame that the dynamic for-in and for-of and (#9101) a `for` with a shared head use. `cond`
+ * is lowered first, outside the frame; `step` binds the head in the body scope and lowers the body; `update` advances.
  */
 interface CountedLoop {
   readonly cond: () => IrValueId;
@@ -12260,7 +12310,7 @@ interface CountedLoop {
   readonly update?: () => void;
 }
 
-function lowerCountedLoop(stmt: ts.ForInStatement | ts.ForOfStatement, cx: LowerCtx, loop: CountedLoop): void {
+function lowerCountedLoop(stmt: ts.IterationStatement, cx: LowerCtx, loop: CountedLoop): void {
   let condValue!: IrValueId;
   const cond = cx.builder.collectBodyInstrs(() => {
     condValue = loop.cond();
@@ -13108,21 +13158,16 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
   // A labeled switch (`lbl: switch (...)`) adopts the pre-allocated label
   // as its break target, so `break lbl` and unlabeled `break` coincide.
   const breakLabel = cx.pendingLoopLabel ?? cx.builder.freshLoopLabel();
-  const switchCx: LowerCtx = {
-    ...cx,
-    scope: new Map(),
-    breakTargetLabel: breakLabel,
-    pendingLoopLabel: undefined,
-  };
-  const enterCaseBlock = (): void => {
-    for (const [name, binding] of cx.scope) switchCx.scope.set(name, binding);
-    enterBlock(stmt.caseBlock, switchCx);
-  };
+  let switchCx!: LowerCtx;
   const { disc: discRaw, byIndex } = switchDiscriminant(
     stmt,
-    functionObjectLoweringHost(switchCx),
+    functionObjectLoweringHost(cx),
     (hint) => lowerExpr(stmt.expression, cx, hint),
-    enterCaseBlock,
+    () => {
+      const block = { scope: new Map(cx.scope), breakTargetLabel: breakLabel, pendingLoopLabel: undefined };
+      switchCx = enterBlock(stmt.caseBlock, { ...cx, ...block });
+      return functionObjectLoweringHost(switchCx);
+    },
   );
   const discSlot = cx.builder.declareSlot("__switch_disc", asVal(cx.builder.typeOf(discRaw))!);
   const tests: (number | null)[] = [];
