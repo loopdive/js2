@@ -363,7 +363,6 @@
         "src/backend/wasmgc/resources/native-errors.ts",
         "src/backend/wasmgc/resources/native-values.ts",
         "src/backend/wasmgc/resources/native-string-number.ts",
-        "src/backend/wasmgc/resources/native-json-reviver.ts",
         "src/backend/wasmgc/resources/native-decimal-binary64.ts",
         "src/backend/wasmgc/resources/native-json-parse.ts",
         "src/backend/wasmgc/resources/native-string-flatten.ts",
@@ -528,7 +527,7 @@
         "src/runtime/wasmgc/values/decimal-fast-binary64.ts",
         "src/runtime/wasmgc/values/decimal-to-binary64.ts",
         "src/runtime/wasmgc/values/json-parse-string.ts",
-        "src/runtime/wasmgc/values/json-reviver-bodies.ts",
+        "src/runtime/wasmgc/values/json-record-bodies.ts",
         "src/runtime/wasmgc/values/json-parse-bodies.ts",
         "src/runtime/wasmgc/values/primitive-layouts.ts",
         "src/runtime/wasmgc/values/number-bodies.ts",
@@ -2218,6 +2217,14 @@
   ],
   "moves": [
     {
+      "from": "src/backend/wasmgc/resources/native-json-reviver.ts",
+      "to": "src/backend/wasmgc/resources/native-json-parse.ts"
+    },
+    {
+      "from": "src/runtime/wasmgc/values/json-reviver-bodies.ts",
+      "to": "src/runtime/wasmgc/values/json-record-bodies.ts"
+    },
+    {
       "from": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
       "to": "src/stdlib/number/exact-decimal.ts"
     },
@@ -2872,6 +2879,86 @@
       "destination": "backend-wasmgc",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+    },
+    {
+      "path": "src/isolate/channel.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/isolate/index.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/isolate/membrane.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/isolate/module-graph.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/link/byte-reader.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/link/containment.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/link/emit.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/link/instructions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/link/layout.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/link/placeholders.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
     },
     {
       "path": "src/runtime/wasmgc/values/backward-array-scan-body.ts",
@@ -3634,11 +3721,6 @@
       "layer": "backend-wasmgc"
     },
     {
-      "path": "src/backend/wasmgc/resources/native-json-reviver.ts",
-      "state": "clean",
-      "layer": "backend-wasmgc"
-    },
-    {
       "path": "src/backend/wasmgc/resources/native-decimal-binary64.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -3784,7 +3866,7 @@
       "layer": "native-runtime"
     },
     {
-      "path": "src/runtime/wasmgc/values/json-reviver-bodies.ts",
+      "path": "src/runtime/wasmgc/values/json-record-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -4556,12 +4638,12 @@
       "nextBoundary": "New #8573 leaf of src/checker/index.ts (marks the parsed source before the binder runs); it depends only on the TS wrapper and moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
     },
     {
-      "path": "src/checker/declared-numbers.ts",
+      "path": "src/checker/declared-types.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "8886",
-      "nextBoundary": "Declares proven number parameters in a checked program (#8886); moves with src/checker/index.ts."
+      "nextBoundary": "Declares proven types of parameters and results in a checked program (#8886, #9065); moves with src/checker/index.ts."
     },
     {
       "path": "src/checker/parse-user-source.ts",
@@ -15141,6 +15223,22 @@
       "nextBoundary": "Move eval declaration and global-receiver proofs into the frontend with prepared Script admission."
     },
     {
+      "path": "src/ir/eval/eval-call-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/ir/dynamic/unsupported-value.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
       "path": "src/ir/eval/isolated-activation-eval.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16490,12 +16588,12 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/passes/project-truth.ts",
+      "path": "src/ir/passes/project-conversion.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-passes",
       "owner": "8036",
-      "nextBoundary": "Truth projection shares intrinsic validation and operand renaming with the mixed inliner. Isolate those dependencies before activating the pass in ir-passes."
+      "nextBoundary": "The projection shares intrinsic validation and operand renaming with the mixed inliner. Isolate those dependencies before activating the pass in ir-passes."
     },
     {
       "path": "src/ir/passes/scalar-records.ts",
@@ -16504,6 +16602,22 @@
       "destination": "ir-passes",
       "owner": "8530",
       "nextBoundary": "Record replacement shares operand renaming with the mixed inliner. Isolate it before activating the pass in ir-passes."
+    },
+    {
+      "path": "src/ir/passes/sink-boxed-numbers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9044",
+      "nextBoundary": "The pass reads only the IR core, which still names the instruction model. It moves once the core's node module does not."
+    },
+    {
+      "path": "src/ir/passes/split-number-joins.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9048",
+      "nextBoundary": "The pass reads only the IR core, which still names the instruction model. It moves once the core's node module does not."
     },
     {
       "path": "src/ir/passes/simplify-cfg.ts",
@@ -17956,6 +18070,14 @@
       "path": "src/shared/contracts/frame-auxiliaries.ts",
       "state": "clean",
       "layer": "foundation"
+    },
+    {
+      "path": "src/shared/proven-types.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9065",
+      "nextBoundary": "Names a declaration of the TS tree with its proven type (#9065); moves with src/checker/declared-types.ts."
     },
     {
       "path": "src/shared/contracts/source-origin.ts",
@@ -21942,6 +22064,14 @@
       "nextBoundary": "Checker-and-source proof that every call gives a parameter a number (#8886); moves under frontend/ts."
     },
     {
+      "path": "src/ir/functions/proven-types.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9065",
+      "nextBoundary": "Checker-and-source proof of what parameters and results hold (#9065); moves under frontend/ts with number-parameters.ts."
+    },
+    {
       "path": "src/ir/arrays/number-buffer-lowering.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -22158,6 +22288,11 @@
     },
     {
       "path": "src/ir/program/dynamic-string-split.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-string-well-formed.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -22537,6 +22672,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-json-parse.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-raw-json.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -22706,6 +22846,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/build-preference.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/date-now.ts",
       "state": "clean",
       "layer": "foundation"
@@ -22737,6 +22882,11 @@
     },
     {
       "path": "src/shared/contracts/regexp-line-terminator.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/json-parse-record.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -23102,6 +23252,14 @@
       "destination": "frontend-ts",
       "owner": "7354",
       "nextBoundary": "Source scan of the built-in method names a program spells behind a prefix (#8805); moves with its one caller, source-plain-objects.ts, under frontend/ts."
+    },
+    {
+      "path": "src/ir/objects/new-target-survey.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354",
+      "nextBoundary": "Which built-ins a Prepared program constructs with a newTarget of its own (#9040), split from source-plain-objects.ts; moves with it."
     },
     {
       "path": "src/ir/objects/source-plain-objects.ts",
@@ -23614,7 +23772,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/shared/passed-as-number.ts",
+      "path": "src/shared/passed-as-proven.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -24381,6 +24539,166 @@
       "path": "src/ir/program/dynamic-atomics.ts",
       "state": "clean",
       "layer": "ir-program"
+    },
+    {
+      "path": "src/compiler/console-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library of a program (#7172); moves with realm-library-supply.ts."
+    },
+    {
+      "path": "src/compiler/console-uses.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "Source answer whether a program may print a value through console (#7172); moves with console-library.ts."
+    },
+    {
+      "path": "src/stdlib/generated/console-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "Generated text of src/stdlib/console (#7172), written by scripts/build-realm-libraries.mjs; a source join of compiler/console-library.ts."
+    },
+    {
+      "path": "src/stdlib/console/binary-kinds.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/built-ins.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/class-name.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/collection-kinds.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/date-kind.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/error-kind.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/format.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/function-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/index.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/inspect.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/layout.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/opaque-kinds.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/primitive.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/printer.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/regexp-kind.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/wrapper-kinds.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
     },
     {
       "path": "src/runtime/wasmgc/values/ascii-cursor-checks.ts",
