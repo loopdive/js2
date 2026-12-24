@@ -48,6 +48,12 @@ and call host APIs from the compiled code, stay on 0.71.0 or use the branch
 - Parsed JSON read through an `interface` has its values. Arrays of objects
   trapped, and optional numbers were `NaN`.
 
+- `console.log` prints objects, arrays, maps, sets, dates and `%s` / `%d` formats as
+  Node does. It printed `[object Object]`, or `[object]` under WASI. A program that
+  prints such values grows by about 340 KB (240 KB with `-O3`) and takes some seconds
+  longer to compile.
+- Under WASI, `console.log("caught: " + e.message)` and other text that is known only
+  at run time print the text instead of `[object]`.
 - `Object.keys`, `for…in` and spread see the properties of an object that is typed
   with an `interface` and passed on as `any`.
 
@@ -76,12 +82,10 @@ full run of 2026-12-24 at `cbb0964c`
 
 ### Known limits
 
-- **`--target wasi` prints `[object]`** when `console.log` gets a value whose
-  static type is not a plain string, number or boolean, for example
-  `console.log("caught: " + e.message)`. A few programs that printed correctly
-  with 0.71.0 are affected
-  ([issue 7172](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7172-wasi-console-log-join-object)).
-  Assigning the text to a `const` first avoids it in this example.
+- **Printed objects are shortened in places.** `console.log` prints a class as a
+  function, a typed array as an array, an `ArrayBuffer` without its bytes, an error
+  without its stack, and no symbol keys. A program that replaces `console.log` or
+  names a variable `console` still prints `[object Object]`.
 - **`array.push(...other)` loses elements** of a number array: `[1, 2, 3]` with
   `push(...[4, 5])` gives `1, 2, 3, NaN`. 0.71.0 does the same.
 - **`eval` and `new Function` with a string built at run time** need a provider
