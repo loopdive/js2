@@ -194,7 +194,7 @@ interface EmissionObservation {
   readonly functions: readonly FunctionReservation[];
   readonly support: readonly EmittedSupportFunctionReceipt[];
   readonly boundary?: ModuleBoundaryReceipt;
-  readonly bindings: readonly (readonly [IrBindingId, ProgramAbiFinalIndex])[];
+  readonly bindings: ReadonlyMap<IrBindingId, ProgramAbiFinalIndex>;
 }
 /** Private completed-emission evidence; reservation capabilities never escape. */
 const startupAdapters = new WeakMap<EmittedPreparedIrProgram, EmissionObservation>();
@@ -465,7 +465,7 @@ export function emittedProgramBindingIndex(
   emitted: EmittedPreparedIrProgram,
   id: IrBindingId,
 ): ProgramAbiFinalIndex | undefined {
-  return startupAdapters.get(emitted)?.bindings.find(([bindingId]) => bindingId === id)?.[1];
+  return startupAdapters.get(emitted)?.bindings.get(id);
 }
 
 // ---------------------------------------------------------------------------
@@ -701,7 +701,7 @@ function recordEmissionObservation(
     result,
     Object.freeze({
       ...(boundary ? { boundary: moduleBoundaryReceipt(reservations, boundary) } : {}),
-      bindings: Object.freeze(bindings),
+      bindings: new Map(bindings),
       physical: plan,
       vectorTypes: nativeVectorTypeIndices(reservations, vectors),
       reservations,
