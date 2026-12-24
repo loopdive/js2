@@ -23,6 +23,7 @@ import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
+import { importMetaDeclaration } from "../modules/import-meta.js";
 import { isModuleInitDefaultExport } from "../modules/module-init.js";
 import { withBodyReferenceSymbol } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
@@ -30,7 +31,7 @@ import { IR_DYN_CALL_BOX_FN } from "../../shared/contracts/dynamic-call-helpers.
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId, irSourceGlobalRef } from "../abi-bindings.js";
 import type { IrDirectCallSignature, ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import { takeNewTarget } from "./this-binding.js";
-import { isMetaPropertyName } from "../../shared/new-target-reads.js";
+import { isImportMeta, isMetaPropertyName } from "../../shared/new-target-reads.js";
 import { IrFunctionBuilder } from "../builder.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { irRuntimeFuncRef, irUnitFuncRef } from "../callable-bindings.js";
@@ -123,9 +124,15 @@ export function exportsAsValue(
 /**
  * (#7840) A top-level declaration whose binding holds its value in a home: a function declaration read as a value, or
  * a class declaration, or (#8093) an `export default <expression>` another module reads, whose binding is `*default*`,
- * or (#8162) a module whose namespace is read as an object (`module-namespace-objects.ts`).
+ * or (#8162) a module whose namespace is read as an object (`module-namespace-objects.ts`), or (#8990) a module's first
+ * `import.meta`, for the object they all answer (`import-meta.ts`).
  */
-export type ValueDeclaration = ts.FunctionDeclaration | ts.ClassDeclaration | ts.ExportAssignment | ts.SourceFile;
+export type ValueDeclaration =
+  | ts.FunctionDeclaration
+  | ts.ClassDeclaration
+  | ts.ExportAssignment
+  | ts.SourceFile
+  | ts.MetaProperty;
 
 /** (#7840) A top-level class declaration with code: its binding holds its constructor's function object. */
 export function isClassValueDeclaration(node: ts.Node): node is ts.ClassDeclaration {
@@ -135,9 +142,10 @@ export function isClassValueDeclaration(node: ts.Node): node is ts.ClassDeclarat
 /**
  * (#7833) A declaration's binding: its name, or for an anonymous `export default function` or class (and (#8093) an
  * `export default <expression>`) the module's `*default*` binding (§16.2.1.6.4), or (#8162) a module's `*namespace*`
- * one, which no source name can spell.
+ * or (#8990) `*import.meta*` one, which no source name can spell.
  */
 export function valueBindingName(declaration: ValueDeclaration): string {
+  if (isImportMeta(declaration)) return "*import.meta*";
   return ts.isSourceFile(declaration) ? "*namespace*" : (declaration.name?.text ?? "*default*");
 }
 
@@ -163,7 +171,8 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
  * `export default <expression>` that an importer reads or (#8722) that awaits. (#8162) So does a module whose
  * namespace is read as an object, which reads every binding it exports. (#8300) A Script's name reads its live
  * declaration (the last of the name). A call that reads its binding (`callReadsBinding`) reads the home: it has no
- * direct call. (#8894) So is the namespace of each module of `namespaces`, which an `import()` answers.
+ * direct call. (#8894) So is the namespace of each module of `namespaces`, which an `import()` answers, and (#8990) the
+ * `import.meta` of a module that names it.
  */
 export function declarationsReadAsValues(
   checker: ts.TypeChecker,
@@ -244,7 +253,7 @@ export function declarationsReadAsValues(
   return startupSources.flatMap((source) => {
     const prologueRunsFirst = !multiple || moduleExports.initializesBeforeItsReaders(source);
     const declarations = source.statements.filter(
-      (statement): statement is Exclude<ValueDeclaration, ts.SourceFile> =>
+      (statement): statement is Extract<ValueDeclaration, ts.Statement> =>
         (isClassValueDeclaration(statement) &&
           (read.has(statement) || called.has(statement) || exported.has(statement))) ||
         (prologueRunsFirst &&
@@ -263,7 +272,9 @@ export function declarationsReadAsValues(
                     (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)))) ||
                 (exported.has(statement) && exportedAsValue(statement)))))),
     );
-    return prologueRunsFirst && read.has(source) ? [...declarations, source] : declarations;
+    if (!prologueRunsFirst) return declarations;
+    const importMeta = importMetaDeclaration(source);
+    return [...declarations, ...(read.has(source) ? [source] : []), ...(importMeta ? [importMeta] : [])];
   });
 }
 
@@ -307,7 +318,8 @@ export function declarationValueBindings(
     const ordinal = firstOrdinal + index;
     const lexical = !ts.isFunctionDeclaration(declaration);
     const hasTdzSlot =
-      ts.isExportAssignment(declaration) || (!ts.isFunctionDeclaration(declaration) && needsTdzSlot(declaration));
+      ts.isExportAssignment(declaration) ||
+      ((ts.isClassDeclaration(declaration) || ts.isSourceFile(declaration)) && needsTdzSlot(declaration));
     return Object.freeze({
       declarationOrdinal: ordinal,
       names: Object.freeze([valueBindingName(declaration)]),
@@ -448,7 +460,7 @@ export function declarationValues(
         throw new IrUnsupportedError(
           "type-resolution-unsupported",
           "build",
-          "the namespace object of a module that runs no top-level code (#8162)",
+          `the ${name.replaceAll("*", "")} object of a module that runs no top-level code (#8162)`,
         );
       const global = moduleInitDynamicHome(plan.unitId, plan.sourceId, binding.globalBindingId!, name, {
         type: irDynamic(ts.isClassDeclaration(declaration) ? JS_TAG_IDS.Function : undefined),

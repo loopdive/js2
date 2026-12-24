@@ -6,6 +6,7 @@
 // constructors. Extracted verbatim from detectEarlyErrors; the only change is
 // threading an EarlyErrorContext and importing the shared predicate helpers.
 import { ts, forEachChild } from "../../ts-api.js";
+import { isImportMeta } from "../../shared/new-target-reads.js";
 import type { EarlyErrorContext } from "./context.js";
 import { findInnermostNodeAtPosition, isInYieldParamContext, isPropertyKeyName, isStrictMode } from "./predicates.js";
 
@@ -225,7 +226,7 @@ export function checkScriptGoalModuleItems(ctx: EarlyErrorContext): void {
     }
   }
   const walk = (node: ts.Node): void => {
-    if (ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword) {
+    if (isImportMeta(node)) {
       ctx.addError(node, "'import.meta' is only allowed in a module");
       return;
     }

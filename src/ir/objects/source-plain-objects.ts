@@ -44,6 +44,7 @@ import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { computedReadKey } from "../realm/realm-member-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
+import { isImportMeta } from "../../shared/new-target-reads.js";
 import {
   holdsIteratorFamily,
   holdsRegExpExec,
@@ -662,7 +663,7 @@ export function programObjects(
   let argumentLists = readsGlobal("Reflect");
   let replacesWithFunction = false;
   let listsOwnKeys = false;
-  // (#8162, #8582) A module namespace object and the groups of `Object.groupBy` have no prototype.
+  // (#8162, #8582, #8990) A module namespace, the groups of `Object.groupBy` and an `import.meta` have no prototype.
   let rootless = lane.moduleNamespaces === true;
   let readsDescriptors = readsGlobal("Object") || readsGlobal("Reflect");
   let mathOwnProperties = readsGlobal("Math");
@@ -779,7 +780,7 @@ export function programObjects(
     if (objectStatic === "assign" && mayAssignToString(node as ts.CallExpression)) wrappers.add("String");
     present ||= ts.isObjectLiteralExpression(node) || objectStatic !== undefined;
     if (spreadCall || makesRealmArray(objectStatic)) realmFamilies.add("array");
-    rootless ||= objectStatic === "groupBy";
+    rootless ||= objectStatic === "groupBy" || isImportMeta(node);
     listsOwnKeys ||= objectStatic === DESCRIPTORS_READ || staticValues.has(DESCRIPTORS_READ);
     deletes ||= ts.isDeleteExpression(node);
     if (deletesRootConversion(node)) realmFamilies.add("object");

@@ -25,15 +25,19 @@
  * - (#8162) A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`) whose object has no home, or that has an
  *   export with none, or whose exports the reader may read before the exporting module has run, as above. (#8894) So
  *   does an `import()` that may answer such an object.
+ * - (#8990) An `import.meta` asked for a member that Node defines and a compiled module does not have, or in a module
+ *   whose code may run before its prologue, which makes the object.
  */
 import { ts } from "../../ts-api.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
+import { isImportMeta } from "../../shared/new-target-reads.js";
 import { isResolvedBinding, type ExportResolution, type ModuleExports } from "./module-export-resolution.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { type DynamicImports, isImportCall } from "./dynamic-imports.js";
+import { hostImportMetaMember } from "./import-meta.js";
 import { nodeLocation, type IrPlanningDiagnosticOwner, type IrPlanningIdentityContext } from "../planning-identity.js";
 
 /** The slice of the Prepared lowering plan (`SourceUnitLowering`) the refusals read. */
@@ -52,7 +56,7 @@ export interface ImportRefusalInput {
   /** Each source's Prepared module-init statements. */
   readonly moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
   /** The home each binding's declaration has, which a read lowers to. */
-  readonly globalByDeclaration: ReadonlyMap<ts.Declaration, unknown>;
+  readonly globalByDeclaration: ReadonlyMap<ts.Node, unknown>;
   /** (#8894) What the program's `import()` calls load. */
   readonly imports: DynamicImports;
   /** The planned direct calls. */
@@ -191,6 +195,13 @@ export function unlinkedName(moduleExports: ModuleExports, node: ts.Node): strin
     : undefined;
 }
 
+function refuseImportMeta(input: RefusalContext, meta: ts.MetaProperty): void {
+  const member = hostImportMetaMember(meta);
+  if (member !== undefined) refuse(input, meta, `import.meta${member}: a compiled module has no file`);
+  if (input.moduleExports.mayRunBeforeItsImports(meta.getSourceFile()))
+    refuse(input, meta, "import.meta in a module on an import cycle, or that one imports");
+}
+
 /** Refuse what the module comment lists, owned by the unit that holds the refused code (`refuse`). */
 export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrPlanningDiagnosticOwner): void {
   const input: RefusalContext = { ...plan, diagnostic };
@@ -274,6 +285,7 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     const unlinked = unlinkedName(moduleExports, node);
     if (unlinked) refuse(input, node, unlinked);
     if (ts.isIdentifier(node)) visitIdentifier(node);
+    else if (isImportMeta(node)) refuseImportMeta(input, node);
     else if (isImportCall(node))
       imports.sitesOf
         .get(node.getSourceFile())

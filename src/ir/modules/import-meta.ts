@@ -1,0 +1,79 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8990) `import.meta` (§13.3.12.1): a module's one ordinary object without a prototype. The module-init makes it before
+ * the module's first statement and keeps it in the module's `*import.meta*` home. A program compiled ahead of time has no
+ * file or URL of its own (HostGetImportMetaProperties adds nothing), so code that asks it for a member Node defines is
+ * refused.
+ */
+import { forEachChild, ts } from "../../ts-api.js";
+import { outermostParenthesized } from "../../shared/binding-writes.js";
+import { isImportMeta } from "../../shared/new-target-reads.js";
+import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
+import type { IrFunctionBuilder } from "../builder.js";
+import { irIntrinsicFuncRef } from "../callable-bindings.js";
+import { irDynamic, irVal, type IrValueId } from "../nodes.js";
+
+const HOST_MEMBERS: ReadonlySet<string> = new Set(["url", "dirname", "filename", "resolve", "main"]);
+
+/** What declares the home of `module`'s object: the first `import.meta` in its text, if there is one. */
+export function importMetaDeclaration(module: ts.SourceFile): ts.MetaProperty | undefined {
+  if (!module.text.includes("meta")) return undefined;
+  const find = (node: ts.Node): ts.MetaProperty | undefined => (isImportMeta(node) ? node : forEachChild(node, find));
+  return find(module);
+}
+
+/** A member that `import.meta` is asked for in the text: a static key, or none where only the run time knows it. */
+type AskedKey = string | undefined;
+
+/**
+ * What of `meta` its code asks for that Node's host may define, as a member access spells it: `.url`, or `[computed]`. The
+ * forms that ask the object itself count; a value that holds it (`const meta = import.meta`) is not followed.
+ */
+export function hostImportMetaMember(meta: ts.MetaProperty): string | undefined {
+  const asked = askedKeys(outermostParenthesized(meta)).filter((key) => key === undefined || HOST_MEMBERS.has(key));
+  return asked.length === 0 ? undefined : asked[0] === undefined ? "[computed]" : `.${asked[0]}`;
+}
+
+function askedKeys(meta: ts.Expression): readonly AskedKey[] {
+  const { parent } = meta;
+  if (ts.isPropertyAccessExpression(parent)) return [parent.name.text];
+  if (ts.isElementAccessExpression(parent) && parent.expression === meta) return [staticKey(parent.argumentExpression)];
+  if (ts.isBinaryExpression(parent) && parent.right === meta) {
+    if (parent.operatorToken.kind === ts.SyntaxKind.InKeyword) return [staticKey(parent.left)];
+    const assigns = parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+    return assigns && ts.isObjectLiteralExpression(parent.left) ? parent.left.properties.map(patternKey) : [];
+  }
+  if (ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent))
+    return parent.initializer === meta && ts.isObjectBindingPattern(parent.name)
+      ? parent.name.elements.map(patternKey)
+      : [];
+  return ts.isSpreadAssignment(parent) || (ts.isForInStatement(parent) && parent.expression === meta)
+    ? [undefined]
+    : [];
+}
+
+/** The key an element of a destructuring pattern reads: none known for a rest element, which reads all. */
+function patternKey(element: ts.BindingElement | ts.ObjectLiteralElementLike): AskedKey {
+  if (ts.isSpreadAssignment(element) || (ts.isBindingElement(element) && element.dotDotDotToken)) return undefined;
+  const name = (ts.isBindingElement(element) && element.propertyName) || element.name!;
+  return ts.isIdentifier(name) ? name.text : staticKey(ts.isComputedPropertyName(name) ? name.expression : name);
+}
+
+const staticKey = (key: ts.Node): AskedKey =>
+  ts.isStringLiteralLike(key) || ts.isNumericLiteral(key) ? key.text : undefined;
+
+/** Make the module's object and store it in `home`. */
+export function emitImportMeta(builder: IrFunctionBuilder, home: ModuleBindingGlobal): void {
+  const object = builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], irVal({ kind: "externref" }))!;
+  builder.emitGlobalSet(home.globalRef, builder.emitBox(object, irDynamic()));
+}
+
+/** The value of `expr` where it is an `import.meta`, of the module whose object's home `homeOf` answers. */
+export function lowerImportMeta(
+  expr: ts.Expression,
+  builder: IrFunctionBuilder,
+  homeOf: (() => ModuleBindingGlobal | undefined) | undefined,
+): IrValueId | undefined {
+  const home = isImportMeta(expr) ? homeOf?.() : undefined;
+  return home && builder.emitGlobalGet(home.globalRef, home.type);
+}

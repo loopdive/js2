@@ -7,7 +7,7 @@
  */
 import { ts } from "../typescript.js";
 import { isUseStrictDirectiveExpression } from "../../shared/use-strict-directive.js";
-import { isNewTargetMeta } from "../../shared/new-target-reads.js";
+import { isImportMeta, isNewTargetMeta } from "../../shared/new-target-reads.js";
 
 const STRICT_RESERVED_WORDS = new Set([
   "implements",
@@ -76,6 +76,11 @@ export function staticEarlyError(sourceFile: ts.SourceFile, goal: StaticEarlyErr
       error = node.label
         ? `Undefined break target '${node.label.text}' in eval Script`
         : "Break statement is not inside an iteration or switch statement in eval Script";
+      return;
+    }
+
+    if (isImportMeta(node)) {
+      error = "'import.meta' is only allowed in a module";
       return;
     }
 
