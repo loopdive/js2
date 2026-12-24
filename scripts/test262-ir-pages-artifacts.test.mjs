@@ -598,6 +598,11 @@ test("IR merge keeps the site-facing reports to the full scope and gates the edi
     /scripts\/test262-edition-verdict\.sh ir-measurement\/results\.jsonl ir-measurement\/scope\.json gated \\\s+ir-baseline ir-measurement\/prs\.json ir-measurement/,
   );
   assert.match(report, /GITHUB_STEP_SUMMARY/);
+  // (#8967) In the queue, a regression names its entry before the job fails.
+  assert.match(
+    report,
+    /"\$verdict" = regression \] && \[ "\$GITHUB_EVENT_NAME" = merge_group \]; then\s+timeout 20m node scripts\/test262-blame-queue-entry\.mjs/,
+  );
   // (#7537) The job that runs the measured code holds no write scope; the
   // separate post-merge-alarm job labels PRs.
   assert.doesNotMatch(merge, /pull-requests: write|issues: write/);
