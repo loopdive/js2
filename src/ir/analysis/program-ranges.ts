@@ -191,8 +191,7 @@ const numberPlace = (types: readonly IrType[]): Place | undefined =>
 function writtenBy(ranges: IntegerRanges, { writes, buffer }: Place): Found | undefined {
   const written = writes.get(ranges)!.map((value) => {
     const found = ranges.found(value);
-    const integers = found?.orNaN ? null : found;
-    return buffer ? storedRange(buffer, integers) : integers;
+    return buffer ? storedRange(buffer, found) : found;
   });
   return unionOfFound(written);
 }
@@ -217,5 +216,6 @@ function storedRange({ element }: IrNumberBuffer, value: Found | undefined): Fou
   const { storage } = BUFFER_LAYOUTS[element];
   const whole = ELEMENT_RANGES.get(storage);
   if (!whole) return storage === "f64" ? value : null;
-  return value && value.min >= whole.min && value.max <= whole.max ? value : whole;
+  // NaN becomes 0 here.
+  return value && !value.orNaN && value.min >= whole.min && value.max <= whole.max ? value : whole;
 }

@@ -13,7 +13,6 @@ import {
   type IrInstrUnary,
   type IrValueId,
 } from "../core/nodes.js";
-import { I32_MAX } from "./counter-bounds.js";
 import { decidedComparisons } from "./slot-tests.js";
 import type { IrDefinitions } from "./value-ranges.js";
 
@@ -22,7 +21,7 @@ function testedLength({ op, rhs }: IrInstrBinary, defs: IrDefinitions): number |
   const bound = defs.get(rhs);
   if (op !== "i32.lt_u" || bound?.kind !== "const" || bound.value.kind !== "i32") return undefined;
   const { value } = bound.value;
-  return value > 0 && value <= I32_MAX ? value : undefined;
+  return value > 0 ? value : undefined;
 }
 
 export interface IndexTest {
@@ -32,7 +31,7 @@ export interface IndexTest {
 
 /**
  * The number that `instr` asks to be an index below `length`. A number that may be a fraction or NaN is asked to be an
- * integer first: `trunc(x) == x && i32(x) < length`.
+ * integer first: `trunc(x) == x && i32(x) < length`. Only the access of an element asks so, and its test does nothing else.
  */
 export function indexTestOf(instr: IrInstr, defs: IrDefinitions): IndexTest | undefined {
   if (instr.kind === "binary") {

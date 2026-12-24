@@ -8,7 +8,7 @@
  */
 import { numberComparisonOf, type NumberRelation } from "../../shared/contracts/number-comparisons.js";
 import {
-  forEachInstrDeep,
+  forEachNestedBuffer,
   type IrBinop,
   type IrFunction,
   type IrInstr,
@@ -30,8 +30,10 @@ export const WIDE_ARITHMETIC: ReadonlyMap<IrBinop, IrBinop> = new Map([
   ["f64.mul", "i64.mul"],
 ]);
 
-/** These answer an integer as it is, and NaN too. */
 const ROUNDINGS: ReadonlySet<string> = new Set(["f64.trunc", "f64.floor", "f64.ceil"]);
+
+/** The operator answers an integer as it is, and NaN too. */
+const isRounding = ({ op }: IrInstrUnary): boolean => ROUNDINGS.has(op);
 
 /**
  * How far one sum may move NaN. It starts 2^62 below zero and is found below the safe integers, so it takes millions
@@ -84,10 +86,6 @@ export class WideValues {
     return op === "i32.trunc_sat_f64_s" && range !== undefined && int32Range(integersOf(range)) !== undefined;
   }
 
-  isRounding(instr: IrInstr): boolean {
-    return instr.kind === "unary" && ROUNDINGS.has(instr.op);
-  }
-
   /** A constant, or a number that was widened from an i32: it is there as an f64 and as an i64. */
   private isEitherWay(number: IrValueId): boolean {
     const def = this.ranges.defs.get(number);
@@ -113,7 +111,7 @@ export class WideValues {
       case "select":
         return this.staysNumber(def.whenTrue) || this.staysNumber(def.whenFalse);
       case "unary":
-        return !this.isRounding(def) || this.staysNumber(def.rand);
+        return !isRounding(def) || this.staysNumber(def.rand);
       case "binary":
         if (!WIDE_ARITHMETIC.has(def.op) || (this.canBeNaN(number) && this.losesNaN(def))) return true;
         return this.staysNumber(def.lhs) || this.staysNumber(def.rhs);
@@ -130,7 +128,8 @@ export class WideValues {
   private readonly staysNumberSlot = this.solved((slot: number): boolean => {
     const { reads, writes } = this.uses.slots.get(slot)!;
     if (!writes) return true;
-    return reads.some(this.isReadAsNumber) || writes.some(this.staysNumber);
+    // A read behind a `switch` or a `try` has no range, so it stays an f64 whoever takes it.
+    return reads.some(this.staysNumber) || writes.some(this.staysNumber);
   });
 
   /** Whether NaN, once in the variables of a loop, may be moved again by every pass. */
@@ -158,7 +157,7 @@ export class WideValues {
       case "select":
         return this.staysNumber(user.result!);
       case "unary":
-        if (this.isRounding(user)) return this.staysNumber(user.result!);
+        if (isRounding(user)) return this.staysNumber(user.result!);
         return !this.isIndex(user) && !this.isWordConversion(user);
       case "binary":
         if (isWordOperator(user.op)) return false;
@@ -180,15 +179,16 @@ export class WideValues {
 const isExact = (range: NumberRange | undefined): boolean =>
   range !== undefined && (range.min > range.max || safeRange({ min: range.min, max: range.max }) !== undefined);
 
+/** The writes to variables that a loop runs again. */
 function loopWritesOf(fn: IrFunction): ReadonlySet<IrInstr> {
   const writes = new Set<IrInstr>();
-  for (const { instrs } of fn.blocks) {
-    for (const instr of instrs) {
-      forEachInstrDeep(instr, (outer) => {
-        if (outer.kind !== "while.loop" && outer.kind !== "for.loop") return;
-        forEachInstrDeep(outer, (inner) => inner.kind === "slot.write" && writes.add(inner));
-      });
+  const visit = (buffer: readonly IrInstr[], inLoop: boolean): void => {
+    for (const instr of buffer) {
+      if (inLoop && instr.kind === "slot.write") writes.add(instr);
+      const isLoop = instr.kind === "while.loop" || instr.kind === "for.loop";
+      forEachNestedBuffer(instr, (nested) => visit(nested, inLoop || isLoop));
     }
-  }
+  };
+  for (const { instrs } of fn.blocks) visit(instrs, false);
   return writes;
 }

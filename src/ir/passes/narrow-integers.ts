@@ -13,20 +13,17 @@ import { isWordOperator } from "../analysis/operator-ranges.js";
 import { WordValues } from "../analysis/word-values.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
 import {
-  asValueId,
   mapArray,
-  mapNestedBuffers,
   type IrFunction,
   type IrInstr,
   type IrInstrBinary,
-  type IrInstrConst,
-  type IrInstrIf,
   type IrInstrUnary,
   type IrTerminatorReturn,
   type IrValueId,
 } from "../core/nodes.js";
 import { irVal } from "../core/types.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
+import { FreshValues, rewriteBuffer, withArmValues, type Computation } from "./rewriting.js";
 
 const I32 = irVal({ kind: "i32" });
 const F64 = irVal({ kind: "f64" });
@@ -37,20 +34,13 @@ export function narrowIntegers(functions: readonly IrFunction[], program: Progra
   return functions.map((fn) => (fn.asyncPlan ? fn : new IntegerNarrowing(fn, program.rangesOf(fn), calls).apply()));
 }
 
-/** An instruction, or one that has yet to get its answer. */
-type Computation =
-  | IrInstr
-  | Pick<IrInstrBinary, "kind" | "op" | "lhs" | "rhs">
-  | Pick<IrInstrConst, "kind" | "value">
-  | Pick<IrInstrUnary, "kind" | "op" | "rand">;
-
 class IntegerNarrowing {
   private readonly values: WordValues;
   /** The i32 of each number that is computed as one. */
   private readonly words = new Map<IrValueId, IrValueId>();
   /** The word that takes the place of an i32 converted from its number. */
   private readonly rename = new Map<IrValueId, IrValueId>();
-  private valueCount: number;
+  private readonly fresh: FreshValues;
 
   constructor(
     private readonly fn: IrFunction,
@@ -58,7 +48,7 @@ class IntegerNarrowing {
     private readonly calls: WordCalls,
   ) {
     this.values = new WordValues(fn, ranges, calls);
-    this.valueCount = fn.valueCount;
+    this.fresh = new FreshValues(fn.valueCount);
   }
 
   apply(): IrFunction {
@@ -67,13 +57,13 @@ class IntegerNarrowing {
     const entry: IrInstr[] = [];
     const params = mapArray(fn.params, (param, index) => {
       if (!signature.parameters[index]) return param;
-      const word = asValueId(this.valueCount++);
+      const word = this.fresh.next();
       this.words.set(param.value, word);
       if (values.isReadAsNumber(param.value)) this.widen(param.value, word, {}, entry);
       return { ...param, value: word, type: I32 };
     });
     const blocks = mapArray(fn.blocks, (block, index) => {
-      const instrs = this.rewrite(block.instrs);
+      const instrs = rewriteBuffer(block.instrs, this.rewrite);
       const { terminator } = block;
       const last: IrInstr[] = [];
       const next =
@@ -89,17 +79,10 @@ class IntegerNarrowing {
       values.isWordSlot(slot.index) ? { ...slot, type: { kind: "i32" as const } } : slot,
     );
     const resultTypes = signature.result ? [I32] : fn.resultTypes;
-    return { ...fn, params, resultTypes, blocks, slots, valueCount: this.valueCount };
+    return { ...fn, params, resultTypes, blocks, slots, valueCount: this.fresh.count };
   }
 
-  private readonly rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
-    const out: IrInstr[] = [];
-    for (const instr of buffer) this.rewriteInstr(mapNestedBuffers(instr, this.rewrite), out);
-    return out.length === buffer.length && out.every((instr, index) => instr === buffer[index]) ? buffer : out;
-  };
-
-  /** Rewrites one instruction, whose buffers already are. */
-  private rewriteInstr(instr: IrInstr, out: IrInstr[]): void {
+  private readonly rewrite = (instr: IrInstr, out: IrInstr[]): void => {
     const { values, rename } = this;
     const toWord = (value: IrValueId): IrValueId => this.wordOf(value, instr, out);
     if (values.isLeftOver(instr)) return;
@@ -125,7 +108,7 @@ class IntegerNarrowing {
     } else {
       out.push(renameDirectOperands(instr, rename));
     }
-  }
+  };
 
   /**
    * `i32.trunc_sat_f64_s` of a number with a word: it saturates where the word is a uint32 past int32. (#8934) A truth
@@ -172,11 +155,7 @@ class IntegerNarrowing {
 
   /** `instr` on the words of its operands. */
   private withWords(instr: IrInstr, out: IrInstr[]): IrInstr {
-    if (instr.kind === "if") {
-      const [then, thenValue] = this.armWithWord(instr, instr.then, instr.thenValue);
-      const [otherwise, elseValue] = this.armWithWord(instr, instr.else, instr.elseValue);
-      return { ...instr, then, thenValue, else: otherwise, elseValue };
-    }
+    if (instr.kind === "if") return withArmValues(instr, (value, arm) => this.wordOf(value, instr, arm));
     if (instr.kind === "call") {
       const { parameters } = this.calls.calledBy(instr);
       const args = mapArray(instr.args, (arg, index) =>
@@ -187,12 +166,6 @@ class IntegerNarrowing {
     const converted = mapDirectUses(instr, (value) => this.wordOf(value, instr, out));
     const op = instr.kind === "binary" ? this.values.wordOperatorOf(instr) : undefined;
     return op && op !== (instr as IrInstrBinary).op ? ({ ...converted, op } as IrInstrBinary) : converted;
-  }
-
-  private armWithWord(instr: IrInstrIf, arm: readonly IrInstr[], value: IrValueId) {
-    const instrs = [...arm];
-    const word = this.wordOf(value, instr, instrs);
-    return [instrs, word] as const;
   }
 
   /** An operand of `user` as a word. A number that is not computed as one is converted here. */
@@ -221,9 +194,7 @@ class IntegerNarrowing {
   }
 
   /** Emits what computes a new i32 for `user`. */
-  private answer(computation: Computation, { site }: Pick<IrInstr, "site">, out: IrInstr[]): IrValueId {
-    const result = asValueId(this.valueCount++);
-    out.push({ ...computation, result, resultType: I32, site } as IrInstr);
-    return result;
+  private answer(computation: Computation, user: Pick<IrInstr, "site">, out: IrInstr[]): IrValueId {
+    return this.fresh.answer(computation, I32, user, out);
   }
 }

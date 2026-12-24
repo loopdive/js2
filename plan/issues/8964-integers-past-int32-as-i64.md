@@ -42,7 +42,8 @@ while (idx < 15 && NODE_KEY[base + idx] < key) idx++;
 ## Implementation Plan
 
 - `src/ir/analysis/integer-range.ts`: a `NumberRange` is a range of integers that may have NaN beside it. `IntegerRanges` finds it for each
-  value by the same fixpoint. `rangeOf` still answers integers only, so nobody that asks today gets another answer.
+  value by the same fixpoint. `rangeOf` still answers integers only. It knows more of them: behind `if (x < 100)` a number that may be
+  NaN is an integer, since no comparison holds for NaN.
 - `src/ir/analysis/wide-values.ts` decides which numbers and variables are computed as an i64: integers that f64 holds exactly, or NaN, that
   no user takes as an f64. As in `WordValues`, a least fixpoint looks for a reason against it.
 - NaN is the i64 `-2^62`. Adding a number of the program to it leaves it far below the safe integers, and a signed comparison
@@ -52,6 +53,9 @@ while (idx < 15 && NODE_KEY[base + idx] < key) idx++;
   becomes one unsigned comparison of the i64, which is false for NaN and for a negative index too.
 - `src/ir/passes/widen-integers.ts`, behind `narrowIntegers`, rewrites a function. It asks `ProgramRanges` for the ranges, which both
   passes share.
+- `src/ir/passes/rewriting.ts`: what `narrowIntegers`, `widenIntegers`, `foldIntoArms` and `branchOnOperands` each did for
+  themselves, namely to rewrite the nested buffers of a function and keep what stays, to give the arms of an `if` other values, and to
+  emit new values.
 - Reused: `usesOf` moves from `word-values.ts` to `function-uses.ts`, `decidedComparisons` comes out of `slotTestsOf`, and
   `numberComparisonOperator` answers for i64 too.
 - Eleven i64 operators in `IrBinop` and `IrUnop`, which both backends already emit as they are.

@@ -263,12 +263,17 @@ export class IntegerRanges {
     const found = this.arriving(def);
     if (!found) return found;
     if (this.found(test.bound) === undefined) return undefined;
-    const range = integersOf(found);
-    const min = range && Math.max(range.min, lastLetThrough(test, this.limitOf(test, -1), -1) ?? range.min);
-    const max = range && Math.min(range.max, lastLetThrough(test, this.limitOf(test, 1), 1) ?? range.max);
-    const passing = min! <= max! ? rangeBetween(min!, max!) : undefined;
+    const integers = integersOf(found);
+    const passing = integers && this.withinLimits(integers, test);
     if (!found.orNaN || test.excludesNaN) return passing;
     return passing ? { ...passing, orNaN: true } : ONLY_NAN;
+  }
+
+  /** The numbers of `range` that `test` lets through, if there are any. */
+  private withinLimits(range: IntegerRange, test: SlotTest): IntegerRange | undefined {
+    const min = Math.max(range.min, lastLetThrough(test, this.limitOf(test, -1), -1) ?? range.min);
+    const max = Math.min(range.max, lastLetThrough(test, this.limitOf(test, 1), 1) ?? range.max);
+    return min <= max ? rangeBetween(min, max) : undefined;
   }
 
   /** The farthest the bound of a test can be on the way `direction`. A constant one may be a fraction. */

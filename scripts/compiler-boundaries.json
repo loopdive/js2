@@ -15846,6 +15846,14 @@
       "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
     },
     {
+      "path": "src/ir/passes/rewriting.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "8964",
+      "nextBoundary": "It only reads the core node module and becomes an ir-passes root with the first pass that uses it."
+    },
+    {
       "path": "src/ir/passes/widen-integers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
