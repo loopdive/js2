@@ -21,6 +21,8 @@ import {
 import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
+import { topStatementOf } from "./clock.js";
+import { storeWhereMissing } from "./store-where-missing.js";
 
 export type FunctionNode = ts.FunctionLikeDeclaration;
 export type Binding = ts.VariableDeclaration | ts.ParameterDeclaration | ts.BindingElement;
@@ -125,6 +127,13 @@ function mayWriteArguments(node: ts.Identifier): boolean {
   return !(callee && api.isPropertyAccessExpression(callee) && /^(call|apply)$/.test(callee.name.text));
 }
 
+/** A statement at the top of the file declares the `var`, which holds its value or an earlier one after that. */
+export function isStoredByTopStatement(variable: ts.VariableDeclaration): boolean {
+  return (
+    isTopLevelStatementDeclaration(variable) || storeWhereMissing(topStatementOf(variable))?.target === variable.name
+  );
+}
+
 export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
   const { ambiguous, ...index } = collect(source, checker);
   const isScript = !api.isExternalModule(source);
@@ -156,7 +165,7 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
     if (!isVarDeclarationList(list)) return false;
     return api.isIdentifier(declaration.name) && api.findAncestor(declaration, api.isFunctionLike)
       ? isHoistedVar(declaration, checker)
-      : !isTopLevelStatementDeclaration(declaration);
+      : !isStoredByTopStatement(declaration);
   };
 
   const importsFiles = source.statements.some(
