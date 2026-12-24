@@ -237,14 +237,15 @@ The test262 workflows:
     is unresolved: either revert it to 1 as #3914 concluded, or record 2 as
     deliberate; it is currently neither.
 
-    **Read live again 2026-12-23: `max_entries_to_build` is 2, everything else
+    **Read live again 2026-12-24: `max_entries_to_build` is 4, everything else
     as above.** `scripts/queue-test262-batch.mjs` lets the entries the queue
     builds together share one test262 run (rules: `scripts/lib/queue-share.mjs`,
     #8975): the last entry measures, the others defer to it, and they land
     together. An entry behind a run that is already measuring waits for it and
     shares the next one (#8956); if its own change cannot move test262, it then
     measures nothing. An entry behind a failed one waits too, because the queue
-    will rebuild it (#9068). A depth of up to 4 therefore costs one full run, not four.
+    will rebuild it, and one that conflicts does not part its neighbours (#9068).
+    A depth of up to 4 therefore costs one full run, not four.
     The plan job `select IR standalone measurement scope` can run for
     up to 20 minutes. The passages below that call the depth 1 describe
     the queue before that change.

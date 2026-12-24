@@ -150,6 +150,21 @@ test("behind a failed entry nobody measures, and nobody in front of it counts on
   assert.equal(plan(refused, b, {}).action, "measure");
 });
 
+test("an entry with a conflict does not part the entries around it", () => {
+  // As on 2026-12-24, 16:06Z: the queue builds c on b, past the entry between them.
+  const repo = queue([a, b, c, d]);
+  const { nodes } = repo.mergeQueue.entries;
+  nodes.splice(2, 0, { position: 3, state: "UNMERGEABLE", headCommit: null });
+  nodes.push({ position: 6, state: "UNMERGEABLE", headCommit: null });
+  assert.equal(queueChain(repo).length, 4);
+  assert.deepEqual(plan(repo, a, { [b]: "undecided", [c]: "undecided", [d]: "undecided" }), {
+    action: "defer",
+    tip: d,
+  });
+  assert.equal(plan(repo, d, { [a]: "deferred" }).action, "measure");
+  assert.equal(plan(repo, d, { [c]: "covers" }).action, "wait");
+});
+
 test("an entry that cannot move test262 skips only once everything below it has landed", () => {
   const neutral = { ownChangeIsNeutral: true };
   assert.equal(plan(pair, b, { [a]: "covers" }, neutral).action, "wait");

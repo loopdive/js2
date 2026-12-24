@@ -9,8 +9,8 @@
 // matrix, and shares the next run. Never publish a verdict on an unmeasured
 // entry: a deferred one keeps its required check outstanding.
 
-/** More entries than the queue may merge at once are never read. */
-export const MAX_ENTRIES = 5;
+/** The queue never merges more entries at once. */
+const MAX_ENTRIES = 5;
 
 const minute = 60 * 1000;
 /** After this long a deferred head is measured even if a run seems to cover it. */
@@ -26,6 +26,10 @@ const LIVE = new Set(["AWAITING_CHECKS", "MERGEABLE", "LOCKED"]);
 
 const commitOf = (entry) => entry?.headCommit?.oid;
 
+/** The queue's entries without those that conflict: GitHub leaves them in place, but builds the next one past them. */
+const queuedEntries = (repo) =>
+  repo.mergeQueue.entries.nodes.filter((entry) => entry && (entry.state !== "UNMERGEABLE" || commitOf(entry)));
+
 /**
  * The entries stacked on main without a gap, as far as the queue merges them at
  * once; empty when sharing is off. The commits prove the order: positions may
@@ -33,14 +37,14 @@ const commitOf = (entry) => entry?.headCommit?.oid;
  * makes room for one more, so the chain can be longer than the build limit.
  */
 export function queueChain(repo) {
-  const { configuration: config, entries } = repo.mergeQueue;
+  const config = repo.mergeQueue.configuration;
   const main = repo.defaultBranchRef;
   if (config?.mergingStrategy !== "HEADGREEN" || !(config.checkResponseTimeout >= 5400) || main?.name !== "main")
     return [];
   if (!(config.maximumEntriesToBuild >= 2)) return [];
   const chain = [];
   let parent = main.target?.oid;
-  for (const entry of entries.nodes.slice(0, Math.min(config.maximumEntriesToMerge, MAX_ENTRIES))) {
+  for (const entry of queuedEntries(repo).slice(0, Math.min(config.maximumEntriesToMerge, MAX_ENTRIES))) {
     const stacked = SHA.test(parent) && entry?.headCommit?.parents?.nodes?.[0]?.oid === parent;
     if (!stacked || !LIVE.has(entry.state) || !SHA.test(commitOf(entry))) break;
     chain.push(entry);
@@ -91,7 +95,7 @@ export function deferralOf(jobs) {
  * ahead has covered this entry, `expired` that the wait has used up its time.
  */
 export function planStep(repo, own, { ownChangeIsNeutral, waiting, freeFor, expired, state }) {
-  const entries = repo.mergeQueue.entries.nodes;
+  const entries = queuedEntries(repo);
   const position = entries.findIndex((entry) => commitOf(entry) === own);
   if (position < 0) return { action: "measure" };
   const chain = queueChain(repo);
