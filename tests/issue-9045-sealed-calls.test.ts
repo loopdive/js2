@@ -265,15 +265,16 @@ describe("#9045 direct calls on instances of sealed constructors", { timeout: 12
     }
   });
 
-  it("takes a string that the method or a closure in it reassigns", async () => {
+  it("keeps a string that the method or a closure in it reassigns", async () => {
     await check(
       `function C(s) { this.s = s; }
-      C.prototype.own = function (p) { var before = p; p = this.s; return before + p; };
+      C.prototype.own = function (p) { var before = p; p = this.s; before = "x" + before; return before + p; };
       C.prototype.sum = function (p) { p = "x" + p; return p; };
       C.prototype.inner = function (p) { [1].forEach(function () { p = "z"; }); return p + this.s; };
+      C.prototype.local = function () { var v = this.s; v = "x" + 1; return v; };
       C.prototype.both = function (p) { [1].forEach(function () { p += "z"; }); p += this.s; return p; };
-      function test() { var c = new C("q"); return [c.own("a"), c.sum("b"), c.inner("c"), c.both("d")].join(); }`,
-      ["c.own", "c.sum", "c.inner", "c.both"],
+      function test() { var c = new C("q"); return [c.own("a"), c.sum("b"), c.inner("c"), c.both("d"), c.local()].join(); }`,
+      ["c.own", "c.sum", "c.inner", "c.both", "c.local"],
     );
   });
 

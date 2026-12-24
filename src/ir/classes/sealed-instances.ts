@@ -13,6 +13,7 @@ import { irDynamic, irTypeEquals, type IrClassShape, type IrType } from "../core
 import type { IrValueId } from "../core/nodes.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import type { SealedCallSites } from "./sealed-calls.js";
@@ -235,7 +236,10 @@ export interface SealedSites {
   primitiveOf(expr: ts.Expression): Primitive | undefined;
   /** Whether every value of `expr` is an int32, and none is -0. */
   isInt32(expr: ts.Expression): boolean;
-  /** Whether the local starts with a value of one proven type and later gets another, so only the dynamic value fits. */
+  /**
+   * Whether only the dynamic value fits a local that starts with a value of one proven type: it gets another type later,
+   * or it is a string that is stored again, for which there is no slot.
+   */
   changesType(local: ts.VariableDeclaration): boolean;
   /** What the slot of a reassigned local holds, where the facts give all its values one type (`sealed-locals.ts`). */
   localStorage(local: ts.VariableDeclaration | ts.BindingElement): SlotStorage | undefined;
@@ -280,6 +284,7 @@ export function sealedSites(
     },
     changesType(local) {
       const first = local.initializer && primitiveOf(facts.typeOf(local.initializer));
+      if (first === "string") return declarationBindingWritten(local);
       return first !== undefined && first !== primitiveOf(facts.typeOfLocal(local));
     },
     localStorage: (local) => localStorage(local, facts, shapes),
