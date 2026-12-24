@@ -19,7 +19,6 @@
  */
 import { partOf } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
-import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
@@ -27,15 +26,8 @@ import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-fa
 import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions } from "./class-definition-expressions.js";
 import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
-import {
-  classHeritage,
-  evaluatedKey,
-  isClassDefinition,
-  isErasedField,
-  isStaticElement,
-} from "../../shared/class-syntax.js";
+import { classHeritage, isClassDefinition, isErasedField, isStaticElement } from "../../shared/class-syntax.js";
 import { rejectsLiteralEvalText } from "../eval/literal-dynamic-code.js";
-import { refersToPrivateName } from "../../shared/private-names.js";
 import type { IrClassId } from "../identity.js";
 import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { exportsClass, readsAfterDefinition, symbolReads } from "./class-binding-reads.js";
@@ -210,10 +202,7 @@ const unitsOnly = (
 function memberRefusal(member: ts.ClassElement): string | undefined {
   if (ts.isSemicolonClassElement(member) || ts.isIndexSignatureDeclaration(member)) return undefined;
   if (ts.isPropertyDeclaration(member)) return isErasedField(member) ? undefined : fieldRefusal(member);
-  if (ts.isClassStaticBlockDeclaration(member))
-    return anyNode(member.body, declaresResources)
-      ? "a `using` declaration in a static block"
-      : initializerRefusal(member.body, "a static block");
+  if (ts.isClassStaticBlockDeclaration(member)) return initializerRefusal(member.body, "a static block");
   if (!ts.isMethodDeclaration(member) && !ts.isAccessor(member) && !ts.isConstructorDeclaration(member))
     return `a ${ts.SyntaxKind[member.kind]}`;
   if (!member.body) return undefined;
@@ -223,33 +212,18 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
     const isParameterProperty = (parameter: ts.ParameterDeclaration) =>
       ts.getCombinedModifierFlags(parameter) & ts.ModifierFlags.ParameterPropertyModifier;
     if (member.parameters.some(isParameterProperty)) return "a parameter property";
-  } else {
-    const key = keyRefusal(member.name);
-    if (key) return key;
   }
   return bodyRefusal(member);
 }
 
-/** What an element's computed key has no lowering for. */
-function keyRefusal(name: ts.PropertyName): string | undefined {
-  const key = evaluatedKey(name);
-  if (!key) return undefined;
-  // (#8385) The class's record, which a private name is read from, is no binding of the code that evaluates a key.
-  return refersToPrivateName(name) ? "a private name in a computed key" : undefined;
-}
-
 /**
- * (#8336) A field the value path does not define (`class-initializers.ts`): an auto-accessor (its own step), a key
- * {@link keyRefusal} refuses, or what {@link initializerRefusal} names.
+ * (#8336) A field the value path does not define (`class-initializers.ts`): an auto-accessor (its own step),
+ * or what {@link initializerRefusal} names.
  */
 function fieldRefusal(field: ts.PropertyDeclaration): string | undefined {
   if (ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Accessor) return "an auto-accessor";
-  return keyRefusal(field.name) ?? (field.initializer && initializerRefusal(field.initializer, "a field initializer"));
+  return field.initializer && initializerRefusal(field.initializer, "a field initializer");
 }
-
-/** A `using` declaration, which no lowering of a static block disposes yet. */
-const declaresResources = (node: ts.Node): boolean =>
-  ts.isVariableDeclarationList(node) && isResourceDeclarationList(node);
 
 /** A direct `eval` that may run its text. (#8949) One whose text PerformEval rejects throws the SyntaxError anywhere. */
 const runsEvalText = (node: ts.Node): boolean => isDirectEvalCall(node) && !rejectsLiteralEvalText(node);
