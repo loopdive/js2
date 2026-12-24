@@ -6,7 +6,6 @@ import {
   buildRegExpLinearSafeBody,
   regExpLinearBodies,
   regExpLinearSignatures,
-  type RegExpLinearFunction,
   type RegExpLinearOperands,
 } from "../../runtime/wasmgc/values/regexp-linear-search-bodies.js";
 import type { RegExpVmBody } from "../../runtime/wasmgc/values/regexp-vm-bodies.js";
@@ -24,27 +23,27 @@ export interface RegexLinearDependencies {
 
 /** `__regex_linear_safe`, which `__regex_run` asks ahead of its step-cap throw. */
 export function ensureRegexLinearSafe(ctx: CodegenContext, dependencies: RegexLinearDependencies): number {
-  const existing = ctx.nativeRegexHelpers.get("__regex_linear_safe");
+  const name = REGEXP_LINEAR_FUNCTIONS.safe;
+  const existing = ctx.nativeRegexHelpers.get(name);
   if (existing !== undefined) return existing;
   const funcIdx = mintDefinedFunc(ctx);
-  ctx.nativeRegexHelpers.set("__regex_linear_safe", funcIdx);
+  ctx.nativeRegexHelpers.set(name, funcIdx);
   const operands = linearOperands(ctx, dependencies);
-  const body = buildRegExpLinearSafeBody(operands.i32ArrayTypeIdx);
-  define(ctx, funcIdx, "__regex_linear_safe", signaturesOf(operands).safe, body);
+  define(ctx, funcIdx, name, signaturesOf(operands).safe, buildRegExpLinearSafeBody(operands.i32ArrayTypeIdx));
   return funcIdx;
 }
 
 /** `__regex_search_linear`, which `__regex_search` hands a budget-exhausted scan to. */
 export function ensureRegexSearchLinear(ctx: CodegenContext, dependencies: RegexLinearDependencies): number {
-  const existing = ctx.nativeRegexHelpers.get("__regex_search_linear");
+  const existing = ctx.nativeRegexHelpers.get(REGEXP_LINEAR_FUNCTIONS.search);
   if (existing !== undefined) return existing;
   const operands = linearOperands(ctx, dependencies);
   const search = mintDefinedFunc(ctx);
-  ctx.nativeRegexHelpers.set("__regex_search_linear", search);
+  ctx.nativeRegexHelpers.set(REGEXP_LINEAR_FUNCTIONS.search, search);
   const handles = { search, assert: mintDefinedFunc(ctx), unit: mintDefinedFunc(ctx), add: mintDefinedFunc(ctx) };
   const signatures = signaturesOf(operands);
   const bodies = regExpLinearBodies(operands, handles);
-  for (const name of Object.keys(REGEXP_LINEAR_FUNCTIONS) as RegExpLinearFunction[])
+  for (const name of ["assert", "unit", "add", "search"] as const)
     define(ctx, handles[name], REGEXP_LINEAR_FUNCTIONS[name], signatures[name], bodies[name]);
   return search;
 }

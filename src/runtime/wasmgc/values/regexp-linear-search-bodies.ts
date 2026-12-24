@@ -73,15 +73,17 @@ type Operands = Readonly<RegExpLinearOperands>;
 
 /** The functions of the linear search, in the order the linking module defines them: a callee before its caller. */
 export const REGEXP_LINEAR_FUNCTIONS = {
+  safe: "__regex_linear_safe",
   assert: "__regex_lin_assert",
   unit: "__regex_lin_unit",
   add: "__regex_lin_add",
   search: "__regex_search_linear",
 } as const;
 export type RegExpLinearFunction = keyof typeof REGEXP_LINEAR_FUNCTIONS;
-type RegExpLinearHandles = Readonly<Record<RegExpLinearFunction, FuncHandle>>;
+/** The functions that another of them calls. */
+type RegExpLinearHandles = Readonly<Record<"assert" | "unit" | "add", FuncHandle>>;
 
-/** Their signatures, and that of `__regex_linear_safe`, for physical reservations and direct registration. */
+/** Their signatures, for physical reservations and direct registration. */
 export function regExpLinearSignatures<R>(refs: { readonly i32Array: R; readonly stringData: R; readonly frames: R }) {
   const { i32Array, stringData, frames } = refs;
   const i32 = { kind: "i32" } as const;
@@ -438,6 +440,7 @@ export function regExpLinearBodies(
   handles: RegExpLinearHandles,
 ): Readonly<Record<RegExpLinearFunction, RegExpVmBody>> {
   return {
+    safe: buildRegExpLinearSafeBody(operands.i32ArrayTypeIdx),
     assert: buildAssert(operands),
     unit: buildUnit(operands),
     add: buildAdd(operands, handles.assert),

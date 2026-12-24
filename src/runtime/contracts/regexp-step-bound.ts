@@ -4,6 +4,7 @@
  * a bound proves that no attempt of the backtracking VM exhausts its step budget. A module that only holds programs
  * within the bound does without the linear search.
  */
+import { complementRanges } from "../../shared/contracts/regexp-unicode-ranges.js";
 import {
   INSTR_WIDTH,
   LINEAR_SAFE_OPS,
@@ -16,6 +17,7 @@ import {
 
 type Program = Pick<NativeRegExpLiteralProgram, "prog" | "classTable">;
 type Range = readonly [lo: number, hi: number];
+const MAX_CODE_POINT = 0x10ffff;
 const LINE_TERMINATORS = RE_LINE_TERMINATOR_ESCAPES.map(([unit]): Range => [unit, unit]);
 
 /** Can `prog` run on the linear matcher? */
@@ -51,7 +53,8 @@ function pathSteps(prog: readonly number[], start: number, limit: number, consum
 
 /** The program has no loop, and so few paths that all of them together stay within the budget of any subject. */
 function hasFewPaths(prog: readonly number[]): boolean {
-  const limit = REGEX_STEP_CAP / 100; // what the compiler counts at most
+  // Far below the budget, because the compiler walks the paths itself: this caps the time it spends on a pattern.
+  const limit = REGEX_STEP_CAP / 100;
   return pathSteps(prog, 0, limit, (pc) => [pc + 1]) <= limit;
 }
 
@@ -90,7 +93,10 @@ function firstUnits({ prog, classTable }: Program, pc: number): Range[] {
           [a, a],
         ]
       : [[a, a]];
-  const members = op === ReOp.ANY ? complement(a === 0 ? LINE_TERMINATORS : []) : classMembers(classTable, a, b !== 0);
+  const members =
+    op === ReOp.ANY
+      ? complementRanges(a === 0 ? LINE_TERMINATORS : [], MAX_CODE_POINT)
+      : classMembers(classTable, a, b !== 0);
   const units = members.filter(([lo]) => lo <= 0xffff).map(([lo, hi]): Range => [lo, Math.min(hi, 0xffff)]);
   // A code point above 0xFFFF begins with a lead surrogate.
   return members.some(([, hi]) => hi > 0xffff) ? [...units, [0xd800, 0xdbff]] : units;
@@ -101,16 +107,5 @@ function classMembers(classTable: readonly number[], at: number, negated: boolea
     { length: classTable[at]! },
     (_, i): Range => [classTable[at + 1 + 2 * i]!, classTable[at + 2 + 2 * i]!],
   );
-  return negated ? complement(ranges) : ranges;
-}
-
-/** The code points outside `ranges`, which are in order. */
-function complement(ranges: readonly Range[]): Range[] {
-  const gaps: Range[] = [];
-  let from = 0;
-  for (const [lo, hi] of ranges) {
-    if (lo > from) gaps.push([from, lo - 1]);
-    from = hi + 1;
-  }
-  return from <= 0x10ffff ? [...gaps, [from, 0x10ffff]] : gaps;
+  return negated ? complementRanges(ranges, MAX_CODE_POINT) : ranges;
 }

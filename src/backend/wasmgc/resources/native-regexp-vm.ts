@@ -97,13 +97,15 @@ export function declareNativeRegExpVmResources(
   });
 }
 
-/** Reserve the one backtracking VM for statically compiled patterns. The caller owns its language-level exception. */
+/**
+ * Reserve the one backtracking VM for statically compiled patterns. The caller owns its language-level exception.
+ * (#9140) With `linearSearch`, a search that exhausts its step budget goes on with the linear search.
+ */
 export function reserveNativeStaticRegExpVm(
   tx: PhysicalModuleReservations,
   key: string,
   stringData: TypeReservation,
   borrowedWords?: TypeReservation,
-  /** (#9140) Whether a search that exhausts its step budget goes on with the linear search. */
   linearSearch = false,
 ) {
   tx.assertTypeReservation(stringData);

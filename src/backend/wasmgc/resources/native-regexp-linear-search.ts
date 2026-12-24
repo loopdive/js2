@@ -5,7 +5,6 @@
  */
 import {
   REGEXP_LINEAR_FUNCTIONS,
-  buildRegExpLinearSafeBody,
   regExpLinearBodies,
   regExpLinearSignatures,
   type RegExpLinearFunction,
@@ -24,10 +23,10 @@ export function reserveNativeRegExpLinearSearch(
     stringData: ref(types.stringData),
     frames: ref(types.frames),
   });
-  const safe = tx.reserveFunction(key + ":safe", "__regex_linear_safe", signatures.safe);
   const reserve = (name: RegExpLinearFunction) =>
     tx.reserveFunction(`${key}:${name}`, REGEXP_LINEAR_FUNCTIONS[name], signatures[name]);
   const functions = {
+    safe: reserve("safe"),
     assert: reserve("assert"),
     unit: reserve("unit"),
     add: reserve("add"),
@@ -35,16 +34,14 @@ export function reserveNativeRegExpLinearSearch(
   };
 
   function fill(operands: RegExpLinearOperands): void {
-    tx.fillFunction(safe, buildRegExpLinearSafeBody(operands.i32ArrayTypeIdx));
-    const { assert, unit, add, search } = functions;
+    const { assert, unit, add } = functions;
     const bodies = regExpLinearBodies(operands, {
       assert: assert.handle,
       unit: unit.handle,
       add: add.handle,
-      search: search.handle,
     });
     for (const name of Object.keys(functions) as RegExpLinearFunction[]) tx.fillFunction(functions[name], bodies[name]);
   }
 
-  return Object.freeze({ safe, search: functions.search, functions: [safe, ...Object.values(functions)], fill });
+  return Object.freeze({ safe: functions.safe, search: functions.search, functions: Object.values(functions), fill });
 }

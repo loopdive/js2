@@ -47,6 +47,19 @@ registration needs a `CodegenContext`.
 Acceptance: the 12 cases equal node; the ordinary pipeline's bytes do not change; `/ab+c/.test(s)` keeps its bytes on the
 Prepared path; no loss in the RegExp files of test262.
 
+## Review
+
+A review with fresh context (2026-12-24) found no wrong answer. Its points on quality:
+
+- The bound's complement of a range list repeated the pattern parser's: both now call `complementRanges` of
+  `src/shared/contracts/regexp-unicode-ranges.ts`, which takes the upper end.
+- `__regex_linear_safe` was named and registered apart from the other four functions: its name is in
+  `REGEXP_LINEAR_FUNCTIONS`, and the realm reserves and fills all five alike. The ordinary pipeline still registers it
+  ahead of the others, because its VM asks for it first and the bytes there must not change.
+- Two comments: why the compiler counts paths only up to a hundredth of the budget, and what `linearSearch` does.
+- `isLinearSafe` in `src/codegen/regex/linear.ts` stays, as a call of `isLinearSafeProgram`:
+  `scripts/dead-export-baseline.json` names it, the gate fails where a named entry is gone, and only main writes that file.
+
 ## Result
 
 All 12 cases equal node, and so do `lastIndex`, named groups, non-ASCII text and a string put together at run time.
