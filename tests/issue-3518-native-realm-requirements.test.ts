@@ -274,9 +274,12 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCMinutes%",
       "%Date.prototype.getUTCMonth%",
       "%Date.prototype.getUTCSeconds%",
+      "%Date.prototype.toDateString%",
       "%Date.prototype.toISOString%",
       // (#8297) ToDateString's method, which ToPrimitive of a Date calls
       "%Date.prototype.toString%",
+      "%Date.prototype.toTimeString%",
+      "%Date.prototype.toUTCString%",
       // (#8621) the component setters
       "%Date.prototype.setDate%",
       "%Date.prototype.setMilliseconds%",
@@ -292,6 +295,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.setUTCMinutes%",
       "%Date.prototype.setHours%",
       "%Date.prototype.setUTCHours%",
+      "%Date.prototype.toJSON%",
       "%Date.prototype.getYear%",
       "%Date.prototype.setYear%",
       // (#8402) the Math members whose intrinsic is exact, and random
@@ -352,6 +356,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Symbol.prototype.toString%",
       "%Symbol.prototype.valueOf%",
       "%get Symbol.prototype.description%",
+      "%Date.prototype[@@toPrimitive]%",
+      "%Symbol.prototype[@@toPrimitive]%",
       // (#8040) Promise: the constructor's TypeErrors
       "%Promise%",
       // (#8091) the statics over NewPromiseCapability
@@ -385,6 +391,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%PromiseThrowerFunctions%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
+      "%RegExp.escape%",
       "%RegExp.prototype.exec%",
       "%RegExp.prototype.test%",
       "%RegExp.prototype.compile%",

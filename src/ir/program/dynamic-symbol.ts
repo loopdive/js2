@@ -177,8 +177,8 @@ export function wellKnownSymbolOf(
  * leaves out, by symbol: a walk for the key that reaches one unanswered has no exact answer. (#8119) A default
  * iterator (`DEFAULT_ITERATORS`: Array.prototype's, %TypedArray%.prototype's, %IteratorPrototype%'s) is held wherever
  * the program reads @@iterator, so no walk for that key finds its owner unanswered; (#8589) Function.prototype's
- * @@hasInstance, Array.prototype's @@unscopables and (#8903) Date.prototype's and Symbol.prototype's @@toPrimitive only where the source reads the key by name (`readsSymbolKey`) and
- * the realm holds their owner (`heldSpelledValues`).
+ * @@hasInstance, Array.prototype's @@unscopables and (#8903) Date.prototype's and Symbol.prototype's @@toPrimitive only
+ * where the source reads the key by name (`readsSymbolKey`) and the realm holds their owner (`heldSpelledValues`).
  */
 export function unheldSymbolKeyOwners(
   program: LegalizationProgram,

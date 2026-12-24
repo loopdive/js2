@@ -1,10 +1,11 @@
 ---
 id: 8903
 title: "IR: the built-in methods the realm knows by name but cannot call get their algorithm"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-24
 updated: 2026-12-24
+completed: 2026-12-24
 priority: high
 horizon: m
 complexity: M
@@ -51,7 +52,9 @@ Measured 2026-12-24 on 93444e9a1 (`TEST262_COMPILER_PATH=ir`, standalone; reason
 ## Implementation Plan
 
 A to D are one mechanism: a catalog member that is `unavailable` becomes `native` and gets its algorithm next to its
-siblings. E to I are other mechanisms and stay refusals here.
+siblings. E to H follow once those stand, each by removing a stop, not by adding a path: E calls the replaced method, F
+drops the String special case because the realm's indexed reads serve String objects, G gives the accessor's two
+functions a rung, H lets the exec result carry `indices`. I stays refused here.
 
 | Part | Where | Reuses | Old code it is taken from |
 |---|---|---|---|
@@ -68,3 +71,35 @@ tables are not on the IR path).
 
 **Acceptance.** The files of A to D pass; the guard list keeps passing; a program that names none of the methods keeps its
 bytes. Quality: no second copy of a scan, a surrogate test or a length limit; new modules have one concern each.
+
+## Result
+
+Measured 2026-12-24 with `TEST262_COMPILER_PATH=ir`, standalone, base 93444e9a1. Two match-indices files hit
+the 10 s compile limit in the full run on the loaded box and passed in a run of their own.
+
+| List | Base | Head |
+|---|---|---|
+| The gap (199 files) | 0 | 181 |
+| The guard (120 files) | not run | 120 |
+
+- **Byte identity:** `scripts/prepared-byte-identity.mts` gives the same 805 lines on base and head. Those programs hardly
+  use built-ins, so ten small ones that do (join, indexOf, sort, replace, exec, Date, Symbol, computed reads) were compared
+  too: only the two whose answer changed differ (`"abc".at(0)`; the text of an `Object.create(p)`).
+- **Removed:** the String-object special case of the Array methods, the "rootless chain" stop, the unbuilt-match-parts
+  fact with its three guards, the second table of accessor ids.
+- **Tests:** `tests/issue-8903-realm-builtin-algorithms.test.ts` compares 11 programs with Node. Tests that pinned a removed
+  stop now compare with Node.
+
+### Left
+
+| Files | Why |
+|---|---|
+| `Function/prototype/{apply,call}/S15.3.4.{3,4}_A1_T{1,2}`, `bind/15.3.4.5-2-1` (5) | `new` of a function whose `prototype` is a function |
+| `Function/prototype/bind/{S15.3.4.5_A5,instance-length-default-value}` (2) | `new` of a bound `Date`; `bind` of a function whose `length` was redefined or deleted |
+| `Array/prototype/{indexOf,lastIndexOf}/calls-only-has-on-prototype-after-length-zeroed`, `splice/create-proxy`, `isPrototypeOf/arg-is-proxy`, `Symbol.hasInstance/value-get-prototype-of-err`, `__proto__/set-cycle-shadowed` (6) | a Proxy as prototype, callee or species result |
+| `String/prototype/normalize/return-normalized-string{,-from-coerced-form}` (2) | the Unicode normalization tables are not on the IR path; a string a form may change stops by name |
+| `String/prototype/replace/regexp-capture-by-index` (1) | a replacement template beyond the native one |
+| `Date/prototype/toJSON/to-object`, `Symbol/prototype/Symbol.toPrimitive/this-val-symbol` (2) | a Symbol as the receiver of `toJSON`; the rest of issue 8766 |
+
+A member access by an object that converts to a Symbol (`o[Object(sym)]`) still stops by name; `in`, `Reflect.has`,
+`hasOwnProperty` and object literals take such a key.

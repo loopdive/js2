@@ -75,10 +75,10 @@ describe("#7486 — a run-time abort names its site", () => {
   it(
     "a retried unit: ids stay dense from 0, and the refused attempt leaves no row",
     async () => {
-      // f is legalized (minting its site) before g's arguments object refuses; g then gets the abort body and the unit is
+      // f is legalized (minting its site) before g's debugger statement refuses; g then gets the abort body and the unit is
       // lowered again, minting f's site anew.
       const source =
-        "var f = function (v) { return v.constructor(); }; var g = function (v, k) { return arguments; }; var t = g; f(1);";
+        "var f = function (v) { return v.constructor(); }; var g = function () { debugger; }; var t = g; f(1);";
       const { result, sites, row } = await trapSite(source);
       expect(requiredPreparedAbortBodies(result)!.map((body) => body.name)).toEqual(["<module-init>__closure_1"]);
       expect(row).toEqual({ name: "<module-init>__closure_0", detail: CONSTRUCTOR });

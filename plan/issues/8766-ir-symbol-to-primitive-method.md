@@ -48,3 +48,7 @@ Acceptance
   and a bigint; one arm should do. `PRIMITIVE_OBJECT_CONSTRUCTORS` and `PRIMITIVE_WRAPPER_KINDS`
   (`primitive-wrapper-layouts.ts`) name the same five kinds in different orders, the second being the storage layout;
   they can share the type.
+
+**2026-12-24 (#8903):** the method has its catalog row, its rung (`to-primitive-methods.ts`) and passes four more of
+the directory's files, in programs that read `Symbol.toPrimitive` by name. Left: the conversion of a Symbol object in a program
+that does not (`String(Object(s))`), and the `createsObjectOf("Symbol")` condition.
