@@ -106,10 +106,11 @@ it("keeps live array tail reads and replays observable or missing properties", a
       const forced = run(displaced, i, expected);
       if (i === 0) {
         const live = run(normal, i, expected);
-        expect(live("slot")).toBeGreaterThan(0);
+        // (#8536) One lookup, of the field: the end of a dense array needs none.
+        expect(live("slot") + live("slotMiss")).toBe(1);
         expect(live("rejected")).toBe(0);
         expect(forced("slot")).toBe(0);
-        expect(forced("slotMiss")).toBeGreaterThan(live("slotMiss"));
+        expect(forced("slotMiss")).toBe(1);
         expect(forced("rejected")).toBe(0);
       }
       // Accessors and an unrepresentable length still require the exact source reads.

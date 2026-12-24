@@ -147,6 +147,7 @@ type InstrBase =
   | { op: "i32.shr_s" }
   | { op: "i32.shr_u" }
   | { op: "i32.clz" }
+  | { op: "i64.ctz" }
   | { op: "i32.wrap_i64" }
   | { op: "i32.trunc_f64_u" }
   | { op: "i32.trunc_sat_f64_s" }
@@ -185,11 +186,12 @@ type InstrBase =
   // when the selector is out of range. Field names match the depth-bump
   // walker in codegen/statements/exceptions.ts (targets / defaultDepth).
   | { op: "br_table"; targets: number[]; defaultDepth: number }
-  | { op: "return" }
+  // (#8731) `properTail`: a call before this return gives up the function's frame (§15.10).
+  | { op: "return"; properTail?: true }
   | { op: "end" }
   | { op: "call"; funcIdx: FuncHandle; prototypeMethod?: string }
   | { op: "return_call"; funcIdx: FuncHandle }
-  | { op: "call_indirect"; typeIdx: TypeHandle; tableIdx: number }
+  | { op: "call_indirect" | "return_call_indirect"; typeIdx: TypeHandle; tableIdx: number }
   | { op: "drop" }
   | { op: "select" }
   | { op: "unreachable" }
@@ -253,6 +255,7 @@ type InstrBase =
   | { op: "i32.load8_s"; align: number; offset: number }
   | { op: "i32.load16_u"; align: number; offset: number }
   | { op: "i32.store"; align: number; offset: number }
+  | { op: "i64.load"; align: number; offset: number }
   | { op: "i64.store"; align: number; offset: number }
   | { op: "i32.store8"; align: number; offset: number }
   | { op: "i32.store16"; align: number; offset: number }
@@ -299,6 +302,7 @@ type InstrBase =
   | { op: "i8x16.sub" }
   | { op: "i8x16.min_u" }
   | { op: "i8x16.max_u" }
+  | { op: "i8x16.narrow_i16x8_s" }
   // i16x8
   | { op: "i16x8.splat" }
   | { op: "i16x8.extract_lane_s"; lane: number }

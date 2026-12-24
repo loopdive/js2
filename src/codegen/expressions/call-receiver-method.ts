@@ -277,6 +277,7 @@ import {
   tryEmitAsyncGenNextDispatch,
   tryEmitAsyncGenReturnThrowDispatch,
 } from "./calls.js";
+import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
 import { readEnv } from "../../env.js";
 import { emitSabMethodCall } from "../buffers/shared-array-buffer.js"; // (#7011)
 import { methodReceiverStaticType } from "../declarations/heterogeneous-scalar-var-widening.js"; // (#4495)
@@ -3678,11 +3679,9 @@ export function compileReceiverMethodCall(
       // identifier resolving to a known top-level function declaration.
       // Falls back to the legacy placeholder for arrow functions, method
       // references, or any receiver we can't resolve statically.
-      let toStrStr = "function () { [native code] }";
-      if (ts.isIdentifier(propAccess.expression)) {
-        const captured = ctx.funcSourceText.get(propAccess.expression.text);
-        if (captured) toStrStr = captured;
-      }
+      const callee = propAccess.expression;
+      const captured = ts.isIdentifier(callee) ? ctx.funcSourceText.get(callee.text) : undefined;
+      const toStrStr = captured || NATIVE_FUNCTION_SOURCE;
       // (#2515 S0) sentinel-safe — standalone stores `-1` for the string
       // constant, so materialize inline rather than baking `global.get -1`.
       addStringConstantGlobal(ctx, toStrStr);

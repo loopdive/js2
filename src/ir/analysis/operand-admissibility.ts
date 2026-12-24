@@ -290,19 +290,20 @@ function isRelationalOperator(op: ts.SyntaxKind): boolean {
   );
 }
 
-/** `- * / %` — pure ToNumber operators (§13.7, §13.8.2). */
-function isNumericArithmeticOperator(op: ts.SyntaxKind): boolean {
+/** `- * / % **` — pure ToNumber operators (§13.6, §13.7, §13.8.2). */
+export function isNumericArithmeticOperator(op: ts.SyntaxKind): boolean {
   return (
     op === ts.SyntaxKind.MinusToken ||
     op === ts.SyntaxKind.AsteriskToken ||
     op === ts.SyntaxKind.SlashToken ||
-    op === ts.SyntaxKind.PercentToken
+    op === ts.SyntaxKind.PercentToken ||
+    op === ts.SyntaxKind.AsteriskAsteriskToken
   );
 }
 
 /**
- * The operators that read their operands through ToNumber (§13.7–§13.12): the
- * relationals, `- * / %` and the bitwise operators. `+` and the equalities
+ * The operators that read their operands through ToNumber (§13.6–§13.12): the
+ * relationals, `- * / % **` and the bitwise operators. `+` and the equalities
  * observe the value itself.
  */
 export function isNumericReaderOperator(op: ts.SyntaxKind): boolean {
@@ -323,7 +324,7 @@ export function isBitwiseOperator(op: ts.SyntaxKind): boolean {
 /**
  * The eagerly lowered binary operators `binaryOperandsAdmissible` judges: the
  * arithmetic, bitwise, relational and equality operators. `&&` `||` `??` `,`
- * `in` `instanceof` `**` and the assignments have their own lowerings.
+ * `in` `instanceof` and the assignments have their own lowerings.
  */
 export function isTypedBinaryOperator(op: ts.SyntaxKind): boolean {
   return (
@@ -343,6 +344,21 @@ export function isBigIntUnsafeDynamicOperator(op: ts.SyntaxKind): boolean {
   return isTypedBinaryOperator(op) && !isStrictEqualityOperator(op);
 }
 
+/**
+ * (#8349, #8377) The operators the Prepared lane implements over a BigInt operand: every binary one
+ * {@link isBigIntUnsafeDynamicOperator} names and `**`, unary `-` and `~`, and `++` / `--`. Unary `+` is ToNumber,
+ * which a BigInt has none of (#7526).
+ */
+export function isBigIntCarryingOperator(op: ts.SyntaxKind): boolean {
+  return (
+    isTypedBinaryOperator(op) ||
+    op === ts.SyntaxKind.AsteriskAsteriskToken ||
+    op === ts.SyntaxKind.TildeToken ||
+    op === ts.SyntaxKind.PlusPlusToken ||
+    op === ts.SyntaxKind.MinusMinusToken
+  );
+}
+
 /** ToNumber(undefined) is the NaN sentinel and ToNumber(null) is +0: both read as an f64. */
 function numberIfNullOrUndefined(family: OperandFamily): OperandFamily {
   return family === "undefined" || family === "nullish" ? "number" : family;
@@ -352,7 +368,7 @@ function numberIfNullOrUndefined(family: OperandFamily): OperandFamily {
  * (#7282) ToNumber(boolean) is 0 / 1. A numeric reader reads a boolean as an
  * f64 beside an operand it ToNumbers too: a number, the `null` / `undefined`
  * it reads as one, or the dynamic carrier (`undefined` is one on the native
- * lanes); `- * / %` read a boolean pair as two f64s (bitwise and relational
+ * lanes); `- * / % **` read a boolean pair as two f64s (bitwise and relational
  * operators take that pair as i32s). from-ast's `lowerBinaryOperands`
  * converts each boolean operand, on the RAW lowered families (an f64
  * `undefined` sentinel, an f64 `null` +0), so this predicate normalizes them
@@ -397,7 +413,7 @@ function isI32Carrier(family: OperandFamily): boolean {
  * - a string operand: `+` converts each side as its `+` proof names, so the
  *   `+` rule decides which sides it takes (#7066); the equalities and the
  *   relationals need a string on both sides.
- * - otherwise one carrier on both sides: `+ - * / %` need f64; relational,
+ * - otherwise one carrier on both sides: `+ - * / % **` need f64; relational,
  *   equality and bitwise take f64 or i32.
  * - (#7106 lever B) else a numeric reader over primitives and the carrier
  *   boxes its boolean / string sides ({@link carrierNumericReaderOperands}).
@@ -586,6 +602,11 @@ export function nullishLeftAdmissible(left: OperandFamily): boolean {
   return isNullCarrier(left);
 }
 
+/** (#8384) A left side of `??` that is its value whatever the right side: a number or a Boolean is never nullish. */
+export function nullishLeftDecides(left: OperandFamily): boolean {
+  return left === "number" || left === "boolean" || left === "int32";
+}
+
 /**
  * A bare `null` value lowers only into a consumer whose type is a null carrier
  * (`lowerExpr`'s `null` arm): IR Phase 1 has no nullable union, so `null` in
@@ -606,14 +627,10 @@ export function laneReadsToNumber(
 
 /**
  * (#7375) A numeric compound reads a boolean or string right-hand side with ToNumber, as the binary form reads it
- * (`numericReaderOperandToF64`). Not `+=` (a string concatenates) or `**=` (exact-exponentiation operands).
+ * (`numericReaderOperandToF64`). Not `+=`: a string concatenates.
  */
 export function compoundRhsReadsToNumber(op: ts.SyntaxKind, value: OperandFamily): boolean {
-  return (
-    op !== ts.SyntaxKind.PlusEqualsToken &&
-    op !== ts.SyntaxKind.AsteriskAsteriskEqualsToken &&
-    (value === "boolean" || value === "string")
-  );
+  return op !== ts.SyntaxKind.PlusEqualsToken && (value === "boolean" || value === "string");
 }
 
 /**
@@ -624,7 +641,8 @@ export function compoundRhsReadsToNumber(op: ts.SyntaxKind, value: OperandFamily
  * number arithmetic on an f64 or dynamic slot. Dynamic operands use ToNumber;
  * a value `void x` already supplies its numeric NaN. `dynamicToNumber` is the
  * lane's `native-dynamic-to-number` capability, under which (#7375) a boolean
- * or string right-hand side of a numeric compound is read with ToNumber.
+ * or string right-hand side of a numeric compound is read with ToNumber, and
+ * (#8378) a dynamic one beside a number slot.
  */
 export function compoundWriteAdmissible(
   op: ts.SyntaxKind,
@@ -639,13 +657,11 @@ export function compoundWriteAdmissible(
   if (!isNumberCompoundAssignOperator(op)) return false;
   const toNumbered = dynamicToNumber && compoundRhsReadsToNumber(op, value);
   // Dynamic numeric compounds use the same ToNumber path as binary arithmetic.
-  if (slot === "dynamic")
-    return (
-      op !== ts.SyntaxKind.AsteriskAsteriskEqualsToken &&
-      (value === "dynamic" || value === "number" || value === "undefined" || toNumbered)
-    );
-  // ToNumber(undefined) is the NaN sentinel the number arithmetic reads.
-  return slot === "number" && (value === "number" || value === "undefined" || toNumbered);
+  if (slot === "dynamic") return value === "dynamic" || value === "number" || value === "undefined" || toNumbered;
+  // ToNumber(undefined) is the NaN sentinel the number arithmetic reads. (#8378) A slot stays a Number beside a dynamic
+  // value: every operator but `+=` answers a Number there, or throws.
+  const dynamicNumber = dynamicToNumber && value === "dynamic" && op !== ts.SyntaxKind.PlusEqualsToken;
+  return slot === "number" && (value === "number" || value === "undefined" || toNumbered || dynamicNumber);
 }
 
 /**
@@ -786,7 +802,8 @@ export function conditionalJoinFamily(whenTrue: OperandFamily, whenFalse: Operan
  * the carrier, a string). An f64 or i32 value — a number, a boolean, a value
  * `void x` — has no box there ("throw val not in slice 9"); the
  * number-boundary projection, where a lane configures it, is the lowering's
- * own earlier arm. An `unknown` family is refused like every other predicate.
+ * own earlier arm, which (#8266) boxes a number and a Boolean. An `unknown`
+ * family is refused like every other predicate.
  */
 export function throwOperandAdmissible(family: OperandFamily): boolean {
   return (

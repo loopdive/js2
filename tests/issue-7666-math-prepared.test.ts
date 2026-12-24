@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7666 — the Math library on the Prepared path. A member whose body is a library function that agrees with node
-// (exp, log, pow, round, sign; atan, atan2, asin, acos since #7895) compiles and agrees with node: its arguments are
+// (exp, log, pow, round, sign; atan, atan2, asin, acos since #7895; sin, cos, tan since #7896) compiles and agrees with node: its arguments are
 // evaluated, then converted (ToNumber), as in #7564's call arm. A member still on a legacy formula is refused. Replaced members use
 // the live method; a missing argument reads undefined and an extra one is evaluated and dropped
 // (#7883).
@@ -19,10 +19,10 @@ const SLOW = 300_000;
 const ADD = `var out = "";
 function add(v) { var s = "" + v; if (v !== v) s = "NaN"; else if (v === 0) { if (1 / v > 0) s = "+0"; else s = "-0"; } out = out + s + ","; }`;
 
-const MEMBERS = ["exp", "log", "round", "sign", "atan", "asin", "acos"];
+const MEMBERS = ["exp", "log", "round", "sign", "atan", "asin", "acos", "sin", "cos", "tan"];
 const INPUTS = [
   "0|-0|1|-1|0.5|-0.5|1.5|2.5|-2.5|0.49999999999999994|709.782712893384|-745.2|1e-300",
-  "1e300|1/0|-1/0|0/0|2.718281828459045|10|0.1|123.456|4503599627370495.5|5e-324|0.3795886692168704|37.26419|-3.999999",
+  "1e300|1/0|-1/0|0/0|2.718281828459045|10|0.1|123.456|4503599627370495.5|5e-324|1e22|-1.7976931348623157e308|0.3795886692168704|37.26419|-3.999999",
 ];
 /** One `add` per member for each input. */
 const calls = (inputs: string) =>
@@ -36,6 +36,18 @@ const PAIRS =
   "2,0.5|10,-2|1.5,2.5|-2,3|-2,0.5|0,0|0/0,0|2,1024|2,-1075|0.1,3|1/0,-1|-1/0,2|-0,-1|1,0/0|-1,1/0|3,40|0.5,1074|7,-0";
 
 const PROGRAMS: readonly (readonly [string, string])[] = [
+  [
+    "saved atan2 converts y then x, ignores extra operands and preserves signed zero",
+    `${ADD}
+var angle = Math.atan2;
+var trace = "";
+var y = {valueOf: function () { trace += "y"; return -0; }};
+var x = {valueOf: function () { trace += "x"; return 1; }};
+add(angle(y, x, (trace += "arg", y)));
+add(angle(1));
+add(angle(-0, -1));
+out += trace;`,
+  ],
   [
     "exact trigonometric inputs retain signed zeros and evaluate extras once",
     `${ADD}
@@ -151,16 +163,15 @@ it("reads the current Math.pow and shares exponentiation with the detached built
 
 describe("#7666 — what the library does not answer exactly is refused", () => {
   it.each([
-    ["Math.sin (a legacy formula)", "var r = Math.sin(1);"],
-    ["a shadowed infinity", "function f(Infinity) { return Math.sin(Infinity); } var r = f(1);"],
+    ["Math.log10 (a legacy formula)", "var r = Math.log10(2);"],
+    ["a shadowed infinity", "function f(Infinity) { return Math.sinh(Infinity); } var r = f(1);"],
     ["interior sinh", "var r = Math.sinh(1);"],
     [
       "shadowed Number",
       "function f(Number) { return Math.sinh(Number.POSITIVE_INFINITY); } var r = f({ POSITIVE_INFINITY: 1 });",
     ],
-    ["Math.cos", "var r = Math.cos(1);"],
-    ["Math.tan", "var r = Math.tan(1);"],
-    ["a legacy member beside an exact one", "var r = Math.exp(1) + Math.cos(1);"],
+    ["Math.cbrt", "var r = Math.cbrt(2);"],
+    ["a legacy member beside an exact one", "var r = Math.exp(1) + Math.cosh(1);"],
   ])("%s", { timeout: SLOW }, async (_name, source) => {
     await refusal(source, runnerOptions());
   });

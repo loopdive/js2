@@ -485,7 +485,6 @@ function reserveExecution(offset: boolean) {
   const layoutRequirements = { key: "objects" };
   const objects = reserveNativeObjectLayouts(tx, layoutRequirements, declareNativeObjectLayouts(layoutRequirements));
   const closures = reserveNativeClosureResources(tx, {
-    key: "closures",
     startingClosureCounter: 0,
     referenceTypes: [],
     requests: [{ kind: "signature", id: "value", params: [], results: [f64], allocationMode: "ordinary" }],

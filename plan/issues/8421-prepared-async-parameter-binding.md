@@ -69,3 +69,9 @@ without such a parameter keep their bytes.
 wrong answer: a parameter that a closure of a default writes, a captured parameter that the body reassigns, a rest parameter of
 a method or of a function expression a variable holds, `arguments[i]`, and a body `var` with an initializer that has a
 parameter's name.
+
+## Merge with main (2026-12-24)
+
+Four files conflicted, each where main had grown beside this change; nothing of it had to be redone. Main now has async
+private methods (#8385), which take the same entry, with a test row; the row that expected their refusal is gone. The start
+of a frame is `lowerFrameFunction` in `from-ast.ts` now, which keeps `lowerFunctionAstToIr` inside its size.

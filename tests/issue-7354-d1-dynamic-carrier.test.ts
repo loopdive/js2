@@ -228,27 +228,15 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
       // (#7354 O1) The literal is an ordinary object now; the annotated binding is a typed position.
       flow("{ a: number; }", "VariableDeclaration"),
     ],
-    ["a typed array element", "", "const a: number[] = [id(1)]; return a[0];", "resolver cannot register vec"],
+    [
+      "a typed array element",
+      "",
+      "const a: number[] = [id(1)]; return a[0];",
+      // (#8369) The number vector is a representation of the annotation; the literal holds the dynamic value.
+      "local 'a' annotated as vec<f64>? but initializer is dynamic",
+    ],
   ])("refuses a dynamic value flowing into %s", async (_label, helper, body, expected) => {
     expect(await refusal(`${ID}${helper}export function main(): number {\n  ${body}\n}\n`)).toContain(expected);
-  });
-
-  it.each([
-    // (#7354 L0a) Loose equality is expressed now (tests/issue-7354-l0a-loose-equality.test.ts).
-    // (#7354 T) The null tag test and ToBoolean are expressed now (tests/issue-7354-t-truthiness-null.test.ts).
-    // (#7354 Str2-c) Dynamic `+` is expressed now (tests/issue-7354-str2c-dynamic-add.test.ts).
-    // (#7354 Str) The property key enters the dynamic value as a string now; the member read itself has no intrinsic.
-    // (#7354 O4) A member read with a constant key is expressed now (tests/issue-7354-o4-member-read.test.ts).
-    // (#7579) A computed member read is expressed now (tests/issue-7579-array-literals.test.ts).
-    // (#7354 Ty, Str2) A typeof comparison and a typeof value are expressed now
-    // (tests/issue-7354-ty-typeof-comparisons.test.ts, tests/issue-7354-str2-to-string.test.ts).
-    ["`**`", "return id(2) ** 3;", "'**' on a dynamic operand"],
-    ["`**` on the right", "return 2 ** id(3);", "'**' on a dynamic operand"],
-    // (#7354 L0b) A value-position update is expressed now (tests/issue-7354-l0b-expressions.test.ts).
-    // (#7354 X) A thrown dynamic value is expressed now (tests/issue-7354-x-dynamic-throw.test.ts).
-    // (#7354 O1, O3) A dynamic object field is read back as the dynamic value (the test below this table).
-  ])("refuses %s by name", async (_label, body, expected) => {
-    expect(await refusal(`${ID}export function main(): number {\n  ${body}\n}\n`)).toContain(expected);
   });
 
   // (#7833) On the standalone carrier-export projection no host calls an exported `any` contract: its export is its
@@ -383,8 +371,8 @@ describe("#7354 D1 — the legalization pass", () => {
   it.each([
     ["a Boolean unbox", { kind: "unbox", value: 0, tagId: JS_TAG_IDS.Boolean, result: 1, resultType: i32 }, "unbox"],
     [
-      "a number tag test",
-      { kind: "tag.test", value: 0, tagId: JS_TAG_IDS.NumberF64, result: 1, resultType: i32 },
+      "a Boolean tag test",
+      { kind: "tag.test", value: 0, tagId: JS_TAG_IDS.Boolean, result: 1, resultType: i32 },
       "tag",
     ],
   ])("refuses %s, which has no source producer here", (_label, instr, name) => {
@@ -464,12 +452,12 @@ describe("#7354 D1 — the native dynamic-value resources", () => {
     });
   });
 
-  it("admits the js.value family only on standalone WasmGC", () => {
+  it("admits the js.value family only on the standalone target", () => {
     expect(dynamicValuePolicyMismatch("js.value.strict_eq", { backend: "wasmgc", target: "standalone" } as never)).toBe(
       undefined,
     );
     expect(dynamicValuePolicyMismatch("js.value.strict_eq", { backend: "wasmgc", target: "host" } as never)).toBe(
-      "js.value.strict_eq requires standalone WasmGC",
+      "js.value.strict_eq requires the standalone target",
     );
     expect(dynamicValuePolicyMismatch("js.number.box", { backend: "wasmgc", target: "host" } as never)).toBe(undefined);
   });

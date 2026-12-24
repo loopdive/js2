@@ -2,12 +2,15 @@
 
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { FieldDef, ArrayTypeDef } from "../../../wasm/model/module-records.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { RecordRole } from "../../../wasm/model/record-roles.js";
 
 type StringScalar = Exclude<ValType, { kind: "ref" | "ref_null" }>;
 interface StringStructShape<R, P> {
   kind: "struct";
   name: string;
+  role?: RecordRole;
   fields: (Omit<FieldDef, "type"> & { type: StringScalar | R })[];
   parent: P;
 }
@@ -81,6 +84,7 @@ export function createStringDataType(): ArrayTypeDef {
   return {
     kind: "array",
     name: "__str_data",
+    role: "string-data",
     element: { kind: "i16" },
     mutable: true,
   };
@@ -93,6 +97,7 @@ export function createAnyStringShape<P>(parent: P): StringStructShape<never, P> 
   return {
     kind: "struct",
     name: "AnyString",
+    role: "string",
     fields: [{ name: "len", type: { kind: "i32" }, mutable: false }],
     parent,
   };
@@ -108,6 +113,7 @@ export function createNativeStringShape<R, P>(data: R, parent: P): StringStructS
   return {
     kind: "struct",
     name: "NativeString",
+    role: "flat-string",
     fields: [
       { name: "len", type: { kind: "i32" }, mutable: false },
       { name: "off", type: { kind: "i32" }, mutable: false },
@@ -122,12 +128,17 @@ export const NATIVE_STR_FIELD_LEN = 0;
 export const NATIVE_STR_FIELD_OFF = 1;
 export const NATIVE_STR_FIELD_DATA = 2;
 
-/** Field `fieldIdx` of the `$NativeString` (type `nativeStrTypeIdx`) in local `local`, pushed. */
-export function nativeStrField(local: number, nativeStrTypeIdx: number, fieldIdx: number): Instr[] {
+/** Field `field` of the flat string (type `flatType`) in local `local`, pushed. */
+export function flatStringField(local: number, flatType: number, field: number): NeutralInstr[] {
   return [
     { op: "local.get", index: local },
-    { op: "struct.get", typeIdx: nativeStrTypeIdx, fieldIdx },
+    { op: "record.get", type: flatType, field },
   ];
+}
+
+/** `[] -> [data, start]`: where the code units of the flat string in `local` begin, as a scan takes them. */
+export function flatStringStart(local: number, flatType: number): NeutralInstr[] {
+  return [NATIVE_STR_FIELD_DATA, NATIVE_STR_FIELD_OFF].flatMap((field) => flatStringField(local, flatType, field));
 }
 
 /** `data = flat.data; start = flat.off; end = flat.off + flat.len`: the code units of the flat string in `flat`. */
@@ -137,8 +148,8 @@ export function nativeStringBoundsInstrs(
   data: number,
   start: number,
   end: number,
-): Instr[] {
-  const field = (fieldIdx: number): Instr[] => nativeStrField(flat, nativeStrTypeIdx, fieldIdx);
+): NeutralInstr[] {
+  const field = (index: number) => flatStringField(flat, nativeStrTypeIdx, index);
   return [
     ...field(NATIVE_STR_FIELD_DATA),
     { op: "local.set", index: data },
@@ -160,6 +171,7 @@ export function createConsStringShape<R extends object, P>(anyString: R, parent:
   return {
     kind: "struct",
     name: "ConsString",
+    role: "string-rope",
     fields: [
       { name: "len", type: { kind: "i32" }, mutable: false },
       // (#3673) left/right are mutable so `__str_flatten` can memoize: after

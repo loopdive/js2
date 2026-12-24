@@ -11,6 +11,7 @@ import {
   realmSource,
   realmFixture,
   realmRuntime,
+  noLibrary,
   fillRealmFixture,
   prepareBackendRealmProgram,
 } from "./helpers/native-realm-source-integration.js";
@@ -284,25 +285,27 @@ describe("realm join ownership and phase completion", () => {
     );
     expect(population(f)).toEqual(before);
   });
-  it.each(["strings", "vectors"] as const)(
-    "refuses a genuine alternate same-ledger %s carrier at the source join",
-    (role) => {
-      const f = realmFoundation(source()),
-        carriers = shared(f);
-      if (role === "strings") {
-        const types = reserveNativeStringLiteralTypes(f.tx, "alternate:strings", false);
-        carriers.strings = { types, key: types.key, utf8Storage: types.utf8Storage };
-      } else {
-        const alternate = realmInput(prepareGetterProgram(REALM_CALL_SOURCE, false, "./alternate.ts"));
-        carriers.vectors = reserveNativeVectorTypes(f.tx, alternate.vectorPlan);
-        carriers.vectorPlan = alternate.vectorPlan;
-      }
-      const emitted = beginNativeSourceClosureEmission(f.tx, f.requirements.source!, carriers, f.realm.requests),
-        before = population(f);
-      expect(() => reserveNativeRealmKernel(f.tx, f.realm, f.exception, emitted.types)).toThrow(/shared|carrier/);
-      expect(population(f)).toEqual(before);
-    },
-  );
+  it("refuses a genuine alternate same-ledger strings carrier at the source join", () => {
+    const f = realmFoundation(source()),
+      types = reserveNativeStringLiteralTypes(f.tx, "alternate:strings", false),
+      carriers = { ...shared(f), strings: { types, key: types.key, utf8Storage: types.utf8Storage } };
+    const emitted = beginNativeSourceClosureEmission(f.tx, f.requirements.source!, carriers, f.realm.requests),
+      before = population(f);
+    expect(() => reserveNativeRealmKernel(f.tx, f.realm, f.exception, emitted.types)).toThrow(/shared|carrier/);
+    expect(population(f)).toEqual(before);
+  });
+  it("refuses a second vector carrier population on the same ledger", () => {
+    const f = realmFoundation(source()),
+      alternate = realmInput(prepareGetterProgram(REALM_CALL_SOURCE, false, "./alternate.ts"));
+    expect(() => reserveNativeVectorTypes(f.tx, alternate.vectorPlan)).toThrow("duplicate resource key");
+  });
+  it("refuses a copied vector carrier as the expected shared one", () => {
+    const f = realmSource(realmFoundation(source())),
+      expected = { ...shared(f), vectors: { ...f.foundation.vectorTypes } };
+    expect(() =>
+      requireNativeSourceClosureTypes(f.tx, f.source!.types, f.requirements.source!, f.realm.requests, expected),
+    ).toThrow("foreign shared source carriers");
+  });
   it.each(["accessor", "hidden", "extra"] as const)(
     "refuses %s expected-carrier records without running getters",
     (kind) => {
@@ -330,7 +333,7 @@ describe("realm join ownership and phase completion", () => {
     const f = realmFixture(noSource());
     expect(() => reserveNativeRealmKernel(f.tx, f.realm, f.exception)).toThrow(/duplicate/);
     fillRealmFixture(f);
-    expect(() => fillNativeRealmResources(f.tx, f.realm)).toThrow(/duplicate/);
+    expect(() => fillNativeRealmResources(f.tx, f.realm, noLibrary)).toThrow(/duplicate/);
     f.realm.substrate.arguments.push.object.body.push({ op: "nop" });
     expect(() => requireCompletedNativeRealmBootstrap(f.tx, f.realm)).toThrow(/altered|canonical/);
   });
@@ -350,7 +353,7 @@ describe("realm join ownership and phase completion", () => {
     f.tx.freezeReservations();
     fillNativeStringValueResources(f.tx, f.strings);
     f.tx.fillFunction(f.realm.substrate.arguments.push, { locals: [], body: [] });
-    expect(() => fillNativeRealmResources(f.tx, f.realm)).toThrow(/duplicate function fill/);
+    expect(() => fillNativeRealmResources(f.tx, f.realm, noLibrary)).toThrow(/duplicate function fill/);
     expect(() => requireCompletedNativeRealmBootstrap(f.tx, f.realm)).toThrow(/failed composition/);
   });
   it("preflights every final kernel key after earlier dependency owners have reserved", () => {

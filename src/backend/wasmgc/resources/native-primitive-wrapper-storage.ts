@@ -27,6 +27,7 @@ import {
   freezeNativeResourceRecipe,
   requireNativeDeclaredReservation,
 } from "./native-resource-declarations.js";
+import { firstSlot } from "./native-slot-carriers.js";
 
 export interface NativePrimitiveWrapperStorageDependencies {
   readonly layouts: NativePrimitiveWrapperLayoutReservations;
@@ -205,6 +206,7 @@ function definitions(tx: PhysicalModuleReservations, owner: Owner) {
   const common = {
     objectTypeIdx: tx.physicalIndex(d.layoutDependencies.objects.object),
     propMapTypeIdx: tx.physicalIndex(d.layoutDependencies.objects.propMap),
+    firstSlot: firstSlot(d.layoutDependencies.objects.object),
     initialCapacity: owner.plan.initialCapacity,
     ...(state
       ? {
@@ -260,7 +262,7 @@ export function requireCompletedNativePrimitiveWrapperStorage(
       if (
         preparedIrDataMismatch(
           { locals: token.object.locals, body: token.object.body },
-          { locals: expected.locals, body: expected.body },
+          { locals: expected.locals, body: tx.storedBody(expected.body) },
         )
       )
         fail("noncanonical stateful wrapper body");

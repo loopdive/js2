@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, GlobalHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import { orProxyTest } from "./proxy-realm-bodies.js";
+import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildOrdinaryObjectDataDescriptorBody } from "./ordinary-object-descriptor-data.js";
 import {
   buildOrdinaryObjectAccessorDescriptorBody,
@@ -27,16 +29,16 @@ function locals(d: OrdinaryDescriptorResources): LocalDef[] {
 }
 export function buildOrdinaryDataDescriptorDefinition(
   d: OrdinaryDescriptorResources,
-  undefinedAnyValue: readonly Instr[],
+  undefinedAnyValue: readonly NeutralInstr[],
 ) {
   return {
     locals: locals(d),
     body: [
       { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
+      { op: "value.to_object" },
       { op: "local.set", index: 5 },
       ...buildOrdinaryObjectDataDescriptorBody(d, undefinedAnyValue),
-    ] as Instr[],
+    ] as NeutralInstr[],
   };
 }
 export function buildOrdinaryAccessorDescriptorDefinition(d: OrdinaryAccessorDescriptorResources) {
@@ -48,10 +50,10 @@ export function buildOrdinaryAccessorDescriptorDefinition(d: OrdinaryAccessorDes
     ],
     body: [
       { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
+      { op: "value.to_object" },
       { op: "local.set", index: 6 },
       ...buildOrdinaryObjectAccessorDescriptorBody(d),
-    ] as Instr[],
+    ] as NeutralInstr[],
   };
 }
 
@@ -59,6 +61,8 @@ export interface OrdinaryDescriptorCallBindings {
   readonly objectTypeIdx: TypeHandle;
   readonly anyValueTypeIdx: TypeHandle;
   readonly closureRootTypeIdx: TypeHandle;
+  /** (#8602) The realm's proxy carrier, where it holds proxies: the caller tested that a proxy half is callable. */
+  readonly proxyTypeIdx?: number;
   readonly undefinedGlobalIdx: GlobalHandle;
   readonly dataIdx: FuncHandle;
   readonly accessorIdx: FuncHandle;
@@ -70,16 +74,20 @@ export interface OrdinaryDescriptorCallBindings {
    */
   readonly arrayDefineIdx?: FuncHandle;
 }
-function undefinedValue(d: OrdinaryDescriptorCallBindings): Instr[] {
-  return [{ op: "global.get", index: d.undefinedGlobalIdx }, { op: "extern.convert_any" }];
+function undefinedValue(d: OrdinaryDescriptorCallBindings): NeutralInstr[] {
+  return [{ op: "global.get", index: d.undefinedGlobalIdx }, { op: "value.from_object" }];
 }
 /**
  * (#7354 A1) An array target defines through the realm's ArrayDefineOwnProperty, throwing on a rejection (the pack's
  * defines are DefinePropertyOrThrow), and the boundary returns; `operands` are its value, getter and setter.
  */
-function arrayDefine(d: OrdinaryDescriptorCallBindings, operands: readonly Instr[], word: number): Instr[] {
+function arrayDefine(
+  d: OrdinaryDescriptorCallBindings,
+  operands: readonly NeutralInstr[],
+  word: number,
+): NeutralInstr[] {
   if (d.arrayDefineIdx === undefined) return [];
-  const array: Instr[] = [
+  const array: NeutralInstr[] = [
     { op: "local.get", index: 0 },
     { op: "local.get", index: 1 },
     ...operands,
@@ -91,11 +99,11 @@ function arrayDefine(d: OrdinaryDescriptorCallBindings, operands: readonly Instr
   ];
   return ifArrayBrand(d.objectTypeIdx, [{ op: "local.get", index: 0 }], { kind: "empty" }, array, []);
 }
-function preflight(d: OrdinaryDescriptorCallBindings, flagLocal: number, allowed: number): Instr[] {
+function preflight(d: OrdinaryDescriptorCallBindings, flagLocal: number, allowed: number): NeutralInstr[] {
   return [
     { op: "local.get", index: 0 },
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: d.objectTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.is", type: d.objectTypeIdx },
     { op: "i32.eqz" },
     { op: "if", blockType: { kind: "empty" }, then: descriptorTypeError(d.errors, 0) },
     // Reject NaN, fractional, negative or undeclared bits before trapping conversion.
@@ -124,7 +132,7 @@ function preflight(d: OrdinaryDescriptorCallBindings, flagLocal: number, allowed
 /** Canonical void ABI. The donor's return object is consumed, never misbound as void. */
 export function buildOrdinaryDefineDataDefinition(d: OrdinaryDescriptorCallBindings): {
   locals: LocalDef[];
-  body: Instr[];
+  body: NeutralInstr[];
 } {
   return {
     locals: [{ name: "flags", type: { kind: "i32" } }],
@@ -140,7 +148,7 @@ export function buildOrdinaryDefineDataDefinition(d: OrdinaryDescriptorCallBindi
         blockType: { kind: "empty" },
         then: [...undefinedValue(d), { op: "local.set", index: 2 }],
       },
-      ...arrayDefine(d, [{ op: "local.get", index: 2 }, { op: "ref.null.extern" }, { op: "ref.null.extern" }], 3),
+      ...arrayDefine(d, [{ op: "local.get", index: 2 }, { op: "value.null" }, { op: "value.null" }], 3),
       { op: "local.get", index: 0 },
       { op: "local.get", index: 1 },
       { op: "local.get", index: 2 },
@@ -152,7 +160,7 @@ export function buildOrdinaryDefineDataDefinition(d: OrdinaryDescriptorCallBindi
   };
 }
 
-function normalizeHalf(d: OrdinaryDescriptorCallBindings, local: number, bit: number): Instr[] {
+function normalizeHalf(d: OrdinaryDescriptorCallBindings, local: number, bit: number): NeutralInstr[] {
   return [
     { op: "local.get", index: 4 },
     { op: "i32.trunc_f64_s" },
@@ -166,23 +174,24 @@ function normalizeHalf(d: OrdinaryDescriptorCallBindings, local: number, bit: nu
         {
           op: "if",
           blockType: { kind: "empty" },
-          then: [{ op: "ref.null.extern" }, { op: "local.set", index: local }],
+          then: [{ op: "value.null" }, { op: "local.set", index: local }],
           else: [
             { op: "local.get", index: local },
-            { op: "any.convert_extern" },
-            { op: "ref.test", typeIdx: d.closureRootTypeIdx },
+            { op: "value.to_object" },
+            { op: "object.is", type: d.closureRootTypeIdx },
+            ...orProxyTest(local, d.proxyTypeIdx),
             { op: "i32.eqz" },
             { op: "if", blockType: { kind: "empty" }, then: descriptorTypeError(d.errors, 2) },
           ],
         },
       ],
-      else: [{ op: "ref.null.extern" }, { op: "local.set", index: local }],
+      else: [{ op: "value.null" }, { op: "local.set", index: local }],
     },
   ];
 }
 export function buildOrdinaryDefineAccessorDefinition(d: OrdinaryDescriptorCallBindings): {
   locals: LocalDef[];
-  body: Instr[];
+  body: NeutralInstr[];
 } {
   return {
     locals: [],
@@ -197,7 +206,7 @@ export function buildOrdinaryDefineAccessorDefinition(d: OrdinaryDescriptorCallB
       ...normalizeHalf(d, 2, 256),
       ...normalizeHalf(d, 3, 512),
       ...arrayDefine(d, [...undefinedValue(d), { op: "local.get", index: 2 }, { op: "local.get", index: 3 }], 4),
-      ...[0, 1, 2, 3, 4].map((index): Instr => ({ op: "local.get", index })),
+      ...[0, 1, 2, 3, 4].map((index): PlainInstr => ({ op: "local.get", index })),
       { op: "call", funcIdx: d.accessorIdx },
       { op: "drop" },
     ],
@@ -206,7 +215,7 @@ export function buildOrdinaryDefineAccessorDefinition(d: OrdinaryDescriptorCallB
 export function buildOrdinaryDefineAttributesDefinition(
   d: OrdinaryDescriptorCallBindings,
   defineDataIdx: FuncHandle,
-): { locals: LocalDef[]; body: Instr[] } {
+): { locals: LocalDef[]; body: NeutralInstr[] } {
   return {
     locals: [],
     body: [

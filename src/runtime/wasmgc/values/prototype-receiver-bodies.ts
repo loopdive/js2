@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_BRAND_BASE, BUILTIN_BRAND_COUNT, builtinBrandOffsetOf } from "../../contracts/builtin-brands.js";
 
 export interface PrototypeBrandOffsetResources {
@@ -43,14 +44,16 @@ export type PrototypeBrandResponse =
   | { readonly kind: "remaining-carriers"; readonly resources: PrototypeRemainingCarriers };
 export type PrototypeBrandRecipe = Generator<
   PrototypeBrandRequest,
-  { locals: LocalDef[]; body: Instr[] },
+  { locals: LocalDef[]; body: NeutralInstr[] },
   PrototypeBrandResponse
 >;
 const ENTRY_VALUE = 1;
-/** The abstract `i31` heap type's immediate. */
-export const I31_HEAP_TYPE = -20;
-/** The abstract `eq` heap type's immediate: a reference `ref.eq` compares (#7844). */
-export const EQ_HEAP_TYPE = -19;
+/** (#7844) The object or null in the dynamic `value` as a reference `object.same` compares. */
+export const asEq = (value: NeutralInstr): NeutralInstr[] => [
+  value,
+  { op: "value.to_object" },
+  { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
+];
 const OBJ_OFF = builtinBrandOffsetOf("Object")!;
 const ARR_OFF = builtinBrandOffsetOf("Array")!;
 const FUN_OFF = builtinBrandOffsetOf("Function")!;
@@ -93,17 +96,21 @@ export function* buildPrototypeBrandOffsetDefinition(d: PrototypeBrandOffsetReso
     { name: "any", type: { kind: "anyref" } },
     { name: "off", type: { kind: "i32" } },
   ];
-  const ret = (off: number): Instr[] => [{ op: "i32.const", value: off }, { op: "return" }];
-  const testArm = (typeIdx: number | undefined, off: number): Instr[] =>
+  const ret = (off: number): NeutralInstr[] => [{ op: "i32.const", value: off }, { op: "return" }];
+  const testArm = (typeIdx: number | undefined, off: number): NeutralInstr[] =>
     typeIdx === undefined
       ? []
       : [
           { op: "local.get", index: 1 },
-          { op: "ref.test", typeIdx },
+          { op: "object.is", type: typeIdx },
           { op: "if", blockType: { kind: "empty" }, then: ret(off) },
         ];
 
-  const body: Instr[] = [{ op: "local.get", index: 0 }, { op: "any.convert_extern" }, { op: "local.set", index: 1 }];
+  const body: NeutralInstr[] = [
+    { op: "local.get", index: 0 },
+    { op: "value.to_object" },
+    { op: "local.set", index: 1 },
+  ];
 
   // $NativeProto receiver → its OWN brand offset (direct proto reads see
   // their own companion first; out-of-band brands — user-class protos — fall
@@ -112,14 +119,14 @@ export function* buildPrototypeBrandOffsetDefinition(d: PrototypeBrandOffsetReso
   if (npTypeIdx !== undefined) {
     body.push(
       { op: "local.get", index: 1 },
-      { op: "ref.test", typeIdx: npTypeIdx },
+      { op: "object.is", type: npTypeIdx },
       {
         op: "if",
         blockType: { kind: "empty" },
         then: [
           { op: "local.get", index: 1 },
-          { op: "ref.cast", typeIdx: npTypeIdx },
-          { op: "struct.get", typeIdx: npTypeIdx, fieldIdx: 0 }, // $brand
+          { op: "object.as", type: npTypeIdx },
+          { op: "record.get", type: npTypeIdx, field: 0 }, // $brand
           { op: "i32.const", value: BUILTIN_BRAND_BASE },
           { op: "i32.sub" },
           { op: "local.tee", index: 2 },
@@ -151,17 +158,17 @@ export function* buildPrototypeBrandOffsetDefinition(d: PrototypeBrandOffsetReso
       const entryRefNull: ValType = { kind: "ref_null", typeIdx: types.propEntryTypeIdx };
       const eLocal = locals.length + 1; // params: 1 → locals start at 1
       locals.push({ name: "we", type: entryRefNull });
-      const slotValue = (): Instr[] => [
+      const slotValue = (): NeutralInstr[] => [
         { op: "local.get", index: eLocal },
-        { op: "ref.as_non_null" },
-        { op: "struct.get", typeIdx: types.propEntryTypeIdx, fieldIdx: ENTRY_VALUE },
+        { op: "object.non_null" },
+        { op: "record.get", type: types.propEntryTypeIdx, field: ENTRY_VALUE },
       ];
       const boxNum = d.wrapper!.boxNumber;
       const boxBool = d.wrapper!.boxBoolean;
       const literal = yield { kind: "wrapper-key" };
       if (literal.kind !== "wrapper-key") throw new Error("prototype classifier expected wrapper literal");
       const materialization = literal.materialization;
-      const wrapperKey: Instr[] =
+      const wrapperKey: NeutralInstr[] =
         materialization.kind === "global"
           ? [{ op: "global.get", index: materialization.globalIdx }]
           : [{ op: "call", funcIdx: materialization.funcIdx }];
@@ -170,43 +177,43 @@ export function* buildPrototypeBrandOffsetDefinition(d: PrototypeBrandOffsetReso
       remaining = response.resources;
       body.push(
         { op: "local.get", index: 1 },
-        { op: "ref.test", typeIdx: types.objectTypeIdx },
+        { op: "object.is", type: types.objectTypeIdx },
         {
           op: "if",
           blockType: { kind: "empty" },
           then: [
             { op: "local.get", index: 1 },
-            { op: "ref.cast", typeIdx: types.objectTypeIdx },
+            { op: "object.as", type: types.objectTypeIdx },
             ...wrapperKey,
-            { op: "extern.convert_any" },
+            { op: "value.from_object" },
             { op: "call", funcIdx: objFindIdx },
             { op: "local.set", index: eLocal },
             { op: "local.get", index: eLocal },
-            { op: "ref.is_null" },
+            { op: "object.is_null" },
             { op: "i32.eqz" },
             {
               op: "if",
               blockType: { kind: "empty" },
               then: [
                 ...slotValue(),
-                { op: "ref.test", typeIdx: anyStr },
+                { op: "object.is", type: anyStr },
                 { op: "if", blockType: { kind: "empty" }, then: ret(STRING_OFF) },
                 ...(boxNum >= 0
                   ? ([
                       ...slotValue(),
-                      { op: "ref.test", typeIdx: boxNum },
+                      { op: "object.is", type: boxNum },
                       ...slotValue(),
-                      { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+                      { op: "object.is", type: SMALL_INTEGER },
                       { op: "i32.or" },
                       { op: "if", blockType: { kind: "empty" }, then: ret(NUMBER_OFF) },
-                    ] satisfies Instr[])
+                    ] satisfies NeutralInstr[])
                   : []),
                 ...(boxBool >= 0
                   ? ([
                       ...slotValue(),
-                      { op: "ref.test", typeIdx: boxBool },
+                      { op: "object.is", type: boxBool },
                       { op: "if", blockType: { kind: "empty" }, then: ret(BOOLEAN_OFF) },
-                    ] satisfies Instr[])
+                    ] satisfies NeutralInstr[])
                   : []),
                 // (#6651 H5) …and the SYMBOL wrapper (`Object(sym)`, built by #6651
                 // I4). A `[[PrimitiveValue]]` slot holding the `$Symbol` carrier
@@ -225,9 +232,9 @@ export function* buildPrototypeBrandOffsetDefinition(d: PrototypeBrandOffsetReso
                 ...(remaining.symbolTypeIdx >= 0
                   ? ([
                       ...slotValue(),
-                      { op: "ref.test", typeIdx: remaining.symbolTypeIdx },
+                      { op: "object.is", type: remaining.symbolTypeIdx },
                       { op: "if", blockType: { kind: "empty" }, then: ret(SYMBOL_OFF) },
-                    ] satisfies Instr[])
+                    ] satisfies NeutralInstr[])
                   : []),
               ],
             },
@@ -257,14 +264,14 @@ export function* buildPrototypeBrandOffsetDefinition(d: PrototypeBrandOffsetReso
   if (remaining.mapTypeIdx >= 0) {
     body.push(
       { op: "local.get", index: 1 },
-      { op: "ref.test", typeIdx: remaining.mapTypeIdx },
+      { op: "object.is", type: remaining.mapTypeIdx },
       {
         op: "if",
         blockType: { kind: "empty" },
-        then: COLLECTION_KIND_OFFSETS.flatMap(([kind, off]): Instr[] => [
+        then: COLLECTION_KIND_OFFSETS.flatMap(([kind, off]): NeutralInstr[] => [
           { op: "local.get", index: 1 },
-          { op: "ref.cast", typeIdx: remaining.mapTypeIdx },
-          { op: "struct.get", typeIdx: remaining.mapTypeIdx, fieldIdx: MAP_KIND_FIELD },
+          { op: "object.as", type: remaining.mapTypeIdx },
+          { op: "record.get", type: remaining.mapTypeIdx, field: MAP_KIND_FIELD },
           { op: "i32.const", value: kind },
           { op: "i32.eq" },
           { op: "if", blockType: { kind: "empty" }, then: ret(off) },
@@ -292,7 +299,7 @@ export function* buildPrototypeBrandOffsetDefinition(d: PrototypeBrandOffsetReso
   // and i31 is claimed by Number (a boxed boolean is never an i31 here).
   body.push(...testArm(remaining.boxBooleanTypeIdx >= 0 ? remaining.boxBooleanTypeIdx : undefined, BOOLEAN_OFF));
   body.push(...testArm(remaining.boxNumberTypeIdx >= 0 ? remaining.boxNumberTypeIdx : undefined, NUMBER_OFF));
-  body.push(...testArm(I31_HEAP_TYPE, NUMBER_OFF));
+  body.push(...testArm(SMALL_INTEGER, NUMBER_OFF));
   body.push(...testArm(remaining.anyStringTypeIdx >= 0 ? remaining.anyStringTypeIdx : undefined, STRING_OFF));
   // (#6651 V10a) …and the bare `$Symbol` carrier (`__box_symbol`): §6.2.4.8
   // GetValue ToObject(symbol) starts the walk at %Symbol.prototype%, so
@@ -319,7 +326,11 @@ export function* buildPrototypeBrandOffsetDefinition(d: PrototypeBrandOffsetReso
 }
 
 /** Keep the original receiver separately from the key and its classified prototype offset. */
-export function buildPrototypeReceiverConsultBody(kind: "has" | "get", brandOffset: number, consult: number): Instr[] {
+export function buildPrototypeReceiverConsultBody(
+  kind: "has" | "get",
+  brandOffset: number,
+  consult: number,
+): NeutralInstr[] {
   return [
     ...(kind === "get" ? [{ op: "local.get" as const, index: 0 }] : []),
     { op: "local.get", index: 1 },

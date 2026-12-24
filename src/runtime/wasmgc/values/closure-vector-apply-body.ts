@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { ArgumentVectorLayout } from "./argument-vector-bodies.js";
 import type { ClosureInvocationLayout } from "./closure-invocation-types.js";
 import { buildClosureFuncrefExtraction, buildClosureMethodCallBody } from "./closure-invocation-bodies.js";
@@ -24,7 +25,7 @@ function argumentState(
   data: number,
   inputArrayTypeIdx: number,
   extras: number,
-): Instr[] {
+): NeutralInstr[] {
   return [
     { op: "local.get", index: length },
     { op: "i32.const", value: formalCount },
@@ -46,26 +47,26 @@ function argumentState(
         { op: "local.get", index: length },
         { op: "i32.const", value: formalCount },
         { op: "i32.sub" },
-        { op: "array.new_default", typeIdx: state.extrasArrTypeIdx },
+        { op: "sequence.new_default", type: state.extrasArrTypeIdx },
         { op: "local.set", index: extras },
         { op: "local.get", index: extras },
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         { op: "i32.const", value: 0 },
         { op: "local.get", index: data },
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         { op: "i32.const", value: formalCount },
         { op: "local.get", index: length },
         { op: "i32.const", value: formalCount },
         { op: "i32.sub" },
-        { op: "array.copy", dstTypeIdx: state.extrasArrTypeIdx, srcTypeIdx: inputArrayTypeIdx },
+        { op: "sequence.copy", to: state.extrasArrTypeIdx, from: inputArrayTypeIdx },
         { op: "local.get", index: length },
         { op: "i32.const", value: formalCount },
         { op: "i32.sub" },
         { op: "local.get", index: extras },
-        { op: "ref.as_non_null" },
-        { op: "struct.new", typeIdx: state.extrasVecTypeIdx },
+        { op: "object.non_null" },
+        { op: "record.new", type: state.extrasVecTypeIdx },
       ],
-      else: [{ op: "ref.null", typeIdx: state.extrasVecTypeIdx }],
+      else: [{ op: "object.null", type: state.extrasVecTypeIdx }],
     },
     { op: "global.set", index: state.extrasArgv },
   ];
@@ -90,15 +91,15 @@ export function buildNativeClosureVectorApplyDefinition(
   state: ClosureInvocationState,
   failure: ClosureInvocationFailure,
   input: ClosureVectorApplyInput,
-): { readonly locals: LocalDef[]; readonly body: Instr[] } {
+): { readonly locals: LocalDef[]; readonly body: NeutralInstr[] } {
   const [vectorTypeIdx, arrayTypeIdx] =
     input.kind === "typed"
       ? [input.vectorTypeIdx, input.arrayTypeIdx]
       : [input.vector.objVecTypeIdx, input.vector.objVecArrTypeIdx];
-  const vector: Instr[] =
+  const vector: NeutralInstr[] =
     input.kind === "typed"
       ? [{ op: "local.get", index: 2 }]
-      : [{ op: "local.get", index: 2 }, { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: vectorTypeIdx }];
+      : [{ op: "local.get", index: 2 }, { op: "value.to_object" }, { op: "object.as", type: vectorTypeIdx }];
   const anyLocal = 3,
     funcLocal = 4,
     length = 5,
@@ -132,11 +133,11 @@ export function buildNativeClosureVectorApplyDefinition(
     );
     call.push(...buildClosureResultBody(entry.result));
     dispatch = [
-      ...buildNativeClosureMethodMatch(entry, anyLocal, funcLocal, argumentLocals),
+      ...buildNativeClosureMethodMatch(entry, funcLocal, argumentLocals),
       { op: "if", blockType: { kind: "val", type: { kind: "externref" } }, then: call, else: dispatch },
     ];
   }
-  const readArguments = argumentLocals.flatMap((local, index): Instr[] => [
+  const readArguments = argumentLocals.flatMap((local, index): NeutralInstr[] => [
     { op: "local.get", index: length },
     { op: "i32.const", value: index },
     { op: "i32.gt_u" },
@@ -145,11 +146,11 @@ export function buildNativeClosureVectorApplyDefinition(
       blockType: { kind: "val", type: { kind: "externref" } },
       then: [
         { op: "local.get", index: data },
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         { op: "i32.const", value: index },
-        { op: "array.get", typeIdx: arrayTypeIdx },
+        { op: "sequence.get", type: arrayTypeIdx },
       ],
-      else: [{ op: "global.get", index: state.undefinedGlobal }, { op: "extern.convert_any" }],
+      else: [{ op: "global.get", index: state.undefinedGlobal }, { op: "value.from_object" }],
     },
     { op: "local.set", index: local },
   ]);
@@ -168,11 +169,11 @@ export function buildNativeClosureVectorApplyDefinition(
     ],
     body: buildClosureInvocationBoundary(state, failure.exceptionTag, slots, [
       ...(state.receiverPolicy === "exact"
-        ? [{ op: "local.get", index: 1 } as Instr]
+        ? [{ op: "local.get", index: 1 } as NeutralInstr]
         : buildInstallableClosureReceiver(1, state.anyValueTypeIdx)),
       { op: "global.set", index: state.currentThis },
       ...structuredClone(vector),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       {
         op: "if",
         blockType: { kind: "empty" },
@@ -182,18 +183,18 @@ export function buildNativeClosureVectorApplyDefinition(
         ],
         else: [
           ...structuredClone(vector),
-          { op: "ref.as_non_null" },
-          { op: "struct.get", typeIdx: vectorTypeIdx, fieldIdx: 0 },
+          { op: "object.non_null" },
+          { op: "record.get", type: vectorTypeIdx, field: 0 },
           { op: "local.set", index: length },
           ...structuredClone(vector),
-          { op: "ref.as_non_null" },
-          { op: "struct.get", typeIdx: vectorTypeIdx, fieldIdx: 1 },
+          { op: "object.non_null" },
+          { op: "record.get", type: vectorTypeIdx, field: 1 },
           { op: "local.set", index: data },
         ],
       },
       ...readArguments,
       { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
+      { op: "value.to_object" },
       { op: "local.set", index: anyLocal },
       ...buildClosureFuncrefExtraction(layout, entries, anyLocal, funcLocal),
       ...dispatch,

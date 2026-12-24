@@ -5,25 +5,45 @@
  * the dynamic value at entry, and the provenance counts every `var` of such a name as the dynamic value, so both ask
  * here.
  */
+import { irDynamic, irVal } from "../nodes.js";
 import { ts, forEachChild } from "../../ts-api.js";
-import { updatedIdentifier, identifierValueSymbol, skipOuterExpressions } from "../../shared/binding-writes.js";
+import {
+  assignedIdentifier,
+  updatedIdentifier,
+  identifierValueSymbol,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
+import { isInitializerCode } from "../../shared/class-syntax.js";
 import { isSimpleParameterList, isStrictContext } from "../../shared/is-strict-function.js";
 import {
   isForOfVarHeadList,
   isInWithBody,
   isVarDeclarationList,
+  namesSimpleCatchParameter,
   withBodyReferenceSymbol,
 } from "../../shared/var-declaration-lists.js";
-import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
-import { argumentsUsePlan, collectPatternBindingNames, mappedArgumentNames } from "../analysis/ast-scope.js";
+import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/destructuring-pattern-shape.js";
+import {
+  argumentsUsePlan,
+  collectPatternBindingNames,
+  mappedArgumentNames,
+  rebindsStableArguments,
+} from "../analysis/ast-scope.js";
 import { patternLeaves } from "../bindings/binding-pattern-plan.js";
 import { isUndefinedCompareOperand } from "../analysis/operand-admissibility.js";
 import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "../from-ast.js";
-import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
+import type { InPlaceResolver } from "./in-place-callback.js";
+import { enclosingFunction, enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
 import type { ObjectEnvironment } from "../lowering/object-environment.js";
+import { parametersOf, type VarScope } from "../../shared/var-scopes.js";
 
+/**
+ * The binding in `scope` that a `var` declarator writes where it stands: its function's var ({@link bodyVarBinding}), or
+ * (#8299, B.3.5) the simple catch parameter of the same name around it, a slot no function body marks. Not for
+ * `arguments`: its `var` names the function's arguments object, and that declaration keeps its refusal.
+ */
 export function matchingVarBinding(
   declaration: ts.VariableDeclaration,
   scope: ReadonlyMap<string, ScopeBinding>,
@@ -32,8 +52,23 @@ export function matchingVarBinding(
   if (!ts.isIdentifier(name) || !ts.isVariableDeclarationList(parent) || !isVarDeclarationList(parent))
     return undefined;
   const binding = scope.get(name.text);
+  return (
+    bodyVarBinding(binding, enclosingFunctionBody(declaration)) ??
+    (name.text !== "arguments" && namesSimpleCatchParameter(name) ? bodyVarBinding(binding, undefined) : undefined)
+  );
+}
+
+/**
+ * `binding` when `body`'s function made it its own `var` (`bodyVar`): a hoisted name's cell or slot, a mapped formal's
+ * cell, or (#8269) an arguments object the body rebinds. A `var` of the name writes it; hoisting keeps it. With `body`
+ * undefined (a script's `var`), any local, slot or mapped formal no function body marks.
+ */
+export function bodyVarBinding(
+  binding: ScopeBinding | undefined,
+  body: ts.Node | undefined,
+): Extract<ScopeBinding, { kind: "local" | "slot" | "mappedParameter" }> | undefined {
   return (binding?.kind === "local" || binding?.kind === "slot" || binding?.kind === "mappedParameter") &&
-    binding.bodyVar === enclosingFunctionBody(declaration)
+    binding.bodyVar === body
     ? binding
     : undefined;
 }
@@ -110,17 +145,17 @@ export function declaresOverNonSimpleParameters(
 /** Parameter bindings and admitted function declarations established at the body's entry. */
 export function functionEntry(
   body: ts.Block,
-  resolver: Pick<IrFromAstResolver, "dynamicClosureSignature"> | undefined,
+  resolver: (Pick<IrFromAstResolver, "dynamicClosureSignature"> & InPlaceResolver) | undefined,
   checker: ts.TypeChecker,
 ) {
   const declarations = body.statements.filter(
     (statement): statement is ts.FunctionDeclaration =>
       isFunctionLocalDeclaration(statement) && resolver?.dynamicClosureSignature?.(statement) !== undefined,
   );
-  const formals = (body.parent as ts.FunctionLikeDeclaration).parameters;
+  const formals = parametersOf(body.parent as VarScope);
   const parameters = parameterNames(formals);
   const overlapsNonSimpleParameters = declaresOverNonSimpleParameters(formals, declarations);
-  const names = new Map(hoistedBodyNames(body, checker));
+  const names = new Map(hoistedBodyNames(body, checker, resolver));
   // A var retains the incoming binding. A hoisted function initializes that name before the body runs.
   for (const name of parameters) names.delete(name);
   for (const declaration of declarations) names.set(declaration.name!.text, "cell");
@@ -152,8 +187,15 @@ export function alreadyHoistedStatements(
 export type CapturedBinding = ts.VariableDeclaration | ts.ParameterDeclaration;
 
 interface BodyBindings {
-  readonly names: ReadonlyMap<string, HoistedStorage>;
-  readonly captured: ReadonlySet<CapturedBinding>;
+  readonly hoisted: ReadonlySet<string>;
+  /** Where functions inside the body name something, by that name, and where they name one of its bindings. */
+  readonly namedInFunction: ReadonlyMap<string, readonly ts.Identifier[]>;
+  readonly sharedBindings: ReadonlyMap<CapturedBinding, readonly ts.Identifier[]>;
+  /**
+   * (#8269) The names whose `var` is the binding the function's entry made before the body's hoisting: `arguments`
+   * where the entry builds the object the body rebinds (`rebindsStableArguments`).
+   */
+  readonly entryBound: ReadonlySet<string>;
 }
 
 const analysed = new WeakMap<ts.Block, BodyBindings>();
@@ -166,8 +208,28 @@ const analysed = new WeakMap<ts.Block, BodyBindings>();
  * `var`, and (#8135) so does a `with` body's initializer, through the object Environment Records past which the
  * `var` is bound. Analysed once per body.
  */
-export function hoistedBodyNames(body: ts.Block, checker: ts.TypeChecker): ReadonlyMap<string, HoistedStorage> {
-  return bodyBindings(body, checker).names;
+export function hoistedBodyNames(
+  body: ts.Block,
+  checker: ts.TypeChecker,
+  resolver?: InPlaceResolver,
+): ReadonlyMap<string, HoistedStorage> {
+  const { hoisted, namedInFunction } = bodyBindings(body, checker);
+  const storageOf = (name: string): HoistedStorage =>
+    areCaptures(namedInFunction.get(name), body, resolver) ? "cell" : "slot";
+  return new Map([...hoisted].map((name) => [name, storageOf(name)]));
+}
+
+/** One of `references`, which functions inside `body` make, is in a function that runs later than where it stands. */
+function areCaptures(
+  references: readonly ts.Identifier[] | undefined,
+  body: ts.Block,
+  resolver: InPlaceResolver | undefined,
+): boolean {
+  const isCapture = (node: ts.Node): boolean => {
+    const fn = enclosingFunction(node)!;
+    return fn.body !== body && (resolver?.numberVectors?.isInPlace(fn) !== true || isCapture(fn));
+  };
+  return references?.some(isCapture) === true;
 }
 
 /**
@@ -176,9 +238,14 @@ export function hoistedBodyNames(body: ts.Block, checker: ts.TypeChecker): Reado
  * written) and a loop head's `let` (whose per-iteration copies are not modelled) have none: a closure writing such a
  * binding refuses. A `var`'s cell is a hoisted name (`hoistedBodyNames`).
  */
-export function sharesCell(declaration: CapturedBinding, checker: ts.TypeChecker): boolean {
+export function sharesCell(
+  declaration: CapturedBinding,
+  checker: ts.TypeChecker,
+  resolver: InPlaceResolver | undefined,
+): boolean {
   const body = enclosingFunctionBody(declaration);
-  return body !== undefined && ts.isBlock(body) && bodyBindings(body, checker).captured.has(declaration);
+  if (body === undefined || !ts.isBlock(body)) return false;
+  return areCaptures(bodyBindings(body, checker).sharedBindings.get(declaration), body, resolver);
 }
 
 function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
@@ -186,8 +253,8 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
   if (known !== undefined) return known;
   const declarations = new Map<ts.Symbol, ts.VariableDeclaration[]>();
   const references = new Map<ts.Symbol, ts.Identifier[]>();
-  const readByFunction = new Set<ts.Symbol>();
-  const namedInFunction = new Set<string>();
+  const readByFunction = new Map<ts.Symbol, ts.Identifier[]>();
+  const namedInFunction = new Map<string, ts.Identifier[]>();
   const hoisted = new Set<string>();
   const exits = new Map<ts.Block, ts.Statement | undefined>();
   const add = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
@@ -199,9 +266,9 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
     const symbol = ts.isIdentifier(node) ? identifierValueSymbol(checker, node) : undefined;
     if (symbol !== undefined) {
       add(references, symbol, node as ts.Identifier);
-      if (inFunction) readByFunction.add(symbol);
+      if (inFunction) add(readByFunction, symbol, node as ts.Identifier);
     }
-    if (ts.isIdentifier(node) && inFunction && !isOwnName(node)) namedInFunction.add(node.text);
+    if (ts.isIdentifier(node) && inFunction && !isOwnName(node)) add(namedInFunction, node.text, node);
     for (const name of bodyVarNames(node, body)) {
       // A suffix initializer never runs, but FunctionDeclarationInstantiation still creates its binding.
       const block = node.parent.parent.parent;
@@ -216,7 +283,7 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
     }
     if (ts.isFunctionDeclaration(node) && enclosingFunctionBody(node) === body && annexBApplies(node))
       hoisted.add(node.name!.text);
-    ts.forEachChild(node, (child) => visit(child, inFunction || ts.isFunctionLike(node)));
+    ts.forEachChild(node, (child) => visit(child, inFunction || ts.isFunctionLike(node) || isInitializerCode(child)));
   };
   ts.forEachChild(body, (child) => visit(child, false));
   for (const [symbol, declared] of declarations) {
@@ -229,11 +296,13 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
     )
       hoisted.add(symbol.name);
   }
-  const names = new Map([...hoisted].map((name) => [name, namedInFunction.has(name) ? "cell" : "slot"] as const));
-  const captured = new Set(
-    [...readByFunction].flatMap((symbol) => (symbol.declarations ?? []).filter((d) => isCellBinding(d, body))),
+  const sharedBindings = new Map(
+    [...readByFunction].flatMap(([symbol, readers]) =>
+      (symbol.declarations ?? []).filter((d) => isCellBinding(d, body)).map((d) => [d, readers] as const),
+    ),
   );
-  const bindings = { names, captured };
+  const entryBound = new Set(rebindsStableArguments(body.parent) ? ["arguments"] : []);
+  const bindings = { hoisted, namedInFunction, sharedBindings, entryBound };
   analysed.set(body, bindings);
   return bindings;
 }
@@ -259,12 +328,9 @@ function isOwnName(identifier: ts.Identifier): boolean {
 /** A `var` declaration whose function body binds its name at entry: the provenance's dynamic local. */
 export function isHoistedVar(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
   const body = enclosingFunctionBody(declaration);
-  return (
-    body !== undefined &&
-    ts.isBlock(body) &&
-    isBodyVar(declaration, body) &&
-    hoistedBodyNames(body, checker).has(declaration.name.text)
-  );
+  if (body === undefined || !ts.isBlock(body) || !isBodyVar(declaration, body)) return false;
+  const { hoisted, entryBound } = bodyBindings(body, checker);
+  return hoisted.has(declaration.name.text) || entryBound.has(declaration.name.text);
 }
 
 /** The names a `var` declarator of `body`'s function binds: its plain name, or (#8115) a for-of head pattern's leaves. */
@@ -393,7 +459,7 @@ export function functionMutations(
     "unselected" | "functionCodeStrict" | "checker" | "resolver" | "constructorInitClassShape"
   >,
 ) {
-  const mutatedLets = collectMutatedLetNames(fn.body, options.unselected);
+  const mutatedLets = collectMutatedLetNames(fn.body, options.unselected, options.resolver);
   const mapped = new Set<string>();
   // (#7926) Only a simple parameter list's arguments object is mapped (`argumentsUnmapped`).
   if (
@@ -417,7 +483,7 @@ export function functionMutations(
       if (objectMapped && objectMapped.has(name)) return false;
       if (!mapped.has(name) && !mutatedLets.has(name)) return false;
       const inCell = mapped.has(name) || hoistedBody;
-      return !inCell || !options.checker || !sharesCell(parameter, options.checker);
+      return !inCell || !options.checker || !sharesCell(parameter, options.checker, options.resolver);
     },
   };
 }
@@ -445,10 +511,15 @@ export function isDynamicForInBinding(binding: ScopeBinding): boolean {
 }
 
 /**
- * Locals and parameters explicitly assigned within this body, excluding nested functions. (#7377, #8113) On the
- * Prepared lane also a for-in head's name and a for-of head's or an assignment pattern's target names.
+ * Locals and parameters explicitly assigned within this body, excluding nested functions but (#8537) for those lowered
+ * in place. (#7377, #8113) On the Prepared lane also a for-in head's name and a for-of head's or an assignment pattern's
+ * target names.
  */
-export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepared = false): Set<string> {
+export function collectMutatedLetNames(
+  body: ts.ConciseBody | undefined,
+  prepared = false,
+  resolver?: InPlaceResolver,
+): Set<string> {
   const writes = new Set<string>();
   if (!body) return writes;
   const visit = (node: ts.Node): void => {
@@ -456,28 +527,25 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
     // scope. The outer `mutatedLets` only governs outer-scope `let`s.
     if (
       ts.isFunctionDeclaration(node) ||
-      ts.isFunctionExpression(node) ||
-      ts.isArrowFunction(node) ||
-      ts.isMethodDeclaration(node)
+      ts.isMethodDeclaration(node) ||
+      ((ts.isFunctionExpression(node) || ts.isArrowFunction(node)) && !resolver?.numberVectors?.isInPlace(node)) ||
+      // (#8329) A class's constructor and accessors are closures as its methods are.
+      (prepared && ts.isClassElement(node) && ts.isFunctionLike(node)) ||
+      // (#8336) So is the code of an initializer.
+      (prepared && node !== body && isInitializerCode(node))
     ) {
       return;
     }
-    if (prepared && ts.isForInStatement(node)) {
-      const head = node.initializer;
-      if (ts.isIdentifier(head)) writes.add(head.text);
-      else if (ts.isVariableDeclarationList(head) && isVarDeclarationList(head)) {
-        const name = head.declarations[0]?.name;
-        if (name && ts.isIdentifier(name)) writes.add(name.text);
-      }
-    }
-    if (prepared && ts.isIdentifier(node) && isAssignedByPatternOrForOfHead(node)) writes.add(node.text);
+    if (prepared && ts.isIdentifier(node) && (isForInHeadName(node) || isAssignedByPatternOrForOfHead(node)))
+      writes.add(node.text);
     if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
       if (
         op === ts.SyntaxKind.EqualsToken ||
         (op >= ts.SyntaxKind.PlusEqualsToken && op <= ts.SyntaxKind.CaretEqualsToken)
       ) {
-        if (ts.isIdentifier(node.left)) writes.add(node.left.text);
+        const target = assignedIdentifier(node);
+        if (target) writes.add(target.text);
       }
     }
     if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
@@ -488,4 +556,26 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
   };
   visit(body);
   return writes;
+}
+
+/** (#8282) The simple catch binding hides the body var for ordinary reads and writes.
+ * Preserve the original target through nested catches for Annex B copies only. */
+export function catchParameterSlot(
+  hidden: ScopeBinding | undefined,
+  payloadSlot: number,
+  carrier: boolean,
+): ScopeBinding {
+  const catchBodyVar =
+    hidden?.kind === "slot" && hidden.catchBodyVar
+      ? hidden.catchBodyVar
+      : (hidden?.kind === "slot" || hidden?.kind === "local") && hidden.bodyVar
+        ? hidden
+        : undefined;
+  return {
+    ...(catchBodyVar ? { catchBodyVar } : {}),
+    kind: "slot",
+    slotIndex: payloadSlot,
+    type: irVal({ kind: "externref" }),
+    ...(carrier ? { asType: irDynamic() } : {}),
+  };
 }

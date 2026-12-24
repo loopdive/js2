@@ -6,7 +6,7 @@ import type {
   GlobalReservation,
   FunctionReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   createStringDataType,
   createAnyStringShape,
@@ -243,7 +243,11 @@ interface LiteralOwner {
   readonly utf8Storage: boolean;
   readonly requestedByKey: ReadonlyMap<string, NativeStringLiteralBinding>;
   readonly firstByText: ReadonlyMap<string, NativeStringLiteralBinding>;
-  readonly globals: readonly { readonly cacheKey: string; readonly token: GlobalReservation; readonly init: Instr[] }[];
+  readonly globals: readonly {
+    readonly cacheKey: string;
+    readonly token: GlobalReservation;
+    readonly init: NeutralInstr[];
+  }[];
   readonly functions: readonly {
     readonly token: FunctionReservation;
     readonly cacheKey: string;
@@ -328,7 +332,7 @@ export function reserveNativeStringLiteralResources(
     return plan;
   });
   const key = (role: string) => `${requirements.key}:${role}`;
-  const globals: { cacheKey: string; token: GlobalReservation; init: Instr[] }[] = [];
+  const globals: { cacheKey: string; token: GlobalReservation; init: NeutralInstr[] }[] = [];
   const functions: {
     cacheKey: string;
     token: FunctionReservation;
@@ -433,7 +437,7 @@ export function nativeStringLiteralInstrs(
   tx: PhysicalModuleReservations,
   pack: NativeStringLiteralReservations,
   text: string,
-): Instr[] {
+): NeutralInstr[] {
   const token = requireNativeStringLiteral(tx, pack, text);
   return [
     token.kind === "global"
@@ -466,7 +470,7 @@ export function fillNativeStringLiteralResources(
   tx.physicalIndices(pack.types);
   for (const row of owner.globals) tx.fillGlobal(row.token, row.init);
   for (const row of owner.functions) {
-    tx.fillGlobal(row.flatGlobal, [{ op: "ref.null", typeIdx: pack.layout.nativeStrTypeIdx }]);
+    tx.fillGlobal(row.flatGlobal, [{ op: "object.null", type: pack.layout.nativeStrTypeIdx }]);
     tx.fillFunction(
       row.token,
       buildOversizedNativeStringFlat(

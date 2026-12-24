@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { updatedIdentifier } from "../../shared/binding-writes.js";
+import { assignedIdentifier, updatedIdentifier } from "../../shared/binding-writes.js";
+import { isConstantDeclarationList } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 
 /**
@@ -26,7 +27,7 @@ export function collectDynamicStringLocalWidening(
   const candidates = new Map<string, ts.VariableDeclaration>();
   for (const statement of fn.body.statements) {
     if (!ts.isVariableStatement(statement)) continue;
-    if ((statement.declarationList.flags & ts.NodeFlags.Const) !== 0) continue;
+    if (isConstantDeclarationList(statement.declarationList)) continue;
     for (const declaration of statement.declarationList.declarations) {
       if (
         ts.isIdentifier(declaration.name) &&
@@ -63,23 +64,25 @@ export function collectDynamicStringLocalWidening(
 
   const visit = (node: ts.Node, parent?: ts.Node): void => {
     if (node !== fn.body && ts.isFunctionLike(node)) return;
+    const assigned = ts.isBinaryExpression(node) ? assignedIdentifier(node) : undefined;
     if (
       ts.isBinaryExpression(node) &&
+      assigned &&
       assignmentOperators.has(node.operatorToken.kind) &&
-      ts.isIdentifier(node.left) &&
-      candidates.has(node.left.text)
+      candidates.has(assigned.text)
     ) {
+      const { text } = assigned;
       if (
         node.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
         !parent ||
         !ts.isExpressionStatement(parent) ||
         parent.expression !== node
       ) {
-        invalid.add(node.left.text);
+        invalid.add(text);
       } else {
-        const list = writes.get(node.left.text);
+        const list = writes.get(text);
         if (list) list.push(node.right);
-        else writes.set(node.left.text, [node.right]);
+        else writes.set(text, [node.right]);
       }
     } else if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
       const target = updatedIdentifier(node);
@@ -164,7 +167,7 @@ export function widensLocalToDynamic(
   resolver: CarrierLocalResolver | undefined,
   widenedStringLocals?: ReadonlySet<string>,
 ): boolean {
-  if ((declaration.parent.flags & ts.NodeFlags.Const) !== 0) return false;
+  if (isConstantDeclarationList(declaration.parent as ts.VariableDeclarationList)) return false;
   return (
     (ts.isIdentifier(declaration.name) && widenedStringLocals?.has(declaration.name.text) === true) ||
     (!declaration.type && resolver?.localNeedsDynamicCarrier?.(declaration) === true)

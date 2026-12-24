@@ -16,12 +16,12 @@ import {
   type AbstractFunction,
   type PromiseAbstractFunction,
 } from "../../shared/contracts/promise-members.js";
-import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_BIND } from "../core/closure-invocation-callables.js";
+import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { seedBoundFunction } from "./dynamic-function-methods.js";
+import { anonymousBuiltin } from "./dynamic-function-methods.js";
 import {
   argumentCount,
   argumentOf,
@@ -31,6 +31,7 @@ import {
   realmCall,
   vectorOf,
 } from "./dynamic-realm-calls.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** A thenable job's kind: no settled state, so no reaction job's. */
@@ -59,18 +60,8 @@ export function promiseFunction(
   state: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {
-  const { id, length } = typeof kind === "string" ? PROMISE_ABSTRACT_FUNCTIONS[kind] : kind;
-  const [absent, target, bindings, name, nameValue, count] = Array.from({ length: 6 }, b.fresh);
-  return [
-    b.intrinsic(instr, "js.value.undefined", [], absent),
-    ...b.realmIntrinsic(id, target),
-    ...vectorOf(b, [absent, ...state], bindings),
-    closureCall(IR_CLOSURE_BIND, [target, bindings], result),
-    b.text("", name),
-    carried(name, nameValue),
-    numberConst(length, count),
-    ...seedBoundFunction(b, result, nameValue, count),
-  ];
+  const builtin = typeof kind === "string" ? PROMISE_ABSTRACT_FUNCTIONS[kind] : kind;
+  return anonymousBuiltin(b, instr, builtin, state, result);
 }
 
 /**
@@ -159,6 +150,30 @@ export function callWith(b: ObjectStaticBuilders, instr: IrInstr, fn: IrValueId,
 }
 
 /**
+ * The settling of a completion by a pair of resolving functions: which of them is called, and with what, is recorded
+ * while the completion is caught, and `call` makes that one call after it, so a throw of the function is not caught.
+ */
+export function settlement(b: ObjectStaticBuilders, instr: IrInstr, resolve: IrValueId, reject: IrValueId) {
+  const settler = b.slot("promise settler", { kind: "externref" });
+  const settled = b.slot("promise settled value", { kind: "externref" });
+  const [outcome, fn, value] = [b.fresh(), b.fresh(), b.fresh()];
+  const recorded = (with_: IrValueId, argument: IrValueId): IrInstr[] => [
+    writeSlot(settler, with_),
+    writeSlot(settled, argument),
+  ];
+  return {
+    fulfilled: (argument: IrValueId) => recorded(resolve, argument),
+    rejected: (argument: IrValueId) => recorded(reject, argument),
+    /** What `run` answers fulfills and what it throws rejects. */
+    completed: (run: Arm): IrInstr =>
+      attempt(b, "promise completion error", [...run(outcome), ...recorded(resolve, outcome)], (error) =>
+        recorded(reject, error),
+      ),
+    call: [readSlot(settler, fn, CARRIER), readSlot(settled, value, CARRIER), ...callWith(b, instr, fn, value)],
+  };
+}
+
+/**
  * NewPromiseReactionJob's job (§27.2.2.1) of a promise settled in the f64 `state`: the handler's result resolves the
  * derived promise and its throw rejects it; without a handler the argument passes through, fulfilling or rejecting as
  * the promise settled. Either way one resolving function is called once, after the handler, where the reaction has a
@@ -167,21 +182,12 @@ export function callWith(b: ObjectStaticBuilders, instr: IrInstr, fn: IrValueId,
 function reactionJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId, state: IrValueId): IrInstr[] {
   const [reaction, argument] = [argumentOf(b, job, 1), argumentOf(b, job, 2)];
   const [resolve, reject] = [argumentOf(b, reaction.value, 0), argumentOf(b, reaction.value, 1)];
-  const [offset, position, handler, fulfilled, isFulfilled, absent, outcome, fn, result] = Array.from(
-    { length: 9 },
-    b.fresh,
-  );
-  const settler = b.slot("promise job settler", { kind: "externref" });
-  const settled = b.slot("promise job value", { kind: "externref" });
-  const settleWith = (with_: IrValueId, value: IrValueId): IrInstr[] => [
-    writeSlot(settler, with_),
-    writeSlot(settled, value),
-  ];
+  const [offset, position, handler, fulfilled, isFulfilled, absent] = Array.from({ length: 6 }, b.fresh);
+  const settle = settlement(b, instr, resolve.value, reject.value);
   const unhandled = b.holds(instr, handler, ["undefined"]);
-  const settle = callWith(b, instr, fn, result);
   // (#8333) Only an Await's reaction has no capability, so only a program with an async function or generator asks.
   const awaits = holdsFamily(b.program, "asyncFunction") || holdsFamily(b.program, "asyncGenerator");
-  const withoutCapability = awaits ? b.holds(instr, fn, ["undefined"]) : undefined;
+  const withoutCapability = awaits ? b.holds(instr, resolve.value, ["undefined"]) : undefined;
   return [
     ...reaction.instrs,
     ...argument.instrs,
@@ -196,24 +202,16 @@ function reactionJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId, st
       [
         numberConst(PROMISE_STATE.fulfilled, fulfilled),
         { kind: "binary", op: "f64.eq", lhs: state, rhs: fulfilled, result: isFulfilled, resultType: BOOLEAN },
-        statementIf(isFulfilled, settleWith(resolve.value, argument.value), settleWith(reject.value, argument.value)),
+        statementIf(isFulfilled, settle.fulfilled(argument.value), settle.rejected(argument.value)),
       ],
       [
         b.intrinsic(instr, "js.value.undefined", [], absent),
-        attempt(
-          b,
-          "promise handler error",
-          [
-            ...callbackCall(b, instr, CALLER, handler, absent, [argument.value], outcome),
-            ...settleWith(resolve.value, outcome),
-          ],
-          (error) => settleWith(reject.value, error),
-        ),
+        settle.completed((r) => callbackCall(b, instr, CALLER, handler, absent, [argument.value], r)),
       ],
     ),
-    readSlot(settler, fn, CARRIER),
-    readSlot(settled, result, CARRIER),
-    ...(withoutCapability ? [...withoutCapability.instrs, statementIf(withoutCapability.cond, [], settle)] : settle),
+    ...(withoutCapability
+      ? [...withoutCapability.instrs, statementIf(withoutCapability.cond, [], settle.call)]
+      : settle.call),
   ];
 }
 

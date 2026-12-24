@@ -29,9 +29,10 @@
 //   node scripts/auto-park-merge-group-failure.mjs <run-id>
 //     Reads the run, maps gh-readonly-queue/main/pr-<N>-<sha> -> PR N, checks
 //     for a genuinely-failed job, and parks PR N. Requires `gh` authenticated
-//     with pull-requests:write, issues:write, actions:read (GITHUB_TOKEN is
-//     sufficient; queue enforcement is called directly and never depends on a
-//     downstream labeled-event workflow).
+//     with pull-requests:write, issues:write, actions:read. GITHUB_TOKEN may
+//     not remove a queue entry (#8798), so QUEUE_TOKEN carries the App token
+//     for that; it is called directly and never depends on a downstream
+//     labeled-event workflow.
 //   node scripts/auto-park-merge-group-failure.mjs --self-check
 //     Runs the pure-logic unit checks (branch parse + real-vs-cancellation
 //     classification) with no network access and exits non-zero on failure.
@@ -48,8 +49,12 @@ const MARKER = "<!-- auto-park-bot:merge-group-failure -->";
 
 // IMPORTANT: invoke gh via execFileSync with an ARG ARRAY (never a shell
 // string) — args bypass the shell so refs/SHAs with special chars are safe.
-function gh(args) {
-  return execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+function gh(args, token = process.env.GH_TOKEN) {
+  return execFileSync("gh", args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, ...(token && { GH_TOKEN: token }) },
+  });
 }
 function ghMaybe(args) {
   try {
@@ -99,23 +104,18 @@ export function baseShaFromQueueBranch(branch) {
 // stacks one merge commit per entry on top of the base, so the commit subjects
 // in `base..head` name each member PR. Both merge-commit and squash-commit
 // subject shapes are recognised so this does not silently under-park if the
-// repo's merge method ever changes.
+// repo's merge method ever changes. (#8545) The range also holds the PR's own
+// commits, and those end in `(#N)` with N an ISSUE id, which can be the number
+// of an unrelated PR: with merge commits present, only they name members.
 //
 // Pure so --self-check can exercise it without network.
 export function prNumbersFromCommitSubjects(subjects) {
-  const found = [];
-  for (const raw of subjects || []) {
-    if (typeof raw !== "string") continue;
-    const subject = raw.split("\n", 1)[0];
-    // `Merge pull request #N from owner/branch` (merge-commit method)
-    // `some title (#N)` (squash method)
-    const m = subject.match(/^Merge pull request #(\d+)\b/) || subject.match(/\(#(\d+)\)\s*$/);
-    if (m) {
-      const n = Number(m[1]);
-      if (!found.includes(n)) found.push(n);
-    }
-  }
-  return found;
+  const lines = (subjects || []).filter((s) => typeof s === "string").map((s) => s.split("\n", 1)[0]);
+  const numbers = (pattern) => [...new Set(lines.flatMap((line) => line.match(pattern)?.[1] ?? []).map(Number))];
+  // `Merge pull request #N from owner/branch` (merge-commit method)
+  const merged = numbers(/^Merge pull request #(\d+)\b/);
+  // `some title (#N)` (squash method)
+  return merged.length > 0 ? merged : numbers(/\(#(\d+)\)\s*$/);
 }
 
 // INFRA steps — a failure HERE says nothing about the merged state's health.
@@ -228,6 +228,30 @@ function isForwardingStep(name) {
   return typeof name === "string" && FORWARDING_STEPS.some((re) => re.test(name.trim()));
 }
 
+// (#8545) The queue builds an entry on top of the entries before it. While that
+// base is not on main, a red run can repeat a predecessor's failure, so it
+// blames nobody. `comparison` is GitHub's status of `base...main`. A PR that is
+// really broken fails again once its base has landed, and is parked then.
+export function baseLanded(comparison) {
+  return comparison === "identical" || comparison === "ahead";
+}
+
+// A cancelled run is attributable only on a landed base, and while the PR still
+// has the tested head.
+function attributableCancellation(details, parents, base, head, comparison) {
+  return (
+    parents.length === 2 &&
+    parents[0] === base &&
+    parents[1] === head &&
+    baseLanded(comparison) &&
+    details.some(
+      (d) =>
+        !d.runnerKilled &&
+        d.failedSteps.some((step) => !isForwardingStep(step) && !isDerivativeAggregateStep(step) && !isInfraStep(step)),
+    )
+  );
+}
+
 export function classifyRun(jobs) {
   const failed = (jobs || []).filter((j) => j && j.conclusion === "failure");
   const failedJobs = failed.map((j) => j.name);
@@ -302,7 +326,7 @@ function fetchJobs(runId) {
   const out = gh([
     "api",
     "--paginate",
-    `repos/${REPO}/actions/runs/${runId}/jobs?per_page=100`,
+    `repos/${REPO}/actions/runs/${runId}/jobs?per_page=30`,
     "--jq",
     ".jobs[] | {id, name, conclusion, html_url, started_at, completed_at, steps: [(.steps // [])[] | {name, conclusion}]}",
   ]);
@@ -365,7 +389,12 @@ function annotateFailedJobs(jobs) {
 // merge commit, so this returns `[fallbackPr]` and the behaviour is unchanged.
 function prNumbersInGroup(baseSha, headSha, fallbackPr) {
   if (!baseSha || !headSha) return [fallbackPr];
-  const res = ghMaybe(["api", `repos/${REPO}/compare/${baseSha}...${headSha}`, "--jq", ".commits[].commit.message"]);
+  const res = ghMaybe([
+    "api",
+    `repos/${REPO}/compare/${baseSha}...${headSha}`,
+    "--jq",
+    '.commits[].commit.message | split("\\n")[0]',
+  ]);
   if (!res.ok) {
     console.log(
       `auto-park: compare ${baseSha.slice(0, 8)}...${headSha.slice(0, 8)} failed — falling back to the ref-named PR #${fallbackPr}.`,
@@ -394,7 +423,9 @@ async function enforceParkedPullRequest(prNumber) {
   if (identity.number !== prNumber || typeof identity.node_id !== "string" || identity.node_id.length === 0)
     throw new Error("unknown parked pull-request identity");
   const graphql = async (query, variables) => {
-    const response = JSON.parse(gh(["api", "graphql", "-f", "query=" + query, "-f", "id=" + variables.id]));
+    const response = JSON.parse(
+      gh(["api", "graphql", "-f", "query=" + query, "-f", "id=" + variables.id], process.env.QUEUE_TOKEN),
+    );
     if (
       !response ||
       typeof response !== "object" ||
@@ -434,7 +465,6 @@ async function park(prNumber, failedDetails, runUrl, groupPrs = [prNumber]) {
     `labels[]=${HOLD_LABEL}`,
   ]);
   if (!label.ok) throw new Error(`hold label failed: ${(label.stderr || "").slice(0, 160)}`);
-  await enforceParkedPullRequest(prNumber);
   // #3914 — when the group held more than one PR, the failure is attributable
   // to the GROUP, not to this PR specifically. Say so, and name the co-members
   // so whoever triages knows to look across them rather than assuming this PR
@@ -458,6 +488,8 @@ Run: ${runUrl}
     `auto-park: parked #${prNumber} (label=${label.ok} comment=${comment.ok}) — failed: ${failedJobs.join(", ")}`,
   );
   if (!comment.ok) console.error(`  comment error: ${(comment.stderr || "").split("\n")[0].slice(0, 160)}`);
+  // Last: if it throws, the PR already says why it is held.
+  await enforceParkedPullRequest(prNumber);
 }
 
 // --- self-check (no network) ------------------------------------------------
@@ -523,6 +555,14 @@ function selfCheck() {
     prNumbersFromCommitSubjects(["Merge pull request #3892 from a/b", "Merge pull request #3892 from a/b"]),
     [3892],
     "duplicate subjects deduped",
+  );
+  eq(
+    prNumbersFromCommitSubjects([
+      "perf(ir): merge live entries when enumerating large key sets (#8469)",
+      "Merge pull request #8485 from loopdive/codex/ordered-keys-dec22",
+    ]),
+    [8485],
+    "#8545: an issue id in a branch commit is not a member",
   );
 
   // Real-vs-cancellation classification.
@@ -938,6 +978,19 @@ function selfCheck() {
     "#7551: annotations carry the shutdown marker and the regression list",
   );
 
+  const verdict = classifyRun([
+    { name: "ir", conclusion: "failure", steps: [{ name: "Compiler inventory", conclusion: "failure" }] },
+  ]).failedDetails;
+  const eligible = (details, comparison = "identical", head = "b") =>
+    attributableCancellation(details, ["a", "b"], "a", head, comparison);
+  eq(eligible(verdict), true, "cancelled after genuine failure");
+  eq(eligible(verdict, "diverged"), false, "unmerged predecessor");
+  eq(eligible(verdict, "ahead", "new"), false, "superseded head");
+  eq(["identical", "ahead"].map(baseLanded), [true, true], "#8545: base is main, or main moved on from it");
+  eq(["behind", "diverged"].map(baseLanded), [false, false], "#8545: base is another queue entry");
+  eq(eligible([]), false, "plain cancellation");
+  eq(eligible([{ failedSteps: ["Every quality lane succeeded"] }]), false, "aggregate alone");
+
   if (failures) {
     console.error(`\n${failures} self-check(s) failed`);
     process.exit(1);
@@ -999,11 +1052,29 @@ if (isMain()) {
     );
     process.exit(0);
   }
+  const base = baseShaFromQueueBranch(runJson.head_branch);
+  if (!base) throw new Error("Missing queue base");
+  const api = (path, filter) => gh(["api", "repos/" + REPO + "/" + path, "--jq", filter]).trim();
+  const comparison = api("compare/" + base + "...main", ".status");
+  if (!baseLanded(comparison)) {
+    console.log(
+      `auto-park: run ${runId} (PR #${prNumber}) was built on queue commit ${base.slice(0, 8)}, which is not on main — the failure may be a predecessor's, NOT parking. See ${runUrl}`,
+    );
+    process.exit(0);
+  }
+  if (runJson.conclusion === "cancelled") {
+    const parents = JSON.parse(api("commits/" + runJson.head_sha, "[.parents[].sha]"));
+    const head = api("pulls/" + prNumber, 'select(.state == "open") | .head.sha');
+    if (attributableCancellation(failedDetails, parents, base, head, comparison)) {
+      await park(prNumber, failedDetails, runUrl);
+    } else console.log("auto-park: cancellation lacks an attributable current failure, skipping.");
+    process.exit(0);
+  }
   // #3914 — park EVERY PR in the failed group, not just the ref-named one. A
   // serial queue yields a single-member group, so this is a no-op today; under
   // `min_entries_to_merge > 1` it is what keeps the culprit from slipping back
   // into the queue while an innocent group-mate is held in its place.
-  const groupPrs = prNumbersInGroup(baseShaFromQueueBranch(runJson.head_branch), runJson.head_sha, prNumber);
+  const groupPrs = prNumbersInGroup(base, runJson.head_sha, prNumber);
   console.log(
     `auto-park: run ${runId} (${runJson.name}) for group [${groupPrs.map((n) => `#${n}`).join(", ")}] has ${failedJobs.length} genuinely-failed job(s)` +
       `${unclassifiable ? " (at least one failing step unidentifiable — parking conservatively)" : ""} — parking.`,

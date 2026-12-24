@@ -18,7 +18,7 @@ import { collectVectorCallableDemands } from "../src/ir/runtime/vector-callables
 import { planPhysicalSetup, planNativeVectorResources } from "../src/ir/prepared-program/program-physical-plan.js";
 import {
   reserveNativeVectorTypes,
-  reserveNativeVectorHelper,
+  reserveNativeVectorHelpers,
   fillNativeVectorHelper,
   resolveNativeVector,
   resolveNativeVectorForElement,
@@ -106,7 +106,7 @@ function reserve(shared = false, importOffset = false) {
   const length = tx.reserveFunction("harness:length", "length", { params: [ref], results: [i32] });
   const capacity = tx.reserveFunction("harness:capacity", "capacity", { params: [ref], results: [i32] });
   const store = tx.reserveFunction("harness:store", "store", { params: [ref, i32, extern], results: [] });
-  const helper = reserveNativeVectorHelper(tx, plan, types, tag)!;
+  const helper = reserveNativeVectorHelpers(tx, plan, types, tag)[0]!;
   return { module, tx, tag, types, layout, make, get, length, capacity, store, helper };
 }
 function execute(shared = false, importOffset = false) {
@@ -176,7 +176,6 @@ describe("native vector physical resource planning from the complete source fami
       const { program, plan } = prepared();
       const manifest = program.runtime[0]!.prepared.manifest;
       const input: NativeVectorResourceInput = {
-        anchor: plan.anchor,
         functions: program.ir.functions,
         abiEntries: program.abi.entries,
         policy: manifest.policy,
@@ -219,9 +218,9 @@ describe("native vector physical resource planning from the complete source fami
         expect(refusal.kind).toBe("unsupported");
         if (refusal.kind === "planned") throw new Error("whole-family physical execution unexpectedly admitted");
         // 999a6a4235 replaced the "scheduler/promise runtime materialization" refusal with the located gap
-        // report of the source-free physical setup; the family's first gap is its async frames.
+        // report of the source-free physical setup; the family's async frames are among the gaps.
         expect(refusal.detail).toMatch(
-          /^wasmgc:standalone physical setup cannot be materialized \(\d+ gaps\): async frames do not support wasmgc:standalone;/,
+          /^wasmgc:standalone physical setup cannot be materialized \(\d+ gaps\): (.*; )?async frames do not support wasmgc:standalone;/,
         );
         expect(refusal.location.sourceId).toBeDefined();
         expect(program.allocations.size).toBeGreaterThan(0);
@@ -337,7 +336,7 @@ describe("exact reservation descriptors, provenance and lifecycle", () => {
   it("rejects foreign transactions", () => {
     const left = reserve(),
       right = reserve();
-    expect(() => reserveNativeVectorHelper(right.tx, prepared().plan, left.types, right.tag)).toThrow(
+    expect(() => reserveNativeVectorHelpers(right.tx, prepared().plan, left.types, right.tag)).toThrow(
       "foreign vector type reservations",
     );
     right.tx.freezeReservations();
@@ -345,7 +344,7 @@ describe("exact reservation descriptors, provenance and lifecycle", () => {
   });
   it("rejects duplicate reservation", () => {
     const { tx, types, tag } = reserve();
-    expect(() => reserveNativeVectorHelper(tx, prepared().plan, types, tag)).toThrow(/duplicate/);
+    expect(() => reserveNativeVectorHelpers(tx, prepared().plan, types, tag)).toThrow(/duplicate/);
   });
   it("rejects duplicate fill", () => {
     const { tx, helper } = reserve();
@@ -361,7 +360,7 @@ describe("exact reservation descriptors, provenance and lifecycle", () => {
       { kind: "defined", name: "__exn" },
     );
     const types = reserveNativeVectorTypes(tx, prepared().plan);
-    const helper = reserveNativeVectorHelper(tx, prepared().plan, types, tag)!;
+    const helper = reserveNativeVectorHelpers(tx, prepared().plan, types, tag)[0]!;
     tx.freezeReservations();
     expect(() => tx.seal()).toThrow(`missing function fill ${helper.function.key}`);
     const late = reserve();
@@ -394,7 +393,7 @@ describe("exact reservation descriptors, provenance and lifecycle", () => {
             );
       const types = reserveNativeVectorTypes(tx, prepared().plan);
       if (kind === "missing" || kind === "wrong-signature" || kind === "wrong-linkage") {
-        expect(() => reserveNativeVectorHelper(tx, prepared().plan, types, tag)).toThrow(/exception tag/);
+        expect(() => reserveNativeVectorHelpers(tx, prepared().plan, types, tag)).toThrow(/exception tag/);
       } else {
         const foreign = new PhysicalModuleReservations(createEmptyModule());
         const foreignTag = foreign.reserveTag(
@@ -403,7 +402,7 @@ describe("exact reservation descriptors, provenance and lifecycle", () => {
           { kind: "defined", name: "__exn" },
         );
         const token = kind === "foreign" ? foreignTag : { ...tag! };
-        const helper = reserveNativeVectorHelper(tx, prepared().plan, types, token)!;
+        const helper = reserveNativeVectorHelpers(tx, prepared().plan, types, token)[0]!;
         tx.freezeReservations();
         expect(() => fillNativeVectorHelper(tx, helper)).toThrow(/foreign|substitut|owned/);
       }
@@ -436,7 +435,7 @@ describe("exact reservation descriptors, provenance and lifecycle", () => {
       ...program,
       abi: {
         entries: program.abi.entries.map((entry) =>
-          entry.plan.id === prepared().plan.helper!.bindingId && entry.contract.kind === "callable"
+          entry.plan.id === prepared().plan.helpers[0]!.bindingId && entry.contract.kind === "callable"
             ? { ...entry, contract: { ...entry.contract, results: [{ kind: "val", val: { kind: "i32" } }] } }
             : entry,
         ),

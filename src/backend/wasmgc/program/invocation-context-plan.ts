@@ -1,15 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { guardedEntrySites } from "./guarded-prototype-methods.js";
+import { contextCarriers, extendInvocationFamilies } from "./invocation-families.js";
 import { consumesArguments, incomingContext, invocationExpression, usesAfterCall } from "./invocation-scope.js";
 
-export function planInvocationContext(mod: PhysicalModuleStorage, slots: InvocationContextSlots) {
+export function planInvocationContext(mod: PhysicalModuleStorage<NeutralInstr>, slots: InvocationContextSlots) {
   // A different native exception can leave a dispatcher without its restoration.
   if (mod.tags.length !== 1) return;
   const entries = indexPhysicalTypes(mod.types).entries;
@@ -22,9 +23,10 @@ export function planInvocationContext(mod: PhysicalModuleStorage, slots: Invocat
   const identities = canonicalTypes(mod.types, new Map(), { id: 0 });
   const n = mod.functions.length,
     family = (t: number) => n + identities[t]!;
-  const target = (i: Instr) => {
+  const target = (i: NeutralInstr) => {
     if (i.op === "call" || i.op === "return_call") return physicalFunctionIndex(mod, i.funcIdx);
-    if (i.op === "call_ref" || i.op === "return_call_ref" || i.op === "call_indirect") return family(i.typeIdx);
+    if (i.op === "function.call") return family(i.type);
+    if (i.op === "call_indirect") return family(i.typeIdx);
     return -1;
   };
   const callers = Array.from({ length: n + entries.length }, () => new Map<number, number>());
@@ -42,13 +44,13 @@ export function planInvocationContext(mod: PhysicalModuleStorage, slots: Invocat
       .map((h) => physicalFunctionIndex(mod, h))
       .filter((f) => consumesArguments(mod.functions[f]!.body, slots.globals)),
   );
-  const ownedBodies = new Map<number, Instr[]>();
+  const ownedBodies = new Map<number, NeutralInstr[]>();
   let privateMask = 7;
   const entrySites = slots.sourceMethods && guardedEntrySites(slots.sourceMethods);
   const immutableSignatures = new Set(mod.tags.map((t) => t.typeIdx));
   for (const g of mod.globals)
     walkInstructionDag(g.init, (i) => {
-      if (i.op === "ref.func") addr(i.funcIdx);
+      if (i.op === "function.value") addr(i.function);
       if (i.op === "global.get") {
         const field = slots.globals.indexOf(i.index);
         if (field >= 0) privateMask &= ~(1 << field);
@@ -64,15 +66,15 @@ export function planInvocationContext(mod: PhysicalModuleStorage, slots: Invocat
   }
   if (mod.startFuncIdx !== undefined) external.add(physicalFunctionIndex(mod, mod.startFuncIdx));
   for (const [f, fn] of mod.functions.entries()) {
-    const expr = scoped.has(f) ? invocationExpression(fn.body, slots.globals) : undefined;
+    const expr = scoped.has(f) ? invocationExpression(fn.body, slots.globals, slots.constructRecord) : undefined;
     if (scoped.has(f) && !expr) return;
     if (expr) {
       ownedBodies.set(f, expr);
       local[f] = 7;
     }
-    const inspect = (i: Instr, mask: number) => {
+    const inspect = (i: NeutralInstr, mask: number) => {
       entrySites?.inspect(i);
-      if (i.op === "ref.func") addr(i.funcIdx);
+      if (i.op === "function.value") addr(i.function);
       if ("blockType" in i && i.blockType.kind === "type") immutableSignatures.add(i.blockType.typeIdx);
       const callee = target(i);
       if (callee >= 0) {
@@ -134,7 +136,7 @@ export function planInvocationContext(mod: PhysicalModuleStorage, slots: Invocat
         privateMask &= 1;
         break;
       }
-      const read = (i: Instr) => {
+      const read = (i: NeutralInstr) => {
         if (i.op === "global.get") {
           const field = slots.globals.indexOf(i.index);
           if (field >= 0) return 1 << field;
@@ -144,18 +146,23 @@ export function planInvocationContext(mod: PhysicalModuleStorage, slots: Invocat
       privateMask &= ~(6 & usesAfterCall(expr, (i) => affected.has(target(i)), read));
     }
   }
-  const typeMasks = identities.map((_, t) => need[family(t)]! & privateMask);
-  if ([...immutableSignatures].some((t) => typeMasks[t])) return;
+  const semanticTypeMasks = identities.map((_, t) => need[family(t)]! & privateMask);
+  const carriers = contextCarriers(mod, slots);
+  const families = extendInvocationFamilies(mod.types, semanticTypeMasks, immutableSignatures, carriers);
+  if (!families) return;
+  const typeMasks = families.masks;
   const functionMasks = mod.functions.map(
     (fn, f) => (need[f]! & privateMask) | (address.has(f) ? typeMasks[fn.typeIdx]! : 0),
   );
   // Direct calls know their member even when its indirect family requires
   // extra formals. Supplying defaults there avoids inventing upstream demand.
+  // A call of a family that got a field only to stay distinct supplies them too.
   const adaptCalls = new Set<number>();
-  for (const [f, mask] of functionMasks.entries()) {
-    if (mask !== (need[f]! & privateMask))
-      for (const caller of callers[f]!.keys()) if (caller < n) adaptCalls.add(caller);
-  }
+  const adapt = (callee: number) => {
+    for (const caller of callers[callee]!.keys()) if (caller < n) adaptCalls.add(caller);
+  };
+  for (const [f, mask] of functionMasks.entries()) if (mask !== (need[f]! & privateMask)) adapt(f);
+  for (const [t, mask] of typeMasks.entries()) if (mask !== semanticTypeMasks[t]) adapt(family(t));
   return {
     entries,
     entrySites,
@@ -164,8 +171,10 @@ export function planInvocationContext(mod: PhysicalModuleStorage, slots: Invocat
     privateMask,
     local: local.map((m) => m & privateMask),
     functionMasks,
+    types: families.types,
+    carriers,
     typeMasks,
-    identities,
+    semanticTypeMasks,
     ownedBodies,
     consumers,
   };

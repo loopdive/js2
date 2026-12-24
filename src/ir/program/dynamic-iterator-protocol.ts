@@ -23,6 +23,7 @@ import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { arrayIteratorNext } from "./dynamic-array-iterators.js";
 import { collectionIteratorNext } from "./dynamic-collection-iterators.js";
 import { stringIteratorNext } from "./dynamic-string-iterators.js";
+import { regexpStringIteratorNext } from "./regexp-string-iterator.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { doneResult, generatorMethod } from "./dynamic-generators.js";
 import {
@@ -37,7 +38,7 @@ import {
 import type { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, holdsIteratorPrototype, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** An Iterator Record (§7.4.1): the iterator and the `next` method GetIterator read once. */
 export interface IteratorRecord {
@@ -67,6 +68,7 @@ const ITERATOR_NEXTS: Readonly<Record<IteratorObjectKind, NextAlgorithm>> = {
   Map: (b, call, r) => collectionIteratorNext(b, "Map", call, r),
   Set: (b, call, r) => collectionIteratorNext(b, "Set", call, r),
   String: stringIteratorNext,
+  RegExpString: regexpStringIteratorNext,
 };
 
 /** The `next` of each iterator object family the program holds. */
@@ -127,7 +129,7 @@ export function requireObject(
   value: IrValueId,
   message: string,
   result: IrValueId,
-) {
+): IrInstr[] {
   const object = holdsObject(b, instr, value);
   return [
     ...object.instrs,
@@ -174,7 +176,7 @@ export function selfIterator(b: ObjectStaticBuilders, iterator: IrValueId): Reco
 }
 
 /** `steps`, and where they throw, `close` before the error is rethrown (IfAbruptCloseIterator, §7.4.13). */
-function closingOnThrow(b: ObjectStaticBuilders, what: string, close: IrInstr[], steps: IrInstr[]): IrInstr {
+export function closingOnThrow(b: ObjectStaticBuilders, what: string, close: IrInstr[], steps: IrInstr[]): IrInstr {
   return attempt(b, `${what} step error`, steps, (error) => [
     ...close,
     { kind: "throw", value: error, result: null, resultType: null },
@@ -285,11 +287,29 @@ export function iteratorStep(
   ];
 }
 
+/** {@link iteratorStep}, then `proceeds` with the `value` of its answer, or `ends` where the iterator is done. */
+export function iteratorStepValue(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  record: IteratorRecord,
+  proceeds: (value: IrValueId) => IrInstr[],
+  ends: IrInstr[] = [],
+): IrInstr[] {
+  const [answer, proceed, value] = [b.fresh(), b.fresh(), b.fresh()];
+  const read = getNamed(b, answer, "value", value);
+  return [
+    ...iteratorStep(b, instr, what, record, answer, proceed),
+    statementIf(proceed, [...read.instrs, read.get, ...proceeds(value)], ends),
+  ];
+}
+
 /**
  * `step` of each value `record` yields (§7.4.10 IteratorStepValue in a loop): the loop ends where {@link iteratorStep}
  * does not proceed, else `step` runs on Get(answer, "value"). What `step` throws closes the iterator
  * ({@link closingOnThrow}); what the protocol's own steps throw does not. The count of values lives in the slot
- * `${what} index`.
+ * `${what} index`. (#8358) `stop`: a Boolean `step` defines; where it holds, that value is the loop's last and the
+ * iterator is closed.
  */
 export function forEachIteratorValue(
   b: ObjectStaticBuilders,
@@ -297,30 +317,48 @@ export function forEachIteratorValue(
   what: string,
   record: IteratorRecord,
   step: ValueStep,
+  stop?: IrValueId,
 ): IrInstr[] {
   const answerSlot = b.slot(`${what} iterator result`, { kind: "externref" });
   const countSlot = b.slot(`${what} index`, { kind: "f64" });
   const [zero, answer, proceed, current, value, index, following] = Array.from({ length: 7 }, b.fresh);
   const readValue = getNamed(b, current, "value", value);
-  return [
+  const advance: Arm = (r) => [...iteratorStep(b, instr, what, record, answer, r), writeSlot(answerSlot, answer)];
+  const loop = (cond: IrInstr[], steps: IrInstr[]): IrInstr[] => [
     numberConst(0, zero),
     writeSlot(countSlot, zero),
     {
       kind: "while.loop",
-      cond: [...iteratorStep(b, instr, what, record, answer, proceed), writeSlot(answerSlot, answer)],
+      cond,
       condValue: proceed,
       body: [
         readSlot(answerSlot, current, CARRIER),
         ...readValue.instrs,
         readValue.get,
         readSlot(countSlot, index),
-        closingOnThrow(b, what, closeIterator(b, instr, what, record.iterator, "throw"), step(value, index)),
+        closingOnThrow(b, what, closeIterator(b, instr, what, record.iterator, "throw"), steps),
         ...successor(b, index, following),
         writeSlot(countSlot, following),
       ],
       result: null,
       resultType: null,
     },
+  ];
+  if (stop === undefined) return loop(advance(proceed), step(value, index));
+  const stopSlot = b.slot(`${what} stopped`, { kind: "i32" });
+  const [clear, stopped, closes] = [b.fresh(), b.fresh(), b.fresh()];
+  return [
+    booleanConst(false, clear),
+    writeSlot(stopSlot, clear),
+    ...loop(
+      [
+        readSlot(stopSlot, stopped, BOOLEAN),
+        b.branch(stopped, (r) => [booleanConst(false, r)], advance, proceed, BOOLEAN),
+      ],
+      [...step(value, index), writeSlot(stopSlot, stop)],
+    ),
+    readSlot(stopSlot, closes, BOOLEAN),
+    statementIf(closes, closeIterator(b, instr, what, record.iterator, "normal")),
   ];
 }
 

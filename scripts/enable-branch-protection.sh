@@ -89,7 +89,8 @@ REQUIRED_CHECKS=(
 )
 
 # -----------------------------------------------------------------------------
-# REQUIRED-AFTER-SEEDING (#6783). `issue-tests-gate` (ci.yml) is a known-failures
+# REQUIRED-AFTER-SEEDING (#6783). `issue-tests-gate` (root-suite.yml,
+# called by ci.yml's `root-suite`, hence the check name) is a known-failures
 # ratchet whose baseline, scripts/issue-tests-baseline.json, is written on main
 # only, by the post-merge bank, from a complete CI run. Until that file exists
 # the gate runs in seed mode and enforces nothing, so requiring it would add a
@@ -98,7 +99,7 @@ REQUIRED_CHECKS=(
 # once the baseline is on main; see docs/ci-policy.md §7.
 # -----------------------------------------------------------------------------
 REQUIRED_AFTER_SEEDING=(
-  "issue-tests-gate"                     # ci.yml — root-suite known-failures ratchet (#6783)
+  "root-suite / issue-tests-gate"        # root-suite.yml — known-failures ratchet (#6783)
 )
 ISSUE_TESTS_BASELINE="$(cd "$(dirname "$0")" && pwd)/issue-tests-baseline.json"
 if [ -f "$ISSUE_TESTS_BASELINE" ]; then

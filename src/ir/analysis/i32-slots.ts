@@ -61,11 +61,12 @@
  *      simply NOT promoted, so the function still compiles exactly as today (no
  *      new legacy fallback, no fallback-budget growth).
  */
+import { assignedIdentifier, updatedIdentifier } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import type { IrBinop } from "../nodes.js";
 import { collectI32CoercedLocals } from "./i32-coerced-locals.js";
-import { detectI32LoopVar } from "./loop-shape.js";
+import { detectI32LoopVar, type CheckedBounds } from "./loop-counter.js";
 import { numberCompoundBinaryOperator } from "./operand-admissibility.js";
 
 const I32_MIN = -2147483648;
@@ -142,24 +143,34 @@ export function isSlotFreeI32IdentityLowered(expr: ts.BinaryExpression): boolean
 
 /** `expr` is an integer literal that fits in a signed 32-bit int. */
 export function i32LiteralValue(e: ts.Expression): number | null {
+  const value = numericLiteralValue(e);
+  // Not `-0`: it is observable in JS and an i32 local collapses it to `+0` (the #2789 / #1930-V1 rule).
+  if (value === undefined || !Number.isInteger(value) || Object.is(value, -0)) return null;
+  return value >= I32_MIN && value <= I32_MAX ? value : null;
+}
+
+/** The value of `1.5` or `-1.5`. */
+export function numericLiteralValue(e: ts.Expression): number | undefined {
   const inner = peelExpr(e);
-  if (ts.isNumericLiteral(inner)) {
-    const n = Number(inner.text.replace(/_/g, ""));
-    return Number.isInteger(n) && n >= I32_MIN && n <= I32_MAX ? n : null;
-  }
-  // `-<literal>`: only NON-ZERO, because `-0` is observable in JS and an i32
-  // local collapses it to `+0` (the #2789 / #1930-V1 rule).
-  if (
-    ts.isPrefixUnaryExpression(inner) &&
-    inner.operator === ts.SyntaxKind.MinusToken &&
-    ts.isNumericLiteral(inner.operand)
-  ) {
-    const n = Number(inner.operand.text.replace(/_/g, ""));
-    if (!Number.isInteger(n) || n === 0) return null;
-    const v = -n;
-    return v >= I32_MIN && v <= I32_MAX ? v : null;
-  }
-  return null;
+  if (ts.isNumericLiteral(inner)) return Number(inner.text.replace(/_/g, ""));
+  if (!ts.isPrefixUnaryExpression(inner) || inner.operator !== ts.SyntaxKind.MinusToken) return undefined;
+  return ts.isNumericLiteral(inner.operand) ? -Number(inner.operand.text.replace(/_/g, "")) : undefined;
+}
+
+/** An operand of a sum or a difference that is neither itself. */
+export interface I32SumTerm {
+  readonly value: ts.Expression;
+  readonly subtracted: boolean;
+}
+
+/** The terms of `+` and `-` in evaluation order, any other expression being the one term. i32 arithmetic adds them up modulo 2^32. */
+export function i32SumTerms(e: ts.Expression, subtracted = false): readonly I32SumTerm[] {
+  const value = peelExpr(e);
+  const operator = ts.isBinaryExpression(value) ? value.operatorToken.kind : undefined;
+  const isDifference = operator === ts.SyntaxKind.MinusToken;
+  if (!isDifference && operator !== ts.SyntaxKind.PlusToken) return [{ value, subtracted }];
+  const { left, right } = value as ts.BinaryExpression;
+  return [...i32SumTerms(left, subtracted), ...i32SumTerms(right, subtracted !== isDifference)];
 }
 
 export function isBitwiseToken(k: ts.SyntaxKind): boolean {
@@ -192,8 +203,7 @@ function isComparisonToken(k: ts.SyntaxKind): boolean {
  * i32-exact under an enclosing ToInt32, which is the separate **Q-WRAP**
  * question answered by `isWrapI32Lowerable`.
  */
-export function isCanonI32Lowerable(e: ts.Expression, promoted: IsPromotedI32, depth = 0): boolean {
-  if (depth > 64) return false;
+export function isCanonI32Lowerable(e: ts.Expression, promoted: IsPromotedI32): boolean {
   const inner = peelExpr(e);
   if (i32LiteralValue(inner) !== null) return true;
   if (ts.isIdentifier(inner)) return promoted(inner);
@@ -223,19 +233,8 @@ export function isCanonI32Lowerable(e: ts.Expression, promoted: IsPromotedI32, d
  * `ToInt32(f64.mul(..))` genuinely disagree (legacy guards it with a
  * `|operand| < 2^21` proof; out of scope for #3741).
  */
-export function isWrapI32Lowerable(e: ts.Expression, promoted: IsPromotedI32, depth = 0): boolean {
-  if (depth > 64) return false;
-  const inner = peelExpr(e);
-  if (isCanonI32Lowerable(inner, promoted, depth)) return true;
-  if (ts.isBinaryExpression(inner)) {
-    const k = inner.operatorToken.kind;
-    if (k === ts.SyntaxKind.PlusToken || k === ts.SyntaxKind.MinusToken) {
-      return (
-        isWrapI32Lowerable(inner.left, promoted, depth + 1) && isWrapI32Lowerable(inner.right, promoted, depth + 1)
-      );
-    }
-  }
-  return false;
+export function isWrapI32Lowerable(e: ts.Expression, promoted: IsPromotedI32): boolean {
+  return i32SumTerms(e).every(({ value }) => isCanonI32Lowerable(value, promoted));
 }
 
 // ---------------------------------------------------------------------------
@@ -285,7 +284,10 @@ function declarationScope(d: ts.VariableDeclaration): ts.Node {
 }
 
 /** Every `let`/`const`/`var` declaration and parameter name in `fn`'s own scope. */
-function collectDeclarationSites(fn: ts.FunctionLikeDeclaration): {
+function collectDeclarationSites(
+  fn: ts.FunctionLikeDeclaration,
+  region: ts.Node,
+): {
   readonly byName: ReadonlyMap<string, readonly ts.VariableDeclaration[]>;
   readonly paramNames: ReadonlySet<string>;
 } {
@@ -303,7 +305,7 @@ function collectDeclarationSites(fn: ts.FunctionLikeDeclaration): {
     }
     forEachChild(node, walk);
   };
-  if (fn.body) forEachChild(fn.body, walk);
+  walk(region);
   return { byName, paramNames };
 }
 
@@ -376,13 +378,20 @@ function isChainedAssignmentLink(node: ts.BinaryExpression): boolean {
   );
 }
 
-/** `x++` whose result value is discarded (statement / for-incrementor). */
-function isDiscardedIncDecPosition(node: ts.Node): boolean {
+/** The value of `node` (`x++`, `x = v`) is discarded: a statement or a for-incrementor. */
+export function isDiscardedValue(node: ts.Node): boolean {
   const p = node.parent;
   if (!p) return false;
   if (ts.isExpressionStatement(p)) return true;
   if (ts.isForStatement(p) && p.incrementor === node) return true;
   return false;
+}
+
+/** Only the truth of the value is used: it is the test of an `if`, a loop or a conditional expression. */
+export function isCondition(value: ts.Expression): boolean {
+  const user = value.parent;
+  if (ts.isForStatement(user) || ts.isConditionalExpression(user)) return user.condition === value;
+  return ts.isIfStatement(user) || ts.isWhileStatement(user) || ts.isDoStatement(user);
 }
 
 /**
@@ -406,7 +415,7 @@ function writeShapesAreLowerable(
   let ok = true;
   walkBindingScope(scope, excluded, (node) => {
     if (!ok) return;
-    if (ts.isBinaryExpression(node) && ts.isIdentifier(node.left) && node.left.text === name) {
+    if (ts.isBinaryExpression(node) && assignedIdentifier(node)?.text === name) {
       const k = node.operatorToken.kind;
       // (#5163 S3) This write is a link in a chained assignment `a = b = e`.
       // The chain lowering stores ONE shared value into every target, so a
@@ -444,15 +453,13 @@ function writeShapesAreLowerable(
       }
     } else if (
       (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) &&
-      ts.isIdentifier(node.operand) &&
-      node.operand.text === name
+      updatedIdentifier(node)?.text === name
     ) {
       // `x++` / `--x` lower to `i32.add`/`i32.sub` of 1 — the same wrap legacy
       // has emitted for promoted locals since #1120. from-ast only lowers these
       // in result-discarding position (`lowerIncrementDecrement` returns void),
       // so require the same shape here.
-      if (!isDiscardedIncDecPosition(node)) ok = false;
+      if (!isDiscardedValue(node)) ok = false;
     } else if (ts.isIdentifier(node) && node.text === name && isAssignedByPatternOrForOfHead(node)) {
       // (#8113) A pattern element or a for-of step stores a dynamic value, never an exact i32.
       ok = false;
@@ -504,6 +511,8 @@ interface Candidate {
  * `mutatedLets` is from-ast's own "this name is reassigned somewhere" set —
  * only those names get a slot at all, so only those can be promoted.
  *
+ * With `checked` it plans the locals declared in that loop only.
+ *
  * Returns the set of DECLARATION NODES (not names): `from-ast.ts` matches on
  * node identity at `lowerVarDecl`, and every read/write already resolves
  * through `cx.scope`, so shadowing can never mis-target a promotion.
@@ -511,14 +520,16 @@ interface Candidate {
 export function planI32Slots(
   fn: ts.FunctionLikeDeclaration,
   mutatedLets: ReadonlySet<string>,
+  checked?: CheckedBounds,
 ): ReadonlySet<ts.VariableDeclaration> {
   if (!fn.body || !ts.isBlock(fn.body) || mutatedLets.size === 0) return EMPTY;
+  const region = checked?.loop ?? fn.body;
 
   // (1) Q-CANON — legacy's hardened value proof, reused verbatim. Name-keyed,
   // and it already drops any name declared twice among `VariableStatement`s.
-  const canonNames = collectI32CoercedLocals(fn);
+  const canonNames = collectI32CoercedLocals(fn, checked);
 
-  // (1b) for-loop counters, via legacy's `detectI32LoopVar` (also verbatim).
+  // (1b) for-loop counters, via `detectI32LoopVar`.
   // `collectI32CoercedLocals` deliberately does NOT return these (it only
   // records them as dependencies) because legacy promotes them through the
   // separate loop path.
@@ -526,7 +537,7 @@ export function planI32Slots(
   const collectCounters = (node: ts.Node): void => {
     if (node !== fn && isFunctionLikeNode(node)) return;
     if (ts.isForStatement(node)) {
-      const info = detectI32LoopVar(node);
+      const info = detectI32LoopVar(node, checked);
       const init = node.initializer;
       if (info && init && ts.isVariableDeclarationList(init) && init.declarations.length === 1) {
         counterDecls.add(init.declarations[0]!);
@@ -534,9 +545,9 @@ export function planI32Slots(
     }
     forEachChild(node, collectCounters);
   };
-  forEachChild(fn.body, collectCounters);
+  collectCounters(region);
 
-  const { byName, paramNames } = collectDeclarationSites(fn);
+  const { byName, paramNames } = collectDeclarationSites(fn, region);
 
   // (2) Build candidates, resolving each to its binding scope. A name whose
   // declarations do NOT have pairwise-disjoint scopes (genuine shadowing, e.g.

@@ -1,16 +1,16 @@
 {
-  "generated": "2026-12-19",
+  "generated": "2026-12-23",
   "populationRule": "A kind is in scope iff it is the `readonly kind` discriminant of a top-level `export interface` that is an arm of the `IrInstr` or `IrTerminator` union in src/ir/nodes.ts. Excluded: the symbolic-reference types IrFuncRef/IrGlobalRef/IrTypeRef (kinds func/global/type) and every inline union member of a payload type. See scripts/check-ir-kind-neutrality.mjs.",
   "ratchet": {
     "unresolved": 3,
     "jsInCore": 0
   },
   "counts": {
-    "total": 101,
-    "neutral": 55,
+    "total": 104,
+    "neutral": 58,
     "js": 43,
     "unresolved": 3,
-    "core": 58,
+    "core": 61,
     "dialect": 43,
     "jsInCore": 0,
     "residuals": 8
@@ -73,6 +73,20 @@
       "declaredAt": "src/ir/core/nodes.ts#IrInstrBrLabel",
       "why": "Branch to a named enclosing loop frame in break or continue mode. Labeled break/continue is C-family, not ECMAScript-specific.",
       "evidence": ["src/ir/core/nodes.ts#930bf31541c8"]
+    },
+    "buffer.get": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrBufferGet",
+      "why": "A planned in-bounds load of a number at an i32 index into memory that the program allocates once. The surrounding IR compares the index with the length and answers a missing element.",
+      "evidence": ["src/ir/core/nodes.ts#752005cf8af0"]
+    },
+    "buffer.set": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrBufferSet",
+      "why": "The store that belongs to `buffer.get`. It keeps the low bits of an i32, and the surrounding IR turns a JS number into that i32.",
+      "evidence": ["src/ir/core/nodes.ts#485e9afa13f2"]
     },
     "call": {
       "verdict": "neutral",
@@ -158,6 +172,13 @@
       "declaredAt": "src/ir/core/nodes.ts#IrInstrClosureNew",
       "why": "Lifted function plus a capture struct — the standard closure conversion, older than JS.",
       "evidence": ["src/ir/core/nodes.ts#da647e742e18"]
+    },
+    "coerce.from_externref": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrCoerceFromExternref",
+      "why": "The inverse conversion, of a cell or closure reference that a native frame holds as its `externref` view. The view is no value of the language, and the instruction is pure and cannot fail.",
+      "evidence": ["src/ir/core/nodes.ts#118204669428"]
     },
     "coerce.to_externref": {
       "verdict": "neutral",

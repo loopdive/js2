@@ -3,9 +3,10 @@
  * #1761 / (#7291) The presize analysis of a `let s = ""; for (…) s += …`
  * builder, shared by legacy's #1210 rewrite and the IR builder lowering.
  */
+import { directlyWrittenIdentifier, incrementedByOne } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { readEnv } from "../../env.js";
-import { isFunctionScopeBoundary } from "./ast-scope.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /**
  * #1761 — presize info for a string-builder whose final length is provably a
@@ -30,8 +31,8 @@ export interface StringBuilderPresizeInfo {
  *
  * Preconditions (all required; any failure → no presize, keep doubling buffer):
  *   1. The loop is `for (let i = INIT; i < BOUND; i++)` with INIT a constant
- *      and the step a `i++` / `i += 1` over the same counter. (`<=` is
- *      rejected here for simplicity — it changes the trip count by one.)
+ *      and a step of one over the same counter. (`<=` is rejected here for
+ *      simplicity — it changes the trip count by one.)
  *   2. INIT === 0. (A non-zero start would make the count `BOUND - INIT`; we
  *      keep the common case and bail otherwise.)
  *   3. Nothing but the loop's own `i++` writes the counter, and BOUND is
@@ -80,8 +81,9 @@ export function planStringBuilderPresize(
   if (checker.getSymbolAtLocation(loop.condition.left) !== counterSym) return null;
   const boundExpr = loop.condition.right;
 
-  // (1) incrementor `i++` / `++i` / `i += 1`.
-  if (!isUnitIncrementOf(checker, loop.incrementor, counterSym)) return null;
+  // (1) the step is one.
+  const counted = incrementedByOne(loop.incrementor);
+  if (!counted || checker.getSymbolAtLocation(counted) !== counterSym) return null;
 
   // (3) the counter and BOUND are invariant.
   if (hasUnmodelledWriter(loop) || isWrittenDuringLoop(checker, counterSym, loop, loop.statement)) return null;
@@ -96,19 +98,10 @@ export function planStringBuilderPresize(
   return { boundExpr, unitsPerIter: units };
 }
 
-/** True if `incr` is `i++`, `++i`, or `i += 1` for the counter symbol. */
-function isUnitIncrementOf(checker: ts.TypeChecker, incr: ts.Expression, counterSym: ts.Symbol): boolean {
-  if (ts.isPostfixUnaryExpression(incr) || ts.isPrefixUnaryExpression(incr)) {
-    if (incr.operator !== ts.SyntaxKind.PlusPlusToken) return false;
-    if (!ts.isIdentifier(incr.operand)) return false;
-    return checker.getSymbolAtLocation(incr.operand) === counterSym;
-  }
-  if (ts.isBinaryExpression(incr) && incr.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken) {
-    if (!ts.isIdentifier(incr.left)) return false;
-    if (checker.getSymbolAtLocation(incr.left) !== counterSym) return false;
-    return ts.isNumericLiteral(incr.right) && Number(incr.right.text) === 1;
-  }
-  return false;
+/** Whether `node` itself assigns to or updates `symbol`. */
+function writes(checker: ts.TypeChecker, node: ts.Node, symbol: ts.Symbol): boolean {
+  const target = directlyWrittenIdentifier(node);
+  return target !== undefined && checker.getSymbolAtLocation(target) === symbol;
 }
 
 /**
@@ -292,8 +285,7 @@ function appendUnitsOfExpression(checker: ts.TypeChecker, expr: ts.Expression, d
   if (
     ts.isBinaryExpression(expr) &&
     expr.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken &&
-    ts.isIdentifier(expr.left) &&
-    checker.getSymbolAtLocation(expr.left) === declSym
+    writes(checker, expr, declSym)
   ) {
     return staticAppendUnitsOfRhs(checker, expr.right);
   }
@@ -302,25 +294,8 @@ function appendUnitsOfExpression(checker: ts.TypeChecker, expr: ts.Expression, d
   // correctness, but reading mid-build means the presize length still holds.
   // It contributes 0 appended units.
   if (referencesSymbol(checker, expr, declSym)) {
-    // Only allow READS — any write/`+=`/assignment was handled above. A
-    // postfix/prefix on `s` (nonsensical for strings) → bail.
-    if (
-      (ts.isPostfixUnaryExpression(expr) || ts.isPrefixUnaryExpression(expr)) &&
-      ts.isIdentifier(expr.operand) &&
-      checker.getSymbolAtLocation(expr.operand) === declSym
-    ) {
-      return null;
-    }
-    // A bare `s = ...` assignment (handled separately by validateNoOtherWrites
-    // which would have rejected the builder) — but defensively bail here too.
-    if (
-      ts.isBinaryExpression(expr) &&
-      expr.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isIdentifier(expr.left) &&
-      checker.getSymbolAtLocation(expr.left) === declSym
-    ) {
-      return null;
-    }
+    // Only allow READS: any other write of the builder bails (validateNoOtherWrites would have rejected it too).
+    if (writes(checker, expr, declSym)) return null;
     return 0;
   }
   return 0;
@@ -388,20 +363,7 @@ function statementMutatesBuilderOrExitsLoop(checker: ts.TypeChecker, stmt: ts.No
       return;
     }
     // Builder mutation: `s += ...` / `s = ...` / `s++`.
-    if (
-      ts.isBinaryExpression(n) &&
-      ts.isIdentifier(n.left) &&
-      checker.getSymbolAtLocation(n.left) === declSym &&
-      (n.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken || n.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-    ) {
-      bad = true;
-      return;
-    }
-    if (
-      (ts.isPostfixUnaryExpression(n) || ts.isPrefixUnaryExpression(n)) &&
-      ts.isIdentifier(n.operand) &&
-      checker.getSymbolAtLocation(n.operand) === declSym
-    ) {
+    if (writes(checker, n, declSym)) {
       bad = true;
       return;
     }

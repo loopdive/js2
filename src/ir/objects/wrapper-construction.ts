@@ -17,10 +17,18 @@
  * which construction is which position.
  */
 
+import { isConditionOf } from "../analysis/condition-position.js";
 import { isUnshadowedLibBinding } from "../../shared/ambient-intrinsics.js";
-import { hasDynamicScope, isStoreTarget, outermostParenthesized, stripParens } from "../../shared/binding-writes.js";
+import {
+  assignedIdentifier,
+  hasDynamicScope,
+  isStoreTarget,
+  outermostParenthesized,
+  stripParens,
+} from "../../shared/binding-writes.js";
 import { sourceMayPatchPrototype, sourceMayWriteBindingUnseen } from "../../shared/intrinsic-prototype-writes.js";
 import { ts } from "../../ts-api.js";
+import { isCondition } from "../analysis/i32-slots.js";
 import type { OperandFamily } from "../analysis/operand-admissibility.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
@@ -153,10 +161,10 @@ export function wrapperConsumer(expr: ts.NewExpression): WrapperConsumer {
   if (
     ts.isBinaryExpression(parent) &&
     parent.right === node &&
-    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    ts.isIdentifier(parent.left)
+    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
   ) {
-    return { kind: "store", target: parent.left };
+    const target = assignedIdentifier(parent);
+    if (target) return { kind: "store", target };
   }
   return { kind: "operand" };
 }
@@ -300,7 +308,7 @@ function wrapperPolicy(row: WrapperRow): ServedUsePolicy {
         if (RELATIONAL_OPERATORS.has(op)) return numericRelational && againstNumericLiteral(use, parent);
         return SERVED_BINARY_OPERATORS.has(op) && !isLooseNullTest(parent) && !isSumReceiver(parent);
       }
-      return ts.isPrefixUnaryExpression(parent) || ts.isTypeOfExpression(parent) || isConditionOf(use, parent);
+      return ts.isPrefixUnaryExpression(parent) || ts.isTypeOfExpression(parent) || isCondition(use);
     },
   };
 }
@@ -356,16 +364,6 @@ function isLooseNullTest(comparison: ts.BinaryExpression): boolean {
   const op = comparison.operatorToken.kind;
   if (op !== ts.SyntaxKind.EqualsEqualsToken && op !== ts.SyntaxKind.ExclamationEqualsToken) return false;
   return [comparison.left, comparison.right].some((side) => stripParens(side).kind === ts.SyntaxKind.NullKeyword);
-}
-
-/** The test of an `if`, a loop or a conditional expression. */
-function isConditionOf(use: ts.Expression, parent: ts.Node): boolean {
-  return (
-    ((ts.isIfStatement(parent) || ts.isWhileStatement(parent) || ts.isDoStatement(parent)) &&
-      parent.expression === use) ||
-    (ts.isForStatement(parent) && parent.condition === use) ||
-    (ts.isConditionalExpression(parent) && parent.condition === use)
-  );
 }
 
 /**

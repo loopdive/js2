@@ -46,6 +46,13 @@ var l = { async m({ x }) { return x; } }; on("literal", l.m()); print("sync"); t
 );
 
 agrees(
+  "a private method",
+  `${BOOM}class C { async #m({ a }, b = boom()) { await 0; return a + b; } run(...p) { return this.#m(...p); } }
+on("private", new C().run({ a: 1 }, 2)); on("private null", new C().run(null)); on("private throws", new C().run({}));
+print("sync"); ticks(6);`,
+);
+
+agrees(
   "a generator's binding throws out of the call, sync or async",
   `${BOOM}async function* g(a = boom()) { yield a; }
 function* h({ a }) { yield a; }

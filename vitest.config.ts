@@ -1,5 +1,6 @@
 import { availableParallelism, freemem } from "node:os";
 import { defineConfig } from "vitest/config";
+import { prebuiltSrc, testsOnSource } from "./scripts/lib/prebuilt-src.mjs";
 import { resolveVitestMaxConcurrency } from "./scripts/test262-concurrency.mjs";
 
 /**
@@ -54,9 +55,22 @@ const maxForks = isTest262Run
   ? 1
   : Math.max(1, Number(process.env.VITEST_MAX_FORKS) || Math.min(availableParallelism() - 1, forksByRam));
 
+const onSource = testsOnSource(import.meta.dirname);
+
 export default defineConfig({
   test: {
-    include: ["tests/**/*.test.ts"],
+    server: { deps: { external: [/\/\.test-src\//] } },
+    // (#8614) The same settings twice: test files load `src/` prebuilt, except those that mock its modules.
+    // Vitest does not hand `--poolOptions.*` flags to projects: `singleFork=true` still gives each file its own process,
+    // which the prebuilt modules need, because Node keeps them loaded for the life of a process.
+    projects: [
+      {
+        extends: true,
+        plugins: [prebuiltSrc(import.meta.dirname)],
+        test: { name: "prebuilt", include: ["tests/**/*.test.ts"], exclude: onSource },
+      },
+      { extends: true, test: { name: "source", include: onSource } },
+    ],
     // (#7509) Only under the known-failures gate, which sets KNOWN_FAILURES_PROGRESS: hold each file open briefly so an
     // error a test schedules after its last hook still fires inside the worker and reaches the gate.
     setupFiles: process.env.KNOWN_FAILURES_PROGRESS ? ["./scripts/lib/known-failures-late-errors.mjs"] : [],

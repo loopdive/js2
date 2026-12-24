@@ -43,11 +43,9 @@
 // #1713: BackendEmitter trait seam. The layout-handle types this file
 // historically declared now live in `backend/handles.js`.
 import { createAbruptExitLowering, type ControlFrame } from "./lowering/abrupt-exits.js";
-import { denseI32SwitchRange } from "./core/switch-table.js";
-import type { BackendEmitter, BackendI32BitwiseOp } from "./backend/emitter.js";
+import type { BackendEmitter } from "./backend/emitter.js";
 import type { IrLowerResolver, IrLoweredBody, IrLoweredSignature } from "./backend/lower-contracts.js";
-import { emitResolvedCall } from "./lowering/resolved-call.js";
-import { emitStringOperation, type StringOperationContext } from "./lowering/string-operations.js";
+import { emitStringOperation } from "./lowering/string-operations.js";
 import {
   createStringBuilderLowering,
   tryEmitStringBuilderLength,
@@ -57,100 +55,59 @@ import {
 import type { TypeConverter } from "./backend/contract.js";
 import { type IrBackendKind, verifyIrBackendLegality } from "./backend/legality.js";
 import type { IrVecLowering } from "./backend/handles.js";
-import {
-  emitWasmInt32Coercion,
-  emitWasmMathClz32,
-  emitWasmMathImul,
-  type WasmInt32CoercionScratch,
-} from "./backend/wasm-int32-coercion.js";
-import { emitWasmMathMinMax, type WasmMathMinMaxScratch } from "./backend/wasm-math-minmax.js";
+import { type WasmInt32CoercionScratch } from "./backend/wasm-int32-coercion.js";
+import { type WasmMathMinMaxScratch } from "./backend/wasm-math-minmax.js";
 import {
   type AllocSiteId,
   type IrBlock,
-  type IrFuncRef,
   type IrFunction,
   type IrGlobalRef,
   type IrInstr,
-  type IrInstrIntrinsic,
-  type IrIntrinsicBackendComposite,
-  type IrLabelId,
-  type IrObjectShape,
   type IrType,
   type IrValueId,
   asVal,
   collectTerminatorUses,
-  forEachInstrDeep,
   forEachNestedBuffer,
 } from "./nodes.js";
-// #2134 — the unified IR effect model (formerly the private `SchedFx` table
-// here plus `isSideEffecting` in passes/dead-code.ts; moved verbatim), plus
-// the slice-2 independent schedule verifier.
+// #2134 — what an instruction reads and writes, and the independent check of the emission schedule.
 import {
   effectsOf,
   effectsArePure,
   effectsConflict,
+  canRunInside,
   isSideEffecting,
   verifyEmissionSchedule,
   type IrEffects,
-} from "./effects.js";
-import { jsTagOf } from "./js-tag-domain.js"; // #3954 — the TagId → JsTag crossings at the frozen IrDynamicLowering contract
+} from "./effects.js"; // #3954 — the TagId → JsTag crossings at the frozen IrDynamicLowering contract
 import { IrInvariantError } from "./outcomes.js";
-import { irImportFuncRef, irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
-import { parseIrDateSnapshotGetter } from "./date-runtime.js";
+import { irRuntimeFuncRef } from "./callable-bindings.js";
 import { placeNestedValues, stackifyMovableNestedValues } from "./nested-stackification.js";
 import { createIrDynamicScratchLocals } from "./lowering-dynamic-scratch.js";
-import { IR_STRING_ITERATOR_CHAR_AT_FN } from "./string-runtime.js";
-import type { BlockType, Instr, LocalDef, ValType } from "./types.js";
-
-/**
- * #1373b — Sentinel values for `$Promise.state`. Mirrors the constants
- * exported from `src/codegen/async-scheduler.ts`. Duplicated here as
- * locals to avoid a cross-package import from `ir/` into `codegen/`.
- */
-const PROMISE_STATE_FULFILLED = 1;
-const PROMISE_STATE_REJECTED = 2;
-
-function emitPreparedIntrinsic<S>(
-  instr: IrInstrIntrinsic,
-  out: S,
-  emitter: BackendEmitter<S>,
-  resolver: IrLowerResolver,
-  emitValue: (value: IrValueId, out: S) => void,
-  emitComposite: (operation: IrIntrinsicBackendComposite, out: S) => void,
-  funcName: string,
-): void {
-  for (const arg of instr.args) emitValue(arg, out);
-  if (!instr.provider) {
-    throw new IrInvariantError(
-      "selection-preparation-mismatch",
-      "lower",
-      `ir/lower: semantic intrinsic ${instr.id} has no frozen provider (${funcName})`,
-    );
-  }
-  if (instr.provider.kind === "backend-op") {
-    emitter.emitUnary(instr.provider.opcode, out);
-    return;
-  }
-  if (instr.provider.kind === "backend-sequence") {
-    switch (instr.provider.sequence) {
-      case "f64.fround":
-        emitter.emitNumericConversion("f32.demote_f64", out);
-        emitter.emitNumericConversion("f64.promote_f32", out);
-        return;
-    }
-    const sequence: never = instr.provider.sequence;
-    throw new IrInvariantError(
-      "selection-preparation-mismatch",
-      "lower",
-      `ir/lower: semantic intrinsic ${instr.id} has unsupported backend sequence ${String(sequence)} (${funcName})`,
-    );
-  }
-  if (instr.provider.kind === "backend-composite") {
-    emitComposite(instr.provider.operation, out);
-    return;
-  }
-  emitter.emitCall(resolver.resolveFunc(instr.provider.target), out);
-}
+import type { LoweredInstr } from "../wasm/model/neutral-instructions.js";
+import type { BlockType, LocalDef, ValType } from "./types.js";
+import { type IrBodyLoweringContext } from "./lowering/body-context.js";
+import { emitAsyncInstr } from "./lowering/async-instructions.js";
+import { emitBinaryInstr } from "./lowering/binary-instructions.js";
+import { emitBoxingInstr } from "./lowering/boxing-instructions.js";
+import { collectIrUses, collectForOfBodyUses } from "./lowering/buffer-walks.js";
+import { emitCallInstr } from "./lowering/call-instructions.js";
+import { emitClosureInstr } from "./lowering/closure-instructions.js";
+import {
+  emitIfInstr,
+  emitIfStatementInstr,
+  emitSwitchInstr,
+  emitLoopInstr,
+} from "./lowering/control-flow-instructions.js";
+import { emitDynamicObjectInstr } from "./lowering/dynamic-object-instructions.js";
+import { emitDynamicValueInstr } from "./lowering/dynamic-value-instructions.js";
+import { emitExternInstr } from "./lowering/extern-instructions.js";
+import { emitForOfVecInstr, emitForOfIterInstr, emitForOfStringInstr } from "./lowering/for-of-instructions.js";
+import { emitGeneratorInstr } from "./lowering/generator-instructions.js";
+import { emitIntrinsicInstr } from "./lowering/intrinsic-instructions.js";
+import { emitObjectInstr } from "./lowering/object-instructions.js";
+import { lowerIrTypeToValType } from "./lowering/value-types.js";
+import { emitBufferInstr } from "./lowering/buffer-instructions.js";
+import { emitVecInstr } from "./lowering/vec-instructions.js";
 
 /**
  * Validate the one semantic-to-physical parameter exception currently owned by
@@ -221,37 +178,6 @@ export function projectIrFunctionSignatureWithConverter<S, Slot>(
 }
 
 /**
- * (#3526 F1-S4) The one authority for a `gen.*` instruction's callable.
- *
- * `attachIrGeneratorSupport` attaches `provider` UNCONDITIONALLY for all four
- * `gen.*` kinds on every generator function, before Phase 3, on the single
- * production lowering path — so a missing attachment is a preparation defect,
- * not a lowering case. The retired `?? irRuntimeFuncRef(<spelling>)` fallbacks
- * re-decided the symbol locally, which is the second authority this family of
- * slices exists to remove (F1-S3 made exactly this argument for `boxProvider`
- * and its totality proof covers all four `provider` fields). Failing closed
- * demotes one owner; the fallback silently produced a body instead.
- */
-function requirePreparedGeneratorProvider(provider: IrFuncRef | undefined, kind: string, funcName: string): IrFuncRef {
-  if (!provider) {
-    throw new Error(`ir/lower: ${kind} has no prepared runtime provider (${funcName})`);
-  }
-  return provider;
-}
-
-/**
- * (#3526 F2-S1) The string family's twin of the guard above — same argument,
- * same failure mode. `forof.string` was the LAST string-op `??` lane fallback
- * in this file; the `extern.*` quartet below belongs to family 6.
- */
-function requirePreparedStringProvider(provider: IrFuncRef | undefined, kind: string, funcName: string): IrFuncRef {
-  if (!provider) {
-    throw new Error(`ir/lower: ${kind} has no prepared runtime provider (${funcName})`);
-  }
-  return provider;
-}
-
-/**
  * #1584 (a0-tail): the real lowering, generic over the emitter sink `S`. With
  * `S = Instr[]` (WasmGC, the default) the emitted stream is byte-identical to
  * the pre-#1584 monolith. With `S = BytecodeSink` the SAME drive shape produces
@@ -288,16 +214,10 @@ export function lowerIrFunctionBody<S, Slot>(
     );
   }
 
-  // #1584 (a0-tail): guard for op families that build nested `Instr[]`
-  // sub-buffers and EMBED them into a raw WasmGC `Instr` (`{op:"loop", body:
-  // loopBody}`, `{op:"try", body: tryBody}`, the `await` `if` arms). That
-  // structural embed is WasmGC-specific and cannot flow through a non-`Instr[]`
-  // sink. `Array.isArray(out)` is true exactly when `S = Instr[]` (WasmGC); a
-  // BytecodeSink is an object → throws (the not-yet-migrated boundary, surfaced
-  // loudly). Inside such an arm, `const wasmOut = requireInstrSink(out)` asserts
-  // `S = Instr[]` and all the arm's nested-buffer work + terminal embed use
-  // `wasmOut`. See plan/issues/1584 §2a.
-  const requireInstrSink = (out: S): Instr[] => {
+  // #1584 (a0-tail): guard for op families that build nested instruction arrays and EMBED them into one
+  // instruction (`{op:"loop", body: loopBody}`, `{op:"try", body: tryBody}`, the `await` `if` arms). A sink
+  // that is no array, such as `BytecodeSink`, cannot hold them and is refused here. See plan/issues/1584 §2a.
+  const requireInstrSink = (out: S): LoweredInstr[] => {
     if (!Array.isArray(out)) {
       throw new Error(
         `ir/lower: '${func.name}' uses an op family (loop/try/await) not yet migrated behind the trait — out of the bytecode subset. See plan/issues/1584 §2a.`,
@@ -571,11 +491,11 @@ export function lowerIrFunctionBody<S, Slot>(
   //
   // Two values collapsing into the SAME emission point execute in tree
   // order. That matches def order only when one transitively consumes the
-  // other (operands emit before their consumer, and SSA guarantees the
-  // operand's def comes first). Unrelated siblings are conservatively
-  // conflict-checked: consumer operand order need not match def order
-  // (`select` emits its condition last; values defined by earlier
-  // statements are referenced in arbitrary operand positions).
+  // other: operands emit before their consumer, unless `canRunInside` says
+  // it reads before them, and SSA puts the operand's def first. Unrelated
+  // siblings are conservatively conflict-checked: consumer operand order need
+  // not match def order (`select` emits its condition last; values defined by
+  // earlier statements are referenced in arbitrary operand positions).
   //
   // Buffer-internal values (loop bodies, if arms, try) are exempt: their
   // uses are recorded against the synthetic -1 block, so any used value is
@@ -649,14 +569,14 @@ export function lowerIrFunctionBody<S, Slot>(
         const fx = effectsOf(instr, fxCache);
         let anchored = false;
         if (!effectsArePure(fx)) {
-          for (let k = i + 1; k < e && k < n; k++) {
+          for (let k = i + 1; k <= e && k < n; k++) {
             const ek = emissionIdx[k];
             if (ek === NEVER || ek > e) continue; // executes after our tree (or never) — def order preserved
-            if (ek === e && treeConsumes(k, r)) continue; // same tree, operands emit before consumers
-            if (effectsConflict(fx, effectsOf(instrs[k], fxCache))) {
-              anchored = true;
-              break;
-            }
+            if (!effectsConflict(fx, effectsOf(instrs[k], fxCache))) continue;
+            // Same tree: operands emit before consumers, unless one reads before them. Asked last, since the answer walks the tree.
+            if (ek === e && canRunInside(fx, instrs[k]) && treeConsumes(k, r)) continue;
+            anchored = true;
+            break;
           }
         }
         if (anchored) {
@@ -689,8 +609,7 @@ export function lowerIrFunctionBody<S, Slot>(
     }
   }
 
-  // Effect-aware nested stackification is isolated so this backend driver
-  // only supplies the lexical schedule it already computed above.
+  // Reuses the lexical schedule and effects computed above.
   stackifyMovableNestedValues({
     crossBlock,
     needsLocal,
@@ -700,6 +619,7 @@ export function lowerIrFunctionBody<S, Slot>(
     definitionPoints: lexicalDefPoints,
     usePoints: lexicalUsePoints,
     instructionsByRegion: lexicalInstrsByRegion,
+    effects: instrEffects,
   });
   // --- local allocation ---------------------------------------------------
   // Stable order: scan blocks then instrs. Every `needsLocal` value gets one
@@ -832,8 +752,19 @@ export function lowerIrFunctionBody<S, Slot>(
   // unwrap (holds the operand across the ref.test/if discrimination, exactly
   // like `emitStandaloneAwaitUnwrap`'s temp local). Allocated lazily on the
   // first await in the function; reused across subsequent awaits.
-  let awaitScratchPromiseIdx: number | null = null;
-  let rejectedScratchPromiseIdx: number | null = null;
+  /** An externref scratch local, allocated on the first call and reused by the rest of the body. */
+  const lazyExternrefScratch = (name: string): (() => number) => {
+    let index: number | null = null;
+    return () => {
+      if (index === null) {
+        index = func.params.length + locals.length;
+        locals.push({ name, type: { kind: "externref" }, logicalType: { kind: "val", val: { kind: "externref" } } });
+      }
+      return index;
+    };
+  };
+  const ensureAwaitScratchPromise = lazyExternrefScratch("$await_operand");
+  const ensureRejectedScratchPromise = lazyExternrefScratch("$rejected_promise");
   // #1804 — scratch locals for `vec.new_fixed`: one per (array typeIdx) to stash
   // the `array.new_fixed` data ref while the length is pushed below it for the
   // (length, data) struct.new field order. Keyed by arrayTypeIdx so distinct
@@ -871,7 +802,7 @@ export function lowerIrFunctionBody<S, Slot>(
     return jsBitwiseTmpIdx;
   };
   // (#3739) Lazily-allocated i64 scratch pool for `emitJsToInt32`'s fast
-  // bit-manipulation path (WasmGC/linear only — see that function). Kept
+  // path (WasmGC/linear only — see that function). Kept
   // separate from `jsBitwiseTmpIdx` (f64) since the fast path doesn't use it.
   let jsBitwiseI64Scratch: WasmInt32CoercionScratch | null = null;
   const ensureJsBitwiseI64Scratch = (): WasmInt32CoercionScratch => {
@@ -885,8 +816,7 @@ export function lowerIrFunctionBody<S, Slot>(
       jsBitwiseI64Scratch = {
         bits: alloc("$js_bitwise_i64_bits"),
         exponent: alloc("$js_bitwise_i64_e"),
-        significand: alloc("$js_bitwise_i64_significand"),
-        magnitude: alloc("$js_bitwise_i64_magnitude"),
+        sign: alloc("$js_bitwise_i64_sign"),
       };
     }
     return jsBitwiseI64Scratch;
@@ -1034,8 +964,7 @@ export function lowerIrFunctionBody<S, Slot>(
    * Emit a nested buffer as a statement sequence with the standard SSA
    * materialisation rules (void instrs emit in place; cross-block results
    * emit + local.set; intra-buffer multi-use values tee at their use site).
-   * S-generic twin of the per-arm `emitBodyBuffer` helpers; used by the new
-   * if.stmt arm and by the br.label finally-inlining path.
+   * Every arm that owns a nested buffer emits it through this.
    */
   const emitBufferAsStatements = (bodyInstrs: readonly IrInstr[], target: S): void => {
     for (const bodyInstr of bodyInstrs) {
@@ -1060,6 +989,7 @@ export function lowerIrFunctionBody<S, Slot>(
 
   const { emitReturnExit, resolveBrLabel, emitTry } = createAbruptExitLowering(emitter, ctrlStack, {
     funcName: func.name,
+    properTail: func.properTail,
     resultType: () => lowerIrTypeToValType(func.resultTypes[0]!, resolver, func.name),
     allocScratchLocal,
     emitBufferAsStatements,
@@ -1109,7 +1039,7 @@ export function lowerIrFunctionBody<S, Slot>(
 
   const emitValue = (v: IrValueId, out: S): void => {
     // #1584 (a0-tail): local.get/tee ARE trait primitives (Phase-1, realized by
-    // both WasmGcEmitter — byte-identical {op:"local.*"} — and BytecodeEmitter —
+    // both NeutralEmitter — byte-identical {op:"local.*"} — and BytecodeEmitter —
     // OP.LOAD/TEE). Route them through the typed methods, NOT pushRaw, so the
     // bytecode arm works and the WasmGC arm stays byte-identical.
     const pi = paramIdx.get(v);
@@ -1121,7 +1051,7 @@ export function lowerIrFunctionBody<S, Slot>(
       }
       if (physical?.refineNonNull) {
         // pushraw-ok(#3521): exact prepared nullable native-string parameter refinement
-        emitter.pushRaw(out, { op: "ref.as_non_null" });
+        emitter.pushRaw(out, { op: "object.non_null" });
       }
       return;
     }
@@ -1144,8 +1074,6 @@ export function lowerIrFunctionBody<S, Slot>(
     emitInstrTree(d, out);
   };
 
-  const stringOperationContext: StringOperationContext<S> = { emitter, emitValue };
-
   /**
    * (#7252, #7106 lever S2) A module slot whose legacy ValType is narrower
    * than the IR value it holds, adapted by (slot ValType, IR type): a class
@@ -1161,7 +1089,7 @@ export function lowerIrFunctionBody<S, Slot>(
     out: S,
   ): void => {
     if (value?.kind === "class") {
-      if (direction === "read") emitter.pushRaw(out, { op: "ref.as_non_null" }); // pushraw-ok(#7252): `(ref null $C)` slot, as legacy reads it
+      if (direction === "read") emitter.pushRaw(out, { op: "object.non_null" }); // pushraw-ok(#7252): `(ref null $C)` slot, as legacy reads it
       return;
     }
     if (value?.kind !== "dynamic" || resolver.resolveDynamic?.()?.kind !== "externref") return;
@@ -1192,188 +1120,27 @@ export function lowerIrFunctionBody<S, Slot>(
         emitter.emitConst(nullCarrierType ? { ...instr, resultType: nullCarrierType } : instr, func.name, out);
         return;
       }
-      case "fnctor.new": {
-        const lowering = resolver.resolveFnctor?.(instr.shape);
-        if (
-          !lowering ||
-          !lowering.supportsConstruction ||
-          lowering.resultIsExternref ||
-          lowering.constructorResultType.kind !== "ref"
-        ) {
-          throw new Error(
-            `ir/lower: fnctor.new ${instr.shape.constructorName} has no exact struct ABI resolver (${func.name})`,
-          );
-        }
-        if (lowering.hiddenIdentity !== (instr.constructorIdentity !== null)) {
-          throw new Error(`ir/lower: fnctor.new hidden identity disagrees with resolved ABI (${func.name})`);
-        }
-        for (const value of instr.captureArgs) emitValue(value, out);
-        for (const value of instr.args) emitValue(value, out);
-        if (instr.constructorIdentity !== null) emitValue(instr.constructorIdentity, out);
-        if (emitter.backend !== "wasmgc") {
-          throw new Error(
-            `ir/lower: fnctor.new backend ${emitter.backend} has no representation contract (${func.name})`,
-          );
-        }
-        // The validated WasmGC fnctor constructor handle is lowered as a plain call;
-        // non-Wasm backends are rejected above.
-        emitter.pushRaw(out, { op: "call", funcIdx: resolver.resolveFunc(lowering.constructorFunc) }); // pushraw-ok(#3521): validated fnctor constructor call
+      case "object.new":
+      case "object.get":
+      case "object.set":
+      case "fnctor.new":
+      case "fnctor.get":
+      case "class.new":
+      case "class.get":
+      case "class.set":
+      case "class.call":
+      case "class.super_init":
+      case "class.super_call":
+      case "class.instanceof":
+      case "class.static_call":
+        emitObjectInstr(instr, bodyContext, out);
         return;
-      }
-      case "fnctor.get": {
-        const lowering = resolver.resolveFnctor?.(instr.shape);
-        if (
-          !lowering ||
-          !lowering.supportsFieldGet ||
-          lowering.structTypeIdx === undefined ||
-          lowering.instanceCarrierType.kind === "externref"
-        ) {
-          throw new Error(
-            `ir/lower: fnctor.get ${instr.shape.constructorName} has no exact struct ABI resolver (${func.name})`,
-          );
-        }
-        emitValue(instr.value, out);
-        if (emitter.backend !== "wasmgc") {
-          throw new Error(
-            `ir/lower: fnctor.get backend ${emitter.backend} has no representation contract (${func.name})`,
-          );
-        }
-        // struct.get follows the validated nominal layout/field handle and
-        // WasmGC backend checks above.
-        // pushraw-ok(#3521): validated fnctor struct field read
-        const field = lowering.field(instr.fieldName);
-        emitter.pushRaw(out, {
-          op: "struct.get",
-          typeIdx: lowering.structTypeIdx,
-          fieldIdx: field.fieldIdx,
-        });
-        if (field.refinement === "nullable-native-string") {
-          if (field.logicalType.kind !== "string" || field.physicalType.kind !== "ref_null") {
-            throw new Error(`ir/lower: fnctor.get ${instr.fieldName} has an invalid field refinement (${func.name})`);
-          }
-          emitter.pushRaw(out, { op: "ref.as_non_null" }); // pushraw-ok(#3521): exact nullable native-string field refinement
-        }
+      case "call":
+        emitCallInstr(instr, bodyContext, out);
         return;
-      }
-      case "call": {
-        const dateGetter =
-          instr.target.binding.kind === "intrinsic"
-            ? parseIrDateSnapshotGetter(instr.target.binding.symbol)
-            : undefined;
-        if (dateGetter !== undefined) {
-          if (instr.args.length !== 1) {
-            throw new Error(`ir/lower: ${dateGetter} snapshot getter expects one timestamp (${func.name})`);
-          }
-          emitValue(instr.args[0]!, out);
-          const wasmOut = requireInstrSink(out);
-          const scratch = ensureDateSnapshotScratch();
-          const civilIdx = resolver.resolveFunc(instr.target);
-          wasmOut.push(
-            { op: "i64.trunc_sat_f64_s" },
-            { op: "local.set", index: scratch.timestamp },
-            { op: "local.get", index: scratch.timestamp },
-            { op: "i64.const", value: 0n },
-            { op: "i64.ge_s" },
-            {
-              op: "if",
-              blockType: { kind: "val", type: { kind: "i64" } },
-              then: [
-                { op: "local.get", index: scratch.timestamp },
-                { op: "i64.const", value: 86400000n },
-                { op: "i64.div_s" },
-              ],
-              else: [
-                { op: "local.get", index: scratch.timestamp },
-                { op: "i64.const", value: 86399999n },
-                { op: "i64.sub" },
-                { op: "i64.const", value: 86400000n },
-                { op: "i64.div_s" },
-              ],
-            },
-            { op: "call", funcIdx: civilIdx },
-            { op: "local.tee", index: scratch.packed },
-            { op: "i64.const", value: 10000n },
-            { op: "i64.div_s" },
-            { op: "local.get", index: scratch.packed },
-            { op: "i64.const", value: 10000n },
-            { op: "i64.rem_s" },
-            { op: "i64.const", value: 0n },
-            { op: "i64.ne" },
-            { op: "local.get", index: scratch.packed },
-            { op: "i64.const", value: 0n },
-            { op: "i64.lt_s" },
-            { op: "i32.and" },
-            { op: "i64.extend_i32_s" },
-            { op: "i64.sub" },
-          );
-          if (dateGetter === "getFullYear") {
-            wasmOut.push({ op: "f64.convert_i64_s" });
-            return;
-          }
-          wasmOut.push(
-            { op: "local.set", index: scratch.year },
-            { op: "local.get", index: scratch.packed },
-            { op: "local.get", index: scratch.year },
-            { op: "i64.const", value: 10000n },
-            { op: "i64.mul" },
-            { op: "i64.sub" },
-            { op: "i64.const", value: 100n },
-            { op: dateGetter === "getDate" ? "i64.rem_s" : "i64.div_s" },
-          );
-          if (dateGetter === "getMonth") {
-            wasmOut.push({ op: "i64.const", value: 1n }, { op: "i64.sub" });
-          }
-          wasmOut.push({ op: "f64.convert_i64_s" });
-          return;
-        }
-        emitResolvedCall(instr, out, emitter, resolver, emitValue, func.name);
+      case "intrinsic":
+        emitIntrinsicInstr(instr, bodyContext, out);
         return;
-      }
-      case "intrinsic": {
-        emitPreparedIntrinsic(
-          instr,
-          out,
-          emitter,
-          resolver,
-          emitValue,
-          (operation, compositeOut) => {
-            if (!Array.isArray(compositeOut)) {
-              throw new IrInvariantError(
-                "selection-preparation-mismatch",
-                "lower",
-                `ir/lower: backend ${emitter.backend} cannot emit composite ${operation} (${func.name})`,
-              );
-            }
-            switch (operation) {
-              case "math.clz32":
-                emitWasmMathClz32(compositeOut as Instr[], ensureJsBitwiseI64Scratch());
-                return;
-              case "math.imul":
-                emitWasmMathImul(compositeOut as Instr[], ensureJsBitwiseI64Scratch(), ensureJsBitwiseRhsI32());
-                return;
-              case "math.max":
-              case "math.min":
-                emitWasmMathMinMax(
-                  compositeOut as Instr[],
-                  ensureMathMinMaxScratch(),
-                  operation === "math.max" ? "f64.max" : "f64.min",
-                );
-                return;
-              case "to-uint32":
-                emitWasmInt32Coercion(compositeOut as Instr[], ensureJsBitwiseI64Scratch());
-                return;
-            }
-            const exhaustive: never = operation;
-            throw new IrInvariantError(
-              "selection-preparation-mismatch",
-              "lower",
-              `ir/lower: unsupported backend composite ${String(exhaustive)} (${func.name})`,
-            );
-          },
-          func.name,
-        );
-        return;
-      }
       case "global.get":
         emitter.emitGlobalGet(resolver.resolveGlobal(instr.target), out);
         emitModuleSlotAdapter(instr.target, instr.resultType, "read", out);
@@ -1383,125 +1150,9 @@ export function lowerIrFunctionBody<S, Slot>(
         emitModuleSlotAdapter(instr.target, typeOf(instr.value), "write", out);
         emitter.emitGlobalSet(resolver.resolveGlobal(instr.target), out);
         return;
-      case "binary": {
-        const isJsBitwise =
-          instr.op === "js.bitand" ||
-          instr.op === "js.bitor" ||
-          instr.op === "js.bitxor" ||
-          instr.op === "js.shl" ||
-          instr.op === "js.shr_s" ||
-          instr.op === "js.shr_u";
-
-        // #1126 Stage 3 — peek at operand IrTypes BEFORE emitting them so
-        // we can pick the cheapest lowering shape. The four cases:
-        //   • both i32           → native i32.* op, skip the scratch dance
-        //   • lhs i32 / rhs f64  → ToInt32 only on rhs
-        //   • lhs f64 / rhs i32  → ToInt32 only on lhs
-        //   • both f64           → existing scratch dance (legacy path)
-        // Result type of `js.bit*` is f64 by IR contract; we tail with
-        // `f64.convert_i32_*` to honour it. When the IR result type was
-        // narrowed to i32 by Stage 3 from-ast (chained bitwise ops), we
-        // also skip the convert-back so the chain stays in i32.
-        //
-        // Any value already typed as i32 in IR has gone through one of:
-        //   - a JS bitwise op (which produces a ToInt32-equivalent result),
-        //   - a comparison / bool source (0 or 1, trivially in [-2^31,2^31)),
-        //   - or a const i32. All inhabit the JS-ToInt32 image already, so
-        //   skipping the redundant ToInt32 is semantically a no-op.
-        const lhsIrTy = isJsBitwise ? tryTypeOf(instr.lhs) : null;
-        const rhsIrTy = isJsBitwise ? tryTypeOf(instr.rhs) : null;
-        const lhsIsI32 = lhsIrTy ? asVal(lhsIrTy)?.kind === "i32" : false;
-        const rhsIsI32 = rhsIrTy ? asVal(rhsIrTy)?.kind === "i32" : false;
-        const resultIsI32 = isJsBitwise && instr.resultType ? asVal(instr.resultType)?.kind === "i32" : false;
-
-        if (isJsBitwise && lhsIsI32 && rhsIsI32) {
-          // FAST PATH — both operands already in JS-ToInt32-equivalent i32
-          // domain. No ToInt32 needed; emit native i32.* directly.
-          emitValue(instr.lhs, out);
-          emitValue(instr.rhs, out);
-          emitter.emitI32Bitwise(jsBitwiseToI32(instr.op), out);
-          if (!resultIsI32) {
-            // Convert i32 → f64 to honour the legacy js.bit* result-type
-            // contract. `>>>` is unsigned, others signed.
-            if (instr.op === "js.shr_u") {
-              emitter.emitNumericConversion("f64.convert_i32_u", out);
-            } else {
-              emitter.emitNumericConversion("f64.convert_i32_s", out);
-            }
-          }
-          return;
-        }
-
-        if (isJsBitwise && (instr.op === "js.bitor" || instr.op === "js.bitxor") && tryConstOf(instr.rhs) === 0) {
-          // #3733 — `x | 0` / `x ^ 0`: OR/XOR with 0 is the identity on the
-          // ToInt32 bit pattern, so the whole rhs sub-expression — including
-          // its `emitJsToInt32` float round-trip, since an untyped `number`
-          // literal like this `0` lowers as f64, not i32 — is dead work.
-          // `x | 0` is the single most common "coerce to int32" idiom in JS
-          // (e.g. `s = (s + i) | 0`); the legacy AST-direct codegen in
-          // binary-ops.ts already special-cases it, but the IR lowerer
-          // never did, so any function compiled through IR paid the full
-          // double-ToInt32 cost for it (landing-page `loop.ts` benchmark).
-          emitValue(instr.lhs, out);
-          if (!lhsIsI32) {
-            coerceToF64ForBitwise(instr.lhs, out);
-            emitJsToInt32(emitter, out, ensureJsBitwiseTmp(), ensureJsBitwiseI64Scratch);
-          }
-          if (!resultIsI32) {
-            emitter.emitNumericConversion("f64.convert_i32_s", out);
-          }
-          return;
-        }
-
-        emitValue(instr.lhs, out);
-        // #1303 — defensive coercion only for JS bitwise ops, where the
-        // lowering's first instruction (`f64.trunc` inside `emitJsToInt32`)
-        // requires f64 on stack. Other binary ops (`f64.add`, `i32.eq`)
-        // are not affected and must NOT be coerced (would break i32
-        // boolean ops). See `coerceToF64ForBitwise` doc + #1305.
-        // #1126 Stage 3 — skip the coercion when the operand is already
-        // i32-typed (we'll skip its emitJsToInt32 step below too).
-        if (isJsBitwise && !lhsIsI32) coerceToF64ForBitwise(instr.lhs, out);
-        emitValue(instr.rhs, out);
-        if (isJsBitwise && !rhsIsI32) coerceToF64ForBitwise(instr.rhs, out);
-        // Slice 11 (#1169n) — JS bitwise composite ops. Each pops two
-        // f64 from the stack, applies JS ToInt32 to each, runs the i32
-        // op, and converts back to f64. We use a per-function scratch
-        // f64 local to stash the right operand while we ToInt32 the
-        // left (Wasm has no general "swap" op).
-        //
-        // #1126 Stage 3 — when one operand is already i32-typed, the
-        // scratch-rhs slot is widened to an i32 local; ToInt32 is also
-        // skipped on that operand. This keeps mixed i32/f64 lowering
-        // correct (the f64 side still gets its ToInt32; the i32 side
-        // passes through directly).
-        if (isJsBitwise) {
-          const { rhs: rhsSlot, tmp: tmpSlot } = ensureJsBitwiseScratch(rhsIsI32);
-          // Stack: [lhs, rhs]
-          emitter.emitLocalSet(rhsSlot, out);
-          // Stack: [lhs]; rhsSlot holds rhs.
-          if (!lhsIsI32) emitJsToInt32(emitter, out, tmpSlot, ensureJsBitwiseI64Scratch);
-          // Stack: [lhs_i32]
-          emitter.emitLocalGet(rhsSlot, out);
-          // Stack: [lhs_i32, rhs]
-          if (!rhsIsI32) emitJsToInt32(emitter, out, tmpSlot, ensureJsBitwiseI64Scratch);
-          // Stack: [lhs_i32, rhs_i32]
-          emitter.emitI32Bitwise(jsBitwiseToI32(instr.op), out);
-          // `>>>` returns a Uint32; everything else is Int32. Convert
-          // back to f64 with the matching signedness — UNLESS the IR
-          // result type was already narrowed to i32 by Stage 3.
-          if (!resultIsI32) {
-            if (instr.op === "js.shr_u") {
-              emitter.emitNumericConversion("f64.convert_i32_u", out);
-            } else {
-              emitter.emitNumericConversion("f64.convert_i32_s", out);
-            }
-          }
-          return;
-        }
-        emitter.emitBinary(instr.op, out);
+      case "binary":
+        emitBinaryInstr(instr, bodyContext, out);
         return;
-      }
       case "unary":
         emitValue(instr.rand, out);
         emitter.emitUnary(instr.op, out);
@@ -1515,81 +1166,9 @@ export function lowerIrFunctionBody<S, Slot>(
         emitValue(instr.condition, out);
         emitter.emitSelect(out);
         return;
-      case "if": {
-        // (#1392) Value-producing short-circuiting if/else. Lowers to:
-        //   <cond>
-        //   if (result T)
-        //     <then arm instrs (SSA materialisation rules)>
-        //     <emit thenValue tree-style — leaves value on stack>
-        //   else
-        //     <else arm instrs>
-        //     <emit elseValue tree-style>
-        //   end
-        // Each arm's last stack-top becomes the if-block's result; the
-        // outer SSA `result` is bound by the caller's `local.set`
-        // (handled by `emitBlockBody` since this instr has a result).
-        if (instr.resultType === null) {
-          throw new Error(`ir/lower: IrInstrIf without resultType (${func.name})`);
-        }
-        const armResultType = lowerIrTypeToValType(instr.resultType, resolver, func.name);
-        const blockType: BlockType = { kind: "val", type: armResultType };
-
-        // Helper: emit a body buffer using the same SSA-materialisation
-        // rules as `try` / `forof.*`. Cross-block uses get pre-emitted
-        // and `local.set`; void-result instrs emit in place; intra-arm
-        // multi-use values emit at their use site via the tee pattern.
-        //
-        // #1584 (a0-tail): the value-producing `if` IS in the bytecode subset
-        // (`emitter.emitIf` realizes it on every backend). So each arm is built
-        // into its OWN sink via `emitter.newSink()` (type S) and handed to
-        // `emitIf` — exactly how the proof drives it. `target` is therefore S,
-        // and the cross-block `local.set` is a trait primitive (emitLocalSet).
-        const emitArmBody = (bodyInstrs: readonly IrInstr[], target: S): void => {
-          for (const bodyInstr of bodyInstrs) {
-            if (bodyInstr.result === null) {
-              emitInstrTree(bodyInstr, target);
-            } else if (crossBlock.has(bodyInstr.result)) {
-              emitInstrTree(bodyInstr, target);
-              emitter.emitLocalSet(localIdx.get(bodyInstr.result)!, target);
-              materialized.add(bodyInstr.result);
-            } else if ((totalUses.get(bodyInstr.result) ?? 0) === 0 && isSideEffecting(bodyInstr, instrEffects)) {
-              // (#2856) Zero-use side-effecting instr inside a nested buffer —
-              // same eager emit + drop contract as `emitBlockBody` (a
-              // statement-position extern/host call whose unused result would
-              // otherwise be silently SKIPPED, dropping its side effect).
-              emitInstrTree(bodyInstr, target);
-              emitter.emitDrop(target);
-            }
-            // Intra-arm multi-use: handled at use site via tee pattern.
-          }
-        };
-
-        // 1. Emit cond.
-        emitValue(instr.cond, out);
-
-        // 2. THEN arm. (#2952 slice 2 — each arm is one structured Wasm
-        // frame; push a plain CtrlFrame so any br.label nested in the arm
-        // derives the correct depth. Byte-inert for arms without one.)
-        const thenBody: S = emitter.newSink();
-        ctrlStack.push({ kind: "plain" });
-        emitArmBody(instr.then, thenBody);
-        emitValue(instr.thenValue, thenBody);
-        ctrlStack.pop();
-
-        // 3. ELSE arm.
-        const elseBody: S = emitter.newSink();
-        ctrlStack.push({ kind: "plain" });
-        emitArmBody(instr.else, elseBody);
-        emitValue(instr.elseValue, elseBody);
-        ctrlStack.pop();
-
-        // 4. Wrap in `if (result T) ... else ... end`.
-        emitter.emitIf(blockType, thenBody, elseBody, out);
+      case "if":
+        emitIfInstr(instr, bodyContext, out);
         return;
-      }
-      // (NB: `case "if.stmt"` is handled below with the #2952 slice-2 arm —
-      // it pushes plain CtrlFrames so br.label depth-derivation counts the
-      // arm's structured frame.)
       // The AST lowerer already coerced the operand to the function result.
       case "early.return": {
         if (instr.value !== null) emitValue(instr.value, out);
@@ -1599,533 +1178,39 @@ export function lowerIrFunctionBody<S, Slot>(
       case "raw.wasm":
         for (const op of instr.ops) emitter.pushRaw(out, op);
         return;
-      case "box": {
-        // #2949 slice 3 — box-to-dynamic: erase a concrete value into the
-        // module's canonical boxed-any carrier. The op sequence comes from
-        // the `IrDynamicLowering` handle (integration.ts), which routes
-        // through the CANONICAL boxing entry points — `boxToAny` /
-        // `__any_box_*` on the gc strategy, the `__box_number` import family
-        // on host — never a second boxing engine (June-audit D4). The
-        // operand's mode-resolved ValType picks the arm, exactly as legacy's
-        // `coerceType(from, <any-carrier>)` dispatches on the same kind.
-        if (instr.toType.kind === "dynamic") {
-          const dyn = resolver.resolveDynamicLowering?.();
-          if (!dyn) {
-            throw new Error(
-              `ir/lower: resolver cannot lower box-to-dynamic (resolveDynamicLowering missing/null) (${func.name})`,
-            );
-          }
-          const operandIr = typeOf(instr.value);
-          if (operandIr.kind === "dynamic") {
-            // Verifier R1 backstop — a re-box is provably redundant.
-            throw new Error(`ir/lower: box operand is already dynamic (${func.name})`);
-          }
-          const fromVal = lowerIrTypeToValType(operandIr, resolver, func.name);
-          emitValue(instr.value, out);
-          // The target's tag refinement (if the producer proved a partition)
-          // becomes the boxing hint — e.g. a Boolean-refined i32 boxes as a
-          // tag-4 boolean instead of the unbranded NUMBER default.
-          // #3954 — the refinement is an opaque `TagId`; the `IrDynamicLowering`
-          // contract (backend/handles.ts, frozen #3029-S1) still speaks `JsTag`.
-          // `jsTagOf` is the ONE explicit crossing and throws on a foreign id
-          // rather than emitting a bogus `$AnyValue.tag` constant.
-          const boxHint = instr.toType.tag === undefined ? undefined : jsTagOf(instr.toType.tag);
-          // pushraw-ok(#2949): pre-existing hatch — emitBox returns an opaque Instr[] by contract
-          for (const op of dyn.emitBox(fromVal, boxHint)) emitter.pushRaw(out, op);
-          return;
-        }
-        // `toType` must be a union (V1 only boxes into tagged unions). The
-        // tag + value are pushed onto the stack in declaration order, then
-        // struct.new builds the union instance.
-        if (instr.toType.kind !== "union") {
-          throw new Error(`ir/lower: box target must be a union IrType, got ${instr.toType.kind} (${func.name})`);
-        }
-        const valueType = asVal(typeOf(instr.value));
-        if (!valueType) {
-          throw new Error(`ir/lower: box value must be a val-kind IrType (${func.name})`);
-        }
-        // #1926 — unwrap each member IrType to its backend ValType.
-        const members = instr.toType.members.map((m) => memberValType(m, func.name));
-        const union = resolver.resolveUnion?.(members);
-        if (!union) {
-          throw new Error(
-            `ir/lower: resolver cannot lower union<${members.map((m) => m.kind).join(",")}> (${func.name})`,
-          );
-        }
-        if (!emitter.emitBox) {
-          throw new Error(`ir/lower: ${emitter.backend} backend cannot lower union boxing (${func.name})`);
-        }
-        const boxedValue = emitter.newSink();
-        emitValue(instr.value, boxedValue);
-        emitter.emitBox(union, valueType, boxedValue, out);
+      case "box":
+      case "unbox":
+      case "tag.test":
+      case "coerce.to_externref":
+      case "coerce.from_externref":
+        emitBoxingInstr(instr, bodyContext, out);
         return;
-      }
-      case "unbox": {
-        // Caller must have proved the tag already; lowering is a plain
-        // `struct.get $val`. A future debug mode may prepend a tag check.
-        const valueIrType = typeOf(instr.value);
-        // #2949 slice 3 — unbox-from-dynamic: read the proven partition's
-        // payload off the carrier. `tagId` is verifier-REQUIRED here (R2,
-        // payload-bearing partitions only); the handle picks the payload
-        // read (gc: canonical `__any_unbox_f64`/`__any_unbox_i32` readers /
-        // struct.get; host: `__unbox_number` family / identity).
-        if (valueIrType.kind === "dynamic") {
-          const dyn = resolver.resolveDynamicLowering?.();
-          if (!dyn) {
-            throw new Error(
-              `ir/lower: resolver cannot lower unbox-from-dynamic (resolveDynamicLowering missing/null) (${func.name})`,
-            );
-          }
-          if (instr.tagId === undefined) {
-            // Verifier R2 backstop.
-            throw new Error(`ir/lower: unbox on a dynamic operand requires tagId (${func.name})`);
-          }
-          emitValue(instr.value, out);
-          // #3954 phase 3 (W4) — the instruction field is now a neutral
-          // `TagId`; the `IrDynamicLowering` contract (backend/handles.ts,
-          // frozen #3029-S1) still speaks `JsTag`. `jsTagOf` is the same
-          // explicit crossing the box arm above uses, and throws on a foreign
-          // id rather than reading a bogus partition. Moving this crossing into
-          // `integration.ts` is W2/W6 and is deliberately NOT done here.
-          // pushraw-ok(#2949): pre-existing hatch — emitUnbox returns an opaque Instr[] by contract
-          for (const op of dyn.emitUnbox(jsTagOf(instr.tagId))) emitter.pushRaw(out, op);
-          return;
-        }
-        if (valueIrType.kind !== "union") {
-          throw new Error(`ir/lower: unbox value must be a union IrType, got ${valueIrType.kind} (${func.name})`);
-        }
-        // #1926 — unwrap each member IrType to its backend ValType.
-        const unboxMembers = valueIrType.members.map((m) => memberValType(m, func.name));
-        const union = resolver.resolveUnion?.(unboxMembers);
-        if (!union) {
-          throw new Error(
-            `ir/lower: resolver cannot lower union<${unboxMembers.map((m) => m.kind).join(",")}> (${func.name})`,
-          );
-        }
-        emitValue(instr.value, out);
-        if (!emitter.emitUnbox) {
-          throw new Error(`ir/lower: ${emitter.backend} backend cannot lower union unboxing (${func.name})`);
-        }
-        emitter.emitUnbox(union, out);
+      case "dyn.undefined":
+      case "dyn.typeof":
+      case "dyn.to_string":
+      case "dyn.json_stringify":
+      case "dyn.object_tag":
+      case "dyn.string_carrier":
+      case "dyn.truthy":
+      case "dyn.to_number":
+      case "dyn.eq":
+        emitDynamicValueInstr(instr, bodyContext, out);
         return;
-      }
-      case "tag.test": {
-        // Emit struct.get $tag; i32.const <tagFor(tag)>; i32.eq.
-        const valueIrType = typeOf(instr.value);
-        // #2949 slice 3 — tag.test-on-dynamic: does the carrier's runtime
-        // tag match the partition? `tagId` is verifier-REQUIRED here (R3,
-        // ANY partition incl. Null/Undefined). Number partitions test the
-        // numeric CLASS in both strategies (the V2 contract — see
-        // `IrDynamicLowering` in backend/handles.ts for the WHY). The
-        // scratch callback lazily allocates a carrier-typed local for arms
-        // that read the operand twice (host Object test).
-        if (valueIrType.kind === "dynamic") {
-          const dyn = resolver.resolveDynamicLowering?.();
-          if (!dyn) {
-            throw new Error(
-              `ir/lower: resolver cannot lower tag.test-on-dynamic (resolveDynamicLowering missing/null) (${func.name})`,
-            );
-          }
-          if (instr.tagId === undefined) {
-            // Verifier R3 backstop.
-            throw new Error(`ir/lower: tag.test on a dynamic operand requires tagId (${func.name})`);
-          }
-          emitValue(instr.value, out);
-          // #3954 phase 3 (W4) — see the `unbox` arm: `jsTagOf` is the one
-          // explicit TagId→JsTag crossing at the frozen handle contract.
-          for (const op of dyn.emitTagTest(jsTagOf(instr.tagId), () => dynamicScratch.tag(dyn.carrier))) {
-            emitter.pushRaw(out, op);
-          }
-          return;
-        }
-        if (valueIrType.kind !== "union") {
-          throw new Error(`ir/lower: tag.test value must be a union IrType, got ${valueIrType.kind} (${func.name})`);
-        }
-        // #2949 — `tag` became optional (dynamic operands use `tagId`); the
-        // union path still REQUIRES it (verifier enforces; this is the
-        // structural backstop).
-        if (!instr.tag) {
-          throw new Error(`ir/lower: tag.test on a union operand requires a ValType tag (${func.name})`);
-        }
-        // #1926 — unwrap each member IrType to its backend ValType.
-        const tagTestMembers = valueIrType.members.map((m) => memberValType(m, func.name));
-        const union = resolver.resolveUnion?.(tagTestMembers);
-        if (!union) {
-          throw new Error(
-            `ir/lower: resolver cannot lower union<${tagTestMembers.map((m) => m.kind).join(",")}> (${func.name})`,
-          );
-        }
-        const tag = union.tagFor(instr.tag);
-        emitValue(instr.value, out);
-        if (!emitter.emitTagLoad) {
-          throw new Error(`ir/lower: ${emitter.backend} backend cannot lower union tag loads (${func.name})`);
-        }
-        emitter.emitTagLoad(union, out);
-        emitter.emitConst(
-          {
-            kind: "const",
-            result: null,
-            resultType: null,
-            value: { kind: "i32", value: tag },
-          },
-          func.name,
-          out,
-        );
-        emitter.emitBinary("i32.eq", out);
+      case "dyn.own_property":
+      case "dyn.arguments_length":
+      case "dyn.current_this":
+      case "dyn.global_object":
+      case "dyn.instanceof_fn":
+      case "dyn.instanceof":
+      case "dyn.publish_argc":
+      case "dyn.construct":
+      case "dyn.member_get":
+      case "dyn.member_set":
+        emitDynamicObjectInstr(instr, bodyContext, out);
         return;
-      }
-      case "dyn.undefined": {
-        // #7104 — the carrier's `undefined` value; no operands. The op sequence
-        // comes from the `IrDynamicLowering` handle so each lane pushes exactly
-        // the representation legacy's `emitUndefined` pushes.
-        const dyn = resolver.resolveDynamicLowering?.();
-        if (!dyn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.undefined (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        // pushraw-ok(#7104): same opaque Instr[] contract as emitBox
-        for (const op of dyn.emitUndefined()) emitter.pushRaw(out, op);
-        return;
-      }
-      case "dyn.typeof": {
-        // #7104 — typeof over the boxed-any carrier via the lane's `__typeof`.
-        const valueIrType = typeOf(instr.value);
-        if (valueIrType.kind !== "dynamic") {
-          throw new Error(`ir/lower: dyn.typeof operand must be dynamic, got ${valueIrType.kind} (${func.name})`);
-        }
-        const dyn = resolver.resolveDynamicLowering?.();
-        if (!dyn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.typeof (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        emitValue(instr.value, out);
-        // pushraw-ok(#7104): same opaque Instr[] contract as emitBox
-        for (const op of dyn.emitTypeof()) emitter.pushRaw(out, op);
-        return;
-      }
-      case "dyn.to_string": {
-        // #7106 S1 — ToString over the boxed-any carrier via the lane's `__extern_toString`.
-        const valueIrType = typeOf(instr.value);
-        if (valueIrType.kind !== "dynamic") {
-          throw new Error(`ir/lower: dyn.to_string operand must be dynamic, got ${valueIrType.kind} (${func.name})`);
-        }
-        const dyn = resolver.resolveDynamicLowering?.();
-        if (!dyn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.to_string (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        emitValue(instr.value, out);
-        // pushraw-ok(#7106): same opaque Instr[] contract as emitBox
-        for (const op of dyn.emitToString()) emitter.pushRaw(out, op);
-        return;
-      }
-      case "dyn.json_stringify": {
-        // #7106 S1b — JSON.stringify over the boxed-any carrier via the native codec root.
-        const valueIrType = typeOf(instr.value);
-        if (valueIrType.kind !== "dynamic") {
-          throw new Error(
-            `ir/lower: dyn.json_stringify operand must be dynamic, got ${valueIrType.kind} (${func.name})`,
-          );
-        }
-        const dyn = resolver.resolveDynamicLowering?.();
-        if (!dyn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.json_stringify (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        emitValue(instr.value, out);
-        // pushraw-ok(#7106): same opaque Instr[] contract as emitBox
-        for (const op of dyn.emitJsonStringify()) emitter.pushRaw(out, op);
-        return;
-      }
-      case "dyn.object_tag": {
-        // #7106 S1c — Object.prototype.toString.call over the boxed-any carrier.
-        const valueIrType = typeOf(instr.value);
-        if (valueIrType.kind !== "dynamic") {
-          throw new Error(`ir/lower: dyn.object_tag operand must be dynamic, got ${valueIrType.kind} (${func.name})`);
-        }
-        const dyn = resolver.resolveDynamicLowering?.();
-        if (!dyn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.object_tag (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        emitValue(instr.value, out);
-        // pushraw-ok(#7106): same opaque Instr[] contract as emitBox
-        for (const op of dyn.emitObjectToStringTag(dynamicScratch.toNumber)) emitter.pushRaw(out, op);
-        return;
-      }
-      case "dyn.own_property": {
-        // #7106 S1g — receiver then key, both carriers, then the provider call.
-        for (const [label, operand] of [
-          ["receiver", instr.receiver],
-          ["key", instr.key],
-        ] as const) {
-          const t = typeOf(operand);
-          if (t.kind !== "dynamic") {
-            throw new Error(`ir/lower: dyn.own_property ${label} must be dynamic, got ${t.kind} (${func.name})`);
-          }
-        }
-        const dynOwn = resolver.resolveDynamicLowering?.();
-        if (!dynOwn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.own_property (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        emitValue(instr.receiver, out);
-        emitValue(instr.key, out);
-        // pushraw-ok(#7106): same opaque Instr[] contract as emitBox
-        for (const op of dynOwn.emitOwnPropertyTest(instr.test)) emitter.pushRaw(out, op);
-        return;
-      }
-      case "dyn.arguments_length": {
-        // #7106 S1e — the invocation's actual argument count, legacy's prologue.
-        const dyn = resolver.resolveDynamicLowering?.();
-        if (!dyn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.arguments_length (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        // pushraw-ok(#7106): same opaque Instr[] contract as emitBox
-        for (const op of dyn.emitArgumentsLength(instr.formals)) emitter.pushRaw(out, op);
-        return;
-      }
-      case "dyn.current_this": {
-        // #7106 S3c — the invocation's `this`, legacy's receiver ladder.
-        const dyn = resolver.resolveDynamicLowering?.();
-        if (!dyn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.current_this (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        // pushraw-ok(#7106): same opaque Instr[] contract as emitBox
-        for (const op of dyn.emitCurrentThis(instr.strict)) emitter.pushRaw(out, op);
-        return;
-      }
-      case "dyn.global_object": {
-        // #7106 — the realm's global object (legacy's `emitNativeGlobalThisObject`).
-        const dyn = resolver.resolveDynamicLowering?.();
-        if (!dyn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.global_object (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        // pushraw-ok(#7106): same opaque Instr[] contract as emitBox
-        for (const op of dyn.emitGlobalObject()) emitter.pushRaw(out, op);
-        return;
-      }
-      case "dyn.instanceof_fn": {
-        // #7106 S3c — OrdinaryHasInstance against F's per-function prototype.
-        const dyn = resolver.resolveDynamicLowering?.();
-        if (!dyn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.instanceof_fn (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        emitValue(instr.value, out);
-        // pushraw-ok(#7106): same opaque Instr[] contract as emitBox
-        for (const op of dyn.emitInstanceOfFunction(instr.target.name)) emitter.pushRaw(out, op);
-        return;
-      }
-      case "dyn.instanceof": {
-        // #7106 — legacy's generic runtime operator over two carriers.
-        const dyn = resolver.resolveDynamicLowering?.();
-        if (!dyn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.instanceof (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        emitValue(instr.value, out);
-        emitValue(instr.target, out);
-        // pushraw-ok(#7106): same opaque Instr[] contract as emitBox
-        for (const op of dyn.emitInstanceOf()) emitter.pushRaw(out, op);
-        return;
-      }
-      case "dyn.publish_argc": {
-        // #7106 S1i — the call site's argument count, legacy's `emitSetArgc`.
-        const dyn = resolver.resolveDynamicLowering?.();
-        if (!dyn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.publish_argc (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        // pushraw-ok(#7106): same opaque Instr[] contract as emitBox
-        for (const op of dyn.emitPublishArgc(instr.count)) emitter.pushRaw(out, op);
-        return;
-      }
-      case "dyn.string_carrier": {
-        // #7106 S1c — checked native-string carrier recovery, legacy's return ladder.
-        const valueIrType = typeOf(instr.value);
-        if (valueIrType.kind !== "dynamic") {
-          throw new Error(
-            `ir/lower: dyn.string_carrier operand must be dynamic, got ${valueIrType.kind} (${func.name})`,
-          );
-        }
-        const dyn = resolver.resolveDynamicLowering?.();
-        if (!dyn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.string_carrier (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        emitValue(instr.value, out);
-        // pushraw-ok(#7106): same opaque Instr[] contract as emitBox
-        for (const op of dyn.emitStringCarrier()) emitter.pushRaw(out, op);
-        return;
-      }
-      case "dyn.construct": {
-        // #7106 S3a — `new <dynamic callee>(<dynamic args>)` through the lane's
-        // ordinary-[[Construct]] driver; callee then args, source order.
-        for (const [label, operand] of [
-          ["callee", instr.callee] as const,
-          ...instr.args.map((a, i) => [`arg${i}`, a] as const),
-        ]) {
-          const t = typeOf(operand);
-          if (t.kind !== "dynamic") {
-            throw new Error(`ir/lower: dyn.construct ${label} must be dynamic, got ${t.kind} (${func.name})`);
-          }
-        }
-        const dyn = resolver.resolveDynamicLowering?.();
-        if (!dyn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.construct (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        emitValue(instr.callee, out);
-        for (const arg of instr.args) emitValue(arg, out);
-        // pushraw-ok(#7106): same opaque Instr[] contract as emitBox
-        for (const op of dyn.emitConstruct(instr.args.length)) emitter.pushRaw(out, op);
-        return;
-      }
-      case "dyn.truthy": {
-        // #2949 S5.1 — ToBoolean on a boxed-any carrier. The operand MUST be
-        // dynamic (verifier enforces); the op sequence comes from the
-        // `IrDynamicLowering` handle, which routes to the CANONICAL
-        // `coercion-engine.emitToBoolean` (`__any_unbox_bool` gc /
-        // `__is_truthy` host) — one ToBoolean engine, byte-parity with the
-        // legacy condition path (June-audit D4). Result is i32, directly
-        // usable as an if / loop / ternary condValue.
-        const valueIrType = typeOf(instr.value);
-        if (valueIrType.kind !== "dynamic") {
-          throw new Error(`ir/lower: dyn.truthy operand must be dynamic, got ${valueIrType.kind} (${func.name})`);
-        }
-        const dyn = resolver.resolveDynamicLowering?.();
-        if (!dyn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.truthy (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        emitValue(instr.value, out);
-        for (const op of dyn.emitToBoolean()) emitter.pushRaw(out, op);
-        return;
-      }
-      case "dyn.to_number": {
-        // #2949 S5.3 — ToNumber on a boxed-any carrier → f64 (the numeric-
-        // abstract relational operand conversion). The operand MUST be dynamic
-        // (verifier enforces); the op sequence comes from the
-        // `IrDynamicLowering` handle, which routes to the CANONICAL per-backend
-        // ToNumber (`__any_to_f64` gc / `__unbox_number` host) — one ToNumber
-        // engine (June-audit D4). String×string lexicographic relational is
-        // DEFERRED (see the `dyn.to_number` node doc); this arm implements only
-        // the numeric path.
-        const valueIrType = typeOf(instr.value);
-        if (valueIrType.kind !== "dynamic") {
-          throw new Error(`ir/lower: dyn.to_number operand must be dynamic, got ${valueIrType.kind} (${func.name})`);
-        }
-        const dyn = resolver.resolveDynamicLowering?.();
-        if (!dyn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.to_number (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        emitValue(instr.value, out); // pushraw-ok(#4588): canonical backend ToNumber sequence follows
-        for (const op of dyn.emitToNumber(dynamicScratch.toNumber)) emitter.pushRaw(out, op);
-        return;
-      }
-      case "dyn.eq": {
-        // #2949 S5.2 — strict/loose equality over two boxed-any carriers,
-        // routed through the CANONICAL `__any_strict_eq` / `__any_eq` helpers
-        // (June-audit D4). Both operands MUST be dynamic (verifier enforces);
-        // each is marshalled to the `(ref null $AnyValue)` eq-helper ABI by
-        // `emitEqOperand` (gc: identity; host: `__any_from_extern`) IMMEDIATELY
-        // after it is pushed, so no scratch local is needed. The tag-5
-        // classifier — incl. `NaN === NaN → false` — stays in the helper body.
-        const lt = typeOf(instr.lhs);
-        const rt = typeOf(instr.rhs);
-        if (lt.kind !== "dynamic" || rt.kind !== "dynamic") {
-          throw new Error(`ir/lower: dyn.eq operands must be dynamic, got ${lt.kind}/${rt.kind} (${func.name})`);
-        }
-        const dyn = resolver.resolveDynamicLowering?.();
-        if (!dyn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.eq (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        emitValue(instr.lhs, out);
-        for (const op of dyn.emitEqOperand()) emitter.pushRaw(out, op);
-        emitValue(instr.rhs, out);
-        for (const op of dyn.emitEqOperand()) emitter.pushRaw(out, op);
-        const call = instr.loose ? dyn.emitLooseEq(instr.negate) : dyn.emitStrictEq(instr.negate);
-        for (const op of call) emitter.pushRaw(out, op);
-        return;
-      }
-      case "dyn.member_get": {
-        // #3053 U1 / #2949 S5.4 — dynamic member read `recv[key]` / `recv.name`
-        // through the unified reader primitive `__dyn_member_get(recv, key)`
-        // (#3053 U0). Both operands MUST be dynamic carriers (verifier +
-        // builder enforce); the handle emits a bare `[call __dyn_member_get]`
-        // and flips `ctx.usesDynMemberGet` so the finalize `ensureDynMemberGet`
-        // pass builds the helper. The result is the identity-preserving,
-        // tag-honest carrier — no externref↔$AnyValue impedance at the boundary
-        // (the helper closes the round-trip in its own frame).
-        const recvT = typeOf(instr.recv);
-        const keyT = typeOf(instr.key);
-        if (recvT.kind !== "dynamic" || keyT.kind !== "dynamic") {
-          throw new Error(
-            `ir/lower: dyn.member_get operands must be dynamic, got ${recvT.kind}/${keyT.kind} (${func.name})`,
-          );
-        }
-        const dyn = resolver.resolveDynamicLowering?.();
-        if (!dyn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.member_get (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        emitValue(instr.recv, out);
-        emitValue(instr.key, out);
-        for (const op of dyn.emitMemberGet()) emitter.pushRaw(out, op);
-        return;
-      }
-      case "dyn.member_set": {
-        const recvT = typeOf(instr.recv);
-        const keyT = typeOf(instr.key);
-        const valueT = typeOf(instr.value);
-        if (recvT.kind !== "dynamic" || keyT.kind !== "dynamic" || valueT.kind !== "dynamic") {
-          throw new Error(
-            `ir/lower: dyn.member_set operands must be dynamic, got ${recvT.kind}/${keyT.kind}/${valueT.kind} (${func.name})`,
-          );
-        }
-        const dyn = resolver.resolveDynamicLowering?.();
-        if (!dyn) {
-          throw new Error(
-            `ir/lower: resolver cannot lower dyn.member_set (resolveDynamicLowering missing/null) (${func.name})`,
-          );
-        }
-        // JS assignment evaluation order: receiver, key, RHS. The SSA
-        // scheduler anchors this side-effecting instruction; operands are
-        // emitted in the same order immediately before the strict helper call.
-        emitValue(instr.recv, out);
-        emitValue(instr.key, out);
-        emitValue(instr.value, out);
-        // pushraw-ok(#3795): backend-provided dynamic store sequence is rejected by non-Wasm backend legality
-        for (const op of dyn.emitMemberSet(instr.sloppy === true)) emitter.pushRaw(out, op);
-        return;
-      }
       case "string.len":
         if (stringBuilderCx && tryEmitStringBuilderLength(instr.value, stringBuilderCx, out)) return;
-        emitStringOperation(instr, stringOperationContext, out);
+        emitStringOperation(instr, bodyContext, out);
         return;
       case "string.const":
       case "string.concat":
@@ -2133,368 +1218,16 @@ export function lowerIrFunctionBody<S, Slot>(
       case "string.eq":
       case "string.char_at":
       case "string.char_code_at":
-        emitStringOperation(instr, stringOperationContext, out);
+        emitStringOperation(instr, bodyContext, out);
         return;
-      case "object.new": {
-        const obj = resolver.resolveObject?.(instr.shape, instr.alloc);
-        if (!obj) {
-          throw new Error(`ir/lower: resolver cannot lower object<${describeShape(instr.shape)}> (${func.name})`);
-        }
-        // Push values in canonical (sorted) field order — same order as
-        // shape.fields, which is also the WasmGC struct's declared field
-        // order. The builder enforces value-count parity with shape arity,
-        // so this loop always produces the right stack shape.
-        // (a2) struct/object family (#1584 §2a): route through emitAggregateNew
-        // — byte-identical {op:"struct.new"} on WasmGC, OP.STRUCT_NEW on bytecode.
-        for (const v of instr.values) emitValue(v, out);
-        emitter.emitAggregateNew(obj, instr.values.length, out);
+      case "closure.new":
+      case "closure.cap":
+      case "closure.call":
+      case "refcell.new":
+      case "refcell.get":
+      case "refcell.set":
+        emitClosureInstr(instr, bodyContext, out);
         return;
-      }
-      case "object.get": {
-        const valueIrType = typeOf(instr.value);
-        if (valueIrType.kind !== "object") {
-          throw new Error(
-            `ir/lower: object.get value must be an object IrType, got ${valueIrType.kind} (${func.name})`,
-          );
-        }
-        const obj = resolver.resolveObject?.(valueIrType.shape);
-        if (!obj) {
-          throw new Error(`ir/lower: resolver cannot lower object<${describeShape(valueIrType.shape)}> (${func.name})`);
-        }
-        // (a2): route through emitFieldGet — byte-identical {op:"struct.get"}
-        // on WasmGC, OP.STRUCT_GET <fieldIdx> on bytecode.
-        emitValue(instr.value, out);
-        emitter.emitFieldGet(obj, instr.name, out);
-        return;
-      }
-      case "object.set": {
-        const valueIrType = typeOf(instr.value);
-        if (valueIrType.kind !== "object") {
-          throw new Error(
-            `ir/lower: object.set value must be an object IrType, got ${valueIrType.kind} (${func.name})`,
-          );
-        }
-        const obj = resolver.resolveObject?.(valueIrType.shape);
-        if (!obj) {
-          throw new Error(`ir/lower: resolver cannot lower object<${describeShape(valueIrType.shape)}> (${func.name})`);
-        }
-        // (a2): route through emitFieldSet — byte-identical {op:"struct.set"}
-        // on WasmGC, OP.STRUCT_SET <fieldIdx> on bytecode.
-        emitValue(instr.value, out);
-        emitValue(instr.newValue, out);
-        emitter.emitFieldSet(obj, instr.name, out);
-        return;
-      }
-      // Slice 3 (#1169c): closure / ref-cell ops.
-      case "closure.new": {
-        const liftedIdx = resolver.resolveFunc(instr.liftedFunc);
-        const sub = resolver.resolveClosureSubtype?.(
-          instr.signature,
-          instr.captureFieldTypes,
-          instr.hostOneShot === true,
-          instr.domCallbackAuthority,
-          liftedIdx,
-        );
-        if (!sub) {
-          throw new Error(`ir/lower: resolver cannot lower closure subtype (${func.name})`);
-        }
-        // ref.func $lifted, (#3673) $arity, push captures, struct.new <subtype>.
-        emitter.emitFuncRef(liftedIdx, out);
-        emitter.emitClosureArityOperand?.(instr.signature.defaultParamStart ?? instr.signature.params.length, out);
-        for (const cap of instr.captures) emitValue(cap, out);
-        emitter.emitClosureNew(sub, instr.captures.length, out, instr.prototypeMethod, liftedIdx);
-        return;
-      }
-      case "closure.cap": {
-        // The lifted body knows its own subtype via the IrFunction's
-        // closureSubtype metadata (set at lift time). Read that to find
-        // the cast target and field index.
-        const subMeta = func.closureSubtype;
-        if (!subMeta) {
-          throw new Error(`ir/lower: closure.cap requires func.closureSubtype metadata (${func.name})`);
-        }
-        const sub = resolver.resolveClosureSubtype?.(
-          subMeta.signature,
-          subMeta.captureFieldTypes,
-          subMeta.hostOneShot === true,
-          subMeta.domCallbackAuthority,
-        );
-        if (!sub) {
-          throw new Error(`ir/lower: resolver cannot resolve closure subtype for ${func.name}`);
-        }
-        emitValue(instr.self, out);
-        emitter.emitDowncast({ typeIdx: sub.structTypeIdx }, out);
-        emitter.emitCaptureGet(sub, instr.index, out);
-        return;
-      }
-      case "closure.call": {
-        const calleeT = typeOf(instr.callee);
-        if (calleeT.kind !== "closure" && calleeT.kind !== "callable") {
-          throw new Error(
-            `ir/lower: closure.call callee must be closure/callable IrType, got ${calleeT.kind} (${func.name})`,
-          );
-        }
-        const cl = resolver.resolveClosure?.(calleeT.signature);
-        if (!cl) {
-          throw new Error(`ir/lower: resolver cannot lower closure for call (${func.name})`);
-        }
-        // The wrapper ROOT is the only cross-module-stable struct identity:
-        // per-signature wrappers depend on which signature a module happened
-        // to register first. It is therefore both the lifted `self` carrier and
-        // the type used for field-0 extraction. The funcref cast below performs
-        // the exact signature check without narrowing the struct itself.
-        // Resolving `cl` first creates the root when necessary.
-        const rootTypeIdx = resolver.resolveClosureRoot?.() ?? null;
-        if (rootTypeIdx === null) {
-          throw new Error(`ir/lower: resolver cannot lower closure wrapper root (${func.name})`);
-        }
-        const emitRootSelf = (): void => {
-          emitValue(instr.callee, out);
-          if (calleeT.kind === "callable") {
-            emitter.emitFromExternref({ typeIdx: rootTypeIdx }, out);
-          }
-        };
-
-        // Push root __self, then user args, then the callee value AGAIN to
-        // extract field 0. The double-emit is the reason
-        // `collectIrUses` returns `callee` twice — it forces the SSA value
-        // into a Wasm local instead of re-emitting its producing tree.
-        emitRootSelf();
-        for (const a of instr.args) emitValue(a, out);
-        emitRootSelf();
-        emitter.emitClosureFuncGet({ ...cl, structTypeIdx: rootTypeIdx }, out);
-        // The struct's `func` field is typed as the abstract `funcref`
-        // (matches the legacy `getOrCreateFuncRefWrapperTypes` pattern,
-        // which avoids a circular type reference between the struct and
-        // its lifted func type). `call_ref` requires a typed funcref, so
-        // we emit `ref.cast` to convert.
-        // The function-field read routes through the closure-family hook and
-        // the narrowing cast through the ref-coercion hook. The terminal
-        // call_ref is the (a1) call family → typed emitCallRef
-        // (byte-identical {op:"call_ref"} on WasmGC, OP.CALL_REF on bytecode).
-        emitter.emitDowncast({ typeIdx: cl.funcTypeIdx }, out);
-        emitter.emitCallRef(cl.funcTypeIdx, out);
-        return;
-      }
-      case "refcell.new": {
-        const valueIrType = typeOf(instr.value);
-        const inner = asVal(valueIrType);
-        if (!inner) {
-          throw new Error(`ir/lower: refcell.new value must be a val-kind IrType (${func.name})`);
-        }
-        const cell = resolver.resolveRefCell?.(inner, instr.alloc);
-        if (!cell) {
-          throw new Error(`ir/lower: resolver cannot lower refcell<${inner.kind}> (${func.name})`);
-        }
-        emitValue(instr.value, out);
-        // (a5) ref-cell family (#2953): route through emitRefCellNew —
-        // byte-identical {op:"struct.new"} on WasmGC.
-        emitter.emitRefCellNew(cell, out);
-        return;
-      }
-      case "refcell.get": {
-        const cellT = typeOf(instr.cell);
-        if (cellT.kind !== "boxed") {
-          throw new Error(`ir/lower: refcell.get cell must be boxed, got ${cellT.kind} (${func.name})`);
-        }
-        // #1926 — unwrap the inner IrType to its backend ValType.
-        const getInner = memberValType(cellT.inner, func.name);
-        const cell = resolver.resolveRefCell?.(getInner);
-        if (!cell) {
-          throw new Error(`ir/lower: resolver cannot lower refcell<${getInner.kind}> (${func.name})`);
-        }
-        emitValue(instr.cell, out);
-        // (a5) ref-cell family (#2953): route through emitRefCellGet —
-        // byte-identical {op:"struct.get"} on WasmGC.
-        emitter.emitRefCellGet(cell, out);
-        return;
-      }
-      case "refcell.set": {
-        const cellT = typeOf(instr.cell);
-        if (cellT.kind !== "boxed") {
-          throw new Error(`ir/lower: refcell.set cell must be boxed, got ${cellT.kind} (${func.name})`);
-        }
-        // #1926 — unwrap the inner IrType to its backend ValType.
-        const setInner = memberValType(cellT.inner, func.name);
-        const cell = resolver.resolveRefCell?.(setInner);
-        if (!cell) {
-          throw new Error(`ir/lower: resolver cannot lower refcell<${setInner.kind}> (${func.name})`);
-        }
-        emitValue(instr.cell, out);
-        emitValue(instr.value, out);
-        // (a5) ref-cell family (#2953): route through emitRefCellSet —
-        // byte-identical {op:"struct.set"} on WasmGC.
-        emitter.emitRefCellSet(cell, out);
-        return;
-      }
-      // Slice 4 (#1169d): class ops.
-      case "class.new": {
-        const cl = resolver.resolveClass?.(instr.shape);
-        if (!cl) {
-          throw new Error(`ir/lower: resolver cannot lower class ${instr.shape.className} (${func.name})`);
-        }
-        for (const a of instr.args) emitValue(a, out);
-        emitter.pushRaw(out, {
-          op: "call",
-          funcIdx: resolver.resolveFunc(instr.target ?? cl.constructorFunc),
-        });
-        return;
-      }
-      case "class.get": {
-        const recvT = typeOf(instr.value);
-        if (recvT.kind !== "class") {
-          throw new Error(`ir/lower: class.get receiver must be class IrType, got ${recvT.kind} (${func.name})`);
-        }
-        const cl = resolver.resolveClass?.(recvT.shape);
-        if (!cl) {
-          throw new Error(`ir/lower: resolver cannot lower class ${recvT.shape.className} (${func.name})`);
-        }
-        emitValue(instr.value, out);
-        emitter.pushRaw(out, {
-          op: "struct.get",
-          typeIdx: cl.structTypeIdx,
-          fieldIdx: cl.fieldIdx(instr.fieldName),
-        });
-        return;
-      }
-      case "class.set": {
-        const recvT = typeOf(instr.value);
-        if (recvT.kind !== "class") {
-          throw new Error(`ir/lower: class.set receiver must be class IrType, got ${recvT.kind} (${func.name})`);
-        }
-        const cl = resolver.resolveClass?.(recvT.shape);
-        if (!cl) {
-          throw new Error(`ir/lower: resolver cannot lower class ${recvT.shape.className} (${func.name})`);
-        }
-        emitValue(instr.value, out);
-        emitValue(instr.newValue, out);
-        emitter.pushRaw(out, {
-          op: "struct.set",
-          typeIdx: cl.structTypeIdx,
-          fieldIdx: cl.fieldIdx(instr.fieldName),
-        });
-        return;
-      }
-      case "class.call": {
-        const recvT = typeOf(instr.receiver);
-        if (recvT.kind !== "class") {
-          throw new Error(`ir/lower: class.call receiver must be class IrType, got ${recvT.kind} (${func.name})`);
-        }
-        const cl = resolver.resolveClass?.(recvT.shape);
-        if (!cl) {
-          throw new Error(`ir/lower: resolver cannot lower class ${recvT.shape.className} (${func.name})`);
-        }
-        // `this` first, then user args, then call $<className>_<methodName>.
-        emitValue(instr.receiver, out);
-        for (const a of instr.args) emitValue(a, out);
-        emitter.pushRaw(out, {
-          op: "call",
-          funcIdx: resolver.resolveFunc(cl.memberFunc(instr.memberKind, instr.methodName, instr.target)),
-        });
-        return;
-      }
-      case "class.super_init": {
-        // #3000-E: `super(args)` — run the PARENT's `<parent>_init` on the
-        // already-allocated `self`. Legacy `_init` signature is
-        // `(...ctorParams, self) -> (ref $struct)` (self LAST), so emit the user
-        // args first, then `self`, then call. The returned instance is discarded
-        // (super() is a statement) → drop.
-        const cl = resolver.resolveClass?.(instr.parentShape);
-        if (!cl) {
-          throw new Error(`ir/lower: resolver cannot lower super class ${instr.parentShape.className} (${func.name})`);
-        }
-        for (const a of instr.args) emitValue(a, out);
-        emitValue(instr.self, out);
-        emitter.pushRaw(out, {
-          op: "call",
-          funcIdx: resolver.resolveFunc(instr.target ?? cl.initFunc),
-        });
-        emitter.pushRaw(out, { op: "drop" });
-        return;
-      }
-      case "class.super_call": {
-        // #3000-E: `super.<member>(args)` — static-dispatch to the PARENT's slot
-        // with the subclass receiver first, then args; resolving against
-        // `parentShape` (not the receiver's shape) bypasses any subclass override.
-        // (#3522) `memberKind` picks the slot, absent means `"method"` as before.
-        const cl = resolver.resolveClass?.(instr.parentShape);
-        if (!cl) {
-          throw new Error(`ir/lower: resolver cannot lower super class ${instr.parentShape.className} (${func.name})`);
-        }
-        emitValue(instr.receiver, out);
-        for (const a of instr.args) emitValue(a, out);
-        emitter.pushRaw(out, {
-          op: "call",
-          funcIdx: resolver.resolveFunc(cl.memberFunc(instr.memberKind ?? "method", instr.methodName, instr.target)),
-        });
-        return;
-      }
-      case "class.instanceof": {
-        // (#3144) `value instanceof <target>` — read the receiver struct's
-        // hidden `__tag` (slot 0) and compare against the TARGET class's
-        // instanceof-compatible tag set (own + descendants), mirroring the
-        // legacy `compileInstanceOf` non-nullable-ref path. The IR class
-        // carrier is a non-null `(ref $Struct)`, so no null arm exists.
-        const recvT = typeOf(instr.value);
-        if (recvT.kind !== "class") {
-          throw new Error(`ir/lower: class.instanceof value must be class IrType, got ${recvT.kind} (${func.name})`);
-        }
-        const recvCl = resolver.resolveClass?.(recvT.shape);
-        if (!recvCl) {
-          throw new Error(`ir/lower: resolver cannot lower class ${recvT.shape.className} (${func.name})`);
-        }
-        const targetCl = resolver.resolveClass?.(instr.targetShape);
-        if (!targetCl) {
-          throw new Error(`ir/lower: resolver cannot lower class ${instr.targetShape.className} (${func.name})`);
-        }
-        const tags = targetCl.instanceOfTags;
-        emitValue(instr.value, out);
-        if (tags.length === 0) {
-          // Tag-less target class — legacy parity: evaluate LHS, false.
-          emitter.pushRaw(out, { op: "drop" });
-          emitter.pushRaw(out, { op: "i32.const", value: 0 });
-          return;
-        }
-        emitter.pushRaw(out, {
-          op: "struct.get",
-          typeIdx: recvCl.structTypeIdx,
-          fieldIdx: recvCl.fieldIdx("__tag"),
-        });
-        if (tags.length === 1) {
-          emitter.pushRaw(out, { op: "i32.const", value: tags[0]! });
-          emitter.pushRaw(out, { op: "i32.eq" });
-          return;
-        }
-        // Multiple compatible tags: (tag == t0) || (tag == t1) || … via an
-        // i32 scratch local (same shape as legacy's multi-tag emission).
-        const scratch = dynamicScratch.instanceofTag();
-        emitter.pushRaw(out, { op: "local.set", index: scratch });
-        emitter.pushRaw(out, { op: "local.get", index: scratch });
-        emitter.pushRaw(out, { op: "i32.const", value: tags[0]! });
-        emitter.pushRaw(out, { op: "i32.eq" });
-        for (let i = 1; i < tags.length; i++) {
-          emitter.pushRaw(out, { op: "local.get", index: scratch });
-          emitter.pushRaw(out, { op: "i32.const", value: tags[i]! });
-          emitter.pushRaw(out, { op: "i32.eq" });
-          emitter.pushRaw(out, { op: "i32.or" });
-        }
-        return;
-      }
-      case "class.static_call": {
-        // (#3144) `C.m(args)` — legacy statics take NO self param
-        // (class-bodies.ts: `methodParams = isStatic ? [] : [self]`), so
-        // emission is args then a direct call by collision-relocated key.
-        const cl = resolver.resolveClass?.(instr.shape);
-        if (!cl) {
-          throw new Error(`ir/lower: resolver cannot lower class ${instr.shape.className} (${func.name})`);
-        }
-        for (const a of instr.args) emitValue(a, out);
-        emitter.pushRaw(out, {
-          op: "call",
-          funcIdx: resolver.resolveFunc(cl.memberFunc("static", instr.methodName, instr.target)),
-        });
-        return;
-      }
       // Slice 6 (#1169e): slot / vec / for-of ops.
       case "slot.read": {
         if (stringBuilderCx && tryEmitStringBuilderRead(instr.slotIndex, stringBuilderCx, out)) return;
@@ -2507,344 +1240,26 @@ export function lowerIrFunctionBody<S, Slot>(
         emitter.emitLocalSet(slotWasmIdx(instr.slotIndex), out);
         return;
       }
-      case "vec.len": {
-        const vec = resolveVecType(typeOf(instr.vec));
-        if (!vec) throw new Error(`ir/lower: resolver cannot lower vec for vec.len (${func.name})`);
-        emitValue(instr.vec, out);
-        emitter.emitVecLen(vec, out);
-        // JS length is f64; certified internal counted loops retain the physical i32.
-        if (instr.integer !== true) emitter.emitUnary("f64.convert_i32_s", out);
+      case "vec.len":
+      case "vec.get":
+      case "vec.set":
+      case "vec.set_length":
+      case "vec.new_fixed":
+        emitVecInstr(instr, bodyContext, out);
         return;
-      }
-      case "vec.get": {
-        const vec = resolveVecType(typeOf(instr.vec));
-        if (!vec) throw new Error(`ir/lower: resolver cannot lower vec for vec.get (${func.name})`);
-        // Stack: dataArray, index → element
-        emitValue(instr.vec, out);
-        emitter.emitVecDataPtr(vec, out);
-        emitValue(instr.index, out);
-        emitter.emitElemGet(vec, out);
+      case "buffer.get":
+      case "buffer.set":
+        emitBufferInstr(instr, bodyContext, out);
         return;
-      }
-      case "vec.set": {
-        const vec = resolveVecType(typeOf(instr.vec));
-        if (!vec) throw new Error(`ir/lower: resolver cannot lower vec for vec.set (${func.name})`);
-        emitValue(instr.vec, out);
-        emitter.emitVecDataPtr(vec, out);
-        emitValue(instr.index, out);
-        emitValue(instr.newValue, out);
-        emitter.emitElemSet(vec, ensureVecElementScratch(vec.elementValType), out);
+      case "gen.push":
+      case "gen.epilogue":
+      case "gen.yieldStar":
+      case "gen.setReturn":
+        emitGeneratorInstr(instr, bodyContext, out);
         return;
-      }
-      case "vec.set_length": {
-        const vec = resolveVecType(typeOf(instr.vec));
-        if (!vec) throw new Error(`ir/lower: resolver cannot lower vec for vec.set_length (${func.name})`);
-        emitValue(instr.vec, out);
-        emitValue(instr.length, out);
-        emitter.emitVecSetLength(vec, out);
+      case "forof.vec":
+        emitForOfVecInstr(instr, bodyContext, out);
         return;
-      }
-      case "vec.new_fixed": {
-        // #1804 — build a fixed-length vec from its element SSA values.
-        lowerIrTypeToValType(instr.elementType, resolver, func.name);
-        const vec = resolveVecType(
-          instr.resultType ?? { kind: "vec", elementType: instr.elementType, nullable: false },
-          instr.alloc,
-        );
-        if (!vec) {
-          throw new Error(`ir/lower: resolver cannot lower vec for vec.new_fixed (${func.name})`);
-        }
-        // Push e0…eN in order (deepest first), then build the data array +
-        // wrap in the vec struct via a scratch local for the (length, data)
-        // field order.
-        for (const el of instr.elements) emitValue(el, out);
-        const dataScratch = ensureVecDataScratch(vec.arrayTypeIdx);
-        emitter.emitVecNewFixed(vec, instr.elements.length, instr.capacity ?? instr.elements.length, dataScratch, out);
-        return;
-      }
-      // Slice 7a/7b (#1169f): generator ops.
-      case "gen.push": {
-        // Dispatch on the value's IrType to pick the typed
-        // `__gen_push_*` host import. Slice 7b widens the dispatch:
-        //
-        //   { kind: "val", val.kind: "f64" }       → __gen_push_f64
-        //   { kind: "val", val.kind: "i32" }       → __gen_push_i32  (booleans)
-        //   anything else (externref / ref /
-        //     ref_null / string / object / class)  → __gen_push_ref
-        //
-        // The from-ast lowerer (`lowerYield`) is responsible for
-        // ensuring non-primitive yield values are coerced to externref
-        // BEFORE reaching `gen.push`. The lowerer here trusts that
-        // contract: any non-(f64/i32) value-IrType is presumed to be
-        // a reference type that the host can tag via
-        // `__gen_push_ref(buf, externref)`. The `extern.convert_any`
-        // operation embedded in the upstream `coerce.to_externref`
-        // takes any reference-shaped value and yields an externref
-        // suitable for the import's signature.
-        if (func.generatorBufferSlot === undefined) {
-          throw new Error(`ir/lower: gen.push requires func.generatorBufferSlot (${func.name})`);
-        }
-        // (#3526 F1-S4) The typed `__gen_push_f64` / `_i32` / `_ref` symbol is
-        // no longer re-derived here: `attachIrGeneratorSupport` derived it from
-        // the SAME value type before freeze, and that attachment is now the
-        // only authority (the local derivation existed solely to feed the
-        // retired `?? irRuntimeFuncRef(importName)` fallback).
-        //
-        // The type READ stays, and is load-bearing: `typeOf` throws for a value
-        // this map cannot type, which demotes the owner. Dropping the read
-        // would silently admit a population lowering previously refused, so it
-        // is kept exactly where it was rather than deleted with its consumer.
-        void typeOf(instr.value);
-        // #2951 — prefer the sealed provider so lowering consumes exactly the
-        // callable prepared-component dependency discovery proved.
-        const fnIdx = resolver.resolveFunc(requirePreparedGeneratorProvider(instr.provider, "gen.push", func.name));
-        // Stack: buffer, value → (void); call __gen_push_*.
-        emitter.pushRaw(out, {
-          op: "local.get",
-          index: slotWasmIdx(func.generatorBufferSlot),
-        });
-        emitValue(instr.value, out);
-        emitter.pushRaw(out, { op: "call", funcIdx: fnIdx });
-        return;
-      }
-      case "gen.epilogue": {
-        // Emit `__create_generator(buffer, ref.null.extern)`. The
-        // pendingThrow argument is always `ref.null.extern` in slice 7a
-        // (we don't yet wrap the body in a try/catch — see the doc on
-        // IrInstrGenEpilogue for the deferred-throw caveat).
-        if (func.generatorBufferSlot === undefined) {
-          throw new Error(`ir/lower: gen.epilogue requires func.generatorBufferSlot (${func.name})`);
-        }
-        const fnIdx = resolver.resolveFunc(requirePreparedGeneratorProvider(instr.provider, "gen.epilogue", func.name));
-        emitter.pushRaw(out, {
-          op: "local.get",
-          index: slotWasmIdx(func.generatorBufferSlot),
-        });
-        emitter.emitNull({ kind: "val", val: { kind: "externref" } }, out);
-        emitter.pushRaw(out, { op: "call", funcIdx: fnIdx });
-        return;
-      }
-      // Slice 7b (#1169f): yield* delegation.
-      case "gen.yieldStar": {
-        // Emit `__gen_yield_star(buffer, inner)`. The `inner` SSA
-        // value MUST be externref-typed by upstream coercion (the
-        // from-ast layer inserts `coerce.to_externref` before this
-        // instr). The host helper iterates `inner` via
-        // `Symbol.iterator` and pushes each yielded value into the
-        // outer buffer (see `runtime.ts:2999`).
-        if (func.generatorBufferSlot === undefined) {
-          throw new Error(`ir/lower: gen.yieldStar requires func.generatorBufferSlot (${func.name})`);
-        }
-        const fnIdx = resolver.resolveFunc(
-          requirePreparedGeneratorProvider(instr.provider, "gen.yieldStar", func.name),
-        );
-        emitter.pushRaw(out, {
-          op: "local.get",
-          index: slotWasmIdx(func.generatorBufferSlot),
-        });
-        emitValue(instr.inner, out);
-        emitter.pushRaw(out, { op: "call", funcIdx: fnIdx });
-        return;
-      }
-      // #2951: generator `return <value>` — stash the value on the buffer
-      // via `__gen_set_return(buf, value)` (signature `(externref, externref)
-      // → void`, registered in `addGeneratorImports`). Mirrors legacy
-      // `compileReturnStatement` (`codegen/statements/control-flow.ts:144`).
-      // The value MUST be BOXED to externref before the call:
-      //   f64        → `__box_number`
-      //   i32        → `f64.convert_i32_s` then `__box_number`
-      //   ref/ref_null → `extern.convert_any`
-      //   externref  → pass through (from-ast already coerced ref-shaped
-      //                values to externref, so this is the common arm)
-      // If `__box_number` is unresolvable (e.g. a lane with no host boxing),
-      // `resolveFunc` THROWS — which demotes the whole function to legacy
-      // (integration.ts catch), never emitting a raw f64 arg that would fail
-      // Wasm validation against the `(externref, externref)` signature.
-      case "gen.setReturn": {
-        if (func.generatorBufferSlot === undefined) {
-          throw new Error(`ir/lower: gen.setReturn requires func.generatorBufferSlot (${func.name})`);
-        }
-        const setReturnIdx = resolver.resolveFunc(
-          requirePreparedGeneratorProvider(instr.provider, "gen.setReturn", func.name),
-        );
-        const valueT = asVal(typeOf(instr.value));
-        // (#3526 F1-S3) The boxing callable has ONE authority — the frozen
-        // runtime manifest, attached by `attachIrGeneratorSupport`. There is no
-        // `?? irRuntimeFuncRef("__box_number")` fallback any more: attachment
-        // was traced total on the only path that reaches here (every generator
-        // owner is attached at `integration.ts` before Phase 3, nothing joins
-        // the lowered set afterwards, and a `gen.setReturn` spliced into a
-        // non-generator owner is already rejected by the buffer-slot guard
-        // above). A missing attachment is therefore a preparation defect, and
-        // failing closed demotes the owner instead of silently re-deciding the
-        // symbol here.
-        const boxRef = (): IrFuncRef => {
-          if (!instr.boxProvider) {
-            throw new Error(`ir/lower: gen.setReturn numeric stash has no prepared boxing provider (${func.name})`);
-          }
-          return instr.boxProvider;
-        };
-        // buffer (arg 0)
-        emitter.pushRaw(out, {
-          op: "local.get",
-          index: slotWasmIdx(func.generatorBufferSlot),
-        });
-        // value (arg 1), boxed to externref
-        emitValue(instr.value, out);
-        if (valueT?.kind === "f64") {
-          // pushraw-ok(#2951): plain call op — boxes the f64 return value to externref, mirrors the gen.setReturn contract above
-          emitter.pushRaw(out, { op: "call", funcIdx: resolver.resolveFunc(boxRef()) });
-        } else if (valueT?.kind === "i32") {
-          emitter.pushRaw(out, { op: "f64.convert_i32_s" });
-          // pushraw-ok(#2951): plain call op — boxes the widened i32 return value to externref, same contract as the f64 arm
-          emitter.pushRaw(out, { op: "call", funcIdx: resolver.resolveFunc(boxRef()) });
-        } else if (valueT?.kind === "ref" || valueT?.kind === "ref_null") {
-          emitter.emitToExternref(out);
-        }
-        // externref: already the right Wasm type — no coercion.
-        emitter.pushRaw(out, { op: "call", funcIdx: setReturnIdx });
-        return;
-      }
-      case "forof.vec": {
-        // The forof.vec instr is statement-level (result: null) but we
-        // implement it inside emitInstrTree for code-organization parity
-        // with the other instrs. The lowerer in `emitBlockBody` calls
-        // `emitInstrTree` for void-producing instrs as a unit.
-        const vec = resolveVecType(typeOf(instr.vec));
-        if (!vec) throw new Error(`ir/lower: resolver cannot lower vec for forof.vec (${func.name})`);
-
-        // #1584 (a0-tail): this arm structurally embeds an `Instr[]` loop body
-        // into a raw WasmGC `{op:"block",body:[{op:"loop"...}]}` — WasmGC-only
-        // until the control-flow family (§2a a3) migrates. Assert S = Instr[].
-        const wasmOut = requireInstrSink(out);
-
-        // Push the vec ref.
-        emitValue(instr.vec, out);
-        // Save to vec slot.
-        wasmOut.push({ op: "local.set", index: slotWasmIdx(instr.vecSlot) });
-
-        // length = vec.length
-        wasmOut.push({ op: "local.get", index: slotWasmIdx(instr.vecSlot) });
-        emitter.emitVecLen(vec, out);
-        wasmOut.push({ op: "local.set", index: slotWasmIdx(instr.lengthSlot) });
-
-        // data = vec.data
-        wasmOut.push({ op: "local.get", index: slotWasmIdx(instr.vecSlot) });
-        emitter.emitVecDataPtr(vec, out);
-        wasmOut.push({ op: "local.set", index: slotWasmIdx(instr.dataSlot) });
-
-        // counter = 0
-        wasmOut.push({ op: "i32.const", value: 0 });
-        wasmOut.push({
-          op: "local.set",
-          index: slotWasmIdx(instr.counterSlot),
-        });
-
-        // #2952 slice 2 — frames: outer block = break target; loop frame is
-        // plain (the counter-advance runs AFTER the body, so a continue
-        // targets a dedicated body-wrapping block that falls into it —
-        // emitted only when the body contains a continue for this loop).
-        const label = instr.loopLabel;
-        const needsContinueBlock = label !== undefined && bufferHasBrLabel(instr.body, label, "continue");
-        ctrlStack.push(label !== undefined ? { kind: "break", label } : { kind: "plain" });
-        ctrlStack.push({ kind: "plain" });
-
-        // Build loop body Wasm ops by recursively emitting body instrs.
-        const loopBody: Instr[] = [];
-        // if (counter >= length) br 1 (exit)
-        loopBody.push({
-          op: "local.get",
-          index: slotWasmIdx(instr.counterSlot),
-        });
-        loopBody.push({
-          op: "local.get",
-          index: slotWasmIdx(instr.lengthSlot),
-        });
-        loopBody.push({ op: "i32.ge_s" });
-        // #1584 (a3): control-flow ops route through the trait.
-        emitter.emitBrIf(1, loopBody as unknown as S);
-
-        // element = data[counter]
-        loopBody.push({ op: "local.get", index: slotWasmIdx(instr.dataSlot) });
-        loopBody.push({
-          op: "local.get",
-          index: slotWasmIdx(instr.counterSlot),
-        });
-        // `loopBody` is an Instr[] sub-buffer; the arm has asserted S = Instr[]
-        // (via requireInstrSink) so the cast to S is sound (#1584 §2a).
-        emitter.emitElemGet(vec, loopBody as unknown as S);
-        loopBody.push({
-          op: "local.set",
-          index: slotWasmIdx(instr.elementSlot),
-        });
-
-        // Body instrs (continue block falls through to the counter advance).
-        if (needsContinueBlock) {
-          const bodyOps: Instr[] = [];
-          ctrlStack.push({ kind: "continue", label: label! });
-          emitBufferAsStatements(instr.body, bodyOps as unknown as S);
-          ctrlStack.pop();
-          emitter.emitBlock({ kind: "empty" }, bodyOps as unknown as S, loopBody as unknown as S);
-        } else {
-          emitBufferAsStatements(instr.body, loopBody as unknown as S);
-        }
-
-        // counter = counter + 1
-        loopBody.push({
-          op: "local.get",
-          index: slotWasmIdx(instr.counterSlot),
-        });
-        loopBody.push({ op: "i32.const", value: 1 });
-        loopBody.push({ op: "i32.add" });
-        loopBody.push({
-          op: "local.set",
-          index: slotWasmIdx(instr.counterSlot),
-        });
-
-        // br 0 (continue)
-        emitter.emitBr(0, loopBody as unknown as S);
-        ctrlStack.pop(); // loop frame
-        ctrlStack.pop(); // break frame
-
-        // Wrap in block { loop { ... } } via the trait (#1584 a3).
-        const loopWrap: Instr[] = [];
-        emitter.emitLoop({ kind: "empty" }, loopBody as unknown as S, loopWrap as unknown as S);
-        emitter.emitBlock({ kind: "empty" }, loopWrap as unknown as S, wasmOut as unknown as S);
-        return;
-      }
-      // Slice 6 part 3 (#1182) — coercion + iterator protocol ops.
-      case "coerce.to_externref": {
-        // Push the value, then re-tag an anyref subtype → externref.
-        //
-        // #2955 — whether the operand is ALREADY externref is a string-mode
-        // decision that belongs HERE, at lower time, not in the from-ast
-        // front-end. `extern.convert_any` maps an anyref subtype into
-        // externref, but it is INVALID over an operand whose Wasm valtype is
-        // already externref (externref is not itself an anyref subtype). In
-        // host-strings mode `IrType.string` lowers to externref, so the
-        // convert must be ELIDED; in native-strings mode it lowers to
-        // `(ref $AnyString)` (an anyref subtype) and the convert is REQUIRED.
-        // An operand already typed `(val) externref` is likewise a no-op.
-        // Emitting the convert over an already-externref operand is dead
-        // today (from-ast guards every site), so this elision is byte-inert
-        // for existing callers while letting from-ast drop those guards and
-        // emit `coerce.to_externref` mode-agnostically (identical IR in both
-        // string modes; per-mode lowered bytes unchanged).
-        emitValue(instr.value, out);
-        const opTy = typeOf(instr.value);
-        const alreadyExternref =
-          (opTy.kind === "val" && opTy.val.kind === "externref") ||
-          opTy.kind === "extern" ||
-          opTy.kind === "callable" ||
-          (opTy.kind === "string" && resolver.resolveString?.()?.kind === "externref") ||
-          // (#7106 S3a) the boxed-any carrier on the host strategy IS externref
-          // (`IrDynamicLowering.carrier`); only the `$AnyValue` carrier converts.
-          (opTy.kind === "dynamic" && resolver.resolveDynamicLowering?.()?.carrier.kind === "externref");
-        if (!alreadyExternref) {
-          emitter.emitToExternref(out);
-        }
-        return;
-      }
       case "iter.new": {
         const fnName = instr.async ? "__async_iterator" : "__iterator";
         const funcIdx = resolver.resolveFunc(irRuntimeFuncRef(fnName));
@@ -2873,74 +1288,9 @@ export function lowerIrFunctionBody<S, Slot>(
         emitter.pushRaw(out, { op: "call", funcIdx });
         return;
       }
-      case "forof.iter": {
-        // Mirror of forof.vec but using the iterator protocol. The lowerer
-        // emits the `block { loop { ... } }` Wasm pattern documented on
-        // `IrInstrForOfIter` in `nodes.ts`.
-        const iteratorIdx = resolver.resolveFunc(irRuntimeFuncRef("__iterator"));
-        const iteratorNextIdx = resolver.resolveFunc(irRuntimeFuncRef("__iterator_next"));
-        const iteratorReturnIdx = resolver.resolveFunc(irRuntimeFuncRef("__iterator_return"));
-
-        // #1584 (a0-tail): out-of-subset (embeds an Instr[] loop body). S = Instr[].
-        const wasmOut = requireInstrSink(out);
-
-        // iter = __iterator(iterable)
-        emitValue(instr.iterable, out);
-        wasmOut.push({ op: "call", funcIdx: iteratorIdx });
-        wasmOut.push({ op: "local.set", index: slotWasmIdx(instr.iterSlot) });
-
-        // #2952 slice 2 — frames: outer block = break target (a break lands
-        // just past the block, i.e. AT the __iterator_return close call
-        // below — spec-correct IteratorClose on abrupt exit, §14.7.5); the
-        // loop frame is the continue target (br-to-loop re-runs
-        // __iterator_next — the advance happens at the loop top, so no
-        // body-wrapping block is needed).
-        const label = instr.loopLabel;
-        // (slice 3) The break frame carries the iter slot so a br.label
-        // CROSSING this loop (labeled break/continue of an outer loop)
-        // closes the iterator on its way out.
-        const iterCloseSlot = slotWasmIdx(instr.iterSlot);
-        ctrlStack.push(
-          label !== undefined ? { kind: "break", label, iterCloseSlot } : { kind: "plain", iterCloseSlot },
-        );
-        ctrlStack.push(label !== undefined ? { kind: "continue", label } : { kind: "plain" });
-
-        // Build loop body Wasm ops.
-        const loopBody: Instr[] = [];
-        // __iterator_next(iter) → (i32 done, externref value) [multi-value]
-        // (#1620 v2). Results push left-to-right ⇒ value (externref) is on top,
-        // done (i32) below. Pop value into the element slot first, then done is
-        // on top for the br_if exit test — no $IteratorResult struct round-trip.
-        loopBody.push({ op: "local.get", index: slotWasmIdx(instr.iterSlot) });
-        loopBody.push({ op: "call", funcIdx: iteratorNextIdx });
-        loopBody.push({
-          op: "local.set",
-          index: slotWasmIdx(instr.elementSlot),
-        }); // externref value (top)
-        // if (done) br 1 (exit) — done (i32) is now on top of the stack
-        // #1584 (a3): control-flow ops route through the trait.
-        emitter.emitBrIf(1, loopBody as unknown as S);
-
-        // Body instrs (same materialisation pattern as forof.vec).
-        emitBufferAsStatements(instr.body, loopBody as unknown as S);
-
-        // br 0 (continue)
-        emitter.emitBr(0, loopBody as unknown as S);
-        ctrlStack.pop(); // loop frame
-        ctrlStack.pop(); // break frame
-
-        // block { loop { ... } } via the trait (#1584 a3).
-        const loopWrap: Instr[] = [];
-        emitter.emitLoop({ kind: "empty" }, loopBody as unknown as S, loopWrap as unknown as S);
-        emitter.emitBlock({ kind: "empty" }, loopWrap as unknown as S, wasmOut as unknown as S);
-
-        // Loop-exit close: iter.return(iter). Runs on normal exit
-        // (done=true) AND on `break` (#2952 slice 2 — the break br targets
-        // the wrapping block, landing exactly here — IteratorClose §14.7.5).
-        wasmOut.push({ op: "local.get", index: slotWasmIdx(instr.iterSlot) });
-        wasmOut.push({ op: "call", funcIdx: iteratorReturnIdx });
+      case "forof.iter":
+        emitForOfIterInstr(instr, bodyContext, out);
         return;
-      }
       // Slice 9 (#1169h) — exception handling.
       case "throw": {
         // Push the (already-coerced-to-externref) value, then `throw $exn`.
@@ -2960,26 +1310,9 @@ export function lowerIrFunctionBody<S, Slot>(
         resolveBrLabel(instr.label, instr.mode, out);
         return;
       }
-      // #2952 slice 2 — statement-level if (void arms, else may be empty).
-      // Each arm is one structured Wasm frame → one plain CtrlFrame so a
-      // br.label inside an arm counts it toward its depth.
-      case "if.stmt": {
-        emitValue(instr.cond, out);
-        const thenBody: S = emitter.newSink();
-        ctrlStack.push({ kind: "plain" });
-        emitBufferAsStatements(instr.then, thenBody);
-        ctrlStack.pop();
-        const elseBody: S = emitter.newSink();
-        if (instr.else.length > 0) {
-          ctrlStack.push({ kind: "plain" });
-          emitBufferAsStatements(instr.else, elseBody);
-          ctrlStack.pop();
-        }
-        // Empty-else encodes as a bare `if ... end` (binary.ts omits the
-        // else opcode for an empty arm under an empty blocktype).
-        emitter.emitIf({ kind: "empty" }, thenBody, elseBody, out);
+      case "if.stmt":
+        emitIfStatementInstr(instr, bodyContext, out);
         return;
-      }
       // #2952 slice 4 — break-only labeled frame (`lbl: { ... break lbl; }`).
       // One Wasm block; the frame binds the label for mode "break" only.
       case "labeled.block": {
@@ -2990,85 +1323,9 @@ export function lowerIrFunctionBody<S, Slot>(
         emitter.emitBlock({ kind: "empty" }, bodySink, out);
         return;
       }
-      // #2952 slice 4 — switch over literal tests: the block-per-case
-      // ladder documented on IrInstrSwitch (nodes.ts). Dispatch is an
-      // eq-chain (or br_table for a dense-int i32 disc); bodies are laid
-      // out in source order so fallthrough is the natural block exit.
-      case "switch": {
-        // #1584 (a0-tail): out-of-subset — the dispatch chain embeds raw
-        // i32/f64 consts + br_table, so S = Instr[] (same idiom as the
-        // forof.* arms; the bytecode backend rejects `switch` in legality).
-        requireInstrSink(out);
-        const n = instr.bodies.length;
-        // Evaluate the discriminant exactly once into its slot (§14.12.9).
-        emitValue(instr.disc, out);
-        emitter.emitLocalSet(slotWasmIdx(instr.discSlot), out);
-        if (n === 0) return; // `switch (x) {}` — disc side effects only
-
-        const discT = typeOf(instr.disc);
-        const discK = asVal(discT)?.kind;
-        if (discK !== "i32" && discK !== "f64") {
-          throw new Error(`ir/lower: switch disc must be i32/f64, got ${discT.kind} (${func.name})`);
-        }
-        const defaultIdx = instr.tests.findIndex((t) => t === null);
-        // From inside the dispatch (innermost) block: br k lands at the
-        // start of bodies[k]; br n exits the switch entirely.
-        const noMatchDepth = defaultIdx >= 0 ? defaultIdx : n;
-
-        const dispatch: Instr[] = [];
-        // br_table fast path: i32 disc, every test an int32, dense span.
-        const range = discK === "i32" ? denseI32SwitchRange(instr.tests) : null;
-        if (range) {
-          const { min, span } = range;
-          const targets: number[] = new Array(span).fill(noMatchDepth);
-          for (let k = 0; k < instr.tests.length; k++) {
-            const t = instr.tests[k];
-            if (t === null) continue;
-            // First matching clause wins on duplicate tests (source order).
-            if (targets[t - min] === noMatchDepth) targets[t - min] = k;
-          }
-          dispatch.push({ op: "local.get", index: slotWasmIdx(instr.discSlot) });
-          if (min !== 0) {
-            dispatch.push({ op: "i32.const", value: min });
-            dispatch.push({ op: "i32.sub" });
-          }
-          dispatch.push({ op: "br_table", targets, defaultDepth: noMatchDepth });
-        } else {
-          for (let k = 0; k < instr.tests.length; k++) {
-            const t = instr.tests[k]!;
-            if (t === null) continue; // default: no comparison
-            if (discK === "i32" && !Number.isInteger(t)) continue; // can never match an i32 disc
-            dispatch.push({ op: "local.get", index: slotWasmIdx(instr.discSlot) });
-            if (discK === "i32") {
-              dispatch.push({ op: "i32.const", value: t });
-              dispatch.push({ op: "i32.eq" });
-            } else {
-              dispatch.push({ op: "f64.const", value: t });
-              dispatch.push({ op: "f64.eq" });
-            }
-            emitter.emitBrIf(k, dispatch as unknown as S);
-          }
-          emitter.emitBr(noMatchDepth, dispatch as unknown as S);
-        }
-
-        // Wrap the ladder inside-out; body k sits after block bk's end.
-        // ctrl frames while emitting body k: the exit break-frame plus one
-        // plain per still-open case block (b(k+1)..b(n-1)) — popped one per
-        // step so depths derived by resolveBrLabel stay exact.
-        ctrlStack.push({ kind: "break", label: instr.breakLabel });
-        for (let i = 0; i < n - 1; i++) ctrlStack.push({ kind: "plain" });
-        let cur: Instr[] = dispatch;
-        for (let k = 0; k < n; k++) {
-          const wrapped: Instr[] = [];
-          emitter.emitBlock({ kind: "empty" }, cur as unknown as S, wrapped as unknown as S);
-          emitBufferAsStatements(instr.bodies[k]!, wrapped as unknown as S);
-          if (k < n - 1) ctrlStack.pop(); // close b(k+1)'s plain frame
-          cur = wrapped;
-        }
-        ctrlStack.pop(); // break frame
-        emitter.emitBlock({ kind: "empty" }, cur as unknown as S, out);
+      case "switch":
+        emitSwitchInstr(instr, bodyContext, out);
         return;
-      }
       case "try": {
         const tagIdx = resolver.ensureExnTag?.();
         if (tagIdx === undefined) throw new Error(`ir/lower: resolver cannot resolve __exn tag for try (${func.name})`);
@@ -3076,471 +1333,25 @@ export function lowerIrFunctionBody<S, Slot>(
         emitTry(instr, tagIdx, slotWasmIdx, out);
         return;
       }
-      // Slice 6 part 4 (#1183) — string for-of (native-strings mode).
-      // Counter loop with `__str_charAt(str, i)`. The from-ast layer
-      // ensures this case only runs in native-strings mode (host-strings
-      // mode falls through to forof.iter).
-      case "forof.string": {
-        // (#1470) __str_charAt_cp — the code-POINT charAt. §22.1.5.1 String
-        // iteration yields code points: a well-formed surrogate pair is ONE
-        // 2-code-unit element. The cursor advances by the element's `len`
-        // (1, or 2 for a pair) below instead of a fixed +1.
-        // (#3526 F2-S1) Fail closed rather than re-deciding the symbol here.
-        // `attachIrStringSupport` attaches this provider UNCONDITIONALLY for
-        // every `forof.string` (`string-support.ts` — the kind is in the
-        // provider-attaching branch and `irStringCallableProviderRef` never
-        // returns `undefined` for it), and `prepareStrings` runs that pass over
-        // every healthy owner. The linear adapter cannot reach this case at all:
-        // `forof.string` is absent from its instruction allowlist
-        // (`backend/legality.ts`), so it demotes at the lowering boundary. The
-        // retired `?? irIntrinsicFuncRef(...)` fallback was therefore dead, and
-        // a missing attachment must demote ONE owner, not silently mint a body.
-        const charAtIdx = resolver.resolveFunc(
-          requirePreparedStringProvider(instr.provider, "forof.string", func.name),
-        );
-        // The AnyString struct's `len` field is at index 0 (matches
-        // `nativeStringType` in src/codegen/native-strings.ts).
-        // We recover the typeIdx from the SSA value's IrType — must be
-        // string-typed (resolveString() produces (ref $AnyString) in
-        // native mode). The lowerer reads the resultType off the
-        // defining instr or param.
-        const strIrT = typeOf(instr.str);
-        if (strIrT.kind !== "string") {
-          throw new Error(`ir/lower: forof.string str must be IrType.string, got ${strIrT.kind} (${func.name})`);
-        }
-        const strRef = resolver.resolveString?.();
-        if (!strRef || strRef.kind !== "ref") {
-          throw new Error(`ir/lower: forof.string requires native-strings (resolveString()=ref) (${func.name})`);
-        }
-        const anyStrTypeIdx = (strRef as { typeIdx: number }).typeIdx;
-
-        // #1584 (a0-tail): out-of-subset (embeds an Instr[] loop body). S = Instr[].
-        const wasmOut = requireInstrSink(out);
-
-        // #2952 slice 2 — frames: outer block = break target; loop frame is
-        // plain (the code-point cursor advance runs AFTER the body, so a
-        // continue targets a dedicated body-wrapping block — emitted only
-        // when the body contains a continue for this loop).
-        const label = instr.loopLabel;
-        const needsContinueBlock = label !== undefined && bufferHasBrLabel(instr.body, label, "continue");
-        ctrlStack.push(label !== undefined ? { kind: "break", label } : { kind: "plain" });
-        ctrlStack.push({ kind: "plain" });
-
-        // <emit str>; local.set <strSlot>
-        emitValue(instr.str, out);
-        wasmOut.push({ op: "local.set", index: slotWasmIdx(instr.strSlot) });
-
-        // length = str.len  (struct field 0)
-        wasmOut.push({ op: "local.get", index: slotWasmIdx(instr.strSlot) });
-        wasmOut.push({ op: "struct.get", typeIdx: anyStrTypeIdx, fieldIdx: 0 });
-        wasmOut.push({ op: "local.set", index: slotWasmIdx(instr.lengthSlot) });
-
-        // counter = 0
-        wasmOut.push({ op: "i32.const", value: 0 });
-        wasmOut.push({
-          op: "local.set",
-          index: slotWasmIdx(instr.counterSlot),
-        });
-
-        // Build loop body Wasm ops.
-        const loopBody: Instr[] = [];
-        // if (counter >= length) br 1 (exit)
-        loopBody.push({
-          op: "local.get",
-          index: slotWasmIdx(instr.counterSlot),
-        });
-        loopBody.push({
-          op: "local.get",
-          index: slotWasmIdx(instr.lengthSlot),
-        });
-        loopBody.push({ op: "i32.ge_s" });
-        // #1584 (a3): control-flow ops route through the trait.
-        emitter.emitBrIf(1, loopBody as unknown as S);
-
-        // element = __str_charAt_cp(str, counter)
-        loopBody.push({ op: "local.get", index: slotWasmIdx(instr.strSlot) });
-        loopBody.push({
-          op: "local.get",
-          index: slotWasmIdx(instr.counterSlot),
-        });
-        loopBody.push({ op: "call", funcIdx: charAtIdx });
-        loopBody.push({
-          op: "local.set",
-          index: slotWasmIdx(instr.elementSlot),
-        });
-
-        // Body instrs (same materialisation pattern as forof.vec/forof.iter;
-        // continue block falls through to the cursor advance below).
-        if (needsContinueBlock) {
-          const bodyOps: Instr[] = [];
-          ctrlStack.push({ kind: "continue", label: label! });
-          emitBufferAsStatements(instr.body, bodyOps as unknown as S);
-          ctrlStack.pop();
-          emitter.emitBlock({ kind: "empty" }, bodyOps as unknown as S, loopBody as unknown as S);
-        } else {
-          emitBufferAsStatements(instr.body, loopBody as unknown as S);
-        }
-
-        // counter = counter + element.len — the element is the whole code
-        // point (1 code unit, or 2 for a surrogate pair), and it is never
-        // empty inside the bounds-checked loop, so this always advances.
-        loopBody.push({
-          op: "local.get",
-          index: slotWasmIdx(instr.counterSlot),
-        });
-        loopBody.push({
-          op: "local.get",
-          index: slotWasmIdx(instr.elementSlot),
-        });
-        loopBody.push({ op: "struct.get", typeIdx: anyStrTypeIdx, fieldIdx: 0 });
-        loopBody.push({ op: "i32.add" });
-        loopBody.push({
-          op: "local.set",
-          index: slotWasmIdx(instr.counterSlot),
-        });
-
-        // br 0 (continue)
-        emitter.emitBr(0, loopBody as unknown as S);
-        ctrlStack.pop(); // loop frame
-        ctrlStack.pop(); // break frame
-
-        // block { loop { ... } } via the trait (#1584 a3).
-        const loopWrap: Instr[] = [];
-        emitter.emitLoop({ kind: "empty" }, loopBody as unknown as S, loopWrap as unknown as S);
-        emitter.emitBlock({ kind: "empty" }, loopWrap as unknown as S, wasmOut as unknown as S);
+      case "forof.string":
+        emitForOfStringInstr(instr, bodyContext, out);
         return;
-      }
-      // Slice 10 (#1169i) — extern class ops. All five forms delegate to
-      // host imports registered by the legacy `collectUsedExternImports`
-      // pass (see `src/codegen/index.ts:6114`), which scans the AST
-      // before the IR runs. By the time we reach this case, the funcMap
-      // contains stable indices for `<className>_new`,
-      // `<className>_<method>`, and `<className>_get_<prop>` /
-      // `<className>_set_<prop>`. The resolver's `resolveFunc` looks
-      // them up by name.
-      case "extern.new": {
-        const importName = `${instr.importPrefix}_new`;
-        const fn = resolver.resolveFunc(instr.provider ?? irImportFuncRef("env", importName));
-        for (const a of instr.args) emitValue(a, out);
-        emitter.pushRaw(out, { op: "call", funcIdx: fn });
+      case "extern.new":
+      case "extern.call":
+      case "extern.prop":
+      case "extern.propSet":
+      case "extern.regex":
+        emitExternInstr(instr, bodyContext, out);
         return;
-      }
-      case "extern.call": {
-        const importName = `${instr.className}_${instr.method}`;
-        const fn = resolver.resolveFunc(instr.provider ?? irImportFuncRef("env", importName));
-        emitValue(instr.receiver, out);
-        for (const a of instr.args) emitValue(a, out);
-        emitter.pushRaw(out, { op: "call", funcIdx: fn });
-        return;
-      }
-      case "extern.prop": {
-        const importName = `${instr.className}_get_${instr.property}`;
-        const fn = resolver.resolveFunc(instr.provider ?? irImportFuncRef("env", importName));
-        emitValue(instr.receiver, out);
-        emitter.pushRaw(out, { op: "call", funcIdx: fn });
-        return;
-      }
-      case "extern.propSet": {
-        const importName = `${instr.className}_set_${instr.property}`;
-        const fn = resolver.resolveFunc(instr.provider ?? irImportFuncRef("env", importName));
-        emitValue(instr.receiver, out);
-        emitValue(instr.value, out);
-        emitter.pushRaw(out, { op: "call", funcIdx: fn });
-        return;
-      }
-      case "extern.regex": {
-        // (#7106 lever R) A host-free lane constructs it in-module.
-        if (instr.provider) {
-          emitter.emitCall(resolver.resolveFunc(instr.provider), out);
-          return;
-        }
-        // Mirror the legacy `compileRegExpLiteral` pattern (see
-        // `src/codegen/typeof-delete.ts:158`):
-        //   <emit pattern as string literal>
-        //   <emit flags as string literal>
-        //   call $RegExp_new
-        // The resolver's `emitStringConst` takes care of host-strings vs
-        // native-strings — the host-strings backend uses `global.get` of
-        // a pre-registered string global; native-strings inlines the
-        // `array.new_fixed` + `struct.new`. Both produce a Wasm value
-        // compatible with the `RegExp_new` import's externref params.
-        const patternOps = resolver.emitStringConst?.(instr.pattern);
-        if (!patternOps) {
-          throw new Error(`ir/lower: resolver cannot emit string.const for regex pattern (${func.name})`);
-        }
-        for (const o of patternOps) emitter.pushRaw(out, o);
-        const flagsOps = resolver.emitStringConst?.(instr.flags);
-        if (!flagsOps) {
-          throw new Error(`ir/lower: resolver cannot emit string.const for regex flags (${func.name})`);
-        }
-        for (const o of flagsOps) emitter.pushRaw(out, o);
-        const fn = resolver.resolveFunc(irImportFuncRef("env", "RegExp_new"));
-        emitter.pushRaw(out, { op: "call", funcIdx: fn });
-        return;
-      }
-      // Slice 12 (#1280) — generic structured loops. Both kinds emit
-      //   block { loop { <cond>; <push condValue>; i32.eqz; br_if 1;
-      //                  <body>; <update?>; br 0 } }
-      // The body / cond / update buffers each follow the same
-      // SSA-materialisation rules as `forof.vec.body` (cross-block
-      // values get pre-materialised; void / intra-block-only values
-      // are emitted in place).
       case "while.loop":
-      case "for.loop": {
-        // #3297: generic structured-control-flow path. Nested buffers stay in
-        // the backend's own sink type; no raw Instr[] or Wasm-only eqz push is
-        // required for scalar loops.
-        const loopBody: S = emitter.newSink();
-
-        // Helper: emit a body buffer (cond / body / update) into a
-        // backend sink using the standard SSA materialisation rules (mirrors
-        // the `forof.*` body emission).
-        const emitBodyBuffer = (bodyInstrs: readonly IrInstr[], target: S): void => {
-          for (const bodyInstr of bodyInstrs) {
-            if (bodyInstr.result === null) {
-              emitInstrTree(bodyInstr, target);
-            } else if (crossBlock.has(bodyInstr.result)) {
-              emitInstrTree(bodyInstr, target);
-              emitter.emitLocalSet(localIdx.get(bodyInstr.result)!, target);
-              materialized.add(bodyInstr.result);
-            } else if ((totalUses.get(bodyInstr.result) ?? 0) === 0 && isSideEffecting(bodyInstr, instrEffects)) {
-              // (#2856) Zero-use side-effecting instr — eager emit + drop,
-              // same contract as `emitBlockBody` (see the if-arm variant).
-              emitInstrTree(bodyInstr, target);
-              emitter.emitDrop(target);
-            }
-            // Intra-block multi-use: handled at use site via tee pattern.
-          }
-        };
-
-        // #2952 slice 1 — `do { body } while (cond)` is a post-test loop:
-        // the body runs BEFORE the first cond check (runs at least once). It
-        // reuses the `while.loop` kind with `postCond: true`; only the
-        // emission order flips (body → cond-check), so the wrapping
-        // `block { loop { ... br 0 } }` and the `br_if 1` exit are identical.
-        const postTest = instr.kind === "while.loop" && instr.postCond === true;
-
-        // #2952 slice 2 — CtrlFrames for the two frames this arm opens
-        // (outer `block` = break target; inner `loop`). For a pre-test
-        // `while`, br-to-loop re-evaluates the cond, so the loop frame IS
-        // the continue target. For post-test (do-while) and `for`, a
-        // continue must fall into the cond / update code that runs AFTER
-        // the body, so the body is wrapped in a dedicated `block` (the
-        // continue target) — emitted only when the body actually contains
-        // a continue for this loop, keeping continue-free loops
-        // byte-identical to the slice-1 emission.
-        const label = instr.loopLabel;
-        const preTestWhile = instr.kind === "while.loop" && !postTest;
-        const needsContinueBlock =
-          label !== undefined && !preTestWhile && bufferHasBrLabel(instr.body, label, "continue");
-        ctrlStack.push(label !== undefined ? { kind: "break", label } : { kind: "plain" });
-        ctrlStack.push(preTestWhile && label !== undefined ? { kind: "continue", label } : { kind: "plain" });
-        const emitLoopBodyStatements = (): void => {
-          if (needsContinueBlock) {
-            const bodyOps: S = emitter.newSink();
-            ctrlStack.push({ kind: "continue", label: label! });
-            emitBodyBuffer(instr.body, bodyOps);
-            ctrlStack.pop();
-            emitter.emitBlock({ kind: "empty" }, bodyOps, loopBody);
-          } else {
-            emitBodyBuffer(instr.body, loopBody);
-          }
-        };
-
-        if (postTest) {
-          // Post-test: body first, then evaluate cond and exit if falsy.
-          // 1. Body instructions (continue falls through to the cond).
-          emitLoopBodyStatements();
-          // 2. Cond instructions (re-evaluated each iteration, after body).
-          emitBodyBuffer(instr.cond, loopBody);
-          // 3. Push the cond value, invert (i32.eqz), then br_if 1 to exit.
-          emitValue(instr.condValue, loopBody);
-          emitter.emitUnary("i32.eqz", loopBody);
-          emitter.emitBrIf(1, loopBody);
-        } else {
-          // Pre-test (`while` / `for`): cond first, exit before running body.
-          // 1. Cond instructions (re-evaluated each iteration).
-          emitBodyBuffer(instr.cond, loopBody);
-
-          // 2. Push the cond value, invert (i32.eqz), then br_if 1 to exit.
-          //    #1584 (a3): the control-flow ops route through the trait.
-          emitValue(instr.condValue, loopBody);
-          emitter.emitUnary("i32.eqz", loopBody);
-          emitter.emitBrIf(1, loopBody);
-
-          // 3. Body instructions (for `for`, continue falls to the update).
-          emitLoopBodyStatements();
-
-          // 4. Update instructions (for-loop only — empty array for while).
-          if (instr.kind === "for.loop") {
-            emitBodyBuffer(instr.update, loopBody);
-          }
-        }
-
-        // 5. Continue back to the loop header.
-        emitter.emitBr(0, loopBody);
-        ctrlStack.pop(); // loop frame
-        ctrlStack.pop(); // break frame
-
-        // 6. Wrap in `block { loop { ... } }` via the trait (#1584 a3).
-        const loopWrap: S = emitter.newSink();
-        emitter.emitLoop({ kind: "empty" }, loopBody, loopWrap);
-        emitter.emitBlock({ kind: "empty" }, loopWrap, out);
+      case "for.loop":
+        emitLoopInstr(instr, bodyContext, out);
         return;
-      }
-      // (#1373b Phase C) Async / await IR node lowering.
-      //
-      // C-1 model: the IR claims only the SYNC-PASS-THROUGH async
-      // population (the ONE engine — the #2906 $AsyncFrame machine —
-      // declines them; see `asyncEngineClaims` in select.ts). `await`
-      // lowers per lane below. `async.return` / `async.throw` are NOT
-      // emitted by from-ast in C-1 (returns stay plain `return` — the raw-T
-      // #1796 contract); their settled-`$Promise` mint arms are retained
-      // for C-3, where the IR lowers engine-activated functions onto the
-      // frame machine and returns settle the frame's result promise. See
-      // plan/issues/1373b-ir-async-cps-lowering.md (Implementation Plan).
-      case "async.return": {
-        const promiseTypeIdx = resolver.resolvePromiseType?.();
-        if (promiseTypeIdx === undefined) {
-          throw new Error(
-            "ir/lower: async.return requires resolver.resolvePromiseType (#1373b Slice 1) — not wired for this backend",
-          );
-        }
-        // Stack effect: → externref ($Promise wrapped in extern)
-        emitter.pushRaw(out, {
-          op: "i32.const",
-          value: PROMISE_STATE_FULFILLED,
-        });
-        emitValue(instr.value, out);
-        emitter.emitNull({ kind: "val", val: { kind: "externref" } }, out);
-        emitter.emitPromiseNew(promiseTypeIdx, out);
-        emitter.emitToExternref(out);
+      case "async.return":
+      case "async.throw":
+      case "await":
+        emitAsyncInstr(instr, bodyContext, out);
         return;
-      }
-      case "async.throw": {
-        const promiseTypeIdx = resolver.resolvePromiseType?.();
-        if (promiseTypeIdx === undefined) {
-          throw new Error(
-            "ir/lower: async.throw requires resolver.resolvePromiseType (#1373b Slice 1) — not wired for this backend",
-          );
-        }
-        // Stack effect: → externref ($Promise wrapped in extern, REJECTED state)
-        emitter.pushRaw(out, {
-          op: "i32.const",
-          value: PROMISE_STATE_REJECTED,
-        });
-        emitValue(instr.reason, out);
-        emitter.emitNull({ kind: "val", val: { kind: "externref" } }, out);
-        emitter.emitPromiseNew(promiseTypeIdx, out);
-        emitter.emitToExternref(out);
-        const dispatch = resolver.resolvePromiseRejectionDispatcher?.();
-        if (dispatch !== undefined) {
-          const buildPromiseRejectionEvent = resolver.buildPromiseRejectionEvent;
-          if (!buildPromiseRejectionEvent) {
-            throw new Error("ir/lower: rejection dispatcher requires resolver.buildPromiseRejectionEvent");
-          }
-          if (rejectedScratchPromiseIdx === null) {
-            rejectedScratchPromiseIdx = func.params.length + locals.length;
-            locals.push({
-              name: "$rejected_promise",
-              type: { kind: "externref" },
-              logicalType: { kind: "val", val: { kind: "externref" } },
-            });
-          }
-          const promise = (): Instr[] => [
-            { op: "local.get", index: rejectedScratchPromiseIdx! },
-            { op: "any.convert_extern" },
-            { op: "ref.cast", typeIdx: promiseTypeIdx },
-          ];
-          emitter.emitLocalSet(rejectedScratchPromiseIdx, out);
-          for (const instruction of buildPromiseRejectionEvent(dispatch, 0, promise(), [
-            ...promise(),
-            { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 1 },
-          ]))
-            // pushraw-ok(#4376): native WasmGC rejection-event resolver fragment; async.throw is rejected by other backends.
-            emitter.pushRaw(out, instruction);
-          emitter.emitLocalGet(rejectedScratchPromiseIdx, out);
-        }
-        return;
-      }
-      case "await": {
-        // (#1373b C-1) Sync-pass-through await, per lane:
-        //
-        //   - JS-host (no native carrier): IDENTITY — under the legacy
-        //     synchronous async model the operand already IS the value (the
-        //     #1796 call-site consumption contract owns Promise wrapping),
-        //     and host promises are opaque host objects the wasm side cannot
-        //     inspect. Mirrors the legacy AwaitExpression passthrough in
-        //     expressions.ts.
-        //
-        //   - Native-`$Promise` carrier (wasi): one-level GUARDED unwrap —
-        //     mirrors `emitStandaloneAwaitUnwrap` (expressions.ts) EXACTLY;
-        //     keep the two in lockstep. `ref.test $Promise` discriminates: a
-        //     non-`$Promise` externref (plain value / null / non-native
-        //     thenable) passes through unchanged; a REJECTED `$Promise`
-        //     throws its reason (#6995); any other yields its `value` field
-        //     (pending → null — the AG0 synchronous-settlement model). Genuine suspension is the ONE
-        //     engine's job; engine-activated fns are never IR-claimed
-        //     (`asyncEngineClaims` gate in select.ts), so this arm only ever
-        //     sees the sync-model population.
-        if (resolver.nativePromiseCarrierActive?.() !== true) {
-          emitValue(instr.operand, out);
-          return;
-        }
-        const promiseTypeIdx = resolver.resolvePromiseType?.();
-        if (promiseTypeIdx === undefined) {
-          throw new Error(
-            "ir/lower: await on the native-Promise carrier lane requires resolver.resolvePromiseType (#1373b C-1)",
-          );
-        }
-        // #1584 (a0-tail): out-of-subset — raw WasmGC ref.test/if sequence.
-        const wasmOut = requireInstrSink(out);
-        emitValue(instr.operand, out);
-        // Scratch externref local, allocated lazily on the first await and
-        // reused by subsequent awaits in the same function body.
-        if (awaitScratchPromiseIdx === null) {
-          awaitScratchPromiseIdx = func.params.length + locals.length;
-          locals.push({
-            name: "$await_operand",
-            type: { kind: "externref" },
-            logicalType: { kind: "val", val: { kind: "externref" } },
-          });
-        }
-        wasmOut.push({ op: "local.set", index: awaitScratchPromiseIdx });
-        wasmOut.push({ op: "local.get", index: awaitScratchPromiseIdx });
-        wasmOut.push({ op: "any.convert_extern" });
-        wasmOut.push({ op: "ref.test", typeIdx: promiseTypeIdx });
-        const dispatch = resolver.resolvePromiseRejectionDispatcher?.();
-        const buildPromiseReactionHandled = resolver.buildPromiseReactionHandled;
-        if (dispatch !== undefined && !buildPromiseReactionHandled) {
-          throw new Error("ir/lower: rejection dispatcher requires resolver.buildPromiseReactionHandled");
-        }
-        const handled: Instr[] =
-          dispatch !== undefined
-            ? buildPromiseReactionHandled!(dispatch, promiseTypeIdx, awaitScratchPromiseIdx, "extern")
-            : [
-                { op: "local.get", index: awaitScratchPromiseIdx },
-                { op: "any.convert_extern" },
-                { op: "ref.cast", typeIdx: promiseTypeIdx },
-                { op: "i32.const", value: 1 },
-                { op: "struct.set", typeIdx: promiseTypeIdx, fieldIdx: 4 },
-              ];
-        wasmOut.push({
-          op: "if",
-          blockType: { kind: "val", type: { kind: "externref" } as ValType },
-          then: [
-            ...handled,
-            ...rejectedAwaitThrow(awaitScratchPromiseIdx, promiseTypeIdx, resolver.ensureExnTag?.(), func.name),
-            { op: "local.get", index: awaitScratchPromiseIdx },
-            { op: "any.convert_extern" },
-            { op: "ref.cast", typeIdx: promiseTypeIdx },
-            // $Promise field 1 = `value` (externref). See getOrRegisterPromiseType.
-            { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 1 },
-          ],
-          else: [{ op: "local.get", index: awaitScratchPromiseIdx }],
-        });
-        return;
-      }
       case "gen.start":
       case "gen.yield":
         // invariant (producer-promise): the generator producer turns these into plan suspends (#7850).
@@ -3563,6 +1374,33 @@ export function lowerIrFunctionBody<S, Slot>(
         );
       }
     }
+  };
+
+  const bodyContext: IrBodyLoweringContext<S> = {
+    func,
+    resolver,
+    emitter,
+    emitValue,
+    coerceToF64ForBitwise,
+    typeOf,
+    tryTypeOf,
+    tryConstOf,
+    resolveVecType,
+    slotWasmIdx,
+    requireInstrSink,
+    emitBufferAsStatements,
+    ctrlStack,
+    dynamicScratch,
+    ensureJsBitwiseTmp,
+    ensureJsBitwiseScratch,
+    ensureJsBitwiseRhsI32,
+    ensureJsBitwiseI64Scratch,
+    ensureMathMinMaxScratch,
+    ensureDateSnapshotScratch,
+    ensureVecDataScratch,
+    ensureVecElementScratch,
+    ensureAwaitScratchPromise,
+    ensureRejectedScratchPromise,
   };
 
   const emitBlockBody = (block: IrBlock, out: S): void => {
@@ -3607,7 +1445,7 @@ export function lowerIrFunctionBody<S, Slot>(
     switch (t.kind) {
       case "return":
         for (const v of t.values) emitValue(v, out);
-        emitter.emitReturn(out);
+        emitter.emitReturn(out, func.properTail);
         return;
       case "br_if": {
         if (t.ifTrue.args.length !== 0 || t.ifFalse.args.length !== 0) {
@@ -3716,611 +1554,4 @@ export function lowerIrFunctionBody<S, Slot>(
     results: signature.results,
     exported: func.exported,
   };
-}
-
-function collectIrUses(instr: IrInstr): readonly IrValueId[] {
-  switch (instr.kind) {
-    case "const":
-      return [];
-    case "call":
-      return instr.args;
-    case "intrinsic":
-      return instr.args;
-    case "global.get":
-      return [];
-    case "global.set":
-      return [instr.value];
-    case "binary":
-      return [instr.lhs, instr.rhs];
-    case "unary":
-      return [instr.rand];
-    case "select":
-      return [instr.condition, instr.whenTrue, instr.whenFalse];
-    case "if":
-      // (#1392) Surface only the cond at top level. Arm-buffer uses of
-      // OUTER SSA values are surfaced separately via collectForOfBodyUses
-      // so the cross-block / multi-use counters properly materialise
-      // them in Wasm locals before the if-instr emits.
-      return [instr.cond];
-    case "raw.wasm":
-      return [];
-    case "dyn.undefined":
-      return [];
-    case "box":
-    case "unbox":
-    case "tag.test":
-    case "dyn.truthy":
-    case "dyn.typeof":
-    case "dyn.to_string":
-    case "dyn.json_stringify":
-    case "dyn.object_tag":
-    case "dyn.string_carrier":
-    case "dyn.to_number":
-      return [instr.value];
-    case "dyn.construct":
-      return [instr.callee, ...instr.args];
-    case "dyn.arguments_length":
-    case "dyn.current_this":
-    case "dyn.global_object":
-    case "dyn.publish_argc":
-      return [];
-    case "dyn.instanceof":
-      return [instr.value, instr.target];
-    case "dyn.instanceof_fn":
-      return [instr.value];
-    case "dyn.own_property":
-      return [instr.receiver, instr.key];
-    case "dyn.eq":
-      return [instr.lhs, instr.rhs];
-    case "dyn.member_get":
-      return [instr.recv, instr.key];
-    case "dyn.member_set":
-      return [instr.recv, instr.key, instr.value];
-    case "string.const":
-      return [];
-    case "string.concat":
-    case "string.eq":
-      return [instr.lhs, instr.rhs];
-    case "string.repeat":
-      return [instr.value, instr.count];
-    case "string.len":
-      return [instr.value];
-    case "string.char_at":
-    case "string.char_code_at":
-      return [instr.value, instr.index];
-    case "fnctor.new":
-      return [
-        ...instr.captureArgs,
-        ...instr.args,
-        ...(instr.constructorIdentity === null ? [] : [instr.constructorIdentity]),
-      ];
-    case "fnctor.get":
-      return [instr.value];
-    case "object.new":
-      return instr.values;
-    case "object.get":
-      return [instr.value];
-    case "object.set":
-      return [instr.value, instr.newValue];
-    // Slice 3 (#1169c): closure / ref-cell ops.
-    case "closure.new":
-      return instr.captures;
-    case "closure.cap":
-      return [instr.self];
-    case "closure.call":
-      // INTENTIONAL DOUBLE COUNT for `callee`: the Wasm emission pattern
-      // pushes the closure value twice (once as the implicit __self
-      // argument, once as the source of the funcref struct.get). The
-      // use-counter must see TWO uses so the closure value gets a Wasm
-      // local — otherwise we'd re-emit the (potentially side-effecting)
-      // closure subtree. The verifier's collectUses counts it ONCE
-      // because that's a pure SSA def→use relationship.
-      return [instr.callee, ...instr.args, instr.callee];
-    case "refcell.new":
-      return [instr.value];
-    case "refcell.get":
-      return [instr.cell];
-    case "refcell.set":
-      return [instr.cell, instr.value];
-    // Slice 4 (#1169d): class ops.
-    case "class.new":
-      return instr.args;
-    case "class.get":
-      return [instr.value];
-    case "class.set":
-      return [instr.value, instr.newValue];
-    case "class.call":
-      return [instr.receiver, ...instr.args];
-    case "class.super_init":
-      return [...instr.args, instr.self];
-    case "class.super_call":
-      return [instr.receiver, ...instr.args];
-    case "class.instanceof":
-      return [instr.value];
-    case "class.static_call":
-      return instr.args;
-    // Slice 6 (#1169e): slot / vec / for-of ops.
-    case "slot.read":
-      return [];
-    case "slot.write":
-      return [instr.value];
-    case "vec.len":
-      return [instr.vec];
-    case "vec.get":
-      return [instr.vec, instr.index];
-    case "vec.set":
-      return [instr.vec, instr.index, instr.newValue];
-    case "vec.set_length":
-      return [instr.vec, instr.length];
-    case "vec.new_fixed":
-      return instr.elements; // #1804
-    case "forof.vec":
-      // Body uses are collected separately and merged in by
-      // `lowerIrFunctionToWasm`.
-      return [instr.vec];
-    // Slice 6 part 3 (#1182) — coercion + iterator protocol ops.
-    case "coerce.to_externref":
-      return [instr.value];
-    case "iter.new":
-      return [instr.iterable];
-    case "iter.next":
-      return [instr.iter];
-    case "iter.done":
-      return [instr.resultObj];
-    case "iter.value":
-      return [instr.resultObj];
-    case "iter.return":
-      return [instr.iter];
-    case "forof.iter":
-      // Same rationale as forof.vec — body uses surfaced separately.
-      return [instr.iterable];
-    // Slice 7a (#1169f): generator ops.
-    case "gen.push":
-      return [instr.value];
-    case "gen.epilogue":
-      // No SSA operand uses — buffer + pendingThrow are read from Wasm
-      // locals (slot indices stored on the IrFunction).
-      return [];
-    // Slice 7b (#1169f): yield* delegation.
-    case "gen.yieldStar":
-      return [instr.inner];
-    // #2951 — generator `return <value>` stash.
-    case "gen.setReturn":
-      return [instr.value];
-    // Slice 6 part 4 (#1183) — string for-of.
-    case "forof.string":
-      return [instr.str];
-    // Slice 9 (#1169h) — exception handling.
-    case "throw":
-      return [instr.value];
-    case "try":
-      // Body / catch / finally buffer uses are surfaced separately via
-      // `collectForOfBodyUses` (recurses into try buffers).
-      return [];
-    // Slice 10 (#1169i) — extern class ops.
-    case "extern.new":
-      return instr.args;
-    case "extern.call":
-      return [instr.receiver, ...instr.args];
-    case "extern.prop":
-      return [instr.receiver];
-    case "extern.propSet":
-      return [instr.receiver, instr.value];
-    case "extern.regex":
-      return [];
-    // Slice 12 (#1280) — generic structured loops. Body / cond / update
-    // buffer uses are surfaced separately via `collectForOfBodyUses`.
-    case "while.loop":
-    case "for.loop":
-      return [];
-    // #2952 slice 2 — br.label has no SSA operands; if.stmt surfaces only
-    // its cond (arm-buffer uses via `collectForOfBodyUses`, like `if`).
-    case "br.label":
-      return [];
-    case "if.stmt":
-      return [instr.cond];
-    // #2952 slice 4 — labeled.block has no operands; switch surfaces its
-    // disc (clause-buffer uses via `collectForOfBodyUses`).
-    case "labeled.block":
-      return [];
-    case "switch":
-      return [instr.disc];
-    // (#1373 Phase B) Async / await IR nodes — type-only in this slice.
-    // The lowering Phase C (#1373b) will inflate these into CPS-form
-    // microtask-queue calls; until then they're never emitted by
-    // from-ast and never reach the lowerer.
-    case "await":
-    case "gen.start":
-    case "gen.yield":
-      return [instr.operand];
-    case "async.return":
-      return [instr.value];
-    case "async.throw":
-      return [instr.reason];
-    // (#2856) Early return — the optional return value is a direct use.
-    case "early.return":
-      return instr.value !== null ? [instr.value] : [];
-    // (#4070) Exhaustiveness gate. Under-reporting an instruction's uses would
-    // corrupt the lowerer's use accounting (which decides what gets a Wasm
-    // local), so the runtime arm throws rather than returning `[]`.
-    default: {
-      const _exhaustive: never = instr;
-      void _exhaustive;
-      // invariant (producer-promise): see emitInstrTree's twin above.
-      throw new Error(
-        `ir/lower: collectIrUses has no case for IR instruction kind ${(instr as { readonly kind: string }).kind}`,
-      );
-    }
-  }
-}
-
-/**
- * #2952 slice 2 — does `body` (deeply) contain a `br.label` with the given
- * label + mode? Used by the loop-lowering arms to decide whether to emit the
- * dedicated continue-target block: labels are unique per function, so the
- * deep scan is exact — a nested loop's own continues carry its own label and
- * never match. Continue-free loops therefore stay byte-identical.
- */
-export function bufferHasBrLabel(body: readonly IrInstr[], label: IrLabelId, mode: "break" | "continue"): boolean {
-  let found = false;
-  for (const instr of body) {
-    forEachInstrDeep(instr, (i) => {
-      if (i.kind === "br.label" && i.label === label && i.mode === mode) found = true;
-    });
-    if (found) return true;
-  }
-  return false;
-}
-
-/**
- * Slice 6 (#1169e): walk a `forof.vec` body recursively and collect every
- * SSA value referenced. Used by the cross-block use counter to ensure
- * outer-scope values used inside the loop body are materialised in Wasm
- * locals before the loop starts.
- */
-export function collectForOfBodyUses(body: readonly IrInstr[]): IrValueId[] {
-  const uses: IrValueId[] = [];
-  for (const instr of body) {
-    // Direct operands first. `collectIrUses` keeps the lowering-specific
-    // semantics (the intentional `closure.call` callee double-count for
-    // Wasm-local materialisation), so it is NOT replaced by the shared
-    // `directUses`.
-    for (const u of collectIrUses(instr)) uses.push(u);
-    // Recurse into every nested buffer via the single shared authority
-    // (#1922 — was five hand-rolled per-kind walkers). Buffer order matches
-    // the previous code (loop cond→body→update; if then→else; try
-    // body→catch→finally; for-of body).
-    forEachNestedBuffer(instr, (buffer) => {
-      for (const u of collectForOfBodyUses(buffer)) uses.push(u);
-    });
-    // `collectIrUses` deliberately omits the loop condValue and the if
-    // arm-result values (they are emission-internal, surfaced only here so
-    // the cross-block use counter materialises outer SSA values referenced
-    // by a loop's condition or an if arm). Push them after the buffer walk,
-    // preserving the original ordering.
-    if (instr.kind === "while.loop" || instr.kind === "for.loop") {
-      uses.push(instr.condValue);
-    } else if (instr.kind === "if") {
-      uses.push(instr.thenValue);
-      uses.push(instr.elseValue);
-    }
-  }
-  return uses;
-}
-
-/**
- * Lower an IrType to the Wasm ValType carried in function signatures / locals.
- *
- * For `val` IrTypes this is identity. For `union` / `boxed` IrTypes we ask
- * the resolver for the corresponding WasmGC struct type and wrap as a `ref`
- * to that struct. Throws if the resolver cannot lower the type — callers must
- * reject such IR before reaching this function.
- */
-/**
- * #1926 — unwrap a `union` member / `boxed`-`refcell` inner IrType to the
- * concrete backend ValType the legacy union / ref-cell registries key on.
- *
- * V1 unions admit only scalar (`f64`/`i32`) members and ref cells only box
- * primitives, so every member / inner here is a `val`-kind IrType. We assert
- * that explicitly: a non-`val` member means an upstream pass admitted a
- * symbolic kind into a union/box the backend registries can't key on, which
- * is a selector bug — failing loud here is correct (and matches the existing
- * "resolver cannot lower …" throws).
- */
-function memberValType(t: IrType, funcName: string): ValType {
-  const v = asVal(t);
-  if (!v) {
-    throw new Error(`ir/lower: union/boxed member must be a val-kind IrType, got ${t.kind} (${funcName})`);
-  }
-  return v;
-}
-
-export function lowerIrTypeToValType(t: IrType, resolver: IrLowerResolver, funcName: string): ValType {
-  if (t.kind === "support-ref") {
-    const typeIdx = resolver.resolveType(t.ref);
-    if (!Number.isSafeInteger(typeIdx) || typeIdx < 0)
-      throw new Error(`ir/lower: resolver cannot lower support-ref (${funcName})`);
-    return { kind: t.nullable ? "ref_null" : "ref", typeIdx };
-  }
-  if (t.kind === "val") {
-    if (!t.typeRef) return t.val;
-    if (t.val.kind !== "ref" && t.val.kind !== "ref_null") {
-      throw new Error(`ir/lower: symbolic physical type ref is attached to non-reference ${t.val.kind} (${funcName})`);
-    }
-    return { kind: t.val.kind, typeIdx: resolver.resolveType(t.typeRef) };
-  }
-  // #3214 B0 — source-level callable boundaries use the same externref ABI as
-  // legacy callbacks. The signature remains in IrType for exact unpack/call
-  // lowering; it has no distinct Wasm parameter representation.
-  if (t.kind === "callable") return { kind: "externref" };
-  if (t.kind === "string") {
-    const sty = resolver.resolveString?.();
-    if (!sty) {
-      throw new Error(`ir/lower: resolver cannot lower string IrType (${funcName})`);
-    }
-    return sty;
-  }
-  if (t.kind === "vec") {
-    const elementValType = lowerIrTypeToValType(t.elementType, resolver, funcName);
-    if (t.layout) {
-      return {
-        kind: t.nullable ? "ref_null" : "ref",
-        typeIdx: resolver.resolveType(t.layout.carrierType),
-      };
-    }
-    const vec = resolver.resolveVecForElement?.(elementValType);
-    if (!vec) throw new Error(`ir/lower: resolver cannot lower vec IrType (${funcName})`);
-    return vec.valueType ?? { kind: t.nullable ? "ref_null" : "ref", typeIdx: vec.vecStructTypeIdx };
-  }
-  if (t.kind === "object") {
-    // Object IrTypes always lower to a (ref $struct) — mutability of the
-    // backing reference is decided by the caller (locals/params get a
-    // non-null ref since `object.new` produces a definite struct; field
-    // slots get a ref_null in the struct definition itself, see
-    // `ObjectStructRegistry.resolve`).
-    const obj = resolver.resolveObject?.(t.shape);
-    if (!obj) {
-      throw new Error(`ir/lower: resolver cannot lower object<${describeShape(t.shape)}> (${funcName})`);
-    }
-    return { kind: "ref", typeIdx: obj.typeIdx };
-  }
-  if (t.kind === "closure") {
-    // Slice 3 / #3214 B0: allocation still resolves the per-signature wrapper,
-    // but closure SSA values and lifted `__self` use the canonical root. The
-    // same signature can be the root in one separately compiled module and a
-    // child in another, so its allocation wrapper is not an ABI-stable carrier.
-    const cl = resolver.resolveClosure?.(t.signature);
-    if (!cl) {
-      throw new Error(`ir/lower: resolver cannot lower closure (${funcName})`);
-    }
-    const rootTypeIdx = resolver.resolveClosureRoot?.() ?? null;
-    if (rootTypeIdx === null) {
-      throw new Error(`ir/lower: resolver cannot lower closure wrapper root (${funcName})`);
-    }
-    return { kind: "ref", typeIdx: rootTypeIdx };
-  }
-  if (t.kind === "class") {
-    // Slice 4 (#1169d): class instances lower to a non-null `(ref
-    // $ClassStruct)`. The struct is registered by the legacy
-    // `collectClassDeclaration` pass — the resolver looks it up by
-    // `shape.className`.
-    const cl = resolver.resolveClass?.(t.shape);
-    if (!cl) {
-      throw new Error(`ir/lower: resolver cannot lower class ${t.shape.className} (${funcName})`);
-    }
-    return { kind: "ref", typeIdx: cl.structTypeIdx };
-  }
-  if (t.kind === "extern") {
-    // Slice 10 (#1169i): extern-class values are opaque host references
-    // — always externref at the Wasm level. The IR carries the
-    // className for static dispatch, but it has no Wasm-level analogue.
-    return { kind: "externref" };
-  }
-  if (t.kind === "union") {
-    // #1926 — unwrap each member IrType to its backend ValType for the
-    // legacy union registry.
-    const members = t.members.map((m) => memberValType(m, funcName));
-    const union = resolver.resolveUnion?.(members);
-    if (!union) {
-      throw new Error(`ir/lower: resolver cannot lower union<${members.map((m) => m.kind).join(",")}> (${funcName})`);
-    }
-    return { kind: "ref", typeIdx: union.typeIdx };
-  }
-  if (t.kind === "dynamic") {
-    // #2949 slice 1 — the dynamic leaf lowers to the module's canonical
-    // boxed-any carrier (see `IrLowerResolver.resolveDynamic` for the #1852
-    // contract). The optional JsTag refinement is compile-time knowledge
-    // only and never changes the carrier ValType.
-    const dyn = resolver.resolveDynamic?.();
-    if (!dyn) {
-      throw new Error(`ir/lower: resolver cannot lower dynamic IrType (resolveDynamic missing) (${funcName})`);
-    }
-    return dyn;
-  }
-  if (t.kind === "fnctor") {
-    const lowering = resolver.resolveFnctor?.(t.shape);
-    if (!lowering || lowering.resultIsExternref || lowering.instanceCarrierType.kind === "externref") {
-      throw new Error(`ir/lower: fnctor ${t.shape.constructorName} has no exact struct ABI resolver (${funcName})`);
-    }
-    return lowering.instanceCarrierType;
-  }
-  // boxed (refcell)
-  // Slice 3 (#1169c): the resolver delegates to the legacy ref-cell
-  // registry so legacy and IR ref cells share one WasmGC struct.
-  // #1926 — unwrap the inner IrType to its backend ValType.
-  const innerVal = memberValType(t.inner, funcName);
-  if (resolver.resolveRefCell) {
-    const cell = resolver.resolveRefCell(innerVal);
-    if (cell) {
-      return { kind: "ref", typeIdx: cell.typeIdx };
-    }
-  }
-  const box = resolver.resolveBoxed?.(innerVal);
-  if (!box) {
-    throw new Error(`ir/lower: resolver cannot lower boxed<${innerVal.kind}> (${funcName})`);
-  }
-  return { kind: "ref", typeIdx: box.typeIdx };
-}
-
-/**
- * Compact debug string for an object shape — used in error messages so a
- * mismatched shape surfaces with its field list rather than just an opaque
- * "object" tag. Field types are rendered shallowly (kind only) to keep
- * messages readable; nested objects show as `object{...}` recursively.
- */
-function describeShape(shape: IrObjectShape): string {
-  return shape.fields.map((f) => `${f.name}:${describeIrTypeShallow(f.type)}`).join(",");
-}
-
-function describeIrTypeShallow(t: IrType): string {
-  if (t.kind === "support-ref") return `support-ref<${t.ref.binding.bindingId}>${t.nullable ? "?" : ""}`;
-  if (t.kind === "val") return t.val.kind;
-  if (t.kind === "string") return "string";
-  if (t.kind === "vec") return `vec<${describeIrTypeShallow(t.elementType)}>${t.nullable ? "?" : ""}`;
-  if (t.kind === "object") return `object{${describeShape(t.shape)}}`;
-  if (t.kind === "closure") {
-    const ps = t.signature.params.map(describeIrTypeShallow).join(",");
-    return `closure(${ps})->${t.signature.returnType === null ? "void" : describeIrTypeShallow(t.signature.returnType)}`;
-  }
-  if (t.kind === "callable") {
-    const ps = t.signature.params.map(describeIrTypeShallow).join(",");
-    return `callable(${ps})->${t.signature.returnType === null ? "void" : describeIrTypeShallow(t.signature.returnType)}`;
-  }
-  if (t.kind === "class") return `class<${t.shape.className}>`;
-  if (t.kind === "extern") return `extern<${t.className}>`;
-  if (t.kind === "fnctor") return `fnctor<${t.shape.constructorName}>`;
-  // #1926 — union members / boxed inner are IrTypes; recurse.
-  if (t.kind === "union") return `union<${t.members.map(describeIrTypeShallow).join(",")}>`;
-  // #2949 — dynamic leaf; render the optional JsTag refinement when present.
-  if (t.kind === "dynamic") return t.tag === undefined ? "dynamic" : `dynamic<tag:${t.tag}>`;
-  return `boxed<${describeIrTypeShallow(t.inner)}>`;
-}
-
-/**
- * Slice 11 (#1169n) — emit JS ToInt32 for the f64 currently on top of
- * the value stack. After this runs, the stack holds an i32 whose bit
- * pattern matches what `(value | 0)` would produce in JS — including
- * NaN→0, Infinity→0, and modulo-2^32 wrap for out-of-range inputs.
- *
- * This mirrors the legacy `emitToInt32` helper in
- * `src/codegen/binary-ops.ts:1973`. It needs a single f64 scratch
- * local (passed in `tmpLocalIdx`) to duplicate the truncated value
- * for the modulo-2^32 reduction step.
- *
- * Sequence:
- *   - f64.trunc                  ; truncate fractional part toward zero
- *   - local.tee tmp; local.get tmp
- *                                ; duplicate the trunc'd value
- *   - f64.const 2^32; f64.div; f64.floor; f64.const 2^32; f64.mul; f64.sub
- *                                ; reduce modulo 2^32 → range [0, 2^32)
- *   - i32.trunc_sat_f64_u        ; bit pattern of int32 result
- *
- * NaN handling: trunc(NaN)=NaN, NaN/x=NaN, floor(NaN)=NaN, NaN*x=NaN,
- * x-NaN=NaN, trunc_sat_f64_u(NaN)=0. So NaN→0 falls out naturally
- * without a branch.
- */
-/**
- * #1126 Stage 3 — map a JS-bitwise IrBinop tag to its native Wasm i32 op.
- * Pure helper; used by both the fast path (both i32) and the legacy
- * scratch-dance path (both f64) inside `case "binary"`. Centralising
- * the mapping keeps the two paths in lock-step on `>>>` vs `>>` (signed
- * vs unsigned) signedness.
- */
-function jsBitwiseToI32(
-  op: "js.bitand" | "js.bitor" | "js.bitxor" | "js.shl" | "js.shr_s" | "js.shr_u",
-): BackendI32BitwiseOp {
-  switch (op) {
-    case "js.bitand":
-      return "i32.and";
-    case "js.bitor":
-      return "i32.or";
-    case "js.bitxor":
-      return "i32.xor";
-    case "js.shl":
-      return "i32.shl";
-    case "js.shr_s":
-      return "i32.shr_s";
-    case "js.shr_u":
-      return "i32.shr_u";
-  }
-}
-
-// #3499: generic over the sink `S` and expressed only through typed scalar
-// emitter primitives. WasmGC/linear still receive the byte-identical Instr
-// stream, while non-Wasm sinks can represent the same composite semantics
-// without observing raw Wasm instructions. Bytecode legality continues to
-// reject the js.bitwise family before any of these primitives are called.
-//
-// (#3739) `S = Instr[]` (WasmGC and linear both use this sink type — see
-// `linear-emitter.ts`'s own comment on `emitBinary` for the shared-sink
-// rationale) takes a FAST bit-manipulation path instead: a handwritten-Wasm
-// bisection found the float-based algorithm below (f64.div/f64.floor/f64.mul)
-// never gets tiered up by V8 in a tight loop — stuck at baseline-interpreter
-// speed indefinitely, ~12x slower than an equivalent pure-f64 loop with no
-// floor at all. The bit-manipulation version (decompose the f64's IEEE-754
-// sign/exponent/significand and shift directly) avoids f64.floor entirely;
-// see `emitToInt32` in `src/codegen/binary-ops.ts` for the byte-identical
-// algorithm with full derivation comments (kept here without re-deriving to
-// avoid drift — the two are intentionally the same instruction sequence).
-// Non-Instr[] sinks (Porffor) keep the portable float-based algorithm: Porffor
-// doesn't model i64 bit-cast/shift ops in its expression tree, and extending
-// it to do so is out of scope here (see plan/issues/3739 for the follow-up).
-function emitJsToInt32<S>(
-  emitter: BackendEmitter<S>,
-  out: S,
-  tmpLocalIdx: number,
-  allocI64Scratch: () => WasmInt32CoercionScratch,
-): void {
-  if (Array.isArray(out)) {
-    const wasmOut = out as Instr[];
-    emitWasmInt32Coercion(wasmOut, allocI64Scratch());
-    return;
-  }
-  // Stack: [f64]
-  emitter.emitUnary("f64.trunc", out);
-  // Stack: [f64_trunc]
-  emitter.emitLocalTee(tmpLocalIdx, out);
-  emitter.emitLocalGet(tmpLocalIdx, out);
-  // Stack: [f64_trunc, f64_trunc]
-  emitter.emitScalarConst("f64", 4294967296, out);
-  emitter.emitBinary("f64.div", out);
-  emitter.emitUnary("f64.floor", out);
-  emitter.emitScalarConst("f64", 4294967296, out);
-  emitter.emitBinary("f64.mul", out);
-  emitter.emitBinary("f64.sub", out);
-  // Stack: [f64_in_range]
-  emitter.emitNumericConversion("i32.trunc_sat_f64_u", out);
-  // Stack: [i32]
-}
-
-/**
- * (#6995) The honest-unwrap half of the native-carrier `await` arm — mirrors
- * `emitStandaloneAwaitUnwrap`'s `throwOnRejected` (src/codegen/async-value-sink-unwrap.ts):
- * `if ($Promise.state == REJECTED) throw $exn($Promise.value)`, so a rejection
- * reaches the enclosing `try` instead of being read as the fulfilled value.
- */
-function rejectedAwaitThrow(
-  scratchIdx: number,
-  promiseTypeIdx: number,
-  exnTag: number | undefined,
-  fn: string,
-): Instr[] {
-  if (exnTag === undefined) throw new Error(`ir/lower: resolver cannot resolve __exn tag for await (${fn}) (#6995)`);
-  const asPromise: Instr[] = [
-    { op: "local.get", index: scratchIdx },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: promiseTypeIdx },
-  ];
-  // $Promise field 0 = `state` (2 = REJECTED, settlement-bodies.ts); field 1 = `value`.
-  return [
-    ...asPromise,
-    { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 0 },
-    { op: "i32.const", value: 2 },
-    { op: "i32.eq" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [...asPromise, { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 1 }, { op: "throw", tagIdx: exnTag }],
-    },
-  ];
 }

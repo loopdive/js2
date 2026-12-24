@@ -9,6 +9,7 @@ import { buildClosureInvocationBoundary } from "../src/runtime/wasmgc/values/clo
 import type { Instr } from "../src/wasm/model/instructions.js";
 import { agreesWithNode, preparedOptions, refusal, runPrepared } from "./helpers/prepared-node-agreement.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 const SLOW = 240_000;
 const options = () => ({ ...preparedOptions(), skipSemanticDiagnostics: true });
@@ -78,10 +79,10 @@ new A();
       extrasArrTypeIdx: 5,
       undefinedGlobal: 6,
       anyValueTypeIdx: 7,
-      constructCallee: 9,
+      construct: { callee: 9, target: 8 },
     };
     const slots = { previousThis: 10, previousArgc: 11, previousExtras: 12, result: 13 };
-    const body = buildClosureInvocationBoundary(state, 0, slots, []);
+    const body = neutralToGc(buildClosureInvocationBoundary(state, 0, slots, []));
     // Every instruction list in the boundary, nested ones included, with whether it is the top level.
     const lists: { readonly top: boolean; readonly instrs: readonly Instr[] }[] = [];
     const walk = (value: unknown, top: boolean): void => {
@@ -97,23 +98,45 @@ new A();
       instrs.some(
         (instr, index) =>
           instr.op === "ref.null.eq" &&
-          JSON.stringify(instrs[index + 1]) === JSON.stringify({ op: "global.set", index: 9 }) &&
-          instrs[index + 2]?.op === "throw",
+          JSON.stringify(instrs[index + 1]) === JSON.stringify({ op: "global.set", index: 8 }) &&
+          instrs[index + 2]?.op === "ref.null.eq" &&
+          JSON.stringify(instrs[index + 3]) === JSON.stringify({ op: "global.set", index: 9 }) &&
+          instrs[index + 4]?.op === "throw",
       );
     const clearing = lists.filter(({ instrs }) => instrs.some((instr) => instr.op === "ref.null.eq"));
     expect(clearing).toHaveLength(1);
     expect(clearing[0]!.top).toBe(false);
     expect(clearThenThrow(clearing[0]!.instrs)).toBe(true);
-    const without = buildClosureInvocationBoundary({ ...state, constructCallee: undefined }, 0, slots, []);
+    const without = neutralToGc(buildClosureInvocationBoundary({ ...state, construct: undefined }, 0, slots, []));
     expect(JSON.stringify(without).includes("ref.null.eq")).toBe(false);
   });
+
+  it(
+    "preserves strict arguments objects after construction and default forwarding",
+    async () => {
+      await agreesWithNode(
+        `class Base {
+  constructor(x) { this.a = arguments; x = 7; }
+}
+class Child extends Base {}
+var first = new Child(1,2).a, second = new Child().a;
+var out = [first[0],first[1],first.length,second.length,first === second].join(",");
+try { first.callee; } catch (e) { out += "|" + e.name; }`,
+        true,
+        options(),
+      );
+    },
+    SLOW,
+  );
 
   // A member whose body lowering would refuse it at build time is refused at select: no unit is claimed and withdrawn.
   it.each([
     ["a `super` reference", "class C { m() { return super.toString; } }\nnew C().m();", "a `super` reference"],
-    ["a rest parameter", "class C { m(...a) { return a; } }\nnew C().m(1);", "a rest or optional parameter"],
-    ["an `arguments` use", "class C { constructor() { this.a = arguments; } }\nnew C();", "an `arguments` use"],
-    ["an `arguments.length` read", "class C { m() { return arguments.length; } }\nnew C().m();", "an `arguments` use"],
+    [
+      "a method returning its arguments object",
+      "class C { m() { return arguments; } }\nnew C().m();",
+      "an `arguments` use",
+    ],
     ["a direct eval", "var s = 'x';\nclass C { f() { eval(s); } }\nnew C().f();", "a direct `eval` call"],
     [
       "a parenthesised direct eval",
@@ -135,6 +158,18 @@ new A();
 // function's `new.target` is `undefined`.
 describe("#7844 step B — new.target as a value (Prepared path)", () => {
   it.each([
+    [
+      "distinct explicit newTarget through bindings, a throw and a later normal call",
+      `function F(fail) {
+  if (fail) throw 1;
+  return new.target;
+}
+function G() {}
+var B = F.bind(null);
+out += Reflect.construct(B, [], G) === G;
+try { Reflect.construct(F, [true], G); } catch (e) { out += e; }
+out += typeof F() + "," + (new F() === F) + "," + typeof G();`,
+    ],
     [
       "a declaration under `new`, a call, `call` and `apply`",
       `function f() { return new.target; }
@@ -265,6 +300,15 @@ out += typeof new Outer().inner;`,
     SLOW,
   );
   // A field initializer and a static block run as methods of the class (§15.7.10, §15.7.11): new.target is undefined
-  // there. Fields and static blocks are refused at select today.
-  it.todo("new.target is undefined in a class field initializer and in a static block");
+  // there.
+  it(
+    "new.target is undefined in a class field initializer and in a static block",
+    async () => {
+      const source =
+        "var b = 1; class C { x = new.target; static y = new.target; static { b = new.target; } }\n" +
+        "if (new C().x !== undefined || C.y !== undefined || b !== undefined) throw 1;";
+      expect(await runPrepared(source, options())).toBe("returned");
+    },
+    SLOW,
+  );
 });

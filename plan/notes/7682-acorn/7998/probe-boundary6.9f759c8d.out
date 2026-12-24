@@ -1,0 +1,4 @@
+swap assigns a new object | defer true | exports: __module_init:function,table:global,isSeven:function,swap:function | aborts: [["swap","a dynamic value flows into number without a conversion (PropertyAssignment)"]] | isSeven 1 swap threw unreachable isSeven 1 (node: 1 1 0)
+swap assigns a new object | defer false | exports: table:global,isSeven:function,swap:function | aborts: [["swap","a dynamic value flows into number without a conversion (PropertyAssignment)"]] | isSeven 1 swap threw unreachable isSeven 1 (node: 1 1 0)
+swap assigns another binding's object | defer true | exports: __module_init:function,table:global,isSeven:function,swap:function | aborts: [] | isSeven 1 swap 1 isSeven 0 (node: 1 1 0)
+swap assigns another binding's object | defer false | exports: table:global,isSeven:function,swap:function | aborts: [] | isSeven 1 swap 1 isSeven 0 (node: 1 1 0)

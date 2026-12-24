@@ -1,0 +1,108 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8731) §15.10 proper tail calls: a call in tail position of strict source code gives up its caller's frame. A source
+ * function's own returns name it (`properTail`, from its IR function), and what such a function reaches in tail position
+ * follows. A dispatcher keeps `this`, the argument count and the extra arguments in its frame to restore them; its tail
+ * form does not. Where an ordinary dispatcher call began the chain, that one restores them. Where a direct call did,
+ * nothing does, and no one sees it: a function reads its own state at entry only (`IrFunctionBuilder`), a dispatcher
+ * sets its callee's, and an export starts clean (`cleanEntries`). It runs after every pass that moves or matches a
+ * `call`.
+ */
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import type { InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
+import { replaceTailCalls, type TailCall as TailCallOf } from "../../../wasm/model/tail-calls.js";
+import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { sameValTypes } from "../../../wasm/physical/function-types.js";
+import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { cleanEntries } from "./clean-entries.js";
+import { freeName } from "./function-names.js";
+import { invocationExpression } from "./invocation-scope.js";
+
+type TailCall = TailCallOf<NeutralInstr>;
+type Module = PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots };
+
+export function replaceTailFrames<M extends Module>(mod: M): M {
+  const sources = new Set([...mod.functions.keys()].filter((f) => returnsProperly(mod.functions[f]!.body)));
+  if (sources.size === 0) return mod;
+  const functions: WasmFunction<NeutralInstr>[] = [...mod.functions];
+  const signatures = indexPhysicalTypes(mod.types).entries;
+  const results = (typeIdx: number): readonly ValType[] => {
+    const { definition } = signatures[typeIdx]!;
+    const type = definition.kind === "sub" ? definition.type : definition;
+    if (type.kind !== "func") throw new Error("tail call of a type that is no function");
+    return type.results;
+  };
+  const slots = mod.invocationContext;
+  const adapters = new Set(slots?.adapters.map((handle) => physicalFunctionIndex(mod, handle)));
+  const tailForms = new Map<number, number>();
+  const names = new Set(mod.functions.map((fn) => fn.name));
+
+  /** The function a tail call of `f` enters: a dispatcher's tail form, made on demand, else the callee itself. */
+  const entry = (f: number, handle: number): number => {
+    if (!adapters.has(f)) return handle;
+    const made = tailForms.get(f);
+    if (made !== undefined) return made;
+    const fn = mod.functions[f]!;
+    const index = functions.push(fn) - 1;
+    tailForms.set(f, index);
+    // A dispatcher whose context became parameters has nothing to restore: its body is the expression. One that is not
+    // recognised keeps its restore behind the call, and with it its frame.
+    const body = invocationExpression(fn.body, slots!.globals, slots!.constructRecord) ?? fn.body;
+    functions[index] = {
+      ...fn,
+      name: freeName(names, `${fn.name}__tail`),
+      exported: false,
+      body: replaceTailCalls(body, true, { leaves: () => true, replace: (call) => replacement(fn, call) }),
+    };
+    return index;
+  };
+  const replacement = (fn: WasmFunction<NeutralInstr>, call: TailCall): NeutralInstr | undefined => {
+    const own = results(fn.typeIdx);
+    // An open module keeps its extern carrier, which Wasmtime 47 lost across `return_call` (codegen/ir-tail-call.ts).
+    if (own.some((type) => type.kind === "externref")) return undefined;
+    const fits = (typeIdx: number) => sameValTypes(results(typeIdx), own);
+    if (call.op === "function.call") return fits(call.type) ? { op: "function.tail_call", type: call.type } : undefined;
+    const callee = physicalFunctionIndex(mod, call.funcIdx);
+    if (!fits(mod.functions[callee]!.typeIdx)) return undefined;
+    return { op: "return_call", funcIdx: entry(callee, call.funcIdx) };
+  };
+
+  const leaving = new Set<number>();
+  for (const f of sources) {
+    const fn = mod.functions[f]!;
+    const replace = (call: TailCall) => {
+      const replaced = replacement(fn, call);
+      if (replaced) leaving.add(f);
+      return replaced;
+    };
+    const body = replaceTailCalls(fn.body, false, { leaves: (op) => op.properTail === true, replace });
+    if (leaving.has(f)) functions[f] = { ...fn, body };
+  }
+  if (leaving.size === 0) return mod;
+  // Code that only passes on such a function's result (a class member's value, a guarded method) is in its chain.
+  for (const [f, fn] of mod.functions.entries()) {
+    if (sources.has(f)) continue;
+    let forwards = false;
+    const replace = (call: TailCall) => {
+      if (call.op !== "call" || !leaving.has(physicalFunctionIndex(mod, call.funcIdx))) return undefined;
+      const replaced = replacement(fn, call);
+      forwards ||= replaced !== undefined;
+      return replaced;
+    };
+    const body = replaceTailCalls(fn.body, false, { leaves: () => true, replace });
+    if (forwards) functions[f] = { ...fn, body };
+  }
+  const complete = { ...mod, functions };
+  return tailForms.size > 0 ? cleanEntries(complete, slots!) : complete;
+}
+
+function returnsProperly(body: NeutralInstr[]): boolean {
+  let proper = false;
+  walkInstructionDag(body, (op) => {
+    if (op.op === "return" && op.properTail) proper = true;
+  });
+  return proper;
+}

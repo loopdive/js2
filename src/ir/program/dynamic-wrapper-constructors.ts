@@ -6,8 +6,8 @@
  * Conversion. `X(v)` with `X` the unchanged global `String`, `Number` or `Boolean` and its callee the realm's value
  * (`(String)(v)`, `(0, Number)(v)`; the plain `X(v)` is the front end's conversion plan, `prepare-number-conversion.ts`)
  * is §22.1.1.1, §21.1.1.1 or §20.3.1.1 with NewTarget undefined (`WRAPPER_CONVERSIONS`). The arguments are already
- * evaluated (the front end, left to right), so an extra one has run and is ignored. Any other callee holding the
- * constructor (through a variable) reaches the dispatcher, whose built-in arm is the run-time abort.
+ * evaluated (the front end, left to right), so an extra one has run and is ignored. A call through a value is the
+ * same construction (`dynamic-held-constructors.ts`).
  *
  * Construction. (#7561) `new X(v)` is the same conversion, then the realm's wrapper of it
  * (`js.object.create-wrapper`): its [[Prototype]] is X's `prototype`, read only and non-configurable, so the realm
@@ -20,7 +20,7 @@ import { carried } from "./dynamic-value-chains.js";
 import { symbolDescriptiveString } from "./dynamic-symbol.js";
 
 type WrapperBuilders = RealmConstructionBuilders & {
-  readonly toNumber: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
+  readonly numberOfNumeric: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
 };
 
 /** `X(v)` or `new X(v)` of the wrapper constructor `ctor`, into the instruction's result. */
@@ -87,7 +87,10 @@ function conversion(
         undefined,
       );
     case "number":
-      return into(value === undefined ? [constant(rule.absent)] : b.toNumber(instr, value, converted), "js.number.box");
+      return into(
+        value === undefined ? [constant(rule.absent)] : b.numberOfNumeric(instr, value, converted),
+        "js.number.box",
+      );
     case "boolean":
       return into(
         value === undefined ? [constant(rule.absent)] : [b.intrinsic(instr, "js.value.to_boolean", [value], converted)],

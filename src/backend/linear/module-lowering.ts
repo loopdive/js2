@@ -1,0 +1,172 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8381) The linear backend's last step, the counterpart of the WasmGC backend's program finalization: the sealed
+// neutral program gets addresses in linear memory and `JSValue`s for its references. Its functions keep their indices;
+// the ones the backend adds follow behind them.
+
+import type { Instr, ValType } from "../../wasm/model/instructions.js";
+import type { FuncTypeDef, WasmExport, WasmFunction } from "../../wasm/model/module-records.js";
+import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
+import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
+import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
+import type { WithBodies } from "../../wasm/physical/neutral-program.js";
+import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
+import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
+import { AllocatingCode } from "./allocating-code.js";
+import { BumpAllocator } from "./bump-allocator.js";
+import { DeclaredTypes } from "./declared-types.js";
+import { i32, i64 } from "./emit.js";
+import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
+import { FunctionTable } from "./function-table.js";
+import { Heap } from "./heap.js";
+import { MemoryRegions } from "./memory-regions.js";
+import type { ModuleSink } from "./module-sink.js";
+import { Layouts } from "./record-layout.js";
+import { SequenceScans } from "./sequence-scans.js";
+import { type Constant, StaticImage } from "./static-image.js";
+import { TypeTests } from "./type-tests.js";
+
+const PAGE_SIZE = 1 << 16;
+
+/** A program without objects has nothing to lower and is returned as it is. */
+export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr>>(program: M): WithBodies<M, Instr> {
+  if (!usesObjects(program)) return program as WithBodies<M, Instr>;
+  if (program.imports.length || program.tables.length || program.memories.length)
+    throw new Error("linear backend: a program with objects cannot have an import, a table or a memory");
+  return { ...program, ...new ModuleLowering(program).lower() };
+}
+
+function usesObjects({ types, functions, globals }: PhysicalModuleStorage<NeutralInstr>): boolean {
+  if (indexPhysicalTypes(types).entries.some(({ definition }) => definition.kind !== "func")) return true;
+  let found = false;
+  for (const code of [...functions.map((fn) => fn.body), ...globals.map((global) => global.init)])
+    walkInstructionDag(code, (instr) => {
+      found ||= isObjectOperation(instr) || instr.op === "function.call";
+    });
+  return found;
+}
+
+class ModuleLowering implements FunctionModule, ModuleSink {
+  readonly #program: PhysicalModuleStorage<NeutralInstr>;
+  readonly types: DeclaredTypes;
+  readonly layouts: Layouts;
+  readonly functions: FunctionTable;
+  readonly tests: TypeTests;
+  readonly regions: MemoryRegions;
+  readonly allocating: AllocatingCode;
+  readonly heap: Heap;
+  readonly scans: SequenceScans;
+  readonly #output: Pick<PhysicalModuleStorage, "types" | "functions" | "globals"> = {
+    types: [],
+    functions: [],
+    globals: [],
+  };
+  readonly #image: StaticImage;
+  readonly #allocator: BumpAllocator;
+  readonly #signatures = new Map<string, number>();
+  readonly #globals: readonly LoweredGlobal[];
+  readonly #added: WasmFunction[] = [];
+  readonly #helpers = new Map<string, number>();
+
+  constructor(program: PhysicalModuleStorage<NeutralInstr>) {
+    this.#program = program;
+    this.types = new DeclaredTypes(program.types);
+    this.layouts = new Layouts(this.types);
+    this.functions = new FunctionTable(program, this.types);
+    this.tests = new TypeTests(this.types, this.functions);
+    this.#image = new StaticImage(this.types, this.layouts, this.functions);
+    this.#globals = this.#lowerGlobals();
+    this.#allocator = new BumpAllocator(this, this.#image.end);
+    const roots = this.#globals.filter(({ mutable }) => mutable);
+    this.regions = new MemoryRegions(this, this.types, this.#allocator, roots);
+    this.allocating = new AllocatingCode(program, this.types);
+    this.heap = new Heap(this, this.types, this.layouts, this.regions, this.#allocator);
+    this.scans = new SequenceScans(this, this.layouts);
+  }
+
+  lower(): Partial<PhysicalModuleStorage> {
+    const exported = new Set(
+      this.#program.exports.flatMap(({ desc }) =>
+        desc.kind === "func" ? [physicalFunctionIndex(this.#program, desc.index)] : [],
+      ),
+    );
+    const lowered = this.#program.functions.map((fn, index) => {
+      const signature = this.types.signature(fn.typeIdx);
+      const { locals, body } = lowerFunction(this, {
+        signature,
+        locals: fn.locals,
+        body: fn.body,
+        exported: exported.has(index),
+      });
+      return { ...this.#function(fn.name, signature, locals, body), exported: fn.exported };
+    });
+    const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry.desc) }));
+    const pages = Math.ceil(this.#image.end / PAGE_SIZE);
+    return {
+      ...this.#output,
+      ...this.functions.resources(),
+      functions: [...lowered, ...this.#added],
+      tags: this.#program.tags.map((tag) => ({ ...tag, typeIdx: this.signature(this.types.signature(tag.typeIdx)) })),
+      exports,
+      memories: [{ min: pages }],
+      dataSegments: this.#image.segments(),
+      funcOrdinalToPosition: [],
+    };
+  }
+
+  /** What the host gets: a function that allocates gives its memory back. */
+  #exported(desc: WasmExport["desc"]): WasmExport["desc"] {
+    if (desc.kind === "global") return { ...desc, index: this.global(desc.index).index };
+    if (desc.kind !== "func" || !this.#allocator.used) return desc;
+    return { ...desc, index: this.regions.entry(this.callee(desc.index)) };
+  }
+
+  #function(name: string, signature: FuncTypeDef, locals: ValType[], body: WasmFunction["body"]): WasmFunction {
+    const declared = locals.map((type, index) => ({ name: `l${index}`, type }));
+    return { name, typeIdx: this.signature(signature), locals: declared, body, exported: false };
+  }
+  helper(name: string, params: ValType[], results: ValType[], locals: ValType[], body: () => Instr[]): number {
+    let index = this.#helpers.get(name);
+    if (index === undefined) {
+      const fn = this.#function(name, { kind: "func", params, results }, locals, body());
+      index = this.#program.functions.length + this.#added.push(fn) - 1;
+      this.#helpers.set(name, index);
+    }
+    return index;
+  }
+  addGlobal(global: PhysicalModuleStorage["globals"][number]): number {
+    return this.#output.globals.push(global) - 1;
+  }
+  signature({ params, results }: FuncTypeDef): number {
+    const carriers = (types: readonly ValType[]): ValType[] => types.map((type) => this.types.carrier(type));
+    const signature: FuncTypeDef = { kind: "func", params: carriers(params), results: carriers(results) };
+    const key = JSON.stringify(signature);
+    let index = this.#signatures.get(key);
+    if (index === undefined) this.#signatures.set(key, (index = this.#output.types.push(signature) - 1));
+    return index;
+  }
+
+  callee(handle: number): { index: number; signature: FuncTypeDef } {
+    const index = physicalFunctionIndex(this.#program, handle);
+    return { index, signature: this.types.signature(this.#program.functions[index]!.typeIdx) };
+  }
+  payload(tag: number): readonly ValType[] {
+    return this.types.signature(this.#program.tags[tag]!.typeIdx).params;
+  }
+  global(index: number): LoweredGlobal {
+    return this.#globals[index]!;
+  }
+  #lowerGlobals(): LoweredGlobal[] {
+    return this.#program.globals.map(({ name, type, mutable, init }) => {
+      const value = constant(this.#image.global(init, type));
+      const index = this.addGlobal({ name, type: this.types.carrier(type), mutable, init: [value] });
+      return { type, index, mutable, read: mutable ? { op: "global.get", index } : value };
+    });
+  }
+}
+
+/** The instruction that pushes a constant. */
+function constant({ type, value }: Constant): WasmFunction["body"][number] {
+  if (typeof value === "bigint") return i64(value);
+  return type.kind === "f64" || type.kind === "f32" ? { op: `${type.kind}.const`, value } : i32(value);
+}

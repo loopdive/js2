@@ -6,7 +6,7 @@
 // entry, once as written and once with its last check inverted, so a check that cannot fail is caught.
 import { constants, runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { TEST262_SCRIPT, preparedScriptRefusal, runPreparedScript } from "./helpers/prepared-script-run.js";
+import { TEST262_SCRIPT, runPreparedScript } from "./helpers/prepared-script-run.js";
 
 const referenceError = (body: string) =>
   `try { ${body}; throw 1; } catch (e) { if (!(e instanceof ReferenceError)) throw 2; }`;
@@ -75,6 +75,8 @@ const cases = [
   ],
   ["delete removes a created property", `x = 1; if (delete x !== true) throw 1; ${referenceError("x")}`, `"x" in this`],
   ["delete of an absent name answers true", `if (delete x !== true) throw 1; x = 1;`, `x !== 1`],
+  // (#8135) The object has no `k`, so the write goes on to the global object.
+  ["a write inside `with` creates a global property", `var o = {}; with (o) { k = 1; }`, `k !== 1 || "k" in o`],
 ] as const;
 
 describe("#7372 slice 3: assignments to undeclared names on the Prepared path", () => {
@@ -89,10 +91,4 @@ describe("#7372 slice 3: assignments to undeclared names on the Prepared path", 
     },
     60_000,
   );
-
-  it("leaves a script with `with` to the existing refusal", async () => {
-    expect(await preparedScriptRefusal(`var o = {}; with (o) { k = 1; } k;`, "test.js", TEST262_SCRIPT)).toMatch(
-      /with|undeclared/,
-    );
-  }, 60_000);
 });

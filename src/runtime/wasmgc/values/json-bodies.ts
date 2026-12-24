@@ -19,10 +19,12 @@
  *   of a valid high+low pair through verbatim
  * - copy all other code units verbatim
  */
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { counterLoopInstrs } from "./emit-idioms.js";
+import { C_LC_A, hexDigitCodeUnit } from "./string-number-grammar.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
-import { nativeStringBoundsInstrs } from "./string-layouts.js";
+import { nativeStringBoundsInstrs, type NativeStringLayout } from "./string-layouts.js";
 
 /** Module resources the body reads. */
 export interface JsonBodyBindings {
@@ -39,7 +41,7 @@ export interface JsonBodyBindings {
 /** Locals in the run-length form the encoder groups; the body carries no local names. */
 export interface JsonBodyDefinition {
   readonly locals: { count: number; type: ValType }[];
-  readonly body: Instr[];
+  readonly body: NeutralInstr[];
 }
 
 const C_QUOTE = 34; // '"'
@@ -55,8 +57,6 @@ const C_LC_N = 110; // 'n'
 const C_LC_F = 102; // 'f'
 const C_LC_R = 114; // 'r'
 const C_LC_U = 117; // 'u'
-const C_ZERO = 48; // '0'
-const C_LC_A_MINUS_10 = 87; // 'a' - 10  (for hex digit a-f)
 // UTF-16 surrogate ranges (well-formed JSON.stringify, ES2019 §25.5.4.3):
 // a lone surrogate code unit must be escaped as \uXXXX; a valid high+low pair
 // is copied through verbatim (the astral code point).
@@ -75,26 +75,25 @@ const L_END = 3;
 const L_I = 4;
 const L_C = 5;
 // shared by the sizing and fill passes:
-//  6 outLen  7 out  8 w  9 off  10 nib  11 nb
+//  6 outLen  7 out  8 w  9 off  10 nb
 const L_OUTLEN = 6;
 const L_OUT = 7;
 const L_W = 8;
 const L_OFF = 9;
-const L_NIB = 10;
-const L_NB = 11;
+const L_NB = 10;
 
 // c = data[i]
-function readCodeUnit(d: number): Instr[] {
+function readCodeUnit(d: number): NeutralInstr[] {
   return [
     { op: "local.get", index: L_DATA },
     { op: "local.get", index: L_I },
-    { op: "array.get_u", typeIdx: d },
+    { op: "sequence.get_unsigned", type: d },
     { op: "local.set", index: L_C },
   ];
 }
 
 // c == code  (leaves i32 bool)
-function cEq(code: number): Instr[] {
+function cEq(code: number): NeutralInstr[] {
   return [{ op: "local.get", index: L_C }, { op: "i32.const", value: code }, { op: "i32.eq" }];
 }
 
@@ -102,11 +101,11 @@ function cEq(code: number): Instr[] {
  * flat = flatten(s); data = flat.data; off = flat.off; end = off + len
  * (exclusive). Both passes restart their cursor at `off`.
  */
-function flatStringPreamble(b: JsonBodyBindings): Instr[] {
+function flatStringPreamble(b: JsonBodyBindings): NeutralInstr[] {
   const strTypeIdx = b.nativeStrTypeIdx;
   return [
     ...flattenStringParam(b.anyStrTypeIdx, b.flattenHandle),
-    { op: "ref.cast", typeIdx: strTypeIdx },
+    { op: "object.as", type: strTypeIdx },
     { op: "local.set", index: L_FLAT },
     ...nativeStringBoundsInstrs(strTypeIdx, L_FLAT, L_DATA, L_OFF, L_END),
   ];
@@ -119,25 +118,25 @@ function flatStringPreamble(b: JsonBodyBindings): Instr[] {
  * over `d` internally.
  */
 function qQuoteBuilders(d: number): {
-  putConst: (v: number) => Instr[];
-  widthExpr: Instr[];
-  fillCharDispatch: Instr[];
+  putConst: (v: number) => NeutralInstr[];
+  widthExpr: NeutralInstr[];
+  fillCharDispatch: NeutralInstr[];
 } {
   // append code unit (value pushed by `valueInstrs`) into out[w]; w++
-  const put = (valueInstrs: Instr[]): Instr[] => [
+  const put = (valueInstrs: NeutralInstr[]): NeutralInstr[] => [
     { op: "local.get", index: L_OUT },
     { op: "local.get", index: L_W },
     ...valueInstrs,
-    { op: "array.set", typeIdx: d },
+    { op: "sequence.set", type: d },
     { op: "local.get", index: L_W },
     { op: "i32.const", value: 1 },
     { op: "i32.add" },
     { op: "local.set", index: L_W },
   ];
-  const putConst = (v: number): Instr[] => put([{ op: "i32.const", value: v }]);
+  const putConst = (v: number): NeutralInstr[] => put([{ op: "i32.const", value: v }]);
 
   // (local at `idx`) is in the inclusive unsigned range [lo, hi]  (leaves i32)
-  const localInRange = (idx: number, lo: number, hi: number): Instr[] => [
+  const localInRange = (idx: number, lo: number, hi: number): NeutralInstr[] => [
     { op: "local.get", index: idx },
     { op: "i32.const", value: lo },
     { op: "i32.ge_u" },
@@ -156,7 +155,7 @@ function qQuoteBuilders(d: number): {
   // immediately-following low; a low pairs backward with the immediately-
   // preceding high. Both passes (sizing + fill) iterate the same indices with
   // the same bounds, so they compute identical decisions. Uses L_NB scratch.
-  const escapeSurr: Instr[] = [
+  const escapeSurr: NeutralInstr[] = [
     ...localInRange(L_C, SURR_HIGH_LO, SURR_HIGH_HI), // c is a high surrogate?
     {
       op: "if",
@@ -176,7 +175,7 @@ function qQuoteBuilders(d: number): {
             { op: "local.get", index: L_I },
             { op: "i32.const", value: 1 },
             { op: "i32.add" },
-            { op: "array.get_u", typeIdx: d },
+            { op: "sequence.get_unsigned", type: d },
             { op: "local.set", index: L_NB },
             ...localInRange(L_NB, SURR_LOW_LO, SURR_LOW_HI),
           ],
@@ -202,7 +201,7 @@ function qQuoteBuilders(d: number): {
                 { op: "local.get", index: L_I },
                 { op: "i32.const", value: 1 },
                 { op: "i32.sub" },
-                { op: "array.get_u", typeIdx: d },
+                { op: "sequence.get_unsigned", type: d },
                 { op: "local.set", index: L_NB },
                 ...localInRange(L_NB, SURR_HIGH_LO, SURR_HIGH_HI),
               ],
@@ -218,7 +217,7 @@ function qQuoteBuilders(d: number): {
 
   // width(c): '"','\',\b\t\n\f\r -> 2 ; ctrl (<0x20) or lone surrogate -> 6 ;
   // else 1 (verbatim, incl. code units of a valid surrogate pair)
-  const widthExpr: Instr[] = [
+  const widthExpr: NeutralInstr[] = [
     ...cEq(C_QUOTE),
     ...cEq(C_BACKSLASH),
     { op: "i32.or" },
@@ -259,31 +258,29 @@ function qQuoteBuilders(d: number): {
   ];
 
   // short escape: backslash + letter
-  const emitShort = (letter: number): Instr[] => [...putConst(C_BACKSLASH), ...putConst(letter)];
+  const emitShort = (letter: number): NeutralInstr[] => [...putConst(C_BACKSLASH), ...putConst(letter)];
 
-  // Emit one hex digit for nibble `(c >> shift) & 0xf`, mapped '0'-'9'/'a'-'f'.
-  const emitHexNibble = (shift: number): Instr[] =>
-    put([
-      { op: "local.get", index: L_C },
-      ...(shift > 0 ? [{ op: "i32.const", value: shift } as Instr, { op: "i32.shr_u" } as Instr] : []),
-      { op: "i32.const", value: 0xf },
-      { op: "i32.and" },
-      { op: "local.tee", index: L_NIB },
-      { op: "i32.const", value: 10 },
-      { op: "i32.lt_s" },
-      {
-        op: "if",
-        blockType: { kind: "val", type: I32 },
-        then: [{ op: "local.get", index: L_NIB }, { op: "i32.const", value: C_ZERO }, { op: "i32.add" }],
-        else: [{ op: "local.get", index: L_NIB }, { op: "i32.const", value: C_LC_A_MINUS_10 }, { op: "i32.add" }],
-      },
-    ]);
+  // Emit one hex digit for nibble `(c >> shift) & 0xf`, mapped '0'-'9'/'a'-'f' (§25.5.2.3 QuoteJSONString: lowercase).
+  const emitHexNibble = (shift: number): NeutralInstr[] =>
+    put(
+      hexDigitCodeUnit(
+        [
+          { op: "local.get", index: L_C },
+          ...(shift > 0
+            ? [{ op: "i32.const", value: shift } as NeutralInstr, { op: "i32.shr_u" } as NeutralInstr]
+            : []),
+          { op: "i32.const", value: 0xf },
+          { op: "i32.and" },
+        ],
+        C_LC_A,
+      ),
+    );
 
   // \uXXXX for control chars (U+0000–U+001F) and lone surrogates. All four hex
   // nibbles are emitted with the full 0-9/a-f mapping — for control chars the
   // top two nibbles are 0, reproducing the prior `\u00XX`; for surrogates the
   // top nibble is `d`, giving e.g. `\ud834`.
-  const emitUnicode: Instr[] = [
+  const emitUnicode: NeutralInstr[] = [
     ...putConst(C_BACKSLASH),
     ...putConst(C_LC_U),
     ...emitHexNibble(12),
@@ -293,10 +290,10 @@ function qQuoteBuilders(d: number): {
   ];
 
   // copy verbatim
-  const emitVerbatim: Instr[] = put([{ op: "local.get", index: L_C }]);
+  const emitVerbatim: NeutralInstr[] = put([{ op: "local.get", index: L_C }]);
 
   // per-char dispatch (nested if/else chain on c)
-  const fillCharDispatch: Instr[] = [
+  const fillCharDispatch: NeutralInstr[] = [
     ...cEq(C_QUOTE),
     {
       op: "if",
@@ -389,7 +386,7 @@ export function buildJsonQuoteStringDefinition(b: JsonBodyBindings): JsonBodyDef
   const { putConst, widthExpr, fillCharDispatch } = qQuoteBuilders(strDataTypeIdx);
 
   // Pass 1: outLen = 2 + Σ width(c)
-  const sizingLoop: Instr[] = [
+  const sizingLoop: NeutralInstr[] = [
     { op: "i32.const", value: 2 },
     { op: "local.set", index: L_OUTLEN },
     { op: "local.get", index: L_OFF },
@@ -408,10 +405,10 @@ export function buildJsonQuoteStringDefinition(b: JsonBodyBindings): JsonBodyDef
   ];
 
   // Allocate out buffer (outLen), w=0, write opening quote.
-  const allocOut: Instr[] = [
+  const allocOut: NeutralInstr[] = [
     { op: "i32.const", value: 0 },
     { op: "local.get", index: L_OUTLEN },
-    { op: "array.new", typeIdx: strDataTypeIdx },
+    { op: "sequence.new", type: strDataTypeIdx },
     { op: "local.set", index: L_OUT },
     { op: "i32.const", value: 0 },
     { op: "local.set", index: L_W },
@@ -419,7 +416,7 @@ export function buildJsonQuoteStringDefinition(b: JsonBodyBindings): JsonBodyDef
   ];
 
   // Pass 2: fill
-  const fillLoop: Instr[] = [
+  const fillLoop: NeutralInstr[] = [
     { op: "local.get", index: L_OFF },
     { op: "local.set", index: L_I },
     ...counterLoopInstrs({
@@ -431,11 +428,11 @@ export function buildJsonQuoteStringDefinition(b: JsonBodyBindings): JsonBodyDef
   ];
 
   // Build result $NativeString(len=outLen, off=0, data=out).
-  const finalize: Instr[] = [
+  const finalize: NeutralInstr[] = [
     { op: "local.get", index: L_OUTLEN },
     { op: "i32.const", value: 0 },
     { op: "local.get", index: L_OUT },
-    { op: "struct.new", typeIdx: strTypeIdx },
+    { op: "record.new", type: strTypeIdx },
   ];
 
   return {
@@ -449,9 +446,30 @@ export function buildJsonQuoteStringDefinition(b: JsonBodyBindings): JsonBodyDef
       { count: 1, type: { kind: "ref", typeIdx: strDataTypeIdx } }, // L_OUT
       { count: 1, type: I32 }, // L_W
       { count: 1, type: I32 }, // L_OFF
-      { count: 1, type: I32 }, // L_NIB
       { count: 1, type: I32 }, // L_NB
     ],
     body: [...flatStringPreamble(b), ...sizingLoop, ...allocOut, ...fillLoop, ...finalize],
+  };
+}
+
+/**
+ * (#8363) {@link buildJsonQuoteStringDefinition} as the realm's `js.object.json-quote` row: the locals named for the
+ * physical module's encoder, the native string converted to the contract's externref.
+ */
+export function buildJsonQuoteDefinition(
+  { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx }: NativeStringLayout,
+  flattenHandle: number,
+): { locals: LocalDef[]; body: NeutralInstr[] } {
+  const { locals, body } = buildJsonQuoteStringDefinition({
+    anyStrTypeIdx,
+    nativeStrTypeIdx,
+    nativeStrDataTypeIdx,
+    flattenHandle,
+  });
+  return {
+    locals: locals
+      .flatMap(({ count, type }) => Array.from({ length: count }, () => type))
+      .map((type, index) => ({ name: `quote${index}`, type })),
+    body: [...body, { op: "value.from_object" }],
   };
 }

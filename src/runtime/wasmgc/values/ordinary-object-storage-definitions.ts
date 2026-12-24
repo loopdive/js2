@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   buildOrdinaryObjectCreateBody,
   buildOrdinaryObjectInsertBody,
@@ -16,7 +17,7 @@ import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descripto
 export function buildOrdinaryObjectCreateDefinition(
   d: OrdinaryObjectCreateResources,
   prototype: "default" | "null" | "argument",
-): { locals: LocalDef[]; body: Instr[] } {
+): { locals: LocalDef[]; body: NeutralInstr[] } {
   const body = buildOrdinaryObjectCreateBody(d);
   if (prototype === "null") body[5] = { op: "i32.const", value: ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nullPrototype };
   if (prototype === "argument") {
@@ -25,7 +26,7 @@ export function buildOrdinaryObjectCreateDefinition(
       5,
       1,
       { op: "local.get", index: 0 },
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       {
         op: "if",
         blockType: { kind: "val", type: { kind: "i32" } },
@@ -39,7 +40,7 @@ export function buildOrdinaryObjectCreateDefinition(
 
 export function buildOrdinaryObjectInsertDefinition(d: OrdinaryObjectInsertResources): {
   locals: LocalDef[];
-  body: Instr[];
+  body: NeutralInstr[];
 } {
   return {
     locals: [
@@ -66,29 +67,30 @@ type RehashResources = OrdinaryObjectGrowResources & {
 /** A grow relocates existing own properties, including on a non-extensible receiver. Only new keys need an extensibility test. */
 export function buildOrdinaryObjectGrowDefinition(d: RehashResources): {
   locals: LocalDef[];
-  body: Instr[];
+  body: NeutralInstr[];
 } {
   const { objectTypeIdx, propMapTypeIdx, propEntryTypeIdx } = d;
   const object = 0,
     old = 1,
     mask = 2,
+    cursor = 3,
     oldLen = 4,
     entry = 5,
     table = 6,
     slot = 7;
-  const get = (index: number): Instr => ({ op: "local.get", index });
-  const set = (index: number): Instr => ({ op: "local.set", index });
-  const relocate: Instr[] = [
+  const get = (index: number): PlainInstr => ({ op: "local.get", index });
+  const set = (index: number): PlainInstr => ({ op: "local.set", index });
+  const relocate: NeutralInstr[] = [
     get(entry),
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.key },
-    { op: "extern.convert_any" },
+    { op: "object.non_null" },
+    { op: "record.get", type: propEntryTypeIdx, field: PROP_ENTRY_FIELD.key },
+    { op: "value.from_object" },
     ...startObjectPropertyProbe(d.objHashIdx, mask, slot),
     ...findVacantPropertySlot(propMapTypeIdx, table, slot, mask),
     get(table),
     get(slot),
     get(entry),
-    { op: "array.set", typeIdx: propMapTypeIdx },
+    { op: "sequence.set", type: propMapTypeIdx },
   ];
   return {
     locals: [
@@ -102,27 +104,27 @@ export function buildOrdinaryObjectGrowDefinition(d: RehashResources): {
     ],
     body: [
       get(object),
-      { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: OBJECT_FIELD.props },
+      { op: "record.get", type: objectTypeIdx, field: OBJECT_FIELD.props },
       { op: "local.tee", index: old },
-      { op: "array.len" },
+      { op: "sequence.length" },
       { op: "local.tee", index: oldLen },
       { op: "i32.const", value: 2 },
       { op: "i32.mul" },
       { op: "local.tee", index: mask },
-      { op: "array.new_default", typeIdx: propMapTypeIdx },
+      { op: "sequence.new_default", type: propMapTypeIdx },
       set(table),
       get(mask),
       { op: "i32.const", value: 1 },
       { op: "i32.sub" },
       set(mask),
-      ...scanLivePropertyEntries(d, relocate),
+      ...scanLivePropertyEntries(d, { map: old, cursor, capacity: oldLen, entry }, relocate),
       // Publish only the complete table. Lookups revalidate the hinted slot against its current live key.
       get(object),
       get(table),
-      { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: OBJECT_FIELD.props },
+      { op: "record.set", type: objectTypeIdx, field: OBJECT_FIELD.props },
       get(object),
       { op: "i32.const", value: 0 },
-      { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: OBJECT_FIELD.tombstones },
+      { op: "record.set", type: objectTypeIdx, field: OBJECT_FIELD.tombstones },
     ],
   };
 }

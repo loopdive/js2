@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { i32Const, inRangeInstrs, localGet } from "./emit-idioms.js";
 
 export const C_TAB = 9;
 export const C_LF = 10;
-export const C_VT = 11;
-export const C_FF = 12;
 export const C_CR = 13;
 export const C_SPACE = 32;
 export const C_NBSP = 0xa0;
@@ -35,6 +34,7 @@ export const C_UC_Z = 90;
 export const C_LC_A = 97;
 export const C_LC_B = 98;
 export const C_LC_E = 101;
+export const C_LC_F = 102;
 export const C_LC_O = 111;
 export const C_LC_X = 120;
 export const C_LC_Z = 122;
@@ -47,49 +47,36 @@ export const C_LC_Z = 122;
  * the EN-QUAD..HAIR-SPACE range (U+2000–U+200A), NARROW/MEDIUM/IDEOGRAPHIC space.
  * Leaves i32 bool. Operand: the code unit is consumed via a local.
  */
-export function isWsBody(cLocal: number): Instr[] {
-  const get = (): Instr => ({ op: "local.get", index: cLocal });
-  const eq = (code: number): Instr[] => [get(), { op: "i32.const", value: code }, { op: "i32.eq" }];
-  // c >= lo && c <= hi  (the contiguous Zs run U+2000..U+200A).
-  const inRange = (lo: number, hi: number): Instr[] => [
-    get(),
-    { op: "i32.const", value: lo },
-    { op: "i32.ge_u" },
-    get(),
-    { op: "i32.const", value: hi },
-    { op: "i32.le_u" },
-    { op: "i32.and" },
-  ];
+export function isWsBody(cLocal: number): NeutralInstr[] {
+  const isOneOf = (...ranges: (readonly [first: number, last: number])[]): NeutralInstr[] =>
+    ranges.flatMap<NeutralInstr>(([first, last], index) => [
+      localGet(cLocal),
+      i32Const(first),
+      ...(first === last
+        ? [{ op: "i32.eq" } as const]
+        : [{ op: "i32.sub" } as const, i32Const(last - first), { op: "i32.le_u" } as const]),
+      ...(index ? [{ op: "i32.or" } as const] : []),
+    ]);
+  // Nearly every character is ASCII, so it is asked about first and alone.
   return [
-    ...eq(C_SPACE),
-    ...eq(C_TAB),
-    { op: "i32.or" },
-    ...eq(C_LF),
-    { op: "i32.or" },
-    ...eq(C_VT),
-    { op: "i32.or" },
-    ...eq(C_FF),
-    { op: "i32.or" },
-    ...eq(C_CR),
-    { op: "i32.or" },
-    ...eq(C_NBSP),
-    { op: "i32.or" },
-    ...eq(C_BOM),
-    { op: "i32.or" },
-    ...eq(C_LS),
-    { op: "i32.or" },
-    ...eq(C_PS),
-    { op: "i32.or" },
-    ...eq(C_OGHAM_SP),
-    { op: "i32.or" },
-    ...inRange(C_ENQUAD, C_HAIR_SP),
-    { op: "i32.or" },
-    ...eq(C_NNBSP),
-    { op: "i32.or" },
-    ...eq(C_MMSP),
-    { op: "i32.or" },
-    ...eq(C_IDEO_SP),
-    { op: "i32.or" },
+    localGet(cLocal),
+    i32Const(0x80),
+    { op: "i32.lt_u" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "i32" } },
+      then: isOneOf([C_SPACE, C_SPACE], [C_TAB, C_CR]),
+      else: isOneOf(
+        [C_NBSP, C_NBSP],
+        [C_OGHAM_SP, C_OGHAM_SP],
+        [C_ENQUAD, C_HAIR_SP],
+        [C_LS, C_PS],
+        [C_NNBSP, C_NNBSP],
+        [C_MMSP, C_MMSP],
+        [C_IDEO_SP, C_IDEO_SP],
+        [C_BOM, C_BOM],
+      ),
+    },
   ];
 }
 
@@ -103,15 +90,15 @@ export function emitInfinityExact(
   L_DATA: number,
   L_SIGN: number,
   strDataTypeIdx: number,
-): Instr[] {
+): NeutralInstr[] {
   const word = "Infinity";
-  const charChecks: Instr[] = [];
+  const charChecks: NeutralInstr[] = [];
   for (let k = 0; k < word.length; k++) {
     charChecks.push({ op: "local.get", index: L_DATA });
     charChecks.push({ op: "local.get", index: L_I });
     charChecks.push({ op: "i32.const", value: k });
     charChecks.push({ op: "i32.add" });
-    charChecks.push({ op: "array.get_u", typeIdx: strDataTypeIdx });
+    charChecks.push({ op: "sequence.get_unsigned", type: strDataTypeIdx });
     charChecks.push({ op: "i32.const", value: word.charCodeAt(k) });
     charChecks.push({ op: "i32.eq" });
     if (k > 0) charChecks.push({ op: "i32.and" });
@@ -161,18 +148,18 @@ export function emitRadixPrefixParse(
   L_RESULT: number,
   L_SAW: number,
   strDataTypeIdx: number,
-): Instr[] {
+): NeutralInstr[] {
   // Build a single prefix arm. Self-conditioned: it reads data[i+1] and uses
   // the (== lc || == uc) test as its own `if` condition, so multiple arms can
   // be sequenced inside the shared `0`-prefix guard — a non-matching arm is a
   // no-op and control falls through to the next arm.
-  const buildArm = (lc: number, uc: number, radix: number): Instr[] => [
+  const buildArm = (lc: number, uc: number, radix: number): NeutralInstr[] => [
     // second char is lc/uc?
     { op: "local.get", index: L_DATA },
     { op: "local.get", index: L_I },
     { op: "i32.const", value: 1 },
     { op: "i32.add" },
-    { op: "array.get_u", typeIdx: strDataTypeIdx },
+    { op: "sequence.get_unsigned", type: strDataTypeIdx },
     { op: "local.tee", index: L_C },
     { op: "i32.const", value: lc },
     { op: "i32.eq" },
@@ -218,9 +205,9 @@ export function emitRadixPrefixParse(
                 ...([
                   { op: "local.get", index: L_DATA },
                   { op: "local.get", index: L_I },
-                  { op: "array.get_u", typeIdx: strDataTypeIdx },
+                  { op: "sequence.get_unsigned", type: strDataTypeIdx },
                   { op: "local.set", index: L_C },
-                ] satisfies Instr[]),
+                ] satisfies NeutralInstr[]),
                 ...emitDigitValue(L_C, L_DIG),
                 // invalid digit or >= radix → NaN
                 { op: "local.get", index: L_DIG },
@@ -273,7 +260,7 @@ export function emitRadixPrefixParse(
     { op: "i32.and" },
     { op: "local.get", index: L_DATA },
     { op: "local.get", index: L_I },
-    { op: "array.get_u", typeIdx: strDataTypeIdx },
+    { op: "sequence.get_unsigned", type: strDataTypeIdx },
     { op: "i32.const", value: C_ZERO },
     { op: "i32.eq" },
     { op: "i32.and" },
@@ -296,19 +283,19 @@ export function emitInfinityCheck(
   L_C: number,
   L_SIGN: number,
   strDataTypeIdx: number,
-): Instr[] {
+): NeutralInstr[] {
   const word = "Infinity";
   // The array reads must be guarded by the length check FIRST — Wasm `i32.and`
   // does not short-circuit, so reading data[i+k] before confirming i+8<=len
   // would trap (array OOB). Structure: if (i+8<=len) { chained char compare; if
   // (allMatch) return sign*Infinity }.
-  const charChecks: Instr[] = [];
+  const charChecks: NeutralInstr[] = [];
   for (let k = 0; k < word.length; k++) {
     charChecks.push({ op: "local.get", index: L_DATA });
     charChecks.push({ op: "local.get", index: L_I });
     charChecks.push({ op: "i32.const", value: k });
     charChecks.push({ op: "i32.add" });
-    charChecks.push({ op: "array.get_u", typeIdx: strDataTypeIdx });
+    charChecks.push({ op: "sequence.get_unsigned", type: strDataTypeIdx });
     charChecks.push({ op: "i32.const", value: word.charCodeAt(k) });
     charChecks.push({ op: "i32.eq" });
     if (k > 0) charChecks.push({ op: "i32.and" });
@@ -349,8 +336,8 @@ export function emitExponent(
   L_EXP: number,
   L_EXPSIGN: number,
   strDataTypeIdx: number,
-  getC: Instr[],
-): Instr[] {
+  getC: NeutralInstr[],
+): NeutralInstr[] {
   return [
     { op: "local.get", index: L_I },
     { op: "local.get", index: L_LEN },
@@ -432,7 +419,7 @@ export function emitExponent(
                     { op: "br_if", depth: 1 },
                     { op: "local.get", index: L_DATA },
                     { op: "local.get", index: L_I },
-                    { op: "array.get_u", typeIdx: strDataTypeIdx },
+                    { op: "sequence.get_unsigned", type: strDataTypeIdx },
                     { op: "local.set", index: L_C },
                     { op: "local.get", index: L_C },
                     { op: "i32.const", value: C_ZERO },
@@ -470,7 +457,7 @@ export function emitExponent(
  * Map code unit in L_C to its digit value in L_DIG: '0'-'9' → 0-9,
  * 'A'-'Z'/'a'-'z' → 10-35, else -1.
  */
-export function emitDigitValue(L_C: number, L_DIG: number): Instr[] {
+export function emitDigitValue(L_C: number, L_DIG: number): NeutralInstr[] {
   return [
     { op: "i32.const", value: -1 },
     { op: "local.set", index: L_DIG },
@@ -532,5 +519,53 @@ export function emitDigitValue(L_C: number, L_DIG: number): Instr[] {
         },
       ],
     },
+  ];
+}
+
+/**
+ * (#8400) The hex digit of the nibble (0–15) that `nibble` leaves, as a code unit: `v + (v < 10 ? '0' : letters)`,
+ * with `letters` the code unit of the digit 10 (`'A'`, the percent-encoding bodies' default; `'a'`, JSON's), on the
+ * stack alone (`nibble` is emitted twice, so it must be a pure read). The runtime's one emitter: `escape-bodies.ts`,
+ * `json-bodies.ts`, `realm-uint8-array-alphabets.ts`; legacy `uri-encoding-native.ts` calls it too.
+ */
+export function hexDigitCodeUnit(nibble: readonly NeutralInstr[], letters: number = C_UC_A): NeutralInstr[] {
+  return [
+    ...nibble,
+    { op: "i32.const", value: C_ZERO },
+    { op: "i32.const", value: letters - 10 },
+    ...nibble,
+    { op: "i32.const", value: 10 },
+    { op: "i32.lt_u" },
+    { op: "select" },
+    { op: "i32.add" },
+  ];
+}
+
+/**
+ * (#8400) The value (0–15) of the hex digit `unit` leaves as a code unit, or -1 when it is none; `scratch` holds the
+ * code unit meanwhile. Two selects on the stack: `'0'..'9'` of the unit, else `'a'..'f'` of the unit with its case
+ * bit set. The decode-side counterpart of {@link hexDigitCodeUnit} and the runtime's one classifier: `escape-bodies.ts`,
+ * `json-parse-string.ts`, `realm-uint8-array-alphabets.ts`; legacy `uri-encoding-native.ts` calls it too.
+ */
+export function hexDigitValue(unit: readonly NeutralInstr[], scratch: number): NeutralInstr[] {
+  const lower: NeutralInstr[] = [
+    { op: "local.get", index: scratch },
+    { op: "i32.const", value: 0x20 },
+    { op: "i32.or" },
+  ];
+  return [
+    ...unit,
+    { op: "local.set", index: scratch },
+    { op: "local.get", index: scratch },
+    { op: "i32.const", value: C_ZERO },
+    { op: "i32.sub" },
+    ...lower,
+    { op: "i32.const", value: C_LC_A - 10 },
+    { op: "i32.sub" },
+    { op: "i32.const", value: -1 },
+    ...inRangeInstrs(lower, C_LC_A, C_LC_F),
+    { op: "select" },
+    ...inRangeInstrs([{ op: "local.get", index: scratch }], C_ZERO, C_NINE),
+    { op: "select" },
   ];
 }

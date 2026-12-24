@@ -85,3 +85,12 @@ agrees(
 for (var q of g([[4]], { q: ["k"], k: "v" })) print(q);
 (async function (z) { const [[a, ...c], b = a + c.length] = z; await 0; print(a + b); })([[4, 5]]);`,
 );
+
+// (#8608) The name of a pattern read in a `finally` around a `yield` made the frame refuse its own entry state.
+agrees(
+  "a pattern's name read in a `finally` around a `yield`",
+  `function* g(o) { const [a] = o; print(a); try { yield 1; } finally { print(a); } }
+for (const v of g([1])) print(v);
+function* h(o) { for (const [a] of o) { try { yield 1; } finally { print(a); } } }
+for (const v of h([[1], [2]])) print(v);`,
+);

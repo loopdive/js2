@@ -9,14 +9,8 @@
  * backtrack frame. The reference VM in `src/codegen/regex/vm.ts` is the
  * executable specification these arms mirror opcode for opcode.
  */
-import type {
-  FuncHandle,
-  GlobalHandle,
-  Instr,
-  LocalDef,
-  TypeHandle,
-  ValType,
-} from "../../../wasm/model/instructions.js";
+import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** What the body of `__regex_run` needs from the module it is emitted into. */
 export interface RegExpRunOperands {
@@ -48,7 +42,7 @@ export interface RegExpRunOperands {
    */
   linearSafeFuncIdx: FuncHandle | undefined;
   /** Throws the step-cap RangeError; must not fall through. */
-  stepCapThrow: readonly Instr[];
+  stepCapThrow: readonly NeutralInstr[];
 }
 type Operands = Readonly<RegExpRunOperands>;
 
@@ -124,22 +118,22 @@ export function runLocals(operands: Operands): LocalDef[] {
 // scratch-free programs (whole-match slots only) need neither the per-push
 // snapshot allocation nor the restore copy — the snapshot is the shared
 // `capsDummyGlobalIdx` array instead.
-function snapshotCaps(operands: Operands, intoLocal: number): Instr[] {
+function snapshotCaps(operands: Operands, intoLocal: number): NeutralInstr[] {
   const { i32ArrayTypeIdx: i32Arr, capsDummyGlobalIdx, typedLocalJoins } = operands;
-  const copy: Instr[] = [
+  const copy: NeutralInstr[] = [
     // array.copy(dst=SNAP, dstIdx=0, src=CAPS, srcIdx=0, len=NSLOTS)
     { op: "i32.const", value: 0 },
     { op: "local.get", index: CAPS },
     { op: "i32.const", value: 0 },
     { op: "local.get", index: NSLOTS },
-    { op: "array.copy", dstTypeIdx: i32Arr, srcTypeIdx: i32Arr },
+    { op: "sequence.copy", to: i32Arr, from: i32Arr },
   ];
-  const fresh: Instr[] = [
+  const fresh: NeutralInstr[] = [
     // SNAP = array.new_default(NSLOTS)
     { op: "local.get", index: NSLOTS },
-    { op: "array.new_default", typeIdx: i32Arr },
+    { op: "sequence.new_default", type: i32Arr },
   ];
-  const guard: Instr[] = [{ op: "local.get", index: NSLOTS }, { op: "i32.const", value: 2 }, { op: "i32.gt_s" }];
+  const guard: NeutralInstr[] = [{ op: "local.get", index: NSLOTS }, { op: "i32.const", value: 2 }, { op: "i32.gt_s" }];
   if (!typedLocalJoins)
     return [
       ...guard,
@@ -167,7 +161,7 @@ function snapshotCaps(operands: Operands, intoLocal: number): Instr[] {
 
 // Restore CAPS <- snapshot SNAP (copy back). No-op when nSlots <= 2
 // (the snapshot was the dummy).
-export function restoreCaps(operands: Operands, fromLocal: number): Instr[] {
+export function restoreCaps(operands: Operands, fromLocal: number): NeutralInstr[] {
   const { i32ArrayTypeIdx: i32Arr } = operands;
   return [
     { op: "local.get", index: NSLOTS },
@@ -182,13 +176,13 @@ export function restoreCaps(operands: Operands, fromLocal: number): Instr[] {
         { op: "local.get", index: fromLocal },
         { op: "i32.const", value: 0 },
         { op: "local.get", index: NSLOTS },
-        { op: "array.copy", dstTypeIdx: i32Arr, srcTypeIdx: i32Arr },
+        { op: "sequence.copy", to: i32Arr, from: i32Arr },
       ],
     },
   ];
 }
 
-export function foldCh(): Instr[] {
+export function foldCh(): NeutralInstr[] {
   // stack: ch ; produce fold(ch)
   // fold = (ch>=0x41 && ch<=0x5a) ? ch+0x20 : ch
   return [
@@ -209,7 +203,7 @@ export function foldCh(): Instr[] {
   ];
 }
 
-export function anyArm(): Instr[] {
+export function anyArm(): NeutralInstr[] {
   // matched = inb && (a!=0 || !isLineTerminator(ch))
   return [
     { op: "local.get", index: INB },
@@ -233,7 +227,7 @@ export function anyArm(): Instr[] {
   ];
 }
 
-export function classArm(operands: Operands): Instr[] {
+export function classArm(operands: Operands): NeutralInstr[] {
   const { classMatchFuncIdx: classMatchIdx } = operands;
   // matched = inb && class_match(ctab, a, ch, b)
   return [
@@ -262,9 +256,9 @@ export function classArm(operands: Operands): Instr[] {
   ];
 }
 
-export function cpClassArm(operands: Operands): Instr[] {
+export function cpClassArm(operands: Operands): NeutralInstr[] {
   const { strDataTypeIdx: strDataIdx, classMatchFuncIdx: classMatchIdx } = operands;
-  const inRange = (local: number, lo: number, hi: number): Instr[] => [
+  const inRange = (local: number, lo: number, hi: number): NeutralInstr[] => [
     { op: "local.get", index: local },
     { op: "i32.const", value: lo },
     { op: "i32.ge_s" },
@@ -273,7 +267,7 @@ export function cpClassArm(operands: Operands): Instr[] {
     { op: "i32.le_s" },
     { op: "i32.and" },
   ];
-  const combineSurrogates = (lead: number, trail: number): Instr[] => [
+  const combineSurrogates = (lead: number, trail: number): NeutralInstr[] => [
     { op: "local.get", index: lead },
     { op: "i32.const", value: 0xd800 },
     { op: "i32.sub" },
@@ -289,14 +283,14 @@ export function cpClassArm(operands: Operands): Instr[] {
     { op: "i32.const", value: 2 },
     { op: "local.set", index: BLEN },
   ];
-  const loadAtSpOffset = (offset: number): Instr[] => [
+  const loadAtSpOffset = (offset: number): NeutralInstr[] => [
     { op: "local.get", index: SDATA },
     { op: "local.get", index: SOFF },
     { op: "local.get", index: SP },
     { op: "i32.add" },
     { op: "i32.const", value: Math.abs(offset) },
     { op: offset < 0 ? "i32.sub" : "i32.add" },
-    { op: "array.get_u", typeIdx: strDataIdx },
+    { op: "sequence.get_unsigned", type: strDataIdx },
     { op: "local.set", index: C1 },
   ];
 
@@ -432,7 +426,7 @@ export function cpClassArm(operands: Operands): Instr[] {
   ];
 }
 
-export function advance1(): Instr[] {
+export function advance1(): NeutralInstr[] {
   // sp += dir (#1911 — backwards in lookbehind sub-programs); pc++
   return [
     { op: "local.get", index: SP },
@@ -446,7 +440,7 @@ export function advance1(): Instr[] {
   ];
 }
 
-function isLineTerm(local: number): Instr[] {
+function isLineTerm(local: number): NeutralInstr[] {
   // ch==0x0a | ch==0x0d | ch==0x2028 | ch==0x2029
   return [
     { op: "local.get", index: local },
@@ -467,7 +461,7 @@ function isLineTerm(local: number): Instr[] {
   ];
 }
 
-export function splitArm(operands: Operands): Instr[] {
+export function splitArm(operands: Operands): NeutralInstr[] {
   // push frame {pc:b, sp, caps:snapshot}; pc = a
   return [
     ...growStackIfFull(operands),
@@ -479,14 +473,14 @@ export function splitArm(operands: Operands): Instr[] {
   ];
 }
 
-export function saveArm(operands: Operands): Instr[] {
+export function saveArm(operands: Operands): NeutralInstr[] {
   const { i32ArrayTypeIdx: i32Arr } = operands;
   // caps[a] = sp; pc++
   return [
     { op: "local.get", index: CAPS },
     { op: "local.get", index: A },
     { op: "local.get", index: SP },
-    { op: "array.set", typeIdx: i32Arr },
+    { op: "sequence.set", type: i32Arr },
     { op: "local.get", index: PC },
     { op: "i32.const", value: 1 },
     { op: "i32.add" },
@@ -494,7 +488,7 @@ export function saveArm(operands: Operands): Instr[] {
   ];
 }
 
-export function progressArm(operands: Operands): Instr[] {
+export function progressArm(operands: Operands): NeutralInstr[] {
   const { i32ArrayTypeIdx: i32Arr } = operands;
   // Empty-iteration guard (§22.2.2.3.1, #1959): if sp == caps[a] (the loop
   // entry recorded by a preceding SAVE), the body matched empty — fail the
@@ -504,7 +498,7 @@ export function progressArm(operands: Operands): Instr[] {
     { op: "local.get", index: SP },
     { op: "local.get", index: CAPS },
     { op: "local.get", index: A },
-    { op: "array.get", typeIdx: i32Arr },
+    { op: "sequence.get", type: i32Arr },
     { op: "i32.eq" },
     {
       op: "if",
@@ -523,7 +517,7 @@ export function progressArm(operands: Operands): Instr[] {
   ];
 }
 
-export function clearArm(operands: Operands): Instr[] {
+export function clearArm(operands: Operands): NeutralInstr[] {
   const { i32ArrayTypeIdx: i32Arr } = operands;
   // Reset capture slots a..b (inclusive) to -1 (§22.2.2.3.1, #1960). TMPI is
   // the loop cursor (general i32 scratch — does not overlap backref state).
@@ -549,7 +543,7 @@ export function clearArm(operands: Operands): Instr[] {
             { op: "local.get", index: CAPS },
             { op: "local.get", index: TMPI },
             { op: "i32.const", value: -1 },
-            { op: "array.set", typeIdx: i32Arr },
+            { op: "sequence.set", type: i32Arr },
             // TMPI++
             { op: "local.get", index: TMPI },
             { op: "i32.const", value: 1 },
@@ -568,7 +562,7 @@ export function clearArm(operands: Operands): Instr[] {
   ];
 }
 
-export function anchorArm(operands: Operands, eol: boolean): Instr[] {
+export function anchorArm(operands: Operands, eol: boolean): NeutralInstr[] {
   // Non-multiline: BOL matches sp==0, EOL matches sp==slen.
   // Multiline (operand a != 0): BOL also matches right after a line
   // terminator (the unit at sp-1 is a LT), EOL also matches right before a
@@ -606,38 +600,41 @@ export function anchorArm(operands: Operands, eol: boolean): Instr[] {
   ];
 }
 
-/** Push i32 1/0: is the line-boundary neighbour a line terminator? For EOL
- *  the neighbour is the unit at sp (needs sp<slen); for BOL it is the unit at
- *  sp-1 (needs sp>0). Reads are guarded so they never trap out of bounds. */
-function multilineAnchorMatch(operands: Operands, eol: boolean): Instr[] {
+/**
+ * Push the unit next to sp on one side, or -1 past that end of the input: the unit at sp (`after`) or at sp-1. An
+ * assertion reads its neighbours by side, not by the run's direction: CH is the unit a consuming op reads, which
+ * in a lookbehind (dir -1) is the one before sp.
+ */
+function neighbourUnit(operands: Operands, after: boolean): NeutralInstr[] {
   const { strDataTypeIdx: strDataIdx } = operands;
   return [
-    // inBounds = eol ? (sp < slen) : (sp > 0)
     { op: "local.get", index: SP },
-    eol ? { op: "local.get", index: SLEN } : { op: "i32.const", value: 0 },
-    eol ? { op: "i32.lt_s" } : { op: "i32.gt_s" },
+    after ? { op: "local.get", index: SLEN } : { op: "i32.const", value: 0 },
+    after ? { op: "i32.lt_s" } : { op: "i32.gt_s" },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
       then: [
-        // ch = strData[soff + (eol ? sp : sp-1)]
         { op: "local.get", index: SDATA },
         { op: "local.get", index: SOFF },
         { op: "local.get", index: SP },
         { op: "i32.add" },
-        ...((eol ? [] : [{ op: "i32.const", value: 1 }, { op: "i32.sub" }]) satisfies Instr[]),
-        { op: "array.get_u", typeIdx: strDataIdx },
-        { op: "local.set", index: CH },
-        ...isLineTerm(CH),
+        ...((after ? [] : [{ op: "i32.const", value: 1 }, { op: "i32.sub" }]) satisfies NeutralInstr[]),
+        { op: "sequence.get_unsigned", type: strDataIdx },
       ],
-      else: [{ op: "i32.const", value: 0 }],
+      else: [{ op: "i32.const", value: -1 }],
     },
   ];
 }
 
+/** Push i32 1/0: is the line-boundary neighbour (the unit at sp for EOL, at sp-1 for BOL) a line terminator? */
+function multilineAnchorMatch(operands: Operands, eol: boolean): NeutralInstr[] {
+  return [...neighbourUnit(operands, eol), { op: "local.set", index: CH }, ...isLineTerm(CH)];
+}
+
 /** Push i32 1/0: is the unit in `local` a word char (`[0-9A-Za-z_]`,
  *  §22.2.2.6 IsWordChar)? An out-of-bounds sentinel (-1) is non-word. */
-function isWordInstrs(local: number): Instr[] {
+function isWordInstrs(local: number): NeutralInstr[] {
   return [
     { op: "local.get", index: local },
     { op: "i32.const", value: 0x30 },
@@ -669,32 +666,14 @@ function isWordInstrs(local: number): Instr[] {
   ];
 }
 
-/** WBOUND (#1912): operand a = negated (`\B`). Mirrors the WBOUND arm in
- *  regex/vm.ts. CH already holds the "after" unit ((sp<slen) ? data[soff+sp]
- *  : -1, computed at dispatch entry); the "before" unit is loaded into TMPI.
- *  matched = (isWord(before) != isWord(after)) ^ negated. */
-export function wboundArm(operands: Operands): Instr[] {
-  const { strDataTypeIdx: strDataIdx } = operands;
+/** WBOUND (#1912): operand a = negated (`\B`). Mirrors `assertionHolds` in regex/match-units.ts:
+ *  matched = (isWord(unit before sp) != isWord(unit at sp)) ^ negated, in either direction (#8345). */
+export function wboundArm(operands: Operands): NeutralInstr[] {
   return [
-    // TMPI = sp>0 ? data[soff+sp-1] : -1
-    { op: "local.get", index: SP },
-    { op: "i32.const", value: 0 },
-    { op: "i32.gt_s" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [
-        { op: "local.get", index: SDATA },
-        { op: "local.get", index: SOFF },
-        { op: "local.get", index: SP },
-        { op: "i32.add" },
-        { op: "i32.const", value: 1 },
-        { op: "i32.sub" },
-        { op: "array.get_u", typeIdx: strDataIdx },
-      ],
-      else: [{ op: "i32.const", value: -1 }],
-    },
+    ...neighbourUnit(operands, false),
     { op: "local.set", index: TMPI },
+    ...neighbourUnit(operands, true),
+    { op: "local.set", index: CH },
     ...isWordInstrs(TMPI),
     ...isWordInstrs(CH),
     { op: "i32.ne" },
@@ -722,7 +701,7 @@ export function wboundArm(operands: Operands): Instr[] {
 /** Conditionally ASCII-fold the i32 on the stack when the ci operand (local
  *  B) is non-zero. `foldCh` re-stages through TMPI, so staging here first is
  *  safe. Used by the BACKREF compare loop. */
-function foldChIf(): Instr[] {
+function foldChIf(): NeutralInstr[] {
   return [
     { op: "local.set", index: TMPI },
     { op: "local.get", index: B },
@@ -739,7 +718,7 @@ function foldChIf(): Instr[] {
  *  the BACKREF arm in regex/vm.ts: an unset group matches empty (§22.2.2.9
  *  step 3); otherwise the captured span is compared unit-by-unit at sp.
  *  FAILED doubles as the mismatch flag for the compare loop. */
-export function backrefArm(operands: Operands): Instr[] {
+export function backrefArm(operands: Operands): NeutralInstr[] {
   const { i32ArrayTypeIdx: i32Arr, strDataTypeIdx: strDataIdx } = operands;
   return [
     // gs = caps[2a]; ge = caps[2a+1]
@@ -747,7 +726,7 @@ export function backrefArm(operands: Operands): Instr[] {
     { op: "local.get", index: A },
     { op: "i32.const", value: 2 },
     { op: "i32.mul" },
-    { op: "array.get", typeIdx: i32Arr },
+    { op: "sequence.get", type: i32Arr },
     { op: "local.set", index: GS },
     { op: "local.get", index: CAPS },
     { op: "local.get", index: A },
@@ -755,7 +734,7 @@ export function backrefArm(operands: Operands): Instr[] {
     { op: "i32.mul" },
     { op: "i32.const", value: 1 },
     { op: "i32.add" },
-    { op: "array.get", typeIdx: i32Arr },
+    { op: "sequence.get", type: i32Arr },
     { op: "local.set", index: GE },
     // unset group (either slot -1) matches empty: pc++
     { op: "local.get", index: GS },
@@ -833,7 +812,7 @@ export function backrefArm(operands: Operands): Instr[] {
                     { op: "i32.add" },
                     { op: "local.get", index: JJ },
                     { op: "i32.add" },
-                    { op: "array.get_u", typeIdx: strDataIdx },
+                    { op: "sequence.get_unsigned", type: strDataIdx },
                     ...foldChIf(),
                     { op: "local.set", index: C1 },
                     // c2 = fold?(data[soff+base+j]); mismatch → FAILED=1, break.
@@ -854,7 +833,7 @@ export function backrefArm(operands: Operands): Instr[] {
                     { op: "i32.add" },
                     { op: "local.get", index: JJ },
                     { op: "i32.add" },
-                    { op: "array.get_u", typeIdx: strDataIdx },
+                    { op: "sequence.get_unsigned", type: strDataIdx },
                     ...foldChIf(),
                     { op: "local.get", index: C1 },
                     { op: "i32.ne" },
@@ -909,7 +888,7 @@ export function backrefArm(operands: Operands): Instr[] {
  *  array — the Wasm VM mutates in place), then keep the sub's captures only
  *  on a positive success; every other outcome restores the snapshot. The
  *  recursion is what makes the assertion atomic. */
-export function lookaroundArm(operands: Operands): Instr[] {
+export function lookaroundArm(operands: Operands): NeutralInstr[] {
   const { runFuncIdx: funcIdx } = operands;
   return [
     ...snapshotCaps(operands, SNAP),
@@ -961,7 +940,7 @@ export function lookaroundArm(operands: Operands): Instr[] {
 }
 
 // Grow STACK if TOP == CAP_USED: double capacity, array.copy old -> new.
-function growStackIfFull(operands: Operands): Instr[] {
+function growStackIfFull(operands: Operands): NeutralInstr[] {
   const { frameArrayTypeIdx: frameArrIdx } = operands;
   return [
     { op: "local.get", index: TOP },
@@ -978,7 +957,7 @@ function growStackIfFull(operands: Operands): Instr[] {
         { op: "local.set", index: CAP_USED },
         // NEWSTACK = array.new_default(newCap)
         { op: "local.get", index: CAP_USED },
-        { op: "array.new_default", typeIdx: frameArrIdx },
+        { op: "sequence.new_default", type: frameArrIdx },
         { op: "local.set", index: NEWSTACK },
         // copy old (TOP frames) into new
         { op: "local.get", index: NEWSTACK },
@@ -986,7 +965,7 @@ function growStackIfFull(operands: Operands): Instr[] {
         { op: "local.get", index: STACK },
         { op: "i32.const", value: 0 },
         { op: "local.get", index: TOP },
-        { op: "array.copy", dstTypeIdx: frameArrIdx, srcTypeIdx: frameArrIdx },
+        { op: "sequence.copy", to: frameArrIdx, from: frameArrIdx },
         { op: "local.get", index: NEWSTACK },
         { op: "local.set", index: STACK },
       ],
@@ -1007,20 +986,20 @@ function growStackIfFull(operands: Operands): Instr[] {
  * on growth preserves index identity; the freshly grown tail is null and falls
  * to the allocating arm.
  */
-function pushFrame(operands: Operands): Instr[] {
+function pushFrame(operands: Operands): NeutralInstr[] {
   const { frameTypeIdx: frameIdx, frameArrayTypeIdx: frameArrIdx, reuseFrames } = operands;
-  const allocate: Instr[] = [
+  const allocate: NeutralInstr[] = [
     { op: "local.get", index: B },
     { op: "local.get", index: SP },
     { op: "local.get", index: SNAP },
-    { op: "struct.new", typeIdx: frameIdx },
+    { op: "record.new", type: frameIdx },
     { op: "local.set", index: FRAME },
     { op: "local.get", index: STACK },
     { op: "local.get", index: TOP },
     { op: "local.get", index: FRAME },
-    { op: "array.set", typeIdx: frameArrIdx },
+    { op: "sequence.set", type: frameArrIdx },
   ];
-  const bump: Instr[] = [
+  const bump: NeutralInstr[] = [
     { op: "local.get", index: TOP },
     { op: "i32.const", value: 1 },
     { op: "i32.add" },
@@ -1030,9 +1009,9 @@ function pushFrame(operands: Operands): Instr[] {
   return [
     { op: "local.get", index: STACK },
     { op: "local.get", index: TOP },
-    { op: "array.get", typeIdx: frameArrIdx },
+    { op: "sequence.get", type: frameArrIdx },
     { op: "local.tee", index: FRAME },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -1040,17 +1019,17 @@ function pushFrame(operands: Operands): Instr[] {
       else: [
         // Already in the slot at this index — rewrite the three fields.
         { op: "local.get", index: FRAME },
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         { op: "local.get", index: B },
-        { op: "struct.set", typeIdx: frameIdx, fieldIdx: 0 },
+        { op: "record.set", type: frameIdx, field: 0 },
         { op: "local.get", index: FRAME },
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         { op: "local.get", index: SP },
-        { op: "struct.set", typeIdx: frameIdx, fieldIdx: 1 },
+        { op: "record.set", type: frameIdx, field: 1 },
         { op: "local.get", index: FRAME },
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         { op: "local.get", index: SNAP },
-        { op: "struct.set", typeIdx: frameIdx, fieldIdx: 2 },
+        { op: "record.set", type: frameIdx, field: 2 },
       ],
     },
     ...bump,

@@ -40,7 +40,7 @@ export function run(value: number): number { return ("v" + value).length; }
       utf8Storage: false,
       sourceMap: false,
       moduleName: "finalization-descriptors",
-      ...preparedNumberFormatOptions("wasmgc", "standalone"),
+      ...preparedNumberFormatOptions("standalone"),
     },
     output: {
       userSourceFiles: ast.sourceFiles,

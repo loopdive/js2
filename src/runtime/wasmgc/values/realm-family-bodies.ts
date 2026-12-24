@@ -9,17 +9,21 @@
  * `message` when one was given (§20.5.1.1 step 3), and the [[ErrorData]] bit of the object's flags, which only
  * `Object.prototype.toString` reads (§20.1.3.6 step 9).
  */
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   asOrdinaryObject,
   clearObjectFlag,
+  brandNumber,
+  markBrand,
   markObjectFlag,
   objectFlags,
 } from "./ordinary-object-descriptor-common.js";
 import { kernelGetInto } from "./kernel-get-body.js";
-import type { GlobalObjectEnumeration } from "../../../shared/contracts/provided-global-name.js";
+import type { ArgumentVectorTypes } from "./argument-vector-bodies.js";
+import { eachStoredGlobalKey, type GlobalObjectOperands, type TableWalkLocals } from "./global-key-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_GUARDED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 
 /**
@@ -33,6 +37,7 @@ export interface RealmFamilyProperty {
     | { readonly kind: "well-known-symbol"; readonly id: number }
     | { readonly kind: "string"; readonly value: string }
     | { readonly kind: "number"; readonly value: number }
+    | { readonly kind: "boolean"; readonly value: boolean }
     | { readonly kind: "intrinsic"; readonly id: string }
     | { readonly kind: "accessor"; readonly get: string; readonly set?: string };
   readonly writable: boolean;
@@ -51,7 +56,7 @@ export interface RealmFamilyOperands {
   readonly boxNumber: FuncHandle;
   readonly boxFamilySymbol?: FuncHandle;
   /** A realm string literal as an externref. */
-  readonly text: (value: string) => Instr[];
+  readonly text: (value: string) => NeutralInstr[];
   readonly entries: readonly {
     readonly id: string;
     readonly typeIdx: number;
@@ -66,7 +71,7 @@ export interface RealmFamilyOperands {
   readonly objects: readonly {
     readonly id: string;
     readonly global: number;
-    readonly prototype: string;
+    readonly prototype: string | null;
     /** (#7561) A wrapper prototype's primitive data (`NativeRealmIntrinsic.primitiveData`). */
     readonly primitiveData?: string | number | boolean;
     /** (#7352) %Array.prototype%, itself an array. */
@@ -80,29 +85,28 @@ export interface RealmFamilyOperands {
     readonly guarded?: true;
     /** (#7739) With `identityOnly`: the function that aborts, its name naming this object. */
     readonly unmodelledAbort?: FuncHandle;
-    readonly scriptProperties?: readonly string[];
-    /** (#7372 slice 3) With the global object: keys no realm property answers, until a write creates one. */
-    readonly createdProperties?: readonly string[];
-    /** (#8045, #8143) With the global object, where its own keys are known: those beyond the ones stored on it. */
-    readonly globalEnumeration?: GlobalObjectEnumeration;
   }[];
   /** (#7574) The root's properties whose value is a held family member (`constructor`, the held methods). */
   readonly rootProperties: readonly RealmFamilyProperty[];
   /** (#7561) Where the realm holds a wrapper prototype: the wrapper `id` of `primitiveData` over `prototype`. */
-  readonly wrapperAllocation?: (id: string, primitiveData: string | number | boolean, prototype: Instr[]) => Instr[];
+  readonly wrapperAllocation?: (
+    id: string,
+    primitiveData: string | number | boolean,
+    prototype: NeutralInstr[],
+  ) => NeutralInstr[];
 }
 
-const global = (index: number): Instr => ({ op: "global.get", index });
-const asObject = (d: Pick<RealmFamilyOperands, "objectTypeIdx">): Instr[] => asOrdinaryObject(d.objectTypeIdx);
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const asObject = (d: Pick<RealmFamilyOperands, "objectTypeIdx">): NeutralInstr[] => asOrdinaryObject(d.objectTypeIdx);
 
 /** The externref of the realm's entry or object `id` (`object-prototype`: the realm's root). */
-function intrinsic(d: RealmFamilyOperands, id: string): Instr[] {
+function intrinsic(d: RealmFamilyOperands, id: string): NeutralInstr[] {
   if (id === "object-prototype") return [global(d.objectPrototype)];
   const object = d.objects.find((row) => row.id === id);
   if (object) return [global(object.global)];
   const entry = d.entries.find((row) => row.id === id);
   if (!entry) throw new Error(`realm family: no entry or object ${id}`);
-  return [global(entry.singleton), { op: "ref.as_non_null" }, { op: "extern.convert_any" }];
+  return [global(entry.singleton), { op: "object.non_null" }, { op: "value.from_object" }];
 }
 
 /** A data property's whole descriptor word, every field present. */
@@ -139,38 +143,45 @@ export function entryLinkedObjects(
 
 /**
  * Each object, linked to the realm's Object.prototype or to an object created before it, into its global; (#7561) an
- * object with primitive data is a wrapper; (#8130) one linked to an entry is created with an unresolved link.
+ * object with primitive data is a wrapper; (#8130) one linked to an entry is created with an unresolved link, (#8547) one
+ * without a prototype with the known-null link.
  */
-export function realmFamilyAllocation(d: RealmFamilyOperands): Instr[] {
+export function realmFamilyAllocation(d: RealmFamilyOperands): NeutralInstr[] {
   const entryLinked = new Set(entryLinkedObjects(d).map(({ object }) => object));
-  return d.objects.flatMap((object): Instr[] => {
+  return d.objects.flatMap((object): NeutralInstr[] => {
     const unresolved = entryLinked.has(object.global);
-    const prototype = unresolved
-      ? [{ op: "ref.null", typeIdx: d.objectTypeIdx } as Instr]
-      : intrinsic(d, object.prototype);
+    const linked = !unresolved && object.prototype !== null;
+    const prototype = linked
+      ? intrinsic(d, object.prototype)
+      : [{ op: "object.null", type: d.objectTypeIdx } as NeutralInstr];
     const created =
       object.primitiveData === undefined
-        ? [...prototype, ...(unresolved ? [] : asObject(d)), { op: "call", funcIdx: d.createWithPrototype } as Instr]
+        ? [...prototype, ...(linked ? asObject(d) : []), { op: "call", funcIdx: d.createWithPrototype } as NeutralInstr]
         : d.wrapperAllocation!(object.id, object.primitiveData, prototype);
     return [
       ...created,
       { op: "global.set", index: object.global },
-      ...(object.array ? markObjectFlag(d.objectTypeIdx, [global(object.global)], flags.arrayExotic) : []),
+      ...(object.array ? markBrand(d.objectTypeIdx, [global(object.global)], flags.arrayExotic) : []),
       ...(unresolved ? clearObjectFlag(d.objectTypeIdx, [global(object.global)], flags.nullPrototype) : []),
     ];
   });
 }
 
-type RealmSeedOperands = RealmFamilyOperands & { readonly undefinedGlobal: number };
+type RealmSeedOperands = RealmFamilyOperands &
+  ArgumentVectorTypes & {
+    readonly undefinedGlobal: number;
+    readonly boxedBooleanTypeIdx: TypeHandle;
+    readonly globalObject?: GlobalObjectOperands;
+  };
 
 /**
  * The externref of `property`'s value; (#7489) an accessor's getter's, then its setter's, or (#7739) for a getter-only
  * one the descriptor body's absent-setter slot (`ref.null.extern`, not JavaScript `undefined`).
  */
-function value(d: RealmSeedOperands, property: RealmFamilyProperty): Instr[] {
+function value(d: RealmSeedOperands, property: RealmFamilyProperty): NeutralInstr[] {
   switch (property.value.kind) {
     case "undefined":
-      return [global(d.undefinedGlobal), { op: "extern.convert_any" }];
+      return [global(d.undefinedGlobal), { op: "value.from_object" }];
     case "string":
       return d.text(property.value.value);
     case "well-known-symbol":
@@ -180,16 +191,25 @@ function value(d: RealmSeedOperands, property: RealmFamilyProperty): Instr[] {
         { op: "f64.const", value: property.value.value },
         { op: "call", funcIdx: d.boxNumber },
       ];
+    case "boolean":
+      return [
+        { op: "i32.const", value: Number(property.value.value) },
+        { op: "record.new", type: d.boxedBooleanTypeIdx },
+        { op: "value.from_object" },
+      ];
     case "intrinsic":
       return intrinsic(d, property.value.id);
     case "accessor": {
       const { get, set } = property.value;
-      return [...intrinsic(d, get), ...(set === undefined ? [{ op: "ref.null.extern" } as Instr] : intrinsic(d, set))];
+      return [
+        ...intrinsic(d, get),
+        ...(set === undefined ? [{ op: "value.null" } as NeutralInstr] : intrinsic(d, set)),
+      ];
     }
   }
 }
 
-function internedSymbol(box: FuncHandle | undefined, id: number): Instr[] {
+function internedSymbol(box: FuncHandle | undefined, id: number): NeutralInstr[] {
   if (box === undefined) throw new Error("realm family: well-known symbol needs the native symbol carrier");
   return [
     { op: "i32.const", value: id },
@@ -198,7 +218,7 @@ function internedSymbol(box: FuncHandle | undefined, id: number): Instr[] {
 }
 
 /** Define `property` on the storage `target` leaves. */
-function define(d: RealmSeedOperands, target: readonly Instr[], property: RealmFamilyProperty): Instr[] {
+function define(d: RealmSeedOperands, target: readonly NeutralInstr[], property: RealmFamilyProperty): NeutralInstr[] {
   const accessor = property.value.kind === "accessor";
   return [
     ...target,
@@ -211,38 +231,39 @@ function define(d: RealmSeedOperands, target: readonly Instr[], property: RealmF
 }
 
 /**
- * The members' own properties (on their bags), then the objects', then (#7574) the root's; last, once nothing more is
+ * The members' own properties (on their bags), then the objects', (#8718) the program's bindings on the global object
+ * (`walk`: free locals), then (#7574) the root's; last, once nothing more is
  * defined on it, (#7350 B3a) the identity mark on the bag of each identity-only member and (#7609) on each
  * identity-only object, (#7580) the fixed mark on each fixed member's bag and (#7826) on each fixed object, and
  * (#8150) the guard mark on each guarded object.
  */
-export function realmFamilySeed(d: RealmSeedOperands): Instr[] {
-  const bag = (entry: RealmFamilyOperands["entries"][number]): Instr[] => [
+export function realmFamilySeed(d: RealmSeedOperands, walk: TableWalkLocals): NeutralInstr[] {
+  const bag = (entry: RealmFamilyOperands["entries"][number]): NeutralInstr[] => [
     global(entry.singleton),
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: entry.typeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
+    { op: "object.non_null" },
+    { op: "record.get", type: entry.typeIdx, field: CLOSURE_BAG_FIELD_IDX },
   ];
   const marks = (
-    storage: Instr[],
+    storage: NeutralInstr[],
     row: { readonly identityOnly?: true; readonly fixed?: true; readonly guarded?: true },
-  ): Instr[] => [
+  ): NeutralInstr[] => [
     ...(row.identityOnly ? markObjectFlag(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG) : []),
     ...(row.fixed ? markObjectFlag(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG) : []),
     ...(row.guarded ? markObjectFlag(d.objectTypeIdx, storage, BUILTIN_GUARDED_FLAG) : []),
   ];
   return [
     ...d.entries.flatMap((entry) => entry.properties.flatMap((property) => define(d, bag(entry), property))),
-    ...d.objects.flatMap((object) => [
-      ...object.properties.flatMap((property) => define(d, [global(object.global)], property)),
-      ...(object.scriptProperties ?? []).flatMap((key): Instr[] => [
-        global(object.global),
-        ...d.text(key),
-        global(d.undefinedGlobal),
-        { op: "extern.convert_any" },
-        { op: "f64.const", value: word({ writable: true, configurable: false }) | flags.enumerable },
-        { op: "call", funcIdx: d.defineDataBody },
-        { op: "drop" },
-      ]),
+    ...d.objects.flatMap((object) =>
+      object.properties.flatMap((property) => define(d, [global(object.global)], property)),
+    ),
+    ...eachStoredGlobalKey(d, walk, (name) => [
+      global(d.globalObject!.object),
+      ...name,
+      global(d.undefinedGlobal),
+      { op: "value.from_object" },
+      { op: "f64.const", value: word({ writable: true, configurable: false }) | flags.enumerable },
+      { op: "call", funcIdx: d.defineDataBody },
+      { op: "drop" },
     ]),
     ...d.rootProperties.flatMap((property) => define(d, [global(d.objectPrototype)], property)),
     ...d.entries.flatMap((entry) => marks(bag(entry), entry)),
@@ -262,13 +283,13 @@ export interface ErrorCreateOperands extends RealmFamilyOperands {
  * `message` {writable, !enumerable, configurable} unless `message` is null (none was given). The caller has done
  * ToString.
  */
-export function buildErrorCreateDefinition(d: ErrorCreateOperands): { locals: LocalDef[]; body: Instr[] } {
+export function buildErrorCreateDefinition(d: ErrorCreateOperands): { locals: LocalDef[]; body: NeutralInstr[] } {
   const error = 2;
   return {
     locals: [{ name: "error", type: { kind: "externref" } }],
     body: [
       { op: "call", funcIdx: d.initializer },
-      ...d.prototypes.flatMap(({ selector, global: prototype }): Instr[] => [
+      ...d.prototypes.flatMap(({ selector, global: prototype }): NeutralInstr[] => [
         { op: "local.get", index: 1 },
         { op: "i32.const", value: selector },
         { op: "i32.eq" },
@@ -283,9 +304,9 @@ export function buildErrorCreateDefinition(d: ErrorCreateOperands): { locals: Lo
           ],
         },
       ]),
-      ...markObjectFlag(d.objectTypeIdx, [{ op: "local.get", index: error }], flags.errorData),
+      ...markBrand(d.objectTypeIdx, [{ op: "local.get", index: error }], flags.errorData),
       { op: "local.get", index: 0 },
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       {
         op: "if",
         blockType: { kind: "empty" },
@@ -305,18 +326,25 @@ export function buildErrorCreateDefinition(d: ErrorCreateOperands): { locals: Lo
 }
 
 /**
- * `js.object.has-brand(object, brand) -> i32`: whether the realm brand `brand` (`REALM_BRAND`, its flag bit) is set in
- * an ordinary object's flags (the caller tests the kind).
+ * `js.object.has-brand(object, brand) -> i32`: whether an ordinary object (the caller tests the kind) has the realm
+ * brand `brand` (`REALM_BRAND`, or `anyBrand` of several): `testBrand` for a brand known only here.
  */
-export function buildHasBrandDefinition(d: { readonly objectTypeIdx: number }): { locals: LocalDef[]; body: Instr[] } {
+export function buildHasBrandDefinition(d: { readonly objectTypeIdx: number }): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
+  const brand: NeutralInstr = { op: "local.get", index: 1 };
+  const flags = objectFlags(d.objectTypeIdx, [{ op: "local.get", index: 0 }]);
   return {
     locals: [],
     body: [
-      ...objectFlags(d.objectTypeIdx, [{ op: "local.get", index: 0 }]),
-      { op: "local.get", index: 1 },
-      { op: "i32.and" },
-      { op: "i32.const", value: 0 },
-      { op: "i32.ne" },
+      ...brandNumber([brand]),
+      {
+        op: "if",
+        blockType: { kind: "val", type: { kind: "i32" } },
+        then: [...brandNumber(flags), brand, { op: "i32.eq" }],
+        else: [...structuredClone(flags), brand, { op: "i32.and" }, { op: "i32.const", value: 0 }, { op: "i32.ne" }],
+      },
     ],
   };
 }
@@ -328,7 +356,7 @@ export interface ErrorToStringOperands {
   readonly anyValueTypeIdx: number;
   readonly anyStrTypeIdx: number;
   readonly consStrTypeIdx: number;
-  readonly text: (value: string) => Instr[];
+  readonly text: (value: string) => NeutralInstr[];
 }
 
 /**
@@ -337,35 +365,35 @@ export interface ErrorToStringOperands {
  * ToString of a `name` or `message` that is neither a string nor undefined (a program wrote one) is the run-time abort:
  * the realm has no ToString of a number or an object, and a wrong text is never an answer.
  */
-export function buildErrorToStringDefinition(d: ErrorToStringOperands): { locals: LocalDef[]; body: Instr[] } {
+export function buildErrorToStringDefinition(d: ErrorToStringOperands): { locals: LocalDef[]; body: NeutralInstr[] } {
   const [name, message] = [1, 2];
-  const string = (local: number): Instr[] => [
+  const string = (local: number): NeutralInstr[] => [
     { op: "local.get", index: local },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.anyStrTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: d.anyStrTypeIdx },
   ];
-  const length = (local: number): Instr[] => [
+  const length = (local: number): NeutralInstr[] => [
     ...string(local),
-    { op: "struct.get", typeIdx: d.anyStrTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: d.anyStrTypeIdx, field: 0 },
   ];
-  const isUndefined = (local: number): Instr[] => [
+  const isUndefined = (local: number): NeutralInstr[] => [
     { op: "local.get", index: local },
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: d.anyValueTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.is", type: d.anyValueTypeIdx },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
       then: [
         { op: "local.get", index: local },
-        { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: d.anyValueTypeIdx },
+        { op: "value.to_object" },
+        { op: "object.as", type: d.anyValueTypeIdx },
         global(d.undefinedGlobal),
-        { op: "ref.eq" },
+        { op: "object.same" },
       ],
       else: [{ op: "i32.const", value: 0 }],
     },
   ];
-  const part = (key: string, local: number, absent: string): Instr[] => [
+  const part = (key: string, local: number, absent: string): NeutralInstr[] => [
     ...kernelGetInto(d.get, [{ op: "local.get", index: 0 }, ...d.text(key), { op: "local.get", index: 0 }], local),
     ...isUndefined(local),
     {
@@ -374,22 +402,22 @@ export function buildErrorToStringDefinition(d: ErrorToStringOperands): { locals
       then: [...d.text(absent), { op: "local.set", index: local }],
       else: [
         { op: "local.get", index: local },
-        { op: "any.convert_extern" },
-        { op: "ref.test", typeIdx: d.anyStrTypeIdx },
+        { op: "value.to_object" },
+        { op: "object.is", type: d.anyStrTypeIdx },
         { op: "i32.eqz" },
         { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
       ],
     },
   ];
-  const returnIfEmpty = (local: number, other: number): Instr[] => [
+  const returnIfEmpty = (local: number, other: number): NeutralInstr[] => [
     ...length(local),
     { op: "i32.eqz" },
     { op: "if", blockType: { kind: "empty" }, then: [{ op: "local.get", index: other }, { op: "return" }] },
   ];
-  const separator: Instr[] = [
+  const separator: NeutralInstr[] = [
     ...d.text(": "),
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.anyStrTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: d.anyStrTypeIdx },
   ];
   return {
     locals: [
@@ -412,10 +440,10 @@ export function buildErrorToStringDefinition(d: ErrorToStringOperands): { locals
       { op: "i32.add" },
       ...string(name),
       ...separator,
-      { op: "struct.new", typeIdx: d.consStrTypeIdx },
+      { op: "record.new", type: d.consStrTypeIdx },
       ...string(message),
-      { op: "struct.new", typeIdx: d.consStrTypeIdx },
-      { op: "extern.convert_any" },
+      { op: "record.new", type: d.consStrTypeIdx },
+      { op: "value.from_object" },
     ],
   };
 }

@@ -25,11 +25,7 @@ runs:
 
     - name: Build compiler bundles
       shell: bash
-      run: |
-        pnpm run build:compiler-bundle
-        ./node_modules/.bin/esbuild scripts/runtime-bundle-entry.ts --bundle --platform=node --format=esm \
-          --outfile=scripts/runtime-bundle.mjs --external:typescript --external:binaryen \
-          --external:typescript7 --external:typescript7/*
+      run: bash scripts/build-test262-bundles.sh
 
     - name: Download compiled Temporal provider (#5353)
       if: inputs.providers == 'true'
