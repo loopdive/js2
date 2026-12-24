@@ -54,6 +54,9 @@ interface CallRanges {
   readonly result: IntegerRange | undefined;
 }
 
+/** Through how many arguments and results in a row a smaller range is followed. */
+const MAX_HANDOVERS = 6;
+
 export class ProgramRanges {
   private readonly storage = new Map<string, Place>();
   private readonly calls: ReadonlyMap<IrUnitId, CallPlaces>;
@@ -79,13 +82,12 @@ export class ProgramRanges {
         if (place.join.update(writtenBy(ranges, place), true)) for (const reader of place.readers) waiting.add(reader);
     }
     // First the counters and what is computed from them, then the places that hold it, then their readers.
+    const places = [...new Set([...this.written.values()].flatMap((written) => [...written]))];
     for (const ranges of this.functions.values()) ranges.narrow();
-    const places = new Set([...this.written.values()].flatMap((written) => [...written]));
-    for (const place of places) {
-      const written = [...place.writes.keys()].map((ranges) => writtenBy(ranges, place));
-      place.join.update(unionOfFound([place.initial, ...written]), false);
+    for (let handovers = 0; handovers < MAX_HANDOVERS; handovers++) {
+      const readers = new Set(places.filter(takesOver).flatMap((place) => [...place.readers]));
+      for (const ranges of readers) ranges.narrow();
     }
-    for (const ranges of this.functions.values()) ranges.narrow();
   }
 
   /** The ranges of a function of the program. */
@@ -194,6 +196,12 @@ function writtenBy(ranges: IntegerRanges, { writes, buffer }: Place): Found | un
     return buffer ? storedRange(buffer, found) : found;
   });
   return unionOfFound(written);
+}
+
+/** Gives `place` what all functions write to it by now. Answers whether that is less than before. */
+function takesOver(place: Place): boolean {
+  const written = [...place.writes.keys()].map((ranges) => writtenBy(ranges, place));
+  return place.join.update(unionOfFound([place.initial, ...written]), false);
 }
 
 const ZERO: Found = { min: 0, max: 0 };

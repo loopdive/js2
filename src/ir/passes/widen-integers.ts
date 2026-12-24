@@ -9,9 +9,19 @@ import { isWordOperator } from "../analysis/operator-ranges.js";
 import type { ProgramRanges } from "../analysis/program-ranges.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { WIDE_ARITHMETIC, WideValues } from "../analysis/wide-values.js";
-import type { IrFunction, IrInstr, IrInstrBinary, IrInstrUnary, IrValueId } from "../core/nodes.js";
+import {
+  collectTerminatorUses,
+  mapArray,
+  type IrBlock,
+  type IrFunction,
+  type IrInstr,
+  type IrInstrBinary,
+  type IrInstrUnary,
+  type IrValueId,
+} from "../core/nodes.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
 import { irVal } from "../core/types.js";
+import { renameTerminatorOperands } from "./inline-small.js";
 import { FreshValues, rewriteBlocks, withArmValues, type Computation } from "./rewriting.js";
 
 const I32 = irVal({ kind: "i32" });
@@ -26,12 +36,17 @@ export function widenIntegers(fn: IrFunction, program: ProgramRanges): IrFunctio
   return fn.asyncPlan ? fn : new IntegerWidening(fn, program.rangesOfNarrowed(fn)).apply();
 }
 
+/** What the new instructions take their site from. */
+type User = Pick<IrInstr, "site">;
+
 const lowBits = (wide: IrValueId): Computation => ({ kind: "unary", op: "i32.wrap_i64", rand: wide });
 
 class IntegerWidening {
   private readonly values: WideValues;
   /** The i64 of a rounded number, which is the one of its operand. */
   private readonly rename = new Map<IrValueId, IrValueId>();
+  /** The i64 of each parameter that is needed as one, before a loop reads it. */
+  private readonly start: IrInstr[] = [];
   private readonly fresh: FreshValues;
 
   constructor(
@@ -44,8 +59,10 @@ class IntegerWidening {
 
   apply(): IrFunction {
     const { fn, values } = this;
-    const blocks = rewriteBlocks(fn, this.rewrite);
-    if (blocks === fn.blocks) return fn;
+    const rewritten = mapArray(rewriteBlocks(fn, this.rewrite), this.passOnNumbers);
+    if (rewritten === fn.blocks) return fn;
+    const [entry, ...others] = rewritten as readonly [IrBlock, ...IrBlock[]];
+    const blocks = [{ ...entry, instrs: [...this.start, ...entry.instrs] }, ...others];
     const slots = fn.slots?.map((slot) =>
       values.isWideSlot(slot.index) ? { ...slot, type: { kind: "i64" as const } } : slot,
     );
@@ -64,7 +81,7 @@ class IntegerWidening {
       out.push(mapDirectUses(instr, toWide));
     } else if (instr.result !== null && values.isWide(instr.result)) {
       this.defineWide(instr, instr.result, out);
-    } else if (instr.kind === "unary" && values.isWide(instr.rand)) {
+    } else if (instr.kind === "unary" && values.isWide(instr.rand) && values.takesLowBits(instr)) {
       const { rand, result, resultType, site } = instr;
       const word = values.isIndex(instr) ? lowBits(toWide(rand)) : this.wordFrom(rand, instr, out);
       out.push({ ...word, result, resultType, site } as IrInstr);
@@ -72,9 +89,19 @@ class IntegerWidening {
       this.compare(instr, values.wideRelationOf(instr)!, out);
     } else if (instr.kind === "binary" && isWordOperator(instr.op)) {
       out.push(mapDirectUses(instr, (operand) => this.wordOf(operand, instr, out)));
+    } else if (instr.kind === "if" && (values.isWide(instr.thenValue) || values.isWide(instr.elseValue))) {
+      out.push(withArmValues(instr, (operand, arm) => this.numberOf(operand, instr, arm)));
     } else {
       out.push(mapDirectUses(instr, (operand) => this.numberOf(operand, instr, out)));
     }
+  };
+
+  private readonly passOnNumbers = (block: IrBlock): IrBlock => {
+    const wide = collectTerminatorUses(block).filter((value) => this.values.isWide(value));
+    if (wide.length === 0) return block;
+    const instrs = [...block.instrs];
+    const numbers = new Map(wide.map((value) => [value, this.numberOf(value, {}, instrs)]));
+    return { ...block, instrs, terminator: renameTerminatorOperands(block.terminator, numbers) };
   };
 
   private defineWide(instr: IrInstr, number: IrValueId, out: IrInstr[]): void {
@@ -113,15 +140,16 @@ class IntegerWidening {
     out.push({ ...instr, op: relation === "ne" ? "i32.or" : "i32.and", lhs: answer, rhs: isNumber });
   }
 
-  private isNumber(wide: IrValueId, op: "i64.ge_s" | "i64.lt_s", user: IrInstr, out: IrInstr[]): IrValueId {
+  private isNumber(wide: IrValueId, op: "i64.ge_s" | "i64.lt_s", user: User, out: IrInstr[]): IrValueId {
     const rhs = this.constant(LEAST_NUMBER, user, out);
     return this.fresh.answer({ kind: "binary", op, lhs: wide, rhs }, I32, user, out);
   }
 
   /** The i64 of an operand of `user`. */
-  private wideOf(number: IrValueId, user: IrInstr, out: IrInstr[]): IrValueId {
+  private wideOf(number: IrValueId, user: User, out: IrInstr[]): IrValueId {
     if (this.values.isWide(number)) return this.rename.get(number) ?? number;
-    const def = this.ranges.defs.get(number)!;
+    const def = this.ranges.defs.get(number);
+    if (!def) return this.fresh.answer({ kind: "unary", op: "i64.trunc_f64_s", rand: number }, I64, {}, this.start);
     if (def.kind === "const") {
       const { value } = def.value as { value: number };
       return this.constant(Number.isNaN(value) ? NAN : BigInt(value), user, out);
@@ -142,13 +170,13 @@ class IntegerWidening {
   }
 
   /** An operand of a bitwise operator. */
-  private wordOf(operand: IrValueId, user: IrInstr, out: IrInstr[]): IrValueId {
+  private wordOf(operand: IrValueId, user: User, out: IrInstr[]): IrValueId {
     if (!this.values.isWide(operand)) return operand;
     return this.fresh.answer(this.wordFrom(operand, user, out), I32, user, out);
   }
 
   /** ToInt32 of a number that is computed as an i64, which is 0 for NaN. */
-  private wordFrom(number: IrValueId, user: IrInstr, out: IrInstr[]): Computation {
+  private wordFrom(number: IrValueId, user: User, out: IrInstr[]): Computation {
     const wide = this.wideOf(number, user, out);
     if (!this.values.canBeNaN(number)) return lowBits(wide);
     const condition = this.isNumber(wide, "i64.ge_s", user, out);
@@ -158,7 +186,7 @@ class IntegerWidening {
   }
 
   /** The f64 of an operand of `user`. */
-  private numberOf(operand: IrValueId, user: IrInstr, out: IrInstr[]): IrValueId {
+  private numberOf(operand: IrValueId, user: User, out: IrInstr[]): IrValueId {
     if (!this.values.isWide(operand)) return operand;
     const wide = this.wideOf(operand, user, out);
     const number = this.fresh.answer({ kind: "unary", op: "f64.convert_i64_s", rand: wide }, F64, user, out);
@@ -168,7 +196,7 @@ class IntegerWidening {
     return this.fresh.answer({ kind: "select", condition, whenTrue: number, whenFalse }, F64, user, out);
   }
 
-  private constant(value: bigint, user: IrInstr, out: IrInstr[]): IrValueId {
+  private constant(value: bigint, user: User, out: IrInstr[]): IrValueId {
     return this.fresh.answer({ kind: "const", value: { kind: "i64", value } }, I64, user, out);
   }
 }
