@@ -1,9 +1,6 @@
 # Changelog
 
-## Unreleased
-
-Draft of the notes for v0.72.0. Turn this section into `## v0.72.0 - YYYY-MM-DD` **before** running
-`node scripts/release.mjs 0.72.0`: the script refuses to cut a version that has no entry here.
+## v0.72.0 - 2026-12-24
 
 **This release has breaking changes.** The compiler now only produces modules
 that run without a JavaScript host. If you compile for the browser or Node.js
@@ -62,15 +59,17 @@ and call host APIs from the compiled code, stay on 0.71.0 or use the branch
 
 ### Test262
 
-| Standalone | v0.71.0 | now | Change |
+| Standalone | v0.71.0 | v0.72.0 | Change |
 | --- | ---: | ---: | ---: |
-| Official tests | 33,687 / 48,232 (69.8 %) | **42,506 / 48,232 (88.1 %)** | **+8,819** |
+| Official tests, default path | 33,687 / 48,232 (69.8 %) | **42,560 / 48,232 (88.2 %)** | **+8,873** |
+| Official tests, `ir: true` | | **45,609 / 48,232 (94.6 %)** | |
 
-ES5 passes completely (8,987 of 8,987), ES2015 11,594 of 11,729 (98.8 %).
+On the default path ES5 passes completely (8,987 of 8,987) and ES2015 passes 11,594 of 11,729
+(98.8 %).
 
-Sources: v0.71.0 from its release notes (snapshot `35d7edf5`), the new figure from the
-full run of 2026-12-24 at `cbb0964c`
-(`benchmarks/results/test262-standalone-current.json`).
+Sources: v0.71.0 from its release notes (snapshot `35d7edf5`), the new figures from the
+[full run of 2026-12-24](https://github.com/loopdive/js2/actions/runs/51630333097) at
+`d554daa4`.
 
 ### New
 
