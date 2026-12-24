@@ -68,3 +68,8 @@ Not covered, all as before this change:
 - `const o = { parseInt }`: a shorthand property reads no global function as a value (`{ escape }` neither).
 - `globalThis.parseInt(…)`: the global object holds none of these functions (#8679).
 - `function f(x) { return x.toString(); } f(5)`, untyped and without a radix, in a program without an array.
+
+2026-12-24, after the merge queue's `tests/issue-8839-type-view.test.ts`: the type view (`scripts/lib/type-view/observe.mts`)
+kept the types of js2's own library functions under the program's positions. One of `number-format.ts` lay on the name
+`cell` of `report.ts` and gave it the type `number`, though it holds a string. The view now takes the program's nodes only;
+main with that change counts the same 49 and 19.
