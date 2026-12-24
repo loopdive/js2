@@ -392,3 +392,33 @@ Array/prototype/map/create-proto-from-ctor-realm-non-array.js 729,846.
 
 Also: the import-cycles ratchet counts `program-consumer.ts -> realm-copies.ts` as a 28th two-way `ir->backend` edge
 (main 27); the grant is in the frontmatter.
+
+## Fourth review round (2026-12-24)
+
+A fresh-context review of 0aea1ff729 (about 75 probes against node) found one wrong answer without a stop and three
+quality points.
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 | major: `__construct:N` ran a callee that is no built-in in realm 0, also where another realm's built-in called it: a revoked proxy or a `construct` trap that returns a primitive threw the main realm's TypeError from `o.Array.from.call`, `o.Array.of.call`, `o.Promise.resolve.call` | Fixed in `realm-copies.ts`, for every routed function at once instead of a fallback per entry. A proxy has no [[Realm]] of its own: its [[Construct]] and [[GetPrototypeOf]] steps throw in the running realm, the caller's. `realm-of` answers `CALLERS_REALM` (-1) for the proxy carrier (`RealmCopySlots.proxies`). Each copy calls a held routed function through a route of its own (`Realm.routes`), which reads -1 as its copy; the module's handle reads it as realm 0. A built-in still runs in its [[Realm]], a source function in realm 0, as before. Cost: +192 B / +268 B on two createRealm programs (`RegExp/prototype/global/cross-realm.js`, `Array/prototype/map/create-proto-from-ctor-realm-non-array.js`, no harness). |
+| 2 | The `crossesRealms ? constructShared(…, notAConstructor) : own` choice is copied at four sites | Fixed: `constructInCalleesRealm` next to `constructShared` (`dynamic-proxy-invocation.ts`), called by `dynamic-construct.ts`, `regexp-species.ts`, `dynamic-typed-array-species.ts`. The fourth site, `constructAnyOr`, takes its caller's `otherwise`, so it calls `constructShared` directly. |
+| 3 | `notAConstructor` duplicates `notConstructor` | Fixed: one exported `notConstructor` in `dynamic-function-operations.ts` (`typeErrorAnswer`, the same instructions as the old `throwing` form), used by `proxyConstruct`, `dynamic-buffer-slice.ts` and the helper above. |
+| 4 | nit: `const [no, resultType] = [notInstance, BOOLEAN]` | Fixed. |
+| 5, 6 | info: the `inline-small.ts` guard; the `ir->backend` grant | No change. |
+| 7 | info: with the prelude every program differs from main | No change in the PR: without the prelude the bytes are main's (row below). With it, programs differ by the prelude change. The 386 B string global (`__js2wasm_create_realm`) is main's: main compiles the `typeof` of the undeclared name and keeps the key; the PR folds the `typeof` and holds no such string, so nothing is left to drop. |
+
+New test: "constructs a proxy that another realm's built-in constructs in that realm, and a source function in its own"
+(revoked proxies of either realm, a `construct` trap that returns 1, `Reflect.construct`, `getPrototypeOf` of a
+revoked proxy in both directions, a source function with a primitive `prototype`).
+
+Measured 2026-12-24 on this box. Base main 0339183a1d (fresh `git archive`), branch = this round merged with it.
+`prepared-census.mts --harness real --jobs 1`; probes compiled in a clean process, node's answer from a process of its
+own (a fresh `vm` context as the other realm).
+
+| What | Main | Branch |
+|---|---|---|
+| 188 createRealm files | 0 pass | **52 pass**, 0 lost (the 51 before, and `RegExp/escape/cross-realm.js`, which main's `RegExp.escape` makes pass) |
+| ES5 sample files naming `$262` or `global` (230 of `s5.txt`) | 184 | 184 (0 lost, 0 won) |
+| 805 proving programs (`prepared-byte-identity.mts`, no prelude) | | same bytes (empty diff) |
+| the third review's 67 probe files | | 38 agree, 29 stop by name after agreeing answers, 0 wrong (`qq/q6` is an async line node's oracle does not drain) |
+| `tests/issue-8781-second-realm.test.ts` | | 11/11 |
