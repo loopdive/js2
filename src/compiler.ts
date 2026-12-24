@@ -123,7 +123,7 @@ import { normalizeForHeadParserCompat } from "./compiler/for-head-parser-compat.
 import * as irIds from "./compiler/ir-outcome-inventory.js";
 import { buildLinearOptions } from "./compiler/linear-options.js";
 import type { CompileError, CompileOptions, CompileResult } from "./index.js";
-import { optimizeBinaryAsync } from "./optimize.js";
+import { optimizeBinaryAsync, requestedOptimization } from "./optimize.js";
 import { generateWit, renderPreparedWit } from "./wit-generator.js";
 import {
   foldGroundCallsInMultiFilesForCompile as foldGroundCallsInMulti,
@@ -777,31 +777,32 @@ function runtimeRecGroupDrift(binary: Uint8Array, expected?: RuntimeGroupFingerp
   return verification.valid ? undefined : (verification.detail ?? "the canonical runtime rec-group was not found");
 }
 
-const wasmBranchProfileNeedsOptimize = "Wasm branch profile was not applied because optimize was not requested.";
-
 /**
  * #1927 — apply the optional Binaryen wasm-opt pass in place over an already
  * produced {@link CompileResult}. This is the ONLY async step in the pipeline;
  * the synchronous core ({@link runPipeline}) never runs it. The two async entry
  * points and {@link compileSource} all funnel through here so the optimize
- * behavior is defined once. A no-op when `options.optimize` is unset or the
+ * behavior is defined once. A no-op when neither `options.optimize` nor `options.prefer` asks for it or the
  * compile already failed. `anchor` supplies the source file used to attribute a
- * wasm-opt warning diagnostic (single-source vs multi entry).
+ * wasm-opt warning diagnostic; a single-source compile has none and reports it at the start.
  */
 export async function applyOptimize(
   result: CompileResult,
   options: CompileOptions,
-  anchor: ts.SourceFile,
+  anchor?: ts.SourceFile,
 ): Promise<CompileResult> {
   if (!result.success) return result;
-  if (!options.optimize) {
-    if (options.wasmBranchProfile)
-      pushSourceAnchoredDiagnostic(result.errors, anchor, wasmBranchProfileNeedsOptimize, "warning");
+  const warn = (message: string): void => {
+    if (anchor) pushSourceAnchoredDiagnostic(result.errors, anchor, message, "warning");
+    else result.errors.push({ message, line: 0, column: 0, severity: "warning" });
+  };
+  const requested = requestedOptimization(options);
+  if (!requested) {
+    if (options.wasmBranchProfile) warn("Wasm branch profile was not applied because optimize was not requested.");
     return result;
   }
-  const level = typeof options.optimize === "number" ? options.optimize : 3;
   const optResult = await optimizeBinaryAsync(result.binary, {
-    level,
+    ...requested,
     preserveNames: options.preserveDebugNames,
     wasmBranchProfile: options.wasmBranchProfile,
   });
@@ -811,20 +812,15 @@ export async function applyOptimize(
       // Binaryen is an optional accelerator. Never publish its output when it
       // changes the GC type identity required by a separately linked module;
       // retain the codegen bytes and make the fallback visible to callers.
-      pushSourceAnchoredDiagnostic(
-        result.errors,
-        anchor,
+      warn(
         `wasm-opt output was rejected because it changed the canonical runtime rec-group — ${drift}; ` +
           `using the unoptimized module`,
-        "warning",
       );
     } else {
       result.binary = optResult.binary;
     }
   }
-  if (optResult.warning) {
-    pushSourceAnchoredDiagnostic(result.errors, anchor, optResult.warning, "warning");
-  }
+  if (optResult.warning) warn(optResult.warning);
   return result;
 }
 
@@ -1641,37 +1637,7 @@ export async function compileSource(
     valueBridge: true,
   });
 
-  if (result.success && options.wasmBranchProfile && !options.optimize)
-    result.errors.push({ message: wasmBranchProfileNeedsOptimize, line: 0, column: 0, severity: "warning" });
-
-  if (options.optimize && result.success) {
-    const level = typeof options.optimize === "number" ? options.optimize : 3;
-    const optResult = await optimizeBinaryAsync(result.binary, {
-      level,
-      preserveNames: options.preserveDebugNames,
-      wasmBranchProfile: options.wasmBranchProfile,
-    });
-    if (optResult.optimized) {
-      const drift = runtimeRecGroupDrift(optResult.binary, result.runtimeRecGroupFingerprint);
-      if (drift) {
-        result.errors.push({
-          message:
-            `wasm-opt output was rejected because it changed the canonical runtime rec-group — ${drift}; ` +
-            `using the unoptimized module`,
-          line: 0,
-          column: 0,
-          severity: "warning",
-        });
-      } else {
-        result.binary = optResult.binary;
-      }
-    }
-    if (optResult.warning) {
-      result.errors.push({ message: optResult.warning, line: 0, column: 0, severity: "warning" });
-    }
-  }
-
-  return result;
+  return applyOptimize(result, options);
 }
 
 /** Make Annex B HTML-like comments lexable before an explicit Script-goal compile. */

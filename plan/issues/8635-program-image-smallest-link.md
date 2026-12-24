@@ -56,9 +56,11 @@ is wanted. Earlier plans, three reviews of them and the measurements before the 
 
 ## Result, 2026-12-24
 
-- 805 ordinary programs have the same bytes as on PR 8393 (8d6e9e776).
-- The real Temporal library: 6.6 MB, built in 31 s. 72 sampled test262 files pass on it as from the text, in 712 s instead of 1,125 s of
+- 805 ordinary programs have the same bytes as on main (cce0ff544b).
+- The real Temporal library: 6.6 MB, built in 32 s. 72 sampled test262 files pass on it as from the text, in 814 s instead of 1,156 s of
   compile time. The table is in issue 8759.
-- **Independent review** (two fresh agents): the replaced built-ins above, the unread `var`s, a number array with `push` that was refused
-  even without a library, and a number buffer whose key could collide with the library's. All are fixed. The first four have a
-  case in `tests/issue-8635-program-on-compiled-library.test.ts`; for the last no failing program was found.
+- **Independent review** (two fresh agents) found programs that did not see what the library had changed: built-ins in methods of
+  strings, patterns and iteration, `Object.create(null)`, the prototypes of BigInt and Symbol, unread `var`s. It also found a number
+  array with `push` that was refused even without a library, and a number buffer whose key could collide with the library's. All are
+  fixed and have a case in `tests/issue-8635-program-on-compiled-library.test.ts`, except the last, for which no failing program was
+  found.

@@ -1,0 +1,69 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#7172) The console library, `src/stdlib/console`: how node prints an object, and its format strings. The realm's own
+ * console methods print primitive values and abort on the rest, so only a program that holds such an abort site gets the
+ * library, with the kinds of objects its code can make.
+ */
+import type { MultiTypedAST } from "../checker/index.js";
+import type { AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
+import { CONSOLE_ABORT_PREFIX } from "../ir/program/dynamic-console.js";
+import { ownSources } from "../ir/realm-library/program-parts.js";
+import { CONSOLE_METHODS } from "../shared/contracts/console-output.js";
+import {
+  CONSOLE_BINARIES,
+  CONSOLE_COLLECTIONS,
+  CONSOLE_DATES,
+  CONSOLE_INSPECTION,
+  CONSOLE_OUTPUT,
+  CONSOLE_REGEXPS,
+  CONSOLE_WRAPPERS,
+} from "../stdlib/generated/console-library.js";
+import { ts } from "../ts-api.js";
+import { mayPrintObjects } from "./console-uses.js";
+import type { SourceSupply } from "./realm-library-supply.js";
+
+const mayPrintMore = (sites: readonly AbortSiteRow[], { sourceFiles, checker }: MultiTypedAST): boolean =>
+  sites.some(({ detail }) => detail.startsWith(CONSOLE_ABORT_PREFIX)) &&
+  mayPrintObjects(ownSources(sourceFiles), checker);
+
+/** A node that spells one of `names` in code or in a text, which may be code of its own. */
+const spells =
+  (names: RegExp) =>
+  (node: ts.Node): boolean =>
+    ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)
+      ? node.text.split(/\W+/).some((word) => names.test(word))
+      : false;
+
+const isWrapperClass = (node: ts.Expression): boolean => /^(Number|String|Boolean|Object)$/.test(node.getText());
+
+/** `new Number(1)`, `Object(1)`, `class N extends Number {}`. */
+const makesWrapper = (node: ts.Node): boolean =>
+  ts.isNewExpression(node) || ts.isCallExpression(node)
+    ? isWrapperClass(node.expression) && node.arguments?.length !== 0
+    : ts.isExpressionWithTypeArguments(node) && isWrapperClass(node.expression);
+
+/** Each optional part, by the nodes without one of which a program makes no object of its kinds. */
+const PARTS: readonly (readonly [text: string, isNeededBy: (node: ts.Node) => boolean])[] = [
+  [CONSOLE_COLLECTIONS, spells(/^(Map|Set)$/)],
+  [CONSOLE_DATES, spells(/^Date$/)],
+  [CONSOLE_REGEXPS, (node) => ts.isRegularExpressionLiteral(node) || spells(/^RegExp$/)(node)],
+  [CONSOLE_BINARIES, spells(/^(.+Array|(Shared)?ArrayBuffer|DataView|TextEncoder)$/)],
+  [CONSOLE_WRAPPERS, makesWrapper],
+];
+
+function holds(sources: readonly ts.SourceFile[], isSought: (node: ts.Node) => boolean): boolean {
+  const visit = (node: ts.Node): boolean => isSought(node) || (ts.forEachChild(node, visit) ?? false);
+  return sources.some(visit);
+}
+
+/** The library for an analysed program that was compiled to `sites`; undefined where that prints all it can print. */
+export function consoleLibrary(sites: readonly AbortSiteRow[], ast: MultiTypedAST): SourceSupply | undefined {
+  if (!mayPrintMore(sites, ast)) return undefined;
+  const sources = ownSources(ast.sourceFiles);
+  const parts = PARTS.filter(([, isNeededBy]) => holds(sources, isNeededBy)).map(([text]) => text);
+  return {
+    library: { name: "console", globals: [], members: CONSOLE_METHODS },
+    kind: "source",
+    text: `${[CONSOLE_INSPECTION, ...parts, CONSOLE_OUTPUT].join("")}export {};\n`,
+  };
+}

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { consoleLibrary } from "../compiler/console-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
   type DemandedLibraries,
@@ -625,14 +626,29 @@ function present(
     );
   const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable };
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
-  if (singleSource && options.realmLibraries)
-    libraries = demandedLibraries(options.realmLibraries, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
-  const { sources, compiled } = libraries;
-  const programFiles = sources.length ? withLibrarySources(analyzedFiles, sources) : analyzedFiles;
-  const programAst = sources.length ? analyze(programFiles) : analyzedAst;
-  return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
-    presentAnalyzed(request, graph, ast, added, compiled),
-  );
+  const compileWith = (demanded: DemandedLibraries): CompileResult => {
+    libraries = demanded;
+    const { sources, compiled } = demanded;
+    const programFiles = sources.length ? withLibrarySources(analyzedFiles, sources) : analyzedFiles;
+    const programAst = sources.length ? analyze(programFiles) : analyzedAst;
+    return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
+      presentAnalyzed(request, graph, ast, added, compiled),
+    );
+  };
+  const demanded: DemandedLibraries =
+    singleSource && options.realmLibraries
+      ? demandedLibraries(options.realmLibraries, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text))
+      : { sources: [] };
+  const result = compileWith(demanded);
+  // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library, and
+  // (#8759) no source library joins a program on a compiled one.
+  const inspection =
+    options.allowJs && demanded.compiled === undefined
+      ? consoleLibrary(results.get(result)?.abortSites ?? [], analyzedAst)
+      : undefined;
+  if (inspection === undefined) return result;
+  const inspecting = compileWith({ sources: [...demanded.sources, inspection] });
+  return inspecting.success ? inspecting : result;
 }
 /** What `present` was asked, for each graph it compiles. */
 interface PresentRequest {

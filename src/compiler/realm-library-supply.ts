@@ -9,7 +9,7 @@ import { type RealmLibrary, namesLibrary } from "../ir/realm-library/demand.js";
 import { markLibrarySource } from "../ir/realm-library/program-parts.js";
 import type { CompiledLibrary } from "./program-library.js";
 
-interface SourceSupply {
+export interface SourceSupply {
   readonly library: RealmLibrary;
   readonly kind: "source";
   /** An ES Module's text, which defines the library's keys itself. */
@@ -51,13 +51,13 @@ export function demandedLibraries(
   return { sources, compiled: { ...compiled.load(), globals: compiled.library.globals } };
 }
 
-/** `files` with the libraries' sources. */
+/** `files` with the libraries' sources, whose types are checked where they are written. */
 export const withLibrarySources = (
   files: Record<string, string>,
   supplies: readonly SourceSupply[],
 ): Record<string, string> => ({
   ...files,
-  ...Object.fromEntries(supplies.map(({ library, text }) => [libraryFileName(library), text])),
+  ...Object.fromEntries(supplies.map(({ library, text }) => [libraryFileName(library), `// @ts-nocheck\n${text}`])),
 });
 
 /** Tell the front end which of `sources` are libraries'. */

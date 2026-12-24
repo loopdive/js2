@@ -60,6 +60,8 @@ Before the reviews' corrections the sum on the library was 712: a program now as
 - The worker needs the source checkout's compiler bundle. The packaged one has no `decodeLibrary`.
 - From the text, a top-level statement that reads a library's global with a name TypeScript does not know is refused by name, on
   main too. `Temporal` is known.
+- A program on the compiled library does not get the library that prints objects (#7172): `console.log({})` stops it, as before
+  that issue.
 - Only a compile of one source takes a supply. A program of several gets no library, in either form, as before.
 
 ## Not in this change
