@@ -7,7 +7,7 @@
 // a wrong one throws.
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runPrepared } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -81,11 +81,18 @@ describe("#7354 C2 — this", () => {
     ],
   ])("%s", (_label, body) => agreesWithNode(body), SLOW);
 
-  it.each([
-    // Without a function value nothing calls through the dispatcher, so no function binds a receiver: F's
-    // `this` refuses, and (#7354 U) that refusal is F's, which gets the abort body.
-    ["`this` in a program that creates no function value", "function F(){ this.a = 1; } var x = 1; F();"],
-  ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), SLOW);
+  // (#8813) `F` gets a function object, though nothing else in the program is a function value.
+  it(
+    "binds the global object in a sloppy call by name, the program's only use of a function",
+    () =>
+      agreesWithNode(
+        "function F(){ this.a = 1; } var x = 1; F(); var out = '' + a + x;",
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
 });
 
 describe("#7354 C2 — Test262Error (sta.js verbatim)", () => {

@@ -12,7 +12,7 @@ import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape
 import { planTopLevelThis } from "../functions/this-binding.js";
 import { moduleDeclares } from "../modules/module-declares.js";
 import { moduleBindingLexicalFlags, moduleInitBindings } from "../modules/module-init-vars.js";
-import { globalObjectEscapesAt, mayBeGlobalFunctionThis } from "../realm/global-object-escape.js";
+import { globalObjectEscapesAt, globalFunctionThisBinder } from "../realm/global-object-escape.js";
 import { libraryGlobals, ownSources, programParts } from "./program-parts.js";
 
 /** A built-in written in JavaScript: what it adds to the realm, not where its code comes from. */
@@ -64,7 +64,7 @@ function holdsGlobalObject(node: ts.Node): boolean {
   if (
     (ts.isIdentifier(node) && node.text === "globalThis") ||
     topLevelThis(node as ts.Expression) === "script" ||
-    mayBeGlobalFunctionThis(node)
+    globalFunctionThisBinder(node) !== undefined
   ) {
     const { parent } = outermostParenthesized(node as ts.Expression);
     const isReceiver = ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent);
