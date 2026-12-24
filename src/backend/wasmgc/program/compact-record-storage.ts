@@ -37,6 +37,8 @@ export interface RecordLayout extends NativeReceiverSlots {
   readonly tail: number;
   readonly shape: number;
   readonly emptyShape: number;
+  /** The shape of a record that became an ordinary object. Where sites remember shapes it is not the empty one. */
+  readonly leftShape: number;
   readonly transition: number;
   /** Whether an inherited data property lets an assignment append (`record-shadowing.ts`). */
   readonly shadows?: number;
@@ -223,7 +225,7 @@ export function materializer(d: RecordLayout, typeIdx: number): WasmFunction<Neu
       // No tail ever escapes so unlinking it releases all spilled references.
       ...inlineSlots.flatMap((i) => [get(0), nil(flags.noneHeap), store(d.record, valueSlot(d, i))]),
       get(0),
-      { op: "global.get", index: d.emptyShape },
+      { op: "global.get", index: d.leftShape },
       store(d.record, d.offset),
       get(0),
       get(1),
