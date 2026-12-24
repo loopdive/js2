@@ -97,10 +97,8 @@ function builtinSuper(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
 
 /**
  * (#8822) {@link builtinSuper} at its site. It holds a construction per built-in the program names, so the program
- * writes it once, as a shared function (`objects/shared-functions.ts`). Two conditions keep it in place: the program
- * names no built-in as a heritage or as a `Reflect.construct`'s target, which leaves no such construction to share; or
- * it reads a `Symbol` that is not the realm's (`namesUnheldSymbol`), where a construction that converts refuses, and has
- * to refuse at its site.
+ * writes it once, as a shared function (`objects/shared-functions.ts`), unless it names no built-in as a heritage or as
+ * a `Reflect.construct`'s target, which leaves no such construction to share.
  */
 function superOfBuiltin(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
   if (b.program.objects.newTargetConstructors === undefined || !sharesConverting(b.program))

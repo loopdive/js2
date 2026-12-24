@@ -2607,8 +2607,8 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
  * (#7354 L0c) A block's entry on the Prepared lane (its statements, or a case block's clauses together): each function
  * declaration of function code is a fresh cell of the block shadowing the outer name, valued like a body's. An Annex B
  * one (B.3.3.1) records its function's var binding, which its evaluation assigns (`evaluateBlockFunctionCell`). A simple
- * catch parameter can hide that binding from ordinary reads without changing the Annex B target. (#8477) The `let` and
- * `const` that a function names before their declaration are bound first.
+ * catch parameter can hide that binding from ordinary reads without changing the Annex B target. (#8477) The
+ * lexical declarations that code names before they run are bound first.
  * A block function of global code is the script's (`annexb-block-function-lowering.ts`).
  */
 function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx): void {
@@ -3217,7 +3217,7 @@ export type ScopeBinding =
       bodyVar?: ts.Block;
       /** (#7354 L0c) The cell of a block function, bound at its block's entry. */
       blockFunction?: BlockFunctionBinding;
-      /** (#8477) A `let` or `const` its block's entry binds. */
+      /** (#8477) A lexical declaration its block's entry binds. */
       entry?: EntryCell;
     }
   | { kind: "mappedParameter"; cell: IrValueId; type: IrType; bodyVar?: ts.Block; stringEncoding?: Encoding }
