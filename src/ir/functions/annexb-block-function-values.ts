@@ -58,7 +58,7 @@ export function blockVarProperties(
   observed: (name: string) => boolean,
 ) {
   const functions = scriptBlockFunctions([script]);
-  const names = new Set(varNames(functions).filter(observed));
+  const names = new Set([...varNames(functions)].filter(observed));
   return {
     names,
     owns: (node: ts.Node) =>
@@ -110,14 +110,15 @@ export function blockFunctionFirstOrdinal(
   return moduleBindingDeclarationOrder(sourceFile, model).length + declarationValues.length;
 }
 
-/** The declarations that make a new var binding: the first of each name that some declaration writes and nothing else declares. */
+/** The declarations that make a new var binding, the first of each of the {@link varNames}. */
 function freshVars(functions: readonly AnnexBBlockFunction[]): readonly AnnexBBlockFunction["declaration"][] {
-  const names = new Set(varNames(functions));
+  const names = varNames(functions);
   return functions.flatMap(({ declaration }) => (names.delete(declaration.name.text) ? [declaration] : []));
 }
 
-const varNames = (functions: readonly AnnexBBlockFunction[]): readonly string[] =>
-  functions.filter((entry) => entry.writesVar && !entry.varExists).map((entry) => entry.declaration.name.text);
+/** The names some declaration writes and nothing else declares. */
+const varNames = (functions: readonly AnnexBBlockFunction[]): Set<string> =>
+  new Set(functions.filter((entry) => entry.writesVar && !entry.varExists).map((entry) => entry.declaration.name.text));
 
 /** (#8143) Whether a declaration's var binding is a property of the global object, not a home. */
 export type OwnsVarProperty = (declaration: ts.FunctionDeclaration) => boolean;
@@ -226,8 +227,8 @@ function boundInEnclosingFunction(node: ts.Identifier): boolean {
 }
 
 /**
- * The var bindings of the program's block functions, when it has any (its only own source is a script), after refusing the
- * unmodelled ones. The caller owns the refusals' diagnostics (the script's module-init).
+ * The var bindings of the program's block functions, when it has any (its only own source is a script), after refusing
+ * the unmodelled ones. The caller owns the refusals' diagnostics (the script's module-init).
  */
 export function scriptBlockFunctionVars(
   checker: ts.TypeChecker,

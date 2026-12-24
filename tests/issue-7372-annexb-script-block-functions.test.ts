@@ -260,3 +260,31 @@ describe("#7372 2a-2 — Annex B block functions of a script", () => {
     );
   });
 });
+
+describe("Annex B switch diagnostics", () => {
+  it.each([
+    ["function f(){}", false],
+    ["function* f(){}", true],
+    ["async function f(){}", true],
+    ["class f {}", true],
+    ["let f", true],
+  ] as const)("checks the outer binding for %s", (declaration, warn) => {
+    const text = `switch(1){ case 1: ${declaration} } f;`;
+    const file = ts.createSourceFile("test.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    expect(
+      detectEarlyErrors(file, { scriptGoal: true }).some((e) => e.message.includes("switch-case lexical binding")),
+    ).toBe(warn);
+  });
+  it.each([
+    '"use strict";{function f(){} function f(){}}',
+    '"use strict";switch(1){case 1:function f(){} case 2:function f(){}}',
+    "{function* f(){} function f(){}}",
+  ])("keeps the early error for %s", (text) => {
+    const file = ts.createSourceFile("test.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    expect(
+      detectEarlyErrors(file, { scriptGoal: true }).some(
+        (e) => e.severity === "error" && /Duplicate identifier|Cannot redeclare block-scoped variable/.test(e.message),
+      ),
+    ).toBe(true);
+  });
+});

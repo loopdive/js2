@@ -50,3 +50,13 @@ Quality: one mechanism in place of two. Acceptance: no test262 file that passes 
 - 911 test262 files (Annex B global code and a sample of the rest, block scope, `switch`, `try`, `if`, and every file with a function
   in a top-level block): none that passed on the base fails.
 - Tests: `tests/issue-9026-block-functions.test.ts`.
+
+## Review
+
+A review with fresh context ran 270 programs on both trees. Corrected: a top-level block was not taken for an outer
+block, so `{ function* f() {} { function f() {} } }` made a var `f`; its test had the same fault; five early-error tests
+of #7372 were cut by accident; comments of the old mechanism. Also corrected, wrong before: `for (var f of xs)` did not
+count as a declaration of `f`.
+
+For two plain functions, `{ function f() {} { function f() {} } }`, the inner one writes no var binding (§B.3.2.2: the
+outer one would make `var f` an early error). V8 writes it.

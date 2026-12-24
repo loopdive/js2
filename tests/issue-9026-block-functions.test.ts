@@ -34,10 +34,11 @@ out = [...out, each.map((f) => f()), typeof g, typeof a, typeof s, typeof sw, ne
   [
     "a block function inside a block that declares its name lexically has no var binding",
     `var out = [];
-{ function f() { return 1; } { function f() { return 2; } out.push(f()); } out.push(f()); }
-out.push(f());
+{ function* f() { yield 1; } { function f() { return 2; } out.push(f()); } out.push(...f()); }
+{ { async function h() {} { function h() { return 3; } out.push(h()); } } }
+for (var v of [1]); { function v() { return 4; } }
 { let g = 3; { function g() {} } out.push(g); }
-out = [...out, typeof g].join();`,
+out = [...out, typeof f, typeof g, typeof h, v()].join();`,
   ],
 ])("%s", (_label, source) => agreesWithNode(source, true, runnerOptions()), 240_000);
 

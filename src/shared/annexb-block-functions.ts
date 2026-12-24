@@ -231,9 +231,9 @@ function scopeDeclaresVarOrFunction(scope: ts.Node, name: string): boolean {
   const visit = (node: ts.Node): void => {
     if (found) return;
     if (node !== scope && isVarScopeBoundary(node)) return;
-    if (ts.isVariableStatement(node) && isVarDeclarationList(node.declarationList)) {
+    if (ts.isVariableDeclarationList(node) && isVarDeclarationList(node)) {
       const names = new Set<string>();
-      for (const d of node.declarationList.declarations) collectBoundNames(d.name, names);
+      for (const d of node.declarations) collectBoundNames(d.name, names);
       if (names.has(name)) {
         found = true;
         return;
@@ -625,8 +625,8 @@ export interface AnnexBBlockFunction {
   /** The scope its block binding belongs to ({@link annexBDeclaringRange}): a Block, a CaseBlock, or the `if` clause. */
   readonly scope: ts.Node;
   /**
-   * Whether evaluating the declaration writes the var scope's binding of its name (§B.3.2.1 / §B.3.2.2): a plain function in sloppy code,
-   * `var F` in its place would raise no early error, and the name is not a parameter's.
+   * Whether evaluating the declaration writes the var scope's binding of its name (§B.3.2.1 / §B.3.2.2): a plain
+   * function in sloppy code, `var F` in its place would raise no early error, and the name is not a parameter's.
    */
   readonly writesVar: boolean;
   /** Whether the var scope already declares the name (a `var`, or a function at its top level): no new var binding. */
@@ -672,11 +672,8 @@ export function isScriptVarFunction(source: ts.SourceFile, declaration: ts.Funct
 /** Whether a block around the one that declares `declaration` declares a function of its name too, lexically. */
 function outerBlockDeclaresFunction(declaration: ts.FunctionDeclaration, varScope: ts.Node): boolean {
   const { text } = declaration.name!;
-  for (
-    let node = annexBDeclaringRange(declaration)!.parent;
-    node.parent && node.parent !== varScope;
-    node = node.parent
-  )
+  const { body } = varScope as { readonly body?: ts.Node };
+  for (let node = annexBDeclaringRange(declaration)!.parent; node !== varScope && node !== body; node = node.parent)
     if (blockScopeStatements(node)?.some((s) => ts.isFunctionDeclaration(s) && s.name?.text === text)) return true;
   return false;
 }

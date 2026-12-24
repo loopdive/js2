@@ -113,7 +113,7 @@ export interface BuildIrModuleInitPlanInput {
   readonly importable?: boolean;
   /** (#7672, #8373) The `var` names a property the global object has before the Script runs, so it binds nothing. */
   readonly repeatsGlobal?: (declaration: ts.Node) => boolean;
-  /** (#7372 2a) The script's Annex B block functions, whose new var bindings follow the function values' (`blockFunctionBindings`). */
+  /** (#7372 2a) The script's Annex B block functions, for their new var bindings (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
 }
 

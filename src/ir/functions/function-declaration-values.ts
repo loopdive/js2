@@ -520,7 +520,7 @@ function hasSecondDeclaration(checker: ts.TypeChecker, declaration: ts.FunctionD
 
 /**
  * A home in the dynamic carrier: a module-init global named `adapterName` (the key its storage is found by), owned
- * and stored by the module-init. (#7372 2a) An Annex B block function's homes are built the same way.
+ * and stored by the module-init. (#7372 2a) The var binding of an Annex B block function is built the same way.
  */
 export function moduleInitDynamicHome(
   moduleInit: IrUnitId,
