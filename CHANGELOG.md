@@ -4,11 +4,11 @@
 
 ### Fixed: wrong results
 
+- With `ir: true`, `setTimeout` and `setInterval` work. Timers run in the right order, but no real time passes.
 - Parsed JSON typed with an `interface` behaves as in JavaScript: a missing number is
   `undefined`, `null` stays `null`, and a callback with a typed parameter works
   (default path).
 - With `ir: true`, `console.log` prints objects, arrays, maps, sets and dates as Node does.
-- With `ir: true`, `setTimeout` and `setInterval` work. Timers run in the right order, but no real time passes.
 
 ## v0.72.0 - 2026-12-24
 
