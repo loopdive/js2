@@ -39,6 +39,22 @@ export function callsInSight(checker: ts.TypeChecker, sources: readonly ts.Sourc
   return calls;
 }
 
+/** The same, looked for when first asked. */
+export function lazyCallsInSight(checker: ts.TypeChecker, sources: readonly ts.SourceFile[]): () => CallsInSight {
+  let calls: CallsInSight | undefined;
+  return () => (calls ??= callsInSight(checker, sources));
+}
+
+/** The function `call` calls, if all of its calls are in sight. */
+export function calledFunction(
+  { expression }: ts.CallExpression,
+  calls: CallsInSight,
+  declarationOf: (name: ts.Identifier) => ts.Declaration | undefined,
+): NamedFunction | undefined {
+  const callee = ts.isIdentifier(expression) ? declarationOf(expression) : undefined;
+  return callee && calls.has(callee) ? (callee as NamedFunction) : undefined;
+}
+
 /** A module's own function: no script global another script calls, no export, and no entry but its parameters. */
 function isClosedFunction(statement: ts.Statement): statement is NamedFunction {
   return (

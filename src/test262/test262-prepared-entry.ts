@@ -30,10 +30,10 @@ import {
   type LiteralDynamicCodeSource,
   type LiteralDynamicCodeText,
   literalDynamicCodeTexts,
-  literalFunctionDeclaration,
   pairLiteralDynamicCodeSources,
-  usesReservedDynamicFunctionPrefix,
+  sourcesBesideEntry,
 } from "../ir/eval/literal-dynamic-code.js";
+import { literalFunctionDeclaration, usesReservedDynamicFunctionPrefix } from "../ir/eval/function-site-texts.js";
 import { failResult } from "../compiler/output.js";
 import { normalizeScriptHtmlLikeComments } from "../compiler/html-like-comments.js";
 import { STANDALONE_SOURCE_ANALYSIS, trustedTypes } from "../compiler/prepared-source-analysis.js";
@@ -572,7 +572,7 @@ function present(
       options.projectResolutions,
     );
     markLibrarySources(ast.sourceFiles, libraries);
-    return ast;
+    return withoutDiagnostics(ast, isPrivateChainDiagnostic);
   };
   // The parser sees an offset-preserving mask. Frontend receipts keep the original input graph.
   const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
@@ -604,7 +604,12 @@ function present(
   const codeTexts =
     options.inferModuleStrictArguments === true || options.allowJs !== true
       ? []
-      : literalDynamicCodeTexts(entryKey, analyzedFiles[entryKey]!, isolatedEval);
+      : literalDynamicCodeTexts(
+          entryKey,
+          analyzedFiles[entryKey]!,
+          isolatedEval,
+          sourcesBesideEntry(analyzedAst.sourceFiles, analyzedAst.entryFile),
+        );
   // (#7487) A dynamic function's synthesized name must be no name the program's own code can spell.
   if (
     codeTexts.some(({ kind }) => kind === "function") &&
@@ -640,6 +645,16 @@ interface PresentRequest {
   /** The discovery's `allowActivation`: pairing numbers the entry's sites by the same rules. */
   readonly isolatedEval: boolean;
 }
+/** `ast` without the diagnostics that refuse valid JavaScript. */
+function withoutDiagnostics(ast: MultiTypedAST, refusesValidCode: (diagnostic: ts.Diagnostic) => boolean): MultiTypedAST {
+  const kept = <T extends ts.Diagnostic>(diagnostics: readonly T[]): T[] => diagnostics.filter((d) => !refusesValidCode(d));
+  return { ...ast, diagnostics: kept(ast.diagnostics), syntacticDiagnostics: kept(ast.syntacticDiagnostics) };
+}
+/**
+ * (#9032) TS18030, "An optional chain cannot contain private identifiers": valid since ES2022 (§13.3). The direct
+ * AST path has no lowering for it and keeps the refusal.
+ */
+const isPrivateChainDiagnostic = (diagnostic: ts.Diagnostic): boolean => diagnostic.code === 18030;
 /**
  * (#7487) `ast` without TypeScript's TS2300 on a repeated parameter name of a `function` source: sloppy duplicate
  * parameters are valid JavaScript (`Function("a,a", "return a")`), and a strict body's are no source at all.
@@ -653,7 +668,7 @@ function withoutSloppyDuplicateParameters(ast: MultiTypedAST, rows: readonly Lit
     literalFunctionDeclaration(diagnostic.file).parameters.some(
       (parameter) => parameter.name.getStart(diagnostic.file) === diagnostic.start,
     );
-  return ast.diagnostics.some(duplicate) ? { ...ast, diagnostics: ast.diagnostics.filter((d) => !duplicate(d)) } : ast;
+  return withoutDiagnostics(ast, duplicate);
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(

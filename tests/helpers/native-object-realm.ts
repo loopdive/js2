@@ -40,7 +40,7 @@ import {
   reserveNativeObjectRealmDeclarations,
 } from "../../src/backend/wasmgc/resources/native-object-realm.js";
 
-export const NO_SOURCE_REALM = `export function run(): number { const value = Object.create(null); return 7; }`;
+export const NO_SOURCE_REALM = `export function run(): number { const value = Object.create(null); return value === null ? 8 : 7; }`;
 export function publicRealmFoundation(displaced = false, decoded = false, noSource = false, shared = false) {
   const program = prepareGetterProgram(noSource ? NO_SOURCE_REALM : STATE_SOURCE, decoded);
   const projection = program.runtime[0]!;

@@ -69,7 +69,7 @@ describe("Test262 strict prepared entry", () => {
       expect(presentation).toHaveBeenCalledOnce();
       const input = presentation.mock.calls[0]![0];
       const ast = analysis.mock.results[0]!.value as ReturnType<typeof frontend.analyzeMultiSource>;
-      expect(input.multiAst).toBe(ast);
+      expect(input.multiAst!.sourceFiles).toBe(ast.sourceFiles);
       expect(input.entryAst.program).toBe(ast.program);
       expect(input.entryAst.checker).toBe(ast.checker);
       expect(input.userSourceFiles).toHaveLength(ast.sourceFiles.length);

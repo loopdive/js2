@@ -18,6 +18,7 @@ function simd(code: number): number[] {
 const OPCODE = {
   br: OP.br,
   br_if: OP.br_if,
+  br_on_non_null: OP.br_on_non_null,
   rethrow: OP.rethrow,
   call: OP.call,
   return_call: OP.return_call,
@@ -158,6 +159,7 @@ const OPCODE = {
   "i31.get_s": [GC.prefix, GC.i31_get_s],
   "extern.convert_any": [GC.prefix, GC.extern_convert_any],
   "ref.test": [GC.prefix, GC.ref_test],
+  "ref.test_null.eq": [GC.prefix, GC.ref_test_null, TYPE.eq],
   "struct.new": [GC.prefix, GC.struct_new],
   "array.new": [GC.prefix, GC.array_new],
   "array.new_default": [GC.prefix, GC.array_new_default],
