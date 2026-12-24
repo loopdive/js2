@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { someReturnedValue, statementsThroughReturn } from "./function-returns.js";
 import { ts } from "../../ts-api.js";
+import { isAsyncFunction } from "../async/generator-selection.js";
+import { everyReturn, someReturnedValue, statementsThroughReturn } from "./function-returns.js";
 
 /**
  * (#7106 S1b) Does control always leave `body` through a `return` / `throw`?
@@ -15,6 +16,17 @@ export function functionBodyAlwaysTerminates(body: ts.Block): boolean {
   if (ts.isSwitchStatement(last)) return switchAllPathsTerminate(last);
   if (ts.isTryStatement(last)) return tryAllPathsTerminate(last);
   return thenArmTerminates(last);
+}
+
+/** (#8968) The expressions a call of `fn` may answer; `undefined` where it may end without one, or answers an object of its own. */
+export function returnedExpressions(fn: ts.FunctionLikeDeclaration): readonly ts.Expression[] | undefined {
+  if (!fn.body || fn.asteriskToken || isAsyncFunction(fn)) return undefined;
+  if (!ts.isBlock(fn.body)) return [fn.body];
+  const values: ts.Expression[] = [];
+  const alwaysAnswers =
+    functionBodyAlwaysTerminates(fn.body) &&
+    everyReturn(fn.body, (returned) => returned !== undefined && values.push(returned) > 0);
+  return alwaysAnswers ? values : undefined;
 }
 
 /**

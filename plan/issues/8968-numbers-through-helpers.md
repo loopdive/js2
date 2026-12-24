@@ -43,6 +43,7 @@ small helper functions bring, counted by compiling all of them:
 | a variable called `values` or `entries` is no mention of `Object.values` | `isOwnBinding`, same file |
 | which functions have all their calls in sight becomes a module of its own, asked by both proofs | `src/ir/functions/calls-in-sight.ts`, out of `number-parameters.ts` |
 | a parameter is a number if every call passes a number, or an element of a typed array where every use applies ToNumber | `src/ir/functions/number-parameters.ts` |
+| whether a function can tell a missing element from NaN in its parameter | `missingShown` in `src/ir/functions/missing-element-uses.ts` |
 | the call converts what it passes to such a parameter | `isPassedAsNumber` in `src/checker/declared-numbers.ts`, asked by `number-consumers.ts` and `source-dynamic-contracts.ts` |
 
 **Acceptance:** `tests/issue-8968-numbers-through-helpers.test.ts` on both backends, with the programs in which a key
@@ -64,9 +65,24 @@ Every result is the expected one before and after.
 | Prepared path | Before (#8951) | After |
 |---|---|---|
 | WasmGC | 8.4x | 6.5x |
-| linear memory | 9.0x | 7.1x |
+| linear memory | 9.0x | 6.8x |
 
 `cuckoo-hash-table` goes from 71x to 23x, `rolling-median-deglitch` from 64x to 26x. Programs that looked slower in one
 run were not in a second one.
 
 Two older tests asserted that a conditional key and a missing key are unknown. Each now has a value that really is.
+
+## Review
+
+A review with fresh context rejected the first version. Each finding is fixed and has a test:
+
+| Finding | Fix |
+|---|---|
+| a store under the key `undefined` crashed the compiler | the store has no receiver to ask about |
+| `function f(v, w = v)` and `{ v }` told `undefined` from NaN unseen | the uses of a parameter are those in the whole function, by the symbol of the value |
+| a key missing from a typed array can answer from a replaced prototype | any prototype writer, or a store under `undefined` or `__proto__`, makes such a read unknown |
+| the tests of a replaced `Math` passed for another reason | split names, each with a control row whose name is harmless |
+| two copies of the Math check, a long closure, a mode by object identity | `numberMathCallee`, `missing-element-uses.ts`, an optional argument |
+
+Rebutted: `number-consumers.ts` stays separate, since it asks about one value of the typed program; both share
+`isNumericReaderOperator`.

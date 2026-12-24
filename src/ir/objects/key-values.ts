@@ -156,8 +156,6 @@ export interface NameKnowledge extends BuiltinKnowledge {
   readonly results?: (callee: ts.Identifier) => KeyValues;
 }
 
-const NOTHING_KNOWN: NameKnowledge = { values: () => undefined };
-
 /** The values of a conditional or a call, whose own evaluation the answer does not show. */
 function chosenValues(node: ts.Expression, names: NameKnowledge): KeyValues {
   if (ts.isConditionalExpression(node)) return union(keyValues(node.whenTrue, names), keyValues(node.whenFalse, names));
@@ -171,15 +169,15 @@ function chosenValues(node: ts.Expression, names: NameKnowledge): KeyValues {
  * The values of `expression`. A caller that knows no names takes one exact key in place of the expression, so it is
  * only told of operators that evaluate nothing else.
  */
-export function keyValues(expression: ts.Expression, names: NameKnowledge = NOTHING_KNOWN): KeyValues {
+export function keyValues(expression: ts.Expression, names?: NameKnowledge): KeyValues {
   const node = skipOuterExpressions(expression);
   const values = (operand: ts.Expression): KeyValues => keyValues(operand, names);
   if (ts.isStringLiteralLike(node)) return new Set([node.text]);
   if (ts.isNumericLiteral(node)) return new Set([Number(node.text)]);
-  if (ts.isIdentifier(node)) return names.values(node);
+  if (ts.isIdentifier(node)) return names?.values(node);
   if (ts.isElementAccessExpression(node)) {
     const array = skipOuterExpressions(node.expression);
-    if (!ts.isIdentifier(array) || !names.isTypedArray?.(array)) return undefined;
+    if (!ts.isIdentifier(array) || !names?.isTypedArray?.(array)) return undefined;
     const key = values(node.argumentExpression);
     if (!key || [...key].some(isText)) return undefined;
     return key.has(MAY_BE_MISSING) ? names.missingElement?.() : ONE_ELEMENT;
@@ -193,7 +191,7 @@ export function keyValues(expression: ts.Expression, names: NameKnowledge = NOTH
   if (ts.isPostfixUnaryExpression(node)) return ONE_SOME_NUMBER;
   if (ts.isPrefixUnaryExpression(node)) return unaryValues(node, values);
   if (ts.isBinaryExpression(node)) return binaryValues(node, values);
-  return names === NOTHING_KNOWN ? undefined : chosenValues(node, names);
+  return names && chosenValues(node, names);
 }
 
 /** The one exact value of `values` as a key, or `undefined`. */

@@ -19,30 +19,25 @@
  */
 import {
   type IdentifierWrite,
+  identifierValueSymbol,
   isNumericCompoundAssignment,
-  outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { everyYieldedValue, yieldsOperandOrSum } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
-import { isCondition } from "../analysis/i32-slots.js";
-import {
-  isBitwiseOperator,
-  isNumericArithmeticOperator,
-  isNumericReaderOperator,
-} from "../analysis/operand-admissibility.js";
+import { isBitwiseOperator, isNumericArithmeticOperator } from "../analysis/operand-admissibility.js";
 import { isAsyncFunction } from "../async/generator-selection.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
-import { TYPED_ARRAY_CONSTRUCTORS } from "../../runtime/contracts/realm-buffer-family.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
-import { objectPrototypeConversion } from "../program/builtin-prototype-keys.js";
+import { TYPED_ARRAY_CONSTRUCTORS, objectPrototypeConversion } from "../program/builtin-prototype-keys.js";
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
-import { IR_MATH_METHOD_TABLE, mathCallee } from "../realm/math-method-table.js";
+import { numberMathCallee } from "../realm/math-method-table.js";
 import { type NamedFunction, callsInSight, passedArguments } from "./calls-in-sight.js";
 import { functionBodyAlwaysTerminates } from "./function-body-shape.js";
 import { everyReturn } from "./function-returns.js";
+import { SUMS, missingShown } from "./missing-element-uses.js";
 
 /**
  * An element or a conversion method is read off `name`. The realm answers it, and a program holds what that takes only
@@ -63,7 +58,6 @@ const UNSIGNED_SHIFTS: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken,
   ts.SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken,
 ]);
-const SUMS: ReadonlySet<ts.SyntaxKind> = new Set([ts.SyntaxKind.PlusToken, ts.SyntaxKind.PlusEqualsToken]);
 const NUMBER_ARRAYS: ReadonlySet<string> = new Set(TYPED_ARRAY_CONSTRUCTORS);
 
 /** The parameters of `sources`, all files of the program, that only ever hold a number. */
@@ -112,7 +106,7 @@ export function numberParameters(
     return yieldsOperandOrSum(node) && isNumber(left) && isNumber(right);
   };
   const declarationOf = (name: ts.Identifier): ts.Declaration | undefined =>
-    checker.getSymbolAtLocation(name)?.valueDeclaration;
+    identifierValueSymbol(checker, name)?.valueDeclaration;
   const bindingIsNumber = (name: ts.Identifier): boolean => {
     const declaration = declarationOf(name);
     if (declaration === undefined) return false;
@@ -153,8 +147,8 @@ export function numberParameters(
     (variable: ts.VariableDeclaration): boolean => !onlyHolds(variable, isNumberOrMissing),
   );
   const isMathCall = ({ expression }: ts.CallExpression): boolean => {
-    const math = mathCallee(expression);
-    return math !== undefined && IR_MATH_METHOD_TABLE[math.method] !== undefined && isBuiltinMath(math.receiver);
+    const math = numberMathCallee(expression);
+    return math !== undefined && isBuiltinMath(math.receiver);
   };
   const callIsNumber = (call: ts.CallExpression): boolean => {
     if (isMathCall(call)) return true;
@@ -167,36 +161,17 @@ export function numberParameters(
       !functionBodyAlwaysTerminates(fn.body) ||
       !everyReturn(fn.body, (value) => value !== undefined && isNumber(value)),
   );
-  /** Some use of the parameter tells `undefined` from NaN: it does more than apply ToNumber to it, or ask its truth. */
-  const showsMissing = solved((parameter: ts.ParameterDeclaration): boolean => {
-    const shows = (node: ts.Node): boolean =>
-      ts.isIdentifier(node) && node !== parameter.name && declarationOf(node) === parameter
-        ? !isConverted(node)
-        : forEachChild(node, shows) === true;
-    return shows((parameter.parent as NamedFunction).body);
+  const showsMissing = missingShown({
+    solved,
+    calls,
+    declarationOf,
+    isMathCall,
+    isNumberOrMissing,
+    isNumberParameter: (parameter) => !parameterMayBeOther(parameter),
   });
-  const isConverted = (name: ts.Identifier): boolean => {
-    const use = outermostParenthesized(name);
-    const user = use.parent;
-    if (ts.isPrefixUnaryExpression(user) || ts.isPostfixUnaryExpression(user) || isCondition(use)) return true;
-    if (ts.isCallExpression(user)) return isConvertedArgument(user, use);
-    if (!ts.isBinaryExpression(user)) return false;
-    const { kind } = user.operatorToken;
-    if (kind === ts.SyntaxKind.EqualsToken) return user.left === use;
-    if (SUMS.has(kind)) return isNumberOrMissing(user.left === use ? user.right : user.left);
-    return isNumericReaderOperator(kind) || isNumericCompoundAssignment(kind);
-  };
-  const isConvertedArgument = (call: ts.CallExpression, argument: ts.Expression): boolean => {
-    if (isMathCall(call)) return true;
-    const callee = ts.isIdentifier(call.expression) ? declarationOf(call.expression) : undefined;
-    const index = call.arguments.indexOf(argument);
-    if (!callee || !calls.has(callee) || call.arguments.slice(0, index).some(ts.isSpreadElement)) return false;
-    const taker = (callee as NamedFunction).parameters[index];
-    return taker !== undefined && !parameterMayBeOther(taker) && !showsMissing(taker);
-  };
   const parameterMayBeOther = solved((parameter: ts.ParameterDeclaration): boolean => {
     const { parent: fn, name, type } = parameter;
-    if (!ts.isIdentifier(name) || type || readsRealmMember(name.text, (fn as NamedFunction).body)) return true;
+    if (!ts.isIdentifier(name) || type || readsRealmMember(name.text, fn)) return true;
     const isPassable = (argument: ts.Expression): boolean =>
       isNumber(argument) || (isNumberOrMissing(argument) && !showsMissing(parameter));
     return passedArguments(parameter, calls)?.every(isPassable) !== true || !onlyStores(name, isNumber);

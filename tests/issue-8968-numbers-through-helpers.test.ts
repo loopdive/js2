@@ -86,6 +86,34 @@ const TELLS: Readonly<Record<string, string>> = {
   "an object": "[v][0] === undefined ? 1 : 2",
   "??": "(v ?? 7) * 1",
   "a parameter that tells": "tells(v)",
+  "a shorthand property": "((o) => o.v === undefined ? 1 : 2)({ v })",
+};
+
+/** The same uses in another parameter's default. */
+const TELLS_IN_DEFAULT = ["v", "typeof v", "() => v", "v === undefined ? 1 : 2"];
+
+/** Some key names a writer the source does not spell, and mentions of `Math` that alone would leave it direct. */
+const HIDDEN: Readonly<Record<string, NumberProgram>> = {
+  "a function answers its name": ["function name() { return 'define' + 'Property'; }", "return use({}[name()]);"],
+  "an arrow function answers its name": ["const name = () => 'define' + 'Property';", "return use({}[name()]);"],
+  "a call passes its name": ["function get(o, k) { return o[k]; }", "return use(get({}, 'define' + 'Property'));"],
+  "a conditional chooses its name": ["", "let i = 1; i += 0; return use({}[i > 0 ? 'define' + 'Property' : 'x']);"],
+  "a missing key stored its name": [
+    DATA,
+    "let i = 9; i += 0; X[X[i]] = 'define' + 'Property'; const k = X[X[i]]; return use({}[k]);",
+  ],
+  "a missing key finds it on a new prototype": [
+    DATA,
+    "let i = 9; i += 0; Object.setPrototypeOf(X, { undefined: 'define' + 'Property' }); const k = X[X[i]]; return use({}[k]);",
+  ],
+  "a missing key finds it on a new __proto__": [
+    DATA,
+    "let i = 9; i += 0; X['__pro' + 'to__'] = { undefined: 'define' + 'Property' }; const k = X[X[i]]; return use({}[k]);",
+  ],
+  "a missing key finds it on Object.prototype": [
+    DATA,
+    "let i = 9; i += 0; Object.prototype.undefined = 'define' + 'Property'; const k = X[X[i]]; return use({}[k]);",
+  ],
 };
 
 /** Some key names a writer, which replaces a `Math` method. */
@@ -143,6 +171,12 @@ describe("what the analysis answers", () => {
   it.each(Object.entries(DIRECT))("Math is the built-in beside %s", (_name, program) => {
     expect(mathIsDirect(program)).toBe(true);
   });
+  it.each(Object.entries(HIDDEN))("Math may be replaced where %s, unspelled", (_name, [module, body]) => {
+    const use = "\nfunction use(v) { return v ? Math.trunc(1.5) : Math.trunc(2.5); }";
+    expect(mathIsDirect([module + use, body])).toBe(false);
+    const harmless = [module + use, body].map((text) => text.replaceAll("'define'", "'x'")) as [string, string];
+    expect(mathIsDirect(harmless)).toBe(!/__pro|proto/i.test(body));
+  });
   it.each(Object.entries(REPLACED))("Math may be replaced where %s", (_name, program) => {
     expect(mathIsDirect(program)).toBe(false);
   });
@@ -162,5 +196,14 @@ describe.each(BACKENDS)("numbers through helpers on %s", (backend) => {
   };
 
   it.each(Object.entries({ ...DIRECT, ...ELEMENTS, ...REPLACED }))("%s", (_name, program) => compare(program));
+  it.each(TELLS_IN_DEFAULT)("`undefined` for the default %s", async (value) => {
+    const answer = "(typeof w === 'function' ? w() : w) === undefined || w === 1 || w === 'undefined' ? 1 : 2";
+    const module = `${DATA}function ask(v, w = ${value}) { return ${answer}; }`;
+    await compare([module, "X[2] = 6; let i = 9; i += 0; return ask(X[i]) * 10 + ask(X[2]);"]);
+  });
+  it.each(["function f(p) { p.undefined = 1; return p.undefined; }", "function f(p) { return delete p.undefined; }"])(
+    "a property called undefined: %s",
+    (module) => compare([module, "return f({ undefined: 3 });"]),
+  );
   it.each(Object.entries(TELLS))("`undefined` for %s", (_name, answer) => compare(asking(answer)));
 });

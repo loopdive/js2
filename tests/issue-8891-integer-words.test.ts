@@ -5,24 +5,8 @@
  * fractions, 2^31, 2^32 and 2^53, and where a global or an array gets a value of another kind later.
  */
 import { describe, expect, it } from "vitest";
-import { annotateIr } from "../scripts/annotate-ir.mts";
-import { expected, runAll } from "./helpers/number-vector-programs.js";
+import { describeIntegerLoops, describeNumberPrograms, loopOf } from "./helpers/integer-programs.js";
 
-const TARGETS = ["standalone", "linear"] as const;
-
-const MODULE = `const BYTES = new Uint8Array(64); const WORDS = new Uint32Array(16); const INTS = new Int32Array(16);
-const K = [1116352408, 1899447441, 3049323471, 3921009573];
-const ZEROS = [0, -0]; const DEBUG = 0;
-let position = 0; let seed = 1; let ratio = 1;
-export function fill() {
-  for (let i = 0; i < 64; i++) BYTES[i] = i * 37;
-  for (let i = 0; i < 16; i++) { WORDS[i] = i * 987654321; INTS[i] = i * 987654321; }
-  position = 0; seed = 1; ratio = 1;
-  return 0;
-}
-`;
-
-/** Each has one innermost loop, which is the last one. */
 const INTEGER_LOOPS: Record<string, string> = {
   "a hash round": `let h = 7; for (let i = 0; i < 16; i++) h = (((h >>> 7) | (h << 25)) + WORDS[i & 15]) >>> 0; return h;`,
   "bytes put together to a word": `let h = 0; for (let i = 0; i < 15; i++) h ^= (BYTES[i * 4] << 24) | (BYTES[i * 4 + 1] << 16) | BYTES[i * 4 + 2]; return h;`,
@@ -76,26 +60,9 @@ const PROGRAMS: Record<string, string> = {
   "a branch that always leaves the loop": `let n = 0; for (let i = 0; i < 9; i++) { n = n + 1; if (i >= 0) break; n = 100; } return n;`,
 };
 
-const functionsOf = (bodies: readonly string[]): string =>
-  MODULE +
-  bodies
-    .map((body, i) => `export function p${i}() { fill(); return part${i}(); }\nfunction part${i}() { ${body} }\n`)
-    .join("");
-
-/** The IR of the last loop in `run`, which is the last function of the program. Another one stores to an array too. */
-function loopOf(body: string, others = ""): string {
-  const store = "export function store() { BYTES[3] = 5; return 0; }";
-  const ir = annotateIr("main.js", `${MODULE}${store}${others}\nexport function run() { ${body} }`);
-  const loop = ir.lastIndexOf("for.loop ");
-  return ir.slice(loop, ir.indexOf("} condValue=", loop));
-}
+describeIntegerLoops("#8891 a loop of integers", INTEGER_LOOPS);
 
 describe("#8891 the IR of integers", () => {
-  it.each(Object.entries(INTEGER_LOOPS))("needs no f64 in the loop of %s", (_, body) => {
-    expect(loopOf(body)).toMatch(/slot \$i|slot\.read \$i/);
-    expect(loopOf(body)).not.toContain("f64");
-  });
-
   it("knows what a global can hold from every function that stores it", () => {
     const body = "let n = 0; for (let i = 0; i < 9; i++) { n = n ^ position; position = (n + i) & 63; } return n;";
     const others = (stored: string) => `export function other(a) { position = ${stored}; return 0; }`;
@@ -113,9 +80,10 @@ describe("#8891 the IR of integers", () => {
     expect(loop).toContain("i32.trunc_sat_f64_s");
   });
 
-  it("tests an index that is an integer for the length only", () => {
-    const loop = loopOf("let n = 0; for (let i = 0; i < 64; i++) n = n ^ BYTES[BYTES[i] * 2]; return n;");
-    expect(loop.match(/binary i32\.(eq|lt_u)/g)).toEqual(["binary i32.lt_u"]);
+  it.each(["BYTES", "list"])("tests an index of %s that is an integer for the length only", (array) => {
+    const list = "const list = []; for (let i = 0; i < 900; i++) list.push(i);";
+    const loop = loopOf(`${list} let n = 0; for (let i = 0; i < 64; i++) n = n ^ ${array}[BYTES[i] * 2]; return n;`);
+    expect(loop.match(/binary (i32\.lt_u|\w+\.eq)/g)).toEqual(["binary i32.lt_u"]);
   });
 
   it.each(["debug", "DEBUG", "debug * 5", "level", "mode", "(BYTES[i] ? mode : level)"])(
@@ -131,16 +99,4 @@ describe("#8891 the IR of integers", () => {
   );
 });
 
-describe.each(TARGETS)("#8891 integers as i32 on %s", (target) => {
-  it("answers what the JS engine does where an i32 and a number part", async () => {
-    const names = Object.keys(PROGRAMS);
-    const source = functionsOf(Object.values(PROGRAMS));
-    const { values } = await runAll(
-      source,
-      names.map((_, i) => `p${i}`),
-      target,
-    );
-    const byName = (answers: readonly number[]) => Object.fromEntries(names.map((name, i) => [name, answers[i]]));
-    expect(byName(values)).toEqual(byName(names.map((_, i) => expected(source, `p${i}`))));
-  });
-});
+describeNumberPrograms("#8891 answers what the JS engine does where an i32 and a number part", PROGRAMS);

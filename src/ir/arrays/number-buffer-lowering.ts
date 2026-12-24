@@ -10,7 +10,7 @@ import { isDiscardedValue } from "../analysis/i32-slots.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { BUFFER_LAYOUTS, holdsIntegers, type IrNumberBuffer } from "../core/number-buffers.js";
 import type { SourceNumberVectors } from "../dynamic/source-number-vectors.js";
-import { emitIsExactIndex } from "./array-element-lowering.js";
+import { emitF64IsIntegral } from "../numeric/numeric-slot-coercion.js";
 import { I32, i32, placeLoop } from "./place-loops.js";
 import { asVal, irDynamic, type IrType, irVal, type IrValueId } from "../nodes.js";
 
@@ -158,7 +158,7 @@ function elementOf(access: ts.ElementAccessExpression, buffer: IrNumberBuffer, h
   const isBelowLength = (): IrValueId => builder.emitBinary("i32.lt_u", index, i32(builder, buffer.length), I32);
   const inRangeTest = (): IrValueId => {
     if (isI32 || integral) return isBelowLength();
-    const exact = emitIsExactIndex(index, key, builder);
+    const exact = emitF64IsIntegral(builder, key);
     return builder.emitIfElseValue(exact, isBelowLength, () => exact, I32);
   };
   const inRange = proven ? undefined : inRangeTest();

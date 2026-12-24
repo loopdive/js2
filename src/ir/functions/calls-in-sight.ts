@@ -50,7 +50,7 @@ function isClosedFunction(statement: ts.Statement): statement is NamedFunction {
     statement.asteriskToken === undefined &&
     // The arguments behind a rest parameter are read by the entry's count, which every parameter then shares.
     !statement.parameters.some(({ dotDotDotToken }) => dotDotDotToken) &&
-    !readsArguments(statement.body)
+    !readsArguments(statement)
   );
 }
 
