@@ -67,6 +67,7 @@ import {
   bufferInteger,
   isPresentBufferInteger,
   lowerBufferInteger,
+  lowerNumberBufferFill,
   lowerNumberBufferRead,
   lowerNumberBufferStore,
   lowerNumberBufferUpdate,
@@ -74,7 +75,6 @@ import {
   type NumberBufferLoweringHost,
   type NumberBufferResolver,
 } from "./arrays/number-buffer-lowering.js";
-import { holdsIntegers } from "./core/number-buffers.js";
 import { vectorNumberForUser, type VectorNumberResolver } from "./dynamic/vector-number-uses.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
@@ -7007,11 +7007,7 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== lhs) {
     return withMutationSourceSite(cx, lhs, () => lowerElementStore(lhs, rhs, cx));
   }
-  const intoBuffer = lowerNumberBufferStore(lhs, numberBufferHost(cx), (buffer) =>
-    holdsIntegers(buffer) && isDiscardedValue(lhs.parent)
-      ? lowerBitwiseOperand(rhs, null, cx)
-      : lowerExpr(rhs, cx, IR_F64),
-  );
+  const intoBuffer = lowerNumberBufferStore(lhs, rhs, numberBufferHost(cx));
   if (intoBuffer !== undefined) return intoBuffer;
   const fromSuper = literalSuper(cx, lhs, lowerDynamicStoreOperand, { rhs });
   if (fromSuper !== undefined) return fromSuper;
@@ -7264,6 +7260,8 @@ function numberBufferHost(cx: LowerCtx): NumberBufferLoweringHost {
     },
     lowerKey: (access) =>
       lowerElementKey(access, cx, (detail) => demoteToLegacy("element-access-unsupported", `ir/from-ast: ${detail}`)),
+    lowerValue: (value) => lowerExpr(value, cx, IR_F64),
+    lowerInteger: (value) => lowerBitwiseOperand(value, null, cx),
   };
 }
 
@@ -9058,6 +9056,7 @@ function lowerStatementMethodCall(expr: ts.CallExpression, callee: ts.PropertyAc
   // (#8093) A namespace import's member the call graph planned (`ns.f();`) is a direct call.
   const direct = cx.directCalls?.get(expr);
   if (direct) return void lowerDirectCall(expr, direct, callee.name.text, cx, /* statementPosition */ true);
+  if (lowerNumberBufferFill(expr, numberBufferHost(cx))) return;
   if (tryLowerNativeBufferOperation(expr, cx) === undefined) {
     void lowerMethodCallWithSourcePlan(expr, cx, /* statementPosition */ true);
   }
