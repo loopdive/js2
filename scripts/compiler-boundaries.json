@@ -3640,6 +3640,11 @@
       "layer": "ir-analysis"
     },
     {
+      "path": "src/ir/analysis/speculation.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
       "path": "src/ir/analysis/effects.ts",
       "state": "clean",
       "layer": "ir-analysis"
@@ -15885,6 +15890,14 @@
       "layer": "mixed-needs-split",
       "destination": "ir-passes",
       "owner": "8891",
+      "nextBoundary": "The pass takes the operand renaming of inline-small.ts, which reads the mixed src/ir/nodes.ts aliases. Move that renaming to the core node module first."
+    },
+    {
+      "path": "src/ir/passes/hoist-invariants.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9120",
       "nextBoundary": "The pass takes the operand renaming of inline-small.ts, which reads the mixed src/ir/nodes.ts aliases. Move that renaming to the core node module first."
     },
     {
