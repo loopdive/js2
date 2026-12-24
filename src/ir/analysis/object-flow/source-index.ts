@@ -143,10 +143,12 @@ export const importsFiles = ({ statements }: ts.SourceFile): boolean =>
     (each) => api.isImportDeclaration(each) || (api.isExportDeclaration(each) && each.moduleSpecifier !== undefined),
   );
 
-export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean) {
+/** With `isAudit`, code that a text gives is reported by itself, and does not count here. */
+export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean, isAudit = false) {
   const { ambiguous, ...index } = collect(source, checker, isScript);
   /** Code can reach a name, or run a function, that the file does not spell out there. */
-  const isDynamic = hasDynamicScope(source) || (isScript && sourceRunsDynamicCode(source)) || index.readsCaller;
+  const isDynamic =
+    hasDynamicScope(source) || (isScript && !isAudit && sourceRunsDynamicCode(source)) || index.readsCaller;
 
   /** Why code that does not spell the name may read or write it, if it may. */
   const hiddenName = (declaration: ts.Declaration): string | undefined => {

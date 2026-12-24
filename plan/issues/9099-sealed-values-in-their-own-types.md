@@ -106,6 +106,9 @@ stores, and random programs against node and 8948.
   division, `>>>`, a `var` read before its store by a function, a generator, a loop or a `switch`, stores by a closure,
   a pattern, `for (K in …)`, a second `var K`, the dead zone of `let` and `const`, a constant shadowed by a parameter or
   a hoisted `var`, null and undefined in one reference.
+- **Rebutted:** `var K = ~4; … var t = K; t = t.r;` ends in the run-time abort. That is the general path's limit for a
+  local number that is given the property of a number: main does so for `var K = 3`, without any constructor. Typed
+  globals only make it reach more names.
 - **Not covered by any answer:** programs that change a constant with `eval` or `Function` end in the run-time abort, as
   on 8948.
 - **Rebutted:** `constant-vars.ts` evaluates an initializer itself. `numericLiteralValue` and `constBindingNumber` know

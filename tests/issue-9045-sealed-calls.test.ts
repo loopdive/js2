@@ -265,15 +265,31 @@ describe("#9045 direct calls on instances of sealed constructors", { timeout: 12
     }
   });
 
-  it("takes a string that the method or a closure in it reassigns", async () => {
+  it("keeps a string that the method or a closure in it reassigns", async () => {
     await check(
       `function C(s) { this.s = s; }
-      C.prototype.own = function (p) { var before = p; p = this.s; return before + p; };
+      C.prototype.own = function (p) { var before = p; p = this.s; before = "x" + before; return before + p; };
       C.prototype.sum = function (p) { p = "x" + p; return p; };
       C.prototype.inner = function (p) { [1].forEach(function () { p = "z"; }); return p + this.s; };
+      C.prototype.local = function () { var v = this.s; v = "x" + 1; return v; };
       C.prototype.both = function (p) { [1].forEach(function () { p += "z"; }); p += this.s; return p; };
-      function test() { var c = new C("q"); return [c.own("a"), c.sum("b"), c.inner("c"), c.both("d")].join(); }`,
-      ["c.own", "c.sum", "c.inner", "c.both"],
+      function test() { var c = new C("q"); return [c.own("a"), c.sum("b"), c.inner("c"), c.both("d"), c.local()].join(); }`,
+      ["c.own", "c.sum", "c.inner", "c.both", "c.local"],
+    );
+  });
+
+  it("compares a value of a proven type with undefined and null", async () => {
+    const tests = ["v === undefined", "undefined !== v", "void 0 === v", "v == undefined", "v === null", "null != v"];
+    const cases =
+      "(function () { switch (v) { case undefined: return 'none'; case 3: return 'three'; } return 'other'; })()";
+    const list = `[${[...tests, cases].join()}].join()`;
+    await check(
+      `function N(v) { this.v = v; } function S(v) { this.v = v; } function B(v) { this.v = v; }
+      N.prototype.of = function (v) { return ${list}; }; N.prototype.own = function () { var v = this.v; return ${list}; };
+      S.prototype.of = function (v) { return ${list}; }; B.prototype.of = function (v) { return ${list}; };
+      function test() { var n = new N(3), s = new S("s"), b = new B(true);
+        return [n.of(3), n.own(), s.of(s.v), b.of(b.v)].join(" "); }`,
+      ["b.of", "n.of", "n.own", "s.of"],
     );
   });
 
