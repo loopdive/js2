@@ -8,9 +8,9 @@
  * - (#7840) A class takes part in the value path when it has members with code, a read of its binding, or is an
  *   expression, or where its program has another source, which may read it. Such a class is refused in a program with
  *   dynamic code, whose text may read it (#7842), off the standalone native lane, or for a member the path does not
- *   make yet: (#8336) a field `fieldRefusal` names, a static block `memberRefusal` names, or a static method named
- *   `constructor`. (#8329) It may be anywhere: in a block, a function or another class. A read inside a
- *   nested class of its name must not be one its definition evaluates (its TDZ, #7842); any other read tests the
+ *   make yet: (#8336) a field `fieldRefusal` names or a static block `memberRefusal` names. (#8329) It may be
+ *   anywhere: in a block, a function or another class. A read inside a nested class of its name must not be one its
+ *   definition evaluates (its TDZ, #7842); any other read tests the
  *   binding, (#8825) a top-level declaration's or (#8925) its block's. Nothing may write the binding.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
@@ -26,7 +26,7 @@ import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-fa
 import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions } from "./class-definition-expressions.js";
 import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
-import { classHeritage, isClassDefinition, isErasedField, isStaticElement } from "../../shared/class-syntax.js";
+import { classHeritage, isClassDefinition, isErasedField } from "../../shared/class-syntax.js";
 import { rejectsLiteralEvalText } from "../eval/literal-dynamic-code.js";
 import type { IrClassId } from "../identity.js";
 import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
@@ -207,8 +207,6 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
     return `a ${ts.SyntaxKind[member.kind]}`;
   if (!member.body) return undefined;
   if (ts.isConstructorDeclaration(member)) {
-    // `static constructor() {}` is a static method whose key is "constructor", which has no name node to define by.
-    if (isStaticElement(member)) return "a static method named `constructor`";
     const isParameterProperty = (parameter: ts.ParameterDeclaration) =>
       ts.getCombinedModifierFlags(parameter) & ts.ModifierFlags.ParameterPropertyModifier;
     if (member.parameters.some(isParameterProperty)) return "a parameter property";

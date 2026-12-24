@@ -78,7 +78,7 @@ const OBJECT = realmConstructorId("Object") as ConcreteConstructor;
 
 /** A constructor whose own construction makes the object. %Iterator%'s makes none for itself (`iteratorConstruct`). */
 type ConcreteConstructor = Exclude<HeritageConstructor, { readonly family: "iterator" }>;
-/** The realm constructors that the program names as a class heritage or a `Reflect.construct` target, or may bind. */
+/** `ProgramObjects.newTargetConstructors`: what the program "names" as a class heritage or a `Reflect.construct` target. */
 const namedConstructors = (b: ObjectStaticBuilders): ConcreteConstructor[] =>
   [...(b.program.objects.newTargetConstructors ?? [])].filter((ctor) => ctor.family !== "iterator");
 

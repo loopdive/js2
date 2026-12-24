@@ -39,6 +39,7 @@ import {
 import { createIrCountedStringAppendSiteId } from "../../src/ir/strings/counted-string-append-provenance.js";
 import { AllocSiteRegistry } from "../../src/ir/alloc-registry.js";
 import { IrFunctionBuilder } from "../../src/ir/builder.js";
+import { preparedCallPlan } from "../../src/ir/analysis/prepared-call-plan.js";
 import { inlineSmall } from "../../src/ir/passes/inline-small.js";
 import { IR_STRING_REPEAT_FN } from "../../src/ir/string-runtime.js";
 import { createTestIrFunctionIdentityFactory } from "../helpers/ir-identities.js";
@@ -603,7 +604,7 @@ describe("#1167b — inlineSmall (unit)", () => {
     expect(instructions.at(-1)).toMatchObject({ kind: "binary", lhs: values[0]!.result, rhs: values[1]!.result });
   });
 
-  it("forks an allocation in each copied arm with its own call-site provenance", () => {
+  it.each(["structured", "CFG"] as const)("forks %s arm allocations with their own call-site provenance", (form) => {
     const registry = new AllocSiteRegistry();
     const calleeIdentity = irIdentities.next("allocate");
     const callerIdentity = irIdentities.next("run");
@@ -629,18 +630,34 @@ describe("#1167b — inlineSmall (unit)", () => {
     const fallback = calleeBuilder.addParam("fallback", STRING);
     calleeBuilder.openBlock();
     calleeBuilder.withSourceSite(donorSite, () => {
-      const answer = calleeBuilder.emitIfElseValue(
-        calleeCondition,
-        () => calleeBuilder.emitStringConst("chosen"),
-        () => fallback,
-        STRING,
-      );
-      calleeBuilder.terminate({ kind: "return", values: [answer] });
+      if (form === "structured") {
+        const answer = calleeBuilder.emitIfElseValue(
+          calleeCondition,
+          () => calleeBuilder.emitStringConst("chosen"),
+          () => fallback,
+          STRING,
+        );
+        calleeBuilder.terminate({ kind: "return", values: [answer] });
+      } else {
+        const then = calleeBuilder.reserveBlockId();
+        const otherwise = calleeBuilder.reserveBlockId();
+        calleeBuilder.terminate({
+          kind: "br_if",
+          condition: calleeCondition,
+          ifTrue: { target: then, args: [] },
+          ifFalse: { target: otherwise, args: [] },
+        });
+        calleeBuilder.openReservedBlock(then, []);
+        calleeBuilder.terminate({ kind: "return", values: [calleeBuilder.emitStringConst("chosen")] });
+        calleeBuilder.openReservedBlock(otherwise, []);
+        calleeBuilder.terminate({ kind: "return", values: [fallback] });
+      }
     });
     const callee = calleeBuilder.finish();
-    const donor = callee.blocks[0]!.instrs[0]!;
-    if (donor.kind !== "if") throw new Error("fixture must have a structured branch");
-    const donorAllocation = donor.then[0]!.alloc!;
+    expect(verifyIrFunction(callee)).toEqual([]);
+    const donor = callee.blocks[0]!.instrs[0];
+    const allocation = donor?.kind === "if" ? donor.then[0] : callee.blocks[1]!.instrs[0];
+    const donorAllocation = allocation!.alloc!;
 
     const callerBuilder = new IrFunctionBuilder(callerIdentity, [STRING], true, registry, undefined, true);
     const condition = callerBuilder.addParam("cond", BOOL);
@@ -658,7 +675,7 @@ describe("#1167b — inlineSmall (unit)", () => {
     });
     const caller = callerBuilder.finish();
 
-    const inlined = inlineSmall({ functions: [callee, caller] }, registry).functions[1]!;
+    const inlined = inlineSmall({ functions: [callee, caller] }, registry, { cfg: true }).functions[1]!;
     expect(verifyIrFunction(inlined)).toEqual([]);
     const forks = inlined.blocks[0]!.instrs.filter((instr) => instr.kind === "if").map((instr) => instr.then[0]!);
     expect(forks).toHaveLength(2);
@@ -727,6 +744,38 @@ describe("#1167b — inlineSmall (unit)", () => {
     expect(verifyIrFunction(oversized)).toEqual([]);
     const caller = makeRunCaller(oversized);
     expect(inlineSmall({ functions: [oversized, caller] }).functions[1]).toBe(caller);
+  });
+
+  it("uses a separate budget for a proven hot multi-arm Unit while leaving cold sites alone", () => {
+    const base = makeStructuredAbsCallee();
+    const block = base.blocks[0]!;
+    if (block.terminator.kind !== "return") throw new Error("expected value-returning fixture");
+    let last = block.terminator.values[0]!;
+    let next = base.valueCount;
+    const tail: IrFunction["blocks"][number]["instrs"][number][] = [];
+    for (let i = 0; i < 12; i++) {
+      const result = id(next++);
+      tail.push({ kind: "binary", op: "f64.add", lhs: last, rhs: id(0), result, resultType: F64 });
+      last = result;
+    }
+    const callee: IrFunction = {
+      ...base,
+      valueCount: next,
+      blocks: [{ ...block, instrs: [...block.instrs, ...tail], terminator: { kind: "return", values: [last] } }],
+    };
+    const hot = makeRunCaller(callee),
+      cold = makeRunCaller(callee);
+    const mod = { functions: [callee, hot, cold] };
+    expect(inlineSmall(mod, undefined, { cfg: true })).toBe(mod);
+    const hotCalls = preparedCallPlan(mod.functions, (fn) => (fn === hot ? 1000 : 16));
+    const optimized = inlineSmall(mod, undefined, { cfg: true, hotCalls });
+    const inlined = optimized.functions[1]!;
+    expect(optimized.functions[0]).toBe(callee);
+    expect(optimized.functions[2]).toBe(cold);
+    expect(inlined.blocks[0]!.instrs.some((instr) => instr.kind === "call")).toBe(false);
+    expect(inlined.blocks[0]!.instrs.some((instr) => instr.kind === "if")).toBe(true);
+    expect(inlined.blocks[0]!.instrs.length).toBeGreaterThan(10);
+    expect(verifyIrFunction(inlined)).toEqual([]);
   });
 
   it("counts nested local call sites and preserves a shared imported capability boundary", () => {
@@ -965,8 +1014,7 @@ describe("#1167b — inlineSmall (unit)", () => {
     expect(inlineSmall(mod)).toBe(mod);
   });
 
-  it("skips a multi-block callee", () => {
-    // A two-block callee is rejected by canInline regardless of size.
+  it("keeps the single-block default and enables a Prepared branch chain explicitly", () => {
     const multi: IrFunction = {
       ...irIdentities.next("two"),
       params: [{ value: id(0), type: F64, name: "x" }],
@@ -1017,6 +1065,103 @@ describe("#1167b — inlineSmall (unit)", () => {
     const out = inlineSmall({ functions: [multi, caller] });
     expect(out.functions[0]).toBe(multi);
     expect(out.functions[1]).toBe(caller);
+    const prepared = inlineSmall({ functions: [multi, caller] }, undefined, { cfg: true }).functions[1]!;
+    expect(verifyIrFunction(prepared)).toEqual([]);
+    expect(prepared.blocks[0]!.instrs).toEqual([]);
+    expect(prepared.blocks[0]!.terminator).toEqual({ kind: "return", values: [id(0)] });
+  });
+
+  it.each([
+    [0, true],
+    [1, true],
+    [2, true],
+    [1, false],
+  ] as const)(
+    "inlines a simple diamond with join arity %i, unless it joins two values (both arms write the slot: %s)",
+    (arity, bothWrite) => {
+      const b = new IrFunctionBuilder(irIdentities.next("diamond"), [F64]);
+      const condition = b.addParam("condition", BOOL);
+      const leftValue = b.addParam("left", F64);
+      const rightValue = b.addParam("right", F64);
+      const slot = b.declareSlot("effect", { kind: "f64" });
+      b.openBlock();
+      const left = b.reserveBlockId();
+      const right = b.reserveBlockId();
+      const join = b.reserveBlockId();
+      b.terminate({
+        kind: "br_if",
+        condition,
+        ifTrue: { target: left, args: [] },
+        ifFalse: { target: right, args: [] },
+      });
+      b.openReservedBlock(left, []);
+      b.emitSlotWrite(slot, leftValue);
+      b.terminate({ kind: "br", branch: { target: join, args: Array(arity).fill(leftValue) } });
+      b.openReservedBlock(right, []);
+      if (bothWrite) b.emitSlotWrite(slot, rightValue);
+      b.terminate({ kind: "br", branch: { target: join, args: Array(arity).fill(rightValue) } });
+      b.openReservedBlock(join, Array(arity).fill(F64));
+      const effect = b.emitSlotRead(slot);
+      const result = b.emitBinary("f64.add", effect, arity ? b.blockArg(0) : leftValue, F64);
+      b.terminate({ kind: "return", values: [result] });
+      const callee = b.finish();
+
+      const builder = new IrFunctionBuilder(irIdentities.next("call-diamond"), [F64]);
+      const args = callee.params.map(({ name, type }) => builder.addParam(name, type));
+      builder.openBlock();
+      builder.terminate({ kind: "return", values: [builder.emitCall(irUnitFuncRef(callee), args, F64)!] });
+      const caller = builder.finish();
+      expect(verifyIrFunction(callee)).toEqual([]);
+      const inlined = inlineSmall({ functions: [callee, caller] }, undefined, { cfg: true }).functions[1]!;
+      expect(verifyIrFunction(inlined)).toEqual([]);
+      if (arity === 2) {
+        expect(inlined).toBe(caller);
+        return;
+      }
+      const [branch, load, add] = inlined.blocks[0]!.instrs;
+      expect(branch).toMatchObject({
+        kind: arity ? "if" : "if.stmt",
+        then: [{ kind: "slot.write", value: args[1] }],
+        else: bothWrite ? [{ kind: "slot.write", value: args[2] }] : [],
+      });
+      expect(load).toMatchObject({ kind: "slot.read" });
+      expect(add).toMatchObject({ kind: "binary", lhs: load!.result, rhs: arity ? branch!.result : args[1] });
+      expect(inlined.blocks[0]!.instrs).toHaveLength(3);
+    },
+  );
+
+  it.each(["backedge", "unreachable"] as const)("keeps unsupported CFG exits (%s) symbolic", (kind) => {
+    const b = new IrFunctionBuilder(irIdentities.next("cfg-boundary"), [F64]);
+    const condition = b.addParam("condition", BOOL);
+    b.openBlock();
+    const tail = b.reserveBlockId();
+    const ordinary = b.reserveBlockId();
+    b.terminate({ kind: "br", branch: { target: tail, args: [] } });
+    b.openReservedBlock(tail, []);
+    b.terminate(
+      kind === "backedge"
+        ? { kind: "br_if", condition, ifTrue: { target: tail, args: [] }, ifFalse: { target: ordinary, args: [] } }
+        : {
+            kind: "br_if",
+            condition,
+            ifTrue: { target: ordinary, args: [] },
+            ifFalse: { target: b.reserveBlockId(), args: [] },
+          },
+    );
+    b.openReservedBlock(ordinary, []);
+    b.terminate({ kind: "return", values: [b.emitConst({ kind: "f64", value: 1 }, F64)] });
+    if (kind === "unreachable") {
+      b.openReservedBlock(asBlockId(3), []);
+      b.terminate({ kind: "unreachable" });
+    }
+    const callee = b.finish();
+    const builder = new IrFunctionBuilder(irIdentities.next("cfg-boundary-user"), [F64]);
+    const param = builder.addParam("condition", BOOL);
+    builder.openBlock();
+    builder.terminate({ kind: "return", values: [builder.emitCall(irUnitFuncRef(callee), [param], F64)!] });
+    const caller = builder.finish();
+    expect(verifyIrFunction(callee)).toEqual([]);
+    expect(inlineSmall({ functions: [callee, caller] }, undefined, { cfg: true }).functions[1]).toBe(caller);
   });
 
   it("skips callees larger than the instruction budget", () => {
@@ -1174,6 +1319,35 @@ describe("#1167b — inlineSmall (end-to-end)", () => {
     const run = instance.exports.run as (n: number) => number;
     expect(run(-4)).toBe(0);
     expect(run(7)).toBe(7);
+  });
+
+  it("inlines Prepared early returns and runs only the selected Wasm arm", async () => {
+    const result = await compile(
+      `
+        var trace: number = 0;
+        function early(n: number): number {
+          if (n < 0) { trace = n; return 13; }
+          trace = n + 1;
+          return 17;
+        }
+        export function run(n: number): number { return early(n) + trace; }
+      `,
+      {
+        fileName: "early-return-inline.ts",
+        target: "standalone",
+        wholeProgram: { kind: "prepared-program-required", version: 1 },
+        emitWat: true,
+      },
+    );
+    expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
+    const runBody = extractFuncBody(result.wat, "run");
+    expect(runBody).toContain("(if");
+    expect(runBody).not.toContain("call ");
+    const { instance } = await WebAssembly.instantiate(result.binary, {});
+    (instance.exports.__module_init as (() => void) | undefined)?.();
+    const run = instance.exports.run as (n: number) => number;
+    expect(run(-3)).toBe(10);
+    expect(run(5)).toBe(23);
   });
 
   it("keeps a structured recursive call through the Prepared Standalone entry", async () => {

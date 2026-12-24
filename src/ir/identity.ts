@@ -27,7 +27,13 @@ export type {
 
 import { ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
-import { isErasedField, isStaticElement, runsInitializer, type ClassPlacement } from "../shared/class-syntax.js";
+import {
+  isClassConstructor,
+  isErasedField,
+  isStaticElement,
+  runsInitializer,
+  type ClassPlacement,
+} from "../shared/class-syntax.js";
 import {
   createDerivedIrUnitId,
   canonicalIrIdentityNumber as canonicalNumber,
@@ -168,6 +174,8 @@ export interface BuildIrUnitInventoryOptions {
   readonly compilerOriginAt?: (sourceFile: ts.SourceFile, offset: number) => CompilerSourceOrigin | undefined;
   /** Exact dependency edges when a compiler driver already resolved the graph. */
   readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
+  /** (#8373) Sources that run before all others, besides what each of those depends on. */
+  readonly startupSources?: readonly ts.SourceFile[];
   /** (#8828) Order the sources as startup evaluates them (`moduleEvaluationOrder`) by these requests, not by name. */
   readonly requestsModule?: RequestsModule;
   /** Optional checker used to resolve module edges before the syntactic fallback. */
@@ -462,7 +470,9 @@ function orderSourceKeys<T extends { sourceFile: ts.SourceFile; sourceKey: strin
   const lexical = [...keyed].sort(compareSource);
   const byKey = new Map(lexical.map((source) => [source.sourceKey, source]));
   const bySourceFile = new Map(lexical.map((source) => [source.sourceFile, source]));
-  const requested = (source: T): readonly T[] => sourceDependencies(source, byKey, bySourceFile, options);
+  const first = (options.startupSources ?? []).map((file) => bySourceFile.get(file)!);
+  const before = (source: T) => (first.includes(source) ? [] : first);
+  const requested = (source: T) => [...before(source), ...sourceDependencies(source, byKey, bySourceFile, options)];
   if (options.requestsModule) return moduleEvaluationOrder(lexical, requested);
   return strongComponents(lexical, (source) => [...requested(source)].sort(compareSource)).flatMap((circle) =>
     circle.sort(compareSource),
@@ -1097,17 +1107,11 @@ class SourceInventoryBuilder {
         | ts.GetAccessorDeclaration
         | ts.SetAccessorDeclaration;
       if (!functionalMember.body) continue;
-      // (#5195 r3-4, r3 review F2) `static constructor(){}` parses as a
-      // ConstructorDeclaration but is an ordinary static METHOD whose PropName
-      // is "constructor" (§15.7), NOT the class's [[Construct]] body. Codegen
-      // (`ast-modifiers.ts::findConstructorImplementation`) does not select it
-      // and never compiles its body, so the inventory must not record it as a
-      // constructor either — doing so left the class with no
-      // `class-implicit-constructor` unit while codegen still emitted
-      // `<Class>_init`, and the ABI planner rejected the mismatch outright
-      // ("no consistent exact class-implicit-constructor inventory owner").
-      const staticCtorMethod = isStatic && ts.isConstructorDeclaration(functionalMember);
-      if (ts.isConstructorDeclaration(functionalMember) && !staticCtorMethod) hasExecutableConstructor = true;
+      // (#5195 r3-4, r3 review F2) `static constructor(){}` is a static method, not the class's [[Construct]] body:
+      // recording it as the constructor left the class without its `class-implicit-constructor` unit while codegen
+      // still emitted `<Class>_init`, and the ABI planner rejected the mismatch.
+      const classConstructor = isClassConstructor(functionalMember);
+      if (classConstructor) hasExecutableConstructor = true;
       const promoteNestedMember = promoteClassMember(functionalMember, directNestedClass, liftMethods);
 
       const unit =
@@ -1134,7 +1138,7 @@ class SourceInventoryBuilder {
               legacyName,
               memberSyntheticRole,
             );
-      if (ts.isConstructorDeclaration(functionalMember) && !staticCtorMethod) {
+      if (classConstructor) {
         explicitConstructor = unit;
         explicitConstructorDeclaration = functionalMember;
       }
