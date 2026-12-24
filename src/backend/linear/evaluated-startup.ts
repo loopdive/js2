@@ -1,0 +1,77 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#6936, #9024) A program's top-level code, run while compiling. A module without imports reads no clock, no input and
+// no entropy, so it always starts the same way. The compiler starts it once, and the emitted module begins with the
+// objects and globals that are left.
+//
+// Code that throws, traps or takes too long keeps its place at run time, where its failure belongs.
+
+import { constant } from "../../wasm/model/constants.js";
+import type { WasmExport } from "../../wasm/model/module-records.js";
+import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
+import { LiveCode, roomIn, type StartModule, withStepLimit } from "../../wasm/physical/started-module.js";
+import { nonZeroSegments, pagesOf } from "./memory-image.js";
+import { FIRST_ADDRESS } from "./static-image.js";
+
+/** What a program that has started needs to go on: the start of its memory, and the globals that changed. */
+export interface ProgramState {
+  readonly image: Uint8Array;
+  readonly globals: ReadonlyMap<number, number | bigint>;
+}
+/** Knows which types the words of the memory and the globals have. */
+export interface StartedProgram {
+  /** Nothing when the objects take more than `room` bytes. */
+  state(memory: ArrayBuffer, global: (index: number) => number | bigint, room: number): ProgramState | undefined;
+}
+
+const MAX_PAGES = 4096;
+
+/** `module` with its start already done, or `module` itself when it has none or it must stay at run time. */
+export function evaluateStartup<M extends PhysicalModuleStorage>(
+  module: M,
+  program: StartedProgram,
+  start: StartModule,
+): M {
+  if (module.startFuncIdx === undefined) return module;
+  const started = start(observable(module));
+  if (!started) return module;
+  const { exports, size } = started;
+  const state = program.state(
+    (exports[MEMORY] as WebAssembly.Memory).buffer,
+    (index) => (exports[globalExport(index)] as WebAssembly.Global).value,
+    roomIn(size),
+  );
+  if (!state) return module;
+  return withoutUnreachableCode({
+    ...module,
+    startFuncIdx: undefined,
+    memories: [{ min: pagesOf(state.image.length) }],
+    dataSegments: nonZeroSegments(state.image, FIRST_ADDRESS),
+    globals: module.globals.map((global, index) => {
+      const value = state.globals.get(index);
+      return value === undefined ? global : { ...global, init: [constant({ type: global.type, value })] };
+    }),
+  });
+}
+
+function withoutUnreachableCode<M extends PhysicalModuleStorage>(module: M): M {
+  const live = new LiveCode(module);
+  for (const { desc } of module.exports) if (desc.kind === "func") live.reach(desc.index);
+  for (const { funcIndices } of module.elements) for (const index of funcIndices) live.reach(index);
+  for (const { init } of module.globals) live.look(init);
+  while (live.next());
+  return { ...module, functions: live.withoutOthers() };
+}
+
+const MEMORY = "memory";
+const globalExport = (index: number): string => `global ${index}`;
+
+/** `module` with its state exported, and with limits on what its start may take. */
+function observable(module: PhysicalModuleStorage): PhysicalModuleStorage {
+  const globals = module.globals.flatMap(({ mutable }, index): WasmExport[] =>
+    mutable ? [{ name: globalExport(index), desc: { kind: "global", index } }] : [],
+  );
+  const memories = module.memories.map(({ min }) => ({ min, max: Math.max(min, MAX_PAGES) }));
+  const memory: WasmExport = { name: MEMORY, desc: { kind: "memory", index: 0 } };
+  return withStepLimit({ ...module, memories, exports: [memory, ...globals] });
+}

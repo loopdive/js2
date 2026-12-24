@@ -11,10 +11,11 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { IR_CLOSURE_ARGUMENT_LIST, IR_CLOSURE_BIND } from "../core/closure-invocation-callables.js";
-import type { BuiltinCall, Call } from "./builtin-method-algorithms.js";
+import type { BuiltinCall, Call, InPlaceCall } from "./builtin-method-algorithms.js";
 import {
   FUNCTION_PROTOTYPE_ID,
   FUNCTION_KINDS,
+  OBJECT_PROTOTYPE_ID,
   functionPrototypeMethodId,
   type FunctionPrototypeMethod,
 } from "./builtin-prototype-keys.js";
@@ -23,6 +24,7 @@ import {
   boundFunctionTest,
   builtinMethodChain,
   functionMethodTest,
+  holdsRealmRoot,
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
@@ -58,6 +60,7 @@ import {
 } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-value-types.js";
 import { FUNCTION_CONSTRUCTOR_KIND } from "../../shared/contracts/function-constructor-kind.js";
+import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
 
 /** The legalization's builders with its ToNumber (LengthOfArrayLike). */
 export type FunctionMethodBuilders = ObjectStaticBuilders & {
@@ -76,8 +79,10 @@ export type CallerRung = Pick<BuiltinRung, "name" | "ids"> & {
  */
 const LIST_LIMIT = 10_000;
 
+type ReceiverSite = Pick<InPlaceCall, "instr" | "receiver">;
+
 /** `then` where the call's `this` is callable, else a TypeError, into `result` (IsCallable(func), `apply`'s and `bind`'s step 2). */
-function whereCallable(b: ObjectStaticBuilders, call: BuiltinCall, then: Arm, result: IrValueId): IrInstr[] {
+function whereCallable(b: ObjectStaticBuilders, call: ReceiverSite, then: Arm, result: IrValueId): IrInstr[] {
   const callable = b.callable(call.instr, call.receiver);
   const notCallable: Arm = (r) =>
     typeErrorAnswer(b, call.instr, "Function.prototype method called on a value that is not a function", r);
@@ -85,7 +90,7 @@ function whereCallable(b: ObjectStaticBuilders, call: BuiltinCall, then: Arm, re
 }
 
 /** §20.2.3.5. Use the actual receiver even when the realm method was saved or borrowed: a proxy has no text of its own. */
-function functionToString(b: FunctionMethodBuilders, site: CallerCall, result: IrValueId): IrInstr[] {
+export function functionToString(b: ObjectStaticBuilders, site: ReceiverSite, result: IrValueId): IrInstr[] {
   const unknown: Arm = (r) => b.abort(site.instr, "Function.prototype.toString without source", r);
   return whereCallable(b, site, functionSourceText(b, site.receiver, unknown), result);
 }
@@ -230,9 +235,10 @@ function bind(b: ObjectStaticBuilders, call: CallerCall, result: IrValueId): IrI
 /**
  * (#8602) §10.4.1.3 step 1: the [[GetPrototypeOf]] of `bind`'s target, and `linked`, the bound function with it. A fresh
  * bound function has %Function.prototype%, so only a proxy's or (#8368) another function kind's needs a link
- * ({@link holdsOtherFunctionPrototypes}): the realm links it to a function or to a kind's prototype. Any other prototype
- * is the run-time abort; a write of a function's [[Prototype]] is an abort or a refusal of its own. (#8781) Where the
- * program makes realms, the fresh one's is the reading realm's, so every bound function is linked ({@link linkPrototype}).
+ * ({@link holdsOtherFunctionPrototypes}): the realm links it to a function, to a kind's prototype or to the root. Any
+ * other prototype is the run-time abort; a write of a function's [[Prototype]] is an abort or a refusal of its own.
+ * (#8781) Where the program makes realms, the fresh one's is the reading realm's, so every bound function is linked
+ * ({@link linkPrototype}).
  */
 function targetPrototype(
   b: ObjectStaticBuilders,
@@ -248,7 +254,11 @@ function targetPrototype(
   const inherits =
     (bound: IrValueId): Arm =>
     (r) => [linkPrototype(bound, prototype), carried(bound, r)];
-  const kinds = FUNCTION_KINDS.filter(({ family }) => holdsFamily(b.program, family));
+  // %Function.prototype%'s own [[Prototype]] is the root, which `bind` of it reads.
+  const linkable = [
+    ...FUNCTION_KINDS.filter(({ family }) => holdsFamily(b.program, family)).map(({ prototype: id }) => id),
+    ...(holdsRealmRoot(b.program) ? [OBJECT_PROTOTYPE_ID] : []),
+  ];
   const other =
     (bound: IrValueId) =>
     (kind: CarrierKind, r: IrValueId): IrInstr[] =>
@@ -262,11 +272,7 @@ function targetPrototype(
         b,
         [
           () => identityTest(b, instr, FUNCTION_PROTOTYPE_ID, prototype, (realms ? inherits : answered)(bound)),
-          ...kinds.map(
-            ({ prototype: id }) =>
-              () =>
-                identityTest(b, instr, id, prototype, inherits(bound)),
-          ),
+          ...linkable.map((id) => () => identityTest(b, instr, id, prototype, inherits(bound))),
         ],
         (r) => b.answeringProxies.kindChain(instr, prototype, r, other(bound), b.kinds.kindsOf(prototype), CARRIER),
         CARRIER,
@@ -275,7 +281,7 @@ function targetPrototype(
 }
 
 /**
- * (#8781) `bound`'s [[Prototype]] set to `prototype`, a function or a function kind's prototype. A source closure's own
+ * (#8781) `bound`'s [[Prototype]] set to `prototype`, a function, a function kind's prototype or the root. A source closure's own
  * is implicit, the %Function.prototype% of the realm that reads it.
  */
 const linkPrototype = (bound: IrValueId, prototype: IrValueId): IrInstr =>
@@ -289,19 +295,22 @@ function ownRealmsPrototype(b: ObjectStaticBuilders, fn: IrValueId): IrInstr[] {
 
 /**
  * The realm's seeding of the bound function `bound` with its own `name` (the carrier `nameValue`) and `length`, as it
- * seeds a source function's (`js.object.init-function`): no [[Construct]], no `prototype`, no own `caller`.
+ * seeds a source function's (`js.object.init-source-function`): no [[Construct]], no `prototype`, no own `caller`, and
+ * the text of a built-in (§20.2.3.5 step 3).
  */
 export function seedBoundFunction(
-  b: Pick<ObjectStaticBuilders, "fresh">,
+  b: Pick<ObjectStaticBuilders, "fresh" | "text">,
   bound: IrValueId,
   nameValue: IrValueId,
   length: IrValueId,
 ): IrInstr[] {
-  const [none, no] = [b.fresh(), b.fresh()];
+  const [none, no, text, textValue] = Array.from({ length: 4 }, b.fresh);
   return [
     { kind: "const", value: { kind: "i32", value: FUNCTION_CONSTRUCTOR_KIND.none }, result: none, resultType: I32 },
     { kind: "const", value: { kind: "bool", value: false }, result: no, resultType: BOOLEAN },
-    realmCall("js.object.init-function", [bound, nameValue, length, none, no]),
+    b.text(NATIVE_FUNCTION_SOURCE, text),
+    carried(text, textValue),
+    realmCall("js.object.init-source-function", [bound, nameValue, length, none, no, textValue]),
   ];
 }
 

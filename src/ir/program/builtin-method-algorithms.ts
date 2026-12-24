@@ -15,7 +15,7 @@ import { builtinMethodChain, conversionMethodTests, receiverKinds } from "./dyna
 import { arrayLikeObject } from "./dynamic-array-like.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
-import { forEachIterated } from "./dynamic-iterator-record.js";
+import { forEachIterated } from "./dynamic-iterated-values.js";
 import {
   TO_OBJECT,
   argumentCount,
@@ -28,12 +28,15 @@ import {
 } from "./dynamic-realm-calls.js";
 import { CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
-import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { functionChainAnswer, ordinaryHasInstance } from "./dynamic-function-operations.js";
+import { ordinaryHasInstance } from "./dynamic-function-operations.js";
 import type { RadixArgument } from "./number-to-string-radix.js";
 import { ownPropertyOfKind } from "./own-property-guards.js";
+import { inheritsFrom } from "./prototype-chain.js";
+import { withProxies } from "./proxy-dispatch.js";
+import { proxyOwnsProperty } from "./proxy-key-lists.js";
 import { REALM_STRING_FUNCTIONS } from "./realm-string-function-contracts.js";
 import { argumentString } from "./string-operands.js";
 
@@ -197,7 +200,12 @@ export const heldStringFunction =
     return [...argumentString(b, instr, args[0], string), realmCall(REALM_STRING_FUNCTIONS[name], [string], result)];
   };
 
-const constant =
+/** An arm that answers `undefined`. */
+export const undefinedAnswer =
+  (b: ObjectStaticBuilders, instr: IrInstr): Arm =>
+  (result) => [b.intrinsic(instr, "js.value.undefined", [], result)];
+
+export const constant =
   (answer: boolean) =>
   (result: IrValueId): IrInstr[] => [booleanConst(answer, result)];
 
@@ -205,7 +213,7 @@ export const isUncoercible = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[k
 
 /**
  * §20.1.3.2 / §20.1.3.4: ToPropertyKey(V) first, then ToObject(this value) and its own property `P` (enumerable too
- * for `propertyIsEnumerable`), answered per kind by {@link ownPropertyOfKind}.
+ * for `propertyIsEnumerable`), answered per kind by {@link ownPropertyOfKind}, a proxy's by {@link proxyOwnsProperty}.
  */
 export function ownProperty(
   b: ObjectStaticBuilders,
@@ -213,54 +221,64 @@ export function ownProperty(
   method: "hasOwnProperty" | "propertyIsEnumerable",
   result: IrValueId,
 ): IrInstr[] {
-  const { instr, receiver } = call;
+  const { instr } = call;
   const argument = call.args[0];
   const [text, key] = [b.fresh(), b.fresh()];
-  const owned = ownPropertyOfKind(b, instr, b.program, {
-    object: receiver,
-    key,
-    known: argument === undefined ? "undefined" : constantArgumentOf(b.definitions, argument),
-    enumerable: method === "propertyIsEnumerable",
-  });
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    isUncoercible(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : owned(kind, r);
+  const known = argument === undefined ? "undefined" : constantArgumentOf(b.definitions, argument);
+  const enumerable = method === "propertyIsEnumerable";
+  const ofObject =
+    (object: IrValueId): Arm =>
+    (r) => {
+      const owned = ownPropertyOfKind(b, instr, b.program, { object, key, known, enumerable });
+      const arm = (kind: CarrierKind, s: IrValueId): IrInstr[] =>
+        isUncoercible(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, s) : owned(kind, s);
+      return b.kindChain(instr, object, r, arm, receiverKinds(b, object, call.detached), CARRIER);
+    };
+  const owns = withProxies(
+    b,
+    instr,
+    call.receiver,
+    (proxies, proxy) => proxyOwnsProperty(b, instr, proxies, proxy, key, enumerable),
+    ofObject,
+    CARRIER,
+  );
   return [
     // A missing argument is `undefined`, whose ToString is "undefined".
     ...(argument === undefined
       ? [b.text("undefined", text), carried(text, key)]
       : toPropertyKey(b, instr, argument, key)),
-    ...b.kindChain(instr, receiver, result, arm, receiverKinds(b, call.receiver, call.detached), CARRIER),
+    ...owns(result),
   ];
 }
 
 /**
  * §20.1.3.3: a V that is not an object answers false before ToObject(this value); else V's [[Prototype]] chain is
- * walked for `this`. Only an ordinary object's chain can hold a value the program has (an error's included); a
- * function's holds the realm's built-in prototypes alone (`functionChainAnswer`).
+ * walked for `this` (`inheritsFrom`).
  */
 export function prototypeOf(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, receiver } = call;
   const argument = call.args[0];
   if (argument === undefined) return boxedBoolean(b, instr, constant(false), result);
-  const walk = (kind: CarrierKind) =>
-    isOrdinaryObject(kind)
-      ? (s: IrValueId) => [realmCall("js.object.inherits", [argument, receiver], s)]
-      : kind === "function"
-        ? (s: IrValueId) => functionChainAnswer(b, instr, b.program, argument, receiver, s)
-        : constant(false);
-  const onObject = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    b.kindChain(
+  const onObject: Arm = (r) =>
+    b.answeringProxies.splitKinds(
       instr,
       receiver,
+      isUncoercible,
+      (s) => typeErrorAnswer(b, instr, TO_OBJECT, s),
+      () => (s) => boxedBoolean(b, instr, inheritsFrom(b, instr, argument, receiver), s),
       r,
-      (thisKind, s) =>
-        isUncoercible(thisKind) ? typeErrorAnswer(b, instr, TO_OBJECT, s) : boxedBoolean(b, instr, walk(kind), s),
-      receiverKinds(b, call.receiver, call.detached),
       CARRIER,
+      receiverKinds(b, receiver, call.detached),
     );
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    kind === "function" || isOrdinaryObject(kind) ? onObject(kind, r) : boxedBoolean(b, instr, constant(false), r);
-  return b.kindChain(instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
+  return b.answeringProxies.splitKinds(
+    instr,
+    argument,
+    (kind) => IS_OBJECT[kind],
+    onObject,
+    () => (r) => boxedBoolean(b, instr, constant(false), r),
+    result,
+    CARRIER,
+  );
 }
 
 /** (#8589) §20.2.3.6 Function.prototype[@@hasInstance](V): OrdinaryHasInstance(this, V), `false` for a non-callable `this`. */

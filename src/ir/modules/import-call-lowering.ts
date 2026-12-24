@@ -9,6 +9,7 @@
 import type { ts } from "../../ts-api.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { dynamicImportHelper, evaluateModuleHelper } from "../../shared/contracts/dynamic-import-helper.js";
+import type { ModuleType } from "../../shared/contracts/typed-module.js";
 import { IR_DYN_ASYNC_START } from "../../shared/contracts/async-function-helper.js";
 import { emitCoroutineStart } from "../async/generator-closures.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
@@ -16,11 +17,12 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import { irDynamic, irVal, type IrFuncRef, type IrType, type IrValueId } from "../nodes.js";
+import { irBool } from "../numeric/boolean-brand.js";
 import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import { REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorAlways } from "../realm/throw-type-error.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import { emitImportAttributesCheck } from "./import-attributes.js";
+import { emitRequestedModuleType, isText } from "./import-attributes.js";
 
 /** The property of a failed module's state that holds its error. */
 const ERROR = "error";
@@ -41,9 +43,15 @@ export function lowerImportCall<C extends { readonly builder: IrFunctionBuilder 
   return cx.builder.emitCall(importModule, operands, DYNAMIC);
 }
 
-/** A module an `import()` may load, as its function reads it. */
-export interface ImportedModule {
+/** How an `import()` names a module of the program. */
+export interface ModuleNames {
   readonly specifiers: readonly string[];
+  /** Undefined: JavaScript. */
+  readonly type: ModuleType | undefined;
+}
+
+/** A module an `import()` may load, as its function reads it. */
+export interface ImportedModule extends ModuleNames {
   /** The deferred modules its evaluation runs, by their place in the inventory. */
   readonly evaluates: readonly number[];
   readonly namespace: ModuleBindingGlobal;
@@ -62,6 +70,8 @@ export interface DeferredModule {
 /** The `import()` calls of one source. */
 export interface SourceImports {
   readonly modules: readonly ImportedModule[];
+  /** (#9089) The modules the program holds and does not prepare for these calls: to name one is the run-time abort. */
+  readonly unloadable: readonly ModuleNames[];
   readonly takeOptions: boolean;
 }
 
@@ -88,34 +98,54 @@ const PARAMETERS = [
   ["options", DYNAMIC],
 ] as const;
 
-function liftImportCall(host: LiftedFunctionHost, { modules, takeOptions }: SourceImports): IrFuncRef {
-  const load = liftFunction(host, "__load_module", [["specifier", STRING]], [DYNAMIC], (builder, [specifier]) => [
-    loadModule(builder, specifier!, modules),
+/** The type is the empty string for JavaScript. */
+const REQUEST = [
+  ["specifier", STRING],
+  ["type", STRING],
+] as const;
+
+function liftImportCall(host: LiftedFunctionHost, imports: SourceImports): IrFuncRef {
+  const load = liftFunction(host, "__load_module", REQUEST, [DYNAMIC], (builder, [specifier, type]) => [
+    loadModule(builder, specifier!, type!, imports),
   ]);
   const steps = liftFunction(host, "__import_module", PARAMETERS, [DYNAMIC], (builder, [specifier, options]) => {
     builder.setFuncKind("generator");
     emitCoroutineStart(builder);
     const name = builder.emitDynToString(specifier!);
-    if (takeOptions) emitImportAttributesCheck(builder, options!);
+    const type = imports.takeOptions ? emitRequestedModuleType(builder, options!) : builder.emitStringConst("");
     builder.emitGenYield(builder.emitDynUndefined());
-    return [builder.emitCall(load, [name], DYNAMIC)!];
+    return [builder.emitCall(load, [name, type], DYNAMIC)!];
   });
   return liftFunction(host, "__import", PARAMETERS, [DYNAMIC], (builder, args) => [
     builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_START), [builder.emitCall(steps, args, DYNAMIC)!], DYNAMIC)!,
   ]);
 }
 
-/** Evaluate the module `specifier` names and answer its namespace object; a TypeError where the program holds none. */
-function loadModule(builder: IrFunctionBuilder, specifier: IrValueId, modules: readonly ImportedModule[]): IrValueId {
-  for (const { specifiers, evaluates, namespace } of modules)
+/** Evaluate the module a request names and answer its namespace object; a TypeError where the program holds none. */
+function loadModule(
+  builder: IrFunctionBuilder,
+  specifier: IrValueId,
+  requestedType: IrValueId,
+  { modules, unloadable }: SourceImports,
+): IrValueId {
+  const where = ({ specifiers, type }: ModuleNames, answer: () => void): void => {
     for (const text of specifiers) {
-      const cond = builder.emitStringEq(specifier, builder.emitStringConst(text), false);
-      const then = builder.collectBodyInstrs(() => {
-        for (const module of evaluates) builder.emitCall(irRuntimeFuncRef(evaluateModuleHelper(module)), [], null);
-        builder.emitEarlyReturn(builder.emitGlobalGet(namespace.globalRef, namespace.type));
-      });
-      builder.emitIfStmt({ cond, then, else: [] });
+      const cond = builder.emitBinary(
+        "i32.and",
+        isText(builder, specifier, text),
+        isText(builder, requestedType, type ?? ""),
+        irBool(),
+      );
+      builder.emitIfStmt({ cond, then: builder.collectBodyInstrs(answer), else: [] });
     }
+  };
+  for (const module of modules)
+    where(module, () => {
+      for (const evaluated of module.evaluates)
+        builder.emitCall(irRuntimeFuncRef(evaluateModuleHelper(evaluated)), [], null);
+      builder.emitEarlyReturn(builder.emitGlobalGet(module.namespace.globalRef, module.namespace.type));
+    });
+  for (const module of unloadable) where(module, () => void builder.emitIntrinsic("js.value.unsupported", []));
   emitThrowTypeErrorAlways(builder, "Cannot find module", REALM_TYPE_ERROR);
   return builder.emitDynUndefined();
 }

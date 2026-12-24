@@ -724,8 +724,7 @@ describe("#1058 interface array callback coercion", () => {
     expect(exports.test()).toBe(1);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("preserves an InterfaceDeclaration carrier through a Node array and widened handler", async () => {
+  it("preserves an InterfaceDeclaration carrier through a Node array and widened handler", async () => {
     const generated = generateModule(analyzeSource(INTERFACE_DECLARATION_HANDLER_SOURCE, "src/compiler/types.ts"), {
       standalone: true,
     });

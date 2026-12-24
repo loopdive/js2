@@ -87,10 +87,20 @@ export interface FieldDef {
   optional?: true;
 }
 
+/** Prepared strict equality and its linked native String arm. */
+export interface LiteralStringEqualitySlots {
+  readonly strictEq: FuncHandle;
+  readonly equals: FuncHandle;
+  readonly string: TypeHandle;
+  readonly hashedString: TypeHandle;
+}
+
 /** Physical slots owned by Prepared native invocation. Scoped adapters save and restore
  * these slots around calls, including exceptional exits. Unscoped writers publish
  * values for subsequent calls and must retain that effect. */
 export interface InvocationContextSlots {
+  /** The registered native TypeError constructor and its JavaScript exception tag. */
+  typeError?: { construct: FuncHandle; tag: number };
   /** Pure ToBoolean and the interned, non-allocating Boolean constructor. */
   booleanDemand?: { check: FuncHandle; box: FuncHandle };
   globals: readonly [number, number, number];
@@ -102,7 +112,13 @@ export interface InvocationContextSlots {
   sourceMethods?: {
     readonly undefinedGlobal: number;
     readonly dispatchers: readonly { handle: FuncHandle; arity: number }[];
-    readonly targets: readonly { handle: FuncHandle; allocation: TypeHandle; self: TypeHandle; arity: number }[];
+    readonly targets: readonly {
+      handle: FuncHandle;
+      allocation: TypeHandle;
+      self: TypeHandle;
+      arity: number;
+      unitId?: string;
+    }[];
   };
 }
 

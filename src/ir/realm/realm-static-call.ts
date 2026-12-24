@@ -177,10 +177,7 @@ export function lowerRealmConversionCall(
   if (to === "number") return realmToNumber(value, operand, host, numeric);
   const scalar = asVal(b.typeOf(value));
   if (scalar?.kind === "i32" && scalar.boolean === true) return value;
-  const carried = dynamicStoreOperand(value, operand, host, "conversion operand");
-  // ToBoolean is `!!v`: `dyn.truthy` answers an i32, which each negation makes a JS Boolean.
-  const not = (v: IrValueId) => b.emitUnary("i32.eqz", v, irVal({ kind: "i32", boolean: true }));
-  return not(not(b.emitDynTruthy(carried)));
+  return b.emitDynTruthy(dynamicStoreOperand(value, operand, host, "conversion operand"));
 }
 
 /**

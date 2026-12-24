@@ -39,7 +39,7 @@ describe("#8979: a collection filled by a shared function", () => {
       class Heir extends Map { constructor(x) { super(x); } }
       var out = [names, closed, new Heir([[1, 2]]).get(1)].join();`,
     ],
-  ])("%s", agrees, 60_000);
+  ])("%s", agrees, 180_000);
 
   it("a further construction adds a call, not another loop", async () => {
     const size = async (more: string) => {

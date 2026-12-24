@@ -13,7 +13,7 @@ Conformance is measured on the standalone path and auto-updates on every merge t
 
 <!-- AUTO:conformance-standalone-start -->
 
-**standalone (host-free) test262 conformance**: 42,506 / 48,232 (88.1 %)
+**standalone (host-free) test262 conformance**: 42,560 / 48,232 (88.2 %)
 
 <!-- AUTO:conformance-standalone-end -->
 
@@ -143,8 +143,9 @@ The imports a module needs depend on the compile target:
 - **`--target standalone`** (the default) emits pure WasmGC with no imports,
   unless the program evaluates strings at run time. It
   instantiates with `WebAssembly.instantiate(binary, {})` wherever WasmGC is
-  available. JavaScript can pass numbers to its exports and read numbers back
-  (a boolean arrives as 0 or 1); strings, arrays and objects stay inside the module.
+  available. A plain call to an export carries numbers (a boolean arrives as 0 or 1).
+  Strings, arrays and objects cross through the generated `.imports.js` loader, or
+  through `wrapCompiledExports` from `@loopdive/js2/runtime` when you compile from JavaScript.
 - **`--target wasi`** emits WasmGC that reads and writes through WASI Preview 1,
   for runtimes such as Wasmtime.
 - **`--target linear`** emits a linear-memory module without WasmGC.

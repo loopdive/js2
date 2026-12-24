@@ -4,6 +4,7 @@ import * as nodeModule from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
+import type { BuildPreference } from "./shared/contracts/build-preference.js";
 
 // #6478 — must run BEFORE the dynamic import of the compiler bundle below:
 // the cache only helps modules compiled after it is enabled. Namespace import
@@ -81,6 +82,8 @@ Options:
                     aggregate/global escapes fall back, with explicit
                     __arena_reset/__arena_used exports retained). Linear target
                     only.
+  --ir              Compile on the IR path (#8980): fewer wrong answers, but it
+                    refuses some programs and its code can be slower. Off by default.
   --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
                     UTF-8 (literals, JSON, decoder results, ...) as i8-backed
                     Utf8String for a cheaper Component Model boundary. Implies
@@ -112,6 +115,9 @@ Options:
                     is ON by default; this restores the pre-#1950 behaviour.
                     (No-op when binaryen/wasm-opt is unavailable — that path
                     already degrades to a one-line note, never a failure.)
+  --prefer <p>      What to prefer where speed costs size: 'fast' copies more
+                    small functions into their callers, 'compact' runs wasm-opt
+                    -Oz in place of the -O level. Default: a balance.
   --link <ns>       Leave the external namespace <ns> as link-time
                     imports (repeatable) instead of inline-lowering it. Satisfied
                     at instantiation by a preloaded provider module (e.g.
@@ -200,12 +206,14 @@ let hostBridge: "auto" | "always" | "off" = "auto";
 // API keeps its opt-out default (no surprise behaviour change for library
 // users) — only the CLI flips.
 let optimize: boolean | 1 | 2 | 3 | 4 = 3;
+let prefer: BuildPreference | undefined;
 let target: "linear" | "wasi" | "standalone" = "standalone";
 let allocator: "bump" | "arena-reset" | "analysis-stack" | undefined;
 let emitWit = false;
 let witPackageName: string | undefined;
 let quiet = false;
 let utf8Storage = false;
+let ir = false;
 // #1524 — dual-mode strict gate. `undefined` = let the compiler use its
 // default (strict-on under `--target wasi`); `true` / `false` = explicit
 // override from `--no-host-imports` / `--allow-host-imports`.
@@ -258,6 +266,13 @@ for (let i = 0; i < args.length; i++) {
       console.error(`Unknown allocator: ${a} (expected bump, arena-reset, or analysis-stack)`);
       process.exit(1);
     }
+  } else if (arg === "--prefer" || arg.startsWith("--prefer=")) {
+    const value = arg === "--prefer" ? args[++i] : arg.slice("--prefer=".length);
+    if (value !== "fast" && value !== "compact") {
+      console.error(`Unknown preference: ${value} (expected fast or compact)`);
+      process.exit(1);
+    }
+    prefer = value;
   } else if (arg === "--skip-semantic-diagnostics") {
     skipSemanticDiagnostics = true;
   } else if (arg === "--wat") {
@@ -290,6 +305,8 @@ for (let i = 0; i < args.length; i++) {
     quiet = true;
   } else if (arg === "--utf8-storage") {
     utf8Storage = true;
+  } else if (arg === "--ir") {
+    ir = true;
   } else if (arg === "--link" || arg.startsWith("--link=")) {
     // #2783 — general `--link <namespace>` (repeatable): leave `<namespace>::*`
     // as link-time imports for instantiation-time satisfaction instead of
@@ -453,11 +470,13 @@ const name = basename(absInput).replace(/\.(ts|mts|cts|js|mjs|cjs)$/i, "");
 const dir = outDir ? resolve(outDir) : process.cwd();
 
 const compileOptions = {
-  ...(optimize ? { optimize } : {}),
+  optimize,
+  ...(prefer ? { prefer } : {}),
   target,
   ...(allocator ? { allocator } : {}),
   ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
   ...(utf8Storage ? { utf8Storage: true } : {}),
+  ...(ir ? { ir: true } : {}),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),

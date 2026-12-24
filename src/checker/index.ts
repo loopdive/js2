@@ -14,7 +14,8 @@ import { DTS_ENTRY_DECLS_NAME } from "./dts-entrypoint-seeds.js";
 import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } from "./js-collection-inference.js";
 import { buildModuleDecls } from "./node-capability-map.js";
 import { bindRequireResultsAsVariables } from "./ordinary-require.js";
-import { withDeclaredNumbers } from "./declared-numbers.js";
+import { withDeclaredTypes } from "./declared-types.js";
+import type { ProvenDeclaration } from "../shared/proven-types.js";
 import { inEvaluationOrder } from "./evaluation-order.js";
 import { withFixedWidthTypes } from "./fixed-width-types.js";
 import { programTypeChecker } from "./program-type-checker.js";
@@ -389,8 +390,12 @@ export interface AnalyzeOptions {
   allowJs?: boolean;
   /** Skip semantic diagnostics collection (faster — checker still available for type queries) */
   skipSemanticDiagnostics?: boolean;
-  /** (#8886) The parameters of a graph's files that surely hold numbers; the result's checker types them so. */
-  numberParameters?: (checker: ts.TypeChecker, sources: readonly ts.SourceFile[]) => readonly ts.ParameterDeclaration[];
+  /** (#8886, #9065) What a graph's parameters and results surely hold; the result's checker types them so. */
+  provenTypes?: (
+    checker: ts.TypeChecker,
+    sources: readonly ts.SourceFile[],
+    entry: ts.SourceFile,
+  ) => readonly ProvenDeclaration[];
   /** (#8930) Annotations such as `: i32`, by an alias `type i32 = number`, convert what is stored under them. */
   fixedWidthTypes?: boolean;
   /**
@@ -473,6 +478,8 @@ export interface AnalyzeOptions {
    * disk to read.
    */
   tsconfig?: string | false;
+  /** Text appended to the entry file as it is read (`analyzeFiles` only): the value bridge (#8932). */
+  entrySuffix?: string;
   /**
    * (#7667) Parse the program's sources without their JSDoc. In a JavaScript file the checker reads a tag as a type
    * annotation (a parameter's, a result's, a binding's, and through them the contextual type of every value that
@@ -1222,7 +1229,7 @@ export function analyzeMultiSource(
     resolveModuleNameLiterals(moduleLiterals, containingFile) {
       return moduleLiterals.map((literal) => ({
         resolvedModule: resolveMultiFileModule(
-          literal.text,
+          literal,
           containingFile,
           normalizedFiles,
           bareSpecifierLookup,
@@ -1282,8 +1289,8 @@ export function analyzeMultiSource(
         ?.resolvedFileName,
   );
 
-  const numbers = analyzeOptions?.numberParameters?.(programTypeChecker(program), userSourceFiles) ?? [];
-  const declared = withDeclaredNumbers(program, compilerHost, numbers);
+  const proven = analyzeOptions?.provenTypes?.(programTypeChecker(program), userSourceFiles, entrySourceFile) ?? [];
+  const declared = withDeclaredTypes(program, compilerHost, proven);
   return {
     sourceFiles: userSourceFiles,
     entryFile: entrySourceFile,
@@ -1430,7 +1437,17 @@ export function analyzeFiles(entryPath: string, analyzeOptions?: AnalyzeOptions)
     compilerOptions.checkJs = true;
   }
 
-  const program = ts.createProgram([resolvedEntry], compilerOptions);
+  const host = ts.createCompilerHost(compilerOptions);
+  if (analyzeOptions?.entrySuffix) {
+    const readFile = host.readFile;
+    host.readFile = (fileName) => {
+      const text = readFile(fileName);
+      return text !== undefined && pathMod.resolve(fileName) === resolvedEntry
+        ? text + analyzeOptions.entrySuffix
+        : text;
+    };
+  }
+  const program = ts.createProgram([resolvedEntry], compilerOptions, host);
   const checker = traceTs5Checker(programTypeChecker(program));
 
   const syntacticDiagnostics = program.getSyntacticDiagnostics();

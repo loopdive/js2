@@ -10,16 +10,17 @@ import { canonicalTypes } from "./canonical-gc-types.js";
 import { freeName } from "./function-names.js";
 import { guardSourceEntries } from "./guarded-prototype-methods.js";
 import { planInvocationContext } from "./invocation-context-plan.js";
+import type { CallTargetPlan } from "./call-target-profile.js";
 import { contextFields, extendSignature, selectedFields } from "./invocation-families.js";
 
 /** Apply only to the closed projection produced by internalGcCarriers: of its exports, only those JavaScript alone
  * reads (`javaScriptExports`) may hold a reference. */
 export function liftInvocationContext<
   M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
->(mod: M): M {
+>(mod: M, profile?: CallTargetPlan): M {
   const slots = mod.invocationContext;
   if (!slots) return mod;
-  const plan = planInvocationContext(mod, slots);
+  const plan = planInvocationContext(mod, slots, profile);
   if (!plan || !plan.functionMasks.some(Boolean)) return mod;
   const { entries, privateMask, local, functionMasks, typeMasks, semanticTypeMasks, carriers } = plan;
   const signature = physicalFunctionSignatures(entries, "expected invocation function signature");
@@ -103,8 +104,9 @@ export function liftInvocationContext<
             }
             break;
           case "function.call":
+          case "function.tail_call":
           case "call_indirect": {
-            const callee = op.op === "function.call" ? op.type : op.typeIdx;
+            const callee = "type" in op ? op.type : op.typeIdx;
             const need = typeMasks[callee]!;
             if (!need) break;
             // Stack order: original operands, target. Spill only the target.

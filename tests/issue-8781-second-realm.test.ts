@@ -207,7 +207,8 @@ out = hit + "," + a.length;`,
     "stops at the named row a copy does not model",
     async () => {
       const result = await compileAfterRpc(
-        `${PRELUDE}\nvar other = $262.createRealm().global;\nother.parseInt("1");`,
+        // A composed name, which the survey of member names misses (`globalNamesByKey`), so the copy does not store it.
+        `${PRELUDE}\nvar other = $262.createRealm().global;\nother["Ma" + "p"];`,
         runnerOptions(),
       );
       const { exports } = instantiatePreparedArtifact(result).instance;
@@ -226,15 +227,19 @@ out = hit + "," + a.length;`,
   );
 
   it(
-    "keeps the Script's declarations off a copy's global object",
+    "keeps the Script's declarations off a copy's global object, which lists its own names",
     async () => {
       // A fresh realm's global object has no enumerable property (§19). Not node's answer: in a worker started with
       // `--expose-gc` each context has an enumerable `gc`.
       await agreesWithNode(
-        `${PRELUDE}\n${OTHER}var names = [];\nfor (var k in other) names.push(k);\nout = Object.keys(other).join() + ";" + names.join();`,
+        `${PRELUDE}\n${OTHER}var names = [];\nfor (var k in other) names.push(k);\nout = Object.keys(other).join() + ";" + names.join();
+var own = other.Object.getOwnPropertyNames(other);
+out += ";" + [own.indexOf("Array") >= 0, own.indexOf("out") < 0, own.indexOf("other") < 0].join();
+var arrayNames = Object.getOwnPropertyNames(other.Array.prototype);
+out += "," + (arrayNames.join() === Object.getOwnPropertyNames(Array.prototype).join());`,
         true,
         runnerOptions(),
-        () => ";",
+        () => ";;true,true,true,true",
       );
     },
     SLOW,
@@ -244,14 +249,11 @@ out = hit + "," + a.length;`,
     "stops where another realm's object may lack a key, and at a name the realm does not store",
     async () => {
       const stops: readonly (readonly [string, string])[] = [
+        // (#9011) Each realm answers the names of its own global object from its key table, which no other realm reads.
         ["out = Object.getOwnPropertyNames(other).length;", OTHER_GLOBAL_OBJECT],
         ["out = typeof Object.getOwnPropertyDescriptor(other, 'out');", OTHER_GLOBAL_OBJECT],
         ["Object.defineProperty(other, 'out', { value: 1 });", OTHER_GLOBAL_OBJECT],
         ["out = Object.keys(Object.assign({}, other)).length;", OTHER_GLOBAL_OBJECT],
-        [
-          "out = Object.getOwnPropertyNames(other.Array.prototype).length;",
-          "native-realm:builtins:unmodelled:%Array.prototype%:realm-1",
-        ],
         [
           "out = Object.getOwnPropertyNames(other.Object.prototype).length;",
           "realm-copies:partial-receiver-of-another-realm",

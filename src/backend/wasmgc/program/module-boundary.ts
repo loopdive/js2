@@ -17,8 +17,8 @@
 // body only when rebuilding it from the functions it calls gives the same instructions.
 import { walkInstructionDag, walkInstructions } from "../../../wasm/model/instruction-walk.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   ExportableReservation,
   FunctionReservation,
