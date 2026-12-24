@@ -13808,6 +13808,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/filling-array-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/index-operation-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
