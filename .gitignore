@@ -190,3 +190,5 @@ examples/native-messaging/node-fs.wasm
 .claude-sessions/
 tests/dogfood/.react-dom-upstream-suite-impl/
 tests/dogfood/.react-dom-upstream-suite-project/
+.ir-measurement-download/
+.ir-measurements-known.json
