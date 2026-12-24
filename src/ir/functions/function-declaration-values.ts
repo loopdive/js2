@@ -22,8 +22,8 @@ import { readsAmbientThisGlobal } from "../../shared/body-references-own-this.js
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
-import { suspendsAtAwait } from "../async/generator-selection.js";
 import { isModuleInitDefaultExport } from "../modules/module-init.js";
+import { isFunctionConstructor } from "../../shared/new-target-reads.js";
 import { withBodyReferenceSymbol } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { IR_DYN_CALL_BOX_FN } from "../../shared/contracts/dynamic-call-helpers.js";
@@ -40,7 +40,8 @@ import { irDynamic, type IrClosureSignature, type IrType, type IrValueId } from 
 import { IrUnsupportedError } from "../outcomes.js";
 import { hasCountedArguments } from "./counted-arguments.js";
 import { emitFunctionObjectInit, type FunctionObjectName } from "./function-object-lowering.js";
-import { isGeneratorDeclaration } from "../async/generator-selection.js";
+import { isAsyncFunction, isGeneratorDeclaration, suspendsAtAwait } from "../async/generator-selection.js";
+import { syntacticAnnotation } from "./effective-type-annotations.js";
 import { materializesStableArguments } from "../analysis/ast-scope.js";
 import type { IrModuleInitBindingIntent, IrModuleInitPlan } from "../program/startup.js";
 import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "../planning-identity.js";
@@ -104,10 +105,10 @@ export function exportsCarriers(declaration: ts.Declaration, program: CarrierExp
 
 /**
  * (#7829, #7833) Whether the program's export of a function declaration is its function value: under the
- * carrier-export projection, a synchronous entry declaration without a primitive signature (`primitiveSignature`),
- * which no function export presents. Its export is its home, a global of the dynamic carrier. A declaration with one
- * keeps its direct function export. An async one keeps the presentation's Promise branch: a home carries no async
- * function's value (its trampoline would box an AsyncGenerator or a Promise of a dynamic fulfillment).
+ * carrier-export projection, an entry declaration without a primitive signature (`primitiveSignature`), which
+ * no function export presents. Its export is its home, a global of the dynamic carrier. A declaration with one keeps its
+ * direct function export, (#8900) and an async function with a written result its typed contract (`keepsTypedAsyncContract`),
+ * whose call answers no promise object a home could carry.
  */
 export function exportsAsValue(
   checker: ts.TypeChecker,
@@ -116,7 +117,7 @@ export function exportsAsValue(
 ): boolean {
   return (
     exportsCarriers(declaration, program) &&
-    (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) === 0 &&
+    !(isAsyncFunction(declaration) && syntacticAnnotation(declaration) !== undefined) &&
     primitiveSignature(checker, declaration) === undefined
   );
 }
@@ -188,14 +189,12 @@ export function declarationsReadAsValues(
   const modules = startupSources.every(ts.isExternalModule);
   if (multiple && !modules) return [];
   const supportsModuleHome = (declaration: ts.FunctionDeclaration): boolean =>
-    canHaveHome(declaration) &&
-    !declaration.asteriskToken &&
-    (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) === 0;
+    canHaveHome(declaration) && isFunctionConstructor(declaration);
   // (#8151) An entry that builds its arguments object reads its function object, the object's `callee`. Its home is
   // optional: a declaration that could have none (`declarationValues` would refuse it) keeps its body's refusal.
   const buildsArgumentsWithHome = (declaration: ts.FunctionDeclaration): boolean =>
     materializesStableArguments(declaration, true) &&
-    supportsModuleHome(declaration) &&
+    canHaveHome(declaration) &&
     !hasSecondDeclaration(checker, declaration);
   const read = new Set<ts.Declaration>(startupSources.filter((source) => namespaces.has(source)));
   const called = new Set<ts.Declaration>();

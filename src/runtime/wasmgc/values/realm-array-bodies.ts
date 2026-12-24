@@ -307,8 +307,6 @@ const defineElement = (d: RealmArrayOperands): NeutralInstr => ({
       i32(1),
       { op: "return" },
     ]),
-    get(L.obj),
-    call(d.dense.expose),
   ],
 });
 
@@ -326,8 +324,6 @@ const setLengthOfDense = (d: RealmArrayOperands): NeutralInstr => ({
     { op: "f64.le" },
     { op: "i32.and" },
     ifEmpty([...setDenseLength(d.dense, L, [get(L.newLength), { op: "i32.trunc_f64_u" }]), i32(1), { op: "return" }]),
-    get(L.obj),
-    call(d.dense.expose),
   ],
 });
 
@@ -538,6 +534,8 @@ function arraySetLength(d: RealmArrayOperands): NeutralInstr[] {
     ...lengthToNumber(d),
     ...requireArrayLength(d, L.newLength),
     setLengthOfDense(d),
+    get(L.obj),
+    call(d.dense.expose),
     ...lengthRejection(d, true),
     get(L.newLength),
     ...lengthOf(d, L.lengthEntry),
@@ -634,7 +632,7 @@ export function buildArrayDefineDefinition(d: RealmArrayOperands): Definition {
       tee(L.index),
       { op: "i64.const", value: 0n },
       { op: "i64.ge_s" },
-      ifEmpty([defineElement(d)]),
+      ifEmpty([defineElement(d), get(L.obj), call(d.dense.expose)]),
       get(L.obj),
       ...d.lengthKey,
       call(d.findOwn),

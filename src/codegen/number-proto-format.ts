@@ -40,9 +40,6 @@ import { buildThrowJsErrorInstrs } from "./js-errors.js";
 import { emitBrandCheckTypeError } from "./native-proto.js";
 import { emitNativeNumberFormat } from "./number-format-native.js";
 
-/** The §21.1.3.5 members this module can answer. */
-export type NumberProtoFormatMember = "toPrecision";
-
 export function emitNumberProtoFormatBody(ctx: CodegenContext, fctx: FunctionContext, member: string): ValType | null {
   if (member !== "toPrecision") return null;
 
