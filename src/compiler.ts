@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { withSplitVariables } from "./checker/js-retyped-variables.js";
+import { publishPlainNumberExports } from "./value-bridge-exports.js";
+import { valueBridgePrelude } from "./value-bridge-prelude.js";
 import { ts } from "./ts-api.js";
 import { isLibrarySource } from "./ir/realm-library/program-parts.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
@@ -1350,6 +1352,7 @@ function finalizePipelineModule(
   const targetEnvironment = targetProfile.environment;
   // The steps below rewrite function bodies in place; ledger-owned bodies stay locked.
   const mod = releaseOwnedFunctions(emitted);
+  publishPlainNumberExports(mod.exports);
 
   // Step 2b: Apply C ABI transformations if requested (linear target only).
   let cHeader: string | undefined;
@@ -1658,7 +1661,9 @@ export async function compileSource(
   // entry point (compileSourceSync) is preserved for callers that cannot be
   // async — notably the JS `eval` host shim in runtime-eval.ts, which never
   // optimizes.
-  const result = compileSourceSync(source, withDefaultIrCompileRoute(options, "compile"), languageService);
+  const result = compileSingleSource(source, withDefaultIrCompileRoute(options, "compile"), languageService, {
+    valueBridge: true,
+  });
 
   return applyOptimize(result, options);
 }
@@ -1682,15 +1687,22 @@ export function compileSourceSync(
   /** Optional persistent language service for incremental compilation */
   languageService?: IncrementalLanguageService,
 ): CompileResult {
-  return compileSingleSource(source, options, languageService, false);
+  return compileSingleSource(source, options, languageService, {});
 }
 
-/** `compileSourceSync`'s body; `relocatableObject` is the internal `compileToObject` route (#8082). */
+interface SingleSourceRoute {
+  /** The internal `compileToObject` route (#8082). */
+  readonly relocatableObject?: boolean;
+  /** Append the value bridge when an export's signature needs it (#8932). */
+  readonly valueBridge?: boolean;
+}
+
+/** `compileSourceSync`'s body. */
 function compileSingleSource(
   source: string,
   options: CompileOptions,
   languageService: IncrementalLanguageService | undefined,
-  relocatableObject: boolean,
+  route: SingleSourceRoute,
 ): CompileResult {
   // Reset compile-expression recursion depth counter for this compilation unit.
   // Without this, the depth accumulates across compilations in the same process
@@ -1942,6 +1954,16 @@ function compileSingleSource(
       ? collectDtsEntrypointSeeds(ast.program.getSourceFile(DTS_ENTRY_DECLS_NAME), ast.sourceFile)
       : undefined;
 
+  const bridge = route.valueBridge
+    ? valueBridgePrelude(options, {
+        entryFile: ast.sourceFile,
+        checker: ast.checker,
+        sourceFiles: [ast.sourceFile],
+        claims: dtsSeeds,
+      })
+    : undefined;
+  if (bridge) return compileSingleSource(source + bridge, options, languageService, { ...route, valueBridge: false });
+
   // #1927 — everything from ES early-error detection through emit is shared.
   // This single-source path runs the full rewrite prologue and threads its data
   // into codegen; the synchronous eval contract stops before wasm-opt.
@@ -1969,7 +1991,7 @@ function compileSingleSource(
     // relies on it). The multi paths keep the allowJs-dependency skip.
     runEarlyErrorsOnAllowJs: true,
     options,
-    relocatableObject,
+    relocatableObject: route.relocatableObject,
   });
   return finalizeSingleSourceIrTelemetry(result, ast.sourceFile, source, positionMap);
 }
@@ -1979,7 +2001,9 @@ function compileSingleSource(
  * same pipeline, encoded with relocations (#8082).
  */
 export function compileToObjectSource(source: string, options: CompileOptions = {}): ObjectCompileResult {
-  const { success, binary, errors } = compileSingleSource(source, { ...options, emitWat: false }, undefined, true);
+  const { success, binary, errors } = compileSingleSource(source, { ...options, emitWat: false }, undefined, {
+    relocatableObject: true,
+  });
   return { object: success ? binary : new Uint8Array(0), success, errors };
 }
 
@@ -2034,6 +2058,10 @@ export async function compileMultiSource(
   profileCount("program-files", multiAst.program.getSourceFiles().length);
 
   if (collectMultiDiagnostics(multiAst, options, errors)) return failResult(errors);
+
+  const bridge = valueBridgePrelude(options, multiAst);
+  const bridged = bridge && { ...files, [entryFile]: files[entryFile] + bridge };
+  if (bridged) return compileMultiSource(bridged, entryFile, options, projectService, projectResolutions);
 
   // #1927 — early-errors / safe / hardened validation + codegen + emit are the
   // shared pipeline core (runPipeline). The multi path runs hardened mode now
@@ -2173,7 +2201,12 @@ function collectMultiDiagnostics(
  * Uses ts.createProgram with real filesystem access -- TypeScript resolves
  * all imports automatically via standard module resolution.
  */
-export async function compileFilesSource(entryPath: string, options: CompileOptions = {}): Promise<CompileResult> {
+export async function compileFilesSource(
+  entryPath: string,
+  options: CompileOptions = {},
+  /** The value bridge, once a first analysis found that the entry needs it (#8932). */
+  entrySuffix = "",
+): Promise<CompileResult> {
   const errors: CompileError[] = [];
 
   // #1927 — NOTE: unlike compileMultiSource, this path does NOT apply
@@ -2189,12 +2222,16 @@ export async function compileFilesSource(entryPath: string, options: CompileOpti
     // #4452 — tsconfig discovery / opt-out. Omitted when unset so the
     // default (search upward from the entry) stays the analyzer's own.
     ...(options.tsconfig !== undefined ? { tsconfig: options.tsconfig } : {}),
+    entrySuffix,
   });
 
   // #6794 — the SAME gate as compileMulti: tolerated syntax codes, and the
   // allowJs entry-only / no-semantic-bail policy. This path used to fail a JS
   // project on sloppy octals or decorators that compileProject accepts.
   if (collectMultiDiagnostics(multiAst, options, errors)) return failResult(errors);
+
+  const bridge = valueBridgePrelude(options, multiAst);
+  if (bridge) return compileFilesSource(entryPath, options, bridge);
 
   // #1927 — early-errors / safe / hardened validation + codegen + emit are the
   // shared pipeline core (runPipeline). This path gains hardened-mode parity

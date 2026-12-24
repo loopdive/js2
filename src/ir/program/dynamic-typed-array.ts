@@ -36,6 +36,7 @@ import {
 import { i32Const, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
+import { whereTypedArrayElement } from "./typed-array-element-keys.js";
 
 /**
  * InitializeTypedArrayFromList / FromArrayLike (§23.2.5.1.4-5) of `source`: a TypedArray of its length, then each
@@ -214,11 +215,5 @@ export function typedArrayElementWrite(
       b.branch(typed, writeAt(name.index), ordinary, result, BOOLEAN),
     ];
   }
-  const [index, ordinaryKey, element] = [b.fresh(), b.fresh(), b.fresh()];
-  return [
-    realmCall("js.object.typed-array-key", [object, name.key], index),
-    numberConst(-2, ordinaryKey),
-    { kind: "binary", op: "f64.gt", lhs: index, rhs: ordinaryKey, result: element, resultType: BOOLEAN },
-    b.branch(element, writeAt(index), ordinary, result, BOOLEAN),
-  ];
+  return whereTypedArrayElement(b, object, { key: name.key, known: undefined }, writeAt, ordinary, BOOLEAN)(result);
 }

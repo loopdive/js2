@@ -5,6 +5,7 @@ import { CREATE_DATA_PROPERTY as DATA } from "./source-object-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, ifArrayBrand } from "./ordinary-object-descriptor-common.js";
 import { kernelGetInto } from "./kernel-get-body.js";
 import { abortOnProxy, type ProxyOperand } from "./proxy-realm-bodies.js";
+import { OWN_ELEMENT } from "./realm-typed-array-access.js";
 import type { BuiltinFunctionPrototypeOperands as Runtime } from "./builtin-function-prototype-bodies.js";
 
 const ext: ValType = { kind: "externref" },
@@ -96,6 +97,8 @@ export interface ReviverBodies extends ProxyOperand {
   readonly deleteOwn: number;
   readonly ownDescriptor: number;
   readonly isExtensible: number;
+  /** (#8902) Where the realm holds TypedArrays: [[GetOwnProperty]] of an element (`buildOwnElementDefinition`). */
+  readonly ownElement?: number;
 }
 const isObject = (b: ReviverBodies, local: number): NeutralInstr[] => [
   get(local),
@@ -112,6 +115,14 @@ const arrayTest = (b: ReviverBodies, local: number, yes: NeutralInstr[], no: Neu
   { op: "object.is", type: b.k.objectTypeIdx },
   iff(ifArrayBrand(b.k.objectTypeIdx, [get(local)], { kind: "empty" }, yes, no), no),
 ];
+
+/** Get(holder, key) into `value`, the holder no proxy. */
+function readMember(b: ReviverBodies, holder: number, key: number, value: number): NeutralInstr[] {
+  const ordinary = kernelGetInto(b.read, [get(holder), get(key), get(holder)], value);
+  if (b.ownElement === undefined) return ordinary;
+  const isOrdinary: NeutralInstr[] = [c(OWN_ELEMENT.ordinary), { op: "i32.eq" }];
+  return [get(holder), get(key), call(b.ownElement), set(value), ...isOrdinary, iff(ordinary)];
+}
 
 /** CreateDataProperty returns false for nonconfigurable slots or a nonextensible
  * receiver. Internalize ignores that Boolean, while accessors' abrupt completions propagate. */
@@ -138,7 +149,24 @@ function applyRevived(b: ReviverBodies): Body {
       set(word),
       iff(
         [get(word), c(flags.configurable), { op: "i32.and" }, { op: "i32.eqz" }, iff([{ op: "return" }])],
-        [get(owner), call(b.isExtensible), { op: "i32.eqz" }, iff([{ op: "return" }])],
+        [
+          get(owner),
+          call(b.isExtensible),
+          { op: "i32.eqz" },
+          iff([{ op: "return" }]),
+          // An element that a callback's detach took away stays absent.
+          ...(b.ownElement === undefined
+            ? []
+            : [
+                get(owner),
+                get(key),
+                call(b.ownElement),
+                drop,
+                c(OWN_ELEMENT.absent),
+                { op: "i32.eq" } as const,
+                iff([{ op: "return" }]),
+              ]),
+        ],
       ),
       ...arrayTest(
         b,
@@ -229,7 +257,7 @@ function internalize(b: ReviverBodies): Body {
       loc("length", i32),
     ],
     body: [
-      ...kernelGetInto(b.read, [get(holder), get(key), get(holder)], value),
+      ...readMember(b, holder, key, value),
       c(0),
       call(b.create),
       set(context),
