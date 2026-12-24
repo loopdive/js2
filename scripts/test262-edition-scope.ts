@@ -27,9 +27,13 @@
  * a pass -> compile_timeout is listed and watched, not gated, until it repeats
  * (scripts/lib/test262-timeout-watch.mjs).
  *
+ *   add-gated --results <jsonl> --meta <scope.json> --gated-dir <dir> --test262 <root>
+ *           add the queue's rows of the same commit to a `rest` run, which makes it a full one (#9061)
+ *
  * Scopes (#8864):
  *   current     the edition the site shows fresh
  *   gated       what the merge queue measures: every edition through `gatedThrough`
+ *   rest        everything the runner discovers that is not gated (#9061)
  *   protected   every other test that ever passed, measured after the merge
  *               (TEST262_EVERGREEN_FILE, written by scripts/test262-evergreen.ts)
  *   completed   the legacy lane's finished editions
@@ -142,6 +146,11 @@ export function gatedScope(label: string, gatedYear: number): Scope {
   return { label, includes: (_file, year) => isGated(year, gatedYear) };
 }
 
+/** What the merge queue does not measure: with a gated measurement of the same commit, the whole corpus (#9061). */
+export function restScope(gatedYear: number): Scope {
+  return { label: "ungated editions", includes: (_file, year) => !isGated(year, gatedYear) };
+}
+
 /** What the merge queue does not measure but must not lose. */
 export function protectedScope(gatedYear: number, evergreen: ReadonlySet<string>): Scope {
   return {
@@ -196,12 +205,14 @@ export function completedRuleStatuses(
 }
 
 export function readScope(editions: string | undefined): Scope {
-  if (editions === undefined || editions === "current" || editions === "gated" || editions === "protected") {
+  if (editions === undefined || ["current", "gated", "rest", "protected"].includes(editions)) {
     const { edition, year, gatedYear } = readCurrentEdition();
+    if (editions === "rest") return restScope(gatedYear);
     if (editions === "protected") return protectedScope(gatedYear, readEvergreen());
     return editions === "gated" ? gatedScope(edition, gatedYear) : editionScope(edition, [year]);
   }
-  if (editions !== "completed") usage(`--editions must be current, gated, protected or completed, not ${editions}`);
+  if (editions !== "completed")
+    usage(`--editions must be current, gated, rest, protected or completed, not ${editions}`);
   const years = readCompletedYears();
   return editionScope(years.map((y) => `ES${y}`).join("+"), years);
 }
@@ -882,6 +893,45 @@ function cmdOverride(args: string[]): void {
   console.log(`override: ${recheck.length} re-checked row(s) replaced in ${results}`);
 }
 
+/**
+ * #9061: the rows of a full run that measured only `rest`, completed with the queue's measurement of the same
+ * commit. Throws when the two are not halves of one corpus.
+ */
+export function addGatedRows(
+  rest: { rows: readonly unknown[]; meta: ScopeMeta },
+  gated: { rows: readonly unknown[]; meta: ScopeMeta; paths: ReadonlySet<string> },
+): unknown[] {
+  for (const key of ["sourceSha", "test262Sha", "evalEngine", "compilerPath", "target"] as const)
+    if (gated.meta[key] !== rest.meta[key])
+      throw new Error(`the queue's measurement has ${key} ${gated.meta[key]}, this run ${rest.meta[key]}`);
+  const measured = statusesOf(gated.rows);
+  const missing = [...gated.paths].filter((file) => !measured.has(file));
+  const foreign = [...measured.keys()].filter((file) => !gated.paths.has(file));
+  if (missing.length + foreign.length > 0 || measured.size !== gated.rows.length)
+    throw new Error(
+      `the queue's measurement is not the gated scope: ${missing.length} tests missing, ${foreign.length} foreign, ` +
+        `${gated.rows.length} rows for ${measured.size} tests`,
+    );
+  return [...rest.rows, ...gated.rows];
+}
+
+function cmdAddGated(args: string[]): void {
+  const results = required(args, "--results");
+  const dir = required(args, "--gated-dir");
+  const readMeta = (path: string): ScopeMeta => JSON.parse(readFileSync(path, "utf-8"));
+  const gated = readRows(join(dir, "results.jsonl"));
+  const rows = addGatedRows(
+    { rows: readRows(results), meta: readMeta(required(args, "--meta")) },
+    {
+      rows: gated,
+      meta: readMeta(join(dir, "scope.json")),
+      paths: new Set(scopePaths(required(args, "--test262"), readScope("gated"))),
+    },
+  );
+  writeFileSync(results, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  console.log(`added ${gated.length} rows of the merge queue's measurement: ${rows.length} rows`);
+}
+
 function cmdMeta(args: string[]): void {
   const scope = required(args, "--scope");
   if (scope !== "edition" && scope !== "full") usage(`--scope must be edition or full, not ${scope}`);
@@ -909,7 +959,8 @@ function main(): void {
   else if (command === "report") cmdReport(args);
   else if (command === "candidates") cmdCandidates(args);
   else if (command === "override") cmdOverride(args);
-  else usage("usage: test262-edition-scope.ts paths|meta|fetch-baseline|report|candidates|override …");
+  else if (command === "add-gated") cmdAddGated(args);
+  else usage("usage: test262-edition-scope.ts paths|meta|fetch-baseline|report|candidates|override|add-gated …");
 }
 
 const invokedDirectly = (() => {
