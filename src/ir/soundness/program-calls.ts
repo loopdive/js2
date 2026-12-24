@@ -1,0 +1,67 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#9019) What the calls of a program pass for a parameter of a function, a method or a constructor. */
+import type { TypeOracle } from "../../checker/oracle.js";
+import { isTypePosition } from "../../shared/binding-writes.js";
+import { forEachChild, ts } from "../../ts-api.js";
+import { type CallsInSight, passedArguments } from "../functions/calls-in-sight.js";
+import type { ProgramStores } from "./program-stores.js";
+
+type Call = ts.CallExpression | ts.NewExpression;
+
+/** Answers what the program passes for a parameter, or `undefined` where a call is not known, or passes nothing. */
+export type PassedValues = (parameter: ts.ParameterDeclaration) => readonly ts.Expression[] | undefined;
+
+export function passedValues(
+  sources: readonly ts.SourceFile[],
+  oracle: TypeOracle,
+  stores: ProgramStores,
+  functions: CallsInSight,
+): PassedValues {
+  const constructions = constructionsInSight(sources, oracle);
+  const callsOf = (member: ts.SignatureDeclaration): readonly Call[] | undefined => {
+    if (ts.isMethodDeclaration(member) && ts.isIdentifier(member.name)) return stores.callsOf(member.name.text);
+    return ts.isConstructorDeclaration(member) ? constructions.get(member.parent) : undefined;
+  };
+  return (parameter) => {
+    const fn = parameter.parent;
+    if (ts.isFunctionDeclaration(fn)) return passedArguments(parameter, functions);
+    const index = fn.parameters.filter(({ name }) => name.getText() !== "this").indexOf(parameter);
+    const passed = callsOf(fn)?.map(({ arguments: args }) =>
+      args?.some(ts.isSpreadElement) ? undefined : args?.[index],
+    );
+    return passed?.every((argument) => argument !== undefined) ? (passed as ts.Expression[]) : undefined;
+  };
+}
+
+/** Every `new C(…)`, for the classes that the program names for nothing else. One that is extended is a value. */
+function constructionsInSight(
+  sources: readonly ts.SourceFile[],
+  oracle: TypeOracle,
+): ReadonlyMap<ts.Node, readonly ts.NewExpression[]> {
+  const found = new Map<ts.Node, ts.NewExpression[]>();
+  const usedAsValues = new Set<ts.Node>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isClassDeclaration(node)) {
+      if (!found.has(node)) found.set(node, []);
+      // Another file may do anything with it, by a name of its own or through a namespace.
+      if (node.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)) usedAsValues.add(node);
+    }
+    if (
+      ts.isIdentifier(node) &&
+      !isTypePosition(node) &&
+      !(ts.isClassDeclaration(node.parent) && node.parent.name === node)
+    ) {
+      const declaration = oracle.aliasedValueDeclarationOf(node);
+      if (declaration && ts.isClassDeclaration(declaration)) {
+        const { parent } = node;
+        if (ts.isNewExpression(parent) && parent.expression === node)
+          found.set(declaration, [...(found.get(declaration) ?? []), parent]);
+        else usedAsValues.add(declaration);
+      }
+    }
+    forEachChild(node, visit);
+  };
+  sources.forEach((source) => visit(source));
+  for (const declaration of usedAsValues) found.delete(declaration);
+  return found;
+}

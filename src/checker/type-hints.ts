@@ -9,7 +9,19 @@ import { unwrapTypeErasedExpression } from "../shared/transparent-expressions.js
 import { forEachChild, ts } from "../ts-api.js";
 import { planFixedWidthTypes } from "./fixed-width-types.js";
 import { appendHostEntries, dropReplacedExports, hostFunctions } from "./host-functions.js";
-import { keyOf, replaceChild, SourceEdits } from "./source-edits.js";
+import { checkerOracleOf, type TypeOracle } from "./oracle.js";
+import { HOLE, keyOf, replaceChild, SourceEdits } from "./source-edits.js";
+
+/** (#9019) What a program that opts in relies on: annotations that are right, and reads converted to their type. */
+export type TypeTrust = (
+  program: ts.Program,
+  sources: readonly ts.SourceFile[],
+  oracle: TypeOracle,
+) => {
+  readonly annotations: ReadonlySet<ts.Node>;
+  readonly converted: ReadonlyMap<ts.Expression, keyof typeof CONVERSIONS>;
+};
+const CONVERSIONS = { number: `+(${HOLE})`, boolean: `!!(${HOLE})` } as const;
 
 /**
  * `program` without its hints and with the conversions of its fixed-width types (#8930), and an error at each place that
@@ -20,6 +32,7 @@ export function withoutTypeHints(
   entry: string,
   host: ts.CompilerHost,
   parse: (source: ts.SourceFile) => ts.SourceFile,
+  trust: TypeTrust | undefined,
 ): { readonly program: ts.Program; readonly refusals: readonly ts.Diagnostic[] } {
   const checker = program.getTypeChecker();
   const sources = program.getSourceFiles().filter((source) => !source.isDeclarationFile);
@@ -27,16 +40,22 @@ export function withoutTypeHints(
   const edited = new Map<string, ts.SourceFile>();
   const entrySource = program.getSourceFile(entry)!;
   const called = isTypeScript(entrySource) ? hostFunctions(checker, entrySource, sources) : { typed: [], entries: [] };
+  const trusted = trust?.(program, sources, checkerOracleOf(checker));
+  const trustedKeys = new Map(sources.map((source) => [source, new Set<string>()]));
+  for (const type of trusted?.annotations ?? []) trustedKeys.get(type.getSourceFile())!.add(keyOf(type));
   for (const source of sources) {
     const edits = planned.get(source) ?? new SourceEdits();
     if (isTypeScript(source)) for (const node of erasedModuleSyntax(checker, source)) edits.add(node, { kind: "drop" });
+    for (const [value, type] of trusted?.converted ?? [])
+      if (value.getSourceFile() === source) edits.add(value, { kind: "expression", text: CONVERSIONS[type] });
     if (source === entrySource) dropReplacedExports(source, called, edits);
     if (!isTypeScript(source) && edits.size === 0) continue;
     const fresh = parse(source);
     edits.apply(fresh);
     if (isTypeScript(source)) {
       const typed = new Set(called.typed.filter((fn) => fn.getSourceFile() === source).map(keyOf));
-      eraseTypeHints(fresh, edits.types, typed);
+      const trustedHere = trustedKeys.get(source)!;
+      eraseTypeHints(fresh, (type) => edits.types.has(type) || trustedHere.has(keyOf(type)), typed);
     }
     if (source === entrySource) appendHostEntries(fresh, called);
     edited.set(source.fileName, fresh);
@@ -51,11 +70,11 @@ export function withoutTypeHints(
 
 const isTypeScript = (source: ts.SourceFile): boolean => (source.flags & ts.NodeFlags.JavaScriptFile) === 0;
 
-/** Takes the hints out of `file`, which no program has bound yet, but for `kept` and the types of the functions `typed`. */
-function eraseTypeHints(file: ts.SourceFile, kept: ReadonlySet<ts.Node>, typed: ReadonlySet<string>): void {
+/** Takes the hints out of `file`, which no program has bound yet, but for the right ones and those of the functions `typed`. */
+function eraseTypeHints(file: ts.SourceFile, isRight: (type: ts.Node) => boolean, typed: ReadonlySet<string>): void {
   const isKept = (type: ts.Node, owner: ts.Node): boolean => {
     const fn = ts.isParameter(owner) ? owner.parent : owner;
-    return kept.has(type) || (ts.isFunctionDeclaration(fn) && typed.has(keyOf(fn)));
+    return isRight(type) || (ts.isFunctionDeclaration(fn) && typed.has(keyOf(fn)));
   };
   const visit = (node: ts.Node): void => {
     if (isErased(node)) {

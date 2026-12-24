@@ -2439,6 +2439,14 @@
       "nextBoundary": "Frontend `this` binding (a function's entry receiver, a method's self, script-level this as the global object) and the script-this predicate the Prepared program scan shares; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/functions/trusted-annotations.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #9019 module (which annotations are surely right, asked before the IR is built); it moves with src/ir/functions/number-parameters.ts when the checker's TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
       "path": "src/ir/objects/delete-lowering.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16680,6 +16688,38 @@
       "destination": "ir-core",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/ir/soundness/program-calls.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #9019 module (what the calls of a program pass for a parameter, asked before the IR is built); it moves with src/ir/functions/trusted-annotations.ts when the checker's TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
+      "path": "src/ir/soundness/program-stores.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #9019 module (what a program stores under each property name, asked before the IR is built); it moves with src/ir/functions/trusted-annotations.ts when the checker's TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
+      "path": "src/ir/soundness/sound-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #9019 module (which values surely have the type TypeScript gives them, asked before the IR is built); it moves with src/ir/functions/trusted-annotations.ts when the checker's TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
+      "path": "src/ir/soundness/trusted-members.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #9019 module (which fields, methods and parameters `trustTypes` believes, asked before the IR is built); it moves with src/ir/functions/trusted-annotations.ts when the checker's TS-wrapper dependencies are separated at frontend closure."
     },
     {
       "path": "src/ir/standalone-route-manifest.ts",

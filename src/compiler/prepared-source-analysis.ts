@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { AnalyzeOptions } from "../checker/index.js";
+import type { TypeTrust } from "../checker/type-hints.js";
 import { numberDeclarations } from "../ir/functions/number-parameters.js";
+import { trustedAnnotations } from "../ir/functions/trusted-annotations.js";
+import { trustedMembers } from "../ir/soundness/trusted-members.js";
 
 /** How the standalone lane of the Prepared path analyzes the sources of a program. */
 export const STANDALONE_SOURCE_ANALYSIS: AnalyzeOptions = {
@@ -14,3 +17,9 @@ export const STANDALONE_SOURCE_ANALYSIS: AnalyzeOptions = {
   // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
   platform: "none",
 };
+
+/** (#9019) What the option `trustTypes` lets the compiler rely on. */
+export const trustedTypes: TypeTrust = (program, sources, oracle) => ({
+  annotations: trustedAnnotations(program.getTypeChecker(), sources, oracle),
+  converted: trustedMembers(program, sources, oracle),
+});

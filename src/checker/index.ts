@@ -18,7 +18,7 @@ import { withDeclaredNumbers } from "./declared-numbers.js";
 import { inEvaluationOrder } from "./evaluation-order.js";
 import { checkerOracleOf, type TypeOracle } from "./oracle.js";
 import { programTypeChecker } from "./program-type-checker.js";
-import { withoutTypeHints } from "./type-hints.js";
+import { type TypeTrust, withoutTypeHints } from "./type-hints.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
 import { asModule, parseUserSource } from "./parse-user-source.js";
@@ -398,6 +398,8 @@ export interface AnalyzeOptions {
   ) => readonly (ts.ParameterDeclaration | ts.FunctionDeclaration)[];
   /** (#9018) Declared types do not reach the checker, except where a conversion makes them true (#8930). */
   typesAreHints?: boolean;
+  /** (#9019) Of those, the types a program may rely on. */
+  typeTrust?: TypeTrust;
   /**
    * Node API emulation (#2603), opt-in via `--emulate node`. Serves a synthetic
    * ambient `process` declaration so the checker resolves the Node globals
@@ -1274,8 +1276,12 @@ export function analyzeMultiSource(
   // A file with a syntax error is not compiled, and its parse has holes.
   const { program, refusals: fixedWidthRefusals } =
     analyzeOptions?.typesAreHints && syntacticDiagnostics.length === 0
-      ? withoutTypeHints(written, normalizedEntry, compilerHost, ({ fileName, languageVersion }) =>
-          prepare(compilerHost.getSourceFile(fileName, languageVersion)!),
+      ? withoutTypeHints(
+          written,
+          normalizedEntry,
+          compilerHost,
+          ({ fileName, languageVersion }) => prepare(compilerHost.getSourceFile(fileName, languageVersion)!),
+          analyzeOptions.typeTrust,
         )
       : { program: written, refusals: [] };
 

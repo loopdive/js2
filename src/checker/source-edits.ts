@@ -3,6 +3,7 @@
  * (#8930) Edits that one parse of a file decides and another one gets, before a program binds it. The text of the file
  * stays, for positions and for the source of a function.
  */
+import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { forEachChild, ts } from "../ts-api.js";
 import { adoptNode, parsedStatement, replaceNodes } from "./js-variable-split.js";
 
@@ -85,8 +86,9 @@ function applyEdit(node: ts.Node, edit: Edit): ts.Node {
 
 const parsedType = (text: string): ts.TypeNode =>
   (parsedStatement(`type T = ${text};`, false) as ts.TypeAliasDeclaration).type;
+/** Without the parentheses that only the text needs: the parts of a program that go by its form look for the operator. */
 const parsedExpression = (text: string): ts.Expression =>
-  (parsedStatement(`(${text});`, false) as ts.ExpressionStatement).expression;
+  skipOuterExpressions((parsedStatement(`(${text});`, false) as ts.ExpressionStatement).expression);
 
 /** The expression `text` at the place of `at`, with `operand` in its hole. */
 function around(text: string, operand: ts.Expression, at: ts.Node, parent: ts.Node): ts.Expression {

@@ -36,7 +36,7 @@ import {
 } from "../ir/eval/literal-dynamic-code.js";
 import { failResult } from "../compiler/output.js";
 import { normalizeScriptHtmlLikeComments } from "../compiler/html-like-comments.js";
-import { STANDALONE_SOURCE_ANALYSIS } from "../compiler/prepared-source-analysis.js";
+import { STANDALONE_SOURCE_ANALYSIS, trustedTypes } from "../compiler/prepared-source-analysis.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 import { type UnsupportedCode, UnsupportedThrows } from "../ir/control-flow/unsupported-throws.js";
@@ -57,6 +57,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly realmLibraries?: readonly RealmLibrarySupply[];
   /** (#8722) The sources have the Module goal by their metadata, even those that import and export nothing. */
   readonly moduleGoal?: boolean;
+  /** (#9019) Believe declared types, but for values the source marks as unsure (docs/faq.md). */
+  readonly trustTypes?: boolean;
   /** (#8894) The modules only an `import()` loads, by file name: startup does not run them. */
   readonly importableModules?: Record<string, string>;
   /**
@@ -563,6 +565,7 @@ function present(
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
         moduleGoal: options.moduleGoal || importable,
         ...(standalone ? STANDALONE_SOURCE_ANALYSIS : {}),
+        typeTrust: options.trustTypes ? trustedTypes : undefined,
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,

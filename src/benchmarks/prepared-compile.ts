@@ -43,6 +43,8 @@ export interface PreparedBenchmarkOptions {
   readonly optimizeLevel?: 1 | 2 | 3 | 4;
   /** Re-run wasm-opt until the binary stops changing, at most this many times (default 1). */
   readonly optimizePasses?: number;
+  /** (#9019) Believe declared types, but for values the source marks as unsure (docs/faq.md). */
+  readonly trustTypes?: boolean;
 }
 
 interface PreparedBenchmarkBuildBase {
@@ -174,6 +176,7 @@ async function buildPrepared(
   const result = await compileMulti({ ...program.files }, program.entry, {
     allowJs: true,
     target,
+    ...(options.trustTypes ? { trustTypes: true } : {}),
     ...(program.projectResolutions ? { projectResolutions: program.projectResolutions } : {}),
     wholeProgram: { kind: "prepared-program-required", version: 1 },
   });

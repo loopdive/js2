@@ -7,9 +7,11 @@ import { ts } from "../src/ts-api.js";
 
 type Files = Record<string, string>;
 
-async function run(files: Files, target: "standalone" | "linear"): Promise<unknown> {
+type Mode = { readonly target: "standalone" | "linear"; readonly trustTypes?: boolean };
+
+async function run(files: Files, mode: Mode): Promise<unknown> {
   const wholeProgram = { kind: "prepared-program-required", version: 1 } as const;
-  const result = await compileMulti(files, "entry.ts", { allowJs: true, target, wholeProgram });
+  const result = await compileMulti(files, "entry.ts", { allowJs: true, ...mode, wholeProgram });
   expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
   const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
   return (instance.exports.run as () => unknown)();
@@ -139,16 +141,22 @@ const GRAPHS: Readonly<Record<string, readonly [Files, number]>> = {
   ],
 };
 
-describe.each(["standalone", "linear"] as const)("#9018 a declared type is a hint (%s)", (target) => {
+/** (#9019) An option to rely on types changes no answer. */
+const MODES: readonly Mode[] = [
+  ...[{ target: "standalone" }, { target: "standalone", trustTypes: true }],
+  ...[{ target: "linear" }, { target: "linear", trustTypes: true }],
+] as const;
+
+describe.each(MODES)("#9018 a declared type is a hint (%o)", (mode) => {
   it.each(Object.entries({ ...WRONG, ...SYNTAX, ...EXPORTED, ...RECURSIVE, ...ERASED }))(
     "%s",
     async (_name, source) => {
-      expect(await run({ "entry.ts": source }, target)).toBe(await inNode(source));
+      expect(await run({ "entry.ts": source }, mode)).toBe(await inNode(source));
     },
   );
 
   it.each(Object.entries(GRAPHS))("%s", async (_name, [files, expected]) => {
-    expect(await run(files, target)).toBe(expected);
+    expect(await run(files, mode)).toBe(expected);
   });
 
   it("a function of another module", async () => {
@@ -157,7 +165,7 @@ describe.each(["standalone", "linear"] as const)("#9018 a declared type is a hin
       "entry.ts":
         "import { f } from './m'; export function run(): number { return (f('5' as any) as any) === '51' ? 1 : 0; }",
     };
-    expect(await run(files, target)).toBe(1);
+    expect(await run(files, mode)).toBe(1);
   });
 
   it("a function the entry module exports from another one keeps its interface", async () => {
@@ -165,13 +173,13 @@ describe.each(["standalone", "linear"] as const)("#9018 a declared type is a hin
       "m.ts": "export function twice(x: number) { return x * 2; }",
       "entry.ts": "export { twice } from './m'; export function run(): number { return 7; }",
     };
-    expect(await run(files, target)).toBe(7);
+    expect(await run(files, mode)).toBe(7);
   });
 
   it("the host still passes a number to an exported function", async () => {
     const files = { "entry.ts": `${SQUARE} { return sq(2); }` };
     const wholeProgram = { kind: "prepared-program-required", version: 1 } as const;
-    const { binary } = await compileMulti(files, "entry.ts", { allowJs: true, target, wholeProgram });
+    const { binary } = await compileMulti(files, "entry.ts", { allowJs: true, ...mode, wholeProgram });
     const { instance } = await WebAssembly.instantiate(binary as BufferSource, {});
     expect((instance.exports.sq as (x: number) => number)(1.5)).toBe(2.25);
   });
@@ -179,9 +187,9 @@ describe.each(["standalone", "linear"] as const)("#9018 a declared type is a hin
   it("a recursive function of numbers needs no dynamic value", async () => {
     const source =
       "function fib(n: number): number { return n < 2 ? n : fib(n - 1) + fib(n - 2); } export function run(): number { return fib(20); }";
-    const built = await compilePreparedBenchmark({ files: { "entry.ts": source }, entry: "entry.ts" }, { target });
+    const built = await compilePreparedBenchmark({ files: { "entry.ts": source }, entry: "entry.ts" }, mode);
     expect(built.ok && built.binary.length).toBeLessThan(400);
-    expect(await run({ "entry.ts": source }, target)).toBe(6765);
+    expect(await run({ "entry.ts": source }, mode)).toBe(6765);
   });
 
   it("an exported function needs no dynamic value because another module has one of its name", async () => {
@@ -189,8 +197,8 @@ describe.each(["standalone", "linear"] as const)("#9018 a declared type is a hin
       "m.js": "export function run() { return 3; }",
       "entry.ts": "import { run as other } from './m.js'; export function run(): number { return Number(other()); }",
     };
-    const built = await compilePreparedBenchmark({ files, entry: "entry.ts" }, { target });
+    const built = await compilePreparedBenchmark({ files, entry: "entry.ts" }, mode);
     expect(built.ok && built.binary.length).toBeLessThan(400);
-    expect(await run(files, target)).toBe(3);
+    expect(await run(files, mode)).toBe(3);
   });
 });
