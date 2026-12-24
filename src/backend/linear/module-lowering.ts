@@ -6,6 +6,7 @@
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmExport, WasmFunction } from "../../wasm/model/module-records.js";
+import { constant } from "../../wasm/model/constants.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
@@ -15,17 +16,18 @@ import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
 import { AllocatingCode } from "./allocating-code.js";
 import { BumpAllocator } from "./bump-allocator.js";
 import { DeclaredTypes } from "./declared-types.js";
-import { evaluateStartup, type ProgramState, type StartedProgram, type StartModule } from "./evaluated-startup.js";
+import { evaluateStartup, type ProgramState, type StartedProgram } from "./evaluated-startup.js";
 import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
 import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
 import { LiveHeap } from "./live-heap.js";
 import { pagesOf } from "./memory-image.js";
 import { MemoryRegions } from "./memory-regions.js";
+import type { StartModule } from "../../wasm/physical/started-module.js";
 import type { ModuleSink } from "./module-sink.js";
 import { Layouts } from "./record-layout.js";
 import { SequenceScans } from "./sequence-scans.js";
-import { constant, StaticImage } from "./static-image.js";
+import { StaticImage } from "./static-image.js";
 import { TypeTests } from "./type-tests.js";
 
 /** What the module begins with. */

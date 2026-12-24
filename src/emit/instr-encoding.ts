@@ -286,6 +286,13 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
       enc.u32(instr.fieldIdx);
       break;
+    case "array.new_data":
+      if (valCtx) vIdx("type", instr.typeIdx, valCtx.numTypes);
+      enc.byte(GC.prefix);
+      enc.byte(GC.array_new_data);
+      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
+      enc.u32(instr.dataIdx);
+      break;
     case "array.new_fixed":
       if (valCtx) vIdx("type", instr.typeIdx, valCtx.numTypes);
       enc.byte(GC.prefix);

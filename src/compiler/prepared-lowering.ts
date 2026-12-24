@@ -2,7 +2,7 @@
 //
 // (#8446) A sealed Prepared program holds neutral operations. This is the one place that turns it into the form of its
 // backend, which decides how objects are stored.
-import type { StartModule } from "../backend/linear/evaluated-startup.js";
+import type { StartModule } from "../wasm/physical/started-module.js";
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
 import { toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { HOST_AREA } from "../runtime/platform/wasi/host-area.js";
@@ -10,6 +10,7 @@ import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
 import { bundleArtifactHash } from "../bundle-manifest.js";
+import { evaluateStartup } from "../backend/wasmgc/startup/evaluated-startup.js";
 import { emitBinary } from "../emit/binary.js";
 import { createEmptyModule, type WasmModule } from "../ir/types.js";
 import type { CompileTargetProfile } from "../target-profile.js";
@@ -39,11 +40,11 @@ export function lowerPreparedProgram(
 ): WasmModule {
   const program = neutralProgram(mod);
   const command = environment === "wasi";
-  // What a command does on starting is for its host to see, so it does not start now.
-  const lower = (neutral: typeof program, start?: StartModule): WasmModule =>
-    backend === "linear"
-      ? lowerToLinearMemory(neutral, command ? { reserved: HOST_AREA.end } : { start })
-      : gcProgram(neutral);
+  const lower = (neutral: typeof program, start?: StartModule): WasmModule => {
+    if (backend === "linear") return lowerToLinearMemory(neutral, command ? { reserved: HOST_AREA.end } : { start });
+    const lowered = gcProgram(neutral);
+    return start ? evaluateStartup(lowered, start) : lowered;
+  };
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
   const finish = (passed: typeof program, start?: StartModule): WasmModule => lower(shareLocals(passed), start);
   const { propertyReadProfiling: request, coldRegionProfile, fieldOrderProfile } = options;
@@ -63,8 +64,18 @@ export function lowerPreparedProgram(
     options.truthinessProfiling?.mode !== "map"
   )
     passed = orderProfiledFields(passed, fieldOrderProfile);
+  // What a command does on starting is for its host to see, so it does not start now.
   return command ? toWasiCommand(finish(passed)) : finish(passed, startModule);
 }
+
+/** A record type, and a function with a `try_table`: the newest parts of WebAssembly that programs use. */
+// prettier-ignore
+const MODERN_MODULE = new Uint8Array([
+  0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+  1, 6, 2, 0x5f, 0, 0x60, 0, 0,
+  3, 2, 1, 1,
+  10, 8, 1, 6, 0, 0x1f, 0x40, 0, 0x0b, 0x0b,
+]);
 
 /** (#9024) A program that throws or traps does not start, and neither does any where the compiler has no WebAssembly. */
 const startModule: StartModule = (module) => {
@@ -74,8 +85,8 @@ const startModule: StartModule = (module) => {
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource));
     return { exports, size: binary.length };
   } catch (error) {
-    // Not the program's failure, but the compiler's.
-    if (error instanceof WebAssembly.CompileError) throw error;
+    // Not the program's failure, but the compiler's, unless the host is an old one.
+    if (error instanceof WebAssembly.CompileError && WebAssembly.validate(MODERN_MODULE)) throw error;
     return undefined;
   }
 };

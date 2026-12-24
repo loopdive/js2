@@ -5,6 +5,7 @@
 // `heap.ts` write the same layouts.
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
+import type { Constant } from "../../wasm/model/constants.js";
 import { type NeutralInstr, SMALL_INTEGER } from "../../wasm/model/neutral-instructions.js";
 import {
   BLOCK_HEADER,
@@ -21,16 +22,6 @@ import type { FunctionTable } from "./function-table.js";
 import { nonZeroSegments, withRoom } from "./memory-image.js";
 import { align, type FieldLayout, HEADER_COUNT, HEADER_TYPE, type Layouts } from "./record-layout.js";
 
-/** A value in the carrier of its type: a bigint is an i64, any other a number. */
-export interface Constant {
-  readonly type: ValType;
-  readonly value: number | bigint;
-}
-/** The instruction that pushes a constant. */
-export function constant({ type, value }: Constant): Instr {
-  if (typeof value === "bigint") return i64(value);
-  return type.kind === "f64" || type.kind === "f32" ? { op: `${type.kind}.const`, value } : i32(value);
-}
 /** Address zero is null. The three words behind it are the block of the region of a call from the host (#8531). */
 export const CALL_REGION = 4;
 
