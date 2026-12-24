@@ -86,7 +86,8 @@ return the same values, and the ones that throw while starting still do.
 What is left of Acorn's start in Node are the constant globals: strings, 5 ms.
 
 Six test files looked in the module for code or strings of top-level code that is gone now. They compile with
-`deferTopLevelInit`, which keeps it.
+`deferTopLevelInit`, which keeps it. One of them, for #7761, already failed on main since #8972: a script that uses
+`await` as a name got a second, wrong error. That check now leaves such scripts alone.
 
 ## Review
 
