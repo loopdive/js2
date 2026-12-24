@@ -203,6 +203,7 @@ export function provenBlockPublication(
   if (
     !names ||
     code.functionSites.size > 1 ||
+    code.knownFunctionSites?.size ||
     !declarationsOnly(body) ||
     body.statements.some(ts.isFunctionDeclaration) ||
     !ts.isExpressionStatement(site.parent) ||
