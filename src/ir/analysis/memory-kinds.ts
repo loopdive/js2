@@ -16,7 +16,9 @@ export type IrMemoryKind =
   | "capture"
   | "vector length"
   | "vector elements"
-  | `buffer ${string}`;
+  | `buffer ${string}`
+  /** What the runtime's objects hold: properties, prototype, internal slots (`runtime-operations.ts`). */
+  | "object state";
 
 /** `"any"` is all memory, the kinds the IR has no name for included. */
 export type IrMemory = ReadonlySet<IrMemoryKind> | "any";

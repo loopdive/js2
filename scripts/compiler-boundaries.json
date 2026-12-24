@@ -143,6 +143,7 @@
         "src/ir/analysis/alloc-registry.ts",
         "src/ir/analysis/effects.ts",
         "src/ir/analysis/memory-kinds.ts",
+        "src/ir/analysis/runtime-operations.ts",
         "src/ir/analysis/intrinsics.ts",
         "src/ir/analysis/async-plan.ts",
         "src/ir/analysis/async-plan-graph.ts",
@@ -191,6 +192,7 @@
         "src/ir/analysis/alloc-registry.ts",
         "src/ir/analysis/effects.ts",
         "src/ir/analysis/memory-kinds.ts",
+        "src/ir/analysis/runtime-operations.ts",
         "src/ir/analysis/intrinsics.ts",
         "src/ir/analysis/async-plan.ts",
         "src/ir/analysis/lattice.ts",
@@ -936,6 +938,7 @@
         "src/ir/analysis/alloc-registry.ts",
         "src/ir/analysis/effects.ts",
         "src/ir/analysis/memory-kinds.ts",
+        "src/ir/analysis/runtime-operations.ts",
         "src/ir/analysis/intrinsics.ts",
         "src/ir/analysis/async-plan.ts",
         "src/ir/analysis/lattice.ts",
@@ -1738,6 +1741,7 @@
         "src/ir/analysis/alloc-registry.ts",
         "src/ir/analysis/effects.ts",
         "src/ir/analysis/memory-kinds.ts",
+        "src/ir/analysis/runtime-operations.ts",
         "src/ir/analysis/intrinsics.ts",
         "src/ir/analysis/async-plan.ts"
       ],
@@ -3642,6 +3646,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/proxy-for-in.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/proxy-operations.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -3986,6 +3995,11 @@
     },
     {
       "path": "src/ir/analysis/memory-kinds.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/runtime-operations.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
@@ -15108,6 +15122,14 @@
       "destination": "frontend-ts",
       "owner": "8313",
       "nextBoundary": "Move the direct eval caller binding proof with literal eval admission into the frontend."
+    },
+    {
+      "path": "src/ir/eval/function-site-texts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Move the site texts with literal dynamic code admission into the frontend."
     },
     {
       "path": "src/ir/eval/known-function-texts.ts",

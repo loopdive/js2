@@ -11,6 +11,7 @@ import {
   SHARED_OBJECT_OPERATION,
   objectOperation,
   objectOperationType,
+  realmBodyOf,
   sharedObjectOperation,
   type ObjectOperands,
   type ObjectOperation,
@@ -33,6 +34,7 @@ import { carried } from "./dynamic-value-types.js";
 import { ownKeyList } from "./own-property-guards.js";
 import { inheritsFrom, proxyInherits } from "./prototype-chain.js";
 import { byProxy } from "./proxy-dispatch.js";
+import { ordinaryForInKeys, ordinaryForInVisits, proxyForInKeys, proxyForInVisits } from "./proxy-for-in.js";
 
 /** The internal method of each operation, for its operands (the object first). */
 type InternalMethods = {
@@ -64,12 +66,14 @@ const PROXY_OPERATIONS: InternalMethods = {
   "own-descriptor": objectTrap("getOwnPropertyDescriptor"),
   "own-keys": objectTrap("ownKeys"),
   inherits: proxyInherits,
+  "for-in-keys": proxyForInKeys,
+  "for-in-visits": proxyForInVisits,
 };
 
 const realmBody =
   <O extends ObjectOperation>(operation: O) =>
   (_b: ObjectStaticBuilders, _instr: IrInstr, ...operands: ObjectOperands<O>): Arm =>
-  (r) => [realmCall(`js.object.${operation}`, operands, r)];
+  (r) => [realmCall(realmBodyOf(operation), operands, r)];
 
 /** An operation of an object that is no proxy: the realm's body, which answers a [[Set]] on its own Receiver alone. */
 const ORDINARY_OPERATIONS: InternalMethods = {
@@ -83,6 +87,8 @@ const ORDINARY_OPERATIONS: InternalMethods = {
     ownDescriptor(b, instr, object, key, (descriptor) => (r) => [carried(descriptor, r)]),
   "own-keys": (b, instr, object) => ownKeyList(b, instr, b.program, object, "js.object.own-keys"),
   inherits: inheritsFrom,
+  "for-in-keys": ordinaryForInKeys,
+  "for-in-visits": ordinaryForInVisits,
 };
 
 /**
