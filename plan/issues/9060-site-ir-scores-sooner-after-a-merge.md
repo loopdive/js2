@@ -1,6 +1,6 @@
 ---
 id: 9060
-title: "The site shows new IR test262 scores sooner after a merge"
+title: "New IR test262 scores reach the site sooner, and unchanged code is not measured again"
 status: done
 sprint: current
 created: 2026-12-24
@@ -36,12 +36,17 @@ Measured on 2026-12-24, 12:51Z (merge of PR 8806) to 15:30Z:
 - `scripts/test262-ir-site-measurements.mjs`: what it reads from an artifact splits into the files of the newest full
   measurement and a small summary. Summaries are kept between deploys (`deploy-pages.yml`, `actions/cache`), so a deploy
   downloads the newest full measurement and what is new. The cache key holds the reader's hash.
+- `scripts/test262-unchanged-since.mjs` (project-lead decision, 2026-12-24: no scheduled test262 run when nothing changed):
+  the refresh and the daily run skip a measurement when `test262-paths-match.sh` finds no path since the last one that can
+  change a result. Docs, issue files and the website are no change. Any doubt measures. The daily run cancels itself,
+  because most of its jobs run under `always()`. The stale-floor alert does not fire when nothing is left to measure.
 
 ## Acceptance criteria
 
 - [x] A second deploy downloads one measurement and publishes the same files
       (`scripts/test262-ir-pages-artifacts.test.mjs`).
 - [x] The refresh decides as before and reads fewer runs (`scripts/test262-ir-site-refresh.test.mjs`).
+- [x] A docs-only difference is not measured, an uncertain one is (`scripts/test262-unchanged-since.test.mjs`).
 - [ ] After landing: the second deploy's fetch step takes less than a minute.
 
 ## Result

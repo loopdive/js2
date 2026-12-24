@@ -28,7 +28,13 @@ const run = (fields) => ({
 const deploy = { created_at: "2026-12-22T11:10:05Z", conclusion: null };
 /** The step `sinceStart` milliseconds after START. */
 const step = (sinceStart, runs, deploys = [deploy]) =>
-  decide({ tip: TIP, now: Date.parse(START) + sinceStart, runs, deploys }).action;
+  decide({
+    tip: TIP,
+    now: Date.parse(START) + sinceStart,
+    runs,
+    deploys,
+    unchangedSince: (sha) => sha === TIP || sha === "docs-only",
+  }).action;
 
 test("a full run in flight makes the refresh wait, however long ago it started", () => {
   for (const event of ["workflow_dispatch", "schedule"])
@@ -48,6 +54,10 @@ test("a new tip is measured only once the interval has passed since the last att
 test("a tip that was attempted is not measured again, so a real failure cannot loop", () => {
   for (const producer of ["success", "failure"])
     assert.equal(step(2 * REFRESH_INTERVAL_MS, [run({ head_sha: TIP, producer })]), "none");
+});
+
+test("a tip that differs from the last attempt only in docs is not measured (#9060)", () => {
+  assert.equal(step(2 * REFRESH_INTERVAL_MS, [run({ head_sha: "docs-only" })]), "none");
 });
 
 test("a finished measurement is deployed once, also when main moved on meanwhile", () => {

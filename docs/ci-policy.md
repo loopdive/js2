@@ -595,7 +595,8 @@ unclassified files) on main, on the same IR path:
   edition, or a lost protected test on the IR path, is detected after the push
   that merged it, also not blocked.
 - The landing page, `test262-current.json` and the js2wasm-baselines floor
-  are as of the last green daily run.
+  are as of the last green daily run. The daily run cancels itself when nothing that can change a result
+  landed since then (`scripts/test262-unchanged-since.mjs`, #9060); docs, issue files and the website do not count.
 - **Before a release, the full run is dispatched by hand and must be green:**
   `gh workflow run test262-sharded.yml --ref main -f full_run=true`, then check that `merge shard reports`,
   `promote merged report to main baseline` and `merge complete IR standalone

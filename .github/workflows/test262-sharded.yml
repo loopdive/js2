@@ -238,6 +238,24 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # (#9060) The daily run cancels itself when nothing that can change a result landed since the last daily
+  # run that passed. Nothing needs this job, so if it fails the run measures.
+  stop-unchanged-daily-run:
+    name: stop the daily run when nothing changed
+    if: github.event_name == 'schedule' && github.repository == 'loopdive/js2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write # cancel this run
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts
+      - run: node scripts/test262-unchanged-since.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   admit-measurement-baseline:
     # Always succeeds as a no-op outside this explicit measurement path, so
     # adding the dependency does not change legacy PR/merge-group selection.

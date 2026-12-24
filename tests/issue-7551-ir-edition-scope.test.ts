@@ -440,18 +440,20 @@ describe("#7551 queue gate plumbing", () => {
   it("the floor goes stale by age, after a missed daily promotion (#7537), not by merge count", () => {
     const now = Date.parse("2026-11-27T12:00:00Z");
     expect(DEFAULT_MAX_FLOOR_AGE_HOURS).toBe(48);
-    expect(floorAge("2026-11-25T00:00:00Z", now, DEFAULT_MAX_FLOOR_AGE_HOURS)).toEqual({
+    expect(floorAge("2026-11-25T00:00:00Z", now, DEFAULT_MAX_FLOOR_AGE_HOURS, 1)).toEqual({
       ageHours: 60,
       breach: true,
     });
+    // (#9060) Nothing to measure since: the daily run skipped itself, so no age is a missed promotion.
+    expect(floorAge("2026-11-25T00:00:00Z", now, DEFAULT_MAX_FLOOR_AGE_HOURS, 0)?.breach).toBe(false);
     // A healthy floor: the latest measured start delay plus run time, ~38 h.
-    expect(floorAge("2026-11-25T22:00:00Z", now, DEFAULT_MAX_FLOOR_AGE_HOURS)).toEqual({
+    expect(floorAge("2026-11-25T22:00:00Z", now, DEFAULT_MAX_FLOOR_AGE_HOURS, 1)).toEqual({
       ageHours: 38,
       breach: false,
     });
     // No usable timestamp is "undetermined", never a false breach.
-    expect(floorAge(null, now, DEFAULT_MAX_FLOOR_AGE_HOURS)).toBeNull();
-    expect(floorAge("not a date", now, DEFAULT_MAX_FLOOR_AGE_HOURS)).toBeNull();
+    expect(floorAge(null, now, DEFAULT_MAX_FLOOR_AGE_HOURS, 1)).toBeNull();
+    expect(floorAge("not a date", now, DEFAULT_MAX_FLOOR_AGE_HOURS, 1)).toBeNull();
   });
 });
 

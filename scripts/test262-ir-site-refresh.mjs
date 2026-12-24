@@ -5,14 +5,15 @@
 // (#9060), and on a schedule. Each call takes one step:
 //   wait     a dispatched or scheduled Test262 Sharded run is still in flight
 //   deploy   the newest full measurement finished but no Pages deploy started after it
-//   measure  main moved on since the last attempt, and that attempt started REFRESH_INTERVAL_MS ago or
-//            longer: dispatch an IR-only full measurement (compiler_path_measurement, no promotion)
+//   measure  something that can change a result changed on main since the last attempt, and that attempt started
+//            REFRESH_INTERVAL_MS ago or longer: dispatch an IR-only full measurement (compiler_path_measurement, no promotion)
 //   none     nothing is due. A failed attempt counts as one, so a real failure cannot loop.
 //
 // Usage: node scripts/test262-ir-site-refresh.mjs   (GITHUB_REPOSITORY and GH_TOKEN set)
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { ghWithRetry } from "./lib/gh-api-retry.mjs";
+import { unchangedSince } from "./test262-unchanged-since.mjs";
 
 export const MEASUREMENT_WORKFLOW = "test262-sharded.yml";
 export const DEPLOY_WORKFLOW = "deploy-pages.yml";
@@ -32,9 +33,10 @@ const FULL_EVENTS = { workflow_dispatch: 10, schedule: 2 };
  *   recent dispatched and scheduled Test262 Sharded runs on main, newest first; `producer` is the IR producer job's
  *   conclusion for a completed run ("success", "failure", … or "absent" when the run had no such job)
  * @param {Array<{created_at:string,conclusion:string|null}>} state.deploys recent Deploy GitHub Pages runs
+ * @param {(sha:string)=>boolean} state.unchangedSince whether main has nothing new to measure since a commit
  * @returns {{action:"wait"|"measure"|"deploy"|"none", reason:string}}
  */
-export function decide({ tip, now, runs, deploys }) {
+export function decide({ tip, now, runs, deploys, unchangedSince }) {
   const inFlight = runs.find((run) => run.status !== "completed");
   if (inFlight) return { action: "wait", reason: `run ${inFlight.id} (${inFlight.event}) is still in flight` };
   const attempts = runs.filter((run) => run.producer !== "absent");
@@ -46,9 +48,10 @@ export function decide({ tip, now, runs, deploys }) {
   if (measured && !deployed(measured))
     return { action: "deploy", reason: `run ${measured.id} measured ${measured.head_sha}; no deploy started after it` };
   const last = attempts[0];
-  if (last?.head_sha === tip) return { action: "none", reason: `run ${last.id} already covered tip ${tip}` };
   if (last && now - Date.parse(last.created_at) < REFRESH_INTERVAL_MS)
     return { action: "none", reason: `run ${last.id} started ${last.created_at}, less than the refresh interval ago` };
+  if (last && unchangedSince(last.head_sha))
+    return { action: "none", reason: `nothing to measure changed since run ${last.id} (${last.head_sha})` };
   return { action: "measure", reason: `tip ${tip} is due for a full IR measurement` };
 }
 
@@ -79,7 +82,13 @@ export function readState({ repository, gh = ghWithRetry }) {
   const deploys = api(
     `repos/${repository}/actions/workflows/${DEPLOY_WORKFLOW}/runs?branch=main&per_page=20`,
   ).workflow_runs;
-  return { tip, now: Date.now(), runs, deploys };
+  return {
+    tip,
+    now: Date.now(),
+    runs,
+    deploys,
+    unchangedSince: (base) => unchangedSince({ repository, base, head: tip, gh }),
+  };
 }
 
 /** Takes the step `decide` names. */
