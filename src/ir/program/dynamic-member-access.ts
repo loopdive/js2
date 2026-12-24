@@ -934,9 +934,9 @@ function accessProperty(
  * key is written to). (#7692) So the realm first answers whether such a member would answer the access of a string
  * key before any property the receiver's chain holds (`js.object.unheld`, by the access: `UNHELD_ACCESS`): then the
  * access is the run-time abort; this also where the chain holds the key further on (a property written to
- * Object.prototype must not stand in for the Array.prototype method the realm left out). Else a key the chain holds
- * is answered exactly and any other is absent (a read answers `undefined`, a write creates it, a delete answers
- * `true`). The string of a primitive key other than a string is never a member's name.
+ * Object.prototype must not stand in for the Array.prototype method the realm left out). Else the access is exact: a
+ * read of a key the chain does not hold answers `undefined`, a write creates it, a delete answers `true`. The string of
+ * a primitive key other than a string is never a member's name.
  */
 function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
   const { instr, recv, mode } = site;
@@ -960,12 +960,13 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
     if (wellKnown !== undefined) return bySymbol(site.key, wellKnown)(r);
     /**
      * A string key: the abort where a member the realm left out would answer it before any property the chain holds,
-     * else answered where the chain holds it, else absent.
+     * else a read, and any access of a function, is answered where the chain holds it, else absent; a write or a
+     * delete of an object is one access either way.
      */
     const named = (key: IrValueId, s: IrValueId): IrInstr[] => {
       const found = b.fresh();
       const absent = (t: IrValueId) => (mode.kind === "read" ? [unread(t)] : access({ key }, t));
-      const readOrWrite = (t: IrValueId) => {
+      const present = (t: IrValueId) => {
         if (kind !== "function") return access({ key }, t);
         const ordinary = (u: IrValueId) => access({ key }, u);
         const functionArguments = (u: IrValueId) =>
@@ -974,15 +975,25 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
             : accessFunctionArguments(b, recv, "arguments", u, ordinary, abort, resultType);
         return onStringKey(b, instr, key, "arguments", functionArguments, ordinary, t, resultType);
       };
-      const held = (t: IrValueId) => [
+      const byPresence: Arm = (t) => [
         realmCall("js.object.has", [recv, key], found),
-        b.branch(found, readOrWrite, absent, t, resultType),
+        b.branch(found, present, absent, t, resultType),
       ];
+      const exact: Arm = mode.kind === "read" || kind === "function" ? byPresence : (t) => access({ key }, t);
       const slow: Arm = (t) =>
-        unlessUnpinned(b, recv, key, mode.kind, held, (u) => abort(UNPINNED_KEY, u), t, resultType);
-      if (mode.kind !== "read" || kind !== "object") return slow(s);
+        unlessUnpinned(b, recv, key, mode.kind, exact, (u) => abort(UNPINNED_KEY, u), t, resultType);
+      if (mode.kind === "delete" || kind !== "object") return slow(s);
       // The key has already been converted. A miss cannot repeat coercion
-      // or skip the unheld check, a getter, or an inherited lookup.
+      // or skip the unheld check, a getter, a setter, or an inherited lookup.
+      if (mode.kind === "write") {
+        if (mode.receiver !== undefined) return slow(s);
+        const stored = b.fresh();
+        const answered = (t: IrValueId): IrInstr[] => [answersBoolean ? booleanConst(true, t) : unread(t)];
+        return [
+          realmCall("js.object.try-write-own-data", [recv, key, mode.value], stored),
+          b.branch(stored, answered, slow, s, resultType),
+        ];
+      }
       const [own, miss] = [b.fresh(), b.fresh()];
       return [
         realmCall("js.object.try-read-own-data", [recv, key], own),

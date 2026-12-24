@@ -18,7 +18,7 @@ import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-
 
 type Order = Pick<
   BuiltinFunctionPropertyOperands,
-  "vectorArrayTypeIdx" | "mapTypeIdx" | "entryTypeIdx" | "keyBefore" | "push"
+  "vectorArrayTypeIdx" | "mapTypeIdx" | "entryTypeIdx" | "keyBefore" | "push" | "propertySymbolType" | "arrayIndex"
 >;
 const nonnull = (id: number): NeutralInstr[] => [get(id), { op: "object.non_null" }];
 const inc = (id: number): NeutralInstr[] => [get(id), n(1), { op: "i32.add" }, set(id)];
@@ -121,6 +121,7 @@ function scratch(first: number, d: Order) {
     middle: word("middle"),
     end: word("end"),
     out: word("out"),
+    span: word("span"),
   });
 }
 type Slots = ReturnType<typeof scratch>["at"];
@@ -167,14 +168,84 @@ function orderedEntries(
   ];
 }
 
-// The first six locals belong to both the virtual prefix and the stored-key walk.
+/** How many key numbers per stored key an array over them may have beside those the walk over the table outweighs. */
+const NUMBERS_PER_KEY = 4;
+
+/** What the object says about its keys: how many it holds, and how many numbers it gave to keys. */
+interface KeyCounts {
+  readonly held: NeutralInstr[];
+  readonly numbers: NeutralInstr[];
+}
+
+/**
+ * (#9153) Each stored key has the number it was created by, below `span`. Names come in that order, so an array over
+ * the numbers has them sorted. Array indices and Symbols have their own order, and an object that kept few of the many
+ * keys it was given has few names among many numbers: those branch out of the block this is the body of.
+ */
+function entriesByNumber(
+  d: Order,
+  a: Slots,
+  held: NeutralInstr[],
+  scan: (body: NeutralInstr[]) => NeutralInstr[],
+  emit: NeutralInstr[],
+): NeutralInstr[] {
+  const { source, capacity, out, span } = a;
+  const field = (index: number): NeutralInstr[] => [
+    ...nonnull(candidate),
+    { op: "record.get", type: d.entryTypeIdx, field: index },
+  ];
+  // Out of the scan's two tests, its loop and its block.
+  const unsortedHere: NeutralInstr = { op: "br_if", depth: 4 };
+  return [
+    get(span),
+    ...held,
+    n(NUMBERS_PER_KEY),
+    { op: "i32.mul" },
+    get(capacity),
+    { op: "i32.add" },
+    { op: "i32.gt_u" },
+    { op: "br_if", depth: 0 },
+    get(span),
+    { op: "sequence.new_default", type: d.vectorArrayTypeIdx },
+    set(source),
+    ...scan([
+      ...field(PROP_ENTRY_FIELD.key),
+      { op: "object.is", type: d.propertySymbolType },
+      unsortedHere,
+      ...field(PROP_ENTRY_FIELD.key),
+      { op: "value.from_object" },
+      { op: "call", funcIdx: d.arrayIndex },
+      { op: "i64.const", value: 0n },
+      { op: "i64.ge_s" },
+      unsortedHere,
+      get(source),
+      ...field(PROP_ENTRY_FIELD.seq),
+      get(candidate),
+      { op: "value.from_object" },
+      { op: "sequence.set", type: d.vectorArrayTypeIdx },
+    ]),
+    ...until(out, span, [
+      get(source),
+      get(out),
+      { op: "sequence.get", type: d.vectorArrayTypeIdx },
+      { op: "value.to_object" },
+      { op: "object.as", type: d.entryTypeIdx, nullable: true },
+      tee(candidate),
+      { op: "object.is_null" },
+      { op: "i32.eqz" },
+      ifEmpty(emit),
+      ...inc(out),
+    ]),
+  ];
+}
+
+// The first five locals belong to both the virtual prefix and the stored-key walk.
 const map = 1,
   previous = 2,
   candidate = 3,
-  best = 4,
-  cursor = 5,
-  result = 6;
-export function orderedOwnKeys(d: Order, first: number) {
+  cursor = 4,
+  result = 5;
+export function orderedOwnKeys(d: Order, first: number, counts: KeyCounts) {
   const { locals, at } = scratch(first, d);
   const scan = (body: NeutralInstr[]) =>
     scanLivePropertyEntries(
@@ -182,42 +253,42 @@ export function orderedOwnKeys(d: Order, first: number) {
       { map, cursor, capacity: at.capacity, entry: candidate },
       body,
     );
-  const before = (left: number, right: number, missing: number): NeutralInstr[] => [
-    get(missing),
+  const emit: NeutralInstr[] = [
+    get(result),
+    ...nonnull(candidate),
+    { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.key },
+    { op: "value.from_object" },
+    { op: "call", funcIdx: d.push },
+  ];
+  const isAfterPrevious: NeutralInstr[] = [
+    get(previous),
     { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
       then: [n(1)],
-      else: [...nonnull(left), ...nonnull(right), { op: "call", funcIdx: d.keyBefore }],
+      else: [...nonnull(previous), ...nonnull(candidate), { op: "call", funcIdx: d.keyBefore }],
     },
   ];
-  const emit = (entry: number): NeutralInstr[] => [
-    get(result),
-    ...nonnull(entry),
-    { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.key },
-    { op: "value.from_object" },
-    { op: "call", funcIdx: d.push },
-    get(entry),
-    set(previous),
-  ];
-  const next = () => before(previous, candidate, previous);
-  const small: NeutralInstr[] = whileLoopInstrs<NeutralInstr>([
-    { op: "object.null", type: d.entryTypeIdx },
-    set(best),
-    ...scan([...next(), ifEmpty([...before(candidate, best, best), ifEmpty([get(candidate), set(best)])])]),
-    get(best),
-    { op: "object.is_null" },
-    { op: "br_if", depth: 1 },
-    ...emit(best),
-  ]);
+  const sorted = orderedEntries(d, at, scan, [...isAfterPrevious, ifEmpty([...emit, get(candidate), set(previous)])]);
   const body: NeutralInstr[] = [
     ...nonnull(map),
     { op: "sequence.length" },
-    tee(at.capacity),
-    n(64),
-    { op: "i32.lt_u" },
-    ifEmpty<NeutralInstr>(small, orderedEntries(d, at, scan, [...next(), ifEmpty(emit(candidate))])),
+    set(at.capacity),
+    ...counts.numbers,
+    set(at.span),
+    {
+      op: "block",
+      blockType: { kind: "empty" },
+      body: [
+        {
+          op: "block",
+          blockType: { kind: "empty" },
+          body: [...entriesByNumber(d, at, counts.held, scan, emit), { op: "br", depth: 1 }],
+        },
+        ...sorted,
+      ],
+    },
   ];
   return { locals, body };
 }

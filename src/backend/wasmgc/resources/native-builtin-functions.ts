@@ -848,6 +848,7 @@ function operands(
     stringWrapperType:
       owner.dependencies.wrappers && tx.physicalIndex(owner.dependencies.wrappers.layouts.types.String),
     findOrdinary: dd.storageDependencies.lookup.findOwn.handle,
+    hashKey: dd.storageDependencies.lookup.hash.handle,
     findOwn: pack.functions.findOwn.handle,
     defineData: owner.dependencies.descriptors.defineData.handle,
     defineAccessor: owner.dependencies.descriptors.defineAccessor.handle,

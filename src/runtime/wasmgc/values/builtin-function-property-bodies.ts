@@ -765,7 +765,11 @@ export function buildBuiltinFunctionOwnKeys(
   virtual?: VirtualIndices,
   keys: "own" | "stored" = "own",
 ): BuiltinFunctionDefinition {
-  const stored = orderedOwnKeys(d, virtual ? 8 : 7);
+  const counter = (field: number): NeutralInstr[] => [...bag(d), { op: "record.get", type: d.objectTypeIdx, field }];
+  const stored = orderedOwnKeys(d, virtual ? 7 : 6, {
+    held: counter(OBJECT_FIELD.count),
+    numbers: counter(OBJECT_FIELD.nextSeq),
+  });
   const virtualPrefix: NeutralInstr[] = virtual
     ? [
         ...virtual.receivers.flatMap(({ typeIdx, count }): NeutralInstr[] => [
@@ -774,13 +778,13 @@ export function buildBuiltinFunctionOwnKeys(
           {
             op: "if",
             blockType: empty,
-            then: [...bag(d), { op: "object.as", type: typeIdx }, ...count, set(7)],
+            then: [...bag(d), { op: "object.as", type: typeIdx }, ...count, set(6)],
           },
         ]),
         ...counterLoopInstrs<NeutralInstr>({
-          i: 5,
-          bound: [get(7)],
-          body: [get(6), get(5), call(virtual.indexKey), call(d.push)],
+          i: 4,
+          bound: [get(6)],
+          body: [get(5), get(4), call(virtual.indexKey), call(d.push)],
         }),
       ]
     : [];
@@ -790,7 +794,6 @@ export function buildBuiltinFunctionOwnKeys(
       { name: "map", type: { kind: "ref_null", typeIdx: d.mapTypeIdx } },
       { name: "previous", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       { name: "candidate", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
-      { name: "best", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       { name: "cursor", type: { kind: "i32" } },
       { name: "result", type: { kind: "externref" } },
       ...(virtual ? [{ name: "virtualIndices", type: { kind: "i32" } } as const] : []),
@@ -803,10 +806,10 @@ export function buildBuiltinFunctionOwnKeys(
       { op: "record.get", type: d.objectTypeIdx, field: 1 },
       set(1),
       call(d.newVector),
-      set(6),
+      set(5),
       ...virtualPrefix,
       ...stored.body,
-      get(6),
+      get(5),
     ],
   };
 }
