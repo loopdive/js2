@@ -12,7 +12,7 @@ import { OBJECT_FIELD as O, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/val
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
-import { type RecordLayout } from "./compact-record-storage.js";
+import type { RecordLayout } from "./compact-record-storage.js";
 
 /** Prototypes to search. A longer way takes the ordinary Set. */
 const LEVELS = 4;

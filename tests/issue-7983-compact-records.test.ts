@@ -41,7 +41,8 @@ const withWrapper = setup + `note(read(new String("probe")));\n`;
 // (#8482) A program with a collection has a wider ordinary object, whose records are compact too.
 const withMap = setup + `var map = new Map(); map.set("probe", 3); note(map.get("probe"));\n`;
 
-// Only a program that names many properties gets the layout of receivers and the passes that build on it.
+// Only a program that names many properties gets the layout of receivers and the passes that build on it. The others
+// keep a cache per site instead.
 const withLayout = `
   var wide = {};
   ${Array.from({ length: 132 }, (_, i) => `wide.k${i} = ${i};`).join("\n")}
@@ -234,7 +235,7 @@ function ordinaryFactory(mod: WasmModule) {
   return index;
 }
 
-function checkHashReads(mod: WasmModule) {
+function checkHashReads(mod: WasmModule, receiverLayouts: boolean) {
   const types = indexPhysicalTypes(mod.types).entries;
   const hashRead = (op: Instr) =>
     op.op === "struct.get" &&
@@ -284,10 +285,11 @@ function checkHashReads(mod: WasmModule) {
     }
   }
   expect(scans).toBeGreaterThanOrEqual(2);
-  expect(appends).toBeGreaterThan(0);
+  expect(appends > 0).toBe(receiverLayouts);
 }
 
-function checkAllocationSites(mod: WasmModule) {
+/** With receiver layouts a known constructor allocates its record itself, without them it calls the factory. */
+function checkAllocationSites(mod: WasmModule, receiverLayouts: boolean) {
   const ordinary = ordinaryFactory(mod);
   const factory = mod.functions.findIndex((fn) => fn.name === "__create_compact_record");
   const compact = indexPhysicalTypes(mod.types).entries.find(({ definition }) => definition.name === "$CompactRecord");
@@ -299,8 +301,9 @@ function checkAllocationSites(mod: WasmModule) {
     ["createReordered", true],
     ["inherit", false],
     ["createOther", false],
-    // `make` constructs a value: the shared function allocates for it (#8585), a record for any constructor (#8857).
-    ["__construct:1", true],
+    // `make` constructs a value: the shared function allocates for it (#8585). Only beside site caches it allocates a
+    // record for any constructor (#8857).
+    ["__construct:1", !receiverLayouts],
   ] as const) {
     const calls = callsFrom(mod, name);
     const fn = mod.functions.find((fn) => fn.name === name);
@@ -309,8 +312,8 @@ function checkAllocationSites(mod: WasmModule) {
     walkInstructionDag(fn.body, (op) => {
       if (op.op === "struct.new" && op.typeIdx === compact.typeIndex) allocations++;
     });
-    expect(allocations, name).toBe(selected ? 1 : 0);
-    expect(calls.has(factory), name).toBe(false);
+    expect(allocations, name).toBe(selected && receiverLayouts ? 1 : 0);
+    expect(calls.has(factory), name).toBe(selected && !receiverLayouts);
     expect(calls.has(ordinary), name).toBe(!selected);
   }
   const shared = mod.functions.findIndex((fn) => fn.name === "__construct:1");
@@ -503,28 +506,29 @@ it("checks both data slots and preserves ordered effects without a compact carri
 }, 180_000);
 
 it.each([
-  ["a wrapper", withWrapper],
-  ["a Map", withMap],
+  ["a wrapper", withWrapper, false],
+  ["a Map", withMap, false],
+  ["receiver layouts", withWrapper + withLayout, true],
 ])(
   "beside %s, preserves record behavior across aliases, growth, reflection and inherited writes",
-  async (_, prelude) => {
+  async (_, prelude, receiverLayouts) => {
     expect(nativeStringLiteralHash("1fuolpc")).toBe(nativeStringLiteralHash("0egfk4u"));
     const first = nativeStringLiteralHash("candidateKey");
     const displaced = nativeStringLiteralHash("probe");
     expect(first).not.toBe(displaced);
     expect(first & 255).toBe(displaced & 255);
     const { captured } = await run(mutations, undefined, prelude);
-    checkAllocationSites(captured);
-    checkHashReads(captured);
+    checkAllocationSites(captured, receiverLayouts);
+    checkHashReads(captured, receiverLayouts);
     // The ninth property is read on both sides of adding the tenth. Only the first
     // read should still hit the compact tail before the dictionary takes over.
     const observed = observeInlineAccesses(captured);
     expect(observed.reads).toBe(1);
     const pair = captured.functions.find((fn) => fn.name === "readPair");
     expect(pair?.locals.filter((local) => local.name === "readGroupOwner")).toHaveLength(1);
-    // The two calls on the original layout read both slots as a group. The reordered one misses the group, and each
-    // of its two sites finds the slot (#8857).
-    expect(observed.groupedReads).toBe(6);
+    // The two calls on the original layout read both slots as a group. The reordered one misses the group, and beside
+    // site caches each of its two sites finds the slot (#8857).
+    expect(observed.groupedReads).toBe(receiverLayouts ? 4 : 6);
     expect(observed.writes).toBeGreaterThanOrEqual(6);
     expect(observed.transitions).toBeGreaterThan(0);
     // All five calls in swap must attempt a paired replacement. Only the first can
@@ -575,6 +579,7 @@ it("moves the seventh value only when the eighth own property is added", async (
 
 it("localizes a repeated literal slot read and rechecks the live receiver and key", async () => {
   const { captured } = await run(`
+    ${withLayout}
     function amount(o, again) { return again ? amount(o) : o.amount; }
     function computed(o, key, again) { return again ? computed(o, key) : o[key]; }
     function Same(n) { this.label = "same"; this.amount = n; this.done = false; }
@@ -900,6 +905,7 @@ it("constructs an initialized record on a cached parent hit and runs the live su
 
 it("uses the guarded compact append for a single literal write and resumes the original setter on misses", async () => {
   const { captured } = await run(`
+    ${withLayout}
     function receiver(mode) {
       if (mode === 1) return { marker: -9 };
       var item = createEntry(7);
@@ -948,6 +954,7 @@ it("uses the guarded compact append for a single literal write and resumes the o
 
 it("replaces an initialized compact field across calls and rechecks the live record on each store", async () => {
   const { captured } = await run(`
+    ${withLayout}
     function Flags() { this.e = this.d = this.c = this.b = this.a = false; }
     function createFlags() { return new Flags(); }
     function writeFlag(o, value) { o.d = value; }
@@ -1002,6 +1009,7 @@ it("replaces an initialized compact field across calls and rechecks the live rec
 
 it("uses the selected constructor's empty-layout ordinals for guarded receiver appends", async () => {
   const { captured } = await run(`
+    ${withLayout}
     function Staged(n) {
       this.phase = n; note(1);
       this.left = n + 1; note(2);

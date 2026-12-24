@@ -139,10 +139,10 @@ export function literalEqualities(mod: LiteralEqualityModule, flat: FlatTypes) {
   const types: FuncTypeDef[] = [];
   const functions: WasmFunction<NeutralInstr>[] = [];
   const helpers = new Map<boolean, number>();
-  function helper(empty: boolean): number {
+  const helper = (empty: boolean): number => {
     const known = helpers.get(empty);
     if (known !== undefined) return known;
-    const string: ValType = { kind: "ref_null", typeIdx: plan!.string };
+    const string: ValType = { kind: "ref_null", typeIdx: plan.string };
     const i32: ValType = { kind: "i32" };
     const typeIdx = flat.length + types.length;
     types.push({ kind: "func", params: empty ? [ANY] : [ANY, string, i32], results: [i32] });
@@ -152,21 +152,21 @@ export function literalEqualities(mod: LiteralEqualityModule, flat: FlatTypes) {
       typeIdx,
       exported: false,
       locals: empty ? [] : [{ name: "leftString", type: string }],
-      body: literalEqualityBody(plan!, empty),
+      body: literalEqualityBody(plan, empty),
     });
     helpers.set(empty, target);
     return target;
-  }
-  function fuse(op: NeutralInstr, out: NeutralInstr[]): boolean {
+  };
+  const fuse = (op: NeutralInstr, out: NeutralInstr[]): boolean => {
     const right = out.at(-1);
-    if (right?.op !== "global.get" || !calls(op, plan!.strict)) return false;
-    const length = plan!.literalLength(right.index);
+    if (right?.op !== "global.get" || !calls(op, plan.strict)) return false;
+    const length = plan.literalLength(right.index);
     if (length === undefined) return false;
     if (length === 0)
       out.pop(); // The authenticated literal load has no observable effect.
     else out.push({ op: "i32.const", value: length });
     out.push({ ...op, funcIdx: helper(length === 0) });
     return true;
-  }
+  };
   return { types, functions, fuse };
 }

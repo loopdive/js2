@@ -279,12 +279,12 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
       functions[i] = groupRecordReads(fn, sig.params.length, mod, d, fused, sites.layouts, children);
   }
   const module = { ...mod, types, functions, globals };
-  const compact = { module, fast: guarded, compactFields: { layout: d, absent } };
   // Large prototypes have receiver layouts of their own, which already answer the reads of their methods. Without them
   // each site keeps a cache. Appends of the other kind beside these caches made Octane's richards a fifth slower.
   if (slots.recordsOnly)
     return {
-      ...compact,
+      module,
+      fast: guarded,
       accessSites: (complete) =>
         specializeRecordSites(complete, d, { get: getter, fused, set: source.set }, sites.layouts, children),
     };
@@ -292,7 +292,9 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   const replace = source.replace;
   const slotReaders = new Map<number, number>();
   return {
-    ...compact,
+    module,
+    fast: guarded,
+    compactFields: { layout: d, absent },
     // Existing receiver groups get first claim on their pair calls. Only
     // consider original callers, leaving the new helpers' fallback intact.
     specializeWrites(complete) {
