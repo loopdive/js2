@@ -12,6 +12,7 @@ import { Contexts } from "./contexts.js";
 import { CONVERSIONS, Conversions, NUMBERS } from "./conversions.js";
 import { Functions } from "./functions.js";
 import {
+  From,
   isNullish,
   isPrimitive,
   join,
@@ -163,7 +164,8 @@ export class ProgramFlow implements Machine {
 
   #lookUp(of: Known, key: Key, at: ts.Node, absent: Known, self?: Known): Known {
     const found = new Cell();
-    found.add(this.audit?.propertyOf(of, key, at) ?? openPart(of));
+    found.add(this.audit?.propertyOf(of, key) ?? openPart(of));
+    if (of.open && this.audit) found.add(this.outside.sharedUnder(key));
     for (const type of of.types) {
       if (type === "undefined" || type === "null") continue;
       if (key === "__proto__") {
@@ -198,13 +200,13 @@ export class ProgramFlow implements Machine {
   }
 
   #elsewhere(reason: string, at: ts.Node): Known {
-    return open(reason, at, this.audit && "reached");
+    return open(reason, at);
   }
 
   /** What `Object.getPrototypeOf` gives. */
   above(of: Known, at: ts.Node): Known {
     return join(
-      this.audit?.propertyOf(of, "__proto__", at) ?? openPart(of),
+      this.audit?.propertyOf(of, "__proto__") ?? openPart(of),
       ...[...of.types].filter((type) => !isNullish(type)).map((type) => this.#above(type, at)),
     );
   }
@@ -221,7 +223,7 @@ export class ProgramFlow implements Machine {
       const isPrototype =
         key === "__proto__" ||
         (key === ANY && this.audit?.canLeadAway(key) && !object.isBuiltIn && object.hasSetPrototype);
-      if (isPrototype) object.prototypes.add(objectPart(value));
+      if (isPrototype) object.prototypes.add(keep(value, (type) => typeof type !== "string" || type === "null"));
       if (key !== "__proto__")
         object.store(key, value, (setter) => this.call(setter, self, { listed: [value] }, this.source));
       if (CALLED_UNSEEN.has(key)) this.outside.touch(self);
@@ -284,7 +286,7 @@ export class ProgramFlow implements Machine {
     const results = objectsOf(callee).map(({ code }) => code?.call(self, args, at) ?? NONE);
     if (isElsewhere(callee)) {
       const unknown = callee.open ? openPart(callee) : open("result of a function that the file does not create", at);
-      results.push(this.audit ? this.audit.called(callee, args, at) : unknown);
+      results.push(this.audit ? this.audit.reportCall(callee, self, args, at) : unknown);
       this.outside.call(self, args);
     }
     return join(...results);
@@ -298,11 +300,12 @@ export class ProgramFlow implements Machine {
         if (object.isContainer) this.store(only(object), ANY, join(this.outside.anything, argumentsFrom(args, 0)));
     const results = [...of.types].map((type) => this.call(this.read(only(type), key, at), only(type), args, at));
     if (of.open) {
-      this.audit?.callMethod(of, key, at);
+      this.audit?.reportMethod(of, key, at);
       results.push(this.call(openPart(of), NONE, args, at));
-      // It may be an array, a Map or a Set that was handed out.
+      // It may be an array, a Map or a Set that was handed out, and then it is no function.
+      const handedOut: Known = { types: NONE.types, open: { ...of.open, from: of.open.from & ~From.method } };
       for (const owner of key === ANY && this.audit ? ["Array"] : CONTAINERS)
-        this.call(this.read(this.builtIns.prototype(owner), key, at), openPart(of), args, at);
+        this.call(this.read(this.builtIns.prototype(owner), key, at), handedOut, args, at);
     }
     return join(...results);
   }
@@ -314,8 +317,8 @@ export class ProgramFlow implements Machine {
       return join(made, objectPart(code.construct(made, args, at)));
     });
     if (isElsewhere(callee)) {
-      results.push(open("object that a function outside the file makes", at));
-      this.audit?.called(callee, args, at);
+      const made = open("object that a function outside the file makes", at);
+      results.push(this.audit ? this.audit.reportNew(callee, args, at) : made);
       this.outside.call(NONE, args);
     }
     return join(...results);

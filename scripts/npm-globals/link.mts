@@ -110,6 +110,19 @@ function importText(call: ts.CallExpression): string {
   return isNode ? `(${wrapped})` : `(${exports}.__esModule ? ${exports} : ${wrapped})`;
 }
 
+/** `var __helper = …`, which esbuild puts in front of the code. */
+function helperNames(source: ts.SourceFile): string[] {
+  return source.statements.flatMap(
+    (each) => /^var (__\w+) = /.exec(commonJsModule(each) ? "" : each.getText())?.[1] ?? [],
+  );
+}
+
+/** Fails where a helper is left that `editsOf` does not write out: without its definition, it would mean anything. */
+function assertNoHelper(text: string, names: readonly string[]): void {
+  const left = names.find((name) => new RegExp(`(?<![\\w$.])${name.replaceAll("$", "\\$")}(?=\\()`).test(text));
+  if (left) throw new Error(`the helper ${left} of esbuild is not written out`);
+}
+
 function editsOf(source: ts.SourceFile): Edit[] {
   const modules = new Map(
     source.statements.flatMap((each) => commonJsModule(each) ?? []).map((each) => [each.name, each]),
@@ -185,6 +198,7 @@ export async function linkPackage(specifier: string, directory: string): Promise
   const map = new SourceMap(JSON.parse(file(".map")));
   const isCommonJs = source.statements.some(commonJsModule);
   const { text, positionBefore } = applied(source.text, editsOf(source));
+  assertNoHelper(text, helperNames(source));
   // Files of the `import` kind are strict, and their names are no properties of the global object. Of the others, only
   // those that say so are strict; what `import` files there are next to them is then taken for sloppy too.
   const before = isCommonJs ? "(function () {\n" : "";

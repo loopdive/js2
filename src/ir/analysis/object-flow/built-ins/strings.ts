@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of strings and regular expressions give and call.
-import { join, type Known, NUMBER, objectsOf, only, open, ownObjects, STRING, UNDEFINED } from "../known.js";
+import { From, join, type Known, NUMBER, objectsOf, only, open, ownObjects, STRING, UNDEFINED } from "../known.js";
 import { argument, SYMBOL } from "../objects.js";
 import { type Call, first, type Row } from "./calls.js";
 
@@ -22,7 +22,7 @@ const unlessDelegated =
 const matches = ({ at, in: builtIns }: Call): Known => join(builtIns.match(at), only("null"));
 
 const replace = ({ args, at, in: { machine } }: Call): Known => {
-  const more = join(only("string", "number", "undefined"), open("groups of a match", at));
+  const more = join(only("string", "number", "undefined"), open("groups of a match", at, From.given));
   machine.call(argument(args, 1), UNDEFINED, { listed: [STRING], more }, at);
   return STRING;
 };

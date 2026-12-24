@@ -6,13 +6,15 @@ import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { typeofComparison } from "../../../shared/typeof-comparison.js";
 import { ts as api } from "../../../ts-api.js";
-import { isNullish, type Known, type Type } from "./known.js";
+import { isNullish, isPrimitive, type Known, type Type } from "./known.js";
 
 const { SyntaxKind } = api;
 
-function typeofOf(type: Type): string {
+/** Undefined for an object that is only known by a name. */
+function typeofOf(type: Type): string | undefined {
   if (typeof type !== "string") return type.code ? "function" : "object";
   if (type === "null") return "object";
+  if (!isPrimitive(type)) return undefined;
   return type === "int32" ? "number" : type;
 }
 
@@ -39,7 +41,10 @@ export function decided(condition: ts.Expression, valueAt: (node: ts.Expression)
   }
   const test = typeofComparison(node);
   if (test) {
-    const isEqual = common(valueAt(test.operand), (type) => typeofOf(type) === test.tag);
+    const isEqual = common(valueAt(test.operand), (type) => {
+      const tag = typeofOf(type);
+      return tag === undefined ? undefined : tag === test.tag;
+    });
     return isEqual === undefined ? undefined : isEqual !== test.isNegated;
   }
   if (!api.isBinaryExpression(node)) return common(valueAt(node), truthOf);

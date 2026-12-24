@@ -8,7 +8,7 @@
 // So an open value can be any object that was handed out. One object stands for all of them: what the file does to an
 // open value happens to it, and each object that was handed out has its properties too.
 import type ts from "typescript";
-import { join, type Known, NONE, OBJECT, objectsOf, only, open } from "./known.js";
+import { From, isPrimitive, join, keep, type Known, NONE, OBJECT, objectsOf, only, open } from "./known.js";
 import {
   AbstractObject,
   ANY,
@@ -16,6 +16,7 @@ import {
   argumentsFrom,
   type Cell,
   INDEX,
+  isIndex,
   isIndexName,
   type Key,
   SYMBOL,
@@ -24,7 +25,7 @@ import { AFTER_THE_FILE } from "./clock.js";
 import { CONVERSIONS } from "./conversions.js";
 import type { ProgramFlow } from "./program-flow.js";
 
-const fromOutside = (at: ts.Node): Known => open("value from outside the file", at);
+const fromOutside = (at: ts.Node): Known => open("value from outside the file", at, From.given);
 
 /**
  * What the language looks up by name on objects that it did not get for that purpose, such as `Object.prototype`. Any
@@ -55,6 +56,8 @@ export class Outside {
   /** With what `this` is in a call, besides the objects that the function is stored in. */
   readonly #handedOut = new Map<AbstractObject, Cell>();
   readonly #anyHandedOut: AbstractObject;
+  /** (#9067) What `gatherShared` found, by the key that it is stored under. */
+  readonly #shared = new Map<Key, Cell>();
   #isCalled = false;
   /** The first moment at which it can be used from outside. */
   readonly #since = new Map<AbstractObject, number>();
@@ -104,13 +107,38 @@ export class Outside {
     this.handOut(given);
     // It calls a function by itself with any `this`, and not only as a method.
     this.handOutLoose(only(...objectsOf(argumentsFrom(args, 0)).filter(({ code }) => code !== undefined)));
-    this.flow.thrown.add(open("error from outside the file", this.source));
+    this.flow.thrown.add(open("error from outside the file", this.source, From.given));
   }
 
   /** The objects that a store into one of the values can change. */
   changed(values: Known, key?: Key): AbstractObject[] {
     this.flow.audit?.change(values, key, this.flow.at);
     return values.open ? [...objectsOf(values), this.#anyHandedOut] : objectsOf(values);
+  }
+
+  /** What a property of an unknown object can be because the file has stored it in an object that others have. */
+  sharedUnder(key: Key): Known {
+    const keys = [...this.#shared.keys()].filter(
+      (each) =>
+        each === key ||
+        each === ANY ||
+        key === ANY ||
+        (each === INDEX && isIndex(key)) ||
+        (key === INDEX && isIndex(each)),
+    );
+    return join(...keys.map((each) => this.#shared.get(each)!));
+  }
+
+  /** Finds the objects of the language and of the host in what was handed out. */
+  gatherShared(): void {
+    for (const object of [this.#anyHandedOut, ...this.#handedOut.keys()])
+      for (const [key, value] of object.entries()) {
+        const from = (value.open?.from ?? 0) & (From.host | From.reached | From.code);
+        const shared = keep(value, (type) => (typeof type === "string" ? !isPrimitive(type) : type.isBuiltIn));
+        if (shared.types.size === 0 && from === 0) continue;
+        if (!this.#shared.has(key)) this.#shared.set(key, this.flow.cell());
+        this.#shared.get(key)!.add({ types: shared.types, open: from ? { ...value.open!, from } : undefined });
+      }
   }
 
   /** The values go where they may be called on any `this`, as in a built-in that no table describes. */

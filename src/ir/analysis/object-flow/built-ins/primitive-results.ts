@@ -50,7 +50,7 @@ export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [
       "WeakSet.prototype": "delete has",
       "Object.prototype": "hasOwnProperty isPrototypeOf propertyIsEnumerable",
       Object: "hasOwn is isExtensible isFrozen isSealed",
-      Reflect: "has isExtensible preventExtensions",
+      Reflect: "has isExtensible",
       Number: "isFinite isInteger isNaN isSafeInteger",
       "RegExp.prototype": "test",
       "String.prototype": "endsWith includes startsWith",

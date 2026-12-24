@@ -34,6 +34,8 @@ export interface Machine {
   spread(list: Known, at: ts.Node): Arguments;
   /** What `await` gives. */
   settled(value: Known, at: ts.Node): Known;
+  /** What the walked code gave an expression. */
+  valueAt(node: ts.Expression): Known;
   /** The prototypes of the values. */
   above(of: Known, at: ts.Node): Known;
   readonly audit?: Audit;

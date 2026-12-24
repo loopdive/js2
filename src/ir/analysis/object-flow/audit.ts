@@ -8,16 +8,11 @@
 // value keeps its provenance.
 import type tsTypes from "typescript";
 import { ts } from "../../../ts-api.js";
-import { isNullish, join, type Known, objectsOf, open, type Provenance, type Type } from "./known.js";
-import { ANY, type AbstractObject, type Arguments, argumentsFrom, type Key } from "./objects.js";
+import { From, isNullish, join, keep, type Known, objectsOf, open, openPart } from "./known.js";
+import { ANY, type Arguments, argumentsFrom, type Key } from "./objects.js";
+import { propertyFrom, reachable, RUNS_ITSELF, type Shared, sharedIn } from "./provenance.js";
 
 export const GLOBAL_OBJECT = "globalThis";
-
-/** Objects that the code did not make and others use too: the paths of built-in ones, and where unknown ones come from. */
-export interface Shared {
-  readonly builtIns: readonly string[];
-  readonly from?: Provenance;
-}
 
 export type Finding = { readonly at: tsTypes.Node } & (
   | {
@@ -30,7 +25,7 @@ export type Finding = { readonly at: tsTypes.Node } & (
     }
   /** Runs a text as code. */
   | { readonly kind: "code" }
-  /** Hands such an object to a function that is not known. */
+  /** Hands such an object to a function that is not known and may change it. */
   | { readonly kind: "pass"; readonly of: Shared }
   /** Reads a global name, or asks the host for a module. */
   | { readonly kind: "use"; readonly name: string }
@@ -40,20 +35,12 @@ export type Finding = { readonly at: tsTypes.Node } & (
 const CHANGES_ITS_OBJECT =
   /^(__define[GS]etter__|add|clear|copyWithin|delete|fill|pop|push|reverse|set\w*|shift|sort|splice|unshift)$/;
 
-/** Keys that can lead from any object to a class or a prototype, or from a function to its caller. */
-const LEADS_AWAY: ReadonlySet<Key> = new Set<Key>([
-  "__proto__",
-  "constructor",
-  "prototype",
-  "caller",
-  "arguments",
-  "callee",
-]);
-
-const pathOf = ({ origin: { at } }: AbstractObject): string => at as string;
-const isPrototype = (path: string): boolean => path === GLOBAL_OBJECT || path.endsWith(".prototype");
+/** Modules that run a text as code. */
+const RUNS_TEXT = /^(node:)?(vm|module|child_process|worker_threads)$|^data:/;
 
 export class Audit {
+  readonly #findings = new Map<tsTypes.Node, Map<string, Finding>>();
+
   /**
    * With `isKeyGuarded`, the audit counts on a guard at run time: a key that the code does not spell finds only what the
    * program or its caller has stored, and nothing that the language itself gives an object or its prototypes.
@@ -62,16 +49,14 @@ export class Audit {
 
   /** The key can lead to what the language gives an object, such as its prototype. */
   canLeadAway(key: Key): boolean {
-    return key === ANY ? !this.isKeyGuarded : LEADS_AWAY.has(key);
+    return key === ANY && !this.isKeyGuarded;
   }
 
   /** What the property `key` of an unknown object is. */
-  propertyOf({ open: unknown }: Known, key: Key, at = unknown?.at): Known {
-    const from = unknown && !unknown.from && this.canLeadAway(key) ? "reached" : undefined;
-    return { types: new Set<Type>(), open: from ? { reason: `property ${String(key)}`, at: at!, from } : unknown };
+  propertyOf({ open: unknown }: Known, key: Key): Known {
+    if (!unknown) return openPart({ types: new Set() });
+    return open(unknown.reason, unknown.at, propertyFrom(unknown.from, key, !this.isKeyGuarded));
   }
-
-  readonly #findings = new Map<tsTypes.Node, Map<string, Finding>>();
 
   /** A later round knows more, so what it finds replaces what was found at the same place before. */
   #add(finding: Finding, identity = ""): void {
@@ -93,62 +78,95 @@ export class Audit {
     const of = sharedIn(changed);
     if (!of) return;
     const own = [...changed.types].filter((type) => (typeof type !== "string" ? !type.isBuiltIn : !isNullish(type)));
-    const isCertain = own.length === 0 && key !== ANY && (!changed.open || changed.open.from === "host");
+    const isCertain = own.length === 0 && key !== ANY && (!changed.open || changed.open.from === From.host);
     const name = key === undefined || typeof key === "string" ? key : "[?]";
     this.#add({ kind: "change", at, of, key: name, isCertain }, name);
   }
 
-  /** A call of the method `key` on `self`, which nothing else is known of. */
-  callMethod({ open: unknown }: Known, key: Key, at: tsTypes.Node): void {
-    if (!unknown?.from || unknown.from === "host") return;
-    if (key === ANY || (typeof key === "string" && CHANGES_ITS_OBJECT.test(key)))
-      this.change({ types: new Set(), open: unknown }, key, at);
+  /** A call of the method `key` on something unknown, which may change what it runs on. */
+  reportMethod({ open: unknown }: Known, key: Key, at: tsTypes.Node): void {
+    const from = (unknown?.from ?? 0) & (From.reached | From.code);
+    if (from && (key === ANY || (typeof key === "string" && CHANGES_ITS_OBJECT.test(key))))
+      this.change({ types: new Set(), open: { ...unknown!, from } }, key, at);
   }
 
-  /** A function that is not known gets the values. */
+  /** An unknown function gets the values, and may change them. */
   #pass(values: Known, at: tsTypes.Node): void {
     const of = sharedIn(values);
-    // A constructor is handed on to be used, as in `inherits(F, Array)`.
-    if (of && ((of.from && of.from !== "host") || of.builtIns.some(isPrototype))) this.#add({ kind: "pass", at, of });
+    if (of) this.#add({ kind: "pass", at, of });
   }
 
   /** What a call of `callee`, of which nothing is known, gives. */
-  called(callee: Known, args: Arguments, at: tsTypes.Node): Known {
-    const from = callee.open?.from ?? (callee.types.has("Function") ? "reached" : undefined);
-    if (from === "code") this.#add({ kind: "code", at });
-    const passed = argumentsFrom(args, 0);
-    // What the caller gives may go back to its own functions, but not the prototypes of the language.
-    this.#pass(from ? passed : { types: passed.types }, at);
-    if (from === "host" && isTimer(at) && args.listed[0]?.types.has("string")) this.#add({ kind: "code", at });
-    if (from === "host" && isRequire(at)) {
-      this.use(`module ${at.arguments[0]?.getText() ?? ""}`, at);
-      return callee;
+  reportCall(callee: Known, self: Known, args: Arguments, at: tsTypes.Node): Known {
+    const from = this.#reportRun(callee, self, args, at);
+    if (from & From.loader) {
+      this.#load((at as Partial<tsTypes.CallExpression>).arguments?.[0], at);
+      return open("module of the host", at, From.host);
     }
     // Among what a key leads to is `Function`, which gives a function for a text.
-    return open("result of a function that the file does not create", at, from === "reached" ? "code" : undefined);
+    const isText = from & (From.reached | From.code | From.made);
+    const isShared = isRunBy(at) && sharedIn(reachable(argumentsFrom(args, 0)));
+    return open(
+      "result of a function that the file does not create",
+      at,
+      isText ? From.code : isShared ? From.reached : From.given,
+    );
   }
 
-  /** The built-in function at `path` runs. */
-  calledBuiltIn(path: string, args: Arguments, at: tsTypes.Node): void {
-    if (CALLS_BACK.has(path)) this.#pass(argumentsFrom(args, 0), at);
+  /** What `new` on `callee`, of which nothing is known, gives. */
+  reportNew(callee: Known, args: Arguments, at: tsTypes.Node): Known {
+    const from = this.#reportRun(callee, { types: new Set() }, args, at);
+    const isPlain = !(from & (From.reached | From.code | From.made)) || (args.listed.length === 0 && !args.more);
+    return open("object that a function outside the file makes", at, isPlain ? From.given : From.made);
+  }
+
+  #reportRun(callee: Known, self: Known, args: Arguments, at: tsTypes.Node): number {
+    const from = callee.open?.from ?? From.reached;
+    if (from & From.code || (from & From.made && ts.isCallExpression(at))) this.#add({ kind: "code", at });
+    // The timers of a browser run a text.
+    if (from & From.host && isTimer(at) && args.listed[0]?.types.has("string")) this.#add({ kind: "code", at });
+    // The caller has the objects of the language anyway: only what works on any object is a tool to change them.
+    if (from & ~(From.given | From.method) || isRunBy(at)) {
+      const [target = argumentsFrom(args, 0), ...others] = args.listed;
+      this.#pass(withoutMethods(self), at);
+      this.#pass(withoutMethods(target), at);
+      // A class is handed on to be used, as in `inherits(F, Array)`.
+      const rest = join(...others, args.more ?? { types: new Set() });
+      this.#pass(withoutMethods(keep(rest, (type) => typeof type === "string" || !type.code)), at);
+    }
+    return from;
   }
 
   /** What the built-in function at `path` makes of `given`, where no table describes it, comes from. */
-  madeBy(path: string, given: Known, at: tsTypes.Node): Provenance | undefined {
-    if (FINDS_ACCESSOR.test(path)) return "reached";
-    const all = reachable(given);
-    this.#pass(all, at);
-    if (MAKES_NEW.has(path)) return undefined;
-    return all.open?.from ?? (objectsOf(all).some(({ isBuiltIn }) => isBuiltIn) ? "reached" : undefined);
+  madeOf(given: Known, at: tsTypes.Node, run: (callbacks: Known, args: Arguments) => Known): number {
+    this.handOver(given, at);
+    const held = reachable(given);
+    const callbacks = keep(held, (type) => typeof type !== "string" && type.code !== undefined && !type.isBuiltIn);
+    const all = join(held, reachable(run({ types: callbacks.types }, { listed: [], more: held })));
+    return (all.open?.from ?? From.given) | (objectsOf(all).some(({ isBuiltIn }) => isBuiltIn) ? From.reached : 0);
   }
 
-  /** `Function(…)` or `eval(…)`; undefined where the text is known to give the global object. */
-  runText(args: Arguments, at: tsTypes.Node): Known | undefined {
-    const [text, ...others] = ts.isCallExpression(at) || ts.isNewExpression(at) ? (at.arguments ?? []) : [];
-    if (text && others.length === 0 && ts.isStringLiteralLike(text) && /^return this;?$/.test(text.text.trim()))
-      return undefined;
+  /** Functions that are not told apart get the values, and all that is stored in them. */
+  handOver(values: Known, at: tsTypes.Node): void {
+    this.#pass(withoutMethods(keep(reachable(values), (type) => typeof type === "string" || !type.code)), at);
+  }
+
+  /** A text that is not known to be harmless runs as code. */
+  runText(at: tsTypes.Node): Known {
     this.#add({ kind: "code", at });
-    return open("what a text gives as code", at, "code");
+    return open("what a text gives as code", at, From.code);
+  }
+
+  /** `require(…)` or `import(…)`. */
+  #load(name: tsTypes.Expression | undefined, at: tsTypes.Node): void {
+    this.use(`module ${name?.getText()}`, at);
+    if (name && ts.isStringLiteralLike(name) && RUNS_TEXT.test(name.text)) this.#add({ kind: "code", at });
+  }
+
+  importing(call: tsTypes.CallExpression): void {
+    const [name] = call.arguments;
+    this.#load(name, call);
+    if (!name || !ts.isStringLiteralLike(name)) this.#add({ kind: "code", at: call });
   }
 
   use(name: string, at: tsTypes.Node): void {
@@ -156,35 +174,21 @@ export class Audit {
   }
 }
 
-/** Functions without a table whose result is all new. */
-const MAKES_NEW: ReadonlySet<string> = new Set(["JSON.parse", "structuredClone"]);
-/** Their tables give what they return, and not that a callback gets the arguments. */
-const CALLS_BACK: ReadonlySet<string> = new Set(["JSON.stringify", "FinalizationRegistry.prototype.register"]);
-/** Gives the accessor of `__proto__` too. */
-const FINDS_ACCESSOR = /\.__lookup[GS]etter__$/;
-
-/** The values, and all that is stored in the objects among them. */
-function reachable(values: Known): Known {
-  const seen = new Set<AbstractObject>();
-  const visit = (known: Known): Known[] => [
-    known,
-    ...objectsOf(known).flatMap((object) => {
-      if (seen.has(object) || object.isBuiltIn) return [];
-      seen.add(object);
-      return visit(object.held());
-    }),
-  ];
-  return join(...visit(values));
+/** What the caller gives, or a module, may go anywhere; only what is reached through a prototype may not. */
+function withoutMethods(values: Known): Known {
+  const from = (values.open?.from ?? 0) & (From.reached | From.code);
+  return { types: values.types, open: from ? { ...values.open!, from } : undefined };
 }
 
-const isRequire = (at: tsTypes.Node): at is tsTypes.CallExpression =>
-  ts.isCallExpression(at) && ts.isIdentifier(at.expression) && at.expression.text === "require";
-
-const isTimer = (at: tsTypes.Node): boolean =>
-  ts.isCallExpression(at) && ts.isIdentifier(at.expression) && /^set(Timeout|Interval)$/.test(at.expression.text);
-
-function sharedIn(value: Known): Shared | undefined {
-  const builtIns = objectsOf(value).filter(({ isBuiltIn }) => isBuiltIn);
-  const from = value.open?.from;
-  return builtIns.length > 0 || from ? { builtIns: builtIns.map(pathOf), from } : undefined;
-}
+const calledName = (at: tsTypes.Node): string | undefined => {
+  if (!ts.isCallExpression(at)) return undefined;
+  const { expression } = at;
+  return ts.isIdentifier(expression)
+    ? expression.text
+    : ts.isPropertyAccessExpression(expression)
+      ? expression.name.text
+      : undefined;
+};
+const isTimer = (at: tsTypes.Node): boolean => /^set(Timeout|Interval)$/.test(calledName(at) ?? "");
+/** `f.call(…)`, which runs `f` on any object. */
+const isRunBy = (at: tsTypes.Node): boolean => RUNS_ITSELF.has(calledName(at) ?? "");

@@ -48,7 +48,7 @@ export const SYMBOL = "@@symbol";
 
 /** The name of a property that a number spells. */
 export const isIndexName = (name: string): boolean => String(Number(name)) === name;
-const isIndex = (key: Key): boolean => typeof key !== "string" || isIndexName(key);
+export const isIndex = (key: Key): boolean => typeof key !== "string" || isIndexName(key);
 /** Whether code that spells `key` can mean the property `name`. */
 const spells = (key: Key, name: string): boolean =>
   key === ANY ? !name.startsWith("@@") : key === INDEX ? isIndexName(name) : key === name;
@@ -132,7 +132,7 @@ export class AbstractObject {
   readonly #fixed = new Set<string>();
   #isFrozen = false;
   /** The first code that needs more than its properties by name. */
-  listed?: Open;
+  listed?: Pick<Open, "reason" | "at">;
   /** The first moment at which it can exist. */
   born = AFTER_THE_FILE;
   #shortest = Number.POSITIVE_INFINITY;
@@ -378,6 +378,13 @@ export class AbstractObject {
   /** All that is stored in its properties. */
   held(): Known {
     return join(...this.#properties.all(), ...this.#accessors.get.values(), this.#others, this.elements);
+  }
+
+  /** The same with the key that each is stored under. */
+  *entries(): Iterable<[Key, Known]> {
+    for (const name of this.#properties.names()) yield [name, this.#properties.get(name)!];
+    yield [ANY, join(this.#others, ...this.#accessors.get.values())];
+    yield [INDEX, this.elements];
   }
 
   /** The names of the properties the file stores, or undefined where it does not spell them all. */

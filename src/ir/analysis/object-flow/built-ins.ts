@@ -3,7 +3,9 @@
 // (#8869) The objects and functions of the language. Which properties they have is in `engine-properties.ts`, what
 // their functions do in the tables of `built-ins/`.
 import type ts from "typescript";
+import { ts as api } from "../../../ts-api.js";
 import {
+  From,
   BOOLEAN,
   isNumber,
   join,
@@ -44,7 +46,6 @@ import { RESULTS } from "./built-ins/primitive-results.js";
 import { PROMISES } from "./built-ins/promises.js";
 import { Runs } from "./built-ins/runs.js";
 import { STRINGS } from "./built-ins/strings.js";
-import type { Clock } from "./clock.js";
 import { convertedBy } from "./conversions.js";
 import { engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
 import type { Machine } from "./machine.js";
@@ -61,7 +62,8 @@ const RUNS_TEXT: ReadonlySet<string> = new Set(["Function", "eval"]);
 /** Constructors that a call without `new` runs too, or runs alike. */
 const CALLED_AS_NEW = /^(?<global>Array|Object|RegExp|\w*Error)$/;
 
-const GLOBAL_OBJECTS: ReadonlySet<string> = new Set(["globalThis", "global", "window", "self"]);
+/** Names that some hosts give the global object. */
+const HOST_NAMES: ReadonlySet<string> = new Set(["global", "window", "self"]);
 
 /** What the iterator of a generator function has besides that of an array. */
 interface Generator {
@@ -72,7 +74,7 @@ interface Generator {
 }
 
 export class BuiltIns {
-  readonly #runs: Runs;
+  readonly runs: Runs;
   readonly #anyFunctions = new AnyFunctions(this);
   readonly #rows = new Map<string, Row>(
     [ARRAYS, STRINGS, COLLECTIONS, PROMISES, OBJECTS_AND_FUNCTIONS].flatMap((table) => Object.entries(table)),
@@ -81,9 +83,9 @@ export class BuiltIns {
     readonly machine: Machine,
     readonly source: ts.SourceFile,
     /** The keys that an argument of a call spells. */
-    readonly keysAt: (at: ts.Node, index: number, value: Known) => readonly Key[],
+    readonly keysAt: (at: ts.Node | undefined, index: number, value: Known) => readonly Key[],
   ) {
-    this.#runs = new Runs(machine);
+    this.runs = new Runs(machine);
     for (const [result, owners] of RESULTS)
       for (const [owner, names] of Object.entries(owners))
         for (const name of names.split(" ")) this.#rows.set(owner ? `${owner}.${name}` : name, result);
@@ -91,7 +93,9 @@ export class BuiltIns {
 
   /** The value of a global name, or undefined where there is none. */
   global(name: string): Known | undefined {
-    if (GLOBAL_OBJECTS.has(name)) return this.globalObject(this.source);
+    if (name === GLOBAL_OBJECT) return this.globalObject(this.source);
+    // Not every host has it.
+    if (HOST_NAMES.has(name)) return join(this.globalObject(this.source), UNDEFINED);
     const kind = engineProperty("", name) ?? engineProperty("Object.prototype", name);
     return kind === undefined ? undefined : this.#value(name, kind);
   }
@@ -136,7 +140,7 @@ export class BuiltIns {
       name: "Error",
       prototype: this.prototype("Error"),
       inherent: (name) =>
-        name in Error.prototype ? undefined : open("property of an error that the engine throws", at),
+        name in Error.prototype ? undefined : open("property of an error that the engine throws", at, From.given),
     });
     constructorAt("Error")!.fill!({ self: only(error), args: { listed: [] }, at, in: this });
     return only(error);
@@ -146,7 +150,8 @@ export class BuiltIns {
     const match = this.array(at, only("string", "undefined"));
     this.machine.store(match, "index", only("number", "undefined"));
     this.machine.store(match, "input", only("string", "undefined"));
-    for (const name of ["groups", "indices"]) this.machine.store(match, name, open(`${name} of a match`, at));
+    for (const name of ["groups", "indices"])
+      this.machine.store(match, name, open(`${name} of a match`, at, From.given));
     return match;
   }
 
@@ -222,25 +227,26 @@ export class BuiltIns {
     });
   }
 
+  readonly anyProperty = ({ origin }: AbstractObject): Known => this.#anyProperty(origin.at as string);
+
   /** What a key that is not spelled gives: one object stands for all functions that the object at `path` holds. */
   #anyProperty(path: string): Known {
-    if (path === GLOBAL_OBJECT) return open("global name that is not spelled", this.source, "reached");
+    if (path === GLOBAL_OBJECT) return open("global name that is not spelled", this.source);
     if (path.endsWith(ANY_FUNCTION)) return NONE;
-    const values = this.#namesIn(path).filter((name) => engineProperty(path, name) !== "object");
+    const values = engineProperties(path).filter((name) => engineProperty(path, name) !== "object");
     return join(
       only(this.#object(path + ANY_FUNCTION)),
       ...[...values, "constructor", "prototype"].map((name) => this.#property(path, name) ?? NONE),
     );
   }
 
-  readonly #namesIn = (path: string): string[] => engineProperties(path).filter((name) => name !== "prototype");
-
   #property(path: string, name: string): Known | undefined {
-    if (path === GLOBAL_OBJECT) return this.global(name) ?? open("global name", this.source, "host");
+    if (path === GLOBAL_OBJECT)
+      return this.global(name) ?? open("global name", this.source, name === "require" ? From.loader : From.host);
     if (name === SYMBOL) return this.#symbolProperty(path);
     const owner = /^(.*)\.prototype$/.exec(path)?.[1];
     if (owner && name === "constructor")
-      return this.global(owner) ?? open("constructor without a name", this.source, this.machine.audit && "code");
+      return this.global(owner) ?? open("constructor without a name", this.source, From.reached | From.code);
     const kind = name === "__proto__" ? undefined : engineProperty(path, name);
     if (kind === undefined) return undefined;
     return kind === "get" ? this.#getter(path, name) : this.#value(`${path}.${name}`, kind);
@@ -261,7 +267,7 @@ export class BuiltIns {
   #getter(path: string, name: string): Known {
     if (name === "size") return NUMBER;
     if (path === "RegExp.prototype") return name === "source" || name === "flags" ? STRING : BOOLEAN;
-    return open(`built-in property ${name}`, this.source);
+    return open(`built-in property ${name}`, this.source, From.given);
   }
 
   #code(path: string): Code {
@@ -274,7 +280,7 @@ export class BuiltIns {
       construct: (self, args, at) => {
         this.#convert(path, NONE, args, at);
         const call = { self, args, at, in: this };
-        return this.#runs.run(`new ${path}`, call, (each) => this.#fill(made, each));
+        return this.runs.run(`new ${path}`, call, (each) => this.#fill(made, each));
       },
     };
   }
@@ -293,7 +299,9 @@ export class BuiltIns {
     const { self, args, at } = call;
     if (path.endsWith(ANY_FUNCTION)) return this.#anyFunctions.call(path, call);
     if (this.machine.audit && RUNS_TEXT.has(path))
-      return this.machine.audit.runText(args, at) ?? this.function(at, "global", { call: () => this.globalObject(at) });
+      return this.#givesGlobalObject(path, call)
+        ? this.function(at, "global", { call: () => this.globalObject(at) })
+        : this.machine.audit.runText(at);
     const { global } = CALLED_AS_NEW.exec(path)?.groups ?? {};
     if (global === "Array") {
       // A single number is the length.
@@ -307,7 +315,7 @@ export class BuiltIns {
       this.#convert(path, NONE, args, at);
       const object = only(this.#make(path, made, at));
       const filled = { ...call, self: object };
-      this.#runs.run(`new ${path}`, filled, (each) => this.#fill(made, each));
+      this.runs.run(`new ${path}`, filled, (each) => this.#fill(made, each));
       // `RegExp(r)` gives `r` itself.
       const given = objectsOf(argument(args, 0)).filter(({ name }) => name === "RegExp");
       return path === "RegExp" ? join(object, only(...given)) : object;
@@ -319,9 +327,23 @@ export class BuiltIns {
     const { clock } = this.machine;
     return clock.at(
       clock.now,
-      () => this.#runs.run(path, call, (each) => this.#result(path, each)),
+      () => this.runs.run(path, call, (each) => this.#result(path, each)),
       clock.isExact && !path.startsWith("Promise."),
     );
+  }
+
+  /** `Function("return this")`. */
+  #givesGlobalObject(path: string, call: Call): boolean {
+    const [text, ...others] = (call.at as Partial<ts.CallExpression>).arguments ?? [];
+    const isPlain = path === "Function" && others.length === 0 && this.isCalledDirectly(path, call);
+    return isPlain && text !== undefined && api.isStringLiteralLike(text) && /^return this;?$/.test(text.text.trim());
+  }
+
+  /** The place calls the function itself, and nothing that calls it with other arguments. */
+  isCalledDirectly(path: string, { at }: Call): boolean {
+    const callee = (at as Partial<ts.CallExpression>).expression;
+    const { types } = callee ? this.machine.valueAt(callee) : NONE;
+    return [...types].every((type) => typeof type !== "string" && type.origin.at === path);
   }
 
   #convert(path: string, self: Known, args: Arguments, at: ts.Node): void {
@@ -332,7 +354,6 @@ export class BuiltIns {
   #result(path: string, call: Call): Known {
     const { self, args, at } = call;
     const { machine } = this;
-    machine.audit?.calledBuiltIn(path, args, at);
     const row = this.#rows.get(path);
     const makesAnother = MAKES_ANOTHER.test(path);
     const maker = makesAnother ? this.#maker(path, self, at) : NONE;
@@ -341,12 +362,18 @@ export class BuiltIns {
       return makesAnother ? join(result, openPart(self)) : result;
     }
     const made = machine.construct(maker, { listed: [], more: machine.outside.anything }, at);
+    // It stores the elements in what it makes.
+    machine.outside.changed(made, INDEX);
     const given = join(self, argumentsFrom(args, 0), made);
     machine.outside.handOutLoose(given);
     return open(
       `result of the built-in ${path}`,
       at,
-      machine.audit?.madeBy(path, path.includes(".prototype.") ? given : join(argumentsFrom(args, 0), made), at),
+      machine.audit?.madeOf(
+        path.includes(".prototype.") ? given : join(argumentsFrom(args, 0), made),
+        at,
+        (callbacks, passed) => machine.call(callbacks, machine.outside.anything, passed, at),
+      ),
     );
   }
 

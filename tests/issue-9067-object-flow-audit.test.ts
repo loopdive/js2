@@ -5,10 +5,16 @@
 import { describe, expect, it } from "vitest";
 import { auditSource } from "../scripts/npm-globals/audit-source.mts";
 
-const problems = (body: string, isKeyGuarded = false) =>
-  auditSource(`(function (exports, require, module) {${body}\n})({}, $require, { exports: {} })`, isKeyGuarded).filter(
-    ({ kind }) => kind !== "use",
+/** Names the parameters as a bundler does: the checker takes `module` and `exports` for those of the file itself. */
+const problems = (body: string, isKeyGuarded = false) => {
+  const text = body.replace(/\b(module|exports)\b(?!\s*:)/g, (name, _, at) =>
+    name === "exports" && body[at - 1] === "." ? name : `${name}2`,
   );
+  return auditSource(
+    `(function () { const file = { exports: {} }; (function (exports2, module2) {${text}\n})(file.exports, file); __publish(file.exports); })()`,
+    isKeyGuarded,
+  ).filter(({ kind }) => kind !== "use");
+};
 
 const CLEAN = [
   "module.exports=function(a){var o={};o.x=a;return o}",
@@ -27,7 +33,7 @@ const CLEAN = [
   "setTimeout(function(){},1)",
   "(function (parts) { parts.x = 1; })`${Array.prototype}`",
   "if (typeof module === 'undefined') window.lib = 1; else module.exports = 1;",
-  "typeof module === 'object' && module.exports ? (module.exports = 1) : (globalThis.lib = 1);",
+  "typeof module === 'object' && module.exports ? (module.exports = {}) : (globalThis.lib = 1);",
 ];
 
 /** Clean where a guard at run time keeps a key that is not spelled from what the language gives an object. */
@@ -253,6 +259,61 @@ const NOT_CLEAN = [
   'Object.groupBy([Array.prototype],()=>"a").a[0].x=1',
   "new WeakRef(Object).deref().x=1",
   "new FinalizationRegistry(p=>{p.x=1}).register({},Array.prototype)",
+  "if (typeof globalThis === 'object') Array.prototype.x = 1;",
+  "var root = typeof globalThis === 'object' ? globalThis : {}; root.x = 1;",
+  "var root = typeof global === 'object' && global && global.Object === Object && global; root.x = 1;",
+  "if (typeof window === 'undefined') Array.prototype.x = 1;",
+  "if (typeof self === 'undefined') Array.prototype.x = 1;",
+  "(function f() { if (typeof arguments.callee === 'function') Array.prototype.x = 1; })();",
+  "const fs = require('fs'); fs.x = 1;",
+  "const { a } = require('fs'); a.x = 1;",
+  "var r = require; r('fs').x = 1;",
+  "module.exports = function (f) { new f.constructor('Array.prototype.x = 1')(); };",
+  "var EE = require('events'); EE.call(Math);",
+  "module.exports = function (a) { a.push.call(Math, 1); };",
+  "module.exports = function (a) { a.__defineGetter__.call(Math, 'x', function () {}); };",
+  "module.exports = function (a) { a.push.x = 1; };",
+  "module.exports = function (a) { a.toString.x = 1; };",
+  "module.exports = function (a) { a[Symbol.iterator].x = 1; };",
+  "module.exports = function (a) { Object.freeze(a.push); };",
+  "module.exports = function (a) { Object.assign(a.push, { x: 1 }); };",
+  "module.exports = function (a) { a.p = Array.prototype; a.p.x = 1; };",
+  "module.exports = function (a) { a.g = globalThis; a.g.x = 1; };",
+  "module.exports = function (a) { a.p = { q: Array.prototype }; a.p.q.x = 1; };",
+  "module.exports = function (a) { a.g = [Array.prototype]; a.g[0].x = 1; };",
+  "module.exports = function (a) { a.map.call([Array.prototype], (x) => x)[0].x = 1; };",
+  "require('util')._extend(Math, { x: 1 });",
+  "require('util').inherits(Array, Map);",
+  "Error.captureStackTrace(Math);",
+  "module.exports = function (d) { Object.defineProperties(Array.prototype, d); };",
+  "import('data:text/javascript,Array.prototype.x=1');",
+  "require('vm').runInThisContext('Array.prototype.x=1');",
+  "Reflect.construct(Function, ['Array.prototype.x=1'], Object)();",
+  "Reflect.construct(function () { return Array.prototype; }, [], Object).x = 1;",
+  "function F() { new.target.x = 1; } Reflect.construct(F, [], Array);",
+  "function* g() { return Array.prototype; } function* h() { (yield* g()).x = 1; } h().next();",
+  "Array[Symbol.species].x = 1;",
+  "Date.prototype[Symbol.toPrimitive].x = 1;",
+  "Function.prototype[Symbol.hasInstance].x = 1;",
+  "new Proxy({}, { get() { return Array.prototype; } }).foo.x = 1;",
+  "new Proxy({}, { set(t, k, v) { v.x = 1; } }).z = Array.prototype;",
+  "[1].values().map(() => Array.prototype).toArray()[0].x = 1;",
+  "var o = { __proto__: null }; if (!o.toString) Array.prototype.x = 1;",
+  "var o = {}; o.__proto__ = null; if (!o.toString) Array.prototype.x = 1;",
+  "Array.from.call(function () { return Math; }, [1]);",
+  "Function.bind(null, 'a = Array.prototype.x = 1')('return this')();",
+  "exports.f = function () { this.x = 1; }; (0, exports.f)();",
+  "var f = Reflect.get.bind(null, Array); f('prototype', 'zz').x = 1;",
+  "JSON.parse('1', () => Array.prototype).x = 1;",
+  "Reflect.preventExtensions(Array.prototype);",
+];
+
+/** The guard is for keys in the code, and does not stand between two functions of the language. */
+const NOT_CLEAN_IF_GUARDED = [
+  "Object.getOwnPropertyDescriptors(Array).prototype.value.x = 1;",
+  "Object.values(Object.getOwnPropertyDescriptors(Array)).forEach((d) => { if (Object(d.value) === d.value) d.value.x = 1; });",
+  "var k = 'pro' + 'totype'; Reflect.get(Array, k).x = 1;",
+  "var k = 'pro' + 'totype'; Object.getOwnPropertyDescriptor(Array, k).value.x = 1;",
 ];
 
 describe("#9067 — what a file can change of what it did not make", () => {
@@ -269,11 +330,15 @@ describe("#9067 — what a file can change of what it did not make", () => {
     expect(problems(body)).not.toEqual([]);
   });
 
+  it.each(NOT_CLEAN_IF_GUARDED)("reports with guarded keys too: %s", (body) => {
+    expect(problems(body, true)).not.toEqual([]);
+  });
+
   it("names the object, the property and the place", () => {
     const [finding] = problems("var A = Array, p = A.prototype; p.extra = 1;");
     expect(finding).toMatchObject({
       kind: "change",
-      of: { builtIns: ["Array.prototype"] },
+      of: { builtIns: ["Array.prototype"], from: [] },
       key: "extra",
       isCertain: true,
     });

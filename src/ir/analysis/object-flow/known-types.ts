@@ -49,6 +49,7 @@ export function knownTypes(
     for (let before = -1; before !== flow.growth.count; ) {
       before = flow.growth.count;
       flow.growth.round++;
+      if (audit) flow.outside.gatherShared();
       evaluation.round(functions);
     }
   };

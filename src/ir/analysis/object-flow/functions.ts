@@ -8,6 +8,7 @@ import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE } from "./clock.js";
 import { fieldsFromTheStart, isFieldOfThis, type NewObject, type Start } from "./constructor-fields.js";
 import {
+  From,
   isNullish,
   isPrimitive,
   join,
@@ -122,9 +123,9 @@ export class Functions {
     return join(
       only(...objectsOf(self)),
       openPart(self),
-      isGlobal ? builtIns.global("globalThis")! : NONE,
+      isGlobal ? builtIns.globalObject(fn) : NONE,
       !audit || [...self.types].some((type) => isPrimitive(type) && !isNullish(type))
-        ? open("this of a sloppy function", fn)
+        ? open("this of a sloppy function", fn, From.given)
         : NONE,
     );
   }

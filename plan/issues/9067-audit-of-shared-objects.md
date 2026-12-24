@@ -29,11 +29,13 @@ parts of a program apart, js2 has to know which of them change what they share. 
 of the built-in functions. It takes some things for granted because honest code does not care, such as that a key
 which is not spelled is never `__proto__`.
 
-**Structure.** `knownTypes` takes an optional `Audit`. Without one nothing changes.
+**Structure.** `knownTypes` takes an optional `Audit`. Without one, the types change only as listed under
+"Without an audit". Only the type view and tests ask the object flow, so the emitted Wasm stays the same.
 
 | Module | Concern |
 | --- | --- |
-| `object-flow/audit.ts` | What is a finding, and where an unknown value comes from |
+| `object-flow/audit.ts` | What is a finding |
+| `object-flow/provenance.ts` | What an unknown value can be, from where it comes |
 | `object-flow/conditions.ts` | Branches that types decide, on the shared `typeofComparison` |
 | `object-flow/built-ins/any-function.ts` | One effect for "some function of this object", for `x[k](…)` |
 | `object-flow/built-ins/runs.ts` | Built-in functions that call each other, moved out of `built-ins.ts` |
@@ -43,11 +45,22 @@ which is not spelled is never `__proto__`.
 
 **With an audit:**
 
-- An unknown value has a provenance: given by the caller, from the host, reached through a prototype or an unspelled
-  key, or made by code from a text. A join keeps the worst.
+- An unknown value carries the set of places it can come from: given by the caller, made here, a method of a given
+  object, the host, the module loader, reached through a prototype or an unspelled key, or code. A join keeps all.
+- Where the model does not say, the value counts as reached: it can be anything the language shares. A place that is
+  harmless has to say so. A forgotten place costs precision, not the proof.
 - An unspelled key also finds the prototype, the constructor and every built-in function of the object.
 - `this` of a sloppy function called without one is the global object, which is an object like any other.
 - Every store, definition, deletion, freeze and change of prototype reports what it can hit.
+
+**Without an audit** these answers are new, each a correction or more precise:
+
+- Rows for `Object.prototype.__lookupGetter__`, `Reflect.preventExtensions`, `JSON.parse`, `Proxy` and
+  `FinalizationRegistry`.
+- An array method makes its result by the `constructor` the program stored.
+- A bound function gives the right result for a key that is an argument of the bound call.
+- `{ __proto__: null }` has no prototype. `const x = require("m")` is a module of the host.
+- A branch that types decide (`typeof x === "string"` on a number) is not followed.
 
 **Findings:** `change` (of a shared object), `code` (runs a text), `pass` (hands such an object to a function that is not
 known), and `use` (a global name or a module, which is no problem by itself). A file without the first three is proven
@@ -63,7 +76,9 @@ or its caller has stored. It shows what that guard would be worth. The guard its
 - What a function of the host returns is no object that the language shares.
 - It is about changes: not about reading data, running forever, or what a file does with the network or the disk. For
   those, `use` lists what the file asks for.
-- esbuild puts the files together correctly.
+- esbuild puts the files together correctly. `link.mts` refuses a file with an esbuild helper it does not know.
+- The language is a modern one: what a fallback for an old engine would add is not needed.
+- A timer is given a function, or a text by a direct call (`setTimeout("…")`), which is reported.
 
 **Acceptance:**
 

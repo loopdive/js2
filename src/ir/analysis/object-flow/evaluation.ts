@@ -5,6 +5,7 @@ import type ts from "typescript";
 import { identifierValueSymbol, skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import {
+  From,
   add,
   arithmetic,
   BOOLEAN,
@@ -80,7 +81,7 @@ export class Evaluation {
       source,
       this.valueOf,
       (at, index, value) => {
-        const spelled = (at as Partial<ts.CallExpression>).arguments?.[index];
+        const spelled = (at as Partial<ts.CallExpression> | undefined)?.arguments?.[index];
         return this.#keys(spelled, value);
       },
       audit,
@@ -263,7 +264,7 @@ export class Evaluation {
     const isDeclared = declaration?.getSourceFile() === this.source && !api.isIdentifier(declaration);
     const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
     if (isWritten) return join(builtIn ?? NONE, open("global name that the file writes", node));
-    return builtIn ?? open("global or imported name", node, this.flow.audit && "host");
+    return builtIn ?? open("global or imported name", node, node.text === "require" ? From.loader : From.host);
   }
 
   /** The file declares the name; `this.name = v` counts for the checker, but declares a property. */
@@ -363,8 +364,8 @@ export class Evaluation {
   #import(node: ts.CallExpression): Known {
     const { audit, builtIns } = this.flow;
     if (!audit) return open("imported module", node);
-    audit.use(`module ${node.arguments[0]?.getText()}`, node);
-    return builtIns.promise(node, open("imported module", node, "host"));
+    audit.importing(node);
+    return builtIns.promise(node, open("imported module", node, From.host));
   }
 
   #invoke(callee: ts.Expression, args: Arguments, at: ts.Node): Known {
