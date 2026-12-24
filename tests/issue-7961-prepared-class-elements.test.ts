@@ -183,8 +183,8 @@ it.each([
     "has a function declaration named as a parameter of a list that is not simple",
   ],
   [
-    "a generator returning its arguments object",
-    "class C { *m(a = 1) { return arguments; } }\nnew C().m();",
+    "an arguments object beside a direct eval",
+    "class C { m(a = 1) { eval('a'); return arguments; } }\nnew C().m();",
     "has an `arguments` use",
   ],
   ["`static constructor`", "class C { static constructor() {} }\nnew C();", "has a static method named `constructor`"],

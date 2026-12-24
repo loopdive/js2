@@ -123,7 +123,8 @@ export interface ForInKeysOperands extends BuiltinFunctionPrototypeOperands, Own
  * the string keys a for-in visits. `undefined` and `null` give the empty list (§14.7.5.6 step 6.b). An ordinary or a
  * function object of this realm (the carriers the kernel's `ownKeys` serves) is walked from itself along its
  * [[Prototype]] links to the end of the chain: each object's string keys in own-key order, a key already seen on the
- * way (enumerable or not) skipped, an enumerable one listed. Symbols are never listed. Keys added after the snapshot are
+ * way (enumerable or not) skipped, an enumerable one listed. (#9124) An object lists a key once, so only the keys of the
+ * objects before it are compared: none for the walked object itself. Symbols are never listed. Keys added after the snapshot are
  * not visited, which the specification allows.
  *
  * Every other value aborts at run time (`unreachable`): a primitive needs ToObject and its wrapper's keys (a string's
@@ -136,8 +137,8 @@ export interface ForInKeysOperands extends BuiltinFunctionPrototypeOperands, Own
  * prototype, anywhere on the chain, hides the keys it does not store ({@link shapeLevel}).
  */
 export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefinition {
-  const [result, seen, cursor, next, keys, index, key, word, probe, hidden, walksGlobal] = [
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+  const [result, seen, cursor, next, keys, index, key, word, probe, hidden, seenBefore, walksGlobal] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
   ];
   const get = (local: number): PlainInstr => ({ op: "local.get", index: local });
   const set = (local: number): PlainInstr => ({ op: "local.set", index: local });
@@ -145,12 +146,19 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
   const isSeen: NeutralInstr[] = [
     { op: "i32.const", value: 0 },
     set(hidden),
-    ...argumentVectorEach(d, [get(seen)], probe, 1, [
-      ...argumentVectorElement(d, [get(seen)], [get(probe)]),
-      get(key),
-      { op: "call", funcIdx: d.sameValue },
-      { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 1 }, set(hidden)] },
-    ]),
+    ...argumentVectorEach(
+      d,
+      [get(seen)],
+      probe,
+      1,
+      [
+        ...argumentVectorElement(d, [get(seen)], [get(probe)]),
+        get(key),
+        { op: "call", funcIdx: d.sameValue },
+        { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 1 }, set(hidden)] },
+      ],
+      [get(seenBefore)],
+    ),
     ...(d.globalObject
       ? [
           get(walksGlobal),
@@ -168,6 +176,8 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
     { op: "call", funcIdx: d.ownKeys },
   ]);
   const ownKeyList = globalLevel(d, { cursor, keys, index, key, probe, walksGlobal }, () => push(result), objectList);
+  // Behind the list: making it marks the keys the object does not store as seen.
+  const levelKeys: NeutralInstr[] = [...ownKeyList, ...argumentVectorLength(d, [get(seen)]), set(seenBefore)];
   // A string key not seen on the way: it hides any later one of its name, and is listed when enumerable.
   const visit: NeutralInstr[] = [
     get(key),
@@ -216,7 +226,7 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
       ...["result", "seen", "cursor", "next", "keys"].map((name) => ({ name, type: { kind: "externref" } as const })),
       { name: "index", type: { kind: "i32" } },
       { name: "key", type: { kind: "externref" } },
-      ...["word", "probe", "hidden", ...(d.globalObject ? ["walksGlobal"] : [])].map((name) => ({
+      ...["word", "probe", "hidden", "seenBefore", ...(d.globalObject ? ["walksGlobal"] : [])].map((name) => ({
         name,
         type: { kind: "i32" } as const,
       })),
@@ -251,7 +261,7 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
         op: "loop",
         blockType: { kind: "empty" },
         body: [
-          ...eachOwnKey(d, [get(cursor)], { keys, index, key, word }, visit, ownKeyList),
+          ...eachOwnKey(d, [get(cursor)], { keys, index, key, word }, visit, levelKeys),
           ...link,
           get(next),
           { op: "object.is_null" },
