@@ -7,6 +7,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { typedModuleName, typedModuleSource } from "../src/shared/contracts/typed-module.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TEST262_ROOT = join(ROOT, "test262");
@@ -148,7 +149,7 @@ function maskCommentsAndTemplates(source) {
 export function staticFixtureSpecifiers(source) {
   const masked = maskCommentsAndTemplates(source);
   const declaration =
-    /(?:^|[;\r\n])\s*(?:import(?:\s+(?!\s*[.(])|(?=[*{]))(?:(?:(?!;).)*?\bfrom\s*)?|export\s+(?:(?!;).)*?\bfrom\s*)(['"])([^'"]*_FIXTURE\.js)\1/gms;
+    /(?:^|[;\r\n])\s*(?:import(?:\s+(?!\s*[.(])|(?=[*{]))(?:(?:(?!;).)*?\bfrom\s*)?|export\s+(?:(?!;).)*?\bfrom\s*)(['"])([^'"]*_FIXTURE\.js)\1(?!\s*with\s*\{\s*type\b)/gms;
   const specifiers = [];
   let match;
   while ((match = declaration.exec(masked)) !== null) specifiers.push(match[2]);
@@ -164,6 +165,23 @@ export function dynamicFixtureSpecifiers(source) {
   const masked = maskCommentsAndTemplates(source);
   const dynamicImport = /\bimport\s*\(\s*(['"])([^'"]*_FIXTURE\.js)\1(?:\s*,[^)]*)?\)/gms;
   return [...new Set([...masked.matchAll(dynamicImport)].map((match) => match[2]))];
+}
+
+/**
+ * (#9014) The files a source requests as JSON or text. Whether an `import()` does is asked at run time, so one of a file
+ * that is no JavaScript may ask for each type the source spells.
+ */
+export function typedFixtureRequests(source) {
+  const masked = maskCommentsAndTemplates(source);
+  const requests = [];
+  for (const [, , specifier, , type] of masked.matchAll(
+    /\bfrom\s*(['"])(\.\.?\/[^'"]*)\1\s*with\s*\{\s*type\s*:\s*(['"])(json|text)\3/g,
+  ))
+    requests.push({ specifier, type, dynamic: false });
+  const spelled = new Set([...masked.matchAll(/(['"])(json|text)\1/g)].map((match) => match[2]));
+  for (const [, , specifier] of masked.matchAll(/\bimport\s*\(\s*(['"])([^'"]*_FIXTURE(?:\.(?!js\b)\w+)?)\1\s*,/g))
+    for (const type of spelled) requests.push({ specifier, type, dynamic: true });
+  return requests;
 }
 
 /** (#8894) The fixtures a computed specifier (`import(a || b)`) may name: each one the source spells. */
@@ -229,7 +247,7 @@ export function hasPinnedNamespaceSelfModuleImport(entryFile, entrySource, { tes
   return hasSelfModuleImport(testPath, entrySource, { test262Root });
 }
 
-function resolveFixture(testRoot, importerPath, specifier, required = true) {
+function resolveFixture(testRoot, importerPath, specifier, required = true, type) {
   if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
     throw new Error(`fixture specifier must be relative in ${importerPath}: ${specifier}`);
   }
@@ -238,14 +256,14 @@ function resolveFixture(testRoot, importerPath, specifier, required = true) {
     throw new Error(`fixture escapes pinned Test262 test root in ${importerPath}: ${specifier}`);
   }
   const fixturePath = relative(testRoot, absolute).replaceAll("\\", "/");
-  if (!fixturePath.endsWith("_FIXTURE.js")) {
+  if (type === undefined && !fixturePath.endsWith("_FIXTURE.js")) {
     throw new Error(`invalid Test262 fixture path in ${importerPath}: ${specifier}`);
   }
   const exists = fs.existsSync(absolute) && fs.statSync(absolute).isFile();
   if (required && !exists) {
     throw new Error(`missing Test262 fixture imported by ${importerPath}: ${specifier}`);
   }
-  return { absolute, fixturePath, exists };
+  return { absolute, fixturePath, exists, type };
 }
 
 /**
@@ -268,18 +286,24 @@ export function discoverFixtureGraph(testPath, entrySource, { test262Root = TEST
   // because evaluation must never be reached. Preserve the edge for
   // standalone's honest #3494 verdict, but do not let an unevaluated target
   // abort discovery of the whole corpus.
-  const read = ({ absolute, fixturePath, exists }, files) => {
-    if (visited.has(fixturePath)) return;
-    visited.add(fixturePath);
-    const source = exists ? fs.readFileSync(absolute, "utf8") : null;
-    files[`./${fixturePath}`] = source;
-    if (exists) visit(fixturePath, source, files);
+  const read = ({ absolute, fixturePath, exists, type }, files) => {
+    const name = type === undefined ? fixturePath : typedModuleName(fixturePath, type);
+    if (visited.has(name)) return;
+    visited.add(name);
+    const text = exists ? fs.readFileSync(absolute, "utf8") : null;
+    files[`./${name}`] = exists && type !== undefined ? typedModuleSource(text, type) : text;
+    if (exists && type === undefined) visit(fixturePath, text, files);
   };
   const visit = (importerPath, source, files) => {
     for (const specifier of [...dynamicFixtureSpecifiers(source), ...computedFixtureSpecifiers(source)])
       dynamicFixtures.push(resolveFixture(testRoot, importerPath, specifier, false));
     for (const specifier of staticFixtureSpecifiers(source))
       read(resolveFixture(testRoot, importerPath, specifier, files === fixtureFiles), files);
+    for (const { specifier, type, dynamic } of typedFixtureRequests(source)) {
+      const fixture = resolveFixture(testRoot, importerPath, specifier, !dynamic, type);
+      if (dynamic) dynamicFixtures.push(fixture);
+      else read(fixture, files);
+    }
   };
 
   visit(normalizedEntry, entrySource, fixtureFiles);

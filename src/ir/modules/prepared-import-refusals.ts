@@ -25,12 +25,15 @@
  * - (#8162) A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`) whose object has no home, or that has an
  *   export with none, or whose exports the reader may read before the exporting module has run, as above. (#8894) So
  *   does an `import()` that may answer such an object.
+ * - (#9014) An import attribute no module has, and a file one source requests under two types.
  */
 import { ts } from "../../ts-api.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { bindingWrites } from "../../shared/binding-write-index.js";
+import { moduleTypeOf } from "../../shared/contracts/typed-module.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
+import { requestedType } from "../../shared/requested-module.js";
 import { isResolvedBinding, type ExportResolution, type ModuleExports } from "./module-export-resolution.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { type DynamicImports, isImportCall } from "./dynamic-imports.js";
@@ -191,6 +194,30 @@ export function unlinkedName(moduleExports: ModuleExports, node: ts.Node): strin
     : undefined;
 }
 
+/**
+ * (#9014) Why `specifier` cannot be linked as its attributes ask: `other` in a statement (an `import()` rejects when it
+ * runs), or a file that its source also requests under another type, since TypeScript resolves a specifier once.
+ */
+function typeRefusal({ moduleExports }: RefusalContext, specifier: ts.StringLiteralLike): string | undefined {
+  const type = requestedType(specifier);
+  if (type === "other") return isImportCall(specifier.parent) ? undefined : "an import attribute is not supported";
+  const module = moduleExports.moduleOf(specifier);
+  return module && (moduleTypeOf(module.fileName) ?? "javascript") !== type
+    ? `${specifier.text} is requested under two types`
+    : undefined;
+}
+
+/** The specifier `node` requests a module by, where it is written. */
+function writtenSpecifier(node: ts.Node): ts.StringLiteralLike | undefined {
+  const specifier =
+    ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+      ? node.moduleSpecifier
+      : isImportCall(node)
+        ? node.arguments[0]
+        : undefined;
+  return specifier && ts.isStringLiteralLike(specifier) ? specifier : undefined;
+}
+
 /** Refuse what the module comment lists, owned by the unit that holds the refused code (`refuse`). */
 export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrPlanningDiagnosticOwner): void {
   const input: RefusalContext = { ...plan, diagnostic };
@@ -273,6 +300,9 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
   const visit = (node: ts.Node): void => {
     const unlinked = unlinkedName(moduleExports, node);
     if (unlinked) refuse(input, node, unlinked);
+    const specifier = writtenSpecifier(node);
+    const mistyped = specifier && typeRefusal(input, specifier);
+    if (mistyped) refuse(input, node, mistyped);
     if (ts.isIdentifier(node)) visitIdentifier(node);
     else if (isImportCall(node))
       imports.sitesOf

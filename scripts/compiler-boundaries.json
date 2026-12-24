@@ -3518,6 +3518,16 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/typed-module.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/requested-module.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/async-function-helper.ts",
       "state": "clean",
       "layer": "foundation"

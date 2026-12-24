@@ -1,0 +1,46 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#9014) The module an `import`, an `export … from` or an `import()` requests: its specifier and its attributes. */
+import { ts } from "../ts-api.js";
+import { MODULE_TYPES, type ModuleType, typedModuleName } from "./contracts/typed-module.js";
+
+/** `other`: an attribute or a type no module has, or attributes only the run time knows. */
+export type RequestedType = ModuleType | "javascript" | "other";
+
+export function requestedType({ parent }: ts.Node): RequestedType {
+  if (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent))
+    return typeOfAttributes(parent.attributes?.elements.map(({ name, value }) => [name, value]) ?? []);
+  const options = ts.isCallExpression(parent) ? parent.arguments[1] : undefined;
+  if (!options) return "javascript";
+  const written = entriesOf(options);
+  if (!written) return "other";
+  if (written.length === 0) return "javascript";
+  const [[name, value]] = written as [Attribute];
+  const attributes = written.length === 1 && name.text === "with" ? entriesOf(value) : undefined;
+  return attributes ? typeOfAttributes(attributes) : "other";
+}
+
+/** The name the module `specifier` requests is resolved by. */
+export function requestedModuleName(specifier: ts.StringLiteralLike): string {
+  const type = requestedType(specifier);
+  return type === "javascript" || type === "other" ? specifier.text : typedModuleName(specifier.text, type);
+}
+
+type Attribute = readonly [name: ts.Identifier | ts.StringLiteral, value: ts.Expression];
+
+/** The `name: value` pairs of an object literal that holds nothing else. */
+function entriesOf(node: ts.Expression): readonly Attribute[] | undefined {
+  if (!ts.isObjectLiteralExpression(node)) return undefined;
+  const entries = node.properties.flatMap((property): Attribute[] =>
+    ts.isPropertyAssignment(property) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))
+      ? [[property.name, property.initializer]]
+      : [],
+  );
+  return entries.length === node.properties.length ? entries : undefined;
+}
+
+function typeOfAttributes(attributes: readonly Attribute[]): RequestedType {
+  if (attributes.length === 0) return "javascript";
+  const [[name, value]] = attributes as [Attribute];
+  if (attributes.length > 1 || name.text !== "type" || !ts.isStringLiteralLike(value)) return "other";
+  return MODULE_TYPES.find((type) => type === value.text) ?? "other";
+}

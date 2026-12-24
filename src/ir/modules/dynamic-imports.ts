@@ -6,6 +6,8 @@
  * A module that only `import()` reaches is `deferred`: startup does not run it, the first import of it does
  * (`import-call-lowering.ts`). A module the entry imports too has run by then, since an import evaluates in a job.
  */
+import { moduleFile, moduleTypeOf } from "../../shared/contracts/typed-module.js";
+import { requestedType } from "../../shared/requested-module.js";
 import { ts } from "../../ts-api.js";
 import { isLibrarySource } from "../realm-library/program-parts.js";
 import { evaluationOrder } from "./module-evaluation-order.js";
@@ -118,7 +120,10 @@ function importCalls(source: ts.SourceFile): readonly ImportCall[] {
   return calls;
 }
 
-/** The modules `held`, the import calls of `source`, name; every module where a specifier is computed. */
+/**
+ * The modules `held`, the import calls of `source`, name; every module where a specifier is computed, and every typed
+ * one where the attributes are.
+ */
 function targets(
   source: ts.SourceFile,
   held: readonly ImportCall[],
@@ -128,17 +133,19 @@ function targets(
   const specifiers = new Map<ts.SourceFile, Set<string>>();
   const add = (module: ts.SourceFile, specifier: string) =>
     void specifiers.set(module, (specifiers.get(module) ?? new Set()).add(specifier));
-  let computed = false;
+  const addAll = (named: readonly ts.SourceFile[]): void => {
+    for (const module of named) add(module, relativeSpecifier(source.fileName, moduleFile(module.fileName)));
+  };
   for (const {
     arguments: [specifier],
   } of held) {
-    if (!specifier || !ts.isStringLiteralLike(specifier)) computed = true;
+    if (!specifier || !ts.isStringLiteralLike(specifier)) addAll(modules);
     else {
       const module = moduleOf(specifier);
       if (module && modules.includes(module)) add(module, specifier.text);
+      if (requestedType(specifier) === "other") addAll(modules.filter(({ fileName }) => moduleTypeOf(fileName)));
     }
   }
-  if (computed) for (const module of modules) add(module, relativeSpecifier(source.fileName, module.fileName));
   return [...specifiers].map(([module, names]) => ({ module, specifiers: [...names] }));
 }
 

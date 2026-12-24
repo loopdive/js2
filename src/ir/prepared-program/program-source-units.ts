@@ -4,6 +4,7 @@
 // lowered from its AST and legalized, against the program-wide plans the producer prepared before any body.
 
 import { importCallHelper } from "../../shared/contracts/dynamic-import-helper.js";
+import { moduleTypeOf } from "../../shared/contracts/typed-module.js";
 import { type DynamicImports, isImportCall } from "../modules/dynamic-imports.js";
 import { type ImportCallPlan, liftDynamicImport } from "../modules/import-call-lowering.js";
 import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
@@ -525,6 +526,7 @@ function importCallPlan({ identity, imports, globalByDeclaration }: SourceUnitLo
       const { targets, takeOptions } = imports.sitesOf.get(sourceAt(source))!;
       const modules = targets.map(({ module, specifiers }) => ({
         specifiers,
+        type: moduleTypeOf(module.fileName),
         namespace: namespaceOf(module),
         evaluates: imports.evaluationOrder(module).map((evaluated) => sourceIndex(identity, evaluated)),
       }));
