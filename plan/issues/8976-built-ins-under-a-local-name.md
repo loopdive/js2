@@ -43,16 +43,24 @@ its source names them. For the first it asked for the pristine global as the her
    the target of a `Reflect.construct`) by its spelling, `Map` or `x.Map`, where the program reads that global anywhere.
    It replaces the read of the pristine global, so there is one rule.
 2. `src/ir/objects/renamed-builtin-names.ts` (#8805, the names a source does not spell): `usesUnspelledMethods`, whether
-   the source calls or passes on the `value` of a descriptor under a computed key. The program then holds the methods of
-   the keyed collections. Not every method: that made `path` compile in 360 s instead of 160 s and 10 MB instead of 6 MB.
+   the source calls or passes on the `value` of a descriptor under a computed key. A program that names a
+   keyed collection then holds the collections' methods. Not every method: that made `path` compile in 360 s instead of 160 s and 10 MB instead of 6 MB.
 
 3. `src/ir/program/dynamic-function-operations.ts`: `value instanceof f` in a program that lists the own keys of an object
    it does not name stopped with the same "a built-in the realm cannot call". Function.prototype is a complete row there,
    with its `[Symbol.hasInstance]`, which the operator now knows as the realm's own, as it does beside a proxy.
 
-Acceptance: the programs answer as in Node; a program without either keeps its bytes; what the spelling misses stays the
+Acceptance: the programs answer as in Node; a program without any of the three keeps its bytes; what the spelling misses stays the
 named stop, never a wrong answer. Quality: no second rule for which constructors a `super(…)` makes.
 
 ## Result
 
-RESULT8976
+Node's `lib/path.js` with its loader, `primordials` and `internal/errors` (6,632 lines) runs and prints what Node prints,
+on main with this change and PRs 8827, 8832 and 8835 (2026-12-24).
+
+Checks: 805 byte-identity rows equal; 170 test262 files (class heritage, `Reflect.construct`, property descriptors of the
+collections) with the same verdict on both trees, 120 pass; a review of 148 programs found no wrong answer.
+
+A program that lists own keys, names a collection and passes on such a `value` grows: from 147 KB to 271 KB for a loop
+over the own keys of a Map. Still a named stop: a built-in under another name (`{ Map: M }`), and other spellings of the
+descriptor's value (`const { value } = …`, a call on the read itself).

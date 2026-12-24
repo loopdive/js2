@@ -58,6 +58,9 @@ export function renamedBuiltinNames(sourceFiles: readonly ts.SourceFile[]): Read
   return names;
 }
 
+/** Whether `key` is spelled: a string, or a member (`Symbol.iterator`, `keys.a`), which is no key of a loop. */
+const isSpelledKey = (key: ts.Expression): boolean => ts.isStringLiteralLike(key) || ts.isPropertyAccessExpression(key);
+
 /** Whether `call` reads the property descriptor of a key it does not spell (Node: `ReflectGetOwnPropertyDescriptor`). */
 function readsUnspelledDescriptor(call: ts.Expression | undefined): boolean {
   if (call === undefined || !ts.isCallExpression(call)) return false;
@@ -65,17 +68,15 @@ function readsUnspelledDescriptor(call: ts.Expression | undefined): boolean {
   const name = ts.isPropertyAccessExpression(expression) ? expression.name : expression;
   const key = call.arguments[1];
   return (
-    ts.isIdentifier(name) &&
-    /getOwnPropertyDescriptor$/i.test(name.text) &&
-    key !== undefined &&
-    !ts.isStringLiteralLike(key)
+    ts.isIdentifier(name) && /getOwnPropertyDescriptor$/i.test(name.text) && key !== undefined && !isSpelledKey(key)
   );
 }
 
 /**
- * (#8976) Whether `sourceFiles` call, or pass to a call, the `value` of a descriptor whose key they do not spell: Node's
- * `makeSafe` calls each method of `Map.prototype` that takes no argument. The program then holds every method of the
- * keyed collections as a value; one of another built-in still aborts by name.
+ * (#8976) Whether `sourceFiles` call, or pass to a call, the `value` of a variable that holds such a descriptor: Node's
+ * `makeSafe` calls each method of `Map.prototype` that takes no argument. Variables are told apart by name alone, so
+ * one too many may count. A program that lists own keys and names a keyed collection then holds the collections'
+ * methods; a call this misses, or of another built-in's method, aborts by name.
  */
 export function usesUnspelledMethods(sourceFiles: readonly ts.SourceFile[]): boolean {
   const descriptors = new Set<string>();

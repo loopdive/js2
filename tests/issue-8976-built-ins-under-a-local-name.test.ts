@@ -23,7 +23,7 @@ it.each([
   [
     "a class extends a property that holds a built-in",
     `${KEPT}class Failure extends kept.Error { constructor(m) { super(m); this.code = 1; } }
-class List extends kept.Array {}
+class List extends kept["Array"] {}
 const failure = new Failure("m"), list = new List(1, 2, 3);
 var out = [String(failure), failure.code, failure instanceof Error, list.length, Array.isArray(list)].join();`,
   ],
@@ -72,13 +72,20 @@ var out = [maps, wrapped, [...map].join(), map.size, new SafeSet([1, 1]).size, m
   ],
 ])("agrees with node: %s", async (_label, source) => agreesWithNode(source, true, runnerOptions()), SLOW);
 
-it(
-  "still aborts by name: a class extends a built-in under another name",
-  async () =>
-    abortsAtRunTime(
-      `const held = [Map]; const M = held[0]; class Heir extends M {} var out = String(new Heir().size);`,
-      runnerOptions(),
-      "super() of a realm built-in constructor no class names as its heritage",
-    ),
+it.each([
+  [
+    "a class extends a built-in under another name",
+    `const held = [Map]; const M = held[0]; class Heir extends M {} var out = String(new Heir().size);`,
+    "super() of a realm built-in constructor no class names as its heritage",
+  ],
+  [
+    "a method read off a descriptor in a spelling the program's plan misses",
+    `const key = Reflect.ownKeys(Map.prototype).find((name) => name === "cl" + "ear");
+var out = String(Reflect.getOwnPropertyDescriptor(Map.prototype, key).value.call(new Map()));`,
+    "call through a value of a built-in the realm cannot call",
+  ],
+])(
+  "still aborts by name: %s",
+  async (_label, source, reason) => void (await abortsAtRunTime(source, runnerOptions(), reason)),
   SLOW,
 );

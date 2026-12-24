@@ -67,7 +67,7 @@ import {
   HELD_OBJECT_STATICS,
   isLazyIteratorName,
   PROTOTYPE_METHOD_NAMES,
-  COLLECTION_METHOD_NAMES,
+  COLLECTION_MEMBER_NAMES,
   VALUE_BUILTIN_NAMES,
   NATIVE_STRING_METHOD_NAMES,
   OBJECT_OF_PRIMITIVE,
@@ -310,8 +310,10 @@ const derives = (node: ts.ClassLikeDeclaration): boolean =>
  */
 function newTargetConstructor(node: ts.Node): HeritageConstructor | undefined {
   const callee = newTargetCallee(node);
-  const name = callee && ts.isPropertyAccessExpression(callee) ? callee.name : callee;
-  const builtin = name && ts.isIdentifier(name) ? realmConstructorId(name.text) : undefined;
+  const access = callee && (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee));
+  const name = access ? memberKeyOf(callee) : callee;
+  const builtin =
+    name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) ? realmConstructorId(name.text) : undefined;
   if (builtin === undefined || !isHeritageConstructor(builtin)) return undefined;
   return builtin.family === "regexp" && ts.isCallExpression(node) ? undefined : builtin;
 }
@@ -857,15 +859,15 @@ export function programObjects(
   reserveGlobalNames(readsGlobal, realmFamilies, wrappers, methodValues);
   if (listsOwnKeys) {
     realmFamilies.add("array").add("symbol");
-    // (#8805) A method the program may have copied under a name of its own is read as a value.
-    for (const name of renamedBuiltinNames(sourceFiles)) {
+    // A method the program may have copied under a name of its own (#8805), or reaches without a name, is read as a value.
+    const unspelled = realmFamilies.has("collection") && usesUnspelledMethods(sourceFiles);
+    for (const name of [...renamedBuiltinNames(sourceFiles), ...(unspelled ? COLLECTION_MEMBER_NAMES : [])]) {
       methodNames.note(name);
       memberNames.add(name);
       methods.noteRenamed(name);
       namesArrayIterationKind ||= isIterationKind(name);
       replacesWithFunction ||= takesReplacement(name);
     }
-    if (usesUnspelledMethods(sourceFiles)) COLLECTION_METHOD_NAMES.forEach(methods.noteRenamed);
   }
   // With the root held, a conversion of an object without a prototype walks its chain and throws.
   if (rootless) realmFamilies.add("object");
