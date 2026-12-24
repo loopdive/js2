@@ -20973,6 +20973,22 @@
       "nextBoundary": "Checker-and-source answer who takes a missing element as NaN (#8886); moves with source-number-vectors.ts under frontend/ts."
     },
     {
+      "path": "src/ir/functions/calls-in-sight.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8968",
+      "nextBoundary": "Checker-and-source answer which functions have all their calls in sight (#8968); moves with number-parameters.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/functions/missing-element-uses.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8968",
+      "nextBoundary": "Source answer whether a parameter tells a missing element from NaN (#8968); moves with number-parameters.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/functions/number-parameters.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -22484,6 +22500,14 @@
     },
     {
       "path": "src/shared/omittable-param.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/shared/passed-as-number.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
