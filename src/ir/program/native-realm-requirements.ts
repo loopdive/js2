@@ -884,7 +884,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
  */
 function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): ReadonlySet<string> {
   const named = new Set(uses.map(intrinsicOf).filter((id): id is string => id !== undefined));
-  if (usesSelector(uses, GLOBAL_NAMES_SELECTOR)) for (const { id } of HELD_GLOBALS) named.add(id);
+  if (usesSelector(uses, GLOBAL_NAMES_SELECTOR)) for (const { id } of HELD_GLOBALS.values()) named.add(id);
+  for (const name of globalNamesOf(program.startup)?.stored ?? []) named.add(HELD_GLOBALS.get(name)!.id);
   // A presence test of a conversion method needs the root's own property, also where nothing reads its value. Its proof
   // of absence tells it from the `js.object.has` ToPrimitive makes itself.
   for (const { feature, constantKey } of uses) {
@@ -982,8 +983,11 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
   const mutableObject = description.intrinsicSelectors.includes(MUTABLE_OBJECT_SELECTOR);
   return heldRows(description).map((row) => {
     const properties = row.properties.filter(holdsValue(values));
-    if (row.id === GLOBAL_OBJECT_ID && description.globalKeys?.holdsNames)
-      return { ...row, properties: [...properties, ...GLOBAL_NAME_PROPERTIES.filter(holdsValue(values))] };
+    if (row.id === GLOBAL_OBJECT_ID && description.globalKeys)
+      return {
+        ...row,
+        properties: [...properties, ...builtinProperties(description.globalKeys).filter(holdsValue(values))],
+      };
     if (row.id === "%Object%" && mutableObject) {
       const { fixed: _fixed, identityOnly, ...ordinary } = row;
       return { ...ordinary, ...(properties.length === row.properties.length ? {} : { identityOnly }), properties };
@@ -1003,6 +1007,14 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
     return row.heldWith === undefined || properties.length === row.properties.length ? row : { ...row, properties };
   });
 }
+/** The built-ins the global object stores beside those of its row (`GlobalObjectKeys.builtins`). */
+const builtinProperties = ({ builtins }: GlobalObjectKeys) =>
+  builtins === "all"
+    ? GLOBAL_NAME_PROPERTIES
+    : GLOBAL_NAME_PROPERTIES.filter(({ key }) => builtins.includes(key.value));
+/** (#8679) The built-ins a program's global object stores by name; one plan of its startup holds them. */
+const globalNamesOf = (startup: readonly IrModuleInitPlan[]): IrModuleInitPlan["globalNames"] =>
+  startup.find(({ globalNames }) => globalNames)?.globalNames;
 /** Whether the program may read any own property of %Math%: it names one, or (#8551) reaches it by a computed name. */
 const holdsMathProperties = (holds: (selector: number) => boolean): boolean =>
   holds(MATH_OWN_PROPERTIES_SELECTOR) || holds(GLOBAL_NAMES_SELECTOR);
@@ -1125,19 +1137,23 @@ function globalObjectKeys(
   const bindingKeys = uses.flatMap(({ feature, constantKey }) =>
     feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
   );
-  if (bindingKeys.some(realmGlobalMayHold)) fail("a global-object property read names a global the realm holds");
+  const { stored: names = [], live = [] } = globalNamesOf(startup) ?? {};
+  if (bindingKeys.some((key) => realmGlobalMayHold(key) && !live.includes(key)))
+    fail("a global-object property read names a global the realm holds");
   const declared = startup.flatMap((plan) => plan.globalKeys ?? []);
   const stored = declared.filter(({ state }) => state === "stored");
   const readsNames = usesSelector(uses, GLOBAL_NAMES_SELECTOR);
   const readsUnstored = readsNames || bindingKeys.length > 0 || startup.some((plan) => plan.readsUnstoredGlobalKey);
   if (stored.length || readsUnstored) held.add(GLOBAL_OBJECT_ID);
   if (!held.has(GLOBAL_OBJECT_ID)) return undefined;
-  if (!readsUnstored && !uses.some(({ feature }) => feature === "js.object.for-in-keys")) return { declared: stored };
+  if (!readsUnstored && !uses.some(({ feature }) => feature === "js.object.for-in-keys"))
+    return { declared: stored, builtins: names, live };
   const unnamed: readonly string[] = held.has(BIGINT_ARRAY_PROTOTYPE_ID) ? [] : BIGINT_ARRAY_CONSTRUCTORS;
   return {
     declared,
     realm: STANDALONE_GLOBAL_NAMES.filter((name) => !unnamed.includes(name)),
-    ...(readsNames && { holdsNames: true as const }),
+    builtins: readsNames ? "all" : names,
+    live,
   };
 }
 function calculate(
