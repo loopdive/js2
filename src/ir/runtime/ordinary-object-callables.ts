@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ASCII_TOKEN_REGION_BITMAP, ASCII_TOKEN_REGION_PARAMETERS } from "../../shared/contracts/ascii-token-region.js";
+import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../shared/contracts/ascii-word-entry.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
+import { scopeScanGuardParameters } from "../../shared/contracts/scope-scan-guard.js";
 import {
   FRESH_RECORD_OPERANDS,
   SHARED_RECORD_INITIALIZER,
@@ -89,7 +91,33 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.dense-length": declaration("js.object.dense-length", [EXTERNAL], [I32]),
   "js.object.dense-number": declaration("js.object.dense-number", [EXTERNAL, I32], [FLAGS]),
   "js.object.try-array-tail-read": declaration("js.object.try-array-tail-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.try-array-backward-mask-scan": declaration(
+    "js.object.try-array-backward-mask-scan",
+    [EXTERNAL, EXTERNAL, EXTERNAL, I32, EXTERNAL],
+    [EXTERNAL],
+  ),
+  "js.object.try-scope-scan-guard": declaration(
+    "js.object.try-scope-scan-guard",
+    scopeScanGuardParameters(EXTERNAL, I32),
+    [BOOLEAN],
+  ),
   "js.object.try-element-field-read": declaration("js.object.try-element-field-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.try-read-string-prototype-data": declaration(
+    "js.object.try-read-string-prototype-data",
+    [EXTERNAL, EXTERNAL],
+    [EXTERNAL],
+  ),
+  "js.object.try-cursor-slice-advance": declaration(
+    "js.object.try-cursor-slice-advance",
+    [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL],
+    [EXTERNAL],
+  ),
+  "js.object.try-read-function-prototype-data": declaration(
+    "js.object.try-read-function-prototype-data",
+    [EXTERNAL, EXTERNAL],
+    [EXTERNAL],
+  ),
+  "js.object.try-read-own-data": declaration("js.object.try-read-own-data", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-copy-own-data": declaration("js.object.try-copy-own-data", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-copy-four-own-data": declaration(
     "js.object.try-copy-four-own-data",
@@ -276,6 +304,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8565) A new pending DisposableStack over its resources (`null`: none), whether one is disposed, its resources,
   // the write of them with a new one on top, and their removal, which leaves the stack disposed.
   "js.object.create-disposable-stack": declaration("js.object.create-disposable-stack", [EXTERNAL], [EXTERNAL]),
+  // (#8898) An AsyncDisposableStack alike, of the same slots.
+  "js.object.create-async-disposable-stack": declaration(
+    "js.object.create-async-disposable-stack",
+    [EXTERNAL],
+    [EXTERNAL],
+  ),
   "js.object.disposable-stack-disposed": declaration("js.object.disposable-stack-disposed", [EXTERNAL], [BOOLEAN]),
   "js.object.disposable-stack-capability": declaration("js.object.disposable-stack-capability", [EXTERNAL], [EXTERNAL]),
   "js.object.dispose-capability-resources": declaration(
@@ -409,11 +443,35 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     ],
     [EXTERNAL],
   ),
+  "js.object.try-ascii-radix-reduction": declaration(
+    "js.object.try-ascii-radix-reduction",
+    [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, I32],
+    [FLAGS],
+  ),
+  "js.object.try-scanner-lookahead": declaration(
+    "js.object.try-scanner-lookahead",
+    [EXTERNAL, EXTERNAL, EXTERNAL, I32, I32],
+    [I32],
+  ),
+  "js.object.try-ascii-word-entry": declaration(
+    "js.object.try-ascii-word-entry",
+    [
+      ...Array.from({ length: ASCII_WORD_ENTRY_BITMAP }, () => EXTERNAL),
+      ...Array.from({ length: ASCII_WORD_ENTRY_PARAMETERS - ASCII_WORD_ENTRY_BITMAP }, () => I32),
+    ],
+    [EXTERNAL],
+  ),
   "js.object.ascii-switch-exit": declaration(
     "js.object.ascii-switch-exit",
     [EXTERNAL, EXTERNAL, EXTERNAL, I32, I32, I32, I32, I32, I32, I32, I32],
     [I32],
   ),
+  "js.object.can-skip-literal-regexp-replace": declaration(
+    "js.object.can-skip-literal-regexp-replace",
+    [EXTERNAL, EXTERNAL, EXTERNAL],
+    [BOOLEAN],
+  ),
+  "js.object.try-regexp-test": declaration("js.object.try-regexp-test", [EXTERNAL, EXTERNAL], [I32]),
   "js.object.try-regexp-line-terminator-range": declaration(
     "js.object.try-regexp-line-terminator-range",
     [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL],

@@ -254,7 +254,7 @@ describe("#7354 R — the census refuses what joins nothing", () => {
 
   // (#7354 O1) The realm's functions are support receipts like any other: each joins the realm's own completed slot,
   // by index and key, exactly once. (The unaltered realm program presents: `issue-7354-o-objects.test.ts`.)
-  const realmProgram = "function f(){ var o = { a: 1 }; return o.a; } if (f() !== 1) throw 1;";
+  const realmProgram = "function f(o, k){ return o[k]; } if (f({ a: 1 }, 'a') !== 1) throw 1;";
   const realmFunctions = (emitted: EmittedPreparedIrProgram) => emittedNativeRealmSlots(emitted)!.functions;
   it.each([
     [
@@ -334,11 +334,11 @@ describe("#7354 R — the census refuses what joins nothing", () => {
     ],
     [
       "a native global's declared type",
-      named("__pow10_f64", (row) => (row.space === "global" ? { ...row, valueType: f64 } : row)),
+      named("__decimal_powers", (row) => (row.space === "global" ? { ...row, valueType: f64 } : row)),
     ],
     [
       "a native global's declared mutability",
-      named("__pow10_f64", (row) => (row.space === "global" ? { ...row, mutable: !row.mutable } : row)),
+      named("__decimal_powers", (row) => (row.space === "global" ? { ...row, mutable: !row.mutable } : row)),
     ],
     [
       "the runtime-bound function's declared name",
@@ -485,7 +485,7 @@ describe("#7354 R — the census refuses what joins nothing", () => {
 
 describe("#7354 D1/T — the census on a dynamic-value program", () => {
   const program =
-    "function id(v: any): any { return v; }\n" +
+    "let held: any = undefined;\nfunction id(v: any): any { held = v; return held; }\n" +
     "export function main(): number { return (id(1) === id(1) ? 1 : 0) + (id(undefined) === undefined ? 2 : 0) + (id(1) ? 4 : 0); }";
   const refusal = async () => {
     const result = await compile(program, options("standalone", "entry.ts"));
@@ -543,7 +543,7 @@ describe("#7354 Ty — the census on typeof comparisons", () => {
   // The number and Boolean `typeof` tag tests bind the native value and Boolean resources' existing predicates;
   // (#7354 Str2 merge) the string test is the dynamic-value resources' own.
   const program =
-    "function id(v: any): any { return v; }\n" +
+    "let held: any = undefined;\nfunction id(v: any): any { held = v; return held; }\n" +
     'export function main(): number { return (typeof id(1) === "number" ? 1 : 0) + (typeof id(true) === "boolean" ? 2 : 0) +' +
     ' (typeof id("a") === "string" ? 4 : 0); }';
   const refusal = async () => {
@@ -631,7 +631,8 @@ describe("#7354 Str — the census on a typed string program", () => {
   const program =
     "function cat(a: string, b: string): string { return a + b; }\n" +
     "function eq(a: string, b: string): boolean { return a === b; }\n" +
-    "export function main(): number { const s = cat('a', 'bc'); return (s.length === 3 ? 1 : 0) + (eq(s, 'abc') ? 2 : 0); }";
+    "let swap = false; export function flip(): void { swap = !swap; }\n" +
+    "export function main(): number { const s = cat(swap ? 'bc' : 'a', swap ? 'a' : 'bc'); return (s.length === 3 ? 1 : 0) + (eq(s, 'abc') ? 2 : 0); }";
   const refusal = async () => {
     const result = await compile(program, options("standalone", "entry.ts"));
     expect(result.success).toBe(false);

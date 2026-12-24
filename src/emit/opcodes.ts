@@ -111,6 +111,7 @@ export const OP = {
   i64_ge_s: 0x59,
   i64_ge_u: 0x5a,
   // i64 arithmetic
+  i64_clz: 0x79,
   i64_ctz: 0x7a,
   i64_add: 0x7c,
   i64_sub: 0x7d,
@@ -142,6 +143,7 @@ export const OP = {
   ref_is_null: 0xd1,
   ref_eq: 0xd3,
   ref_as_non_null: 0xd4,
+  br_on_non_null: 0xd6,
   ref_func: 0xd2,
   call_ref: 0x14,
   return_call_ref: 0x15,

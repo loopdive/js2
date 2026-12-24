@@ -23,7 +23,7 @@ interface ReceiverFunctions {
 
 interface ReadSlots {
   readonly guard?: number;
-  readonly receiverLayout?: { readonly receiver: number; readonly recordsOnly?: boolean };
+  readonly receiverLayout?: { readonly receiver?: number; readonly recordsOnly?: boolean };
 }
 
 const isGet = (op: NeutralInstr | undefined, index: number) => op?.op === "local.get" && op.index === index;
@@ -66,8 +66,10 @@ export function foldSloppyReceivers<M extends PhysicalModuleStorage<NeutralInstr
   mod: M,
   reads: ReadSlots | undefined,
 ): { module: M; sloppyReceiver?: number } {
-  if (!reads?.receiverLayout?.recordsOnly || reads.guard === undefined || mod.imports.length) return { module: mod };
-  const slots = { receiver: reads.receiverLayout.receiver, ordinary: reads.guard };
+  const { receiver, recordsOnly } = reads?.receiverLayout ?? {};
+  if (!recordsOnly || receiver === undefined || reads?.guard === undefined || mod.imports.length)
+    return { module: mod };
+  const slots = { receiver, ordinary: reads.guard };
   const sloppyReceiver = mod.functions.length;
   let shared: number | undefined;
   const functions = mod.functions.map((fn) => {

@@ -25,25 +25,25 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { maskOwnDataEntryFlags } from "./ordinary-object-descriptor-common.js";
 
 type Definition = { locals: LocalDef[]; body: NeutralInstr[] };
-type ObjectOperands = Pick<
+export type ObjectOperands = Pick<
   BuiltinFunctionPrototypeOperands,
   "state" | "objectTypeIdx" | "entryTypeIdx" | "findOrdinary"
 >;
 
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
-const orNull = (body: NeutralInstr[]): NeutralInstr[] => [
+export const orNull = (body: NeutralInstr[]): NeutralInstr[] => [
   { op: "block", blockType: { kind: "empty" }, body: [...body, { op: "return" }] },
   { op: "value.null" },
 ];
 
 /** The value of the own data property `key` of the unmarked ordinary object in parameter 0, into the anyref `value`. */
-const ownFieldLocals = (d: ObjectOperands): LocalDef[] => [
+export const ownFieldLocals = (d: ObjectOperands): LocalDef[] => [
   { name: "value", type: { kind: "anyref" } },
   { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
+  { name: "object", type: { kind: "ref_null", typeIdx: d.objectTypeIdx } },
 ];
-function ownField(d: ObjectOperands, value: number): NeutralInstr[] {
-  const entry = value + 1;
-  const object: NeutralInstr[] = [get(value), { op: "object.as", type: d.objectTypeIdx }];
+export function ownField(d: ObjectOperands, value: number): NeutralInstr[] {
+  const [entry, object] = [value + 1, value + 2];
   return [
     { op: "global.get", index: d.state },
     i32Const(BUILTIN_REALM_INITIALIZED),
@@ -55,10 +55,14 @@ function ownField(d: ObjectOperands, value: number): NeutralInstr[] {
     { op: "object.is", type: d.objectTypeIdx },
     { op: "i32.eqz" },
     miss,
-    ...object,
+    get(value),
+    { op: "object.as", type: d.objectTypeIdx },
+    // One saved receiver: where the caller knows its layout, `receiverHelperSites` finds the lookup by it.
+    tee(object),
     { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
     miss,
-    ...object,
+    get(object),
+    { op: "object.non_null" },
     get(1),
     { op: "call", funcIdx: d.findOrdinary },
     tee(entry),
@@ -79,7 +83,7 @@ export const buildFieldRead = (d: ObjectOperands): Definition => ({
 });
 
 /** The dense array that `object` pushes has no hole at its end: its length, also the element count, goes to `length`. */
-const fullArray = (
+export const fullArray = (
   d: DenseArrayTypes,
   object: readonly NeutralInstr[],
   at: { readonly array: number; readonly elements: number },

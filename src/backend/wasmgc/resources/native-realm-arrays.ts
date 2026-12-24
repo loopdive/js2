@@ -5,6 +5,26 @@
  * before the descriptor pack, whose boundary defines call the latter, and filled once the kernel they read exists. A
  * realm that holds no Array family reserves neither, and its pack's defines are what they were.
  */
+import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
+import { buildBackwardArrayScan } from "../../../runtime/wasmgc/values/backward-array-scan-body.js";
+import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
+import {
+  buildDenseElements,
+  buildDenseLength,
+  buildDenseNumber,
+  buildFieldRead,
+  buildFieldTailRead,
+  buildPop,
+  buildPush,
+  buildShift,
+} from "../../../runtime/wasmgc/values/one-step-access-bodies.js";
+import {
+  buildForInKeysDefinition,
+  type PartialOwnKeyReceiver,
+} from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
+import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
+import { scopeScanGuardParameters } from "../../../shared/contracts/scope-scan-guard.js";
+import type { NativeSourceObjectOperation, NativeSourceObjectRow as Row } from "./native-source-objects.js";
 import type {
   FunctionReservation,
   GlobalReservation,
@@ -23,24 +43,11 @@ import {
   buildOwnKeyListDefinition,
   type RealmArrayOperands,
 } from "../../../runtime/wasmgc/values/realm-array-bodies.js";
-import type { PartialOwnKeyReceiver } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import {
   heldPrototype,
   nativeBuiltinFunctionOperands,
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
-import {
-  buildDenseElements,
-  buildDenseLength,
-  buildDenseNumber,
-  buildFieldRead,
-  buildFieldTailRead,
-  buildPop,
-  buildPush,
-  buildShift,
-} from "../../../runtime/wasmgc/values/one-step-access-bodies.js";
-import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
-import type { NativeSourceObjectRow as Row } from "./native-source-objects.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeValueReservations } from "./native-values.js";
 import {
@@ -78,8 +85,6 @@ export interface NativeRealmArrays {
 }
 
 const EXTERNREF = { kind: "externref" } as const;
-const I32 = { kind: "i32" } as const;
-const F64 = { kind: "f64" } as const;
 
 export function reserveNativeRealmArrays(
   tx: PhysicalModuleReservations,
@@ -273,6 +278,7 @@ export function nativeRealmOwnKeyListDefinition(
     partialReceivers: nativePartialOwnKeyReceivers(d, kernel, OWN_KEY_LIST_PARTIALS[contract](kernel.requests)),
     ownKeys: kernel.functions.ownKeys.handle,
     ownDescriptor: kernel.functions.ownDescriptor.handle,
+    ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
     keys: OWN_KEY_LISTS[contract].keys,
     createArray: arrays.create.handle,
     arrays: denseArrayOperations(arrays.dense),
@@ -280,34 +286,46 @@ export function nativeRealmOwnKeyListDefinition(
   });
 }
 
+const I32 = { kind: "i32" } as const;
+const F64 = { kind: "f64" } as const;
+
 /** What an operation answers where it does not apply, and the type of its answers. */
 interface ArrayMiss {
   readonly type: ValType;
   readonly miss: NeutralInstr;
 }
 const NULL_MISS: ArrayMiss = { type: EXTERNREF, miss: { op: "value.null" } };
+const missed = ({ miss }: ArrayMiss): SourceObjectDefinition => ({ locals: [], body: [miss] });
 
-/** An operation on a dense array: a program without arrays has none that it applies to. */
-function arrayOperation(
+/** An operation on a dense array, as a row or a helper: a program without arrays has none that it applies to. */
+const arrayOperation = (
   params: readonly ValType[],
   build: (
     dense: NativeDenseArrays,
     operands: () => BuiltinFunctionPrototypeOperands,
     values: NativeValueReservations,
-  ) => ReturnType<typeof buildPop>,
-  { type, miss }: ArrayMiss = NULL_MISS,
-) {
-  return {
-    signature: { params, results: [type] },
-    body: ({ kernel, arrays, values }, tx) =>
-      arrays
-        ? build(arrays.dense, () => nativeBuiltinFunctionOperands(tx, kernel), values)
-        : { locals: [], body: [miss] },
-  } as const satisfies Row;
-}
+  ) => SourceObjectDefinition,
+  miss = NULL_MISS,
+): NativeSourceObjectOperation => ({
+  signature: { params, results: [miss.type] },
+  body: ({ kernel, arrays, values }, tx) =>
+    arrays ? build(arrays.dense, () => nativeBuiltinFunctionOperands(tx, kernel), values) : missed(miss),
+});
+const ELEMENT_FIELD_READ = arrayOperation([EXTERNREF, EXTERNREF], (_, operands) => buildFieldRead(operands()));
 
-/** The operations that read or change a dense array without the way through its properties. */
-export const ARRAY_ACCESS_ROWS = {
+export const ARRAY_ACCESS_ROWS: Record<
+  | "js.object.try-array-push-one"
+  | "js.object.try-array-pop"
+  | "js.object.try-array-shift"
+  | "js.object.dense-elements"
+  | "js.object.dense-length"
+  | "js.object.dense-number"
+  | "js.object.try-array-tail-read"
+  | "js.object.try-array-backward-mask-scan"
+  | "js.object.try-scope-scan-guard"
+  | "js.object.try-element-field-read",
+  Row
+> = {
   "js.object.try-array-push-one": arrayOperation([EXTERNREF, EXTERNREF], (dense) =>
     buildPush(denseArrayOperations(dense)),
   ),
@@ -326,7 +344,68 @@ export const ARRAY_ACCESS_ROWS = {
   "js.object.try-array-tail-read": arrayOperation([EXTERNREF, EXTERNREF], ({ types }, operands) =>
     buildFieldTailRead(operands(), types),
   ),
-  "js.object.try-element-field-read": arrayOperation([EXTERNREF, EXTERNREF], (_, operands) =>
-    buildFieldRead(operands()),
-  ),
-} as const satisfies Record<string, Row>;
+  "js.object.try-array-backward-mask-scan": {
+    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32, EXTERNREF], results: [EXTERNREF] },
+    own: [{ name: "backward-scan-field", ...ELEMENT_FIELD_READ, servedAs: "js.object.try-element-field-read" }],
+    body: ({ kernel, arrays }, tx, _records, [fieldRead]) =>
+      arrays && fieldRead !== undefined
+        ? buildBackwardArrayScan(nativeBuiltinFunctionOperands(tx, kernel), arrays.dense.types, fieldRead)
+        : missed(NULL_MISS),
+  },
+  "js.object.try-scope-scan-guard": {
+    signature: { params: scopeScanGuardParameters<ValType>(EXTERNREF, I32), results: [I32] },
+    body: () => ({ locals: [], body: [{ op: "i32.const", value: 0 }] }),
+  },
+  "js.object.try-element-field-read": ELEMENT_FIELD_READ,
+};
+
+/** (#7574, #7710) The row of an own-key list `contract`, a fresh realm array of the object's keys. */
+const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
+  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+  body: ({ kernel, arrays }, tx) => nativeRealmOwnKeyListDefinition(tx, kernel, arrays, contract),
+});
+
+export const KEY_LIST_ROWS: Record<
+  | "js.object.own-names"
+  | "js.object.own-enumerable-names"
+  | "js.object.own-symbols"
+  | "js.object.own-keys"
+  | "js.object.for-in-keys"
+  | "js.object.key-list-length"
+  | "js.object.key-list-get",
+  Row
+> = {
+  "js.object.own-names": ownKeyListRow("js.object.own-names"),
+  "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
+  "js.object.own-symbols": ownKeyListRow("js.object.own-symbols"),
+  "js.object.own-keys": ownKeyListRow("js.object.own-keys"),
+  "js.object.for-in-keys": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel }, tx) =>
+      buildForInKeysDefinition({
+        ...nativeBuiltinFunctionOperands(tx, kernel),
+        ownKeys: kernel.functions.ownKeys.handle,
+        ownDescriptor: kernel.functions.ownDescriptor.handle,
+        anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+        ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
+      }),
+  },
+  "js.object.key-list-length": {
+    signature: { params: [EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => ({
+      locals: [],
+      body: argumentVectorLength(nativeBuiltinFunctionOperands(tx, kernel), [{ op: "local.get", index: 0 }]),
+    }),
+  },
+  "js.object.key-list-get": {
+    signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
+    body: ({ kernel }, tx) => ({
+      locals: [],
+      body: argumentVectorElement(
+        nativeBuiltinFunctionOperands(tx, kernel),
+        [{ op: "local.get", index: 0 }],
+        [{ op: "local.get", index: 1 }],
+      ),
+    }),
+  },
+};
