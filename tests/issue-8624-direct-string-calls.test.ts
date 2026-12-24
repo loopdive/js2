@@ -19,6 +19,9 @@ const COMPARISONS = ["__js_strict_eq", "__same_read_builtin"];
 /** A compile takes seconds, and much longer on a machine that is busy. */
 const SLOW = 180_000;
 
+/** Without top-level code, a program that spreads arguments aborts before it can answer wrongly. */
+const TOP_LEVEL = "var TOP = [0]; TOP[0] = TOP[0] + 1;\n";
+
 /** One program of a function for each of `bodies`: what they answer and should answer, by title. */
 async function run(bodies: Readonly<Record<string, string>>, target: VectorProgramTarget, helpers = "") {
   const titles = Object.keys(bodies);
@@ -47,7 +50,7 @@ describe.each<VectorProgramTarget>(["standalone", "linear"])("#8624 string metho
   it.each(Object.entries(CHANGED_METHODS))(
     "sees a method changed %s",
     async (title, body) => {
-      const { answers, wanted, compares } = await run({ [title]: body }, target, HASH);
+      const { answers, wanted, compares } = await run({ [title]: body }, target, TOP_LEVEL + HASH);
       expect(answers).toEqual(wanted);
       expect(compares).toBe(true);
     },
@@ -68,7 +71,7 @@ describe.each<VectorProgramTarget>(["standalone", "linear"])("#8624 string metho
   it.each(Object.entries(OTHER_RECEIVERS))(
     "leaves the answer to other receivers: %s",
     async (_, bodies) => {
-      const { answers, wanted } = await run(bodies, target, HASH);
+      const { answers, wanted } = await run(bodies, target, TOP_LEVEL + HASH);
       expect(answers).toEqual(wanted);
     },
     SLOW,
@@ -80,7 +83,7 @@ describe.each<VectorProgramTarget>(["standalone", "linear"])("#8624 string metho
   ])(
     "%s as the engine does",
     async (_, bodies) => {
-      const { answers, wanted } = await run(bodies, target, HASH);
+      const { answers, wanted } = await run(bodies, target, TOP_LEVEL + HASH);
       expect(answers).toEqual(wanted);
     },
     SLOW,

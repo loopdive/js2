@@ -296,7 +296,11 @@ one gap without a wrong answer. Each has a test that failed before:
   A second look (88167c5e05) found two more ways of the same kind: `String[0]()` and `String instanceof K`, whose `Symbol.hasInstance`
   gets the constructor as its argument. The rule named what is dangerous. It is turned around now (`constructorUse`): it names the
   uses that hand the constructor to no code of the program, and any other use is a no. `Function.prototype` has to be the realm's, too,
-  and so has a computed read whose key is known to be `"String"`, `"Array"`, `"Object"` or `"Function"`.
+  and a computed read whose key is known to be `"String"`, `"Array"`, `"Object"` or `"Function"` is a no.
+  The last look (b23689ed00) found one entry too many: `Array.prototype.map.call(o, String)` passed, though another module may have
+  replaced `map`, and a spread before `String` makes it the callback's `this`. It is a no now. Two routes pass the proof and abort
+  today, since the realm does not model them: `Object.getOwnPropertyDescriptor(globalThis.valueOf(), "String")`, and `"".constructor == ""`
+  with a changed conversion. Whoever models the first has to extend the proof.
 - **An abort.** `Object.assign("qqb", {})` makes a String object, but the scan that says whether a program may hold one did not
   know it. Before, the call by the method's value hid that. The scan now counts a target that its syntax does not rule out.
 - **The gap.** `Object.defineProperty(...x)` and `Reflect.set(x, ...y)` may define a member under any name. Both abort today.

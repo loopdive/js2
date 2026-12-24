@@ -497,7 +497,7 @@ function arrayCallbackMethod(reference: ts.Expression): string | undefined {
 /**
  * The member a use of the constructor `reference` reads by name; `undefined` for a use that may hand the constructor to
  * code of the program, and nothing for one that surely does not: a call, `new`, `typeof`, a strict comparison, the right
- * side of `instanceof`, a callback the realm only calls. The left side is an argument of the right one's
+ * side of `instanceof`. The left side is an argument of the right one's
  * `Symbol.hasInstance`, and a loose comparison converts the constructor by its methods.
  */
 function constructorUse(reference: ts.Expression): readonly (string | undefined)[] {
@@ -505,7 +505,7 @@ function constructorUse(reference: ts.Expression): readonly (string | undefined)
   const user = use.parent;
   const member = memberOn(reference);
   if (member) return [referencedName(member)];
-  if (ts.isTypeOfExpression(user) || arrayCallbackMethod(reference) !== undefined) return [];
+  if (ts.isTypeOfExpression(user)) return [];
   if ((ts.isCallExpression(user) || ts.isNewExpression(user)) && user.expression === use) return [];
   if (!ts.isBinaryExpression(user)) return [undefined];
   const operator = user.operatorToken.kind;

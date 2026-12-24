@@ -74,6 +74,7 @@ describe("#8624 String.prototype is the realm's", () => {
     ["a numeric key of the constructor", "String[0]();"],
     ["the constructor asked whether it is an instance", "String instanceof K;"],
     ["the constructor in a loose comparison", `String == "";`],
+    ["the constructor as a callback", "Array.prototype.map.call(a, String);"],
     ["the constructor as a tag", "String`x`;"],
     ["a change of Function.prototype", "Function.prototype.toString = f;"],
     ["a computed read of the constructor's name", `x["Str" + "ing"].prototype.charCodeAt = f;`],
@@ -84,6 +85,12 @@ describe("#8624 String.prototype is the realm's", () => {
     ["with", "with (String) prototype.charCodeAt = f;"],
   ])("not in one with %s", (_, change) => {
     expect(isPristine(`${CALLS} ${change}`)).toBe(false);
+  });
+
+  it("may be changed by an array method that another file replaces", () => {
+    const main = file(`${CALLS} p(); Array.prototype.map.call([1], String);`);
+    const other = file("export function p() { Array.prototype.map = f; }");
+    expect(prototypesArePristine("String", [main, other], isNumber)).toBe(false);
   });
 });
 
