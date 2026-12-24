@@ -1,10 +1,11 @@
 ---
 id: 8763
 title: "`using` never disposes of its value on the Prepared path"
-status: ready
+status: done
 sprint: current
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
+completed: 2026-12-24
 priority: medium
 horizon: m
 complexity: M
@@ -56,3 +57,8 @@ The native `DisposableStack` (PRs 8561 and 8642) needs the same steps, so they s
 - The rows above answer as JavaScript does on both backends.
 - `language/statements/using/` of test262 on the Prepared path: no wrong answer, and a number before and after.
 - No module changes that has no `using`.
+
+## Result
+
+`using` disposes of its value since #8591 (`tests/issue-8591.test.ts`), `await using` since #8973
+(`tests/issue-8973-prepared-await-using.test.ts`).
