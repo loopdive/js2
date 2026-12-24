@@ -38,8 +38,8 @@ import {
 import { callPropertyReadBase } from "./dynamic-property-read-base.js";
 import {
   MEMBER_ACCESS_ARM,
-  article,
   IS_OBJECT,
+  article,
   isSymbolKind,
   propertyKeyKinds,
   type CarrierKind,
@@ -474,10 +474,12 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   // of the fallback, as do reads that require a per-kind refusal, (#7693) a string's own keys, (#8659) a Symbol's
   // `description` and (#8827) V8's own keys of Error. (#7732) A family method answered without its prototype is one of Object.prototype's keys, which the
   // first test keeps out.
+  // An object or a function (`this` of sloppy code) is its own base.
+  const ownBase = kinds.every((kind) => IS_OBJECT[kind]);
   if (
     !BUILTIN_REACHABLE_KEYS.object.has(name) &&
     !errorStatic &&
-    kinds.length >= 3 &&
+    (ownBase || kinds.length >= 3) &&
     kinds.includes("object") &&
     !kinds.includes("proxy") &&
     name !== "arguments" &&
@@ -489,6 +491,8 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
           (primitiveBase(b, kind) !== undefined && !readsWithoutPrototype(b, kind, name))),
     )
   ) {
+    const get = (base: IrValueId) => realmCall("js.object.get", [base, instr.key, instr.recv], result);
+    if (ownBase) return [get(instr.recv)];
     const [ordinary, base] = [b.fresh(), b.fresh()];
     const sameReceiver = (r: IrValueId) => [carried(instr.recv, r)];
     const chooseBase: Access = {
@@ -503,7 +507,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     return [
       realmCall("js.object.is-ordinary-carrier", [instr.recv], ordinary),
       b.branch(ordinary, sameReceiver, cold, base, b.carrier),
-      realmCall("js.object.get", [base, instr.key, instr.recv], result),
+      get(base),
     ];
   }
   // An own property shadows an inherited one the realm lacks: on a mixed site the absent root accessor, including for a

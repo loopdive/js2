@@ -291,6 +291,12 @@ export interface ProgramObjects {
   /** (#8547) The source may list every own key of an object: it reads `Reflect.ownKeys`, or Reflect as a value. */
   readonly listsOwnKeys?: true;
   /**
+   * (#8972) An operation of the program queries every own key of a value: it lists them (`listsOwnKeys`) or copies its
+   * properties (an object spread or rest, `Object.assign`, a keyed Promise combinator). The rows such a query can reach
+   * are complete (`reachCompleteRows`), Function.prototype's with its @@hasInstance.
+   */
+  readonly queriesOwnKeys?: true;
+  /**
    * (#8157) The source may read a property descriptor (`getOwnPropertyDescriptor` of `Object` or `Reflect`,
    * `Object.getOwnPropertyDescriptors`, called, read as a value or reached through an escaping `Object`): the read of
    * the realm's ones that answers an accessor's getter as a value. (#8651) `Object.getOwnPropertyDescriptors` lists
