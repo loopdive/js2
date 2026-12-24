@@ -4,7 +4,6 @@
  * (`dynamic-value-legalization.ts`): the kinds a value is proven to hold, the per-kind chains over the carrier, the
  * conversions (ToString, ToNumber). The pass decides which operation to rewrite; these build its replacement.
  */
-import { DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import type { irValueTypes } from "../analysis/value-types.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS, type IntrinsicId } from "../core/intrinsics.js";
@@ -21,6 +20,7 @@ import {
   type ToPrimitiveHint,
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
+import { DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import { sharedCall } from "./shared-function-family.js";
 import {
   hasBrand,
