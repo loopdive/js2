@@ -10,7 +10,7 @@
  */
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import type { AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
-import { optimizeBinaryAsync } from "../optimize.js";
+import { optimizeBinaryAsync, type WasmBranchProfile } from "../optimize.js";
 import {
   compileMulti,
   requiredPreparedAbortBodies,
@@ -43,6 +43,8 @@ export interface PreparedBenchmarkOptions {
   readonly optimizeLevel?: 1 | 2 | 3 | 4;
   /** Re-run wasm-opt until the binary stops changing, at most this many times (default 1). */
   readonly optimizePasses?: number;
+  /** Offline profile for a standalone benchmark's final Wasm. Requires optimizeLevel. */
+  readonly wasmBranchProfile?: WasmBranchProfile;
 }
 
 interface PreparedBenchmarkBuildBase {
@@ -58,6 +60,7 @@ export interface PreparedBenchmarkBinary extends PreparedBenchmarkBuildBase {
   /** False when wasm-opt was requested but returned the input (its warning is `optimizeWarning`). */
   readonly optimized: boolean;
   readonly optimizeWarning?: string;
+  readonly branchHints?: number;
   /** Names a run-time abort: a trap leaves its index in the exported global `__js_value_unsupported_site`. */
   readonly abortSites: readonly AbortSiteRow[];
 }
@@ -118,27 +121,18 @@ function hostImports(binary: Uint8Array, target: PreparedBenchmarkTarget): strin
     .map((i) => `${i.module}.${i.name}:${i.kind}`);
 }
 
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((byte, i) => byte === b[i]);
-}
-
-async function optimize(binary: Uint8Array, level: 1 | 2 | 3 | 4, passes: number) {
+async function optimize(
+  binary: Uint8Array,
+  level: 1 | 2 | 3 | 4,
+  passes: number,
+  wasmBranchProfile?: WasmBranchProfile,
+) {
   // Binaryen's Emscripten wrapper sets a sticky exit code when it rejects an input it then reports as a warning.
   const exitCode = process.exitCode;
   try {
-    let current = binary;
-    for (let pass = 0; pass < passes; pass++) {
-      const result = await optimizeBinaryAsync(current, { level });
-      // A later pass that declines leaves the earlier passes' output, which is optimized: its warning is moot.
-      if (!result.optimized) {
-        return pass > 0
-          ? { binary: current, optimized: true, warning: undefined }
-          : { binary: current, optimized: false, warning: result.warning };
-      }
-      if (sameBytes(result.binary, current)) break;
-      current = result.binary;
-    }
-    return { binary: current, optimized: true, warning: undefined };
+    const result = await optimizeBinaryAsync(binary, { level, passes, wasmBranchProfile });
+    // The benchmark reports a refusal only if it got no optimized output.
+    return result.optimized && !wasmBranchProfile ? { ...result, warning: undefined } : result;
   } finally {
     process.exitCode = exitCode;
   }
@@ -200,9 +194,23 @@ async function buildPrepared(
     };
   }
   const optimizeStarted = performance.now();
+  const requested = options.wasmBranchProfile;
   const optimized = options.optimizeLevel
-    ? await optimize(result.binary, options.optimizeLevel, options.optimizePasses ?? 1)
-    : { binary: result.binary, optimized: false, warning: undefined };
+    ? await optimize(
+        result.binary,
+        options.optimizeLevel,
+        options.optimizePasses ?? 1,
+        target === "standalone" ? requested : undefined,
+      )
+    : { binary: result.binary, optimized: false, warning: undefined, branchHints: undefined };
+  const profileWarning =
+    requested &&
+    (!options.optimizeLevel
+      ? "Wasm branch profile was not applied because optimizeLevel was not requested."
+      : target !== "standalone"
+        ? "Wasm branch profiles require the standalone benchmark target."
+        : undefined);
+  const warning = [optimized.warning, profileWarning].filter(Boolean).join("\n");
   const optimizeMs = performance.now() - optimizeStarted;
   const leaked = hostImports(optimized.binary, target);
   if (leaked.length > 0)
@@ -218,7 +226,8 @@ async function buildPrepared(
     binary: optimized.binary,
     optimizeMs,
     optimized: optimized.optimized,
-    ...(optimized.warning ? { optimizeWarning: optimized.warning } : {}),
+    ...(warning ? { optimizeWarning: warning } : {}),
+    ...(optimized.branchHints === undefined ? {} : { branchHints: optimized.branchHints }),
     abortSites: requiredPreparedAbortSites(result) ?? [],
   };
 }

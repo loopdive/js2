@@ -4,7 +4,7 @@ import {
   primitiveObjectSelector,
 } from "../../runtime/contracts/primitive-object-constructors.js";
 import { SIZED_COLLECTIONS, collectionSizeGetterId } from "../../shared/contracts/keyed-collections.js";
-import { DISPOSABLE_STACK, DISPOSED_GETTER_ID } from "../../shared/contracts/disposable-stacks.js";
+import { DISPOSABLE_STACKS } from "../../shared/contracts/disposable-stacks.js";
 import { COLLECTION_CARRIED } from "../../shared/contracts/weak-holders.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { ITERATOR_ID, ITERATOR_PROTOTYPE_ACCESSOR_IDS } from "../../shared/contracts/iterator-members.js";
@@ -529,8 +529,14 @@ const PROMISE_HELD = [
   ...familyIntrinsics(["Promise"]),
   ...Object.values(PROMISE_ABSTRACT_FUNCTIONS).map(({ id }) => id),
 ];
-/** (#8565) The DisposableStack family with its getter. */
-const DISPOSABLE_STACK_IDS = [...familyIntrinsics([DISPOSABLE_STACK]), DISPOSED_GETTER_ID];
+/**
+ * (#8565, #8898) A stack's family, held whole with its getter: a resource may be another stack, whose disposer the realm
+ * reads and calls. `contract` creates its stacks; the other contracts of a stack are its methods', which name it.
+ */
+function disposableStackFamily({ name, getter, create }: { name: string; getter: string; create: string }): HeldFamily {
+  const members = [...familyIntrinsics([name]), getter];
+  return { members, contracts: new Set([create]), base: members, throws: ["%TypeError%"] };
+}
 /**
  * (#8571) Whether a use can yield an object of the buffer constructor `name`: the contract that creates one, and, for
  * an ArrayBuffer, a read of a view's `buffer`, by that key or by one the program computes. So every program that can
@@ -715,6 +721,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.is-regexp",
       "js.object.regexp-adopt-matcher",
       "js.object.regexp-global",
+      "js.object.try-regexp-test",
       ...REGEXP_MATCH_CONTRACTS,
     ]),
     base: [REGEXP_ID, REGEXP_PROTOTYPE_ID, ...REGEXP_GETTER_IDS],
@@ -724,6 +731,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
         creates: (use) => REGEXP_CREATING.has(use.feature),
         always: ["exec"],
       },
+      { name: "RegExp", creates: (use) => use.feature === "js.object.try-regexp-test", always: ["test", "exec"] },
     ]),
   },
   BUFFER_FAMILY,
@@ -861,20 +869,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: PROMISE_HELD,
     throws: ["%TypeError%"],
   },
-  // (#8565) DisposableStack, held whole: a resource may be another stack, whose `dispose` the realm reads and calls.
-  {
-    members: DISPOSABLE_STACK_IDS,
-    contracts: new Set([
-      "js.object.create-disposable-stack",
-      "js.object.disposable-stack-disposed",
-      "js.object.disposable-stack-capability",
-      "js.object.disposable-stack-take",
-      "js.object.dispose-capability-resources",
-      "js.object.dispose-capability-push",
-    ]),
-    base: DISPOSABLE_STACK_IDS,
-    throws: ["%TypeError%"],
-  },
+  disposableStackFamily(DISPOSABLE_STACKS.disposableStack),
+  disposableStackFamily(DISPOSABLE_STACKS.asyncDisposableStack),
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
   // pinned.
   {

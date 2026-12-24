@@ -10,6 +10,7 @@
  * a request absent from the frozen plan is a typed invariant.
  */
 
+import { strongComponents } from "../../shared/contracts/strong-components.js";
 import {
   NUMBER_BOUNDARY_POLICY_DISABLED,
   BOOLEAN_BOUNDARY_POLICY_DISABLED,
@@ -1447,48 +1448,6 @@ function useOrder(left: IntrinsicUse, right: IntrinsicUse): number {
   );
 }
 
-function stronglyConnectedComponents(
-  features: readonly RuntimeFeature[],
-  dependencies: ReadonlyMap<RuntimeFeature, readonly RuntimeFeature[]>,
-): RuntimeFeature[][] {
-  let nextIndex = 0;
-  const indices = new Map<RuntimeFeature, number>();
-  const lowLinks = new Map<RuntimeFeature, number>();
-  const stack: RuntimeFeature[] = [];
-  const onStack = new Set<RuntimeFeature>();
-  const components: RuntimeFeature[][] = [];
-
-  const visit = (feature: RuntimeFeature): void => {
-    const index = nextIndex++;
-    indices.set(feature, index);
-    lowLinks.set(feature, index);
-    stack.push(feature);
-    onStack.add(feature);
-
-    for (const dependency of dependencies.get(feature) ?? []) {
-      if (!indices.has(dependency)) {
-        visit(dependency);
-        lowLinks.set(feature, Math.min(lowLinks.get(feature)!, lowLinks.get(dependency)!));
-      } else if (onStack.has(dependency)) {
-        lowLinks.set(feature, Math.min(lowLinks.get(feature)!, indices.get(dependency)!));
-      }
-    }
-
-    if (lowLinks.get(feature) !== indices.get(feature)) return;
-    const component: RuntimeFeature[] = [];
-    let member: RuntimeFeature;
-    do {
-      member = stack.pop()!;
-      onStack.delete(member);
-      component.push(member);
-    } while (member !== feature);
-    components.push(component.sort(compareStrings));
-  };
-
-  for (const feature of features) if (!indices.has(feature)) visit(feature);
-  return components.sort((left, right) => compareStrings(cycleKey(left), cycleKey(right)));
-}
-
 function buildProviderComponents(
   features: readonly RuntimeFeature[],
   providers: ReadonlyMap<RuntimeFeature, RuntimeProviderDefinition>,
@@ -1496,7 +1455,9 @@ function buildProviderComponents(
 ): readonly RuntimeProviderComponent[] {
   const dependencies = new Map<RuntimeFeature, readonly RuntimeFeature[]>();
   for (const feature of features) dependencies.set(feature, providers.get(feature)!.dependencies);
-  const components = stronglyConnectedComponents(features, dependencies);
+  const components = strongComponents(features, (feature) => dependencies.get(feature) ?? [])
+    .map((component) => component.sort(compareStrings))
+    .sort((left, right) => compareStrings(cycleKey(left), cycleKey(right)));
   const actualCycleKeys = new Set<string>();
 
   for (const component of components) {
