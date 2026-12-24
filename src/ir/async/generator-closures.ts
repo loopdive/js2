@@ -150,13 +150,8 @@ export function startGeneratorBody<C extends GeneratorClosureContext>(
           scope.set(binding.name, { kind: "local", value, type: binding.held ?? binding.type });
         }
       });
-      // A coroutine is no object a program reads: its frame starts from a null-prototype object, so that the frame's
-      // object is made without the read of `prototype` a generator function's is made with (§15.5.2).
-      builder.emitGenStart(
-        lowering.kind !== "generator"
-          ? builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], irVal({ kind: "externref" }))!
-          : fn,
-      );
+      if (lowering.kind === "generator") builder.emitGenStart(fn);
+      else emitCoroutineStart(builder);
       lowering.lowerBody(bodyCx);
     },
   );
@@ -170,6 +165,16 @@ export function startGeneratorBody<C extends GeneratorClosureContext>(
   return lowering.kind === "async-function"
     ? start(IR_DYN_ASYNC_START, [generator])
     : start(IR_DYN_ASYNC_GENERATOR_START, [functionObject, generator]);
+}
+
+/**
+ * Start the frame of a coroutine. It is no object a program reads, so its frame starts from a null-prototype object:
+ * the frame's object is made without the read of `prototype` a generator function's is made with (§15.5.2).
+ */
+export function emitCoroutineStart(builder: IrFunctionBuilder): void {
+  builder.emitGenStart(
+    builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], irVal({ kind: "externref" }))!,
+  );
 }
 
 /**
