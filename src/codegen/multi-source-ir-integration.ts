@@ -2,10 +2,6 @@
 
 import type { IrFnctorParameterPreselectionPlan } from "../ir/ast-lowering-plans.js";
 import type { IrTypeOverrideMap } from "../legacy/ir-bridge/integration.js";
-import type {
-  PreparedComponentPublicationDraft,
-  PreparedComponentPublicationToken,
-} from "../legacy/ir-bridge/prepared-component-publication.js";
 import { asVal, irVal, type IrType } from "../ir/nodes.js";
 import { IrInvariantError } from "../ir/outcomes.js";
 import type { IrLegacyUnitProjection, IrPlanningIdentityContext } from "../ir/planning-identity.js";
@@ -13,10 +9,6 @@ import { isExactDynamicStringReplaceNumberParser } from "../ir/strings/dynamic-s
 import { ts } from "../ts-api.js";
 import type { CodegenContext } from "./context/types.js";
 import type { PreparedProgramAbiPendingScope } from "./program-abi-prepared-transaction.js";
-
-/** The narrow owner-facing aggregate publication boundary for IR integration. */
-export type PreparedComponentPublicationDraftForOwner = PreparedComponentPublicationDraft;
-export type PreparedComponentPublicationTokenForOwner = PreparedComponentPublicationToken;
 export type PreparedComponentPendingScope = PreparedProgramAbiPendingScope;
 
 export function resolveIntegrationSourceFiles(

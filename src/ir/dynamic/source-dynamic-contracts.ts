@@ -51,6 +51,7 @@ import {
   refuseUnadmittedThrows,
 } from "../program/dynamic-value-legalization.js";
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
+import { guardNumberLoops } from "../program/guarded-number-loops.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { programObjects } from "../objects/source-plain-objects.js";
@@ -87,7 +88,6 @@ import {
 import { remembered } from "./remembered-answers.js";
 import { memberOwnersOf } from "./source-member-owners.js";
 import { hasNoAnnotation, syntacticAnnotation } from "../functions/effective-type-annotations.js";
-import { unsupportedLiteralSuper } from "../objects/literal-super.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import {
@@ -345,8 +345,6 @@ function sourceDynamicClosureSignature(
   expression: ts.FunctionLikeDeclaration,
 ): IrClosureSignature | undefined {
   if (!allDynamicClosure(policy, expression)) return undefined;
-  if (unsupportedLiteralSuper(expression))
-    throw new IrUnsupportedError("body-shape-rejected", "build", "unsupported object literal super reference");
   const defaultParamStart = expression.parameters.findIndex(endsExpectedArguments);
   return {
     params: expression.parameters.map(() => DYNAMIC),
@@ -1363,7 +1361,9 @@ function legalizeOwnDynamicValues(
   owners: RefusalOwners,
 ): IrFunction {
   return ownedGap(fn, owners, () =>
-    legalizeDynamicValues(fn, allocations, program, (reason, shared) => owners.abortSite(fn, reason, shared)),
+    legalizeDynamicValues(guardNumberLoops(fn, allocations), allocations, program, (reason, shared) =>
+      owners.abortSite(fn, reason, shared),
+    ),
   );
 }
 
