@@ -11,6 +11,7 @@ import {
   buildF64FromWordsBody,
   buildF64HighPartBody,
   buildF64HighWordBody,
+  buildF64Outward23Body,
   buildF64SignificandBody,
 } from "../../wasm/physical/f64-words.js";
 import type { MathLibraryFunction } from "./index.js";
@@ -37,6 +38,14 @@ export const F64_HIGH_PART: MathLibraryFunction = {
   arity: 1,
   callees: [],
   build: buildF64HighPartBody,
+};
+
+/** `x` rounded away from zero to 23 bits, by at most two units of the last of them. */
+export const F64_OUTWARD_23: MathLibraryFunction = {
+  name: "__f64_outward_23",
+  arity: 1,
+  callees: [],
+  build: buildF64Outward23Body,
 };
 
 /** The double in [1, 2) with the fraction bits of `x`; for a normal `x` this is |x| / 2^exponent. */

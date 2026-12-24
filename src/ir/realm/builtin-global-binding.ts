@@ -36,7 +36,7 @@ import { ANY, declaredBinding, mayIntroduceGlobal } from "./declared-name-bindin
 import { mayWriteGlobal, nameWrites } from "./name-writes.js";
 import { type CallsInSight, callsInSight } from "../functions/calls-in-sight.js";
 import { keyValues } from "../objects/key-values.js";
-import { isExactMathCallee } from "./math-method-table.js";
+import { isDirectMathCallee } from "./math-method-table.js";
 import {
   memberWrites,
   nameKeyValues,
@@ -46,6 +46,7 @@ import {
   type NameBinding,
 } from "./realm-member-writes.js";
 import {
+  HELD_GLOBALS,
   REALM_GLOBAL_NAMES,
   inheritedGlobalKey,
   realmConstructorId,
@@ -153,7 +154,6 @@ function bindingFacts(
       if (createCallee) createCallees.push(createCallee);
       if (ts.isFunctionLike(node) && !ts.isArrowFunction(node) && "body" in node && node.body) {
         bind("arguments", ANY);
-        declared.add("arguments");
       }
       for (const { name, binding, creates } of nameWrites(node)) {
         bind(name.text, binding);
@@ -214,7 +214,8 @@ interface BuiltinGlobalFacts {
 
 /**
  * (#8679) The built-in globals stored on the global object for the keys the source spells beside it
- * (`global-names-by-key.ts`), and those of them a bare reference reads from that object, since code may write the key.
+ * (`global-names-by-key.ts`) or (#8762) because it writes them (`globalThis.Symbol = …`), and those of them a bare
+ * reference reads from that object, since code may write the key.
  */
 export interface GlobalNamesByKey {
   readonly stored: ReadonlySet<string>;
@@ -249,7 +250,10 @@ function builtinGlobalFacts(
     repeated,
     callsInSight(checker, sourceFiles),
   );
-  const stored = globalNamesByKey(sourceFiles);
+  // (#8762) A built-in the program replaces by a write is an ordinary property too. A declared one has its own home.
+  const isReplaced = (name: string): boolean =>
+    HELD_GLOBALS.has(name) && ![...declarations.values()].some((names) => names.has(name));
+  const stored = new Set([...globalNamesByKey(sourceFiles), ...[...rebound].filter(isReplaced)]);
   const live = new Set<string>();
   const escaped = new Set([...found.escaped, ...stored]);
   // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,
@@ -322,13 +326,15 @@ function builtinGlobalFacts(
         const file = identifier.getSourceFile();
         const inherited = inheritedGlobalKey(name);
         const unbound =
-          !visible.has(name) &&
           (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
           !(lexicalEvalSources?.has(file) && declarations.get(file)?.has(name)) &&
-          (inherited || live.has(name) || !realmGlobalMayHold(name)) &&
-          // (#7978, #8403) A name the realm does not hold (`realmGlobalMayHold` above) is unbound where only the lib
-          // declares it: a provided global the realm leaves out (`Float16Array`), or a host's (`document`).
-          (!hasBinding(identifier) || libOnly(identifier)) &&
+          // (#8762) A live name's write goes to the property the read asks for.
+          (live.has(name) ||
+            (!visible.has(name) &&
+              (inherited || !realmGlobalMayHold(name)) &&
+              // (#7978, #8403) A name the realm does not hold (`realmGlobalMayHold` above) is unbound where only the lib
+              // declares it: a provided global the realm leaves out (`Float16Array`), or a host's (`document`).
+              (!hasBinding(identifier) || libOnly(identifier)))) &&
           sourceFiles.includes(file);
         if (!unbound) return undefined;
         const unwritten =
@@ -350,7 +356,7 @@ function builtinGlobalFacts(
         member.expression === identifier &&
         writtenKeys?.has(member.name.text) === false &&
         !escaped.has(identifier.text) &&
-        (!(written.has(identifier.text) || writesArraysByKey) || isExactMathCallee(member)) &&
+        (!(written.has(identifier.text) || writesArraysByKey) || isDirectMathCallee(member)) &&
         pristine(identifier)
       );
     },
@@ -461,7 +467,7 @@ export function pristineBuiltinGlobal(
  * pristine, no reference of `X` lets its value escape ({@link keepsValue}), and no write in the sources may store or
  * define the key `k` on a realm object (`realm-member-writes.ts`). (#8832) Where the program writes another member of
  * `X` by a dot, or (#8890) an array that a constructor made by a key it does not spell, only a call whose direct form
- * covers every argument list folds ({@link isExactMathCallee}); any other (`Math.hypot(…)`, `JSON.stringify(v)`, whose
+ * covers every argument list folds ({@link isDirectMathCallee}); any other (`Math.hypot(…)`, `JSON.stringify(v)`, whose
  * direct form answers no `undefined`) goes through the realm, which runs calls the direct forms refuse. The writes
  * counted, by key unless their receiver is a fresh value (a literal, a function or class expression, what
  * `Object.create(…)` or an array's constructor answers) or a name only ever bound to one:
