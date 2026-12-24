@@ -14,7 +14,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import { INDEX, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { drainJobs, settlePromise } from "./dynamic-promise-jobs.js";
+import { callWith, drainJobs, settlePromise } from "./dynamic-promise-jobs.js";
 import { numberElement } from "./dynamic-promise-statics.js";
 import { argumentOf, dataObject, realmCall, vectorOf } from "./dynamic-realm-calls.js";
 import { boxedBoolean } from "./dynamic-value-chains.js";
@@ -48,8 +48,11 @@ function placeOf(b: ObjectStaticBuilders, { typedArray, index }: WaitedElement) 
   return { buffer, position, instrs };
 }
 
-/** The elements of the head: the first waiter (null: none) and the time (a Number of milliseconds, from 0). */
-const HEAD = Object.freeze({ next: 0, now: 1 } as const);
+/**
+ * The elements of the head: the first waiter (null: none), the time (a Number of milliseconds, from 0) and (#4365) the
+ * host's scheduler of its other agents (null: none, {@link AGENT_SCHEDULER_ENTRY}).
+ */
+const HEAD = Object.freeze({ next: 0, now: 1, scheduler: 2 } as const);
 /** The elements of a waiter: the next one as the head's, its place ({@link placeOf}), its deadline and its promise. */
 const WAITER = Object.freeze({ next: 0, buffer: 1, position: 2, deadline: 3, promise: 4 } as const);
 
@@ -69,7 +72,7 @@ function agentHead(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId): Ir
     nullConst(none!),
     numberConst(0, zero!),
     b.intrinsic(instr, "js.number.box", [zero!], start!),
-    ...vectorOf(b, [none!, start!], initial!),
+    ...vectorOf(b, [none!, start!, none!], initial!),
     realmCall("js.object.agent-waiters", [initial!], head),
   ];
 }
@@ -252,8 +255,11 @@ export function notifyWaiters(
   return [...instrs, ...agentHead(b, instr, head), ...settleWaiters(b, instr, head, matches, limit, "ok", count)];
 }
 
-/** The timeout job (§25.4.3.15) of the waiter with the earliest deadline; whether there was one into `expired`. */
-function expireEarliest(b: ObjectStaticBuilders, instr: IrInstr, expired: IrValueId): IrInstr[] {
+/**
+ * The timeout job (§25.4.3.15) of the waiter with the earliest deadline, (#4365) where `until` is given only one at or
+ * before it; whether there was one into `expired`.
+ */
+function expireEarliest(b: ObjectStaticBuilders, instr: IrInstr, expired: IrValueId, until?: IrValueId): IrInstr[] {
   const earliest = b.slot("earliest deadline", INDEX);
   const [head, now, infinity, deadline, past, later, one] = Array.from({ length: 7 }, b.fresh);
   const lower = (waiter: IrValueId): Visit => {
@@ -277,7 +283,9 @@ function expireEarliest(b: ObjectStaticBuilders, instr: IrInstr, expired: IrValu
     writeSlot(earliest, infinity!),
     ...walkWaiters(b, head!, lower),
     readSlot(earliest, deadline!),
-    booleanOf("f64.lt", deadline!, infinity!, expired),
+    until === undefined
+      ? booleanOf("f64.lt", deadline!, infinity!, expired)
+      : booleanOf("f64.le", deadline!, until, expired),
     statementIf(expired, [
       ...readNow(b, instr, head!, now!),
       booleanOf("f64.lt", deadline!, now!, past!),
@@ -305,5 +313,93 @@ export function drainAgentJobs(b: ObjectStaticBuilders, instr: IrInstr): IrInstr
       result: null,
       resultType: null,
     },
+  ];
+}
+
+/**
+ * (#4365) The Test262 host's private entries for its agents (`scripts/test262-agent-runtime.js`), names no program
+ * binds: the host runs every agent of a program in its one realm, as generators, so their waits are this list's and
+ * time is its clock.
+ */
+const AGENT_CLOCK_ENTRY = "__js2wasm_agent_clock";
+const AGENT_WOKEN_ENTRY = "__js2wasm_agent_woken";
+const AGENT_SCHEDULER_ENTRY = "__js2wasm_agent_scheduler";
+
+type Call = Extract<IrInstr, { kind: "call" }>;
+type EntryAlgorithm = readonly [name: string, algorithm: (b: ObjectStaticBuilders, instr: Call) => IrInstr[]];
+
+/**
+ * `__js2wasm_agent_clock(ms)`: lets the time pass by the Number `ms`, at least 0, timing out each waiter whose deadline
+ * it reaches in their order; it answers the time then.
+ */
+function agentClock(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [ms, head, now, later, expired] = Array.from({ length: 5 }, b.fresh);
+  return [
+    ...b.toNumber(instr, instr.args[0]!, ms!),
+    ...agentHead(b, instr, head!),
+    ...readNow(b, instr, head!, now!),
+    sum(now!, ms!, later!),
+    {
+      kind: "while.loop",
+      cond: expireEarliest(b, instr, expired!, later!),
+      condValue: expired!,
+      body: [],
+      result: null,
+      resultType: null,
+    },
+    ...setNow(b, instr, head!, later!),
+    b.intrinsic(instr, "js.number.box", [later!], instr.result!),
+  ];
+}
+
+/** `__js2wasm_agent_woken(promise)`: the value of a waiter's fulfilled `promise`, else undefined. */
+function agentWoken(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [promise] = instr.args as [IrValueId];
+  const [state, fulfilled, settled] = Array.from({ length: 3 }, b.fresh);
+  return [
+    realmCall("js.object.promise-state", [promise], state!),
+    numberConst(PROMISE_STATE.fulfilled, fulfilled!),
+    booleanOf("f64.eq", state!, fulfilled!, settled!),
+    b.branch(
+      settled!,
+      (r) => [realmCall("js.object.promise-result", [promise], r)],
+      (r) => [b.intrinsic(instr, "js.value.undefined", [], r)],
+      instr.result!,
+      CARRIER,
+    ),
+  ];
+}
+
+/** `__js2wasm_agent_scheduler(fn)`: `fn` runs the other agents ({@link letAgentsRun}); it answers undefined. */
+function agentScheduler(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const head = b.fresh();
+  return [
+    ...agentHead(b, instr, head),
+    ...setElement(b, head, HEAD.scheduler, instr.args[0]!),
+    b.intrinsic(instr, "js.value.undefined", [], instr.result!),
+  ];
+}
+
+/** The legalized helper calls of the agent entries. */
+export const AGENT_ENTRY_ALGORITHMS: readonly EntryAlgorithm[] = [
+  [AGENT_CLOCK_ENTRY, agentClock],
+  [AGENT_WOKEN_ENTRY, agentWoken],
+  [AGENT_SCHEDULER_ENTRY, agentScheduler],
+];
+
+/** (#4365) Calls the host's scheduler of the other agents, where it has one: before each Atomics function. */
+export function letAgentsRun(b: ObjectStaticBuilders, instr: IrInstr): IrInstr[] {
+  if (!mayHoldWaiters(b.program)) return [];
+  const [head, none, absent] = Array.from({ length: 3 }, b.fresh);
+  const scheduler = argumentOf(b, head!, HEAD.scheduler);
+  return [
+    ...agentHead(b, instr, head!),
+    ...scheduler.instrs,
+    { kind: "unary", op: "ref.is_null", rand: scheduler.value, result: absent!, resultType: BOOLEAN },
+    statementIf(
+      absent!,
+      [],
+      [b.intrinsic(instr, "js.value.undefined", [], none!), ...callWith(b, instr, scheduler.value, none!)],
+    ),
   ];
 }

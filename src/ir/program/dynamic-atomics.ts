@@ -21,6 +21,7 @@ import { branded, requireBrand } from "./dynamic-builtin-methods.js";
 import {
   addWaiter,
   asyncResult,
+  letAgentsRun,
   mayHoldWaiters,
   notifyWaiters,
   passTime,
@@ -374,7 +375,7 @@ const notify = onElement(
 const pause: Algorithm = (b, { instr }, result) => [b.intrinsic(instr, "js.value.undefined", [], result)];
 
 /** The functions of the Atomics object, by name. */
-export const ATOMICS_ALGORITHMS: Readonly<Record<AtomicsMethod, Algorithm>> = {
+const ALGORITHMS: Readonly<Record<AtomicsMethod, Algorithm>> = {
   add: readModifyWrite("add", "add"),
   and: readModifyWrite("and", "and"),
   compareExchange,
@@ -390,3 +391,11 @@ export const ATOMICS_ALGORITHMS: Readonly<Record<AtomicsMethod, Algorithm>> = {
   waitAsync: doWait("waitAsync", promised),
   xor: readModifyWrite("xor", "xor"),
 };
+
+/** (#4365) Each function, where the host runs other agents, lets them run first: an atomic operation is where they may. */
+export const ATOMICS_ALGORITHMS = Object.fromEntries(
+  Object.entries(ALGORITHMS).map(([name, algorithm]): [string, Algorithm] => [
+    name,
+    (b, call, result) => [...letAgentsRun(b, call.instr), ...algorithm(b, call, result)],
+  ]),
+) as Readonly<Record<AtomicsMethod, Algorithm>>;
