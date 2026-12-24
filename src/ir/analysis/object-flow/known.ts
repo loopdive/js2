@@ -3,9 +3,9 @@
 // (#8839) What is known of a value: the types it can have, or why nothing is. The operators give the types of a result
 // from those of the operands.
 import type ts from "typescript";
-import type { ShortCircuitOperator } from "../../../../src/ir/control-flow/logical-select.ts";
-import { ts as api } from "../../../../src/ts-api.ts";
-import type { AbstractObject } from "./objects.mts";
+import type { ShortCircuitOperator } from "../../control-flow/logical-select.js";
+import { ts as api } from "../../../ts-api.js";
+import type { AbstractObject } from "./objects.js";
 
 /** Why nothing is known: the kind of value that is open, and the place it comes from. */
 export interface Open {
@@ -28,14 +28,26 @@ export const OBJECT = "Record<string, any>";
 export const NONE: Known = { types: new Set() };
 export const only = (...types: Type[]): Known => ({ types: new Set(types) });
 export const NUMBER = only("number");
+/** A number that is certainly an int32 and not -0; it can stand next to "number", which covers it. */
+export const INT32 = only("int32");
 export const STRING = only("string");
 export const BOOLEAN = only("boolean");
 export const UNDEFINED = only("undefined");
 const NUMERIC = only("number", "bigint");
 
-const PRIMITIVES: ReadonlySet<Type> = new Set(["number", "string", "boolean", "undefined", "null", "bigint", "symbol"]);
-const isNullish = (type: Type): boolean => type === "undefined" || type === "null";
+const PRIMITIVES: ReadonlySet<Type> = new Set([
+  "number",
+  "int32",
+  "string",
+  "boolean",
+  "undefined",
+  "null",
+  "bigint",
+  "symbol",
+]);
+export const isNullish = (type: Type): boolean => type === "undefined" || type === "null";
 export const isPrimitive = (type: Type): type is string => PRIMITIVES.has(type);
+export const isNumber = (type: Type): boolean => type === "number" || type === "int32";
 const canBeFalsy = (type: Type): boolean => PRIMITIVES.has(type) && type !== "symbol";
 
 export const open = (reason: string, at: ts.Node): Known => ({ types: NONE.types, open: { reason, at } });
@@ -64,6 +76,11 @@ export function join(...parts: readonly Known[]): Known {
 
 export const keep = ({ types, open }: Known, holds: (type: Type) => boolean): Known => ({
   types: new Set([...types].filter(holds)),
+  open,
+});
+
+export const map = ({ types, open }: Known, change: (type: Type) => Type): Known => ({
+  types: new Set([...types].map(change)),
   open,
 });
 
@@ -109,3 +126,13 @@ export function logical(operator: ShortCircuitOperator, left: Known, right: Know
   const isAnd = operator === api.SyntaxKind.AmpersandAmpersandToken;
   return join(isAnd ? keep(left, canBeFalsy) : present(left), right);
 }
+
+/** The prototype whose properties a primitive value has, for all but undefined and null. */
+export const PROTOTYPE_OWNERS: Readonly<Record<string, string>> = {
+  string: "String",
+  number: "Number",
+  int32: "Number",
+  boolean: "Boolean",
+  bigint: "BigInt",
+  symbol: "Symbol",
+};

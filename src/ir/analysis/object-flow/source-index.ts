@@ -3,12 +3,8 @@
 // (#8839) The names of a file: what is stored in them, and what code can reach them without spelling them. The file
 // counts as the whole program.
 import type ts from "typescript";
-import { isHoistedVar } from "../../../../src/ir/functions/function-hoisting.ts";
-import {
-  type NamedVariableDeclaration,
-  scriptVarReadsFollowInitializer,
-} from "../../../../src/ir/modules/module-binding-script-var.ts";
-import { annexBDeclaringRange, enclosingVarScope } from "../../../../src/shared/annexb-block-functions.ts";
+import { isHoistedVar } from "../../functions/function-hoisting.js";
+import { annexBDeclaringRange, enclosingVarScope } from "../../../shared/annexb-block-functions.js";
 import {
   hasDynamicScope,
   type IdentifierWrite,
@@ -16,15 +12,15 @@ import {
   identifierWritesOf,
   isTypePosition,
   isStoreTarget,
-} from "../../../../src/shared/binding-writes.ts";
+} from "../../../shared/binding-writes.js";
 import {
   sourceMayWriteBindingUnseen,
   sourceMayWriteGlobalObject,
   sourceRunsDynamicCode,
-} from "../../../../src/shared/intrinsic-prototype-writes.ts";
-import { isStrictContext } from "../../../../src/shared/is-strict-function.ts";
-import { isVarDeclarationList } from "../../../../src/shared/var-declaration-lists.ts";
-import { ts as api } from "../../../../src/ts-api.ts";
+} from "../../../shared/intrinsic-prototype-writes.js";
+import { isStrictContext } from "../../../shared/is-strict-function.js";
+import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
+import { ts as api } from "../../../ts-api.js";
 
 export type FunctionNode = ts.FunctionLikeDeclaration;
 export type Binding = ts.VariableDeclaration | ts.ParameterDeclaration | ts.BindingElement;
@@ -157,11 +153,17 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
     if (!api.isVariableDeclarationList(list)) return false;
     if (api.isForInStatement(list.parent) || api.isForOfStatement(list.parent)) return isVarDeclarationList(list);
     if (!declaration.initializer) return true;
-    if (!isVarDeclarationList(list) || !api.isIdentifier(declaration.name)) return false;
-    return api.findAncestor(declaration, api.isFunctionLike)
+    if (!isVarDeclarationList(list)) return false;
+    return api.isIdentifier(declaration.name) && api.findAncestor(declaration, api.isFunctionLike)
       ? isHoistedVar(declaration, checker)
-      : !scriptVarReadsFollowInitializer(checker, declaration as NamedVariableDeclaration);
+      : !isTopLevelStatementDeclaration(declaration);
   };
+
+  const importsFiles = source.statements.some(
+    (each) => api.isImportDeclaration(each) || (api.isExportDeclaration(each) && each.moduleSpecifier !== undefined),
+  );
+  /** Other code gets it once the file has run; a file that imports others may be in a cycle with them. */
+  const isOnlyExported = (declaration: ts.Declaration): boolean => isExported(declaration) && !importsFiles;
 
   /** Whether code outside the file, or code that does not spell the name, may take its value. */
   const isReachedOutside = (declaration: ts.Declaration): boolean =>
@@ -173,5 +175,5 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
   const isAtTop = (declaration: ts.Declaration): boolean =>
     varScopeOf(declaration) === source || !api.findAncestor(declaration.parent, isScope);
 
-  return { ...index, isAtTop, isDynamic, hiddenName, startsUndefined, isReachedOutside };
+  return { ...index, isAtTop, isDynamic, hiddenName, startsUndefined, isReachedOutside, isOnlyExported };
 }

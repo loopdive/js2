@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of arrays give, store and call.
-import { BOOLEAN, join, keep, type Known, NONE, NUMBER, objectsOf, only, type Type, UNDEFINED } from "../known.mts";
-import { argument, argumentsFrom, INDEX } from "../objects.mts";
-import { type Call, each, element, elementsOf, first, insert, itself, type Row } from "./calls.mts";
+import { BOOLEAN, join, keep, type Known, NONE, NUMBER, objectsOf, only, type Type, UNDEFINED } from "../known.js";
+import { argument, argumentsFrom, INDEX, SYMBOL } from "../objects.js";
+import { type Call, each, element, elementsOf, first, insert, itself, type Row } from "./calls.js";
 
 /** Adds to the array, or to the object like one, and sets its length. */
 function append(call: Call, added: Known): Known {
@@ -87,10 +87,14 @@ export const ARRAYS: Record<string, Row> = {
   "Array.prototype.concat": (call) => {
     const added = join(argumentsFrom(call.args, 0), itself(call));
     const lists = keep(added, (type) => typeof type !== "string" && type.isIterable);
+    // `Symbol.isConcatSpreadable` lets an object pass for an array.
+    const others = keep(added, (type) => typeof type !== "string" && !type.isIterable);
+    const isSpread = call.in.machine.stored(others, SYMBOL, call.at).types.size > 0;
     return call.in.array(
       call.at,
       elementsOf(call),
       keep(added, (type) => !lists.types.has(type)),
+      isSpread ? call.in.machine.elements(others, call.at) : NONE,
       call.in.machine.iterate({ types: lists.types }, call.at),
     );
   },

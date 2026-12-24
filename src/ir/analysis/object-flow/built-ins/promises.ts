@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of promises give, store and call.
-import { join, type Known, NONE, objectsOf, only, open, UNDEFINED } from "../known.mts";
-import { argument } from "../objects.mts";
-import { type Call, first, PROMISE, type Row } from "./calls.mts";
+import { join, type Known, NONE, objectsOf, only, open, UNDEFINED } from "../known.js";
+import { argument } from "../objects.js";
+import { type Call, first, PROMISE, type Row } from "./calls.js";
 
 const settledElements = (call: Call): Known =>
   call.in.machine.settled(call.in.machine.iterate(first(call), call.at), call.at);

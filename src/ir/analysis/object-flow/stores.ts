@@ -2,11 +2,11 @@
 //
 // (#8869) Where an assignment or a declaration puts its value: into names, properties and the parts of patterns.
 import type ts from "typescript";
-import { skipOuterExpressions } from "../../../../src/shared/binding-writes.ts";
-import { ts as api } from "../../../../src/ts-api.ts";
-import type { Evaluation } from "./evaluation.mts";
-import { join, keep, type Known, only, UNDEFINED } from "./known.mts";
-import { Cell } from "./objects.mts";
+import { skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { ts as api } from "../../../ts-api.js";
+import type { Evaluation } from "./evaluation.js";
+import { join, keep, type Known, objectsOf, only, UNDEFINED } from "./known.js";
+import { Cell } from "./objects.js";
 
 export class Stores {
   /** The objects of every `with`. */
@@ -18,19 +18,29 @@ export class Stores {
   ) {}
 
   assign(target: ts.Expression | ts.BindingName, value: Known): void {
-    if (api.isObjectBindingPattern(target) || api.isArrayBindingPattern(target))
-      return this.#bindPattern(target, value);
+    if (api.isObjectBindingPattern(target) || api.isArrayBindingPattern(target)) {
+      this.#bindPattern(target, value);
+      return;
+    }
     if (!api.isExpression(target)) return;
     const node = skipOuterExpressions(target);
     if (api.isIdentifier(node)) this.bind(this.evaluation.symbolOf(node), node, value);
-    else if (api.isPropertyAccessExpression(node))
-      this.evaluation.flow.store(this.#storedIn(node), node.name.text, value);
+    else if (api.isPropertyAccessExpression(node)) this.#storeField(node, value);
     else if (api.isElementAccessExpression(node)) {
       const object = this.#storedIn(node);
       for (const key of this.evaluation.keysOf(node.argumentExpression)) this.evaluation.flow.store(object, key, value);
     } else if (api.isObjectLiteralExpression(node)) this.#assignObject(node, value);
     else if (api.isArrayLiteralExpression(node)) this.#assignArray(node, value);
     else if (api.isBinaryExpression(node)) this.assign(node.left, this.orDefault(value, node.right));
+  }
+
+  #storeField(node: ts.PropertyAccessExpression, value: Known): void {
+    const into = this.#storedIn(node);
+    this.evaluation.flow.store(into, node.name.text, value);
+    if (!isStatementAtTop(node)) return;
+    const [object, ...others] = objectsOf(into);
+    const isCertain = object?.origin.isOnlyOne === true && into.types.size === 1 && !into.open;
+    for (const each of [object, ...others]) each?.settle(node.name.text, isCertain);
   }
 
   /** A store through `super` goes into `this`. */
@@ -105,4 +115,12 @@ export class Stores {
     const given = keep(value, (type) => type !== "undefined");
     return value.types.has("undefined") || value.open ? join(given, this.evaluation.expression(initializer)) : given;
   }
+}
+
+/** A statement at the top of the file does nothing but store in `target` and other places. */
+function isStatementAtTop(target: ts.Node): boolean {
+  let { parent } = target;
+  while (api.isBinaryExpression(parent) && parent.operatorToken.kind === api.SyntaxKind.EqualsToken)
+    ({ parent } = parent);
+  return api.isExpressionStatement(parent) && api.isSourceFile(parent.parent);
 }

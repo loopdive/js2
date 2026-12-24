@@ -1,27 +1,33 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) Where the values of a file can go: into properties, and through calls into parameters and results.
-// `evaluation.mts` walks the code and reports each value here.
+// `evaluation.ts` walks the code and reports each value here.
 import type ts from "typescript";
-import { BuiltIns, type Machine, PROTOTYPE_OWNERS } from "./built-ins.mts";
-import { PROMISE } from "./built-ins/calls.mts";
-import { Functions } from "./functions.mts";
+import { BuiltIns } from "./built-ins.js";
+import type { Machine } from "./machine.js";
+import { PROMISE } from "./built-ins/calls.js";
+import { Clock } from "./clock.js";
+import { Contexts } from "./contexts.js";
+import { CONVERSIONS, Conversions, NUMBERS } from "./conversions.js";
+import { Functions } from "./functions.js";
 import {
   isPrimitive,
   join,
+  keep,
   type Known,
   NONE,
-  NUMBER,
+  INT32,
   objectPart,
   objectsOf,
   only,
   open,
   openPart,
   ownObjects,
+  PROTOTYPE_OWNERS,
   STRING,
   type Type,
   UNDEFINED,
-} from "./known.mts";
+} from "./known.js";
 import {
   AbstractObject,
   ANY,
@@ -34,19 +40,14 @@ import {
   type Key,
   type Shape,
   SYMBOL,
-} from "./objects.mts";
-import { Outside } from "./outside.mts";
+} from "./objects.js";
+import { Outside } from "./outside.js";
 
 /** Methods that operators and built-ins call without the file spelling it. */
-const CALLED_UNSEEN: ReadonlySet<Key> = new Set([
-  "toString",
-  "toLocaleString",
-  "valueOf",
-  "toJSON",
-  "then",
-  "exec",
-  SYMBOL,
-]);
+const CALLED_UNSEEN: ReadonlySet<Key> = new Set([...CONVERSIONS, "toJSON", "then", "exec", SYMBOL]);
+
+/** Objects that the code itself creates, and not each call of what it creates. */
+const MADE_ONCE: ReadonlySet<string> = new Set(["function", "prototype", "literal"]);
 
 const CONTAINERS = ["Array", "Map", "Set", "WeakMap", "WeakSet"] as const;
 
@@ -63,14 +64,19 @@ const isElsewhere = (callee: Known): boolean => callee.open !== undefined || cal
 export class ProgramFlow implements Machine {
   readonly growth = new Growth();
   readonly builtIns: BuiltIns;
+  readonly contexts = new Contexts();
+  readonly clock = new Clock();
   readonly functions = new Functions(this);
   readonly outside: Outside;
   readonly thrown = new Cell(this.growth);
-  readonly #cells = new Map<ts.Node, Map<string, Cell>>();
-  readonly #objects = new Map<ts.Node | string, Map<string, AbstractObject>>();
+  readonly conversions = new Conversions(this);
+  readonly #cells = new Map<object, Map<string, Cell>>();
+  readonly #objects = new Map<object | string, Map<string, AbstractObject>>();
 
   constructor(
     private readonly source: ts.SourceFile,
+    /** What the walked code gave an expression. */
+    readonly valueAt: (node: ts.Expression) => Known,
     keysAt: BuiltIns["keysAt"],
   ) {
     this.outside = new Outside(this, source);
@@ -80,23 +86,41 @@ export class ProgramFlow implements Machine {
   cell = (): Cell => new Cell(this.growth);
 
   cellAt(at: ts.Node, role: string): Cell {
-    if (!this.#cells.has(at)) this.#cells.set(at, new Map());
-    const roles = this.#cells.get(at)!;
+    const site = this.contexts.copy(at, at);
+    if (!this.#cells.has(site)) this.#cells.set(site, new Map());
+    const roles = this.#cells.get(site)!;
     if (!roles.has(role)) roles.set(role, this.cell());
     return roles.get(role)!;
   }
 
   objectAt(at: ts.Node | string, role: string, shape: Shape): AbstractObject {
-    if (!this.#objects.has(at)) this.#objects.set(at, new Map());
-    const roles = this.#objects.get(at)!;
-    if (!roles.has(role)) roles.set(role, new AbstractObject(at, shape, this.growth));
+    const site = this.#site(at);
+    if (!this.#objects.has(site)) this.#objects.set(site, new Map());
+    const roles = this.#objects.get(site)!;
+    if (!roles.has(role))
+      roles.set(role, new AbstractObject({ at, site, isOnlyOne: this.#isOnlyOne(at, role) }, shape, this));
     const object = roles.get(role)!;
-    if (shape.prototype) object.prototypes.add(objectPart(shape.prototype));
+    object.born = Math.min(object.born, this.clock.now);
+    if (shape.prototype)
+      object.prototypes.add(keep(shape.prototype, (type) => typeof type !== "string" || type === "null"));
     return object;
   }
 
   madeAt(at: ts.Node | string, role: string): AbstractObject | undefined {
-    return this.#objects.get(at)?.get(role);
+    return this.#objects.get(this.#site(at))?.get(role);
+  }
+
+  /** What was made together with `object`, such as the prototype of a function. */
+  madeWith({ origin }: AbstractObject, role: string): AbstractObject | undefined {
+    return this.#objects.get(origin.site)?.get(role);
+  }
+
+  #isOnlyOne(at: ts.Node | string, role: string): boolean {
+    return typeof at === "string" || (MADE_ONCE.has(role) && this.contexts.isOnlyOne(at));
+  }
+
+  #site(at: ts.Node | string): object | string {
+    return typeof at === "string" ? at : this.contexts.copy(at, at);
   }
 
   *objects(): Iterable<AbstractObject> {
@@ -117,6 +141,20 @@ export class ProgramFlow implements Machine {
     return join(this.#lookUp(of, INDEX, at, NONE), ...objectsOf(of).map((object) => object.iterated));
   }
 
+  spread(list: Known, at: ts.Node): Arguments {
+    const more = this.elements(list, at);
+    const [passed, ...others] = objectsOf(list);
+    const { shortest } = passed ?? {};
+    if (shortest === undefined || others.length > 0 || list.open) return { listed: [], more };
+    const names = passed!.names();
+    if (!names) return { listed: [], more };
+    const length = Math.max(0, ...names.filter(isIndexName).map((name) => Number(name) + 1));
+    const listed = Array.from({ length }, (_, index) =>
+      join(this.stored(list, String(index), at), passed!.iterated, index < shortest ? NONE : UNDEFINED),
+    );
+    return { listed };
+  }
+
   #lookUp(of: Known, key: Key, at: ts.Node, absent: Known, self?: Known): Known {
     const found = new Cell();
     found.add(openPart(of));
@@ -124,12 +162,14 @@ export class ProgramFlow implements Machine {
       if (type === "undefined" || type === "null") continue;
       if (key === "__proto__") {
         found.add(this.#above(type, at));
+        if (typeof type !== "string" && !type.names()) found.add(open("property whose name is not spelled", at));
         continue;
       }
+      if (typeof type !== "string" && typeof key !== "string") type.list("property whose name is not spelled", at);
       const run = (getter: Known): Known => this.call(getter, self ?? only(type), { listed: [] }, at);
       if (typeof type !== "string") type.read(key, run, found, absent);
       else if (!isPrimitive(type)) found.add(open("property of an object that the file does not create", at));
-      else if (type === "string" && key === "length") found.add(NUMBER);
+      else if (type === "string" && key === "length") found.add(INT32);
       else if (type === "string" && (key === INDEX || (typeof key === "string" && isIndexName(key))))
         found.add(join(STRING, absent));
       else {
@@ -149,17 +189,32 @@ export class ProgramFlow implements Machine {
 
   store(into: Known, key: Key, value: Known): void {
     if (into.open) this.outside.handOut(value);
-    if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value);
+    if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value, key);
+    if (NUMBERS.has(key)) this.conversions.add(value);
     for (const object of this.outside.changed(into)) {
+      if (typeof key !== "string" || key === "__proto__")
+        object.list("store under a name that is not spelled", this.source);
       const self = into.types.has(object) ? only(object) : openPart(into);
       if (key === "__proto__") object.prototypes.add(objectPart(value));
       else object.store(key, value, (setter) => this.call(setter, self, { listed: [value] }, this.source));
       if (CALLED_UNSEEN.has(key)) this.outside.touch(self);
-      if (object.isBuiltIn) this.outside.handOut(value, this.outside.anything);
+      if (object.isBuiltIn && this.outside.mayRead(key)) this.outside.handOut(value, this.outside.anything);
     }
   }
 
+  /** `at` uses the properties of the objects in another way than one by one. */
+  list(values: Known, reason: string, at: ts.Node): void {
+    for (const object of ownObjects(values)) object.list(reason, at);
+  }
+
+  /** A built-in gets the objects, and may use all that they hold. */
+  convert(values: Known, reason: string, at: ts.Node): void {
+    this.list(values, reason, at);
+    this.conversions.add(values);
+  }
+
   remove(from: Known, key: Key): void {
+    this.list(from, "property that is deleted", this.source);
     for (const object of this.outside.changed(from)) object.remove(key);
   }
 
@@ -185,9 +240,11 @@ export class ProgramFlow implements Machine {
         const isBuiltIn = known.length > 0 && !isOwn;
         const iterator = this.call(isBuiltIn ? only(...known) : method, iterable, { listed: [] }, at);
         const step = awaited(this.callMethod(iterator, "next", sent, at));
-        this.outside.touch(join(step, awaited(this.callMethod(iterator, "return", { listed: [] }, at))));
-        if (delegate)
-          this.outside.touch(awaited(this.callMethod(iterator, "throw", { listed: [this.outside.anything] }, at)));
+        // What ends the generator of a `yield*` from outside gets to its iterator too.
+        const ended = { listed: delegate ? [this.outside.anything] : [] };
+        for (const method of delegate ? ["return", "throw"] : ["return"])
+          this.outside.touch(awaited(this.callMethod(iterator, method, ended, at)));
+        this.outside.touch(step);
         values.push(this.read(step, "value", at));
       }
     }
@@ -201,7 +258,7 @@ export class ProgramFlow implements Machine {
     if (isElsewhere(callee)) {
       const unknown = callee.open ? openPart(callee) : open("result of a function that the file does not create", at);
       results.push(unknown);
-      this.callOutside(self, args);
+      this.outside.call(self, args);
     }
     return join(...results);
   }
@@ -230,21 +287,16 @@ export class ProgramFlow implements Machine {
     });
     if (isElsewhere(callee)) {
       results.push(open("object that a function outside the file makes", at));
-      this.callOutside(NONE, args);
+      this.outside.call(NONE, args);
     }
     return join(...results);
-  }
-
-  callOutside(self: Known, args: Arguments): void {
-    this.outside.handOut(join(self, argumentsFrom(args, 0)));
-    this.thrown.add(open("error from outside the file", this.source));
   }
 
   /** What a `then` of the file hands on. */
   #settledBy(then: Known, self: Known, at: ts.Node): Known {
     const elements = this.cellAt(at, "settled");
     const listed = this.builtIns.settlers(at, "then", (value) => elements.add(value));
-    this.call(then, self, { listed }, at);
+    this.clock.at(this.clock.now, () => this.call(then, self, { listed }, at));
     return then.open ? join(elements, open("awaited value", at)) : elements;
   }
 

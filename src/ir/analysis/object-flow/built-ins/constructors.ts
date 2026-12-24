@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What `new` on the constructors of the language makes, and what they store in it.
-import { type Known, NUMBER, only, ownObjects, present, STRING, UNDEFINED } from "../known.mts";
-import { argument } from "../objects.mts";
-import { type Call, first, insert, PROMISE } from "./calls.mts";
-import { KEYS } from "./collections.mts";
+import { type Known, NUMBER, only, ownObjects, present, STRING, UNDEFINED } from "../known.js";
+import { argument } from "../objects.js";
+import { type Call, first, insert, PROMISE } from "./calls.js";
+import { KEYS } from "./collections.js";
 
 export interface Constructor {
   /** The type to show for its objects. */
