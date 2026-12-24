@@ -448,13 +448,15 @@ export function namesBeforeScript(site: ts.Node): ReadonlySet<string> {
 
 /**
  * The names the scopes between `node` and its script bind, the implicit block of an `if` clause's function (B.3.4)
- * included. Without `functionScopes` a function's own scope is left out: {@link scopeNames} over-approximates it.
+ * and a function expression's own name included. Without `functionScopes` a function's own scope is left out:
+ * {@link scopeNames} over-approximates it.
  */
 function namesBelowScript(node: ts.Node, functionScopes: boolean): ReadonlySet<string> {
   const names = new Set<string>();
   for (let scope = node.parent; scope && !ts.isSourceFile(scope); scope = scope.parent) {
     if (ts.isFunctionDeclaration(scope) && scope.name && annexBDeclaringRange(scope) === scope)
       names.add(scope.name.text);
+    if (ts.isFunctionExpression(scope) && scope.name) names.add(scope.name.text);
     if (functionScopes || !isFunctionScopeBoundary(scope)) for (const name of scopeNames(scope, false)) names.add(name);
   }
   return names;
@@ -482,9 +484,9 @@ export function functionBodyBinds(scope: ts.Node, child: ts.Node, name: string):
 
 /**
  * (#7980) Whether `identifier` names a binding a scope below its script declares: a block's, switch's, loop head's,
- * catch's or static block's own declaration, the implicit block of an `if` clause's function (B.3.4), or an enclosing
- * function's variable environment ({@link resolvesInFunctionVarEnvironment}). Never over-approximates, so a store it
- * rejects may reach the script's binding or the global object.
+ * catch's or static block's own declaration, the implicit block of an `if` clause's function (B.3.4), a function
+ * expression's own name, or an enclosing function's variable environment ({@link resolvesInFunctionVarEnvironment}).
+ * Never over-approximates, so a store it rejects may reach the script's binding or the global object.
  */
 export function resolvesBelowScript(identifier: ts.Identifier): boolean {
   return namesBelowScript(identifier, false).has(identifier.text) || resolvesInFunctionVarEnvironment(identifier);

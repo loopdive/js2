@@ -19,7 +19,7 @@ import {
   PRIMITIVE_OBJECT_CONSTRUCTORS,
   type PrimitiveObjectConstructor,
 } from "../../runtime/contracts/primitive-object-constructors.js";
-import { hasArgumentsFrame, materializesStableArguments } from "../analysis/ast-scope.js";
+import { hasArgumentsFrame, materializesStableArguments, resolvesBelowScript } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
 import { isUsingDeclarationList } from "../../shared/var-declaration-lists.js";
@@ -678,6 +678,8 @@ export function programObjects(
   const realmFamilies = new Set<RealmFamily>();
   const methodNames = methodNameSurvey(realmFamilies);
   const wrappers = new Set<PrimitiveObjectConstructor>();
+  // (#7934) The proven `Symbol.iterator` key and `typeof Symbol` are folded: they reach no object.
+  const foldsSymbol = (node: ts.Identifier): boolean => isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node);
   // (#7354 G1) The realm constructor or (#7709) plain object `node` reads as the unchanged global (`identifier-read.ts`
   // reads it the same way, through `realmIntrinsicRead`), and (#7580) the member it reads off it: a member name, a
   // label or a binding of the same spelling is no such read, nor a receiver the front end folds (`realmReceiverRead`),
@@ -687,8 +689,7 @@ export function programObjects(
     const object = realmObjectOf(node.text);
     if ((ctor === undefined && object === undefined) || isNonReferenceName(node) || !globals.isPristineGlobal(node))
       return undefined;
-    // (#7934) The proven `Symbol.iterator` key and `typeof Symbol` are folded: they reach no object.
-    if (isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node)) return undefined;
+    if (foldsSymbol(node)) return undefined;
     const { folded, member } = realmReceiverRead(node, globals);
     if (folded && ctor?.family === "object" && member !== "prototype") foldsObjectStatic = true;
     return folded ? undefined : { ctor, object, member };
@@ -785,11 +786,7 @@ export function programObjects(
     const symbolKey = wellKnownSymbolRead(node);
     if (symbolKey !== undefined) symbolKeys.add(symbolKey);
     iteratorKey ||= symbolKey === "iterator";
-    namesSymbol ||=
-      ts.isIdentifier(node) &&
-      node.text === "Symbol" &&
-      !isNonReferenceName(node) &&
-      !(isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node));
+    namesSymbol ||= namesGlobalSymbol(node) && !foldsSymbol(node);
     globalObject ||=
       topLevelThis(node) === "script" ||
       readsGlobalThisObject(node, globals.isPristineGlobal) ||
@@ -924,6 +921,10 @@ export function programObjects(
     onlyRegExpPatterns: readsRegExpPattern(methodNames.ofRegExp) && lane.onlyRegExpPatterns?.() === true,
   };
 }
+
+/** (#8875) A reference to the global `Symbol`, not to a binding of that name below the script. */
+const namesGlobalSymbol = (node: ts.Node): node is ts.Identifier =>
+  ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node) && !resolvesBelowScript(node);
 
 /** The facts that hold, as the properties a {@link ProgramObjects} has only then. */
 const whereTrue = <Fact extends string>(facts: Readonly<Record<Fact, boolean>>): { readonly [F in Fact]?: true } =>
