@@ -19,13 +19,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
 import { ts } from "../src/frontend/typescript.js";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -538,12 +532,14 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
     300000,
   );
   it.each([
-    ["an alias write of eval", "var e = eval; e.k = 1;", 'identifier "eval" is not in scope'],
-    ["eval.k = v", 'eval.k = 1; var out = eval("1");', 'identifier "eval" is not in scope'],
-    ["defineProperty(eval, …)", 'Object.defineProperty(eval, "k", {value: 1});', 'identifier "eval" is not in scope'],
-  ])("%s refuses by name", async (_label, source, expected) => {
-    expect(await refusal(source + CALLS, runnerOptions())).toContain(expected);
-  });
+    ["an alias write", "var e = eval; e.k = 1; var out = String(eval.k);"],
+    ["eval.k = v", "eval.k = 1; var out = String(eval.k);"],
+    ["defineProperty(eval, …)", 'Object.defineProperty(eval, "k", {value: 1}); var out = String(eval.k);'],
+  ])(
+    "eval keeps the property of %s",
+    (_label, source) => agreesWithNode(source + CALLS, true, runnerOptions(), freshRealmOut),
+    SLOW,
+  );
 
   it.each([
     `Math.abs = ${F}; var out = String(Math.abs(-1));`,
