@@ -58,9 +58,8 @@ export function declaredClassReads(checker: ts.TypeChecker, node: ts.ClassDeclar
 /**
  * A read of a class's name that runs after its definition. Inside the class's own body, every read does (its code runs
  * only once the class exists) except (#8159) one in a computed key or (#8167) the heritage, which the definition
- * itself evaluates. Outside the body (a declaration's binding), a read does when it is in a later statement of the
- * declaration's own statement list (#8329: a block's or a function's as a script's) and not inside a function
- * declaration, which hoisting may call earlier.
+ * itself evaluates. Outside the body (a top-level declaration's binding), a read does when it is in a later statement of
+ * the script and not inside a function declaration, which hoisting may call earlier.
  */
 export function readsAfterDefinition(read: ts.Node, definition: ts.ClassLikeDeclaration): boolean {
   if (ts.findAncestor(read, (ancestor) => ancestor === definition))

@@ -3,6 +3,7 @@
 // #8375 — the shared modules of the Temporal library and Temporal.PlainTime: how the modules link, the arithmetic that
 // goes beyond 2^53, and a program with the library in front.
 import { readFileSync, readdirSync } from "node:fs";
+import { posix } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import type { RoundingMode } from "../src/stdlib/temporal/rounding.js";
@@ -10,28 +11,31 @@ import { roundTimeDuration, timeDurationFromComponents } from "../src/stdlib/tem
 import type { TimeUnit } from "../src/stdlib/temporal/units.js";
 import { ZonedDateTime } from "../src/stdlib/temporal/zoned-date-time.js";
 import { freshRealmOut, nodeOut } from "./helpers/node-out.js";
-import { linkedTemporalLibrary, TEMPORAL_MODULES } from "./helpers/temporal-library.js";
+import { linkedTemporalLibrary, moduleFile, TEMPORAL_MODULES } from "./helpers/temporal-library.js";
 import { withReplacedBuiltIns } from "./helpers/temporal-replaced-built-ins.js";
-
-const DIRECTORY = new URL("../src/stdlib/temporal/", import.meta.url);
 
 describe("the modules link into one scope", () => {
   const sources = TEMPORAL_MODULES.map((name) =>
-    ts.createSourceFile(name, readFileSync(new URL(`${name}.ts`, DIRECTORY), "utf8"), ts.ScriptTarget.ESNext),
+    ts.createSourceFile(name, readFileSync(moduleFile(name), "utf8"), ts.ScriptTarget.ESNext),
   );
 
-  it("lists every module of the directory", () => {
-    expect(readdirSync(DIRECTORY).sort()).toEqual(TEMPORAL_MODULES.map((name) => `${name}.ts`).sort());
+  it("lists every module of the directories", () => {
+    const files = ["shared", "temporal"].flatMap((directory) =>
+      readdirSync(new URL(`../src/stdlib/${directory}/`, import.meta.url)).map((file) => `${directory}/${file}`),
+    );
+    expect(files.sort()).toEqual(TEMPORAL_MODULES.map((name) => `${name}.ts`).sort());
   });
 
   it("imports values only from modules above", () => {
     sources.forEach((source, index) => {
-      const above = TEMPORAL_MODULES.slice(0, index).map((name) => `./${name}.js`);
+      const above = TEMPORAL_MODULES.slice(0, index).map((name) => `${name}.js`);
+      const directory = posix.dirname(source.fileName);
       for (const statement of source.statements.filter(ts.isImportDeclaration)) {
         const clause = statement.importClause!;
         const elements = (clause.namedBindings as ts.NamedImports).elements;
         if (clause.isTypeOnly || elements.every((element) => element.isTypeOnly)) continue;
-        expect(above, source.fileName).toContain((statement.moduleSpecifier as ts.StringLiteral).text);
+        const { text } = statement.moduleSpecifier as ts.StringLiteral;
+        expect(above, source.fileName).toContain(posix.join(directory, text));
       }
     });
   });

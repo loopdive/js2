@@ -3,11 +3,16 @@
 import { numberComparisonOf, numberComparisonOperator } from "../../shared/contracts/number-comparisons.js";
 import type { IrBinop, IrInstr, IrInstrBinary, IrInstrUnary, IrValueId } from "../core/nodes.js";
 import { I32_MAX } from "./counter-bounds.js";
-import { int32Range, uint32Range } from "./integer-range.js";
+import { int32Range, safeRange, uint32Range } from "./integer-range.js";
 import type { IntegerRanges } from "./value-ranges.js";
 
 export class WordOperations {
   constructor(private readonly ranges: IntegerRanges) {}
+
+  /** f64 holds the number exactly: it is a safe integer. */
+  isExact(value: IrValueId): boolean {
+    return safeRange(this.ranges.rangeOf(value)) !== undefined;
+  }
 
   /** The number is an int32, or it is a uint32: its word says which one. */
   isInWord(value: IrValueId): boolean {

@@ -3,8 +3,9 @@
 // (#8869) Runs a program and compares the value of each expression with the type that the file analysis states for it. What the compiler
 // proves is left out, because it refuses some of the programs.
 import { createRequire } from "node:module";
-import type { Known } from "../../scripts/lib/type-view/analysis/known.mts";
-import { knownTypes } from "../../scripts/lib/type-view/analysis/known-types.mts";
+import type { Known } from "../../src/ir/analysis/object-flow/known.ts";
+import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
+import { type FieldType, type SealedLayout, sealedLayouts } from "../../src/ir/analysis/object-flow/sealed-layouts.ts";
 import { typeName } from "../../scripts/lib/type-view/spots.mts";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { isStoreTarget } from "../../src/shared/binding-writes.ts";
@@ -29,7 +30,11 @@ const isValue = (node: ts.Node): node is ts.Expression =>
 /** Whether a call around the expression keeps what it means: `o.m()` would lose `this`, and `x = 1` its target. */
 function canWrap(node: ts.Expression): boolean {
   const { parent } = node;
-  const isCallee = (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node;
+  // Only a name can be wrapped where it is called, but not where it means a direct `eval`.
+  const isCalledName =
+    ts.isCallExpression(parent) && !parent.questionDotToken && ts.isIdentifier(node) && node.text !== "eval";
+  const isCallee =
+    (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node && !isCalledName;
   const isInChain = ts.isOptionalChain(parent) && parent.expression === node && !parent.questionDotToken;
   const isTemplate = ts.isTaggedTemplateExpression(parent);
   const isName =
@@ -51,11 +56,26 @@ function holds({ types }: Known, value: unknown): boolean {
   const kind = value === null ? "null" : typeof value;
   return [...types].some((type) => {
     const name = typeof type === "string" ? type : type.name;
+    if (name === "int32") return Object.is(value, (value as number) | 0);
     if (kind !== "object") return name === kind || (kind === "function" && name === "Function");
     // An object of the file has the name of its class, which can be any.
     const isObject = typeof type !== "string" || /[A-Z]|\[\]/.test(name);
     return isObject && name !== "Function" && Array.isArray(value) === (name === "any[]");
   });
+}
+
+/** The text without what `instrument` puts in, and without parentheses. */
+const bare = (text: string): string => text.replace(/__check\(\d+,/g, "").replace(/[()]/g, "");
+
+/** The function that `value` stands for in a call: itself, or its method. */
+function calledWith(node: ts.Expression, value: unknown): { call: ts.CallExpression; fn: unknown } | undefined {
+  const { parent } = node;
+  if (ts.isCallExpression(parent) && parent.expression === node) return { call: parent, fn: value };
+  const isReceiver = ts.isPropertyAccessExpression(parent) && parent.expression === node && value != null;
+  if (!isReceiver || !ts.isIdentifier(parent.name)) return undefined;
+  return ts.isCallExpression(parent.parent) && parent.parent.expression === parent
+    ? { call: parent.parent, fn: (value as Record<string, unknown>)[parent.name.text] }
+    : undefined;
 }
 
 /** `source` with a call of `check` around each expression. */
@@ -74,6 +94,29 @@ function instrument(source: string, stated: readonly { readonly node: ts.Node }[
   return out + source.slice(from);
 }
 
+/** What an object has that its layout does not say; before its constructor is done, fields can still be missing. */
+export function differsFrom({ fields }: SealedLayout, value: object, isDone: boolean): string | undefined {
+  const own = Object.getOwnPropertyDescriptors(value);
+  const other = Object.keys(own).find((name) => !fields.some((field) => field.name === name));
+  if (other) return `has the field ${other}`;
+  for (const { name, type } of fields) {
+    // Only its class can look at a private field.
+    if (name.startsWith("#")) continue;
+    if (own[name] ? !own[name].writable : !isDone) continue;
+    const held = (value as Record<string, unknown>)[name];
+    if (!fits(type, held)) return `has ${String(held)} in ${name}, which is ${type.kind}`;
+  }
+  return undefined;
+}
+
+function fits({ kind, nullable }: FieldType, value: unknown): boolean {
+  if (value === undefined) return nullable === "undefined" || nullable === "both";
+  if (value === null) return nullable === "null" || nullable === "both";
+  if (kind === "int32") return Object.is(value, (value as number) | 0);
+  const real: string = typeof value;
+  return kind === "dynamic" || real === (kind === "instance" ? "object" : kind);
+}
+
 const turnsOfTheEventLoop = (): Promise<void> => new Promise((done) => setTimeout(done, 20));
 
 export async function checkClaims(source: string): Promise<Checked> {
@@ -81,6 +124,7 @@ export async function checkClaims(source: string): Promise<Checked> {
     allowJs: true,
   });
   const types = knownTypes(entryFile, checker);
+  const sealed = sealedLayouts(types);
   const stated: { node: ts.Expression; known: Known }[] = [];
   const visit = (node: ts.Node): void => {
     if (isValue(node) && canWrap(node)) {
@@ -92,12 +136,30 @@ export async function checkClaims(source: string): Promise<Checked> {
   visit(entryFile);
   const reached = new Set<number>();
   const wrong = new Set<string>();
+  const made = new Map<object, readonly SealedLayout[]>();
+  const checkLayout = (value: object, layouts: readonly SealedLayout[], isDone: boolean): void => {
+    const found = layouts.map((layout) => differsFrom(layout, value, isDone));
+    if (found.every((difference) => difference)) wrong.add(`${layouts[0]!.name} ${found[0]}`);
+  };
   const check = (index: number, value: unknown): unknown => {
     const { known, node } = stated[index]!;
     reached.add(index);
     if (!holds(known, value)) {
       const real = Array.isArray(value) ? "array" : value === null ? "null" : typeof value;
       wrong.add(`${node.getText()}: ${typeName(known, "expression") || "never"}, but it is ${real}`);
+    }
+    const called = calledWith(node, value);
+    const target = called && sealed.target(called.call);
+    if (
+      target &&
+      typeof called.fn === "function" &&
+      bare(String(called.fn)) !== bare(target.getText()).replace(/^static /, "")
+    )
+      wrong.add(`${called.call.getText()} runs another function`);
+    const type = sealed.typeOf(node);
+    if (type.kind === "instance" && typeof value === "object" && value !== null) {
+      made.set(value, type.layouts);
+      checkLayout(value, type.layouts, false);
     }
     return value;
   };
@@ -115,5 +177,6 @@ export async function checkClaims(source: string): Promise<Checked> {
     thrown = error;
   }
   await turnsOfTheEventLoop();
+  for (const [value, layouts] of made) checkLayout(value, layouts, true);
   return { reached: reached.size, wrong: [...wrong], thrown };
 }

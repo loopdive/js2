@@ -87,7 +87,7 @@ export type DateComponentSetter = keyof typeof DATE_COMPONENT_SETTERS;
 /** Annex B's `setYear` (§B.2.3.2): `setFullYear` of a year alone, 0 to 99 counting from 1900. */
 export const DATE_SET_YEAR = "setYear";
 
-/** The text of the time value's fields (§21.4.4.36). */
+/** The ISO text of the time value (§21.4.4.36). */
 export const DATE_TO_ISO_STRING = "toISOString";
 
 /** (#8297) ToDateString's method, which ToPrimitive of a Date calls (`valueOf` is a time method). */
