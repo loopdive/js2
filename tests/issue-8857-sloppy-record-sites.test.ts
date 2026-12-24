@@ -90,6 +90,18 @@ Reflect.setPrototypeOf(C.prototype, { deep: 4 }); put(deep(c)); put(deep(c)); pu
 Object.setPrototypeOf(C.prototype, B.prototype); put(deep(c)); put(typeof mid(c));`,
   ],
   [
+    "an array in a variable, while its elements are dense and after, and as a prototype",
+    `var list = [1, 2]; list.x = "own";
+function size() { return list.length; }
+for (var i = 0; i < 4; i++) { put(size()); list.push(i); }
+list.pop(); put(size()); list.length = 1; put(size()); list[9] = 1; put(size()); put(size()); put(getX(list));
+Object.defineProperty(list, "length", { writable: false }); put(size()); list = []; put(size()); list = "four"; put(size());
+function Row(k) { this.k = k; this.j = k; } Row.prototype = [7, 8, 9]; Row.prototype.x = "of the array";
+function length(o) { return o.length; }
+var row = new Row(1); put(length(row)); put(length(row)); Row.prototype.push(1); put(length(row)); put(getX(row)); put(getX(row));
+row.length = 2; put(length(row)); put(Row.prototype.length); put(Object.keys(row).join());`,
+  ],
+  [
     "a site fails many times, then meets objects it could remember, and changes to them",
     `function mk(p) { function D() { this.d = 1; this.e = 2; } D.prototype = p; return new D(); }
 var holder = { far: 1 }, o = mk(mk(mk(mk(mk(holder)))));

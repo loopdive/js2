@@ -4,7 +4,6 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   arrayLikeElements,
   deleteOrThrow,
-  indexKey,
   presentElement,
   setOrThrow,
   unlessStringWrite,
@@ -32,26 +31,21 @@ export const reverseOf =
     const elements = elementsOf(b, call, METHOD);
     /** Steps 7.c–l for the pair at `lower` and `last − lower`, in the spec's order of HasProperty and Get. */
     const swap = (object: IrValueId, last: IrValueId) => (lower: IrValueId) => {
-      const [upper, lowerKey, upperKey] = [b.fresh(), b.fresh(), b.fresh()];
-      const set = (key: IrValueId, value: IrValueId) => setOrThrow(b, METHOD, object, key, value);
-      const remove = (key: IrValueId) => deleteOrThrow(b, METHOD, object, key);
+      const upper = b.fresh();
+      const set = (index: IrValueId, value: IrValueId) => setOrThrow(b, METHOD, object, index, value);
+      const remove = (index: IrValueId) => deleteOrThrow(b, METHOD, object, index);
       return [
         { kind: "binary", op: "f64.sub", lhs: last, rhs: lower, result: upper, resultType: F64 },
-        ...indexKey(b, lower, lowerKey),
-        ...indexKey(b, upper, upperKey),
         ...presentElement(
           b,
           object,
-          lowerKey,
+          lower,
           (lowerValue) =>
-            presentElement(
-              b,
-              object,
-              upperKey,
-              (upperValue) => [...set(lowerKey, upperValue), ...set(upperKey, lowerValue)],
-              [...remove(lowerKey), ...set(upperKey, lowerValue)],
-            ),
-          presentElement(b, object, upperKey, (upperValue) => [...set(lowerKey, upperValue), ...remove(upperKey)]),
+            presentElement(b, object, upper, (upperValue) => [...set(lower, upperValue), ...set(upper, lowerValue)], [
+              ...remove(lower),
+              ...set(upper, lowerValue),
+            ]),
+          presentElement(b, object, upper, (upperValue) => [...set(lower, upperValue), ...remove(upper)]),
         ),
       ] satisfies IrInstr[];
     };

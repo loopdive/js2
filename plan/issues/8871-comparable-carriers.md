@@ -4,8 +4,8 @@ title: "Prepared path: a closed module types JavaScript values eqref, and a reco
 status: done
 sprint: current
 created: 2026-12-23
-updated: 2026-12-23
-completed: 2026-12-23
+updated: 2026-12-24
+completed: 2026-12-24
 priority: high
 horizon: s
 feasibility: medium
@@ -62,3 +62,5 @@ CPU time per run, node 22.24, both variants interleaved in one process, median o
   return as before.
 
 Next: #8835 (`==` of dynamic values, not merged) removes most of the remaining calls of `typeof` helpers.
+
+Merged on 2026-12-24 with #8857 and main `685d94bc61`, without a conflict. The numbers above are from before.

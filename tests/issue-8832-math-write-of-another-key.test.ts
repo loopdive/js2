@@ -82,6 +82,42 @@ describe("#8832 — which writes leave Math.floor the built-in", () => {
   });
 });
 
+describe("#8890 — a write to an array that a constructor made reaches no built-in", () => {
+  it.each([
+    ["a typed array", "const t = new Uint8Array(4); function set(i, v) { t[i] = v; }"],
+    ["a typed array no name holds", "new Float64Array(4)[unknown] = 1;"],
+    ["an Array", "const a = new Array(4); a[unknown] = 1;"],
+    ["a name two typed arrays share", "{ let t = new Uint8Array(4); t[unknown] = 1; } { let t = new Int32Array(4); }"],
+    ["a key read from a typed array", "const t = new Uint8Array(4), a = [0]; for (let i = 0; i < 4; i++) a[t[i]]++;"],
+    [
+      "a key from a chain of them",
+      "const h = new Int32Array(9), p = new Int32Array(9); let c = h[1]; c = p[c & 7]; p[c];",
+    ],
+  ])("Math.floor stays direct: %s", (_label, source) => {
+    expect(folds(source)).toBe(true);
+  });
+
+  it.each([
+    ["a constructor of the program", "function Uint8Array() { return Math; } new Uint8Array(4)[unknown] = 1;"],
+    ["a constructor assigned", "Uint8Array = function () { return Math; }; new Uint8Array(4)[unknown] = 1;"],
+    ["a constructor replaced on the global object", "globalThis.Uint8Array = F; new Uint8Array(4)[unknown] = 1;"],
+    ["a name that is assigned too", "let t = new Uint8Array(4); t = unknown; t[unknown] = 1;"],
+    ["a name that is a parameter too", "const t = new Uint8Array(4); function set(t) { t[unknown] = 1; }"],
+    ["another constructor", "const t = new Thing(4); t[unknown] = 1;"],
+    ["an element", "const a = new Array(Math); a[0][unknown] = 1;"],
+    ["a key that is no index", "const t = new Uint8Array(4); a[t[unknown]];"],
+    ["a key read from an Array", "const t = new Array(4); a[t[0]];"],
+    ["a key read from a typed array of the program", "class Uint8Array {} const t = new Uint8Array(4); a[t[0]];"],
+    ["a key that may be a missing element", "const h = new Int32Array(1), t = new Uint8Array(4); a[t[h[5]]];"],
+    [
+      "a constructor that a name of an array made by a replaced one writes",
+      "globalThis.Uint8Array = F; var t = new Uint8Array(4); t.Array = G; new Array(4)[unknown] = 1;",
+    ],
+  ])("not: %s", (_label, source) => {
+    expect(folds(source)).toBe(false);
+  });
+});
+
 describe("#8832 — programs that replace a member of a built-in agree with node", () => {
   it.each([
     [
@@ -121,6 +157,25 @@ Math.hook = function () { return 11; };\nvar out = Math.floor(1.5);`,
 class A extends B { floor = function () { return 12; }; }
 var before = Math.floor(1.5);\nnew A();\nvar out = before + Math.floor(1.5);`,
     ],
+    [
+      "typed arrays written by key (#8890)",
+      `var t = new Uint8Array(8), sums = new Float64Array(4), n = 0;
+for (var i = 0; i < 8; i++) { t[i] = i * 37; sums[t[i] & 3] += Math.sqrt(i); }
+for (var j = 0; j < 4; j++) n += Math.floor(sums[j] * 100);\nvar out = n;`,
+    ],
+    ...[
+      [
+        "Math.hypot in code that does not run",
+        `function g(x) { return x > 9 ? Math.hypot(x, 1) : x + 1; } out = g(4);`,
+      ],
+      ["Math.sinh in code that does not run", `out = t[0] > 9 ? Math.sinh(1) : 5;`],
+      ["an inherited method of Math", `out = Math.hasOwnProperty("floor");`],
+      ["a method that Math lacks", `try { Math.nope(1); } catch (e) { out = e instanceof TypeError; }`],
+      ["spread arguments", `var o = {}; Object.defineProperty(o, ...["a", { value: 7 }]); out = o.a;`],
+    ].map(([label, tail]) => [
+      `a write to a typed array next to ${label} (#8890)`,
+      `var out, t = new Uint8Array(4);\nfunction set(i, v) { t[i] = v; }\nset(0, 3);\n${tail}`,
+    ]),
     // Calls the direct forms do not cover: the realm answers them, as it does on the base.
     ["an inherited method", `${SEEDED}var out = Math.hasOwnProperty("floor");`],
     [

@@ -246,8 +246,8 @@ function isSignedBoundedBitwiseOpKind(k: ts.SyntaxKind): boolean {
 /** Whether an expression may evaluate to a BigInt; none can where the lane has no BigInt value. */
 export type MayBeBigInt = (e: ts.Expression) => boolean;
 
-/** {@link computesWithBigInt}'s answers. A node has one checker, so one answer; each is asked for at every nesting level. */
-const computedWithBigInt = new WeakMap<ts.Expression, boolean>();
+/** {@link computesWithBigInt}'s answers per predicate (a program's own); each is asked for at every nesting level. */
+const computedWithBigInt = new WeakMap<MayBeBigInt, WeakMap<ts.Expression, boolean>>();
 
 /**
  * Whether an operand `e` is computed from may be a BigInt. `undefined`: the program has no BigInt, and nothing is
@@ -257,14 +257,16 @@ const computedWithBigInt = new WeakMap<ts.Expression, boolean>();
 export function computesWithBigInt(e: ts.Expression, mayBeBigInt: MayBeBigInt | undefined): boolean {
   if (mayBeBigInt === undefined) return false;
   const inner = peel(e);
-  let found = computedWithBigInt.get(inner);
+  let answers = computedWithBigInt.get(mayBeBigInt);
+  if (answers === undefined) computedWithBigInt.set(mayBeBigInt, (answers = new WeakMap()));
+  let found = answers.get(inner);
   if (found === undefined) {
     found = ts.isBinaryExpression(inner)
       ? computesWithBigInt(inner.left, mayBeBigInt) || computesWithBigInt(inner.right, mayBeBigInt)
       : ts.isPrefixUnaryExpression(inner) || ts.isPostfixUnaryExpression(inner)
         ? computesWithBigInt(inner.operand, mayBeBigInt)
         : mayBeBigInt(inner);
-    computedWithBigInt.set(inner, found);
+    answers.set(inner, found);
   }
   return found;
 }

@@ -1889,8 +1889,7 @@ function identifierIsWritten(node: ts.Identifier): boolean {
 
 function isVarModuleDeclaration(declaration: ts.VariableDeclaration): boolean {
   return (
-    ts.isVariableDeclarationList(declaration.parent) &&
-    (declaration.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0
+    ts.isVariableDeclarationList(declaration.parent) && (declaration.parent.flags & ts.NodeFlags.BlockScoped) === 0
   );
 }
 
@@ -2440,7 +2439,10 @@ export function makeIrLegacyModuleBindingResolver(
     // direct codegen until that ABI is unified.
     let valueKind =
       scriptVarCapability ??
-      (home === "dynamic" || (options.numberStorage === "f64" && updateRetypesModuleBinding(checker, declaration))
+      (home === "dynamic" ||
+      (options.numberStorage === "f64" && updateRetypesModuleBinding(checker, declaration)) ||
+      // (#8378) A `let`/`const` the checker types as a number, a store of which may be a BigInt.
+      (lexical && (declaredType.flags & ts.TypeFlags.NumberLike) !== 0 && ownsDynamicHome(lexical, options))
         ? ({ kind: "dynamic" } as const)
         : (scalarKind(declaredType, options) ?? scriptVarReferenceKind(home, declaration, declaredType, checker)));
     // A Prepared lexical home can override a scalar inferred from the library signature.

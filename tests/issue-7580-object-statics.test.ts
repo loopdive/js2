@@ -347,6 +347,15 @@ var out = run();`,
     ],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
 
+  it(
+    "calls the replacement of a static written with a literal key on the global",
+    () =>
+      agrees(
+        'Object["defineProperty"] = function () { return "f"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
+      ),
+    SLOW,
+  );
+
   // (#7574 r2) A static's ToString is Function.prototype's, its source text, never the root's tag. (#8631) The text has
   // the NativeFunction form, in which node writes the name.
   it(

@@ -140,7 +140,8 @@ block; a block `let`/`const` of a hoisted name (redeclaration); `for (var k in â
      count); an Annex B var binding with no such reader is a slot (`lowerBlockFunctionEvaluation` writes a slot or a
      cell). The repro now gives node's `"undefined"`.
   2. A cell whose capturing closure is dead code still has no root; the physical plan now names that gap
-     (`a mutable capture cell needs a closure root, and the program creates no closure`) instead of throwing.
+     (`a mutable capture cell needs a closure root, and the program creates no closure`) instead of throwing. (#8477 dropped that gap: a cell's type does
+     not depend on a closure root.)
   - Dead-code sweep, 20 programs (constant true/false arms in statement and tail position, `while (false)`,
     `for (;false;)`, after `break`/`continue`/`throw`/`return`, a non-matching `switch`, `0 && fn`, `false ? fn : 2`, a
     never-called block function, a hoisted declaration used only in dead code, function expressions only in dead

@@ -102,6 +102,17 @@ export function collectFinalIrCountedStringAppendInstructions(
   return [...fn.blocks.flatMap((block) => block.instrs), ...asyncStates.flatMap((state) => state.body)];
 }
 
+/** The site id names the function the append stands in, so no pass may copy one into another function. */
+export function hasCountedStringAppend(fn: IrCountedStringAppendFinalFunction): boolean {
+  let found = false;
+  for (const instr of collectFinalIrCountedStringAppendInstructions(fn)) {
+    forEachInstrDeep(instr, (nested) => {
+      found ||= nested.kind === "string.repeat" && nested.countedStringAppendSite !== undefined;
+    });
+  }
+  return found;
+}
+
 function associationPlanIdentity(plan: IrCountedStringAppendLoweringPlan): Readonly<IrCountedStringAppendSiteIdentity> {
   if (!Object.isFrozen(plan) || !Object.isFrozen(plan.syntaxPlan)) {
     return associationMismatch(`site ${plan.siteId} has mutable retained plan evidence`);

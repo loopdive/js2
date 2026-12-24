@@ -4,8 +4,8 @@ title: "Prepared path: sloppy constructors allocate compact records, and a named
 status: done
 sprint: current
 created: 2026-12-23
-updated: 2026-12-23
-completed: 2026-12-23
+updated: 2026-12-24
+completed: 2026-12-24
 priority: high
 horizon: m
 feasibility: hard
@@ -146,3 +146,15 @@ Module size in bytes, script goal, no optimizer:
 
 About 2.2 KB of the 9 KB are the functions of the caches. The rest is the record support of #7983 (transitions,
 materializer, and the record arms of Get and Set).
+
+## Merge with main `685d94bc61` (2026-12-24)
+
+- `compact-records.ts`: main's only change there is of the hash index for Map and Set (#8482, PR 8693). An ordinary object
+  may now have more fields than the six fixed ones. Nothing here duplicates it, and records keep both changes.
+- `dynamic-member-access.ts`: the single Get of `this` keeps out V8's own keys of Error (#8827), as main's single Get does.
+  An integer key takes main's index operation (#8552) before it gets there.
+- `tests/issue-7983-compact-records.test.ts`: main's two variants, with the read counts of this change. Its last case failed
+  on main too: `mixed` is now copied to its callers, so no site has 259 calls. It now trains on objects from an array,
+  which no site cache answers.
+- New row: an array in a module variable, whose elements leave the dense storage (#8536), and an array as a prototype.
+- An assignment to `__proto__` still ends at the abort on main, so no row tests one against the caches.

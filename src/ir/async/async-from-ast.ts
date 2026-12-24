@@ -41,8 +41,13 @@ export function emitPreparedAsyncAwait(
     );
   }
   const actual = builder.valueType(operand);
+  // A program can reach this: a call of an async function without a written result answers the dynamic value (#8330).
   if (!site.operandType || !actual || !irTypeEquals(actual, site.operandType)) {
-    throw new IrInvariantError("type-map-failure", "build", "prepared await operand contradicts its semantic type");
+    throw new IrUnsupportedError(
+      "operand-coercion-unsupported",
+      "build",
+      "prepared await operand contradicts its semantic type",
+    );
   }
   if (
     !(

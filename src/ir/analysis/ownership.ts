@@ -43,6 +43,7 @@ import {
   type IrTerminator,
   type IrValueId,
 } from "../core/nodes.js";
+import { successorsOf } from "../core/node-questions.js";
 import {
   AccessSet,
   joinAnnotations,
@@ -148,7 +149,7 @@ export function analyzeOwnership(fn: IrFunction, registry?: AllocSiteRegistry): 
 
     // Propagate to successors: join exit state into their entry, and join the
     // branch args into the successor's block-args.
-    for (const succ of successors(block.terminator)) {
+    for (const succ of successorsOf(block.terminator)) {
       const sIdx = blockIndex.get(succ.target);
       if (sIdx === undefined) continue;
       let changed = joinInto(blockEntry[sIdx]!, state);
@@ -269,18 +270,6 @@ function applyTerminatorEffect(term: IrTerminator, state: State, allocOf: Map<Ir
 // CFG + helpers
 // ---------------------------------------------------------------------------
 
-function successors(term: IrTerminator): { target: IrBlockId; args: readonly IrValueId[] }[] {
-  switch (term.kind) {
-    case "br":
-      return [term.branch];
-    case "br_if":
-      return [term.ifTrue, term.ifFalse];
-    case "return":
-    case "unreachable":
-      return [];
-  }
-}
-
 /** Lazy BOTTOM for a value: owned/{} for allocations, shared/{read} otherwise. */
 function bottomFor(value: IrValueId, allocOf: Map<IrValueId, number>): OwnershipAnnotation {
   if (allocOf.has(value)) return { ownership: "owned", access: AccessSet.empty() };
@@ -358,7 +347,7 @@ function collectAliases(fn: IrFunction): AliasInfo {
 
   for (const block of fn.blocks) {
     for (const instr of block.instrs) forEachInstrDeep(instr, visit);
-    for (const successor of successors(block.terminator)) {
+    for (const successor of successorsOf(block.terminator)) {
       const target = fn.blocks.find((candidate) => candidate.id === successor.target);
       if (!target) continue;
       for (let index = 0; index < successor.args.length && index < target.blockArgs.length; index++) {
