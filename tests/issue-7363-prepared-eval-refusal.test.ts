@@ -59,11 +59,17 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     ]);
   });
 
+  // (#8981) The program stops at the call, and only for a String (`issue-8981-run-time-eval.test.ts`).
+  it("lowers a computed source", async () => {
+    expect(await gaps('var s = "1";\neval(s);')).toEqual([]);
+  });
+
   // The rebinding rows call from a function: a top-level site would add a source, and then a script `var` has no
   // home until #7363 A3, so the compile would stop at the `var` first.
   it.each([
     // Not lexical: what the global binding holds when the call runs is slice 2's question.
     ["a write through globalThis", 'function f() { eval("1"); }\nglobalThis.eval = function (x) { return x; };', "f"],
+    ["a computed source beside such a write", "function f(s) { eval(s); }\nglobalThis.eval = f;", "f"],
     // (#7354 C2) "a write through this" (`this.eval = …` beside `f()`) now refuses first at the receiverless direct
     // call of f, which reads `this` through the eval.
   ])("refuses %s", async (_label, source, owner) => {
@@ -117,7 +123,11 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     ["a block let", '{ let eval = 1; eval("1"); }', DYNAMIC_CALL],
     ["a block const", '{ const eval = 1; eval("1"); }', DYNAMIC_CALL],
     ["a loop head let", 'function f() { for (let eval = 0; eval < 1; eval++) { eval("1"); } }', DYNAMIC_CALL],
-    ["a switch let", 'function f() { switch (1) { case 1: let eval = 1; default: eval("1"); } }', DYNAMIC_CALL],
+    [
+      "a switch let",
+      'function f() { switch (1) { case 1: let eval = 1; default: eval("1"); } }',
+      `dynamic operation js.closure.call:1 in a program that creates no function value has no Prepared intrinsic`,
+    ],
   ])("does not take %s for the global eval", async (_label, source, gap) => {
     if (gap !== COMPILES) return expect(await gaps(source)).toEqual([gap]);
     const result = await compile(source, options, undefined, "refuse");

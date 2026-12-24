@@ -94,10 +94,12 @@ function checkMembers(files: readonly LibraryFile[]): void {
 
 const withoutLoader = (files: readonly LibraryFile[]): LibraryFile[] => files.filter(({ id }) => id !== LOADER_ID);
 
-/** By a module of `lib/`: those that ordinary calls of it load at their first use (`util.isDeepStrictEqual`). */
+/** By a file of `lib/`: those that ordinary calls of it load at their first use (`util.isDeepStrictEqual`). */
 const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["util", ["internal/util/comparisons"]],
-  ["assert", ["internal/util/comparisons", "internal/v8/startup_snapshot"]],
+  ["assert", ["internal/util/comparisons"]],
+  // Every error with a code: `path.join(1)`.
+  ["internal/errors", ["internal/v8/startup_snapshot"]],
 ]);
 
 /** The files a program with the modules `ids` holds, and the ids `lib/` has no file for. */
