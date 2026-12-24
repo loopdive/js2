@@ -314,6 +314,17 @@ export function irNumberFormatDemandOwners(
   return Object.freeze(owners);
 }
 
+/** The support that optimized functions still demand: folding a branch can remove the last call of a formatter. */
+export function demandedIrRuntimeSupport(
+  support: IrRuntimeSupport,
+  functions: readonly IrFunction[],
+  inventory: IrUnitInventory,
+): IrRuntimeSupport | undefined {
+  const demandOwners = irNumberFormatDemandOwners(functions, inventory);
+  if (demandOwners.length) return { ...support, batches: support.batches.map((batch) => ({ ...batch, demandOwners })) };
+  return support.regexpLiterals && { ...support, batches: [] };
+}
+
 /** Additional bodies only; never substitutes for the primary program population. */
 export function irRuntimeSupportFunctions(support: IrRuntimeSupport | undefined): readonly IrFunction[] {
   return support === undefined ? [] : support.batches.map((batch) => batch.implementation.body);

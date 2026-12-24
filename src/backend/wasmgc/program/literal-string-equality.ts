@@ -1,0 +1,172 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** `value === "text"` compares the length of the literal, which emission knows, before it calls the string equality. */
+import {
+  NATIVE_STR_FIELD_DATA,
+  NATIVE_STR_FIELD_LEN,
+  NATIVE_STR_FIELD_OFF,
+} from "../../../runtime/wasmgc/values/string-layouts.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { FuncTypeDef, LiteralStringEqualitySlots, WasmFunction } from "../../../wasm/model/module-records.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { nativeWtf16LiteralData } from "./literal-property-key.js";
+
+type FlatTypes = ReturnType<typeof indexPhysicalTypes>["entries"];
+type LiteralEqualityModule = PhysicalModuleStorage<NeutralInstr> & {
+  literalStringEquality?: LiteralStringEqualitySlots;
+};
+
+const ANY: ValType = { kind: "anyref" };
+
+function prepareLiteralEquality(mod: LiteralEqualityModule, flat: FlatTypes) {
+  const equality = mod.literalStringEquality;
+  if (!equality) return;
+  const { string, hashedString } = equality;
+  const struct = (index: number) => {
+    const d = flat[index]?.definition;
+    const type = d?.kind === "sub" ? d.type : d;
+    if (type?.kind === "struct") return { shape: type, parent: d?.kind === "sub" ? d.superType : type.superTypeIdx };
+  };
+  const root = struct(string);
+  const hashed = struct(hashedString);
+  const native = typeof hashed?.parent === "number" ? struct(hashed.parent) : undefined;
+  const length = root?.shape.fields[NATIVE_STR_FIELD_LEN];
+  const offset = hashed?.shape.fields[NATIVE_STR_FIELD_OFF];
+  const units = hashed?.shape.fields[NATIVE_STR_FIELD_DATA];
+  if (
+    native?.parent !== string ||
+    hashed?.shape.fields.length !== 8 ||
+    length?.type.kind !== "i32" ||
+    length.mutable ||
+    offset?.type.kind !== "i32" ||
+    offset.mutable ||
+    (units?.type.kind !== "ref" && units?.type.kind !== "ref_null") ||
+    units.mutable
+  )
+    return;
+  const data = flat[units.type.typeIdx]?.definition;
+  if (data?.kind !== "array" || data.element.kind !== "i16") return;
+
+  const strict = physicalFunctionIndex(mod, equality.strictEq);
+  const strictSignature = flat[mod.functions[strict]!.typeIdx]?.definition;
+  const equalsSignature = flat[mod.functions[physicalFunctionIndex(mod, equality.equals)]!.typeIdx]?.definition;
+  if (
+    strictSignature?.kind !== "func" ||
+    strictSignature.params.length !== 2 ||
+    strictSignature.params.some((t) => t.kind !== "externref" && t.kind !== "anyref") ||
+    strictSignature.results.length !== 1 ||
+    strictSignature.results[0]?.kind !== "i32" ||
+    equalsSignature?.kind !== "func" ||
+    equalsSignature.params.length !== 2 ||
+    equalsSignature.params.some((t) => (t.kind !== "ref" && t.kind !== "ref_null") || t.typeIdx !== string) ||
+    equalsSignature.results.length !== 1 ||
+    equalsSignature.results[0]?.kind !== "i32"
+  )
+    return;
+
+  const dataType = units.type.typeIdx;
+  const lengths = new Map<number, number | undefined>();
+  const declared = new Set([string, hashed.parent, hashedString]);
+  function literalLength(index: number) {
+    if (lengths.has(index)) return lengths.get(index);
+    const global = mod.globals[index];
+    const literal =
+      global && (global.type.kind === "ref" || global.type.kind === "ref_null") && declared.has(global.type.typeIdx)
+        ? nativeWtf16LiteralData(global, hashedString)
+        : undefined;
+    const length = literal?.data.type === dataType ? literal.data.length : undefined;
+    lengths.set(index, length);
+    return length;
+  }
+  return {
+    strict,
+    string,
+    equals: equality.equals,
+    nonNull: equalsSignature.params.map((t) => t.kind === "ref"),
+    literalLength,
+  };
+}
+
+function literalEqualityBody(
+  plan: NonNullable<ReturnType<typeof prepareLiteralEquality>>,
+  empty: boolean,
+): NeutralInstr[] {
+  const get = (index: number): PlainInstr => ({ op: "local.get", index });
+  const result = { kind: "val", type: { kind: "i32" } } as const;
+  const zero: NeutralInstr = { op: "i32.const", value: 0 };
+  const typed = (local: number, argument: number): NeutralInstr[] =>
+    plan.nonNull[argument] ? [get(local), { op: "object.non_null" }] : [get(local)];
+  const compare: NeutralInstr[] = empty
+    ? [{ op: "i32.eqz" }]
+    : [
+        get(2),
+        { op: "i32.eq" },
+        {
+          op: "if",
+          blockType: result,
+          then: [...typed(3, 0), ...typed(1, 1), { op: "call", funcIdx: plan.equals }],
+          else: [zero],
+        },
+      ];
+  return [
+    get(0),
+    { op: "object.is", type: plan.string },
+    {
+      op: "if",
+      blockType: result,
+      then: [
+        get(0),
+        { op: "object.as", type: plan.string },
+        ...(empty ? [] : [{ op: "local.tee", index: 3 } as const]),
+        { op: "record.get", type: plan.string, field: NATIVE_STR_FIELD_LEN },
+        ...compare,
+      ],
+      else: [zero],
+    },
+  ];
+}
+
+/**
+ * `fuse` writes a strict equality whose right operand is a literal as a call of a helper of its own, and answers
+ * whether it did. The helpers and their types belong behind those of the module.
+ */
+export function literalEqualities(mod: LiteralEqualityModule, flat: FlatTypes) {
+  const plan = prepareLiteralEquality(mod, flat);
+  if (!plan) return;
+  const calls = directCallMatcher(mod);
+  const types: FuncTypeDef[] = [];
+  const functions: WasmFunction<NeutralInstr>[] = [];
+  const helpers = new Map<boolean, number>();
+  const helper = (empty: boolean): number => {
+    const known = helpers.get(empty);
+    if (known !== undefined) return known;
+    const string: ValType = { kind: "ref_null", typeIdx: plan.string };
+    const i32: ValType = { kind: "i32" };
+    const typeIdx = flat.length + types.length;
+    types.push({ kind: "func", params: empty ? [ANY] : [ANY, string, i32], results: [i32] });
+    const target = mod.functions.length + functions.length;
+    functions.push({
+      name: empty ? "__strict_eq_empty_string" : "__strict_eq_string_literal",
+      typeIdx,
+      exported: false,
+      locals: empty ? [] : [{ name: "leftString", type: string }],
+      body: literalEqualityBody(plan, empty),
+    });
+    helpers.set(empty, target);
+    return target;
+  };
+  const fuse = (op: NeutralInstr, out: NeutralInstr[]): boolean => {
+    const right = out.at(-1);
+    if (right?.op !== "global.get" || !calls(op, plan.strict)) return false;
+    const length = plan.literalLength(right.index);
+    if (length === undefined) return false;
+    if (length === 0)
+      out.pop(); // The authenticated literal load has no observable effect.
+    else out.push({ op: "i32.const", value: length });
+    out.push({ ...op, funcIdx: helper(length === 0) });
+    return true;
+  };
+  return { types, functions, fuse };
+}

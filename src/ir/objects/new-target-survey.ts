@@ -9,7 +9,7 @@ import {
   realmConstructorId,
 } from "../program/builtin-prototype-keys.js";
 import type { ProgramObjects } from "../program/dynamic-value-kinds.js";
-import { memberKeyOf } from "./key-values.js";
+import { isNameOrText, memberKeyOf } from "./key-values.js";
 
 /** (#8593) The target `node` names, where it is spelled `Reflect.construct(target, …)`. */
 function reflectConstructTarget(node: ts.Node): ts.Expression | undefined {
@@ -32,8 +32,7 @@ function newTargetConstructor(node: ts.Node): HeritageConstructor | undefined {
   const callee = newTargetCallee(node);
   const access = callee && (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee));
   const name = access ? memberKeyOf(callee) : callee;
-  const builtin =
-    name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) ? realmConstructorId(name.text) : undefined;
+  const builtin = name && isNameOrText(name) ? realmConstructorId(name.text) : undefined;
   if (builtin === undefined || !isHeritageConstructor(builtin)) return undefined;
   return builtin.family === "regexp" && ts.isCallExpression(node) ? undefined : builtin;
 }

@@ -8,7 +8,32 @@ import { ts } from "../src/ts-api.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { prepareOrdinaryObjectAccessResolver } from "../src/frontend/builtins/prepare-ordinary-object-access.js";
 import * as runtime from "../src/runtime/wasmgc/values/advance-ascii-prefix-body.js";
+import * as emitter from "../src/emit/binary.js";
+import { physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
+import { counter } from "./helpers/prepared-wasm-counter.js";
+import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
+import { neutralModule } from "./helpers/neutral-programs.js";
 import { ASCII_TOKEN_REGION_PUNCTUATION } from "../src/shared/contracts/ascii-token-region.js";
+import { asciiDispatchParent } from "../src/backend/wasmgc/program/ascii-dispatch-parent.js";
+import { BUILTIN_REALM_INITIALIZED } from "../src/runtime/wasmgc/values/builtin-function-bodies.js";
+import { OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
+import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+
+const skipScanner = scanner
+  .replace("{override: null}", "{override: null, preserve: false}")
+  .replace(
+    "methods.skip = function() {};",
+    `methods.skip = function() {
+      done: while (this.pos < this.input.length) {
+        var ch = this.input.charCodeAt(this.pos);
+        switch (ch) {
+          case 32: ++this.pos; break;
+          default: break done;
+        }
+      }
+    };`,
+  )
+  .replace("this.skip();", "if (!context || !context.preserve) { this.skip(); }");
 
 const source =
   scanner +
@@ -134,6 +159,35 @@ function witness(row) {
   if (row === 33) Object.defineProperty(kinds, "paren", {
     get: function() { scan.trace = scan.trace * 10 + scan.pos; throw new TypeError("token getter"); },
   });
+  if (row >= 38) scan.input = row === 41 ? "(" : "  (";
+  if (row === 39) Object.defineProperty(scan, "pos", { writable: false });
+  if (row === 40) Object.defineProperty(scan, "other", {
+    get: function() {
+      scan.trace = scan.pos * 10 + scan.start;
+      return function(code) { this.result = +code; };
+    },
+  });
+  if (row === 41) {
+    scan.pos = -0;
+    Object.defineProperty(scan, "finish", {
+      get: function() {
+        this.trace = 1 / this.start === -Infinity ? 7 : 9;
+        return methods.finish;
+      },
+    });
+  }
+  if (row === 42) scan.options.locations = undefined;
+  if (row === 43) scan.options.locations = 0;
+  if (row === 44) Object.defineProperty(scan.options, "locations", {
+    get: function() { scan.trace = scan.trace * 10 + 3; return false; },
+  });
+  if (row === 45) scan.context.override = undefined;
+  if (row === 46) scan.context.preserve = "truthy";
+  if (row === 47) Object.defineProperty(scan.context, "preserve", {
+    get: function() { scan.trace = scan.trace * 10 + 7; return false; },
+  });
+  if (row === 48) scan.context.override = "";
+  if (row === 49) scan.context.preserve = {};
   var completion;
   try {
     completion = scan.next();
@@ -185,6 +239,13 @@ it("proves the exact shared punctuation terminal and its source binding", () => 
     0,
   );
   expect(plans(source.replace("this.skip();\n  this.start", "var kinds = this.skip();\n  this.start"), true)).toBe(0);
+  for (const field of ["start", "pos"]) {
+    const alias = scanner
+      .replace("methods.other =", "methods." + field + "=")
+      .replace("this.other(code)", "this." + field + "(code)");
+    expect(plans(alias)).toBe(1);
+    expect(plans(alias, true)).toBe(0);
+  }
 });
 
 const typedTokens = scanner
@@ -213,9 +274,10 @@ it("keeps the original getter property access and its exact Prepared intent", ()
 });
 
 it("retains observable property and method effects in the token suffix", async () => {
-  const rows = Array.from({ length: 38 }, (_, i) => "row" + i);
+  const rows = Array.from({ length: 50 }, (_, i) => "row" + i);
+  const withSkip = source.replace(scanner, skipScanner);
   const subject =
-    source + rows.map((name, i) => "export function " + name + "() { return +witness(" + i + "); }").join("\n");
+    withSkip + rows.map((name, i) => "export function " + name + "() { return +witness(" + i + "); }").join("\n");
   const driver =
     "import { " +
     rows.join(", ") +
@@ -239,7 +301,7 @@ it("retains observable property and method effects in the token suffix", async (
   expect(WebAssembly.Module.imports(module)).toEqual([]);
 
   for (const [i] of rows.entries()) {
-    const expected = runInNewContext('"use strict";\n' + source + "\nwitness(" + i + ");");
+    const expected = runInNewContext('"use strict";\n' + withSkip + "\nwitness(" + i + ");");
     const { exports } = new WebAssembly.Instance(module);
     (exports.__module_init as () => void)();
     expect((exports["count" + i] as () => number)(), "variant " + i).toBe(expected);
@@ -247,21 +309,25 @@ it("retains observable property and method effects in the token suffix", async (
 }, 60_000);
 
 it("takes the guarded punctuation exit and misses a replaced dispatcher", async () => {
+  const [region] = regionPlans(
+    ts.createSourceFile("scanner.mjs", skipScanner + "\nexport {};", ts.ScriptTarget.Latest, true),
+  );
+  expect(region?.skip).toBeDefined();
   const subject =
-    scanner +
+    skipScanner +
     String.raw`
 export function hit() {
   var scan = new Scanner();
-  scan.input = "(";
+  scan.input = "  (";
   scan.next();
   return +scan.result;
 }
 export function miss() {
   var scan = new Scanner();
-  scan.input = "(";
+  scan.input = "  (";
   scan.other = function(code) { this.result = +code; };
   scan.next();
-  return +scan.result;
+  return +scan.result + 100 * scan.start + 1000 * scan.pos;
 }
 `;
   const driver = String.raw`
@@ -283,6 +349,12 @@ export function missWasm(): number { return +miss(); }
     const punctuation = guard.body[index];
     if (punctuation?.op !== "block" || punctuation.body.at(-1)?.op !== "return")
       throw new Error("expected the punctuation exit");
+    walkInstructionDag(guard.body.slice(0, index), (op) => {
+      expect(op.op).not.toBe("record.set");
+    });
+    const stores = punctuation.body.flatMap((op, i) => (op.op === "record.set" ? [i] : []));
+    expect(stores).toHaveLength(2);
+    for (const i of stores) expect(punctuation.body[i - 1]?.op).toBe("integer.box");
     const body = [...guard.body];
     body[index] = { ...punctuation, body: [...punctuation.body.slice(0, -1), { op: "unreachable" }] };
     return { ...emitted, body: [{ ...guard, body }, miss] };
@@ -298,8 +370,306 @@ export function missWasm(): number { return +miss(); }
       return exports;
     };
     expect(instantiate().hitWasm).toThrow(WebAssembly.RuntimeError);
-    expect((instantiate().missWasm as () => number)()).toBe(40);
+    expect((instantiate().missWasm as () => number)()).toBe(2240);
   } finally {
     spy.mockRestore();
+  }
+}, 60_000);
+
+it("rejects a shared parent proof after alias effects or reassignment", () => {
+  const mod = neutralModule();
+  mod.types.push(
+    { kind: "struct", fields: [] },
+    { kind: "sub", final: true, superType: 0, type: { kind: "struct", fields: [] } },
+    { kind: "func", params: [], results: [] },
+  );
+  const slots = { state: 0, initialize: 1, object: 0 };
+  const entry: NeutralInstr[] = [
+    { op: "global.get", index: slots.state },
+    { op: "i32.const", value: BUILTIN_REALM_INITIALIZED },
+    { op: "i32.ne" },
+    { op: "br_if", depth: 0 },
+    { op: "local.tee", index: 1 },
+    { op: "local.get", index: 1 },
+    { op: "record.get", type: slots.object, field: OBJECT_FIELD.proto },
+    { op: "local.set", index: 2 },
+    { op: "call", funcIdx: 2 },
+  ];
+  mod.functions.push(
+    {
+      name: "dispatch",
+      typeIdx: 2,
+      exported: false,
+      locals: [],
+      body: [{ op: "block", blockType: { kind: "empty" }, body: entry }],
+    },
+    {
+      name: "initialize",
+      typeIdx: 2,
+      exported: false,
+      locals: [],
+      body: [
+        { op: "global.get", index: slots.state },
+        { op: "i32.const", value: -1 },
+        { op: "i32.eq" },
+        { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+        { op: "global.get", index: slots.state },
+        { op: "if", blockType: { kind: "empty" }, then: [{ op: "return" }] },
+        { op: "global.set", index: slots.state },
+      ],
+    },
+    { name: "lookup", typeIdx: 2, exported: false, locals: [], body: [{ op: "call", funcIdx: 1 }] },
+  );
+  const audit = () => asciiDispatchParent(mod, slots, 0, 1, [0, 1, 2]);
+  expect(audit()).toEqual({ owner: 1, parent: 2 });
+  for (const effect of [
+    { op: "record.set", type: 1, field: OBJECT_FIELD.proto },
+    { op: "record.set", type: 1, field: OBJECT_FIELD.flags },
+    { op: "global.set", index: slots.state },
+    { op: "function.call", type: 2 },
+  ] satisfies NeutralInstr[]) {
+    mod.functions[2]!.body.push(effect);
+    expect(audit()).toBeUndefined();
+    mod.functions[2]!.body.pop();
+  }
+  const assignment: NeutralInstr[] = [entry.splice(7, 1)[0]!];
+  entry.push({
+    op: "if",
+    blockType: { kind: "empty" },
+    then: assignment,
+    else: assignment,
+  });
+  expect(audit()).toBeUndefined();
+});
+
+it("keeps the optional scanner routes independent after warming the receiver", async () => {
+  const subject =
+    skipScanner +
+    String.raw`
+function exercise(row) {
+  var scan = new Scanner();
+  scan.next();
+  scan.pos = 0;
+  scan.trace = 0;
+  scan.input = row === 1 || row === 4 ? "  ab" : "  (";
+  if (row === 1 || row === 2 || row === 4) {
+    Object.defineProperty(row === 4 ? methods : scan, "other", {get: function() {
+      this.trace = this.trace * 10 + this.pos + this.start;
+      return function(code) { this.result = +code + 101; };
+    }});
+  }
+  if (row === 3 || row === 6) {
+    Object.defineProperty(scan, "skip", {get: function() {
+      this.trace = this.trace * 10 + 3;
+      return methods.skip;
+    }});
+  }
+  if (row === 5) Object.defineProperty(scan, "unit", {get: function() {
+    this.trace = this.trace * 10 + 5;
+    return methods.unit;
+  }});
+  if (row === 6) scan.context.preserve = true;
+  if (row === 7) Object.defineProperty(methods, "other", {get: function() { throw 37; }});
+  try { scan.next(); }
+  catch (error) { return +error; }
+  return scan.result + 1000 * scan.pos + 10000 * scan.start + 100000 * scan.trace;
+}
+export { exercise };
+`;
+  const result = await compileFixture(
+    subject,
+    'import { exercise } from "./scanner.mjs"; export function execute(row: number): number { return +exercise(row); }',
+  );
+  expect(result.errors).toEqual([]);
+  expect(requiredPreparedAbortBodies(result)).toEqual([]);
+  const module = new WebAssembly.Module(result.binary as BufferSource);
+  for (let row = 0; row < 8; row++) {
+    const expected = runInNewContext(subject.replace("export { exercise };", `exercise(${row});`));
+    const { exports } = new WebAssembly.Instance(module);
+    (exports.__module_init as () => void)();
+    expect((exports.execute as (row: number) => number)(row), "variant " + row).toBe(expected);
+  }
+}, 60_000);
+
+it("forwards the word-edge proof only across live method data reads", async () => {
+  const subject =
+    scanner.replace(
+      "methods.word = function() { this.trace = this.trace * 10 + 3; this.result = 100 + this.start; };",
+      `methods.word = function() {
+      var token = this.wordCore();
+      this.result = token.length * 100 + this.pos;
+    };
+    methods.wordCore = function() {
+      this.escaped = false;
+      var word = "", first = true, chunkStart = this.pos;
+      var version = this.options.version >= 6;
+      while (this.pos < this.input.length) {
+        var code = this.current();
+        if (identifierStart(code, version)) {
+          this.pos += code <= 65535 ? 1 : 2;
+        } else if (code === 92) {
+          this.escaped = true;
+          word += this.input.slice(chunkStart, this.pos);
+          this.pos += 2;
+          word += first ? "F" : "L";
+          chunkStart = this.pos;
+        } else {
+          break;
+        }
+        first = false;
+      }
+      return word + this.input.slice(chunkStart, this.pos);
+    };`,
+    ) +
+    `
+    function exercise(row) {
+      var scan = new Scanner();
+      scan.escaped = true;
+      if (row === 1 || row === 2) {
+        var key = row === 1 ? "word" : "wordCore";
+        var original = methods[key];
+        Object.defineProperty(scan, key, { get: function() {
+          this.trace += 1;
+          this.current = function() { return 63; };
+          return original;
+        }});
+      }
+      if (row === 3) scan.wordCore = function() { return "other"; };
+      function readVersion() { scan.trace = scan.trace * 10 + 3; return 6; }
+      if (row === 4) Object.defineProperty(scan.options, "version", { get: readVersion });
+      if (row === 5 || row === 6) {
+        var changed = row === 5 ? "word" : "wordCore";
+        var method = methods[changed];
+        Object.defineProperty(scan, changed, { get: function() {
+          scan.trace = scan.trace * 10 + 1;
+          Object.defineProperty(scan.options, "version", { get: readVersion });
+          return method;
+        }});
+      }
+      if (row === 7) { scan.options = scan; scan.version = 6; }
+      if (row === 9 || row === 10) {
+        var changed = row === 9 ? "word" : "wordCore";
+        var method = methods[changed];
+        Object.defineProperty(scan, changed, { get: function() {
+          scan.trace = scan.trace * 10 + 3;
+          scan.input = "xyz?";
+          scan.pos = 1;
+          return method;
+        }});
+      }
+      if (row === 8) {
+        var options = scan.options;
+        Object.defineProperty(scan, "options", { get: function() {
+          scan.trace = scan.trace * 10 + 2;
+          return options;
+        }});
+      }
+      if (row === 11) scan.input = "ab;";
+      if (row === 12) scan.input = "abc;";
+      if (row === 13) scan.input = "abcd";
+      if (row === 14) scan.input = "abcde";
+      if (row === 15) scan.input = "abé;";
+      if (row === 16) scan.input = "abc😀;";
+      if (row === 17) scan.input = "ab\\\\uz;";
+      if (row === 18) scan.input = "<abcd;>".slice(1, 6);
+      if (row === 19) { scan.input = "!abcd;"; scan.pos = 1; }
+      if (row === 20 || row === 21) {
+        var changed = row === 20 ? "word" : "wordCore";
+        var method = methods[changed];
+        Object.defineProperty(scan, changed, { get: function() {
+          var position = this.pos;
+          Object.defineProperty(this, "pos", {
+            get: function() { return position; },
+            set: function(value) { position = value; this.trace++; }
+          });
+          return method;
+        }});
+      }
+      scan.next();
+      return scan.result + 1000 * scan.trace + (scan.escaped ? 10000 : 0);
+    }
+    export function checked(row) { return +exercise(row); }
+  `;
+  const driver =
+    'import { checked } from "./scanner.mjs"; export function probe(row: number): number { return +checked(row); }';
+  const result = await compileFixture(subject, driver);
+  if (!result.success) throw new Error(JSON.stringify(result.errors));
+  expect(requiredPreparedAbortBodies(result)).toEqual([]);
+  expect(result.wat?.includes("source-objects:js.object.try-ascii-word-entry")).toBe(true);
+  const withoutExport = subject.replace("export function checked", "function checked");
+  const wasm = new WebAssembly.Module(result.binary as BufferSource);
+  for (let row = 0; row < 22; row++) {
+    const { exports } = new WebAssembly.Instance(wasm);
+    (exports.__module_init as () => void)();
+    expect((exports.probe as (row: number) => number)(row)).toBe(
+      runInNewContext(withoutExport + "\nchecked(" + row + ")"),
+    );
+  }
+}, 60_000);
+
+it("uses the native string offset for flat inputs and materializes only non-flat token inputs", async () => {
+  const subject =
+    skipScanner +
+    `
+    var pad = "${"a".repeat(72)}";
+    function join(a, b) { return a + b; }
+    function run(row) {
+      var scan = new Scanner();
+      if (row === 0) scan.input = "  (";
+      if (row === 1) scan.input = "prefix  (".slice(6);
+      if (row === 2) scan.input = join("  (", pad);
+      if (row === 3) scan.input = join("😀", pad);
+      if (row === 4) {
+        Object.defineProperty(scan, "input", {
+          get: function() { this.trace++; return "  ("; }
+        });
+      }
+      scan.next();
+      return scan.result + 1000 * scan.pos + 10000 * scan.start + 100000 * scan.trace;
+    }
+  `;
+  const emit = vi.spyOn(emitter, "emitBinary");
+  try {
+    const result = await compileFixture(
+      subject + "\nexport { run };",
+      'import { run } from "./scanner.mjs"; export function test(row: number): number { return +run(row); }',
+    );
+    expect(result.errors.map((error) => error.message)).toEqual([]);
+    expect(requiredPreparedEmission(result)?.target).toBe("standalone");
+    expect(requiredPreparedAbortBodies(result)).toEqual([]);
+    const mod = structuredClone(emit.mock.calls.at(-1)?.[0]);
+    if (!mod) throw new Error("Missing compiled module");
+    const flatten = mod.functions.findIndex(({ name }) => name === "__str_flatten");
+    const dispatch = mod.functions.find(({ name }) => name.includes("source-objects:js.object.try-ascii-token-region"));
+    const guard = dispatch?.body[0];
+    const conditional =
+      guard?.op === "block" &&
+      guard.body.find(
+        (op) =>
+          op.op === "if" &&
+          op.then.some((step) => step.op === "call" && physicalFunctionIndex(mod, step.funcIdx) === flatten),
+      );
+    if (!conditional || conditional.op !== "if" || conditional.else)
+      throw new Error("Missing conditional dispatch flatten");
+    conditional.then.unshift(...counter(mod, "nonFlat"));
+    conditional.else = counter(mod, "flat");
+    const instrumented = new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod)));
+    const expected = runInNewContext(subject + "\nrun") as (row: number) => number;
+    const counts = [
+      [1, 0],
+      [1, 0],
+      [0, 1],
+      [0, 1],
+      [0, 0],
+    ];
+    for (const [row, [flat, nonFlat]] of counts.entries()) {
+      const { exports } = new WebAssembly.Instance(instrumented);
+      (exports.__module_init as () => void)();
+      expect((exports.test as (row: number) => number)(row), "variant " + row).toBe(expected(row));
+      expect((exports.flat as WebAssembly.Global).value, "flat " + row).toBe(flat);
+      expect((exports.nonFlat as WebAssembly.Global).value, "non-flat " + row).toBe(nonFlat);
+    }
+  } finally {
+    emit.mockRestore();
   }
 }, 60_000);
