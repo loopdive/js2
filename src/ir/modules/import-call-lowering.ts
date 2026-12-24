@@ -107,18 +107,15 @@ function liftImportCall(host: LiftedFunctionHost, { modules, takeOptions }: Sour
 
 /** Evaluate the module `specifier` names and answer its namespace object; a TypeError where the program holds none. */
 function loadModule(builder: IrFunctionBuilder, specifier: IrValueId, modules: readonly ImportedModule[]): IrValueId {
-  for (const { specifiers, evaluates, namespace } of modules) {
-    const then = builder.collectBodyInstrs(() => {
-      for (const module of evaluates) builder.emitCall(irRuntimeFuncRef(evaluateModuleHelper(module)), [], null);
-      builder.emitEarlyReturn(builder.emitGlobalGet(namespace.globalRef, namespace.type));
-    });
-    for (const text of specifiers)
-      builder.emitIfStmt({
-        cond: builder.emitStringEq(specifier, builder.emitStringConst(text), false),
-        then,
-        else: [],
+  for (const { specifiers, evaluates, namespace } of modules)
+    for (const text of specifiers) {
+      const cond = builder.emitStringEq(specifier, builder.emitStringConst(text), false);
+      const then = builder.collectBodyInstrs(() => {
+        for (const module of evaluates) builder.emitCall(irRuntimeFuncRef(evaluateModuleHelper(module)), [], null);
+        builder.emitEarlyReturn(builder.emitGlobalGet(namespace.globalRef, namespace.type));
       });
-  }
+      builder.emitIfStmt({ cond, then, else: [] });
+    }
   emitThrowTypeErrorAlways(builder, "Cannot find module", REALM_TYPE_ERROR);
   return builder.emitDynUndefined();
 }

@@ -3,7 +3,9 @@
 // (#8894) `import(specifier, options)` on the strict Prepared entry against Node.
 import { describe, expect, it } from "vitest";
 import { computedFixtureSpecifiers } from "../scripts/test262-fixture-graph.mjs";
+import { compileAfterRpc as compile } from "./helpers/prepared-compile-after-rpc.js";
 import { modulesPrintAsNode, scriptPrintsAsNode } from "./helpers/prepared-module-agreement.js";
+import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const REPORT = `const failed = (error) => console.log("failed", error.name, error instanceof Error);`;
 
@@ -118,6 +120,33 @@ describe("#8894 import() in a Script", () => {
     );
   });
 
+  it("finds one module under each spelling a source has for it", async () => {
+    await scriptPrintsAsNode(
+      `
+        var name = "./b.mjs";
+        import("./a.mjs").then((ns) => import("././a.mjs").then((again) => console.log(again === ns)))
+          .then(() => import(name)).then((ns) => console.log(ns.b));
+      `,
+      { "a.mjs": `console.log("a runs"); export var a = "a";`, "b.mjs": `export var b = "b";` },
+    );
+  });
+
+  it("does not run a module that requests one the program does not hold", async () => {
+    await scriptPrintsAsNode(`import("./a.mjs").catch((error) => console.log("failed", error instanceof Error));`, {
+      "a.mjs": `import "./absent.mjs"; console.log("never");`,
+    });
+  });
+
+  it("stands beside classes, its own and a module's", async () => {
+    await scriptPrintsAsNode(
+      `
+        class K { m() { return 1; } }
+        import("./a.mjs").then((ns) => console.log(new K().m(), new ns.L().m()));
+      `,
+      { "a.mjs": `export class L { m() { return 2; } }` },
+    );
+  });
+
   it("evaluates its operands before anything else, and throws what they throw", async () => {
     await scriptPrintsAsNode(
       `
@@ -135,5 +164,28 @@ describe("#8894 the fixtures a test262 file may load", () => {
     const spelled = `const a = "./a_FIXTURE.js"; import("./b_FIXTURE.js");`;
     expect(computedFixtureSpecifiers(`${spelled} import(a);`)).toEqual(["./a_FIXTURE.js", "./b_FIXTURE.js"]);
     expect(computedFixtureSpecifiers(spelled)).toEqual([]);
+  });
+});
+
+describe("#8894 the early errors of import and export names", () => {
+  const errors = async (source: string): Promise<number> =>
+    (await compile(source, { ...runnerOptions(), fileName: "entry.mjs", scriptGoal: false, moduleGoal: true })).errors
+      .length;
+
+  it("refuses an escaped reserved word as a local name, and takes one as an exported name", async () => {
+    expect(
+      await errors(String.raw`export { cl\u0061ss as q } from "./m.mjs"; var a; export { a as cl\u0061ss };`),
+    ).toBe(0);
+    for (const source of [
+      String.raw`export { cl\u0061ss as q };`,
+      String.raw`import { x as aw\u0061it } from "./m.mjs";`,
+      String.raw`import * as aw\u0061it from "./m.mjs";`,
+    ])
+      expect(await errors(source), source).toBeGreaterThan(0);
+  });
+
+  it("refuses a repeated attribute and an export name with an unpaired surrogate", async () => {
+    expect(await errors(String.raw`import "./m.mjs" with { type: "json", "typ\u0065": "" };`)).toBeGreaterThan(0);
+    expect(await errors(String.raw`var a; export { a as "\uD83D" };`)).toBeGreaterThan(0);
   });
 });

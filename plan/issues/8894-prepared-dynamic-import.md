@@ -58,18 +58,19 @@ A program holds every module it can load: HostLoadImportedModule knows the suppl
 - **Supplying the modules.** The runner's fixture graph follows what dynamic fixtures import in turn, and takes each
   fixture a source spells where a specifier is computed. The three copies of the graph's hand-over in
   `tests/test262-shared.ts` become one.
-- **Early errors.** A module with an escaped export name (`export { x as \u03bc }`) was refused as an "escaped keyword". That
-  check is removed, for the parser reports escaped keywords itself. It had caught two other errors by accident, which now
-  have their own checks: a repeated import attribute, and an export name with an unpaired surrogate.
+- **Early errors.** A module with an escaped export name (`export { x as \u03bc }`) was refused as an "escaped keyword". The
+  parser reports escaped `as`, `from` and `default` itself. What else that check caught by accident has its own checks
+  now (`src/compiler/early-errors/module-names.ts`): a reserved word as a local name, a repeated import attribute, an export name with an unpaired surrogate.
 - **Code quality.** One concern per new file, none over 160 lines; the export resolution, the evaluation order, the
   namespace objects and the coroutine start are reused; from-ast gets one arm.
 
 Acceptance: the programs of `tests/issue-8894-prepared-dynamic-import.test.ts` print what Node prints; no file that
-passes on the base stops passing; a program without `import()` keeps its bytes.
+passes on the base stops passing; the 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes. One kind of
+program without `import()` changes on purpose: the modules beside an entry compiled with the Script goal are strict now.
 
 ## Result
 
-Of the 442 files, 376 pass (2026-12-24, on main `b71167afa` plus this change). The final figures are in the pull request.
+Of the 442 files, 378 pass (2026-12-24, on main `94ce923c9` plus this change).
 
 ## Left out
 
@@ -83,4 +84,7 @@ Refused by name or failing as before:
   not a static one.
 - `import()` in the text of an `eval` or `Function` (1): its specifier is looked up beside the text, not beside the entry.
 - `import()` of the Script entry itself (3): it would need to run again as a module.
+- Modules on an import cycle that only an `import()` reaches: their namespaces have no home. Once they do, the refusal of
+  early reads must ask each order in which such a cycle can start.
+- A computed specifier finds a module by its canonical relative spelling only: `var s = "././a.mjs"; import(s)` rejects.
 - `import.defer`, `import.source`, JSON and text modules: proposals or no host support.

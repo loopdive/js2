@@ -17,7 +17,7 @@ import {
 } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
-import { importableNames, linkableFiles } from "./prepared-importable-modules.js";
+import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
 import {
   preparedFrontendRejectionObservation,
   runPreparedIrPipelinePresentation,
@@ -560,14 +560,13 @@ function present(
     multiFileScriptKind(normalizeMultiFileName(entryFile)) === ts.ScriptKind.JS;
   const source = exactFiles[entryFile]!;
   const lexed = maskComments ? normalizeScriptHtmlLikeComments(source, true) : source;
-  const parserFiles = linkableFiles(
+  // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
+  const { files: parserFiles, ast: suppliedAst } = linkedGraph(
     lexed === source ? exactFiles : { ...exactFiles, [entryFile]: lexed },
     importable,
     analyze,
     options,
   );
-  // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
-  const suppliedAst = analyze(parserFiles);
   const analyzedFiles = elide(parserFiles, suppliedAst, profile, options, importable);
   const analyzedAst = analyzedFiles === parserFiles ? suppliedAst : analyze(analyzedFiles);
   // (#7363) The dynamic-code sources join after F0, which elides only a one-source graph and keeps every name a
@@ -672,7 +671,7 @@ function presentAnalyzed(
   const abortBodies = unlowerableBodies === "abort" ? new AbortBodies() : undefined;
   const outcome = runPreparedIrPipelinePresentation(
     {
-    // The gates run under the entry's goal. The modules have passed them under their own (`linkableFiles`).
+    // The gates run under the entry's goal. The modules have passed them under their own (`linkedGraph`).
     userSourceFiles: ast.sourceFiles.filter((source) => !importableModules.includes(source)),
     entryAst: {
       sourceFile: ast.entryFile,

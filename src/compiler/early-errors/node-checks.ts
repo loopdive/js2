@@ -7,9 +7,9 @@
 // importing the shared predicate / rule helpers, so behaviour is identical.
 import { isPrivateNamePosition } from "../../shared/private-names.js";
 import { ts, forEachChild } from "../../ts-api.js";
-import { hasLoneSurrogate } from "../../shared/contracts/string-surrogate.js";
 import { isResourceDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { EarlyErrorContext } from "./context.js";
+import { registerModuleNameChecks } from "./module-names.js";
 import { registerRequiredSyntaxChecks } from "./required-syntax.js";
 import {
   collectBindingNames,
@@ -533,6 +533,7 @@ on([ts.SyntaxKind.SourceFile, ts.SyntaxKind.Block], (ctx, node) => {
 });
 
 registerRequiredSyntaxChecks(on);
+registerModuleNameChecks(on);
 
 // Check 'with' statement — SyntaxError in strict mode (all modules are strict)
 on([ts.SyntaxKind.WithStatement], (ctx, node) => {
@@ -1780,26 +1781,6 @@ on(
     }
   },
 );
-
-// ── Duplicate import attributes ───────────────────────────────
-// ES spec (WithClauseToAttributes): a SyntaxError if two entries have the same key, by its string value.
-on([ts.SyntaxKind.ImportAttributes], (ctx, node) => {
-  if (!ts.isImportAttributes(node)) return;
-  const keys = new Set<string>();
-  for (const { name } of node.elements) {
-    if (keys.has(name.text)) ctx.addError(name, `Duplicate import attribute '${name.text}'`);
-    keys.add(name.text);
-  }
-});
-
-// ── Module export names that are no Unicode text ──────────────
-// ES spec (ModuleExportName : StringLiteral): a SyntaxError if the string holds an unpaired surrogate.
-on([ts.SyntaxKind.StringLiteral], (ctx, node) => {
-  const { parent } = node;
-  if (!ts.isStringLiteral(node) || !hasLoneSurrogate(node.text)) return;
-  if (ts.isExportSpecifier(parent) || ts.isImportSpecifier(parent) || ts.isNamespaceExport(parent))
-    ctx.addError(node, "A module export name may not hold an unpaired surrogate");
-});
 
 // ── import/export in invalid positions ──────────────────────────
 // NOTE: These checks are intentionally REMOVED (#952).

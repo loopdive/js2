@@ -116,7 +116,11 @@ export interface IrModuleInitPlan {
 export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
   ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
   ...[
-    ...["restrictedGlobalConflict", "globalKeys", "readsUnstoredGlobalKey", "globalNames", "storesUndefined"],
+    "restrictedGlobalConflict",
+    "globalKeys",
+    "readsUnstoredGlobalKey",
+    "globalNames",
+    "storesUndefined",
     "importable",
   ].filter((field) => Object.hasOwn(plan, field)),
 ];

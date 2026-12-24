@@ -199,7 +199,10 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
   const { checker, sourceFiles } = input.input;
   const readsHome = (node: ts.Expression, declaration: ts.Declaration): void => {
     const name = node.getText();
-    if (!globalByDeclaration.has(declaration)) refuse(input, node, `${name} reads an export with no Prepared home`);
+    if (!globalByDeclaration.has(declaration)) {
+      const read = ts.isSourceFile(declaration) ? `the namespace of ${declaration.fileName}` : "an export";
+      refuse(input, node, `${name} reads ${read} with no Prepared home`);
+    }
     if (
       !ts.isFunctionDeclaration(declaration) &&
       !ts.isClassDeclaration(declaration) &&

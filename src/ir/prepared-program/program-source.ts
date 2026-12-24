@@ -1337,6 +1337,7 @@ export function prepareIrProgramSources(
     identity,
     functionObjects: createsFunctionObjects(input.policy),
     dynamicTexts: code.sources,
+    imports,
     carrierExports: input,
     scriptEntry: input.entrySourceGoal === "script" ? input.entrySource : undefined,
   });
@@ -1428,7 +1429,7 @@ export function prepareIrProgramSources(
           declarationValues: dynamicContracts.declarationValues.filter((node) => node.getSourceFile() === sourceFile),
           carrierExports: input,
           evaluatedClass: inventoryOptions.evaluatedClass,
-          readBeforeDefinition: (declaration) =>
+          needsTdzSlot: (declaration) =>
             ts.isSourceFile(declaration)
               ? imports.deferred.has(declaration)
               : readBeforeDefinition(input.checker, moduleExports, declaration),

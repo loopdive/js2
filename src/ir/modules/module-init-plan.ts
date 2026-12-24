@@ -88,7 +88,7 @@ export interface BuildIrModuleInitPlanInput {
   /** (#8825) The class whose definition gives a source startup work where no other statement does. */
   readonly evaluatedClass?: BuildIrUnitInventoryOptions["evaluatedClass"];
   /** Whether (#8825) a class's binding (`class-binding-reads.ts`) or (#8894) a module's namespace needs a TDZ slot. */
-  readonly readBeforeDefinition?: (declaration: ts.ClassDeclaration | ts.SourceFile) => boolean;
+  readonly needsTdzSlot?: (declaration: ts.ClassDeclaration | ts.SourceFile) => boolean;
   /** (#7829) The program's carrier-export projection (`exportsAsValue`); absent: none. */
   readonly carrierExports?: CarrierExportProgram;
   /**
@@ -353,7 +353,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     declarationValues,
     declarationOrder.length,
     "var",
-    input.readBeforeDefinition,
+    input.needsTdzSlot,
   );
   const valueHomes = exportedValueHomes(input, valueBindings);
   for (const [{ name }, home] of valueHomes) if (name) targetBindingByName.set(name.text, home);

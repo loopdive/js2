@@ -573,11 +573,21 @@ export function sourceFailsCompileGates(
   options: CompileOptions,
 ): boolean {
   return (
+    sourceFailsToParse(source, ast, options) ||
+    ast.diagnostics.some((d) => d.file === source && isHardTypeScriptDiagnostic(d, ast.checker))
+  );
+}
+
+/** The gates that answer a SyntaxError of the language (§16.1.5, §16.2.1.7.1 ParseModule), not one of TypeScript. */
+export function sourceFailsToParse(
+  source: ts.SourceFile,
+  ast: Pick<MultiTypedAST, "syntacticDiagnostics">,
+  options: CompileOptions,
+): boolean {
+  return (
     ast.syntacticDiagnostics.some(
       (d) => d.category === 1 && d.file === source && !TOLERATED_SYNTAX_CODES.has(d.code),
-    ) ||
-    ast.diagnostics.some((d) => d.file === source && isHardTypeScriptDiagnostic(d, ast.checker)) ||
-    sourceEarlyErrors(source, options).some((error) => error.severity !== "warning")
+    ) || sourceEarlyErrors(source, options).some((error) => error.severity !== "warning")
   );
 }
 
