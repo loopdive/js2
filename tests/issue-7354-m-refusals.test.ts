@@ -106,7 +106,7 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
 
   // C3: the catalog's Object.prototype keys are the one list. (#7354 C2) Off an object, a data key is found on the
   // object's own or source-built chain, else it is Object.prototype's, which the realm lacks: the abort. The accessor
-  // `__proto__` is the only key no object can answer, so it still refuses at compile time.
+  // `__proto__` has its own test below.
   const DATA_KEYS = [...OBJECT_PROTOTYPE_KEYS].filter((key) => key !== "__proto__");
   // (#7354 P1) A method the realm's Object.prototype holds is found there, as in node.
   // (#8600) So is a conversion method, which the read holds.
@@ -135,22 +135,12 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
       ),
     180_000,
   );
-  it.each([
-    [
-      "A17: a write of __proto__ to an object",
-      "function g(){ var o = {a:1}; o.__proto__ = null; } g();",
-      "member write '__proto__' of an object needs Object.prototype's accessor",
-    ],
-    [
-      "a read of __proto__ off an object",
-      "function g(){ var o = {a:1}; return o.__proto__; } g();",
-      "member read '__proto__' of an object needs Object.prototype's accessor",
-    ],
-  ])(
-    "ends %s at the run-time abort by name",
-    async (_label, source, reason) => {
-      await abortsAtRunTime(source, runnerOptions(), reason);
-    },
+  it(
+    "A17: reads and writes __proto__ of an object through the root's accessor (#8903)",
+    () =>
+      agreesWithNode(
+        "function g(){ var o = {a:1}, held = o.__proto__ === Object.prototype; o.__proto__ = null; return [held, Object.getPrototypeOf(o), o.__proto__].join(); } var out = g();",
+      ),
     180_000,
   );
 

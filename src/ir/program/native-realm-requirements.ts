@@ -772,7 +772,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   },
   // (#7934) The Symbol family.
   {
-    members: PRIMITIVE_FAMILY_BASE.Symbol,
+    // (#8903) With the @@toPrimitive that a read of the key names.
+    members: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
     contracts: new Set([
       "js.object.symbol-create",
       "js.object.symbol-for",

@@ -8,7 +8,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
   abortBodies,
-  abortsAtRunTime,
   agreesWithNode,
   preparedOptions,
   runPrepared,
@@ -68,17 +67,17 @@ var out = show(m("aa", /a/g)) + "," + show(m("aa", "a")) + "," + show(m("aa", re
 );
 
 it(
-  "a program that may override Symbol.match or whose RegExp literals may need indices aborts at run time",
+  "(#8903) a program that may override Symbol.match or whose RegExp literals may need indices agrees with node",
   async () => {
-    await abortsAtRunTime(
-      `function unused() { return Symbol.match; } function m(t) { return t.match(/a/); } var out = m("aa");`,
+    await agreesWithNode(
+      `function unused() { return Symbol.match; } function m(t) { return t.match(/a/); } var out = m("aa").join();`,
+      true,
       deferred(),
-      "String.prototype.match in a program that may override Symbol.match",
     );
-    await abortsAtRunTime(
+    await agreesWithNode(
       `var d = /b/d; function m(t) { return t.match(/a/); } var out = m("aa") + d.test("b");`,
+      true,
       deferred(),
-      "String.prototype.match in a program whose RegExp literals may need indices",
     );
   },
   SLOW,

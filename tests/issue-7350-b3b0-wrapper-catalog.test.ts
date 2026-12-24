@@ -97,15 +97,22 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
         ...(name === "String" ? ["%String.fromCharCode%", "%String.fromCodePoint%", "%String.raw%"] : []),
         ...(name === "String"
           ? [
+              "%String.prototype.at%",
               "%String.prototype.charAt%",
               "%String.prototype.charCodeAt%",
+              "%String.prototype.codePointAt%",
               "%String.prototype.concat%",
               "%String.prototype.endsWith%",
               "%String.prototype.includes%",
               "%String.prototype.indexOf%",
+              "%String.prototype.isWellFormed%",
               "%String.prototype.lastIndexOf%",
+              "%String.prototype.localeCompare%",
               "%String.prototype.match%",
               "%String.prototype.matchAll%",
+              "%String.prototype.normalize%",
+              "%String.prototype.padEnd%",
+              "%String.prototype.padStart%",
               "%String.prototype.repeat%",
               "%String.prototype.replace%",
               "%String.prototype.replaceAll%",
@@ -127,9 +134,11 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
           ? ["%Number.prototype.toExponential%", "%Number.prototype.toFixed%", "%Number.prototype.toPrecision%"]
           : []),
         `%${name}.prototype.toString%`,
-        // (#8697) trimEnd and trimStart
+        // (#8697) trimEnd and trimStart, (#8903) toWellFormed
         ...(name === "String"
-          ? ["toUpperCase", "trim", "trimEnd", "trimStart"].map((method) => `%String.prototype.${method}%`)
+          ? ["toUpperCase", "toWellFormed", "trim", "trimEnd", "trimStart"].map(
+              (method) => `%String.prototype.${method}%`,
+            )
           : []),
         `%${name}.prototype.valueOf%`,
         // Annex B's members follow the standard ones: substr, (#8588) the HTML methods, trimLeft and trimRight.
