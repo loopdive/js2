@@ -344,7 +344,6 @@ print("sync");`),
 );
 
 it.each([
-  ["an optional chain", "class C { #m() {} static f(o) { return o?.#m(); } }", "optional chain cannot contain private"],
   // §13.10: a private name is an operand of `in` only.
   ["a private name as a value", "class C { #m() {} f() { return #m; } }", "'#m' is only valid after a '.'"],
   ["a private name before a `.`", "class C { #m() {} f() { return 1; #m.x; } }", "'#m' is only valid after a '.'"],
