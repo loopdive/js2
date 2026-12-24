@@ -87,6 +87,10 @@ export function everyYieldedValue(
   return yieldedValues(expression, leaf, "every", conditional);
 }
 
+/** Some value `expression` can yield passes `leaf`. */
+export const someYieldedValue = (expression: ts.Expression, leaf: (value: ts.Expression) => boolean): boolean =>
+  yieldedValues(expression, leaf, "some");
+
 function yieldedValues(
   expression: ts.Expression,
   leaf: (value: ts.Expression) => boolean,

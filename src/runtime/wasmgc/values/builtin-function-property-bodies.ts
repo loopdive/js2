@@ -29,6 +29,7 @@ import { BUILTIN_FIXED_FLAG, BUILTIN_GUARDED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } 
 import { orProxyTest } from "./proxy-realm-bodies.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import type { DenseArrayTypes } from "./dense-array-bodies.js";
+import { exposeFilling } from "./filling-array-bodies.js";
 import { counterLoopInstrs } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { isHeldGlobalKey, mayHaveUnstoredKey } from "./global-key-bodies.js";
@@ -797,6 +798,7 @@ export function buildBuiltinFunctionOwnKeys(
     ],
     body: [
       ...(keys === "own" ? abortIfUnmodelled(d, bag(d), branchIfShape(d, 0, wholeShapes)) : []),
+      ...(d.arrays && virtual ? exposeFilling(d.arrays, bag(d)) : []),
       ...bag(d),
       { op: "record.get", type: d.objectTypeIdx, field: 1 },
       set(1),
