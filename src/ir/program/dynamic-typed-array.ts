@@ -10,12 +10,11 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND, type BigIntArrayConstructor, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
-import { emptyArray, lengthOfArrayLike, requireInBounds } from "./dynamic-array-like.js";
-import { createIndex, type PropertyName } from "./dynamic-index-operations.js";
+import { lengthOfArrayLike, requireInBounds } from "./dynamic-array-like.js";
+import type { PropertyName } from "./dynamic-index-operations.js";
 import { branded, builtinMethodChain, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { toIndex, viewedBufferBrands } from "./dynamic-buffer.js";
-import { iteratorMethodOf } from "./dynamic-for-of.js";
-import { overIterable, type IterableConsumer, type Search } from "./dynamic-iterated-values.js";
+import { listedOrItself } from "./dynamic-iterable-list.js";
 import { ELEMENT_CONSTRUCTORS, requireContentType } from "./dynamic-typed-array-content.js";
 import {
   allocated,
@@ -60,25 +59,9 @@ function fromArrayLike(
 }
 
 /**
- * IterableToList (§7.4.15) of the values `values` yields, into the fresh Array `result`: every value is listed before
- * the first ToNumber, which may change the source.
- */
-export const listOf = (b: ObjectStaticBuilders): IterableConsumer => ({
-  over: (values) => (result) => [
-    ...emptyArray(b, result),
-    ...values((value, index) => [createIndex(result, index, value)]),
-  ],
-});
-
-/** The array-like that {@link listOf} leaves in place of its list, read from the object itself. */
-export const itself =
-  (object: IrValueId): Arm =>
-  (r) => [carried(object, r)];
-
-/**
  * The object `source` (§23.2.5.1 step 6): a realm buffer is viewed; an object with a default iterator the realm
  * runs, or (#8097) a program's iterator, is listed, then copied; an object without `@@iterator` is read as an
- * array-like (`iteratorMethodOf`, whose aborts name any other).
+ * array-like (`listedOrItself`, whose aborts name any other).
  */
 function fromObject(
   b: ObjectStaticBuilders,
@@ -89,13 +72,11 @@ function fromObject(
   kind: CarrierKind,
 ): IrInstr[] {
   const source = args[0]!;
-  const what = "a TypedArray";
-  const search: Search = (opened, lacking) =>
-    iteratorMethodOf(b, instr, source, kind, what, opened, lacking(itself(source)));
   const iterate: Arm = (r) => {
     const items = b.fresh();
     return [
-      ...overIterable(b, instr, what, source, search, listOf(b), itself)(items),
+      // Listed before the first ToNumber, which may change the source.
+      ...listedOrItself(b, instr, source, kind, "a TypedArray")(items),
       ...fromArrayLike(b, instr, element, items, r),
     ];
   };

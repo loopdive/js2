@@ -13,7 +13,7 @@
  * A second argument is `options`, whose `cause` InstallErrorCause defines ({@link installErrorCause}).
  *
  * (#8096) AggregateError (§20.5.7.1.1) takes `errors`, `message` and `options`: after the message and its cause,
- * IterableToList of `errors` (the realm's iteration, `forEachIterated`: an iterable other than a realm array is its
+ * IterableToList of `errors` (the realm's iteration, `listOfIterable`: an iterable other than a realm array is its
  * named abort) is its own `errors` array, non-enumerable. Promise.any rejects with one ({@link aggregateError}).
  * (#8459) SuppressedError takes `error`, `suppressed` and `message`, and no `options`: after the message, the first two
  * are its own non-enumerable `error` and `suppressed`, in that order.
@@ -27,9 +27,7 @@
 import { NON_ENUMERABLE_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmConstructorId, type RealmConstructor } from "./builtin-prototype-keys.js";
-import { emptyArray } from "./dynamic-array-like.js";
-import { createIndex } from "./dynamic-index-operations.js";
-import { forEachIterated } from "./dynamic-iterated-values.js";
+import { listOfIterable } from "./dynamic-iterable-list.js";
 import { hasProperty, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { namedKey, operand, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
@@ -156,8 +154,7 @@ function ownErrors(
   const [source, list] = [operand(b, instr, iterable), b.fresh()];
   return [
     ...source.instrs,
-    ...emptyArray(b, list),
-    ...forEachIterated(b, instr, source.value, "AggregateError", (value, index) => [createIndex(list, index, value)]),
+    ...listOfIterable(b, instr, source.value, "AggregateError")(list),
     ...defineOwn(b, error, "errors", list),
   ];
 }
