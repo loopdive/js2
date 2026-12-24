@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — formatting dates and times as ISO 8601 strings.
-import { sliceText } from "./intrinsics.js";
+import { sliceText } from "../shared/intrinsics.js";
 import type { ISODate } from "./iso-calendar.js";
 import type { ISODateTime } from "./iso-date-time.js";
-import { abs } from "./mathematical.js";
+import { abs } from "../shared/mathematical.js";
 import type { TimeRecord } from "./time-record.js";
 import type { TimeUnit } from "./units.js";
 
