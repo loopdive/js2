@@ -22024,6 +22024,10 @@
     },
     {
       "path": "src/ir/analysis/prepared-call-effects.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
       "path": "src/ir/analysis/slot-tests.ts",
       "state": "clean",
       "layer": "ir-analysis"
