@@ -89,6 +89,7 @@ Promise.allKeyed({ get a() { throw "getter"; } }).then(null, function (e) { prin
   Promise.allKeyed(v).then(null, function (e) { print("no object " + (e.constructor === TypeError)); });
 });
 print(Promise.allKeyed.name + Promise.allKeyed.length);`,
+      undefined,
       KEYED_IN_NODE,
     ),
   SLOW,
@@ -106,6 +107,27 @@ Promise.allSettledKeyed(input).then(function (v) {
 function thenable(twice) { return { then: function (ok, no) { ok(1); if (twice) { ok(2); no(3); } } }; }
 Promise.allSettledKeyed({ x: thenable(true), y: thenable(false) }).then(function (v) { print(v.x.value + v.y.value); });
 print(Promise.allSettledKeyed.name + Promise.allSettledKeyed.length);`,
+      undefined,
+      KEYED_IN_NODE,
+    ),
+  SLOW,
+);
+
+it(
+  "a keyed combinator visits a proxy by its traps, and reads nothing inherited",
+  async () =>
+    printsAsNode(
+      `var log = [];
+var input = new Proxy({ a: 1, b: Promise.resolve(2) }, {
+  ownKeys: function (t) { log.push("keys"); return Reflect.ownKeys(t); },
+  getOwnPropertyDescriptor: function (t, k) { log.push("own " + k); return Reflect.getOwnPropertyDescriptor(t, k); },
+  get: function (t, k) { log.push("get " + k); return t[k]; },
+});
+Promise.allKeyed(input).then(function (v) { print(v.a + v.b + log.join()); });
+Promise.allSettledKeyed(new Proxy({}, { ownKeys: function () { throw "trap"; } })).then(null, function (e) { print(e); });
+var heir = Object.create({ inherited: 1 }); heir.own = 2;
+Promise.allKeyed(heir).then(function (v) { print(Object.keys(v).join()); });`,
+      undefined,
       KEYED_IN_NODE,
     ),
   SLOW,

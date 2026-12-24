@@ -11,13 +11,16 @@
 import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import {
+  GLOBAL_NAMES_SELECTOR,
+  GLOBAL_OBJECT_ID,
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
   MUTABLE_OBJECT_SELECTOR,
   realmIntrinsicSelector,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
-import type { SharedFunction } from "./to-primitive-variants.js";
+import type { SharedFunction } from "./shared-function-family.js";
+import type { ToPrimitiveHint } from "./to-primitive-variants.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,
@@ -36,7 +39,7 @@ import {
   realmConstructorId,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   WRAPPER_DATA,
-  WRAPPER_OF_PRIMITIVE,
+  OBJECT_OF_PRIMITIVE,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
@@ -61,6 +64,34 @@ export function realmCall(
     resultType: irOrdinaryObjectCallableDeclaration(target)!.results[0] ?? null,
   };
 }
+
+/**
+ * (#8211) The realm's Object.prototype into `result`, as a new object's link: naming the intrinsic would have the realm
+ * hold the root's methods, which a program that does not read them has no answers for.
+ */
+export function objectRoot(b: Pick<RealmErrorBuilders, "fresh">, result: IrValueId): IrInstr[] {
+  const plain = b.fresh();
+  return [realmCall("js.object.create-default", [], plain), realmCall("js.object.get-prototype-of", [plain], result)];
+}
+
+/** `heir` where `value`, an object, inherits the object `prototype` puts into a result, else `other`. */
+export const whereInherits =
+  (
+    b: Pick<ChainBuilders, "fresh" | "branch">,
+    value: IrValueId,
+    prototype: Arm,
+    heir: Arm,
+    other: Arm,
+    resultType?: IrType,
+  ): Arm =>
+  (r) => {
+    const [object, inherits] = [b.fresh(), b.fresh()];
+    return [
+      ...prototype(object),
+      realmCall("js.object.inherits", [value, object], inherits),
+      b.branch(inherits, heir, other, r, resultType),
+    ];
+  };
 
 /** The caller-route callable `symbol` on `args`, into `result` (none for a callable without a result). */
 export const closureCall = (
@@ -233,8 +264,8 @@ export function namedKey(b: Pick<ChainBuilders, "fresh" | "text">, name: string)
 
 /**
  * OrdinaryObjectCreate(%Object.prototype%) into `result`, then CreateDataProperty of each of `properties` in order:
- * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`. (#8686) With `create-null`, an
- * object whose properties nothing inherited joins: a property descriptor.
+ * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`. (#8686, #8690) With
+ * `create-null`, an object whose properties nothing inherited joins: a property descriptor.
  */
 export function dataObject(
   b: Pick<ChainBuilders, "fresh" | "text">,
@@ -242,26 +273,23 @@ export function dataObject(
   result: IrValueId,
   create: "js.object.create-default" | "js.object.create-null" = "js.object.create-default",
 ): IrInstr[] {
+  return [realmCall(create, [], result), ...createDataProperties(b, result, properties)];
+}
+
+/** CreateDataProperty(`object`, name, value) for each of `properties` in order. */
+export function createDataProperties(
+  b: Pick<ChainBuilders, "fresh" | "text">,
+  object: IrValueId,
+  properties: readonly (readonly [name: string, value: IrValueId])[],
+): IrInstr[] {
   const word = b.fresh();
   return [
-    realmCall(create, [], result),
     numberConst(FULL_DATA_DESCRIPTOR, word),
     ...properties.flatMap(([name, value]) => {
       const { key, instrs } = namedKey(b, name);
-      return [...instrs, realmCall("js.object.define-data", [result, key, value, word])];
+      return [...instrs, realmCall("js.object.define-data", [object, key, value, word])];
     }),
   ];
-}
-
-/** CreateDataProperty(`object`, `key`, `value`) of a property key, on an extensible ordinary object. */
-export function createDataProperty(
-  b: Pick<ChainBuilders, "fresh">,
-  object: IrValueId,
-  key: IrValueId,
-  value: IrValueId,
-): IrInstr[] {
-  const word = b.fresh();
-  return [numberConst(FULL_DATA_DESCRIPTOR, word), realmCall("js.object.define-data", [object, key, value, word])];
 }
 
 /** Get(`object`, `name`) into `result`, and the key it reads. */
@@ -284,6 +312,10 @@ export const realmIntrinsicHelper = (id: string): string => INTRINSIC_HELPER_PRE
 /** The intrinsic id a helper symbol reads, if it is one. */
 export const realmIntrinsicOfHelper = (symbol: string): string | undefined =>
   symbol.startsWith(INTRINSIC_HELPER_PREFIX) ? symbol.slice(INTRINSIC_HELPER_PREFIX.length) : undefined;
+
+/** (#8551) The global object's selector: the second where the program reads it by a key it does not spell. */
+export const globalObjectSelector = ({ globalNames }: ProgramObjects): number =>
+  globalNames ? GLOBAL_NAMES_SELECTOR : realmIntrinsicSelector(GLOBAL_OBJECT_ID);
 
 /** Select the same singleton with the property access guarantees proved for this source program. */
 export function sourceRealmSelector(symbol: string, objects: ProgramObjects): number | undefined {
@@ -312,7 +344,7 @@ export function realmConstructorOf(
 
 /**
  * (#7579) The front end's helper symbol for an array literal: its operands are the literal's length (an f64), then each
- * present element's index key (a string) and value, in source order. The legalization writes it as the realm's array.
+ * present element's index (an f64) and value, in source order. The legalization writes it as the realm's array.
  */
 export const ARRAY_LITERAL_HELPER = "__ir_array_literal";
 /** Whether `instr` is the front end's array literal call. */
@@ -324,11 +356,22 @@ export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
 /** (#8335) The front end's helper symbol for a BigInt literal (`bigint-literal.ts`). */
 export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";
 
+/** (#8378) The front end's helper symbol for `Number(v)` where `v` may be a BigInt (`realm-static-call.ts`). */
+export const NUMBER_OF_NUMERIC_HELPER = "__ir_number_of_numeric";
+
+/** (#8378) The front end's helper symbol for a carrier passed or returned as an f64 (`bigint-operators.ts`). */
+export const NUMBER_REPRESENTATION_HELPER = "__ir_number_representation";
+
 /**
  * (#8159) The front end's helper symbols for a class element's computed key (`class-values.ts`): ToPropertyKey of the
  * key's value, a carrier, and SetFunctionName's name of that property key, a native string.
  */
 export const PROPERTY_KEY_HELPER = "__ir_property_key";
+/**
+ * (#8577) The front end's helper symbol for the computed key of a member that is read and then written (`o[k] += v`),
+ * after its base: the property key both accesses use.
+ */
+export const REFERENCE_KEY_HELPER = "__ir_reference_key";
 export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
 /** (#8462) The front end's helper symbol of an object literal's `__proto__: value` (`dynamic-literal-prototype.ts`). */
 export const LITERAL_PROTOTYPE_HELPER = "__ir_literal_prototype";
@@ -345,6 +388,14 @@ export const EVALUATED_KEY_HELPER = "__ir_evaluated_key";
 export const CLASS_HERITAGE_HELPER = "__ir_class_heritage";
 export const SUPER_CONSTRUCT_HELPER = "__ir_super_construct";
 export const DERIVED_RESULT_HELPER = "__ir_derived_result";
+/** (#8385) The front end's helper symbol for `Type(value) is Object`, a Boolean (`#x in value`, `private-elements.ts`). */
+export const IS_OBJECT_HELPER = "__ir_is_object";
+
+/**
+ * (#8337) The front end's helper symbol of `new F(…)` with a spread argument (`function-object-lowering.ts`): F's
+ * [[Construct]] over the Array of the collected arguments (`dynamic-reflect.ts`).
+ */
+export const CONSTRUCT_SPREAD_HELPER = "__ir_construct_spread";
 /**
  * (#8383) The front end's helper symbol of a rest parameter's value (`arguments-object.ts`): a new Array of an
  * argument vector's arguments from an index on (`dynamic-array-like.ts`).
@@ -352,18 +403,29 @@ export const DERIVED_RESULT_HELPER = "__ir_derived_result";
 export const ARGUMENT_ARRAY_HELPER = "__ir_argument_array";
 
 /**
- * The front end's helper symbols of CopyDataProperties (`copy-data-properties.ts`, an object spread or an object rest
- * element): the object it reads for a source, or `undefined` where the source has nothing to copy
- * (`dynamicCopySource`), and that answer's own keys as a realm array (`dynamicCopySourceKeys`).
+ * The front end's helper symbol of CopyDataProperties (`copy-data-properties.ts`, an object spread or an object rest
+ * element): `(target, source, ...excluded)` (`dynamicCopyDataProperties`).
  */
-export const COPY_SOURCE_HELPER = "__ir_copy_source";
-export const COPY_SOURCE_KEYS_HELPER = "__ir_copy_source_keys";
+export const COPY_DATA_PROPERTIES_HELPER = "__ir_copy_data_properties";
 
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
+/**
+ * (#8593) What a [[Construct]] with a newTarget writes around the step that allocates the built-in's object, `make`:
+ * GetPrototypeFromConstructor before it and the link to that prototype after it.
+ */
+export type Allocation = (make: Arm) => Arm;
+/** The allocation of a constructor's own `new`: `make` gives the object the realm's prototype. */
+export const ownAllocation: Allocation = (make) => make;
 /** What a realm constructor's call or construct is written with: the chain builders and the program's ToString. */
 export type RealmConstructionBuilders = ChainBuilders & {
   readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId, held?: readonly CarrierKind[]) => IrInstr[];
+  /** ToPrimitive of each once-evaluated value in turn (`conversionBuilders`). */
+  readonly primitivesOf: (
+    instr: IrInstr,
+    values: readonly IrValueId[],
+    hint?: ToPrimitiveHint,
+  ) => { readonly instrs: IrInstr[]; readonly values: readonly IrValueId[] };
 };
 
 /**
@@ -372,7 +434,7 @@ export type RealmConstructionBuilders = ChainBuilders & {
  */
 export function unlessUndefined(
   b: ChainBuilders,
-  instr: RealmConstruction,
+  instr: IrInstr,
   value: IrValueId | undefined,
   arms: { readonly absent: Arm; readonly present: (value: IrValueId) => Arm },
   result: IrValueId,
@@ -440,14 +502,14 @@ const REALM_RANGE_ERROR = "js.object.create-range-error";
  */
 type RealmErrorMessage = string | ((text: IrValueId) => IrInstr[]);
 
-/**
- * The error `contract` builds, with the string `text` as its message, as statements that do not complete: the one
- * place the legalization raises one. It is the realm's error, thrown under the program's one exception tag: a source
- * `catch` catches it, and (#7354 M2) a catch that reads it reads the error kind of the dynamic value
- * (`dynamic-value-kinds.ts`).
- */
-function realmErrorOf(b: RealmErrorBuilders, contract: RealmErrorContract, text: IrValueId): IrInstr[] {
-  const [carried, error] = [b.fresh(), b.fresh()];
+/** The error `contract` builds, with the string `text` as its message, into `error`. */
+function realmErrorValue(
+  b: RealmErrorBuilders,
+  contract: RealmErrorContract,
+  text: IrValueId,
+  error: IrValueId,
+): IrInstr[] {
+  const carried = b.fresh();
   const create = (): IrInstr[] => {
     if (typeof contract === "string") return [realmCall(contract, [carried], error)];
     const selector = b.fresh();
@@ -456,9 +518,18 @@ function realmErrorOf(b: RealmErrorBuilders, contract: RealmErrorContract, text:
       realmCall("js.object.create-error", [carried, selector], error),
     ];
   };
+  return [{ kind: "coerce.to_externref", value: text, result: carried, resultType: b.carrier }, ...create()];
+}
+
+/**
+ * {@link realmErrorValue} as statements that do not complete. It is the realm's error, thrown under the program's one
+ * exception tag: a source `catch` catches it, and (#7354 M2) a catch that reads it reads the error kind of the dynamic
+ * value (`dynamic-value-kinds.ts`).
+ */
+function realmErrorOf(b: RealmErrorBuilders, contract: RealmErrorContract, text: IrValueId): IrInstr[] {
+  const error = b.fresh();
   return [
-    { kind: "coerce.to_externref", value: text, result: carried, resultType: b.carrier },
-    ...create(),
+    ...realmErrorValue(b, contract, text, error),
     { kind: "throw", value: error, result: null, resultType: null },
   ];
 }
@@ -475,6 +546,9 @@ function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message
 /** (#7579) A TypeError whose message is the string `text`, computed at run time ({@link realmErrorOf}). */
 export const typeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
   realmErrorOf(b, REALM_TYPE_ERROR, text);
+/** (#8853) That TypeError into `error`, not thrown. */
+export const typeErrorValue = (b: RealmErrorBuilders, text: IrValueId, error: IrValueId): IrInstr[] =>
+  realmErrorValue(b, REALM_TYPE_ERROR, text, error);
 
 /** {@link realmError}, then `answer`: the value of an arm that ends in the throw, which no code reads. */
 function realmErrorThen(
@@ -493,6 +567,10 @@ export const typeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
 /** A RangeError with `message` ({@link realmError}). */
 export const rangeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
   realmError(b, REALM_RANGE_ERROR, message);
+
+/** An Error with `message` ({@link realmError}). */
+export const plainError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
+  realmError(b, realmConstructorId("Error") as RealmConstructor<"error">, message);
 
 /** {@link typeError}, then `answer`. */
 export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: IrInstr): IrInstr[] =>
@@ -513,7 +591,7 @@ const realmErrorAnswer = (
 ): IrInstr[] =>
   realmErrorThen({ ...b, carrier: CARRIER }, contract, message, b.intrinsic(instr, "js.value.undefined", [], result));
 
-/** {@link realmErrorAnswer} of a TypeError, a RangeError and (#7732) a SyntaxError. */
+/** {@link realmErrorAnswer} of a TypeError, a RangeError, (#7732) a SyntaxError and (#8565) a ReferenceError. */
 export const typeErrorAnswer = (
   b: ErrorAnswerBuilders,
   instr: IrInstr,
@@ -533,6 +611,13 @@ export const syntaxErrorAnswer = (
   result: IrValueId,
 ): IrInstr[] =>
   realmErrorAnswer(b, realmConstructorId("SyntaxError") as RealmConstructor<"error">, instr, message, result);
+export const referenceErrorAnswer = (
+  b: ErrorAnswerBuilders,
+  instr: IrInstr,
+  message: RealmErrorMessage,
+  result: IrValueId,
+): IrInstr[] =>
+  realmErrorAnswer(b, realmConstructorId("ReferenceError") as RealmConstructor<"error">, instr, message, result);
 
 /**
  * (#8071) `body`, and `caught` of the value it throws in its place: the realm's errors and the source's throws share the
@@ -601,8 +686,8 @@ export const hasBrand = (
 type StringObjectBuilders = Pick<ChainBuilders, "fresh" | "selectorCall" | "intrinsic">;
 
 /**
- * `data` := the realm's `js.object.wrapper-data` of `object`: its primitive where it is a Number, String or Boolean
- * object, else `undefined`; `absent` carries the `null` the realm answers for no wrapper.
+ * `data` := the realm's `js.object.wrapper-data` of `object`: its primitive where ToObject made it of one, else
+ * `undefined`; `absent` carries the `null` the realm answers for no wrapper.
  */
 const readWrapperData = (
   b: Pick<ChainBuilders, "selectorCall">,
@@ -628,7 +713,7 @@ export function wrapperKindChain(
   type: IrType = STRING,
 ): IrInstr[] {
   const [absent, data] = [b.fresh(), b.fresh()];
-  const slots = b.admitted.filter((kind) => kind === "undefined" || kind in WRAPPER_OF_PRIMITIVE);
+  const slots = b.admitted.filter((kind) => kind === "undefined" || kind in OBJECT_OF_PRIMITIVE);
   return [
     ...readWrapperData(b, object, absent, data),
     ...b.kindChain(instr, data, result, (kind, r) => arm(kind, data, r), slots, type),
@@ -667,3 +752,6 @@ export function stringObjectHasIndices(
     { kind: "binary", op: "i32.and", lhs: string, rhs: characters, result: indexed, resultType: BOOLEAN },
   ];
 }
+
+export const ARRAY_APPEND_HELPER = "__ir_array_append";
+export const ARRAY_SPREAD_HELPER = "__ir_array_spread";

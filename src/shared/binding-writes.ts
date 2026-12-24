@@ -403,6 +403,27 @@ export function updatedIdentifier(
   return ts.isIdentifier(operand) ? operand : undefined;
 }
 
+/** The name that `node` makes greater by one: `i++`, `++i`, `i += 1` or `i = i + 1`. */
+export function incrementedByOne(node: ts.Expression): ts.Identifier | undefined {
+  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
+    return node.operator === ts.SyntaxKind.PlusPlusToken ? updatedIdentifier(node) : undefined;
+  if (!ts.isBinaryExpression(node) || !ts.isIdentifier(node.left)) return undefined;
+  const { left: name, operatorToken, right } = node;
+  if (operatorToken.kind === ts.SyntaxKind.PlusEqualsToken) return isOne(right) ? name : undefined;
+  const addsOne =
+    operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isBinaryExpression(right) &&
+    right.operatorToken.kind === ts.SyntaxKind.PlusToken &&
+    ts.isIdentifier(right.left) &&
+    right.left.text === name.text &&
+    isOne(right.right);
+  return addsOne ? name : undefined;
+}
+
+function isOne(node: ts.Expression): boolean {
+  return ts.isNumericLiteral(node) && Number(node.text) === 1;
+}
+
 /** The identifier an assignment of any operator or an update writes, no pattern's: `x = 1`, `(x) ??= 1`, `x++`. */
 export function directlyWrittenIdentifier(node: ts.Node): ts.Identifier | undefined {
   if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) return updatedIdentifier(node);
@@ -514,6 +535,18 @@ function writeRootOf(node: ts.Expression): ts.Node | undefined {
  */
 export function isStoreTarget(target: ts.Expression): boolean {
   return storingRootOf(target) !== undefined;
+}
+
+/** `delete expr`. */
+export function isDeleteOperand(expr: ts.Expression): boolean {
+  return ts.isDeleteExpression(outermostParenthesized(expr).parent);
+}
+
+/** True when `target` is stored into and its old value is not read: not a compound or logical assignment, nor `++`. */
+export function isStoreOnlyTarget(target: ts.Expression): boolean {
+  const root = storingRootOf(target);
+  if (root === undefined || ts.isPrefixUnaryExpression(root) || ts.isPostfixUnaryExpression(root)) return false;
+  return !ts.isBinaryExpression(root) || root.operatorToken.kind === ts.SyntaxKind.EqualsToken;
 }
 
 /** `target = v`: a plain assignment, not compound, logical or destructuring. */
@@ -707,3 +740,7 @@ export function isJsPropertyDeclarationTarget(candidate: ts.Declaration): boolea
   if (ts.isIdentifier(candidate) && ts.isCallExpression(parent)) return parent.arguments[0] === candidate;
   return isMemberWriteDeclaration(candidate);
 }
+
+/** Whether only JS property declarations made `symbol` (`x.k = v` of an undeclared `x`): nothing binds the name. */
+export const isExpandoSymbol = ({ declarations }: ts.Symbol): boolean =>
+  declarations?.length ? declarations.every(isJsPropertyDeclarationTarget) : false;

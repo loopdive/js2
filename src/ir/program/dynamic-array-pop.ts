@@ -4,15 +4,14 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   arrayLikeReceiver,
   deleteOrThrow,
-  indexKey,
   lengthOfArrayLike,
   setLength,
   stringMutation,
   unlessRemovedByRealm,
   wherePositive,
 } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall } from "./dynamic-realm-calls.js";
 import { F64, numberConst } from "./dynamic-value-types.js";
 
 const METHOD = "pop";
@@ -34,13 +33,12 @@ export function arrayPop(b: ObjectStaticBuilders, call: BuiltinCall, result: IrV
           b,
           length,
           (element) => {
-            const [one, index, key] = [b.fresh(), b.fresh(), b.fresh()];
+            const [one, index] = [b.fresh(), b.fresh()];
             return [
               numberConst(1, one),
               { kind: "binary", op: "f64.sub", lhs: length, rhs: one, result: index, resultType: F64 },
-              ...indexKey(b, index, key),
-              realmCall("js.object.get", [object, key, object], element),
-              ...deleteOrThrow(b, METHOD, object, key),
+              ...getIndex(b, object, index, element),
+              ...deleteOrThrow(b, METHOD, object, index),
               ...setLength(b, instr, METHOD, object, read.key, index),
             ];
           },

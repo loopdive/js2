@@ -14,6 +14,7 @@ import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
 import { unwrapPromiseTypeNode } from "../async/async-static.js";
 import { isAsyncFunction } from "../async/generator-selection.js";
 import { classMemberContract, isClassMemberDeclaration, type ClassMemberDeclaration } from "../classes/class-values.js";
+import { classInitializerContract, classInitializerOf } from "../classes/class-initializer-units.js";
 import type { IrType } from "../core/types.js";
 import { typeNodeToIr } from "../from-ast.js";
 import { IrUnsupportedError } from "../outcomes.js";
@@ -143,8 +144,10 @@ export function prepareSourceFunctionSignatures(
     diagnostic.active = unit.id;
     if (unit.kind === "module-init") continue;
     const declaration = identity.declarationByUnitId.get(unit.id);
-    const contract =
-      declaration && isClassMemberDeclaration(declaration)
+    const initializer = classInitializerOf(identity, unit);
+    const contract = initializer
+      ? { signature: classInitializerContract(initializer), bodyResult: null }
+      : declaration && isClassMemberDeclaration(declaration)
         ? classMemberUnitContract(declaration, inputs)
         : declaration && ts.isFunctionDeclaration(declaration) && declaration.body
           ? functionDeclarationContract(inputs, unit, declaration)
@@ -184,8 +187,10 @@ function functionDeclarationContract(
             : checkerScalar(checker, param)),
     );
   if (params.some((type) => !type)) unsupported(`function ${unit.displayName} has an unresolved parameter contract`);
-  const returnNode = isAsync ? unwrapPromiseTypeNode(declaration.type) : declaration.type;
   const dynamicResult = dynamic.result(declaration);
+  // (#8330) On the native lane an async declaration is a coroutine: an ordinary function that answers its promise.
+  const typedAsync = isAsync && !dynamicResult;
+  const returnNode = typedAsync ? unwrapPromiseTypeNode(declaration.type) : declaration.type;
   const result: IrType | null = certifiedDelays.has(unit.id)
     ? { kind: "extern", className: "Promise" }
     : family
@@ -194,7 +199,7 @@ function functionDeclarationContract(
         ? dynamicResult
         : returnNode?.kind === ts.SyntaxKind.VoidKeyword
           ? null
-          : !isAsync &&
+          : !typedAsync &&
               returnNode &&
               ts.isTypeReferenceNode(returnNode) &&
               ts.isIdentifier(returnNode.typeName) &&
@@ -206,7 +211,7 @@ function functionDeclarationContract(
                 typeNodeToIr(returnNode, unit.displayName))
               : (checkerInferredCallableResult(checker, declaration, unit.displayName) ??
                 dynamic.propagatedResult(declaration, propagated && lowerTypeToIrType(propagated.returnType)));
-  const funcKind = declaration.asteriskToken ? "generator" : isAsync ? "async" : "regular";
+  const funcKind = declaration.asteriskToken ? "generator" : typedAsync ? "async" : "regular";
   const signature = sourceCallSignature(declaration, params as IrType[], result, funcKind, dynamic.resolver);
   return { signature, bodyResult: result };
 }

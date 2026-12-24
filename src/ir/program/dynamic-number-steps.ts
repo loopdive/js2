@@ -5,7 +5,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { BOOLEAN, F64, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, F64, booleanOf, numberConst } from "./dynamic-value-types.js";
 
 /** max(0, `value`) into `result` (NaN gives 0). */
 export function nonNegative(
@@ -25,6 +25,38 @@ export function nonNegative(
       result,
       F64,
     ),
+  ];
+}
+
+/** ToLength(`value`) (§7.1.20) into the Number `result`: an integer from 0 to 2^53 - 1. */
+export function lengthNumber(
+  b: Pick<ObjectStaticBuilders, "fresh" | "branch" | "toNumber" | "intrinsic">,
+  instr: IrInstr,
+  value: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const [truncated, positive, limit] = Array.from({ length: 3 }, b.fresh);
+  return [
+    ...truncatedNumber(b, instr, value, truncated),
+    ...nonNegative(b, truncated, positive),
+    numberConst(Number.MAX_SAFE_INTEGER, limit),
+    b.intrinsic(instr, "math.min", [positive, limit], result),
+  ];
+}
+
+/**
+ * (#8431) ToUint32 (§7.1.7) of the Number `value` into the Number `result`, NaN where the value is NaN or infinite: its
+ * caller compares with it alone, and NaN is above no count, as 0 is not.
+ */
+export function uint32(b: Pick<ObjectStaticBuilders, "fresh">, value: IrValueId, result: IrValueId): IrInstr[] {
+  const [whole, modulus, quotient, turns, wrapped] = Array.from({ length: 5 }, b.fresh);
+  return [
+    { kind: "unary", op: "f64.trunc", rand: value, result: whole, resultType: F64 },
+    numberConst(2 ** 32, modulus),
+    { kind: "binary", op: "f64.div", lhs: whole, rhs: modulus, result: quotient, resultType: F64 },
+    { kind: "unary", op: "f64.floor", rand: quotient, result: turns, resultType: F64 },
+    { kind: "binary", op: "f64.mul", lhs: turns, rhs: modulus, result: wrapped, resultType: F64 },
+    { kind: "binary", op: "f64.sub", lhs: whole, rhs: wrapped, result, resultType: F64 },
   ];
 }
 
@@ -86,6 +118,22 @@ export function relativePosition(
       (r) => nonNegative(b, whole, r),
       result,
     ),
+  ];
+}
+
+/** Whether the position `index` lies within `length` elements, into the Boolean `within`. */
+export function withinLength(
+  b: Pick<ObjectStaticBuilders, "fresh">,
+  index: IrValueId,
+  length: IrValueId,
+  within: IrValueId,
+): IrInstr[] {
+  const [zero, fromStart, beforeEnd] = [b.fresh(), b.fresh(), b.fresh()];
+  return [
+    numberConst(0, zero),
+    booleanOf("f64.le", zero, index, fromStart),
+    booleanOf("f64.lt", index, length, beforeEnd),
+    booleanOf("i32.and", fromStart, beforeEnd, within),
   ];
 }
 
@@ -182,6 +230,33 @@ export function relativeRange(
       ...to.instrs,
       { kind: "binary", op: "f64.sub", lhs: to.end, rhs: from, result: distance, resultType: F64 },
       ...nonNegative(b, distance, count),
+    ] satisfies IrInstr[],
+  };
+}
+
+/**
+ * (#8581) The move of a copyWithin over `length` elements: the {@link relativeIndex} of `target` (`to`), and of the
+ * {@link relativeRange} of `start` and `end` as many elements as fit behind it (`count`, from `from` up to `last`).
+ */
+export function relativeMove(
+  b: Pick<ObjectStaticBuilders, "fresh" | "branch" | "toNumber" | "intrinsic" | "holds">,
+  instr: IrInstr,
+  [target, start, end]: readonly IrValueId[],
+  length: IrValueId,
+) {
+  const [to, room, count, last] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  const range = relativeRange(b, instr, start, end, length);
+  return {
+    to,
+    from: range.from,
+    count,
+    last,
+    instrs: [
+      ...relativeIndex(b, instr, target, length, to),
+      ...range.instrs,
+      { kind: "binary", op: "f64.sub", lhs: length, rhs: to, result: room, resultType: F64 },
+      b.intrinsic(instr, "math.min", [range.count, room], count),
+      { kind: "binary", op: "f64.add", lhs: range.from, rhs: count, result: last, resultType: F64 },
     ] satisfies IrInstr[],
   };
 }

@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { AllocSiteId, IrClosureSignature, IrInstr, IrInstrCall, IrType, IrValueId } from "../core/nodes.js";
+import type { AllocSiteId, IrClosureSignature, IrInstrCall, IrType, IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
+import { NATIVE_INTRINSIC_SELECTORS } from "../../runtime/contracts/native-realm-catalog.js";
+import { constructorOwnMisses } from "../../runtime/contracts/realm-own-misses.js";
 import { preparedAllocationSites } from "./prepared-allocations.js";
 import {
   FRESH_RECORD_VALUES,
@@ -9,7 +11,8 @@ import {
   type FreshRecordInitializer,
 } from "../../shared/contracts/ordinary-record-layout.js";
 import { freshOrdinaryRecordSlots } from "./fresh-ordinary-record-plan.js";
-import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
+import { takesIndex } from "../../shared/contracts/index-operations.js";
+import { createsObject, irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { WHOLE_KEY_LIST_CONTRACTS, type OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
 import {
@@ -46,6 +49,8 @@ export interface NativeObjectAccessUse {
   readonly selector?: number;
   /** Direct realm intrinsic receiver of a potential `prototype` read or a constant write/delete of it. */
   readonly receiverIntrinsicSelector?: number;
+  /** (#8812) The constructors a lookup of the constant key on the realm constructor the source names passes over. */
+  readonly ownMisses?: readonly string[];
 }
 export interface NativeObjectGetterDemand {
   readonly getOccurrence: number;
@@ -233,16 +238,6 @@ function pairOperations(
         "parameter map position changed across projection",
       );
     }
-    if (row.feature === "js.object.has-resolved") {
-      const hasValueOfKey = (call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Definition>): boolean => {
-        const key = nativeValueOriginal(call.args[1]!, definitions, () =>
-          fail("cyclic resolved presence key"),
-        )?.instruction;
-        return key?.kind === "string.const" && key.value === "valueOf";
-      };
-      if (!hasValueOfKey(original.call, semanticDefs) || !hasValueOfKey(row.call, projectedDefs))
-        fail("resolved HasProperty needs its exact valueOf key");
-    }
     if (row.feature === SHARED_RECORD_INITIALIZER || row.feature === DISTINCT_RECORD_INITIALIZER) {
       same(
         requireFreshRecordKeys(original.call, semanticDefs, row.feature),
@@ -330,6 +325,12 @@ function getterAllocation(
   };
 }
 
+/** The operand of a [[Get]] that is the `this` of a getter it calls. */
+const GET_RECEIVER: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, number>>> = {
+  "js.object.get": 2,
+  "js.object.get-index": 0,
+};
+
 function calculate(demands: NativeStringValueDemands) {
   const uses: NativeObjectAccessUse[] = [],
     getters: NativeObjectGetterDemand[] = [],
@@ -358,9 +359,7 @@ function calculate(demands: NativeStringValueDemands) {
     const gap = (detail: string) => gaps.push({ occurrence, unitId, detail });
     const mismatch = nativeAsyncCallMismatch(call, declaration, types);
     if (mismatch) fail("ordinary callable differs from canonical declaration: " + mismatch);
-    const creation = feature.startsWith("js.object.create-")
-      ? { instruction: call, occurrence }
-      : original(call.args[0]!, definitions);
+    const creation = createsObject(feature) ? { instruction: call, occurrence } : original(call.args[0]!, definitions);
     const creationOccurrence = createFeature(creation) ? creation!.occurrence : undefined;
     if (creationOccurrence === undefined)
       gap("receiver needs its actual ordinary creation/alias provenance (slots and external flows are unresolved)");
@@ -376,7 +375,8 @@ function calculate(demands: NativeStringValueDemands) {
         fail("accessor descriptor has no explicit getter/setter presence");
     }
     let constantKey: string | undefined;
-    if (!feature.startsWith("js.object.create-")) {
+    // An element index is its own canonical key.
+    if (!createsObject(feature) && !takesIndex(feature)) {
       const binding = feature === "js.object.global-binding-object";
       const key = original(call.args[binding ? 0 : 1]!, definitions)?.instruction;
       if (binding && key?.kind !== "string.const") fail("global binding key requires a literal name");
@@ -391,14 +391,21 @@ function calculate(demands: NativeStringValueDemands) {
     }
     const selector = selectorOf(call, definitions);
     const receiver = creation?.instruction;
-    const receiverIntrinsicSelector =
-      (WHOLE_KEY_LIST_CONTRACTS.includes(feature) ||
-        (constantKey === "prototype" && (feature === "js.object.set" || feature === "js.object.delete")) ||
-        ((constantKey === "prototype" || constantKey === undefined) &&
-          (feature === "js.object.get" || feature === "js.object.own-descriptor"))) &&
+    const receiverSelector =
       receiver?.kind === "call" &&
       irOrdinaryObjectCallableDeclaration(receiver.target)?.feature === "js.object.intrinsic"
         ? selectorOf(receiver, definitions)
+        : undefined;
+    const ownMisses =
+      receiverSelector === undefined || constantKey === undefined
+        ? undefined
+        : constructorOwnMisses(NATIVE_INTRINSIC_SELECTORS[receiverSelector]!, constantKey);
+    const receiverIntrinsicSelector =
+      WHOLE_KEY_LIST_CONTRACTS.includes(feature) ||
+      (constantKey === "prototype" && (feature === "js.object.set" || feature === "js.object.delete")) ||
+      ((constantKey === "prototype" || constantKey === undefined) &&
+        (feature === "js.object.get" || feature === "js.object.own-descriptor"))
+        ? receiverSelector
         : undefined;
     uses.push({
       occurrence,
@@ -410,6 +417,7 @@ function calculate(demands: NativeStringValueDemands) {
       ...(constantKey === undefined ? {} : { constantKey }),
       ...(selector === undefined ? {} : { selector }),
       ...(receiverIntrinsicSelector === undefined ? {} : { receiverIntrinsicSelector }),
+      ...(ownMisses?.length ? { ownMisses } : {}),
     });
   }
   const descriptorsByOwner = new Map<IrUnitId, (NativeObjectAccessUse & { creationOccurrence: number })[]>();
@@ -420,7 +428,8 @@ function calculate(demands: NativeStringValueDemands) {
     descriptorsByOwner.set(descriptor.ownerUnitId, items);
   }
   for (const use of uses) {
-    if (use.feature !== "js.object.get" || use.creationOccurrence === undefined) continue;
+    const receiver = GET_RECEIVER[use.feature];
+    if (receiver === undefined || use.creationOccurrence === undefined) continue;
     const call = demands.occurrences[use.occurrence]!.instruction as IrInstrCall;
     const { definitions } = ownerData.get(use.ownerUnitId)!;
     const roots = new Set<number>();
@@ -453,7 +462,7 @@ function calculate(demands: NativeStringValueDemands) {
       getters.push({
         getOccurrence: use.occurrence,
         ownerUnitId: use.ownerUnitId,
-        receiver: call.args[2]!,
+        receiver: call.args[receiver]!,
         creationOccurrence: descriptor.creationOccurrence,
         definitionOccurrence: descriptor.occurrence,
         getterValue,

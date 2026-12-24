@@ -59,14 +59,12 @@ export function preparedModuleInitPopulations(
 
 /**
  * (#8093) `export default <expression>` (not TypeScript's `export =`) the module-init can evaluate: one that defines no
- * function or class (identity owns their code under the statement's own support unit, not under the module-init) and
- * awaits nothing (the module-init has no top-level await).
+ * function or class (identity owns their code under the statement's own support unit, not under the module-init).
  */
 export function isModuleInitDefaultExport(statement: ts.Statement): statement is ts.ExportAssignment {
   const outsideModuleInit = (node: ts.Node): boolean =>
     ts.isFunctionLike(node) ||
     ts.isClassLike(node) ||
-    ts.isAwaitExpression(node) ||
     ts.forEachChild(node, (child) => outsideModuleInit(child) || undefined) === true;
   return ts.isExportAssignment(statement) && !statement.isExportEquals && !outsideModuleInit(statement.expression);
 }
@@ -119,14 +117,18 @@ export function sourceOwnsModuleInitUnit(sourceFile: ts.SourceFile): boolean {
 }
 
 /** Build the shared void function shape assessed by selection and lowered by integration. */
-export function makeModuleInitSynthetic(population: readonly ts.Statement[]): ts.FunctionDeclaration {
+export const makeModuleInitSynthetic = (population: readonly ts.Statement[]): ts.FunctionDeclaration =>
+  makeUnitSynthetic(MODULE_INIT_UNIT_NAME, population);
+
+/** The void function without parameters a unit is lowered from that is the code of no source function. */
+export function makeUnitSynthetic(name: string, statements: readonly ts.Statement[]): ts.FunctionDeclaration {
   return ts.factory.createFunctionDeclaration(
     /* modifiers */ undefined,
     /* asteriskToken */ undefined,
-    MODULE_INIT_UNIT_NAME,
+    name,
     /* typeParameters */ undefined,
     /* parameters */ [],
     /* type */ undefined,
-    ts.factory.createBlock([...population], /* multiLine */ true),
+    ts.factory.createBlock([...statements], /* multiLine */ true),
   );
 }

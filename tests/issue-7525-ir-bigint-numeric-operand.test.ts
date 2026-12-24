@@ -106,7 +106,7 @@ describe("#7525 — the host-free IR refuses a BigInt operand of a dynamic numer
   });
 });
 
-describe("#7525 — the Prepared path refuses the same operators by name", () => {
+describe("#7525 — the Prepared path computes these operators", () => {
   const options = (): Test262CompileOptions =>
     ({
       wholeProgram: Object.freeze({ kind: "prepared-program-required" as const, version: 1 as const }),
@@ -119,21 +119,25 @@ describe("#7525 — the Prepared path refuses the same operators by name", () =>
       allowJs: true,
     }) as Test262CompileOptions;
 
+  // (#8378) Unary `+` is no longer refused either: ToNumber of a BigInt throws its TypeError at run time. The checker
+  // still reports `+t` on a bigint (TS2736), which is not the compiler's refusal.
+  it("no longer refuses unary + on a narrowed BigInt", async () => {
+    const source = 'function f(t) { if (typeof t === "bigint") return typeof +t; return "o"; }';
+    const result = await compilePrepared(source, options(), undefined, "refuse");
+    expect(result.errors.map((error) => error.code)).not.toContain("operand-coercion-unsupported");
+  });
+
+  // (#8349, #8377) The operators of BigInts are the legalization's exact arithmetic.
   it.each([
-    ["unary -", 'function f(t) { if (typeof t === "bigint") return typeof -t; return "o"; }'],
     [
-      "binary *",
-      'function f(t, u) { if (typeof t === "bigint" && typeof u === "bigint") return typeof (t * u); return "o"; }',
-    ],
-    [
-      "binary **",
+      "binary ** on narrowed BigInts",
       'function f(t, u) { if (typeof t === "bigint" && typeof u === "bigint") return typeof (t ** u); return "o"; }',
     ],
-    ["++", 'function f(t) { if (typeof t === "bigint") { t++; return typeof t; } return "o"; }'],
+    ["++ on a narrowed BigInt", 'function f(t) { if (typeof t === "bigint") { t++; return typeof t; } return "o"; }'],
     ...["*=", "**=", "+=", "-=", "<<="].map(
       (op) =>
         [
-          `${op}`,
+          `${op} on narrowed BigInts`,
           `function f(t, u) { if (typeof t === "bigint" && typeof u === "bigint") { t ${op} u; return typeof t; } return "o"; }`,
         ] as const,
     ),
@@ -145,21 +149,17 @@ describe("#7525 — the Prepared path refuses the same operators by name", () =>
       "*= into a dynamic member",
       'function f(o, u) { if (typeof u === "bigint") { o.x *= u; return typeof o.x; } return "o"; }',
     ],
-  ])("%s on a narrowed BigInt", async (_, source) => {
-    const result = await compilePrepared(source, options(), undefined, "refuse");
-    expect(result.success).toBe(false);
-    expect(result.errors.map((error) => [error.code, error.message])).toEqual([
-      ["operand-coercion-unsupported", expect.stringContaining("dynamic numeric operator on a BigInt operand")],
-    ]);
-  });
-
-  it.each([
-    ["unary -", 'function f(t) { if (typeof t === "number") return typeof -t; return "o"; }'],
+    ["unary - on a narrowed BigInt", 'function f(t) { if (typeof t === "bigint") return typeof -t; return "o"; }'],
     [
-      "*=",
+      "binary * on narrowed BigInts",
+      'function f(t, u) { if (typeof t === "bigint" && typeof u === "bigint") return typeof (t * u); return "o"; }',
+    ],
+    ["unary - on a narrowed number", 'function f(t) { if (typeof t === "number") return typeof -t; return "o"; }'],
+    [
+      "*= on narrowed numbers",
       'function f(t, u) { if (typeof t === "number" && typeof u === "number") { t *= u; return typeof t; } return "o"; }',
     ],
-  ])("still compiles %s on a narrowed number", async (_, source) => {
+  ])("compiles %s", async (_, source) => {
     const result = await compilePrepared(source, options(), undefined, "refuse");
     expect(result.errors).toEqual([]);
     expect(result.success).toBe(true);

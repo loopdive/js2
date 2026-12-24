@@ -2,9 +2,9 @@
 /**
  * (#8167) A derived class's [[Construct]] on the Prepared path (§10.2.2 with [[ConstructorKind]] derived): its
  * function object's trampoline (`function-declaration-values.ts`) holds the class's heritage, read once at its
- * definition (`class-values.ts`), as its one capture. The constructor's [[Prototype]] is linked to the same value
- * (`__ir_class_heritage`), and the realm makes no source closure's [[Prototype]] writable, so the capture is
- * GetSuperConstructor's answer (§13.3.7.2).
+ * definition (`class-values.ts`), as its first capture; the second is (#8356) the class's record, where it has one. The
+ * constructor's [[Prototype]] is linked to the heritage too (`__ir_class_heritage`), and the realm makes no source
+ * closure's [[Prototype]] writable, so the capture is GetSuperConstructor's answer (§13.3.7.2).
  *
  * `new` makes the new object from new.target's `prototype` before the trampoline runs (`dynamicConstruct`), the one
  * OrdinaryCreateFromConstructor the base of the chain would make; `super(…)` hands it and new.target to the parent's
@@ -27,10 +27,15 @@ import {
   irClosureVectorReference,
 } from "../core/closure-invocation-callables.js";
 import { throwRealmError } from "../functions/function-object-lowering.js";
+import { hasSpreadArgument } from "../functions/counted-arguments.js";
+import { spreadArgumentList } from "../functions/spread-arguments.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import { emitRecord, recordSlot, setRecordSlot } from "../objects/realm-record.js";
+import { isDerivedConstructor } from "../../shared/class-syntax.js";
+import { instanceInitializerName, runInitializer } from "./class-initializer-units.js";
+import { classRecordName } from "./class-record.js";
+import type { ClassValueResolver } from "./class-values.js";
 import { DERIVED_RESULT_HELPER, SUPER_CONSTRUCT_HELPER } from "../program/dynamic-realm-calls.js";
 
 const DYNAMIC: IrType = irDynamic();
@@ -39,12 +44,13 @@ const NUMBER = irVal({ kind: "f64" });
 
 /**
  * The scope names of a derived constructor's frame: its heritage, the object `new` made, its new.target, and the record
- * of its `this` binding, a null-prototype object the realm holds and no code reads but this module's.
+ * of its `this` binding (`realm-record.ts`).
  */
 const HERITAGE = "super";
 const NEW_OBJECT = "super.object";
 const FRAME_TARGET = "super.new.target";
 const THIS_RECORD = "super.this";
+const THIS_SLOT = "this";
 
 /** The frame in order: each entry's scope name and its parameter's. */
 const FRAME = [
@@ -53,17 +59,6 @@ const FRAME = [
   [FRAME_TARGET, "__new_target"],
   [THIS_RECORD, "__this"],
 ] as const;
-
-/** The expression of a class's `extends` clause without its parentheses, `null` included; none for a base class. */
-export function classHeritage(node: ts.ClassLikeDeclaration): ts.Expression | undefined {
-  const heritage = node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
-  return heritage && skipOuterExpressions(heritage.expression);
-}
-
-/** A derived class's explicit `constructor`, whose unit leads with the derived frame. */
-export function isDerivedConstructor(fn: ts.Node): fn is ts.ConstructorDeclaration {
-  return ts.isConstructorDeclaration(fn) && ts.isClassLike(fn.parent) && classHeritage(fn.parent) !== undefined;
-}
 
 /** The part of a member unit's contract {@link isDerivedConstructor} decides: the frame, and a result always. */
 export function derivedConstructorContract(fn: ts.Node): { readonly leadingDerivedFrame?: true } {
@@ -90,17 +85,9 @@ export const derivedFrameParameters = (builder: IrFunctionBuilder) =>
 /** The record of a derived constructor's `this` binding, where `scope` is a derived constructor's. */
 export const derivedThisRecord = (scope: FrameScope): IrValueId | undefined => scope.get(THIS_RECORD)?.value;
 
-const thisKey = (builder: IrFunctionBuilder) => builder.emitCoerceToExternref(builder.emitStringConst("this"));
-
-/** The bound `this` of a record, `undefined` while unbound. */
-function boundThis(builder: IrFunctionBuilder, record: IrValueId): IrValueId {
-  const carrier = builder.emitCoerceToExternref(record);
-  return builder.emitCall(irIntrinsicFuncRef("js.object.get"), [carrier, thisKey(builder), carrier], DYNAMIC)!;
-}
-
 /** ResolveThisBinding of a derived constructor (§9.1.1.3.4): a ReferenceError while `super(…)` has not run. */
 export function derivedThisRead(builder: IrFunctionBuilder, record: IrValueId): IrValueId {
-  const value = boundThis(builder, record);
+  const value = recordSlot(builder, record, THIS_SLOT);
   throwReferenceErrorIf(
     builder,
     value,
@@ -110,28 +97,41 @@ export function derivedThisRead(builder: IrFunctionBuilder, record: IrValueId): 
   return value;
 }
 
-type FrameScope = ReadonlyMap<string, { readonly kind: string; readonly value?: IrValueId }>;
+export type FrameScope = ReadonlyMap<string, { readonly kind: string; readonly value?: IrValueId }>;
+
+interface DerivedConstructorHost {
+  readonly builder: IrFunctionBuilder;
+  readonly scope: FrameScope;
+  readonly resolver?: ClassValueResolver;
+}
 
 /**
  * `super(…args)` in a derived constructor (§13.3.7.1): the arguments in order, then the parent's [[Construct]] of the
- * new object, then BindThisValue, a ReferenceError where `this` is already bound. Its value is the bound `this`.
- * Undefined outside a derived constructor's frame.
+ * new object, then BindThisValue, a ReferenceError where `this` is already bound, then (#8336) the class's instance
+ * fields on it (step 12). Its value is the bound `this`. Undefined outside a derived constructor's frame.
  */
 export function derivedSuperCall(
   expr: ts.CallExpression,
-  scope: FrameScope,
-  builder: IrFunctionBuilder,
+  { builder, scope, resolver }: DerivedConstructorHost,
   lowerArgument: (argument: ts.Expression) => IrValueId,
 ): IrValueId | undefined {
   const frame = FRAME.map(([name]) => scope.get(name)?.value);
   if (frame.includes(undefined)) return undefined;
   const [heritage, object, newTarget, record] = frame as [IrValueId, IrValueId, IrValueId, IrValueId];
-  const args = expr.arguments.map((argument) => builder.emitCoerceToExternref(lowerArgument(argument)));
-  const value = superConstruct(builder, [heritage, object, newTarget, argumentVector(builder, args)]);
-  throwReferenceErrorIf(builder, boundThis(builder, record), "bound", "Super constructor may only be called once");
-  const flags = builder.emitConst({ kind: "f64", value: FULL_DATA_DESCRIPTOR }, NUMBER);
-  const [target, bound] = [record, value].map((each) => builder.emitCoerceToExternref(each));
-  builder.emitCall(irIntrinsicFuncRef("js.object.define-data"), [target!, thisKey(builder), bound!, flags], null);
+  const args = hasSpreadArgument(expr)
+    ? spreadArgumentList(builder, expr.arguments, lowerArgument)
+    : argumentVector(
+        builder,
+        expr.arguments.map((argument) => builder.emitCoerceToExternref(lowerArgument(argument))),
+      );
+  const value = superConstruct(builder, [heritage, object, newTarget, args]);
+  const bound = recordSlot(builder, record, THIS_SLOT);
+  throwReferenceErrorIf(builder, bound, "bound", "Super constructor may only be called once");
+  setRecordSlot(builder, record, THIS_SLOT, value);
+  const node = ts.findAncestor(expr, ts.isClassLike)!;
+  const initializer =
+    resolver!.sourceCallableUnit!(node).initializers?.instance ?? scope.get(instanceInitializerName(node))?.value;
+  if (initializer !== undefined) runInitializer(builder, initializer, value, scope.get(classRecordName(node))?.value);
   return value;
 }
 
@@ -146,7 +146,7 @@ export function derivedConstruction(
   call: (frame: readonly IrValueId[]) => IrValueId,
 ): IrValueId {
   const object = builder.emitDynCurrentThis(true);
-  const record = builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], DYNAMIC)!;
+  const record = emitRecord(builder);
   const result = call([heritage, object, newTarget, record]);
   const checked = builder.emitCall(irRuntimeFuncRef(DERIVED_RESULT_HELPER), [result], DYNAMIC)!;
   return builder.emitIfElseValue(

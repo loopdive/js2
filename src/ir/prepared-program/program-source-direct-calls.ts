@@ -6,16 +6,20 @@
  * unit's context, so a call of a named declaration needs the same plan inside and outside the unit body.
  *
  * A receiver-reading declaration with a prepared function home uses its value.
- * The dispatcher supplies undefined for a bare name call and restores its own call state.
+ * The dispatcher supplies undefined for a bare name call and restores its own call state. (#8532) So does a call whose
+ * arguments are counted at run time (`hasCountedArguments`); without a home its lowering refuses in the calling unit.
  */
+import { isInitializerElement } from "../../shared/class-syntax.js";
 import { ts } from "../../ts-api.js";
 import { preparedIrProgramCallableResults } from "../program-callable-contract.js";
+import { hasCountedArguments } from "../functions/counted-arguments.js";
 import { someReturnedValue } from "../functions/function-returns.js";
 import type { IrFunction } from "../core/nodes.js";
 import { irDynamic, type IrType } from "../core/types.js";
 import type { IrDirectCallSignature, IrDirectCallLoweringPlan } from "../ast-lowering-plans.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
-import { isClassMemberDeclaration, type ClassMemberDeclaration } from "../classes/class-values.js";
+import { isClassMemberDeclaration } from "../classes/class-values.js";
+import { classInitializerCode, classInitializerOf } from "../classes/class-initializer-units.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import {
   makeIrIdentityImportedFunctionResolver,
@@ -80,18 +84,20 @@ export function prepareSourceDirectCalls(
   const directCalls = new Map<ts.CallExpression, IrDirectCallLoweringPlan>();
   const { codeStrictness } = contracts;
   const declarationValues = new Set(contracts.declarationValues);
-  const requiresBindingCall = (unitId: IrUnitId): boolean => {
+  const requiresBindingCall = (unitId: IrUnitId, call: ts.CallExpression): boolean => {
     const declaration = identity.declarationByUnitId.get(unitId);
     return (
       declaration !== undefined &&
       ts.isFunctionDeclaration(declaration) &&
       declaration.name !== undefined &&
       (callReadsBinding(checker, declaration) ||
-        (declarationValues.has(declaration) && codeStrictness(declaration).ambientThisStrict !== undefined))
+        (declarationValues.has(declaration) &&
+          (codeStrictness(declaration).ambientThisStrict !== undefined ||
+            (ts.isIdentifier(call.expression) && !hasCountedArguments(call)))))
     );
   };
   for (const use of uses) {
-    if (requiresBindingCall(use.targetUnitId)) continue;
+    if (requiresBindingCall(use.targetUnitId, use.node)) continue;
     diagnostic.active = use.ownerUnitId;
     const signature = signatures.get(use.targetUnitId);
     const target = identity.terminalByUnitId.get(use.targetUnitId);
@@ -112,7 +118,7 @@ export function prepareSourceDirectCalls(
       : ts.isPropertyAccessExpression(callee)
         ? resolveNamespaceMemberFunctionTarget(moduleExports, identity, callee)
         : undefined;
-    if (!target || requiresBindingCall(target.targetUnitId)) return;
+    if (!target || requiresBindingCall(target.targetUnitId, call)) return;
     const signature = signatures.get(target.targetUnitId);
     if (!signature) unsupported(`startup call ${target.targetUnitId} has no complete declared contract`);
     directCalls.set(call, {
@@ -124,13 +130,16 @@ export function prepareSourceDirectCalls(
   /** `inClosure`: the node lies in a closure of the unit, whose calls the call graph does not plan. */
   const visit = (ownerUnitId: IrUnitId, node: ts.Node, inClosure: boolean): void => {
     if (ts.isFunctionDeclaration(node) && node.parent.kind === ts.SyntaxKind.SourceFile) return;
-    // (#7961) A class member that is a unit is planned under that unit (below), not the code its class is defined in;
+    // (#7961) The code of a class element that another terminal unit runs, a member (its own), (#8336) a field's
+    // initializer or (#8760) a static block, is planned under that unit (below), not the code its class is defined in;
     // (#8159) its computed key is that code's, which evaluates it.
-    const memberUnitId = isClassMemberDeclaration(node) ? identity.unitIdByDeclaration.get(node) : undefined;
-    if (memberUnitId !== undefined && identity.terminalByUnitId.has(memberUnitId)) {
-      const { name } = node as ClassMemberDeclaration;
-      if (name && ts.isComputedPropertyName(name)) visit(ownerUnitId, name, inClosure);
-      return;
+    if (isClassMemberDeclaration(node) || isInitializerElement(node)) {
+      const codeUnitId = identity.unitIdByDeclaration.get(node);
+      const owner = codeUnitId && identity.unitByUnitId.get(codeUnitId)!.terminalOwnerId;
+      if (owner && owner !== ownerUnitId) {
+        if (node.name && ts.isComputedPropertyName(node.name)) visit(ownerUnitId, node.name, inClosure);
+        return;
+      }
     }
     const closure = inClosure || ts.isFunctionLike(node);
     if (closure && ts.isCallExpression(node)) plan(ownerUnitId, node);
@@ -144,6 +153,12 @@ export function prepareSourceDirectCalls(
   }
   for (const unit of identity.inventory.terminalUnits) {
     const declaration = identity.declarationByUnitId.get(unit.id);
+    const initializer = classInitializerOf(identity, unit);
+    if (initializer) {
+      diagnostic.active = unit.id;
+      for (const code of classInitializerCode(initializer)) visit(unit.id, code, true);
+      continue;
+    }
     // (#7840) The call graph plans no call in a class member's body: every call by name there is planned here.
     const member = isClassMemberDeclaration(declaration);
     if (unit.kind === "module-init" || !declaration || !(ts.isFunctionDeclaration(declaration) || member)) continue;

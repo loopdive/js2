@@ -11,8 +11,7 @@ import {
   OBJECT_FAMILY_ROOT_KEYS,
   OBJECT_PROTOTYPE_ID,
   objectPrototypeMethodId,
-  WRAPPER_OF_PRIMITIVE,
-  FAMILY_PRIMITIVES,
+  OBJECT_OF_PRIMITIVE,
   isFamilyPrimitive,
   primitivePrototypeMethod,
   realmStringKeys,
@@ -30,11 +29,8 @@ type PrimitiveBases = Pick<MemberAccessBuilders, "objects" | "root">;
 
 /** (#7561) The wrapper prototype a primitive of `kind` reads through, where the program can obtain it. */
 export function heldPrototype(b: Pick<PrimitiveBases, "objects">, kind: CarrierKind): string | undefined {
-  const wrapper = WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE];
-  if (wrapper !== undefined) return b.objects.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
-  return isFamilyPrimitive(kind) && b.objects.familyPrototypes.has(kind)
-    ? FAMILY_PRIMITIVES[kind].prototype
-    : undefined;
+  const wrapper = OBJECT_OF_PRIMITIVE[kind as keyof typeof OBJECT_OF_PRIMITIVE];
+  return b.objects.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
 }
 
 /**
@@ -72,8 +68,11 @@ interface PropertyGet {
   readonly prototype?: string;
 }
 
-/** An own property shadows a root accessor. Only [[Get]] invokes a user-defined getter. */
-export function readOwnBeforeAccessor(
+/**
+ * A [[Get]] of `key` for `recv`'s own property, which shadows an inherited one the realm lacks (`Object.prototype`'s
+ * accessor, (#8812) `Function.prototype`'s `valueOf`); `missing` without one. [[Get]] invokes a user-defined getter.
+ */
+export function readOwnBeforeInherited(
   b: MemberAccessBuilders,
   recv: IrValueId,
   key: IrValueId,

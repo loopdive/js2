@@ -9,10 +9,17 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { arrayLikeItems } from "./dynamic-array-like.js";
 import { asyncGeneratorMethod } from "./dynamic-async-generators.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { byIterableKind, symbolMethodOf, syncIterationOf, type IteratedFamily } from "./dynamic-for-of.js";
+import {
+  byIterableKind,
+  iteratorMethodOf,
+  notIterable,
+  symbolMethodOf,
+  type IteratedFamily,
+} from "./dynamic-for-of.js";
 import { doneResult } from "./dynamic-generators.js";
 import { readSlot, writeSlot } from "./dynamic-index-loop.js";
 import {
@@ -39,7 +46,7 @@ import {
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { operand } from "./dynamic-realm-calls.js";
 import { I32, i32Const, type Arm } from "./dynamic-value-chains.js";
-import { holdsFamily } from "./dynamic-value-kinds.js";
+import { holdsFamily, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanOf, carried, statementIf } from "./dynamic-value-types.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
@@ -51,8 +58,12 @@ function asyncIteratorOf(b: ObjectStaticBuilders, instr: IrInstr, iterable: IrVa
   return builtinMethodChain(b, holdsFamily(b.program, "asyncGenerator") ? [own] : [], called, CARRIER);
 }
 
-/** `IR_DYN_ASYNC_ITERATOR_OPEN(iterable)`: GetIterator(`iterable`, async) (§7.4.4). */
-export const dynamicAsyncIteratorOpen = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+/** GetIterator(`iterable`, async) (§7.4.4), where an `iterable` with neither method is `lacking`. */
+const openAsyncIterator = (
+  b: ObjectStaticBuilders,
+  instr: Call,
+  lacking: (iterable: IrValueId, kind: CarrierKind) => Arm,
+): IrInstr[] =>
   openIteration(b, instr, (iterable, opened) => {
     const slots = slotsOf(b, instr.result!);
     const openAsync =
@@ -68,21 +79,43 @@ export const dynamicAsyncIteratorOpen = (b: ObjectStaticBuilders, instr: Call): 
         ];
       };
     // Each branch that finds no method builds an arm of its own, with its own values.
-    const sync = syncIterationOf(b, instr, iterable, WHAT, opened);
+    const sync =
+      (kind: CarrierKind): Arm =>
+      (r) =>
+        iteratorMethodOf(b, instr, iterable, kind, WHAT, opened, lacking(iterable, kind))(r);
     return byIterableKind(b, instr, iterable, WHAT, (kind) =>
-      symbolMethodOf(b, instr, iterable, kind, WHAT, "asyncIterator", openAsync, (r) => sync(kind)(r)),
+      symbolMethodOf(b, instr, iterable, kind, WHAT, "asyncIterator", openAsync, sync(kind)),
     )(instr.result!);
   });
 
+/** `IR_DYN_ASYNC_ITERATOR_OPEN(iterable)`: a value with neither method is GetIterator's TypeError. */
+export const dynamicAsyncIteratorOpen = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  openAsyncIterator(b, instr, () => notIterable(b, instr));
+
+/** (#8415) `IR_DYN_ASYNC_ITERATOR_OR_ARRAY_LIKE(items)`: a value with neither method is an array-like. */
+export const dynamicAsyncIteratorOrArrayLike = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  openAsyncIterator(b, instr, (items, kind) => (r) => [
+    ...writeConst(b, slotsOf(b, instr.result!).family, (code) => i32Const(FAMILY_CODES.arrayLike, code)),
+    ...arrayLikeItems(b, instr, items, kind, WHAT)(r),
+  ]);
+
+/** Whether the iteration `instr` asks about has the family `family`. */
+const isFamily =
+  (family: keyof typeof FAMILY_CODES) =>
+  (b: ObjectStaticBuilders, instr: Call): IrInstr[] => {
+    const [current, code] = [b.fresh(), b.fresh()];
+    return [
+      readSlot(slotsOf(b, instr.args[0]!).family, current, I32),
+      i32Const(FAMILY_CODES[family], code),
+      booleanOf("i32.eq", current, code, instr.result!),
+    ];
+  };
+
 /** `IR_DYN_ASYNC_ITERATION(iteration)`: whether its iterator is an async one. */
-export function dynamicAsyncIteration(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
-  const [family, code] = [b.fresh(), b.fresh()];
-  return [
-    readSlot(slotsOf(b, instr.args[0]!).family, family, I32),
-    i32Const(FAMILY_CODES.async, code),
-    booleanOf("i32.eq", family, code, instr.result!),
-  ];
-}
+export const dynamicAsyncIteration = isFamily("async");
+
+/** (#8415) `IR_DYN_ITERATION_ARRAY_LIKE(iteration)`: whether the opened value was an array-like. */
+export const dynamicIterationArrayLike = isFamily("arrayLike");
 
 /** `IR_DYN_ITERATOR_LACKS_METHOD(iteration)`: whether the last call found no `throw` or `return`. */
 export const dynamicIteratorLacksMethod = (b: ObjectStaticBuilders, instr: Call): IrInstr[] => [

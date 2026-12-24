@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { I31_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import { SMALL_INTEGER, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -31,37 +30,37 @@ export function copyNumberSlots(original: readonly TypeDef[], copy: readonly Typ
   if (slots) registerNumberSlots(copy, slots);
 }
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const bit = (value: number): Instr => ({ op: "i32.const", value });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const bit = (value: number): PlainInstr => ({ op: "i32.const", value });
 
 /** Classify the immutable carrier without running coercion. The payload is
  * meaningful only on a hit. It preserves NaN, infinities and the sign of zero. */
-function projectionBody(box: number): Instr[] {
+function projectionBody(box: number): NeutralInstr[] {
   return [
     get(0),
-    { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+    { op: "object.is", type: SMALL_INTEGER },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         bit(1),
         get(0),
-        { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
-        { op: "i31.get_s" },
+        { op: "object.as", type: SMALL_INTEGER },
+        { op: "integer.unbox" },
         { op: "f64.convert_i32_s" },
         { op: "return" },
       ],
     },
     get(0),
-    { op: "ref.test", typeIdx: box },
+    { op: "object.is", type: box },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         bit(1),
         get(0),
-        { op: "ref.cast", typeIdx: box },
-        { op: "struct.get", typeIdx: box, fieldIdx: 0 },
+        { op: "object.as", type: box },
+        { op: "record.get", type: box, field: 0 },
         { op: "return" },
       ],
     },
@@ -70,7 +69,7 @@ function projectionBody(box: number): Instr[] {
   ];
 }
 
-export function numericProjection<M extends PhysicalModuleStorage>(original: M, closed: M) {
+export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>(original: M, closed: M) {
   const slots = slotsByTypes.get(original.types);
   if (!slots || closed.imports.length) return;
   const entries = indexPhysicalTypes(closed.types).entries;
@@ -111,17 +110,17 @@ export function numericProjection<M extends PhysicalModuleStorage>(original: M, 
   let needed = false;
   return {
     signature,
-    isBox: (op?: Instr) => canBox && slots.boxNumber !== undefined && call(op, slots.boxNumber),
-    isNumber: (op?: Instr) => call(op, slots.isNumber),
-    isUnbox: (op?: Instr) => call(op, slots.unboxNumber),
-    isPrimitiveTest: (op: Instr) =>
-      op.op === "ref.is_null" || (op.op === "call" && primitive.has(physicalFunctionIndex(closed, op.funcIdx))),
-    test: (): Instr => ({ op: "call", funcIdx: slots.isNumber }),
-    project: (): Instr => {
+    isBox: (op?: NeutralInstr) => canBox && slots.boxNumber !== undefined && call(op, slots.boxNumber),
+    isNumber: (op?: NeutralInstr) => call(op, slots.isNumber),
+    isUnbox: (op?: NeutralInstr) => call(op, slots.unboxNumber),
+    isPrimitiveTest: (op: NeutralInstr) =>
+      op.op === "object.is_null" || (op.op === "call" && primitive.has(physicalFunctionIndex(closed, op.funcIdx))),
+    test: (): PlainInstr => ({ op: "call", funcIdx: slots.isNumber }),
+    project: (): NeutralInstr => {
       needed = true;
       return { op: "call", funcIdx: target };
     },
-    finish(functions: WasmFunction[]): M {
+    finish(functions: WasmFunction<NeutralInstr>[]): M {
       if (!needed) return { ...closed, functions };
       const type: FuncTypeDef = {
         kind: "func",

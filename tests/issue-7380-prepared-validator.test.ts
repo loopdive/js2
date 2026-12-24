@@ -25,7 +25,10 @@ import { assertPreparedIrProgram } from "../src/ir/program/validation.js";
 import { verifyIrFunction } from "../src/ir/runtime/verify.js";
 import type { WasmModule } from "../src/ir/types.js";
 import { preparedValidationEnabled } from "../src/shared/contracts/prepared-validation.js";
+import type { Instr } from "../src/wasm/model/instructions.js";
+import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { assertPhysicalModule } from "../src/wasm/physical/validate-module.js";
+import { gcModule } from "./helpers/gc-module.js";
 
 // One program reaches every stage input the seeds change: a call (f), a source global (x), a runtime function
 // (`%` calls __fmod), an intrinsic with a provider (the thrown number is boxed).
@@ -101,9 +104,11 @@ const withoutProviders = (instr: IrInstr): IrInstr => {
 };
 const funcCount = (m: WasmModule) => m.imports.filter((row) => row.desc.kind === "func").length + m.functions.length;
 /** The module with an instruction placed in front of the startup body. */
-const withLeadingInstr = (instr: WasmModule["functions"][number]["body"][number], base = module): WasmModule => ({
+const withLeadingInstr = (instr: NeutralInstr, base = module): WasmModule => ({
   ...base,
-  functions: base.functions.map((fn) => (fn.name === "__module_init" ? { ...fn, body: [instr, ...fn.body] } : fn)),
+  functions: base.functions.map((fn) =>
+    fn.name === "__module_init" ? { ...fn, body: [instr as Instr, ...fn.body] } : fn,
+  ),
 });
 const fmodIndex = (): number =>
   funcCount(module) - module.functions.length + module.functions.findIndex((fn) => fn.name === "__fmod");
@@ -152,7 +157,12 @@ const seedWrongArguments = (): WasmModule =>
 /** The error codes the engine gate (stage 5) reports for the module's bytes. */
 const engineGate = (value: WasmModule): string[] => {
   const errors: CompileError[] = [];
-  gateEmittedModule(emitBinary(value), {}, errors, ts.createSourceFile("test.js", SOURCE, ts.ScriptTarget.Latest));
+  gateEmittedModule(
+    emitBinary(gcModule(value)),
+    {},
+    errors,
+    ts.createSourceFile("test.js", SOURCE, ts.ScriptTarget.Latest),
+  );
   return errors.map((error) => error.code ?? "");
 };
 
@@ -349,10 +359,17 @@ const SEEDS: readonly Seed[] = [
   },
   {
     stage: "4 physical module",
-    seed: "a ref.func of a function nothing declares",
+    seed: "a value of a function nothing declares",
     twin: () => stage4({ ...module }),
-    altered: () => stage4(withLeadingInstr({ op: "ref.func", funcIdx: fmodIndex() })),
+    altered: () => stage4(withLeadingInstr({ op: "function.value", function: fmodIndex() })),
     expected: /prepared validator \(physical module\): undeclared ref\.func target/,
+  },
+  {
+    stage: "4 physical module",
+    seed: "a field of a type past the last type",
+    twin: () => stage4({ ...module }),
+    altered: () => stage4(withLeadingInstr({ op: "record.get", type: 9999, field: 0 })),
+    expected: /prepared validator \(physical module\): unresolved type index 9999/,
   },
   {
     stage: "4 physical module",
@@ -472,7 +489,7 @@ describe("#7380 — the Prepared validator rejects one seeded defect per row and
     ["12", seed12, /function index out of range/],
     ["13", seed13, /global index out of range/],
   ])("stage 5: seed %s is refused by the binary emitter", (_name, seeded, expected) => {
-    expect(() => emitBinary(seeded())).toThrow(expected);
+    expect(() => emitBinary(gcModule(seeded()))).toThrow(expected);
   });
 
   it("stage 5: seed 15 emitted to bytes is an invalid-module error", () => {

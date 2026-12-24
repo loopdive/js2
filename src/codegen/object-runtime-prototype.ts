@@ -39,6 +39,7 @@ import {
   registerProtoLinkNatives,
 } from "./object-runtime-proxy-chain.js"; // (#6766)
 import { structProtoLinkOk } from "./object-model/struct-proto-link.js"; // (#7009)
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /**
  * (#5270 step 2) Name of the reserve-then-fill helper that answers the
@@ -991,7 +992,7 @@ export function buildObjectPrototypeHelpers(ctx: CodegenContext, s: ObjectProtot
         ...fnctorProtoLocal(ctx), // (#4643) local 5, appended: locals 2..4 keep their indices
         ...classInstanceProtoLocal(ctx), // (#6622) next slot after fnctorProtoLocal's
       ],
-      body,
+      neutralToGc(body),
     );
   }
 }

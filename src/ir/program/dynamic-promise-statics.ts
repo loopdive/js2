@@ -29,22 +29,22 @@ import {
 } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
-import { createDataElement, emptyArray } from "./dynamic-array-like.js";
+import { createDataProperty, emptyArray } from "./dynamic-array-like.js";
+import { forEachEnumerableOwn } from "./dynamic-copy-properties.js";
+import { createIndex } from "./dynamic-index-operations.js";
 import { aggregateError } from "./dynamic-error-constructors.js";
 import { forEachIterated } from "./dynamic-for-of.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { forEachEnumerableOwn } from "./dynamic-own-properties.js";
 import { callCapability, capabilityOf, invokeThen, newPromiseCapability } from "./dynamic-promise-capability.js";
 import type { PromiseAlgorithm } from "./dynamic-promise.js";
 import { promiseFunction, settlement } from "./dynamic-promise-jobs.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import {
   argumentOf,
   attempt,
   callbackCall,
   callSpliced,
-  createDataProperty,
   dataObject,
-  getNamed,
   operand,
   realmCall,
   typeErrorAnswer,
@@ -85,7 +85,7 @@ export function promiseResolve(
   result: IrValueId,
 ): IrInstr[] {
   const [state, none, isPromise, xCtor, same] = Array.from({ length: 5 }, b.fresh);
-  const read = getNamed(b, x, "constructor", xCtor);
+  const read = getNamedOf(b, x, "constructor", xCtor);
   const resolved: Arm = (r) => {
     const capability = b.fresh();
     return [
@@ -164,7 +164,7 @@ const tryCall: Algorithm = (b, { instr, receiver, args, argumentVector }, result
     capabilityOf(b, capability, field),
   );
   const settle = settlement(b, instr, resolve!.value, reject!.value);
-  const callable = b.holds(instr, callback.value, ["function"]);
+  const callable = b.callable(instr, callback.value);
   const call: Arm = (r) => {
     if (argumentVector === undefined)
       return callbackCall(b, instr, "Promise.try", callback.value, absent, args.slice(1), r);
@@ -227,7 +227,7 @@ interface Collection {
 /** An Array, by the Number of the element. */
 const LIST: Collection = {
   create: emptyArray,
-  define: createDataElement,
+  define: (_b, values, place, value) => [createIndex(values, place, value)],
   box: (b, instr, place, result) => b.intrinsic(instr, "js.number.box", [place], result),
   unbox: (b, instr, place, result) => b.intrinsic(instr, "js.number.unbox", [place], result),
 };
@@ -376,8 +376,8 @@ function combinator(name: CombinatorName): Algorithm {
   return (b, { instr, receiver: ctor, args }, result) => {
     const source = operand(b, instr, args[0]);
     const [capability, promiseResolve, values, one, boxed, remaining] = Array.from({ length: 6 }, b.fresh);
-    const read = getNamed(b, ctor, "resolve", promiseResolve);
-    const callable = b.holds(instr, promiseResolve, ["function"]);
+    const read = getNamedOf(b, ctor, "resolve", promiseResolve);
+    const callable = b.callable(instr, promiseResolve);
     const state = { values, capability, remaining };
     const done = (list: IrValueId): IrInstr[] => {
       if (name !== "any") return callCapability(b, instr, capability, "resolve", list);

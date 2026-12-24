@@ -1,21 +1,32 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7354 A1) The realm's Array exotic object (§10.4.2): an ordinary object of the realm carrying the `arrayExotic`
- * brand of its flags, whose index properties and `length` are ordinary own data properties of its property map. Every
- * get, has, own-key walk and descriptor read is therefore the ordinary object's; only [[DefineOwnProperty]] differs
- * (§10.4.2.1), and it is the one function {@link buildArrayDefineDefinition}, which every realm define of an array
- * goes through: the descriptor pack's boundary defines (DefinePropertyOrThrow: the array and object literals,
- * `Object.defineProperty` / `defineProperties` / `create`) and OrdinarySet (`js.object.set`, which answers its
- * boolean). The kernel's own seeding defines (a function's `length` / `name`, a family object's properties) never target
- * an array but %Array.prototype%, whose own `length` they create.
+ * brand of its flags, whose `length` is an own data property of its property map. (#8536) Its elements lie in a sequence
+ * as long as the array is dense (`dense-array-bodies.ts`), and are own properties of the map from then on. Every get,
+ * has, own-key walk and descriptor read is the ordinary object's; only [[DefineOwnProperty]] differs (§10.4.2.1), and it
+ * is the one function {@link buildArrayDefineDefinition}, which every realm define of an array goes through: the
+ * descriptor pack's boundary defines (DefinePropertyOrThrow: `Object.defineProperty` / `defineProperties` / `create`) and
+ * OrdinarySet (`js.object.set`, which answers its boolean). Only what the runtime itself makes and no program has seen
+ * yet is filled without it (`appendToFreshArray`). The kernel's own seeding defines (a function's `length` / `name`, a
+ * family object's properties) never target an array but %Array.prototype%, whose own `length` they create.
  */
+import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import { objectLength, type LengthConversion } from "./realm-array-length.js";
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { ifEmpty } from "./emit-idioms.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
 import {
-  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
-  asOrdinaryObject,
-  markBrand,
-} from "./ordinary-object-descriptor-common.js";
+  appendToFreshArray,
+  denseArrayField,
+  type DenseArrayTypes,
+  type FreshArrayAppend,
+  denseLocals,
+  LARGEST_DENSE_LENGTH,
+  newArray,
+  requireDense,
+  setDenseLength,
+} from "./dense-array-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
 import {
@@ -36,13 +47,13 @@ export const REALM_ARRAY_LITERALS = Object.freeze([
 ]);
 
 export interface RealmArrayOperands extends LengthConversion {
+  readonly dense: DenseArrayTypes & { readonly expose: FuncHandle; readonly append: FuncHandle };
   readonly objectTypeIdx: number;
   readonly entryTypeIdx: number;
   readonly mapTypeIdx: number;
   readonly boxedBooleanTypeIdx: number;
   /** Read %Array.prototype% after ensuring the realm has initialized. */
-  readonly readPrototype: readonly Instr[];
-  readonly createWithPrototype: FuncHandle;
+  readonly readPrototype: readonly NeutralInstr[];
   /** The storage's own-entry find `(object, key) -> entry`, and the kernel's DeleteOwn `(object, key) -> i32`. */
   readonly findOwn: FuncHandle;
   readonly deleteOwn: FuncHandle;
@@ -57,29 +68,26 @@ export interface RealmArrayOperands extends LengthConversion {
   readonly isNumber: FuncHandle;
   readonly anyValueTypeIdx: number;
   readonly anyStringTypeIdx: number;
-  readonly lengthKey: readonly Instr[];
+  readonly lengthKey: readonly NeutralInstr[];
   /** A thrown TypeError / RangeError whose message is a realm literal (`REALM_ARRAY_LITERALS`). */
-  readonly throwTypeError: (message: string) => Instr[];
-  readonly throwRangeError: (message: string) => Instr[];
+  readonly throwTypeError: (message: string) => NeutralInstr[];
+  readonly throwRangeError: (message: string) => NeutralInstr[];
 }
-type Definition = { locals: LocalDef[]; body: Instr[] };
+type Definition = { locals: LocalDef[]; body: NeutralInstr[] };
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const tee = (index: number): Instr => ({ op: "local.tee", index });
-const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
-const i32 = (value: number): Instr => ({ op: "i32.const", value });
-const f64 = (value: number): Instr => ({ op: "f64.const", value });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const tee = (index: number): PlainInstr => ({ op: "local.tee", index });
+const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
+const i32 = (value: number): PlainInstr => ({ op: "i32.const", value });
+const f64 = (value: number): PlainInstr => ({ op: "f64.const", value });
 const empty = { kind: "empty" } as const;
-
-/** Every field of a data descriptor present: writable, enumerable, configurable and value specified. */
-const WHOLE = flags.writableSpecified | flags.enumerableSpecified | flags.configurableSpecified | flags.hasValue;
 
 /**
  * The RangeError unless the f64 in `local` is an array length: ToUint32(n) = n, an integer in 0 .. 2^32 - 1; then
  * `local` holds ToUint32(n), which is +0 for -0.
  */
-function requireArrayLength(d: RealmArrayOperands, local: number): Instr[] {
+function requireArrayLength(d: RealmArrayOperands, local: number): NeutralInstr[] {
   return [
     get(local),
     f64(0),
@@ -104,27 +112,17 @@ function requireArrayLength(d: RealmArrayOperands, local: number): Instr[] {
 
 /**
  * `js.object.create-array(length) -> array`: ArrayCreate (§10.4.2.2) on %Array.prototype%, a `length` that is no array
- * length throwing the RangeError (`new Array(-1)`, `new Array(1.5)`). Its own `length` {writable, !enumerable,
- * !configurable} is created before the brand, so no hook runs.
+ * length throwing the RangeError (`new Array(-1)`, `new Array(1.5)`).
  */
 export function buildArrayCreateDefinition(d: RealmArrayOperands): Definition {
-  const array = 1;
   return {
-    locals: [{ name: "array", type: { kind: "externref" } }],
+    locals: [{ name: "lengthEntry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
     body: [
       ...requireArrayLength(d, 0),
-      ...d.readPrototype,
-      ...asOrdinaryObject(d.objectTypeIdx),
-      call(d.createWithPrototype),
-      tee(array),
-      ...d.lengthKey,
-      get(0),
-      call(d.boxNumber),
-      f64(flags.writable | WHOLE),
-      call(d.defineDataBody),
-      { op: "drop" },
-      ...markBrand(d.objectTypeIdx, [get(array)], flags.arrayExotic),
-      get(array),
+      ...newArray(
+        { ...d.dense, objectTypeIdx: d.objectTypeIdx, mapTypeIdx: d.mapTypeIdx },
+        { prototype: d.readPrototype, lengthKey: d.lengthKey, boxNumber: d.boxNumber, length: 0, entry: 1 },
+      ),
     ],
   };
 }
@@ -135,17 +133,17 @@ export function buildArrayCreateDefinition(d: RealmArrayOperands): Definition {
  */
 export function createArrayDataProperty(
   defineArray: FuncHandle,
-  array: readonly Instr[],
-  key: readonly Instr[],
-  value: readonly Instr[],
-): Instr[] {
+  array: readonly NeutralInstr[],
+  key: readonly NeutralInstr[],
+  value: readonly NeutralInstr[],
+): NeutralInstr[] {
   return [
     ...array,
     ...key,
     ...value,
-    { op: "ref.null.extern" },
-    { op: "ref.null.extern" },
-    f64(WHOLE | flags.writable | flags.enumerable | flags.configurable),
+    { op: "value.null" },
+    { op: "value.null" },
+    f64(FULL_DATA_DESCRIPTOR),
     i32(1),
     call(defineArray),
     { op: "drop" },
@@ -161,8 +159,7 @@ export function createArrayDataProperty(
 export function buildOwnKeyListDefinition(
   d: OwnKeyWalkOperands & {
     readonly createArray: FuncHandle;
-    readonly defineArray: FuncHandle;
-    readonly indexKey: FuncHandle;
+    readonly arrays: FreshArrayAppend;
     readonly anyStrTypeIdx: number;
     readonly sameValue: FuncHandle;
     /** The receivers whose own names the realm does not hold all of, each with (#7739) its row's named abort. */
@@ -170,16 +167,10 @@ export function buildOwnKeyListDefinition(
     readonly keys: "strings" | "enumerable-strings" | "symbols" | "all";
   },
 ): Definition {
-  const [keys, array, index, key, outputIndex, word] = [1, 2, 3, 4, 5, 6];
+  const [keys, array, index, key, word] = [1, 2, 3, 4, 5];
   const enumerableOnly = d.keys === "enumerable-strings";
-  const append: Instr[] = [
-    ...createArrayDataProperty(d.defineArray, [get(array)], [get(outputIndex), call(d.indexKey)], [get(key)]),
-    get(outputIndex),
-    i32(1),
-    { op: "i32.add" },
-    set(outputIndex),
-  ];
-  const enumerable: Instr[] = [
+  const append = appendToFreshArray(d.arrays, [get(array)], [get(key)]);
+  const enumerable: NeutralInstr[] = [
     get(word),
     i32(flags.enumerable),
     { op: "i32.and" },
@@ -191,7 +182,6 @@ export function buildOwnKeyListDefinition(
       { name: "array", type: { kind: "externref" } },
       { name: "index", type: { kind: "i32" } },
       { name: "key", type: { kind: "externref" } },
-      { name: "outputIndex", type: { kind: "i32" } },
       ...(enumerableOnly ? [{ name: "word", type: { kind: "i32" } as const }] : []),
     ],
     body: [
@@ -207,8 +197,8 @@ export function buildOwnKeyListDefinition(
           ? append
           : [
               get(key),
-              { op: "any.convert_extern" },
-              { op: "ref.test", typeIdx: d.anyStrTypeIdx },
+              { op: "value.to_object" },
+              { op: "object.is", type: d.anyStrTypeIdx },
               ...(d.keys === "symbols" ? [{ op: "i32.eqz" } as const] : []),
               { op: "if", blockType: empty, then: enumerableOnly ? enumerable : append },
             ],
@@ -240,26 +230,33 @@ const L = Object.freeze({
   candidate: 17,
   method: 18,
   answer: 19,
+  array: 20,
+  elements: 21,
 });
 
 /** The number the entry in `local` holds (an array's `length`). */
-const lengthOf = (d: RealmArrayOperands, local: number): Instr[] => [
+const lengthOf = (d: RealmArrayOperands, local: number): NeutralInstr[] => [
   get(local),
-  { op: "ref.as_non_null" },
-  { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.value },
-  { op: "extern.convert_any" },
+  { op: "object.non_null" },
+  { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.value },
+  { op: "value.from_object" },
   call(d.unboxNumber),
 ];
-const wordBits = (bits: number): Instr[] => [get(L.word), { op: "i32.trunc_f64_s" }, i32(bits), { op: "i32.and" }];
+const wordBits = (bits: number): NeutralInstr[] => [
+  get(L.word),
+  { op: "i32.trunc_f64_s" },
+  i32(bits),
+  { op: "i32.and" },
+];
 /** A rejected definition: the TypeError where the caller throws, else `false`. */
-const reject = (d: RealmArrayOperands): Instr[] => [
+const reject = (d: RealmArrayOperands): NeutralInstr[] => [
   get(L.throwing),
   { op: "if", blockType: empty, then: d.throwTypeError("Cannot redefine property: length") },
   i32(0),
   { op: "return" },
 ];
 /** The ordinary define of the call's own key and descriptor, data or accessor by the word's halves. */
-const ordinary = (d: RealmArrayOperands): Instr[] => [
+const ordinary = (d: RealmArrayOperands): NeutralInstr[] => [
   ...wordBits(flags.getterSpecified * 3),
   {
     op: "if",
@@ -269,7 +266,11 @@ const ordinary = (d: RealmArrayOperands): Instr[] => [
   },
 ];
 /** The ordinary define of `length` with the number `number` and the descriptor word `bits`. */
-const defineLength = (d: RealmArrayOperands, number: readonly Instr[], bits: readonly Instr[]): Instr[] => [
+const defineLength = (
+  d: RealmArrayOperands,
+  number: readonly NeutralInstr[],
+  bits: readonly NeutralInstr[],
+): NeutralInstr[] => [
   get(L.object),
   ...d.lengthKey,
   ...number,
@@ -279,13 +280,64 @@ const defineLength = (d: RealmArrayOperands, number: readonly Instr[], bits: rea
   { op: "drop" },
 ];
 
+/** The define has an answer without the table where the array is dense and the property its next element. */
+const defineElement = (d: RealmArrayOperands): NeutralInstr => ({
+  op: "block",
+  blockType: empty,
+  body: [
+    ...requireDense(d.dense, [get(L.obj)], L),
+    get(L.index),
+    get(L.array),
+    denseArrayField(d.dense, "size"),
+    { op: "i64.extend_i32_u" },
+    { op: "i64.eq" },
+    get(L.index),
+    { op: "i64.const", value: BigInt(LARGEST_DENSE_LENGTH) },
+    { op: "i64.lt_u" },
+    { op: "i32.and" },
+    get(L.word),
+    f64(FULL_DATA_DESCRIPTOR),
+    { op: "f64.eq" },
+    { op: "i32.and" },
+    ifEmpty<NeutralInstr>([
+      get(L.array),
+      { op: "object.non_null" },
+      get(L.value),
+      call(d.dense.append),
+      i32(1),
+      { op: "return" },
+    ]),
+    get(L.obj),
+    call(d.dense.expose),
+  ],
+});
+
+/** `length` gets a new value and keeps its attributes: a dense array stays one, up to its largest length. */
+const setLengthOfDense = (d: RealmArrayOperands): NeutralInstr => ({
+  op: "block",
+  blockType: empty,
+  body: [
+    ...requireDense(d.dense, [get(L.obj)], L),
+    get(L.word),
+    f64(flags.hasValue),
+    { op: "f64.eq" },
+    get(L.newLength),
+    f64(LARGEST_DENSE_LENGTH),
+    { op: "f64.le" },
+    { op: "i32.and" },
+    ifEmpty([...setDenseLength(d.dense, L, [get(L.newLength), { op: "i32.trunc_f64_u" }]), i32(1), { op: "return" }]),
+    get(L.obj),
+    call(d.dense.expose),
+  ],
+});
+
 /** Each live entry of the array's map whose key is an index at or above the new length, its index in `candidate`. */
-function eachIndexFromNewLength(d: RealmArrayOperands, visit: readonly Instr[]): Instr[] {
-  const indexed: Instr[] = [
+function eachIndexFromNewLength(d: RealmArrayOperands, visit: readonly NeutralInstr[]): NeutralInstr[] {
+  const indexed: NeutralInstr[] = [
     get(L.entry),
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.key },
-    { op: "extern.convert_any" },
+    { op: "object.non_null" },
+    { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.key },
+    { op: "value.from_object" },
     call(d.arrayIndex),
     tee(L.candidate),
     get(L.newLength),
@@ -295,7 +347,7 @@ function eachIndexFromNewLength(d: RealmArrayOperands, visit: readonly Instr[]):
   ];
   return [
     get(L.obj),
-    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.props },
+    { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.props },
     set(L.map),
     i32(0),
     set(L.cursor),
@@ -309,14 +361,14 @@ function eachIndexFromNewLength(d: RealmArrayOperands, visit: readonly Instr[]):
           body: [
             get(L.cursor),
             get(L.map),
-            { op: "array.len" },
+            { op: "sequence.length" },
             { op: "i32.ge_u" },
             { op: "br_if", depth: 1 },
             get(L.map),
             get(L.cursor),
-            { op: "array.get", typeIdx: d.mapTypeIdx },
+            { op: "sequence.get", type: d.mapTypeIdx },
             tee(L.entry),
-            { op: "ref.is_null" },
+            { op: "object.is_null" },
             { op: "i32.eqz" },
             {
               op: "if",
@@ -336,21 +388,21 @@ function eachIndexFromNewLength(d: RealmArrayOperands, visit: readonly Instr[]):
 }
 
 /** ToNumber of the value into `newLength`: a primitive number, string, Boolean, null or undefined. */
-function lengthToNumber(d: RealmArrayOperands): Instr[] {
+function lengthToNumber(d: RealmArrayOperands): NeutralInstr[] {
   const value = get(L.value);
-  const boolean: Instr[] = [
+  const boolean: NeutralInstr[] = [
     value,
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.boxedBooleanTypeIdx },
-    { op: "struct.get", typeIdx: d.boxedBooleanTypeIdx, fieldIdx: 0 },
+    { op: "value.to_object" },
+    { op: "object.as", type: d.boxedBooleanTypeIdx },
+    { op: "record.get", type: d.boxedBooleanTypeIdx, field: 0 },
     { op: "f64.convert_i32_u" },
     set(L.newLength),
   ];
-  const stringOrUndefined: Instr[] = [
+  const stringOrUndefined: NeutralInstr[] = [
     ...buildClosureUndefinedTest(L.value, d.anyValueTypeIdx),
     value,
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: d.anyStringTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.is", type: d.anyStringTypeIdx },
     { op: "i32.or" },
     { op: "i32.eqz" },
     { op: "if", blockType: empty, then: objectLength(d, L), else: [value, call(d.unboxNumber), set(L.newLength)] },
@@ -364,15 +416,15 @@ function lengthToNumber(d: RealmArrayOperands): Instr[] {
       then: [value, call(d.unboxNumber), set(L.newLength)],
       else: [
         value,
-        { op: "ref.is_null" },
+        { op: "object.is_null" },
         {
           op: "if",
           blockType: empty,
           then: [f64(0), set(L.newLength)],
           else: [
             value,
-            { op: "any.convert_extern" },
-            { op: "ref.test", typeIdx: d.boxedBooleanTypeIdx },
+            { op: "value.to_object" },
+            { op: "object.is", type: d.boxedBooleanTypeIdx },
             { op: "if", blockType: empty, then: boolean, else: stringOrUndefined },
           ],
         },
@@ -382,7 +434,7 @@ function lengthToNumber(d: RealmArrayOperands): Instr[] {
 }
 
 /** Delete the truncated indices and record the highest one that prevents shrinking, if any. */
-function deleteTruncatedIndices(d: RealmArrayOperands): Instr[] {
+function deleteTruncatedIndices(d: RealmArrayOperands): NeutralInstr[] {
   return [
     { op: "i64.const", value: -1n },
     set(L.highest),
@@ -428,9 +480,9 @@ function deleteTruncatedIndices(d: RealmArrayOperands): Instr[] {
             then: [
               get(L.object),
               get(L.entry),
-              { op: "ref.as_non_null" },
-              { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.key },
-              { op: "extern.convert_any" },
+              { op: "object.non_null" },
+              { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.key },
+              { op: "value.from_object" },
               call(d.deleteOwn),
               { op: "drop" },
             ],
@@ -443,8 +495,10 @@ function deleteTruncatedIndices(d: RealmArrayOperands): Instr[] {
 
 // Length is a non-configurable, non-enumerable own data property. Check
 // incompatibilities before the throwing ordinary applier, after any coercion.
-function lengthRejection(d: RealmArrayOperands, hasValue: boolean): Instr[] {
-  const changed: Instr[] = hasValue ? [get(L.newLength), ...lengthOf(d, L.lengthEntry), { op: "f64.ne" }] : [i32(0)];
+function lengthRejection(d: RealmArrayOperands, hasValue: boolean): NeutralInstr[] {
+  const changed: NeutralInstr[] = hasValue
+    ? [get(L.newLength), ...lengthOf(d, L.lengthEntry), { op: "f64.ne" }]
+    : [i32(0)];
   return [
     get(L.throwing),
     { op: "i32.eqz" },
@@ -475,14 +529,15 @@ function lengthRejection(d: RealmArrayOperands, hasValue: boolean): Instr[] {
  * length; a non-configurable one at index k stops it at k + 1 (the specification deletes from the top, so every index
  * above the highest non-configurable one goes and none below it), and the define is rejected.
  */
-function arraySetLength(d: RealmArrayOperands): Instr[] {
+function arraySetLength(d: RealmArrayOperands): NeutralInstr[] {
   return [
     // No [[Value]]: the ordinary define of `length`.
     ...wordBits(flags.hasValue),
     { op: "i32.eqz" },
-    { op: "if", blockType: empty, then: [...lengthRejection(d, false), ...ordinary(d), i32(1), { op: "return" }] },
+    ifEmpty([get(L.obj), call(d.dense.expose), ...lengthRejection(d, false), ...ordinary(d), i32(1), { op: "return" }]),
     ...lengthToNumber(d),
     ...requireArrayLength(d, L.newLength),
+    setLengthOfDense(d),
     ...lengthRejection(d, true),
     get(L.newLength),
     ...lengthOf(d, L.lengthEntry),
@@ -544,6 +599,7 @@ function arraySetLength(d: RealmArrayOperands): Instr[] {
  * rejections. OrdinarySet checks the receiver’s extensibility before creating a property and its descriptor
  * before updating an existing one.
  *
+ * - an element of a dense array, or the one behind the last: {@link defineElement}.
  * - `length` (its own entry, found as the key's): {@link arraySetLength}. ToNumber of a number, string, Boolean, `undefined` or
  *   `null` value is the realm's; ordinary objects run both observable number conversions.
  *   A value that is no array length throws a RangeError.
@@ -551,7 +607,7 @@ function arraySetLength(d: RealmArrayOperands): Instr[] {
  * - any other key: the ordinary define.
  */
 export function buildArrayDefineDefinition(d: RealmArrayOperands): Definition {
-  const atOrAboveLength: Instr[] = [get(L.index), { op: "f64.convert_i64_s" }, get(L.length), { op: "f64.ge" }];
+  const atOrAboveLength: NeutralInstr[] = [get(L.index), { op: "f64.convert_i64_s" }, get(L.length), { op: "f64.ge" }];
   return {
     locals: [
       { name: "obj", type: { kind: "ref", typeIdx: d.objectTypeIdx } },
@@ -567,28 +623,37 @@ export function buildArrayDefineDefinition(d: RealmArrayOperands): Definition {
       { name: "candidate", type: { kind: "i64" } },
       { name: "method", type: { kind: "externref" } },
       { name: "answer", type: { kind: "externref" } },
+      ...denseLocals(d.dense, L.array).locals,
     ],
     body: [
       get(L.object),
       ...asOrdinaryObject(d.objectTypeIdx),
       set(L.obj),
-      get(L.obj),
-      ...d.lengthKey,
-      call(d.findOwn),
-      set(L.lengthEntry),
-      // `length` is its own entry, so the key's entry is it exactly when the key is "length".
-      get(L.obj),
-      get(L.key),
-      call(d.findOwn),
-      get(L.lengthEntry),
-      { op: "ref.eq" },
-      { op: "if", blockType: empty, then: arraySetLength(d) },
       get(L.key),
       call(d.arrayIndex),
       tee(L.index),
       { op: "i64.const", value: 0n },
+      { op: "i64.ge_s" },
+      ifEmpty([defineElement(d)]),
+      get(L.obj),
+      ...d.lengthKey,
+      call(d.findOwn),
+      set(L.lengthEntry),
+      get(L.index),
+      { op: "i64.const", value: 0n },
       { op: "i64.lt_s" },
-      { op: "if", blockType: empty, then: [...ordinary(d), i32(1), { op: "return" }] },
+      ifEmpty<NeutralInstr>([
+        // `length` is its own entry, so the key's entry is it exactly when the key is "length".
+        get(L.obj),
+        get(L.key),
+        call(d.findOwn),
+        get(L.lengthEntry),
+        { op: "object.same" },
+        ifEmpty(arraySetLength(d)),
+        ...ordinary(d),
+        i32(1),
+        { op: "return" },
+      ]),
       ...lengthOf(d, L.lengthEntry),
       set(L.length),
       ...atOrAboveLength,
@@ -601,18 +666,14 @@ export function buildArrayDefineDefinition(d: RealmArrayOperands): Definition {
         op: "if",
         blockType: empty,
         then: [
-          // The define may have grown the map, which re-creates its entries: `length`'s is found again.
-          get(L.obj),
-          ...d.lengthKey,
-          call(d.findOwn),
-          { op: "ref.as_non_null" },
+          get(L.lengthEntry),
           get(L.index),
           { op: "f64.convert_i64_s" },
           f64(1),
           { op: "f64.add" },
           call(d.boxNumber),
-          { op: "any.convert_extern" },
-          { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.value },
+          { op: "value.to_object" },
+          { op: "record.set", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.value },
         ],
       },
       i32(1),
@@ -621,13 +682,13 @@ export function buildArrayDefineDefinition(d: RealmArrayOperands): Definition {
 }
 
 /** Whether the entry in `local` has (`present`) or lacks the `flag`. */
-function entryFlagIs(d: RealmArrayOperands, local: number, flag: number, present: boolean): Instr[] {
+function entryFlagIs(d: RealmArrayOperands, local: number, flag: number, present: boolean): NeutralInstr[] {
   return [
     get(local),
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.flags },
+    { op: "object.non_null" },
+    { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.flags },
     i32(flag),
     { op: "i32.and" },
-    ...(present ? [] : [{ op: "i32.eqz" } as Instr]),
+    ...(present ? [] : [{ op: "i32.eqz" } as NeutralInstr]),
   ];
 }

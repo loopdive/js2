@@ -13,12 +13,15 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { BOOLEAN, F64, booleanConst, difference, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, booleanConst, difference, numberConst } from "./dynamic-value-types.js";
+import type { CarrierKind } from "./dynamic-value-kinds.js";
 
 type Builders = Pick<ObjectStaticBuilders, "fresh" | "branch" | "slot">;
 /** The slot type of an index, and of a value an algorithm keeps across a loop's rounds. */
 export const INDEX = { kind: "f64" } as const;
 export const VALUE = { kind: "externref" } as const;
+/** (#8429) The slot type of an i32 position in a string. */
+export const POSITION = { kind: "i32" } as const;
 /** Instructions over the index `index` into the Boolean `result`. */
 type IndexTest = (index: IrValueId, result: IrValueId) => IrInstr[];
 /**
@@ -39,6 +42,23 @@ export const readSlot = (slotIndex: number, result: IrValueId, resultType: IrTyp
   result,
   resultType,
 });
+
+/** A read of a slot into a value of known kinds. */
+export interface SlotValue {
+  readonly value: IrValueId;
+  readonly read: IrInstr;
+}
+
+/** A read of the slot `slot` into a fresh value of `kinds`. */
+export function slotValue(
+  b: Pick<ObjectStaticBuilders, "fresh" | "kinds">,
+  slot: number,
+  kinds: readonly CarrierKind[],
+): SlotValue {
+  const value = b.fresh();
+  b.kinds.learn(value, kinds);
+  return { value, read: readSlot(slot, value, CARRIER) };
+}
 
 /** The write of `value` into the slot `slotIndex`. */
 export const writeSlot = (slotIndex: number, value: IrValueId): IrInstr => ({

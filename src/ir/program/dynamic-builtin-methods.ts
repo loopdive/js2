@@ -18,16 +18,18 @@ import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { IR_CLOSURE_BOUND } from "../core/closure-invocation-callables.js";
 import {
   ARRAY_TO_STRING_ID,
+  REGEXP_TO_STRING_ID,
   BUILTIN_RUNG_NAMES,
   ERROR_TO_STRING_ID,
+  NATIVE_WRAPPER_CONSTRUCTORS,
   WRAPPER_DATA,
   WRAPPER_OF_PRIMITIVE,
   functionPrototypeMethodId,
   objectPrototypeMethodId,
+  realmMethodId,
   wrapperMethodId,
   type FunctionPrototypeMethod,
-  primitivePrototypeMethod,
-  type FamilyPrimitive,
+  primitivePrototypeName,
 } from "./builtin-prototype-keys.js";
 import { TO_OBJECT, closureCall, hasBrand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
@@ -43,14 +45,23 @@ import {
 import { heldObjectOf } from "./dynamic-object-constructors.js";
 import { withProxies, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { arrayToString } from "./dynamic-array-join.js";
+import { regexpToString } from "./regexp-to-string.js";
 import { objectTagOf } from "./dynamic-object-tag.js";
 import { numberToStringRadix, type RadixArgument } from "./number-to-string-radix.js";
 import { bigintMethodAnswer } from "./dynamic-bigint.js";
 import { symbolMethodAnswer } from "./dynamic-symbol.js";
 import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
+import { dateMethodAnswer } from "./dynamic-date.js";
 
-/** (#7732, #7934) A family primitive's `valueOf` / `toString` at a call: thisBigIntValue's, thisSymbolValue's. */
-const FAMILY_METHOD_ANSWERS = { bigint: bigintMethodAnswer, symbol: symbolMethodAnswer } as const;
+/**
+ * (#7732, #7934, #8297) A realm family's `valueOf` / `toString` at a call, by the prototype that holds them:
+ * thisBigIntValue's, thisSymbolValue's, ThisTimeValue's.
+ */
+const FAMILY_METHOD_ANSWERS = {
+  bigint: { prototype: primitivePrototypeName("bigint"), answer: bigintMethodAnswer },
+  symbol: { prototype: primitivePrototypeName("symbol"), answer: symbolMethodAnswer },
+  date: { prototype: "Date.prototype", answer: dateMethodAnswer },
+} as const;
 
 /** A built-in method a call may reach: whether the method read is it (`instrs` into `cond`), and its answer. */
 export interface BuiltinMethodTest {
@@ -99,7 +110,7 @@ export type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrV
 export const identityRung = (
   id: string | readonly string[],
   algorithm: Algorithm,
-  named: Pick<BuiltinRung, "name" | "thisless" | "realmCalls" | "key">,
+  named: Pick<BuiltinRung, "name" | "thisless" | "realmCalls" | "key" | "ofString">,
 ): BuiltinRung => ({
   ...named,
   ids: typeof id === "string" ? [id] : id,
@@ -183,6 +194,20 @@ export function requireReceiverBrand(
 ): IrInstr[] {
   const message = incompatibleReceiver(prototype, method);
   return requireBrand(b, instr, receiver, receiverKinds(b, receiver, detached), brand, message, whole, result);
+}
+
+/** `whole` where `value` is callable (IsCallable, §7.2.3), else the TypeError `message`, into `result`. */
+export function requireCallable(
+  b: ChainBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  message: string,
+  whole: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const callable = b.callable(instr, value);
+  const invalid: Arm = (r) => typeErrorAnswer(b, instr, message, r);
+  return [...callable.instrs, b.branch(callable.cond, whole, invalid, result, CARRIER)];
 }
 
 /** The TypeError message of `<prototype>.prototype.<method>` called on a receiver without its internal slots. */
@@ -361,13 +386,13 @@ export interface ConversionMethod {
 /**
  * The realm's conversion methods a method read under `name` may be, in the order a call tests them:
  * Error.prototype.toString where a value may be an error, a wrapper prototype's `valueOf` / `toString` where a value
- * may be a wrapper, (#7732, #7934) a family primitive's prototype's where a value may be a BigInt or a Symbol, (#7574) Object.prototype's where the
- * program can obtain the root. The one list OrdinaryToPrimitive,
- * P1's call, the object tag and (#7557) the built-in caller share.
+ * may be a wrapper, (#7732, #7934, #8297) a family's prototype's where a value may be a BigInt, a Symbol or a Date,
+ * (#7574) Object.prototype's where the program can obtain the root, (#8424) RegExp.prototype.toString where a value may
+ * be a RegExp. The one list OrdinaryToPrimitive, P1's call, the object tag and (#7557) the built-in caller share.
  */
 export function conversionMethods(program: LegalizationProgram, name: string): ConversionMethod[] {
   if (name !== "valueOf" && name !== "toString") return [];
-  const wrappers = [...program.objects.wrappers];
+  const wrappers = NATIVE_WRAPPER_CONSTRUCTORS.filter((name) => program.objects.wrappers.has(name));
   return [
     ...(name === "toString" && holdsFamily(program, "error")
       ? [
@@ -388,14 +413,14 @@ export function conversionMethods(program: LegalizationProgram, name: string): C
           },
         ]
       : []),
-    ...(Object.keys(FAMILY_METHOD_ANSWERS) as FamilyPrimitive[])
-      .filter((kind) => holdsFamily(program, kind))
-      .map((kind) => {
-        const id = primitivePrototypeMethod(kind, name)!;
+    ...(Object.keys(FAMILY_METHOD_ANSWERS) as (keyof typeof FAMILY_METHOD_ANSWERS)[])
+      .filter((family) => holdsFamily(program, family))
+      .map((family) => {
+        const { prototype, answer } = FAMILY_METHOD_ANSWERS[family];
+        const id = realmMethodId(prototype, name);
         return {
           ids: [id],
           test: (b: BuiltinMethodBuilders, call: ConversionCall) => {
-            const answer = FAMILY_METHOD_ANSWERS[kind];
             const { instr, receiver, radix } = call;
             return identityTest(
               b,
@@ -414,6 +439,21 @@ export function conversionMethods(program: LegalizationProgram, name: string): C
             test: (b: BuiltinMethodBuilders, call: ConversionCall) =>
               identityTest(b, call.instr, ARRAY_TO_STRING_ID, call.method, (r) =>
                 arrayToString(b, call.instr, call.receiver, thisValueKinds(b, call), r),
+              ),
+          },
+        ]
+      : []),
+    ...(name === "toString" && holdsFamily(program, "regexp")
+      ? [
+          {
+            ids: [REGEXP_TO_STRING_ID],
+            test: (b: BuiltinMethodBuilders, call: ConversionCall) =>
+              identityTest(
+                b,
+                call.instr,
+                REGEXP_TO_STRING_ID,
+                call.method,
+                regexpToString(b, call.instr, call.receiver, thisValueKinds(b, call)),
               ),
           },
         ]
@@ -474,10 +514,12 @@ export function boundFunctionTest(
 }
 /**
  * (#7560) Whether a value of the program may be a bound function: the source spells `bind`, or (#8071) it holds the
- * Promise family, whose resolving functions are bound functions.
+ * Promise or Proxy family, whose resolving functions and revokers use bound functions.
  */
 export const bindsFunctions = (program: LegalizationProgram): boolean =>
-  program.objects.prototypeMethodNames.has("bind") || program.objects.realmFamilies.has("promise");
+  program.objects.prototypeMethodNames.has("bind") ||
+  program.objects.realmFamilies.has("promise") ||
+  program.objects.realmFamilies.has("proxy");
 
 /** The tests in turn, each answering where it holds, else `otherwise`; into the arm's result, of `resultType`. */
 export function builtinMethodChain(

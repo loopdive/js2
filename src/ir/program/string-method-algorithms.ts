@@ -19,12 +19,16 @@ import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js"
 import { stringConcat } from "./dynamic-string-concat.js";
 import { createHtml } from "./dynamic-string-html.js";
 import { repeat } from "./dynamic-string-repeat.js";
+import { replace, replaceAll } from "./dynamic-string-replace.js";
 import { split } from "./dynamic-string-split.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { regexpMatchOrSearch, regexpReplace, unlessIsRegExp } from "./dynamic-regexp-test.js";
+import { regexpMatchOrSearch } from "./dynamic-regexp-test.js";
+import { stringMatchAll } from "./regexp-match-all.js";
+import { mayBeRegExp, unlessIsRegExp } from "./is-regexp.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
+import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, type Positions } from "./string-positions.js";
 import { argumentString } from "./string-operands.js";
@@ -60,6 +64,7 @@ interface NativeStringMethod {
 
 /** A method whose lowering is its own: it converts the receiver and the arguments in its algorithm's order. */
 interface AlgorithmStringMethod {
+  readonly answer?: "string";
   readonly algorithm: (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 }
 
@@ -71,6 +76,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   toLocaleLowerCase: { defaultLocaleOnly: true, args: [], native: "js.object.string-to-lower", answer: "string" },
   toLocaleUpperCase: { defaultLocaleOnly: true, args: [], native: "js.object.string-to-upper", answer: "string" },
   trim: { args: [], native: "js.object.string-trim", answer: "string" },
+  trimStart: { args: [], native: "js.object.string-trim-start", answer: "string" },
+  trimEnd: { args: [], native: "js.object.string-trim-end", answer: "string" },
   indexOf: { args: ["string", "position"], native: "js.object.string-index-of", answer: "index" },
   lastIndexOf: { args: ["string", "last"], native: "js.object.string-last-index-of", answer: "index" },
   charCodeAt: { args: ["position"], native: "js.object.string-char-code-at", answer: "code-unit" },
@@ -106,12 +113,12 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   // §22.1.3.13 through the realm's default @@match (`dynamic-regexp-test.ts`).
   match: { algorithm: (b, call, result) => regexpMatchOrSearch(b, call, "match", result) },
   search: { algorithm: (b, call, result) => regexpMatchOrSearch(b, call, "search", result) },
-  // §22.1.3.19 with a RegExp search value and a string replacement (`dynamic-regexp-test.ts`).
-  replace: { algorithm: regexpReplace },
+  // §22.1.3.19 (`dynamic-string-replace.ts`).
+  replace: { algorithm: replace },
   // §22.1.3.23 (`dynamic-string-split.ts`).
   split: { algorithm: split },
   // §22.1.3.5 (`dynamic-string-concat.ts`).
-  concat: { algorithm: stringConcat },
+  concat: { algorithm: stringConcat, answer: "string" },
   // (#8056) §22.1.3.8: StringIndexOf from the clamped position finds the search string.
   includes: { rejectsRegExp: true, args: ["string", "position"], native: "js.object.string-index-of", answer: "found" },
   // (#8056) §22.1.3.24 / §22.1.3.7: the callable clamps the position and compares the code units there.
@@ -123,7 +130,11 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   },
   endsWith: { rejectsRegExp: true, args: ["string", "bound"], native: "js.object.string-ends-with", answer: "boolean" },
   // §22.1.3.18 (`dynamic-string-repeat.ts`).
-  repeat: { algorithm: repeat },
+  repeat: { algorithm: repeat, answer: "string" },
+  // (#8411) §22.1.3.14 (`regexp-match-all.ts`).
+  matchAll: { algorithm: stringMatchAll },
+  // (#8429) §22.1.3.20 (`dynamic-string-replace.ts`).
+  replaceAll: { algorithm: replaceAll },
   // (#8588) §B.2.2.2–§B.2.2.14: CreateHTML of each method's tag (`dynamic-string-html.ts`).
   ...(Object.fromEntries(
     STRING_HTML_METHOD_NAMES.map((name): [StringHtmlMethod, AlgorithmStringMethod] => [
@@ -133,16 +144,48 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   ) as Record<StringHtmlMethod, AlgorithmStringMethod>),
 };
 
-/** The String.prototype method `name` over `call`, into the carrier `result`. */
+const ANSWER_KIND = {
+  string: "string",
+  index: "number",
+  "code-unit": "number",
+  boolean: "boolean",
+  found: "boolean",
+} as const;
+/** The names an array has a method of, too, which answers an array. */
+const ARRAYS_ANSWER_OTHERWISE: ReadonlySet<NativeStringPrototypeAlgorithm> = new Set(["concat", "slice"]);
+/**
+ * (#8624) The one kind of value the realm's methods `name` answer for a receiver of one of the kinds `receiver`,
+ * whatever the arguments are; `undefined`: they answer more than one.
+ */
+export function stringMethodAnswer(
+  name: NativeStringPrototypeAlgorithm,
+  receiver: readonly CarrierKind[],
+): "string" | "number" | "boolean" | undefined {
+  if (ARRAYS_ANSWER_OTHERWISE.has(name) && receiver.some((kind) => kind !== "string")) return undefined;
+  const { answer } = METHODS[name];
+  return answer && ANSWER_KIND[answer];
+}
+
+/** What a method's answer is handed on as: the carrier, or (#8624) the Boolean itself. */
+type AnswerForm = "carrier" | "truth";
+/** (#8624) Whether a call of the method `name` with `args` can hand on its Boolean itself. */
+export const answersTruth = (
+  b: ObjectStaticBuilders,
+  name: NativeStringPrototypeAlgorithm,
+  args: readonly IrValueId[],
+): boolean => stringMethodAnswer(name, ["string"]) === "boolean" && !mayBeRegExp(b, args[0]);
+
+/** The String.prototype method `name` over `call`, into `result`, a carrier but where `form` says otherwise. */
 export function stringMethod(
   b: ObjectStaticBuilders,
   call: BuiltinCall,
   name: NativeStringPrototypeAlgorithm,
   result: IrValueId,
+  form: AnswerForm = "carrier",
 ): IrInstr[] {
   const method = METHODS[name];
   const run = (r: IrValueId): IrInstr[] =>
-    "algorithm" in method ? method.algorithm(b, call, r) : nativeRow(b, call, name, method, r);
+    "algorithm" in method ? method.algorithm(b, call, r) : nativeRow(b, call, name, method, r, form);
   return requireObjectCoercible(b, call, `String.prototype.${name}`, run, result);
 }
 
@@ -179,6 +222,7 @@ function nativeRow(
   name: NativeStringPrototypeAlgorithm,
   method: NativeStringMethod,
   r: IrValueId,
+  form: AnswerForm,
 ): IrInstr[] {
   const [text, ref] = [b.fresh(), b.fresh()];
   const receiver: IrInstr[] = [...b.stringOf(call.instr, call.receiver, text), carried(text, ref)];
@@ -202,9 +246,14 @@ function nativeRow(
     const args = method.args.map((kind, index) => argument(b, p, body, call.instr, kind, call.args[index]));
     // Only a row that combines positions reads the length; the other rows' callables bound the positions themselves.
     const operands = method.operands?.(p, args, p.length(text)) ?? args;
-    const answer = method.answer === "string" ? result : b.fresh();
+    const isResult = method.answer === "string" || (method.answer === "boolean" && form === "truth");
+    const answer = isResult ? result : b.fresh();
     body.push(realmCall(method.native, [ref, ...operands], answer));
-    if (method.answer === "string") return body;
+    if (isResult) return body;
+    if (form === "truth") {
+      isFound(p, answer, result);
+      return body;
+    }
     const [intrinsic, value] = unboxed(p, method.answer, answer);
     return [...body, b.intrinsic(call.instr, intrinsic, [value], result)];
   };
@@ -214,6 +263,9 @@ function nativeRow(
   return [...receiver, ...converted(r)];
 }
 
+/** Whether the index `answer` is one: `includes` of what `indexOf` answers. */
+const isFound = (p: Positions, answer: IrValueId, into?: IrValueId): IrValueId => p.below(p.constant(-1), answer, into);
+
 /** The box intrinsic, and its operand made in `p`'s buffer, of the callable's non-string `answer`. */
 function unboxed(
   p: Positions,
@@ -221,7 +273,7 @@ function unboxed(
   answer: IrValueId,
 ): readonly ["js.boolean.box" | "js.number.box", IrValueId] {
   if (kind === "boolean") return ["js.boolean.box", answer];
-  if (kind === "found") return ["js.boolean.box", p.below(p.constant(-1), answer)];
+  if (kind === "found") return ["js.boolean.box", isFound(p, answer)];
   return ["js.number.box", kind === "index" ? p.asNumber(answer) : answer];
 }
 

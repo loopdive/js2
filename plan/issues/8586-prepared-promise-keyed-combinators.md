@@ -5,7 +5,7 @@ status: done
 completed: 2026-12-22
 assignee: "ttraenkler/ir-promise-statics"
 created: 2026-12-22
-updated: 2026-12-23
+updated: 2026-12-24
 priority: medium
 horizon: s
 feasibility: medium
@@ -41,8 +41,8 @@ runner reports them as standard.
   combinator visits, the two arguments of `then`, and the collection its values go to. The name comparisons inside the
   shared shape go away. A collection is an Array by index or an object without a prototype by property key; the element
   records and element functions are the same for both. `withResolvers` stands beside `reject`.
-- `src/ir/program/dynamic-own-properties.ts`: the visit of an object's own enumerable properties, with the signature of
-  `forEachIterated`, so the shared shape takes either.
+- `src/ir/program/dynamic-copy-properties.ts`: the visit of an object's own enumerable properties is the walk that spread,
+  `Object.assign` and `Object.entries` run, with the signature of `forEachIterated`, so the shared shape takes either.
 - `src/ir/program/dynamic-promise-capability.ts`: Invoke(value, "then") of a primitive reads what the program defines on
   the prototype the primitive reads through, instead of the run-time abort.
 - `src/ir/objects/source-plain-objects.ts`: the statics that iterate their first argument become one table with the
@@ -72,7 +72,7 @@ other 105, and all of a control set of 75. No file that passed before is lost.
 Most keyed files include `asyncHelpers.js`, which asks whether the global object owns `$DONE`; that lookup is #8414.
 
 What the rest needs: `class … extends Promise` or `Error` (#8167), `Reflect.construct` of a built-in, a BigInt literal,
-`eval` as a value, a proxy as the argument of a keyed combinator, `==` on operands of any type (`promiseHelper.js`),
+`eval` as a value, a proxy as the argument of a keyed combinator (answered since the merge below), `==` on operands of any type (`promiseHelper.js`),
 and `$262.createRealm`.
 
 Bytes: nine programs without a Promise keep their size; four of them that name a later selector (iterators, `Symbol`)
@@ -82,10 +82,12 @@ percent), the two new members of the Promise constructor, which is held whole.
 Measured again on 2026-12-23 on `5f64dd68b1` (PR 8442, which holds #8420, #8401 and main `5e2d1d8225`): 81 of 89 keyed
 files, 89 of the other 105 and all of a control set of 75. No file that passed at `a70f8de88f` is lost.
 
+2026-12-24, merged with main `6c8d06ab00` and PR 8490: the module this change had for the visit of own properties
+(`dynamic-own-properties.ts`) is gone, as main's walk in `dynamic-copy-properties.ts` does the same and runs a proxy's
+traps, so a proxy is an argument like any other object now.
+
 ## Limits
 
-- A proxy as the argument of `allKeyed` or `allSettledKeyed` is the named run-time abort: the realm has no
-  `[[OwnPropertyKeys]]` of a proxy.
 - A TypedArray as the argument of `allKeyed` or `allSettledKeyed` is the named run-time abort: the realm lists no index
   keys of a TypedArray (#8174).
 - A string as the argument of `all`, `allSettled`, `any` or `race` iterates only in a direct call on a value typed as a

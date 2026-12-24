@@ -1,11 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { IrType } from "../../../ir/core/types.js";
-import type { NativeVectorElement, NativeVectorResourcePlan } from "../../../ir/program/native-vector-resources.js";
-import { VECTOR_CALLABLE_DECLARATION } from "../../../ir/runtime/vector-callables.js";
+import type { NativeVectorHelperPlan, NativeVectorResourcePlan } from "../../../ir/program/native-vector-resources.js";
+import {
+  VECTOR_CALLABLE_DECLARATIONS,
+  VECTOR_CALLABLE_ELEMENT,
+  VECTOR_CALLABLE_ELEMENTS,
+  type VectorCallable,
+  type VectorCallableElement,
+} from "../../../ir/runtime/vector-callables.js";
 import { irCallableBindingKey } from "../../../ir/core/callable-bindings.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
+import { HOLE_F64_BITS } from "../../../shared/contracts/f64-value-markers.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralFunction } from "../../../wasm/model/neutral-instructions.js";
 import {
   type PhysicalModuleReservations,
   type PhysicalFunctionSignature,
@@ -20,6 +28,13 @@ import {
   createVectorBackingArrayType,
   createVectorCarrierType,
 } from "../../../runtime/wasmgc/values/vector-grow-store.js";
+import {
+  type VectorTypeIndices,
+  vectorAppendBody,
+  vectorFillBody,
+  vectorReverseBody,
+  vectorSliceBody,
+} from "../../../runtime/wasmgc/values/vector-ranges.js";
 
 export interface NativeVectorLayout {
   readonly vecStructTypeIdx: number;
@@ -28,7 +43,7 @@ export interface NativeVectorLayout {
   // Deliberately no valueType: each logical use owns its nullability.
 }
 export interface NativeVectorReservedLayout {
-  readonly element: NativeVectorElement;
+  readonly element: VectorCallableElement;
   readonly array: TypeReservation;
   readonly carrier: TypeReservation;
   readonly layout: NativeVectorLayout;
@@ -38,6 +53,7 @@ export interface NativeVectorTypeReservations {
   readonly layouts: readonly NativeVectorReservedLayout[];
 }
 export interface NativeVectorHelperReservation {
+  readonly plan: NativeVectorHelperPlan;
   readonly function: FunctionReservation;
 }
 
@@ -107,7 +123,7 @@ export function reserveNativeVectorTypes(
 ): NativeVectorTypeReservations {
   equal(
     plan.layouts,
-    (["f64", "externref"] as const).filter((element) => plan.layouts.includes(element)),
+    VECTOR_CALLABLE_ELEMENTS.filter((element) => plan.layouts.includes(element)),
     "noncanonical vector layout order/population",
   );
   const key = (role: string): string => `physical:vector:${role}`;
@@ -195,22 +211,40 @@ export function nativeVectorPhysicalSignature(
     : undefined;
 }
 
+function typeTokens({ base, layouts }: NativeVectorTypeReservations): readonly TypeReservation[] {
+  return [...(base ? [base] : []), ...layouts.flatMap((row) => [row.array, row.carrier])];
+}
+
+/** The completed slots of the vector types, their shared base included. */
+export function nativeVectorTypeIndices(
+  transaction: PhysicalModuleReservations,
+  types: NativeVectorTypeReservations,
+): readonly number[] {
+  return Object.freeze(typeTokens(types).map((token) => transaction.physicalIndex(token)));
+}
+
 /** Call after imports and original unit functions, before startup support/freeze. */
-export function reserveNativeVectorHelper(
+export function reserveNativeVectorHelpers(
   transaction: PhysicalModuleReservations,
   plan: NativeVectorResourcePlan,
   types: NativeVectorTypeReservations,
   tag: TagReservation | TagImportReservation | undefined,
-): NativeVectorHelperReservation | undefined {
+): readonly NativeVectorHelperReservation[] {
   validateTypes(types, transaction);
   equal(typeOwners.get(types)!.plan, plan, "vector plan changed between reservations");
-  if (!plan.helper) return undefined;
+  if (plan.helpers.length === 0) return [];
   if (!plan.exceptionRequired || !tag) fail("vector helper requires the reserved exception tag");
-  const declaration = VECTOR_CALLABLE_DECLARATION;
-  if (
-    plan.helper.referenceKey !== irCallableBindingKey(declaration.ref.binding) ||
-    plan.helper.name !== declaration.ref.name
-  )
+  return plan.helpers.map((helper) => reserveNativeVectorHelper(transaction, helper, types, tag));
+}
+
+function reserveNativeVectorHelper(
+  transaction: PhysicalModuleReservations,
+  plan: NativeVectorHelperPlan,
+  types: NativeVectorTypeReservations,
+  tag: TagReservation | TagImportReservation,
+): NativeVectorHelperReservation {
+  const declaration = VECTOR_CALLABLE_DECLARATIONS[plan.callable];
+  if (plan.referenceKey !== irCallableBindingKey(declaration.ref.binding) || plan.name !== declaration.ref.name)
     fail("noncanonical vector helper binding");
   const signature = nativeVectorPhysicalSignature(types, declaration);
   if (!signature) fail("vector helper signature lacks its exact carrier");
@@ -223,8 +257,8 @@ export function reserveNativeVectorHelper(
       { module: "env", name: "__exn", desc: { kind: "tag", typeIdx: tagTypeIndex } },
       "shared exception tag descriptor mismatch",
     );
-  const fn = transaction.reserveFunction(plan.helper.bindingId, plan.helper.name, signature);
-  const result = Object.freeze({ function: fn });
+  const fn = transaction.reserveFunction(plan.bindingId, plan.name, signature);
+  const result = Object.freeze({ plan, function: fn });
   helperOwners.set(result, { transaction, types, tag, signature, tagTypeIndex });
   return result;
 }
@@ -237,19 +271,35 @@ export function fillNativeVectorHelper(
   const owner = helperOwners.get(helper);
   if (!owner || owner.transaction !== transaction) fail("foreign vector helper reservation");
   validateTypes(owner.types, transaction);
-  for (const token of [owner.types.base!, ...owner.types.layouts.flatMap((row) => [row.array, row.carrier])])
+  for (const token of typeTokens(owner.types))
     if (transaction.physicalIndex(token) !== token.typeIndex) fail("vector type coordinate mismatch");
   transaction.physicalIndex(helper.function);
   const tagIndex = transaction.physicalIndex(owner.tag);
-  const layout = resolveNativeVectorForElement(owner.types, { kind: "externref" });
-  if (!layout) fail("missing externref vector carrier");
-  transaction.fillFunction(
-    helper.function,
-    buildVectorGrowStoreBody({
-      carrierTypeIndex: layout.vecStructTypeIdx,
-      arrayTypeIndex: layout.arrayTypeIdx,
-      exceptionTagIndex: tagIndex,
-      gapFill: { kind: "default" },
-    }),
-  );
+  const { callable } = helper.plan;
+  const element = VECTOR_CALLABLE_ELEMENT[callable];
+  const layout = resolveNativeVectorForElement(owner.types, { kind: element });
+  if (!layout) fail(`missing ${element} vector carrier`);
+  const types = { carrierTypeIndex: layout.vecStructTypeIdx, arrayTypeIndex: layout.arrayTypeIdx };
+  transaction.fillFunction(helper.function, helperBody(callable, types, tagIndex));
+}
+
+function helperBody(callable: VectorCallable, types: VectorTypeIndices, exceptionTagIndex: number): NeutralFunction {
+  switch (callable) {
+    case "elem-set.f64":
+      return buildVectorGrowStoreBody({
+        ...types,
+        exceptionTagIndex,
+        gapFill: { kind: "f64-hole", bits: HOLE_F64_BITS },
+      });
+    case "elem-set.externref":
+      return buildVectorGrowStoreBody({ ...types, exceptionTagIndex, gapFill: { kind: "default" } });
+    case "append.f64":
+      return vectorAppendBody(types);
+    case "slice.f64":
+      return vectorSliceBody(types);
+    case "fill.f64":
+      return vectorFillBody(types);
+    case "reverse.f64":
+      return vectorReverseBody(types, { kind: "f64" });
+  }
 }
