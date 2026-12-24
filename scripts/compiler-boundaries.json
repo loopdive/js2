@@ -23654,6 +23654,30 @@
       "destination": "compiler",
       "owner": "7172",
       "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/compiler/timer-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8917",
+      "nextBoundary": "The timer library of a program (#8917); moves with realm-library-supply.ts."
+    },
+    {
+      "path": "src/stdlib/generated/timers-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8917",
+      "nextBoundary": "Generated text of src/stdlib/timers (#8917), written by scripts/build-realm-libraries.mjs; a source join of compiler/timer-library.ts."
+    },
+    {
+      "path": "src/stdlib/timers/index.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8917",
+      "nextBoundary": "The timer library's source (#8917), compiled into a program as its text; no compiler module imports it."
     }
   ]
 }
