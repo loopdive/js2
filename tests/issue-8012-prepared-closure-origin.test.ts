@@ -44,13 +44,15 @@ function checkRegistration([mod, slots, records, getter, fused, , creator, child
   if (allocation?.op !== "record.new" || !allocation.sourceClosure) throw new Error("Missing closure origin");
   const other = ops.find((op) => op.op === "global.set" && op.index !== store.index)!;
   // Replay only the planner on copies of the registration, leaving the compiled module intact.
+  // A module without receiver layouts gives a record to any constructor, known or not (#8857). Only the others need the
+  // origin, so replay the planner for one of those.
   function replay(at: number, remove: number, ...replacement: NeutralInstr[]) {
     const body = ops.slice();
     body.splice(at, remove, ...replacement);
     const functions = mod.functions.map((fn) => (fn === init ? { ...fn, body } : fn));
     return sites.specializeRecordAllocations(
       { ...mod, functions },
-      slots,
+      { ...slots, recordsOnly: false },
       records,
       getter,
       fused,
