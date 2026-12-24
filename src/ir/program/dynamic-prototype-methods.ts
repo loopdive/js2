@@ -50,7 +50,7 @@ import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
  * is the dispatcher's built-in arm, which calls the realm's built-in caller, the one body that tests every such rung
  * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.
  */
-import { numberPredicate } from "./dynamic-number-predicates.js";
+import { globalNumberPredicate, numberPredicate } from "./dynamic-number-predicates.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
@@ -190,7 +190,12 @@ import {
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
 import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
-import { REGEXP_ESCAPE_ID, REGEXP_ESCAPE_METHOD } from "../../runtime/contracts/native-realm-catalog.js";
+import {
+  GLOBAL_FUNCTION_IDS,
+  GLOBAL_NUMBER_PREDICATES,
+  REGEXP_ESCAPE_ID,
+  REGEXP_ESCAPE_METHOD,
+} from "../../runtime/contracts/native-realm-catalog.js";
 import { regexpEscape } from "./regexp-escape.js";
 
 /**
@@ -538,6 +543,11 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "globalFunction")
       ? HELD_STRING_FUNCTION_NAMES.map((name) =>
           identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
+        )
+      : []),
+    ...(holdsFamily(program, "globalFunction")
+      ? GLOBAL_NUMBER_PREDICATES.map((name) =>
+          identityRung(GLOBAL_FUNCTION_IDS.get(name)!, globalNumberPredicate(name), { name, thisless: true }),
         )
       : []),
     // (#7934) `Symbol` called through a value.
