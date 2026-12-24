@@ -145,6 +145,22 @@ function printsAs(node: SpawnSyncReturns<string>, { exports, run }: ReturnType<t
   expect(`${lines.join("\n")}\n`).toBe(node.stdout);
 }
 
+/**
+ * (#9132) As {@link modulesPrintAsNode}, compiled as a package graph is: each file's own syntax decides its goal, and
+ * the texts of literal dynamic code join the program.
+ */
+export async function packagePrintsAsNode(files: ModuleFiles): Promise<void> {
+  const node = runInNode(files);
+  expect(node.status, node.stderr).toBe(0);
+  const { inferModuleStrictArguments: _goal, ...packageOptions } = runnerOptions();
+  const result = await compileMultiAfterRpc({ ...files }, ENTRY, {
+    ...packageOptions,
+    fileName: ENTRY,
+    scriptGoal: false,
+  });
+  printsAs(node, instanceOf(result), true);
+}
+
 /** (#8894) The sloppy Script `entry` prints what Node prints for it, where only its `import()` calls load `modules`. */
 export async function scriptPrintsAsNode(entry: string, modules: Readonly<Record<string, string>>): Promise<void> {
   const script = "entry.cjs";
@@ -177,8 +193,8 @@ export async function typedModulesAnswer(files: Readonly<Record<string, string>>
 }
 
 /** The error diagnostics of the program, which must not compile: the names the path refuses it by, each after its file. */
-export async function modulesRefusal(files: ModuleFiles): Promise<string> {
-  const result = await compileModules(files);
+export async function modulesRefusal(files: Readonly<Record<string, string>>, entry?: string): Promise<string> {
+  const result = await compileModules(files, entry);
   expect(result.success).toBe(false);
   return result.errors
     .filter((error) => error.severity !== "warning")
