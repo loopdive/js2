@@ -185,5 +185,5 @@ ts.Node/ts.Type; neither imports the other.)
   `inline-small.test.ts` are the known pre-existing #1167a/b breakage,
   verified identical on pristine main earlier this session);
   `tsc --noEmit` clean.
-- Slice 3 (honest DCE-facet derivation + `extern.regex` divergence
+- Done in #9052: Slice 3 (honest DCE-facet derivation + `extern.regex` divergence
   resolution + capability/selector consumption) filed as a follow-up issue.

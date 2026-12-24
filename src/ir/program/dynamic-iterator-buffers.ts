@@ -17,7 +17,8 @@ import {
   type Helper,
   type HelperCall,
 } from "./dynamic-iterator-helper-calls.js";
-import { overRecord, recordIn, stepBelow, withValue, type HelperStep } from "./dynamic-iterator-helper-object.js";
+import { overRecord, stepBelow, withValue, type HelperStep } from "./dynamic-iterator-helper-object.js";
+import { recordIn } from "./dynamic-iterator-pair.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentOf, operand, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
