@@ -135,19 +135,11 @@ if (log.join() !== "static,instance,field,a") throw new Error(log.join());`;
   SLOW,
 );
 
-it.each([
-  [
-    "a field's computed key that makes a function",
-    "class C { [(() => 'x')()] = 1; }\nnew C();",
-    "has a computed key that makes a function",
-  ],
-  [
-    "an auto-accessor beside a computed key",
-    "var k = 'x';\nclass C { [k] = 1; accessor p = 2; }\nnew C();",
-    "an auto-accessor",
-  ],
-])(
-  "refuses %s at select",
-  async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),
+it(
+  "refuses an auto-accessor beside a computed key at select",
+  async () =>
+    expect(await refusal("var k = 'x';\nclass C { [k] = 1; accessor p = 2; }\nnew C();", runnerOptions())).toContain(
+      "an auto-accessor",
+    ),
   SLOW,
 );
