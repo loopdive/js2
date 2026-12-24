@@ -64,11 +64,18 @@ var out = String(o + 1); if (out !== "10") throw 1;`;
 describe("#8875 — the global `Symbol` beside such a binding never gives the wrong answer", () => {
   it.each([
     ["by its name in the script", `var S = Symbol;`],
+    ["by its name in evaluated code", `var S = (0, eval)("Symbol");`],
+  ])(
+    "%s: read as the realm's",
+    async (_, read) => agreesWithNode(byGlobalSymbol(read), true, runnerOptions(), scriptRealmOut),
+    SLOW,
+  );
+
+  it.each([
     [
       "by its name in a parameter initializer, which sees no body `var`",
       `var S = (function (a = Symbol) { var Symbol = 1; return a; })();`,
     ],
-    ["by its name in evaluated code", `var S = (0, eval)("Symbol");`],
   ])(
     "%s: refused",
     async (_, read) => {

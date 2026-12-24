@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * Which integers an instruction answers, by what its operands can be (#8891). `undefined` is an operand or an answer
- * that may be no integer: a fraction, NaN, an infinity, `-0`, or a number past the safe integers.
+ * that may be no integer: a fraction, NaN or `-0`.
  */
 import { numberComparisonOf, type NumberRelation } from "../../shared/contracts/number-comparisons.js";
 import type { IrBinop, IrInstrBinary, IrUnop } from "../core/nodes.js";

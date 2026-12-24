@@ -65,3 +65,7 @@ Not part of this: a `Symbol` the script itself declares at its top level, which 
 `tests/issue-8875-own-symbol-binding.test.ts`: 17 tests, 13 of them fail without the change (the other four are the three
 refusals and the program with only the global `Symbol`). `scripts/prepared-byte-identity.mts` over all 805 proving
 programs is byte-identical to main 5bbb7fae62: none of them binds the name.
+
+**2026-12-24, merge with main:** #8880 landed first and removed the refusals themselves, which covers every program of
+this issue. The source change above is therefore dropped; the tests stay. Two reads of the global `Symbol` by name (in
+the script and in evaluated code) now answer as node does instead of refusing the whole program.

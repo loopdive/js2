@@ -9,9 +9,9 @@
  *   expression, or where its program has another source, which may read it. Such a class is refused in a program with
  *   dynamic code, whose text may read it (#7842), off the standalone native lane, or for a member the path does not
  *   make yet: (#8336) a field `fieldRefusal` names, a static block `memberRefusal` names, or a static method named
- *   `constructor`. (#8329) It may be anywhere: in a block, a function or another class. A read of a nested class's
- *   binding must follow its statement, and one of its name must not be one its definition evaluates (their TDZ,
- *   #7842); (#8825) a top-level declaration's home has a TDZ slot for such a read. Nothing may write the binding.
+ *   `constructor`. (#8329) It may be anywhere: in a block, a function or another class. A read inside a
+ *   nested class of its name must not be one its definition evaluates (its TDZ, #7842); any other read tests the
+ *   binding, (#8825) a top-level declaration's or (#8925) its block's. Nothing may write the binding.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
  *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that uses `super` (the
@@ -143,13 +143,13 @@ function classRefusal(
   const heritage = heritageRefusal(program.checker, node);
   if (heritage) return unsupported(heritage);
   if (reads.written) return unsupported("has a binding the program writes (#7842)");
-  // (#8825) A top-level declaration's home has a TDZ slot where a read may come first (`readBeforeDefinition`).
-  const named = ts.isClassDeclaration(node)
-    ? topLevel
-      ? undefined
-      : reads.reads
-    : node.name && symbolReads(program.checker, program.checker.getSymbolAtLocation(node.name), node, node.name);
-  const early = named?.find((read) => !readsAfterDefinition(read, node));
+  // A read outside a declaration tests its binding: (#8825) the home of a top-level one has a TDZ slot
+  // (`readBeforeDefinition`), (#8925) the entry of its block makes any other's (`entry-lexicals.ts`).
+  const named =
+    topLevel || !node.name
+      ? []
+      : symbolReads(program.checker, program.checker.getSymbolAtLocation(node.name), node, node.name);
+  const early = named.find((read) => !readsAfterDefinition(read, node));
   if (early)
     return unsupported(`is read before its definition may have run (\`${early.parent.getText()}\`, its TDZ: #7842)`);
   return exported && exportLeavesProgram(node, program.carrierExports) && !exportsCarriers(node, program.carrierExports)
@@ -257,8 +257,8 @@ function initializerRefusal(code: ts.Node, where: string): string | undefined {
 /**
  * (#7844) What a member unit's body lowering (`lowerFunctionAstToIr`) refuses, refused here first so the unit is never
  * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), a `super` reference (its
- * [[HomeObject]] comes with the extends work, #7488), an `arguments` use outside a constructor's, an ordinary
- * method's or a sync generator method's entry frame (`arguments-object.ts`), and a direct `eval` (a program with a
+ * [[HomeObject]] comes with the extends work, #7488), an `arguments` use outside a constructor's, an accessor's,
+ * an ordinary method's or a sync generator method's entry frame (`arguments-object.ts`), and a direct `eval` (a program with a
  * literal eval site is refused above, so any other has no eval provider).
  */
 function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
