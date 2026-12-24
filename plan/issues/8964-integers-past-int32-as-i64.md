@@ -101,7 +101,7 @@ A review with fresh context found programs with a wrong answer and mistakes that
 - Finding the writes inside loops visited nested loops once for each loop around them, so the compile time grew with the square of the
   depth. It is one walk now.
 - Rewriting nested buffers and emitting new values was written four times. It is `rewriting.ts` now.
-- Of the 25 deliberate mistakes tried, three pass the tests. Two change no answer: they only take fewer comparisons as i64, or allow
+- Of the 23 deliberate mistakes tried, three pass the tests. Two change no answer: they take more comparisons as i64, or allow
   a length below 1. In the third the range of a uint32 result is not read as int32, which no program was found to notice.
 
 1,200 random programs with elements that may be missing, integers past int32 and calls answer as Node does.
