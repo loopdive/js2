@@ -4,8 +4,8 @@ title: "Prepared IR path: a local named like a built-in leaves the built-in read
 status: done
 sprint: current
 created: 2026-12-23
-updated: 2026-12-23
-completed: 2026-12-23
+updated: 2026-12-24
+completed: 2026-12-24
 priority: high
 horizon: s
 feasibility: medium
@@ -108,3 +108,9 @@ An adversarial review, 2026-12-23, found:
 - **Two rules decided whether a write reaches the global.** `stores` and `rebound` share `mayWriteGlobal`. So
   `{ let q = 1; q = 2; } typeof q` reads an absent global instead of stopping.
 - **`bindingFacts` grew**: the writes a node makes are `nameWrites` in a module of their own.
+
+A second review, 2026-12-24, of the merge with main 685d94bc61 (about 135 programs, no wrong answer and none lost) found
+two rows still refused: a script's `var Map;` without a value (#7672) beside a function's or a block's own `Map`.
+`valuelessGlobalVars` asks `mayWriteGlobal` now, which leaves `resolvesInFunctionVarEnvironment` without a user (removed),
+and `pristine` ignores a script's repeated `var`. `resolvesBelowScript` also no longer counts a block function of a
+static block, whose code is strict.

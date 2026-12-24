@@ -2,9 +2,9 @@
 import { isBindingSiteName, isNonReferenceName, occurrenceIsWriteTarget } from "../../shared/binding-writes.js";
 import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
-import { resolvesInFunctionVarEnvironment } from "../analysis/ast-scope.js";
 import { realmOwnsGlobal } from "../program/builtin-prototype-keys.js";
 import { mayIntroduceGlobal } from "./declared-name-binding.js";
+import { mayWriteGlobal } from "./name-writes.js";
 
 /**
  * (#7672) The `var X;` declarators of `script` that repeat a global `X` the standalone realm holds and make no binding:
@@ -28,7 +28,7 @@ export function valuelessGlobalVars(script: ts.SourceFile, sources: readonly ts.
 }
 
 const writesGlobal = (node: ts.Identifier): boolean =>
-  !isNonReferenceName(node) && occurrenceIsWriteTarget(node, false) && !resolvesInFunctionVarEnvironment(node);
+  !isNonReferenceName(node) && occurrenceIsWriteTarget(node, false) && mayWriteGlobal(node);
 
 /** `node` is the `X` of a `var X;` in `script`'s global scope: no loop head, whose loop writes `X`. */
 const repeatsGlobal = (node: ts.Node, script: ts.SourceFile): boolean =>

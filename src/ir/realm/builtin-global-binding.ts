@@ -12,7 +12,7 @@
  * the name still reads the built-in's.
  */
 import { cancelledAnnexBReadHasNoEnclosingBinding } from "../../shared/annexb-block-functions.js";
-import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
+import { resolvesToNonGlobalBinding, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { isModuleSourceFile } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
 import {
@@ -249,9 +249,10 @@ function builtinGlobalFacts(
   const undeclaredByLib = (identifier: ts.Identifier) =>
     identifier.text === "globalThis" ||
     (identifier.text === "undefined" && checker.getSymbolAtLocation(identifier) !== undefined);
-  // The checker does not resolve a name to the var an Annex B block function makes in its function.
+  // The checker does not resolve a name to the var an Annex B block function makes in its function. What a script's
+  // global scope binds is `rebound`, or a repeated `var X;` that binds nothing (#7672).
   const readsLocal = (identifier: ts.Identifier): boolean =>
-    bindings.has(identifier.text) && resolvesToSourceBinding(identifier);
+    bindings.has(identifier.text) && resolvesToNonGlobalBinding(identifier);
   const pristine = (identifier: ts.Identifier) =>
     !live.has(identifier.text) &&
     !rebound.has(identifier.text) &&
@@ -414,7 +415,7 @@ export function mayWriteGlobalKey(
 
 /**
  * (#8754) The catalog id of the built-in `expr` reads off the global object by a literal key (`globalThis.Map`), where
- * no source binds the name and no code may write the key; `isGlobalObject` answers for the object of the access.
+ * no script binds the name in the global scope and no code may write the key; `isGlobalObject` answers for the object of the access.
  */
 export function unchangedGlobalMember(
   checker: ts.TypeChecker,

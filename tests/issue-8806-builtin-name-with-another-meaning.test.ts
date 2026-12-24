@@ -83,6 +83,14 @@ describe("#8806: a shorthand property names the built-in it reads", () => {
   );
 });
 
+describe("#8806: a script's `var X;` binds nothing where the global object has X (#7672)", () => {
+  row("beside a function's own X", `var Map; function f() { const Map = 2; return Map; } var out = f() + typeof Map;`);
+  row(
+    "beside a block's own X, written",
+    `var Map; { let Map = 1; Map = 2; } var out = new Map([[1, 2]]).size + typeof Map;`,
+  );
+});
+
 describe("#8806: a name the program rebinds is not the built-in", () => {
   row(
     "a script's own var",
@@ -179,6 +187,7 @@ describe("#8806: which writes reach the global of their name", () => {
     ["a script's let", "let X = 1; X = 2;", [false, false]],
     ["a declared name of a module", "declare let X: any; export {}; X = 2;", [false, false]],
     ["a var of a module class's static block", "class C { static { var X = 1; } } export {}; X = 2;", [false, false]],
+    ["a block function of a static block", "class C { static { { function X() {} } X = 2; } }", [false, false]],
     ["a block function of a module", "{ function X() {} } export {}; X = 2;", [false, false]],
     ["a function's let", "function f() { let X; X = 2; }", [true, true]],
     ["a block that ended", "function f() { { let X; } X = 2; }", [false, false]],

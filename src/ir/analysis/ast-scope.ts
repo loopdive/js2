@@ -256,6 +256,12 @@ export function resolvesToSourceBinding(identifier: ts.Identifier): boolean {
   return bindingScope(identifier, false) !== undefined;
 }
 
+/** Whether `identifier` resolves to a binding its own source declares outside a script's global scope. */
+export function resolvesToNonGlobalBinding(identifier: ts.Identifier): boolean {
+  const scope = bindingScope(identifier, false);
+  return scope !== undefined && (!ts.isSourceFile(scope) || isModuleSourceFile(scope));
+}
+
 const lexicalDeclarators = new WeakMap<ts.Node, ReadonlyMap<string, ts.VariableDeclaration>>();
 
 /** The `let` or `const` declaration `identifier` names, when a declarator binds that name by itself. */
@@ -459,18 +465,6 @@ function ifClauseFunctionName(scope: ts.Node): string | undefined {
 }
 
 /**
- * (#7363) Whether `identifier` names a permanent binding of an enclosing function's variable environment: a
- * parameter, a body `var`, a top-level function or class, or an Annex B block function that writes its var binding.
- * Unlike {@link resolvesToSourceBinding} it never over-approximates, so a store to a name it rejects may create a
- * global. Only a body edge is asked: a parameter initializer does not see body declarations.
- */
-export function resolvesInFunctionVarEnvironment(identifier: ts.Identifier): boolean {
-  for (let child: ts.Node = identifier, scope = child.parent; scope; child = scope, scope = child.parent)
-    if (functionBodyBinds(scope, child, identifier.text)) return true;
-  return false;
-}
-
-/**
  * Whether `scope` is a function or static block whose variable environment binds `name` for the code in `child`, which
  * must be its body.
  */
@@ -481,7 +475,8 @@ export function functionBodyBinds(scope: ts.Node, child: ts.Node, name: string):
 /**
  * (#7980) Whether `identifier` names a binding a scope below its script declares: a block's, switch's, loop head's,
  * catch's or static block's own declaration, the implicit block of an `if` clause's function (B.3.4), or an enclosing
- * function's variable environment ({@link resolvesInFunctionVarEnvironment}). Never over-approximates, so a store it
+ * function's variable environment ({@link functionBodyBinds}; a parameter initializer does not see body declarations).
+ * Unlike {@link resolvesToSourceBinding} it never over-approximates, so a store it
  * rejects may reach the script's binding or the global object.
  */
 export function resolvesBelowScript(identifier: ts.Identifier): boolean {
@@ -489,15 +484,15 @@ export function resolvesBelowScript(identifier: ts.Identifier): boolean {
   for (let child: ts.Node = identifier, scope = child.parent; scope; child = scope, scope = child.parent) {
     if (ts.isSourceFile(scope)) return false;
     if (functionBodyBinds(scope, child, text) || ifClauseFunctionName(scope) === text) return true;
-    // A function's own `scopeNames` over-approximate it.
-    if (!isFunctionScopeBoundary(scope) && scopeNames(scope, false).has(text)) return true;
+    // The `scopeNames` of a function or static block over-approximate its variable environment.
+    if (!opensVarScope(scope) && scopeNames(scope, false).has(text)) return true;
   }
   return false;
 }
 
 /**
  * (#8806) Whether `identifier` names a binding below the global environment: {@link resolvesBelowScript}, or a binding
- * of its module's top level. Never over-approximates either.
+ * of its module's top level. Never over-approximates either, but for a type-only import, whose write is a type error.
  */
 export function resolvesBelowGlobal(identifier: ts.Identifier): boolean {
   if (resolvesBelowScript(identifier)) return true;
