@@ -26,7 +26,7 @@ import {
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { requireCallable, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { entryOf, forEachEntry, type FoundEntry } from "./dynamic-collection-entries.js";
-import { forEachIterated } from "./dynamic-for-of.js";
+import { forEachIterated } from "./dynamic-iterator-record.js";
 import { forEachEntry as forEachIteratedEntry } from "./dynamic-iterated-objects.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -42,9 +42,13 @@ import {
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { setAlgebraMethod } from "./dynamic-set-algebra.js";
+import { SHARED_COLLECTION_FILL } from "./dynamic-shared-collection-fill.js";
 import { type Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, isSymbolKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, isSymbolKind, sharesConverting } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, statementIf } from "./dynamic-value-types.js";
+import { sharedCall } from "./shared-function-family.js";
+
+type Call = Extract<IrInstr, { kind: "call" }>;
 
 /** A method's operands once its receiver is known to be the collection: `args` may be shorter than its parameters. */
 interface Operands {
@@ -333,6 +337,18 @@ function addEntries(
   return [...read.instrs, read.get, ...callable.instrs, b.branch(callable.cond, fill, invalid, result, CARRIER)];
 }
 
+/** The bodies of the shared functions that fill a collection, by helper symbol. */
+export const COLLECTION_FILL_ALGORITHMS = KEYED_COLLECTIONS.map(
+  (collection) =>
+    [
+      SHARED_COLLECTION_FILL.helperOf(collection.name),
+      (b: ObjectStaticBuilders, call: Call): IrInstr[] => {
+        const [target, iterable] = call.args as [IrValueId, IrValueId];
+        return addEntries(b, call, collection, target, iterable, call.result!);
+      },
+    ] as const,
+);
+
 /** `new X(iterable)` of the collection constructor `ctor`, into the instruction's result; `X(…)` is a TypeError. */
 export function dynamicCollectionConstruction(
   b: ObjectStaticBuilders,
@@ -347,17 +363,17 @@ export function dynamicCollectionConstruction(
   const [iterable] = args;
   const create = allocate((r) => b.selectorCall("js.object.create-collection", [], ctor.selector, r));
   if (iterable === undefined) return create(result);
+  const collection = KEYED_COLLECTIONS[ctor.selector]!;
   const target = b.fresh();
+  const fill: Arm = (r) =>
+    // One of a known kind leaves a loop shorter than the shared function, which the site writes.
+    sharesConverting(b.program) && b.kinds.kindsOf(iterable).length > 1
+      ? [sharedCall(instr, SHARED_COLLECTION_FILL.helperOf(collection.name), [target, iterable], r, CARRIER)]
+      : addEntries(b, instr, collection, target, iterable, r);
   const absent = b.holds(instr, iterable, ["undefined", "null"]);
   return [
     ...create(target),
     ...absent.instrs,
-    b.branch(
-      absent.cond,
-      (r) => [carried(target, r)],
-      (r) => addEntries(b, instr, KEYED_COLLECTIONS[ctor.selector]!, target, iterable, r),
-      result,
-      CARRIER,
-    ),
+    b.branch(absent.cond, (r) => [carried(target, r)], fill, result, CARRIER),
   ];
 }

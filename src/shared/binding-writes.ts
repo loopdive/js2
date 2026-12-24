@@ -64,6 +64,11 @@ const LOGICAL_ASSIGNMENTS: ReadonlySet<ts.SyntaxKind> = new Set<ts.SyntaxKind>([
   ts.SyntaxKind.QuestionQuestionEqualsToken,
 ]);
 
+/** `=` and every compound and logical assignment. */
+export function isAssignmentOperator(operator: ts.SyntaxKind): boolean {
+  return operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment;
+}
+
 /** Whether an assignment stores its right operand itself: `=`, and `&&=`, `||=` and `??=` where they store. */
 export function storesRightOperand(operator: ts.SyntaxKind): boolean {
   return operator === ts.SyntaxKind.EqualsToken || LOGICAL_ASSIGNMENTS.has(operator);
@@ -428,9 +433,7 @@ function isOne(node: ts.Expression): boolean {
 export function directlyWrittenIdentifier(node: ts.Node): ts.Identifier | undefined {
   if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) return updatedIdentifier(node);
   if (!ts.isBinaryExpression(node)) return undefined;
-  const operator = node.operatorToken.kind;
-  const assigns = operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment;
-  return assigns ? assignedIdentifier(node) : undefined;
+  return isAssignmentOperator(node.operatorToken.kind) ? assignedIdentifier(node) : undefined;
 }
 
 function updateWrites(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): readonly IdentifierWrite[] {
@@ -576,16 +579,40 @@ function storingRootOf(target: ts.Expression): ts.Node | undefined {
   let side: ts.Node = target;
   while (side.parent !== root) side = side.parent;
   if (ts.isBinaryExpression(root)) {
-    const operator = root.operatorToken.kind;
-    const stores =
-      side === root.left && operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment;
-    return stores ? root : undefined;
+    return side === root.left && isAssignmentOperator(root.operatorToken.kind) ? root : undefined;
   }
   if (ts.isPrefixUnaryExpression(root) || ts.isPostfixUnaryExpression(root)) {
     const stores = root.operator === ts.SyntaxKind.PlusPlusToken || root.operator === ts.SyntaxKind.MinusMinusToken;
     return stores ? root : undefined;
   }
   return side === (root as ts.ForInStatement | ts.ForOfStatement).initializer ? root : undefined;
+}
+
+/** The value an assignment `x op= e` stores in `x`: `e` through a chain of `=`, `e` for a logical assignment. */
+export function assignedValue(assignment: ts.BinaryExpression): ts.Expression {
+  switch (assignment.operatorToken.kind) {
+    case ts.SyntaxKind.EqualsToken: {
+      const right = skipOuterExpressions(assignment.right);
+      return ts.isBinaryExpression(right) && right.operatorToken.kind === ts.SyntaxKind.EqualsToken
+        ? assignedValue(right)
+        : assignment.right;
+    }
+    case ts.SyntaxKind.BarBarEqualsToken:
+    case ts.SyntaxKind.AmpersandAmpersandEqualsToken:
+    case ts.SyntaxKind.QuestionQuestionEqualsToken:
+      return assignment.right;
+    default:
+      return assignment;
+  }
+}
+
+/** The value an assignment, `++` or `--` stores in `target` itself, no part of a pattern. */
+export function storedValue(target: ts.Expression): ts.Expression | undefined {
+  const use = outermostParenthesized(target);
+  const store = use.parent;
+  if (ts.isBinaryExpression(store))
+    return store.left === use && isAssignmentOperator(store.operatorToken.kind) ? assignedValue(store) : undefined;
+  return ts.isPrefixUnaryExpression(store) || ts.isPostfixUnaryExpression(store) ? store : undefined;
 }
 
 /** True when `identifier` is a target {@link identifierWritesOf} reports — a `var` declarator's own name excluded. */
@@ -648,12 +675,7 @@ export function occurrenceIsWriteTarget(id: ts.Node, bindingElementsAreWrites = 
     break;
   }
   if (parent === undefined) return false;
-  if (
-    ts.isBinaryExpression(parent) &&
-    parent.left === current &&
-    parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-    parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-  ) {
+  if (ts.isBinaryExpression(parent) && parent.left === current && isAssignmentOperator(parent.operatorToken.kind)) {
     return true;
   }
   if ((ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.initializer === current) return true;
@@ -740,16 +762,6 @@ export function isJsPropertyDeclarationTarget(candidate: ts.Declaration): boolea
   if (ts.isIdentifier(candidate) && ts.isCallExpression(parent)) return parent.arguments[0] === candidate;
   return isMemberWriteDeclaration(candidate);
 }
-
-/**
- * (#8897) A JS write of a property of the global object, which the checker counts as a declaration of the global of its
- * name: `globalThis.k = v`, `this.k = v`, `Object.defineProperty(globalThis, "k", …)`. It binds nothing.
- */
-export const isGlobalPropertyWrite = (declaration: ts.Declaration): boolean =>
-  ts.isPropertyAccessExpression(declaration) ||
-  ts.isElementAccessExpression(declaration) ||
-  ts.isBinaryExpression(declaration) ||
-  ts.isCallExpression(declaration);
 
 /** Whether only JS property declarations made `symbol` (`x.k = v` of an undeclared `x`): nothing binds the name. */
 export const isExpandoSymbol = ({ declarations }: ts.Symbol): boolean =>

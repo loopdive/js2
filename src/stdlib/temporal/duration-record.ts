@@ -2,10 +2,11 @@
 //
 // #8375 — the ten components of a duration: reading and checking them, and
 // what follows from their signs.
-import { type PropertyBag, areAllAbsent, isObject, readField, toIntegerIfIntegral, valueOr } from "./abstract-ops.js";
+import { areAllAbsent, readField, toIntegerIfIntegral, valueOr } from "./abstract-ops.js";
 import { parseTemporalDurationString } from "./duration-parse.js";
-import { getSlots, rangeError, typeError } from "./intrinsics.js";
-import { abs, sign } from "./mathematical.js";
+import { type PropertyBag, isObject } from "../shared/get-option.js";
+import { getSlots, rangeError, typeError } from "../shared/intrinsics.js";
+import { abs, sign } from "../shared/mathematical.js";
 import { durationSlots } from "./slots.js";
 import { timeDurationWith24HourDays } from "./time-duration.js";
 import { type TemporalUnit, UNITS_BY_MAGNITUDE, temporalUnitCategory } from "./units.js";

@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { dynamicImportHelper } from "../../shared/contracts/dynamic-import-helper.js";
+import { COLLECTION_FILL_ALGORITHMS } from "./dynamic-collections.js";
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
 import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./dynamic-proxy.js";
 import { throughProxies } from "./proxy-target-checks.js";
@@ -106,6 +108,7 @@ import { sharedRegExpToString } from "./regexp-to-string.js";
 import { dynamicJsonStringify, sharedJsonSerialize } from "./dynamic-json-stringify.js";
 import {
   ARRAY_TO_LOCALE_STRING_HELPER,
+  APPEND_ITERATED_HELPER,
   ARRAY_TO_STRING_HELPER,
   BIND_THIS_HELPER,
   JSON_FORMAT_HELPER,
@@ -126,11 +129,19 @@ import {
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
 } from "../../shared/contracts/dynamic-for-of-helper.js";
 import {
+  IR_DYN_ASYNC_RESOURCE_ADD,
   IR_DYN_RESOURCES_DISPOSE,
   IR_DYN_RESOURCES_DISPOSE_THROW,
   IR_DYN_RESOURCE_ADD,
+  IR_DYN_SUPPRESSED_ERROR,
 } from "../../shared/contracts/dynamic-disposal-helper.js";
-import { dynamicResourceAdd, dynamicResourcesDispose, dynamicResourcesDisposeThrow } from "./dynamic-dispose.js";
+import {
+  dynamicAsyncResourceAdd,
+  dynamicResourceAdd,
+  dynamicResourcesDispose,
+  dynamicResourcesDisposeThrow,
+  dynamicSuppressedError,
+} from "./dynamic-dispose.js";
 import {
   dynamicIteratorClose,
   dynamicIteratorCloseThrow,
@@ -147,9 +158,15 @@ import { dynamicCopyDataProperties } from "./dynamic-copy-properties.js";
 import { dynamicWithObject } from "./dynamic-object-constructors.js";
 import { sharedArrayFrom } from "./dynamic-array-from.js";
 import { sharedTypedArrayFrom } from "./dynamic-typed-array-from.js";
-import { appendArrayElement, spreadArrayElements, dynamicArrayLiteral } from "./dynamic-array-constructors.js";
+import {
+  appendArrayElement,
+  appendIterated,
+  spreadArrayElements,
+  dynamicArrayLiteral,
+} from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { typedArrayElementWrite } from "./dynamic-typed-array.js";
+import { ELEMENT_OPERATION_ALGORITHMS } from "./dynamic-typed-array-define.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
 import { bigintLiteral, numberRepresentation } from "./dynamic-bigint.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
@@ -191,7 +208,7 @@ import {
 import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from "./dynamic-builtin-call.js";
 import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import type { Call } from "./builtin-method-algorithms.js";
-import { drainJobs } from "./dynamic-promise-jobs.js";
+import { drainAgentJobs } from "./dynamic-agent-waiters.js";
 import {
   IR_DYN_ARRAY_FROM_CREATE,
   IR_DYN_ARRAY_FROM_DEFINE,
@@ -321,6 +338,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [PREPARED_WITH_BINDING, dynamicWithBinding],
   [ARRAY_APPEND_HELPER, appendArrayElement],
   [ARRAY_SPREAD_HELPER, spreadArrayElements],
+  [APPEND_ITERATED_HELPER, appendIterated],
   [IR_DYN_FOR_OF_ARRAY, dynamicForOfArray],
   [IR_DYN_LENGTH_OF_ARRAY_LIKE, dynamicLengthOfArrayLike],
   [IR_DYN_ITERATOR_OPEN, dynamicIteratorOpen],
@@ -338,11 +356,13 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_SYNC_ITERATOR_CALL, dynamicSyncIteratorCall],
   [IR_DYN_ITERATOR_LACKS_METHOD, dynamicIteratorLacksMethod],
   [IR_DYN_RESOURCE_ADD, dynamicResourceAdd],
+  [IR_DYN_ASYNC_RESOURCE_ADD, dynamicAsyncResourceAdd],
+  [IR_DYN_SUPPRESSED_ERROR, dynamicSuppressedError],
   [IR_DYN_RESOURCES_DISPOSE, dynamicResourcesDispose],
   [IR_DYN_RESOURCES_DISPOSE_THROW, dynamicResourcesDisposeThrow],
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
-  [REALM_DRAIN_JOBS_HELPER, drainJobs],
+  [REALM_DRAIN_JOBS_HELPER, drainAgentJobs],
   [IR_DYN_ASYNC_FUNCTION, asyncFunction],
   [IR_DYN_ASYNC_START, asyncFunctionStart],
   [IR_DYN_ARRAY_FROM_MAPS, arrayFromMaps],
@@ -379,7 +399,9 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [BIND_THIS_HELPER, (b, call) => sloppyThis(b.functionOperations, call, call.args[0]!, call.result!)],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
   ...OBJECT_OPERATION_ALGORITHMS,
+  ...ELEMENT_OPERATION_ALGORITHMS,
   ...MEMBER_ACCESS_ALGORITHMS,
+  ...COLLECTION_FILL_ALGORITHMS,
 ]);
 
 // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
@@ -657,6 +679,8 @@ export function legalizeDynamicValues(
         if (sentence !== undefined)
           return propertyErrorValue(memberAccess, instr, sentence, instr.args[0]!, instr.result!);
         if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr);
+        // (#8894) Its function is made of the program's sources, not written here (`import-call-lowering.ts`).
+        if (symbol !== undefined && dynamicImportHelper(symbol)) return [instr];
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
         const conversion = symbol === undefined ? undefined : conversions.sharedConversion(instr, symbol);

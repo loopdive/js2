@@ -372,7 +372,7 @@ describe("#7628 — a read by a key that is no literal", () => {
     ["a catch variable", `try { throw "define" + "Property"; } catch (p) { Object[p](${D}); }`],
     ["a chained assignment", `var a = "x", b = "y"; a = b = "define" + "Property"; Object[a](${D});`],
     ["a conditional key part", `var c = 1; Object[(c ? "define" : "get") + "Property"](${D});`],
-    ["a conditional key", 'var c = 1; ({})[c ? "a" : "b"];'],
+    ["a conditional key with an unknown arm", 'function f(q) { ({})[q ? "a" : q]; }'],
     ["a logical assignment", `var p = ""; p ||= "define" + "Property"; Object[p](${D});`],
     ["a string plus some number", 'var n = 0; n++; ({})["k" + n];'],
     ["a template of some number", "var n = 0; n++; ({})[`k${n}`];"],

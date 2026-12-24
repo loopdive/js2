@@ -46,8 +46,12 @@ jobs:
   changes:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       code: ${{ steps.detect.outputs.code }}
+      equivalence: ${{ steps.detect.outputs.code == 'true' && steps.queue.outputs.equivalence != 'success' }}
       npm_compat_only: ${{ steps.npm_compat.outputs.only }}
       root_suite_seeded: ${{ steps.root_suite.outputs.seeded }}
     steps:
@@ -66,6 +70,20 @@ jobs:
       - name: Is the root suite's known-failures baseline seeded? (#8546)
         id: root_suite
         run: if [ -f scripts/issue-tests-baseline.json ]; then echo "seeded=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Did the merge queue already pass the equivalence suite on this commit? (#8956)
+        id: queue
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # The queue moves main to the exact commit it tested. Any other answer, or none, runs the suite.
+        run: |
+          RUN=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?event=merge_group&head_sha=${GITHUB_SHA}&per_page=1" \
+            --jq '.workflow_runs[0].id // empty') || RUN=""
+          [ -n "$RUN" ] || exit 0
+          RESULT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN}/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name == "equivalence-gate") | .conclusion // empty') || RESULT=""
+          echo "Queue run ${RUN}: equivalence-gate ${RESULT:-without a result}"
+          echo "equivalence=${RESULT}" >> "$GITHUB_OUTPUT"
       - id: detect
         env:
           NPM_COMPAT_ONLY: ${{ steps.npm_compat.outputs.only }}
@@ -1140,7 +1158,7 @@ jobs:
   # merges the eight and applies `passingFloor` / `fileCount` to the sum.
   equivalence-shard:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.equivalence == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -1175,7 +1193,7 @@ jobs:
     # skip only on a pull request (`changes` skipped) or a validated
     # npm-compat-only change (code=false). A failed or cancelled `changes`
     # runs this job, which then fails.
-    if: always() && needs.changes.result != 'skipped' && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true')
+    if: always() && needs.changes.result != 'skipped' && (needs.changes.result != 'success' || needs.changes.outputs.equivalence == 'true')
     runs-on: ubuntu-latest
     steps:
       - name: Verify every equivalence shard passed its baseline gate
@@ -1192,15 +1210,14 @@ jobs:
             exit 1
           fi
           echo "All equivalence shards passed their local baseline gates."
-      # #6785 — the gate script and baseline need only node builtins; the
+      # #6785 — the gate script needs only node builtins and its own modules; the
       # equivalence directory lets the merge name a test file that exists but
       # reached no shard's report.
       - uses: actions/checkout@v5
         with:
           sparse-checkout: |
-            scripts/equivalence-gate.mjs
-            scripts/equivalence-baseline.json
-            tests/equivalence/
+            /scripts/
+            /tests/equivalence/
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v7
         with:

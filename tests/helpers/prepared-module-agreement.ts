@@ -15,8 +15,9 @@ import {
 } from "../../src/test262/test262-prepared-entry.js";
 import { captureNativeStdout } from "../../scripts/test262-native-drain.mjs";
 import { instantiatePreparedArtifact } from "../../src/test262/test262-prepared-runtime.js";
+import { typedModuleName, typedModuleSource } from "../../src/shared/contracts/typed-module.js";
 import { ts } from "../../src/ts-api.js";
-import { compileMultiAfterRpc } from "./prepared-compile-after-rpc.js";
+import { compileAfterRpc, compileMultiAfterRpc } from "./prepared-compile-after-rpc.js";
 import { runnerOptions } from "./prepared-node-agreement.js";
 
 const ENTRY = "entry.mjs";
@@ -38,8 +39,16 @@ const withEntryTail = (files: ModuleFiles, tail: string): ModuleFiles => ({
   [ENTRY]: `${files[ENTRY]}\n${tail}`,
 });
 
+/** (#9014) `files` as a loader supplies them: a `.json` file is the module it is as JSON. */
+const supplied = (files: Readonly<Record<string, string>>): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(files).map(([name, text]) =>
+      name.endsWith(".json") ? [typedModuleName(name, "json"), typedModuleSource(name, text, "json")] : [name, text],
+    ),
+  );
+
 const compileModules = (files: Readonly<Record<string, string>>, entry: string = ENTRY) =>
-  compileMultiAfterRpc({ ...files }, entry, options(entry));
+  compileMultiAfterRpc(supplied(files), entry, options(entry));
 
 /**
  * Node's run of the program with `tail` added to its entry, in a process of its own; for TypeScript modules, of what
@@ -83,9 +92,11 @@ function nodeModulesOut(files: Readonly<Record<string, string>>, entry?: string)
   return node.stdout;
 }
 
-/** The program's instance, before its initializer ran, and whether that returns or throws. */
-async function instance(files: Readonly<Record<string, string>>, entry?: string) {
-  const result = await compileModules(files, entry);
+const instance = async (files: Readonly<Record<string, string>>, entry?: string) =>
+  instanceOf(await compileModules(files, entry));
+
+/** The compiled program's instance, before its initializer ran, and whether that returns or throws. */
+function instanceOf(result: Awaited<ReturnType<typeof compileModules>>) {
   expect(result.errors.filter((error) => error.severity !== "warning").map((error) => error.message)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
   expect(requiredPreparedAbortBodies(result)).toEqual([]);
@@ -121,19 +132,34 @@ export async function modulesPrintAsNode(files: ModuleFiles, entry: string = ENT
   const node = runInNode(files);
   expect(node.status === 0, node.stderr).toBe(ends);
   const { [ENTRY]: text, ...others } = files;
-  const { exports, run } = await instance({ ...others, [entry]: text }, entry);
+  printsAs(node, await instance({ ...others, [entry]: text }, entry), ends);
+}
+
+function printsAs(node: SpawnSyncReturns<string>, { exports, run }: ReturnType<typeof instanceOf>, ends: boolean) {
   expect(run()).toBe(ends);
   const lines: string[] = [];
   captureNativeStdout(exports, (line: string) => lines.push(line));
   expect(`${lines.join("\n")}\n`).toBe(node.stdout);
 }
 
+/** (#8894) The sloppy Script `entry` prints what Node prints for it, where only its `import()` calls load `modules`. */
+export async function scriptPrintsAsNode(entry: string, modules: Readonly<Record<string, string>>): Promise<void> {
+  const script = "entry.cjs";
+  const node = runInNode({ ...modules, [script]: entry }, script);
+  expect(node.status, node.stderr).toBe(0);
+  const importableModules = supplied(modules);
+  const result = await compileAfterRpc(entry, { ...runnerOptions(), fileName: "entry.js", importableModules });
+  printsAs(node, instanceOf(result), true);
+}
+
 /** The program's `out` equals Node's, and a program asserting a wrong `out` throws. */
-export async function modulesAgreeWithNode(files: ModuleFiles): Promise<void> {
-  const expected = nodeModulesOut(files);
-  const asserting = (answer: string) => withEntryTail(files, `if (out !== ${JSON.stringify(answer)}) throw 1;`);
-  expect(await returns(asserting(expected)), expected).toBe(true);
-  expect(await returns(asserting(`${expected}!`))).toBe(false);
+export const modulesAgreeWithNode = (files: ModuleFiles): Promise<void> => modulesAnswer(files, nodeModulesOut(files));
+
+/** As {@link modulesAgreeWithNode}, for a program Node cannot run: its `out` is `answer`. */
+export async function modulesAnswer(files: ModuleFiles, answer: string): Promise<void> {
+  const asserting = (out: string) => withEntryTail(files, `if (out !== ${JSON.stringify(out)}) throw 1;`);
+  expect(await returns(asserting(answer)), answer).toBe(true);
+  expect(await returns(asserting(`${answer}!`))).toBe(false);
 }
 
 /**

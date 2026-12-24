@@ -3,6 +3,10 @@
 // The body producer of `prepareIrProgramSources`: one terminal unit (a function declaration or a script's module-init)
 // lowered from its AST and legalized, against the program-wide plans the producer prepared before any body.
 
+import { importCallHelper } from "../../shared/contracts/dynamic-import-helper.js";
+import { moduleTypeOf } from "../../shared/contracts/typed-module.js";
+import { type DynamicImports, isImportCall } from "../modules/dynamic-imports.js";
+import { type ImportCallPlan, liftDynamicImport } from "../modules/import-call-lowering.js";
 import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import {
   supportsIrBackendTargetCapability,
@@ -47,7 +51,7 @@ import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "../ast-lower
 import type { PreparedIrFunction as IrFunction } from "../runtime/contracts/prepared.js";
 import { irDynamic, irVal, type IrType } from "../core/types.js";
 import { demoteToLegacy } from "../outcomes.js";
-import { irUnitFuncRef } from "../core/callable-bindings.js";
+import { irRuntimeFuncRef, irUnitFuncRef } from "../core/callable-bindings.js";
 import type { AbortBodies } from "../control-flow/abort-bodies.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
@@ -114,6 +118,8 @@ export interface SourceUnitLowering {
   readonly sourceMap: ((unit: TerminalUnit) => IrFunctionSourceMapContext) | undefined;
   /** (#7354 U) The `unlowerableBodies` policy, when switched on. */
   readonly abortBodies: AbortBodies | undefined;
+  /** (#8894) What the program's `import()` calls load. */
+  readonly imports: DynamicImports;
   /** (#7363, #7487) Each literal eval site's called source and each `Function` site's source. */
   readonly literalCode: Pick<
     LiteralDynamicCodeReceipt,
@@ -124,8 +130,9 @@ export interface SourceUnitLowering {
     | "privateEvalSites"
     | "syntaxErrorEvalSites"
     | "syntaxErrorFunctionSites"
-    | "guardedCalls"
+    | "guardedSites"
     | "functionSites"
+    | "knownFunctionSites"
     | "completionSources"
     | "lexicalBlockEvalSources"
     | "publishingEvalSources"
@@ -138,11 +145,16 @@ type LoweredSourceUnit = {
   readonly functions: readonly IrFunction[];
 };
 
-/** (#8722) The sources that run code at startup, in order, without the texts an `eval` or a `Function` call runs. */
-const startupSourcesOf = ({ identity, literalCode }: SourceUnitLowering): readonly ts.SourceFile[] =>
+/** (#8722) The sources that run code at startup, in order, without what an `eval`, `Function` or `import()` call runs. */
+const startupSourcesOf = ({ identity, literalCode, imports }: SourceUnitLowering): readonly ts.SourceFile[] =>
   identity.inventory.sources
     .map(({ id }) => identity.sourceFileBySourceId.get(id)!)
-    .filter((source) => identity.moduleInitUnitIdBySourceFile.has(source) && !literalCode.sources.has(source));
+    .filter(
+      (source) =>
+        identity.moduleInitUnitIdBySourceFile.has(source) &&
+        !literalCode.sources.has(source) &&
+        !imports.deferred.has(source),
+    );
 
 /** `unit`'s body lowered from its AST, and its functions legalized. */
 export function lowerSourceUnit(lowering: SourceUnitLowering, unit: TerminalUnit): LoweredSourceUnit {
@@ -304,16 +316,29 @@ function lowerUnitOnce(
         })),
       };
     },
+    importCall: (call) =>
+      isImportCall(call) && lowering.imports.sitesOf.has(source)
+        ? irRuntimeFuncRef(importCallHelper(sourceIndex(identity, source)))
+        : undefined,
     literalEvalTypeError: (site) => lowering.literalCode.typeErrorEvalSites.has(site),
     literalSyntaxError: (site) => {
       const { syntaxErrorEvalSites, syntaxErrorFunctionSites } = lowering.literalCode;
       if (ts.isCallExpression(site) && syntaxErrorEvalSites.has(site)) return "Invalid eval source";
       return syntaxErrorFunctionSites.has(site) ? "Invalid function source" : undefined;
     },
-    guardFunctionCall: (site) => lowering.literalCode.guardedCalls?.has(site) === true,
-    literalFunctionUnit: (site) => {
-      const source = lowering.literalCode.functionSites.get(site);
-      return source && sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(source));
+    literalFunction: (site) => {
+      const { functionSites, knownFunctionSites, guardedSites } = lowering.literalCode;
+      const source = functionSites.get(site);
+      const sources = source ? [{ pieces: undefined, source }] : knownFunctionSites?.get(site);
+      return (
+        sources && {
+          guarded: !source || guardedSites?.has(site) === true,
+          candidates: sources.map(({ pieces, source }) => ({
+            pieces,
+            unit: sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(source)),
+          })),
+        }
+      );
     },
     sourceCallableUnit: (declaration) => sourceCallableUnit(identity, lowering.signatures, declaration),
     annexBBlockFunctionHomes: (declaration) => lowering.blockFunctionHomes?.homesOf(declaration),
@@ -331,7 +356,10 @@ function lowerUnitOnce(
     // A source that awaits is a module, also without an import or export: a Script that does is refused.
     errorEndsStartup: () =>
       (ts.isExternalModule(source) || suspendsAtAwait(source)) && startupSourcesOf(lowering).includes(source),
-    ...(abortBodies ? { abortedBody: (fn) => abortBodies.has(fn) } : {}),
+    ...(abortBodies && {
+      abortedBody: (fn) => abortBodies.has(fn),
+      refusedCode: (node) => abortBodies.messageOf(node),
+    }),
   };
   const moduleInit = unit.kind === "module-init";
   // (#7840) The module-init also evaluates the class statements; their code is their members', each its own unit's.
@@ -406,7 +434,7 @@ function lowerUnitOnce(
   const functions = dynamicContracts.legalize(
     sourceRoots,
     [lowered.main, ...lowered.lifted],
-    refusalOwners(lowering, abortBodies, lowered.liftedUnitProvenance),
+    refusalOwners(lowering, abortBodies, lowered.liftedUnitProvenance, source),
     (call) =>
       isLiteralFunctionSite(lowering.literalCode, call) ||
       (ts.isCallExpression(call) && dynamicContracts.conversions.preparedConversionCall(call)),
@@ -427,12 +455,16 @@ const refusalOwners = (
   { identity }: SourceUnitLowering,
   abortBodies: AbortBodies | undefined,
   lifted: readonly IrDerivedUnitProvenance[],
-): RefusalOwners => ({
-  declarationOf: (id) => identity.declarationByUnitId.get(id),
-  sourceOf: sourceFunctionOf(identity, lifted),
-  aborted: (fn) => abortBodies?.has(fn) === true,
-  abortSite: (fn, reason, shared) => abortBodies?.site(fn, reason, shared),
-});
+  source?: ts.SourceFile,
+): RefusalOwners => {
+  const sourceOf = sourceFunctionOf(identity, lifted);
+  return {
+    declarationOf: (id) => identity.declarationByUnitId.get(id),
+    sourceOf,
+    aborted: (node) => abortBodies?.has(node) === true,
+    abortSite: (fn, reason, shared) => abortBodies?.site(fn, reason, shared, sourceOf(fn.unitId) ?? source),
+  };
+};
 
 /** Preserve exact original lifted provenance before admitting derived records. */
 export function appendLiftedSourceProvenance(
@@ -481,7 +513,39 @@ export function liftSourceSharedFunctions(
   // No source function holds a helper: it is the program's, not a unit's.
   const owners = refusalOwners(lowering, lowering.abortBodies, []);
   const legalize = (helper: IrFunction) => lowering.dynamicContracts.legalizeDerived(helper, owners);
-  return { functions: liftSharedFunctions(functions, host, legalize), provenance: host.liftedUnitProvenance };
+  const plan = importCallPlan(lowering);
+  const liftImport = (symbol: string) => liftDynamicImport(host, symbol, plan);
+  return {
+    functions: liftSharedFunctions(functions, host, legalize, liftImport),
+    provenance: host.liftedUnitProvenance,
+  };
+}
+
+const sourceIndex = ({ inventory, sourceIdBySourceFile }: SourceUnitLowering["identity"], source: ts.SourceFile) =>
+  inventory.sources.findIndex(({ id }) => id === sourceIdBySourceFile.get(source));
+
+/** (#8894) The program's modules as its `import()` functions reach them. The refusals admit none without a namespace. */
+function importCallPlan({ identity, imports, globalByDeclaration }: SourceUnitLowering): ImportCallPlan {
+  const sourceAt = (index: number) => identity.sourceFileBySourceId.get(identity.inventory.sources[index]!.id)!;
+  const namespaceOf = (module: ts.SourceFile) => globalByDeclaration.get(module)!.binding;
+  return {
+    importsOf: (source) => {
+      const { targets, takeOptions } = imports.sitesOf.get(sourceAt(source))!;
+      const modules = targets.map(({ module, specifiers }) => ({
+        specifiers,
+        type: moduleTypeOf(module.fileName),
+        namespace: namespaceOf(module),
+        evaluates: imports.evaluationOrder(module).map((evaluated) => sourceIndex(identity, evaluated)),
+      }));
+      return { modules, takeOptions };
+    },
+    deferredModule: (source) => {
+      const module = sourceAt(source);
+      const unitId = identity.moduleInitUnitIdBySourceFile.get(module)!;
+      const initializer = irUnitFuncRef({ unitId, name: identity.terminalByUnitId.get(unitId)!.displayName });
+      return { initializer, namespace: namespaceOf(module) };
+    },
+  };
 }
 
 const PREPARED_LANE: IrBackendTargetProfile = Object.freeze({ backend: "wasmgc", target: "standalone" });

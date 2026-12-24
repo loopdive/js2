@@ -1,7 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import {
-  EAGER_ITERATOR_HELPERS,
-  HELPER_OBJECT_KINDS,
   ITERATOR_HELPERS,
   ITERATOR_ID,
   ITERATOR_PROTOTYPE_ACCESSORS,
@@ -41,8 +39,7 @@ import { ATOMICS_OBJECT as ATOMICS } from "../../shared/contracts/atomics-method
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
 import {
   ANNEX_B_STRING_FUNCTION_NAMES,
-  NUMBER_FUNCTION_NAMES,
-  TEXT_FUNCTION_NAMES,
+  HELD_STRING_FUNCTION_NAMES,
   URI_FUNCTION_NAMES,
 } from "../../shared/contracts/realm-string-functions.js";
 import type { RealmMethod as Method } from "../../shared/contracts/realm-method.js";
@@ -92,7 +89,6 @@ import {
   ITERATOR_OBJECTS,
   ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECT_METHODS,
-  LAZY_ITERATOR_KINDS,
   LAZY_ITERATOR_METHODS,
   LAZY_ITERATOR_OBJECTS,
   lazyIteratorPrototypeId,
@@ -107,11 +103,9 @@ import {
   BUFFER_ACCESSORS,
   BUFFER_CONSTRUCTORS,
   BUFFER_GETTER_IDS,
-  BUFFER_RESIZE_ID,
-  BUFFER_RESIZE_METHOD,
+  BUFFER_RESIZE_METHODS,
   BUFFER_TRANSFER_IDS,
   BUFFER_TRANSFER_METHODS,
-  BUFFER_UNMODELLED,
   NAMED_BUFFER_ACCESSORS,
   NAMED_BUFFER_GETTER_IDS,
   DATA_VIEW_METHODS,
@@ -139,6 +133,7 @@ import {
   type NamedBufferAccessor,
 } from "./realm-buffer-family.js";
 import {
+  ERROR_CAPTURE_STACK_TRACE_ID,
   ERROR_IS_ERROR,
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
@@ -366,6 +361,8 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
 export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
 export const REGEXP_TEST_METHOD = "test";
+/** (#8847) §22.2.5.1, the one method of %RegExp% itself. */
+export const REGEXP_ESCAPE_METHOD = "escape";
 export const REGEXP_EXEC_METHOD = "exec";
 /** (#8423) Annex B.2.4.1. */
 export const REGEXP_COMPILE_METHOD = "compile";
@@ -449,6 +446,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "search",
   "replace",
   "charCodeAt",
+  "codePointAt",
   "charAt",
   "slice",
   "split",
@@ -534,13 +532,14 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   Symbol: SYMBOL_STATICS,
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
+  RegExp: [REGEXP_ESCAPE_METHOD],
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, REGEXP_COMPILE_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
   ...Object.fromEntries(
     WEAK_HOLDERS.map(({ name, methods }) => [`${name}.prototype`, methods.map(([method]) => method)]),
   ),
-  "ArrayBuffer.prototype": ["slice", ...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHOD],
-  "SharedArrayBuffer.prototype": ["slice"],
+  "ArrayBuffer.prototype": ["slice", ...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHODS.ArrayBuffer],
+  "SharedArrayBuffer.prototype": ["slice", BUFFER_RESIZE_METHODS.SharedArrayBuffer],
   "DataView.prototype": DATA_VIEW_METHODS,
   ArrayBuffer: [ARRAY_BUFFER_IS_VIEW],
   TypedArray: TYPED_ARRAY_STATICS,
@@ -548,10 +547,10 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Uint8Array: UINT8_ARRAY_STATICS,
   "Uint8Array.prototype": UINT8_ARRAY_METHODS,
   GeneratorPrototype: GENERATOR_METHODS,
-  Iterator: HELPER_OBJECT_KINDS,
-  IteratorHelperPrototype: LAZY_ITERATOR_METHODS,
+  Iterator: ITERATOR_STATICS.map(([name]) => name),
+  ...Object.fromEntries(Object.values(LAZY_ITERATOR_OBJECTS).map((row) => [row.prototype, LAZY_ITERATOR_METHODS])),
   AsyncGeneratorPrototype: GENERATOR_METHODS,
-  IteratorPrototype: EAGER_ITERATOR_HELPERS,
+  IteratorPrototype: ITERATOR_HELPERS.map(([name]) => name),
   ...Object.fromEntries(Object.values(ITERATOR_OBJECTS).map((row) => [row.prototype, ITERATOR_OBJECT_METHODS])),
   Promise: NATIVE_PROMISE_STATICS,
   "Promise.prototype": NATIVE_PROMISE_METHODS,
@@ -585,13 +584,15 @@ const functionMethods: readonly Method[] = [
 ];
 /** The catalog id of the member `name` of the intrinsic `parent` (`%Object.prototype.hasOwnProperty%`). */
 export const ARRAY_ITERATOR_NEXT_ID = iteratorNextId("Array");
-/** (#8361) The prototypes of the iterators made over another, with their methods. */
-export const LAZY_ITERATOR_IDS = LAZY_ITERATOR_KINDS.flatMap((kind) => [
+/** (#8361) The prototype of the iterators made over another, of the kind `kind`, with its methods. */
+export const lazyIteratorIds = (kind: LazyIteratorKind): readonly string[] => [
   lazyIteratorPrototypeId(kind),
   ...LAZY_ITERATOR_METHODS.map((name) => lazyIteratorMethodId(kind, name)),
-]);
-export const ITERATOR_STATIC_IDS = ITERATOR_STATICS.map(([name]) => realmMethodId("Iterator", name));
+];
+const ITERATOR_STATIC_IDS = ITERATOR_STATICS.map(([name]) => realmMethodId("Iterator", name));
 const ITERATOR_HELPER_IDS = ITERATOR_HELPERS.map(([name]) => realmMethodId("IteratorPrototype", name));
+/** (#8371) The methods of %Iterator% and of %IteratorPrototype%. */
+export const ITERATOR_METHOD_IDS: readonly string[] = [...ITERATOR_STATIC_IDS, ...ITERATOR_HELPER_IDS];
 export const GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name));
 export const ASYNC_GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) =>
   realmMethodId("AsyncGeneratorPrototype", name),
@@ -599,6 +600,8 @@ export const ASYNC_GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) =>
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
 export const REGEXP_COMPILE_ID = realmMethodId("RegExp.prototype", REGEXP_COMPILE_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
+export const REGEXP_ESCAPE_ID = realmMethodId("RegExp", REGEXP_ESCAPE_METHOD);
+const regexpStatics: readonly Method[] = [[REGEXP_ESCAPE_METHOD, 1, ["EncodeForRegExpEscape"]]];
 const regexpMethods: readonly Method[] = [
   [REGEXP_EXEC_METHOD, 1, ["ToString", "RegExpBuiltinExec"]],
   [REGEXP_TEST_METHOD, 1, ["ToString", "RegExpExec"]],
@@ -817,17 +820,14 @@ const globalObjectRow: NativeRealmIntrinsic = {
   properties: globalValueProperties,
 };
 /**
- * (#8572) §19.2, (#8612) Annex B §B.2.1: the global object's functions, each held alone. {@link globalValueProperties}
- * omits them: the object stores one where the source names it beside the object (`GLOBAL_NAME_PROPERTIES`, #8679).
+ * (#8572) §19.2.6, (#8612) Annex B §B.2.1: the global object's functions of a string, each held alone.
+ * {@link globalValueProperties} omits them: a bare name reads the intrinsic, so a write of the property has to abort
+ * until bare names follow it (#8679).
  */
-const globalFunctionRows = (
-  names: readonly string[],
-  { requires, legacy }: { readonly requires: string; readonly legacy?: true },
-): NativeRealmIntrinsic[] =>
+const globalFunctionRows = (names: readonly string[], legacy: boolean): NativeRealmIntrinsic[] =>
   names.map((name) => {
     const id = intrinsicId(name);
-    const length = name === "parseInt" ? 2 : 1;
-    return { ...callable(id, name, length, name, [requires], [], false, "native", legacy), heldWith: id };
+    return { ...callable(id, name, 1, name, ["ToString"], [], false, "native", legacy), heldWith: id };
   });
 /**
  * (#7354 G1) §20.5.1-20.5.3, §20.5.6, (#8096) §20.5.7, (#8459) SuppressedError: a constructor
@@ -892,7 +892,7 @@ const NUMBER_CONSTANTS: readonly (readonly [name: string, value: number])[] = [
 /**
  * (#7350 B3b-0) Each wrapper family's statics (§22.1.2, §21.1.2; Boolean has none) and prototype methods (§22.1.3,
  * §21.1.3, §20.3.3; String's Annex B.2.2 methods in `legacy`). `Number.parseFloat` / `parseInt` are the global
- * functions (§21.1.2.12-13), its unlisted members.
+ * functions (§21.1.2.12-13), rows once those are.
  */
 const WRAPPER_MEMBERS: Readonly<
   Record<
@@ -1501,7 +1501,12 @@ function symbolRows(): NativeRealmIntrinsic[] {
 /** RegExp identities used by native pattern allocation and ordinary method lookup. */
 function regexpRows(): NativeRealmIntrinsic[] {
   // (#8150) §22.2.5 and the legacy statics: the row lists every own property of %RegExp%, so the realm models it whole.
-  const { identityOnly: _whole, ...ctor } = familyConstructor("RegExp", 2, ["RegExpAlloc", "RegExpInitialize"]);
+  const { identityOnly: _whole, ...ctor } = familyConstructor(
+    "RegExp",
+    2,
+    ["RegExpAlloc", "RegExpInitialize"],
+    regexpStatics,
+  );
   const legacy = REGEXP_LEGACY_STATICS.map(([name, settable]) =>
     accessor(name, regexpLegacyId("get", name), settable ? regexpLegacyId("set", name) : undefined),
   );
@@ -1535,6 +1540,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
       // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
       guarded: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
+    ...members("RegExp", regexpStatics),
     ...members("RegExp.prototype", methods),
     ...REGEXP_SYMBOL_METHODS.map((m) =>
       callable(m.id, `[${m.key}]`, m.length, `RegExp.prototype [ @@${m.name} ]`, m.operations),
@@ -1790,7 +1796,7 @@ function iteratorObjectRows(
     ordinaryObject(
       `%${prototype}%`,
       ITERATOR_PROTOTYPE_ID,
-      [...methodProperties(prototype, methods), toStringTag(tag)],
+      [...methodProperties(prototype, methods), ...(tag === undefined ? [] : [toStringTag(tag)])],
       names,
     ),
     ...members(prototype, methods),
@@ -1832,7 +1838,7 @@ function bufferRows(
     {
       ...familyPrototype(owner, {}, prototype),
       identityOnly: keys,
-      initialStringKeys: [...keys, ...BUFFER_UNMODELLED[owner]],
+      initialStringKeys: keys,
     },
     ...[...BUFFER_ACCESSORS[owner], ...NAMED_BUFFER_ACCESSORS[owner]].map((accessorName) =>
       accessorFunction(
@@ -1850,8 +1856,11 @@ function bufferRows(
 }
 /** §25.1.6.6, §25.2.5.6: `slice`, of either buffer that owns its bytes. */
 const BUFFER_SLICE: readonly Method[] = [["slice", 2, ["SpeciesConstructor", "ToNumber"]]];
-/** (#8692) §25.1.6.5. */
-const BUFFER_RESIZE: Method = [BUFFER_RESIZE_METHOD, 1, ["ToIndex", "HostResizeArrayBuffer"]];
+/** (#8692) §25.1.6.5, (#8929) §25.2.5.3. */
+const BUFFER_RESIZES = {
+  ArrayBuffer: [BUFFER_RESIZE_METHODS.ArrayBuffer, 1, ["ToIndex", "HostResizeArrayBuffer"]],
+  SharedArrayBuffer: [BUFFER_RESIZE_METHODS.SharedArrayBuffer, 1, ["ToIndex", "HostGrowSharedArrayBuffer"]],
+} as const satisfies Record<string, Method>;
 /** (#8571) §25.1.6.7-8: ArrayBufferCopyAndDetach, whose length argument is optional. */
 const BUFFER_TRANSFERS: readonly Method[] = BUFFER_TRANSFER_METHODS.map((name) => [
   name,
@@ -1914,7 +1923,10 @@ const typedArrayRows = (): NativeRealmIntrinsic[] => [
 ];
 /** (#8365) §25.2.3-5: SharedArrayBuffer (its @@species: `withSymbolKeys`) and its prototype. */
 const sharedBufferRows = () =>
-  bufferRows("SharedArrayBuffer", { length: 1, requires: ["ToIndex", "AllocateSharedArrayBuffer"] }, BUFFER_SLICE);
+  bufferRows("SharedArrayBuffer", { length: 1, requires: ["ToIndex", "AllocateSharedArrayBuffer"] }, [
+    ...BUFFER_SLICE,
+    BUFFER_RESIZES.SharedArrayBuffer,
+  ]);
 function catalog(): readonly NativeRealmIntrinsic[] {
   const rows = withSymbolKeys([
     {
@@ -2031,7 +2043,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...bufferRows(
       "ArrayBuffer",
       { length: 1, requires: ["ToIndex", "AllocateArrayBuffer"], statics: ARRAY_BUFFER_STATICS },
-      [...BUFFER_SLICE, ...BUFFER_TRANSFERS, BUFFER_RESIZE],
+      [...BUFFER_SLICE, ...BUFFER_TRANSFERS, BUFFER_RESIZES.ArrayBuffer],
     ),
     ...bufferRows(
       "DataView",
@@ -2044,18 +2056,15 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...abstractFunctionRows(ASYNC_GENERATOR_FUNCTIONS, "AsyncGenerator"),
     ...abstractFunctionRows(KEYED_ELEMENT_FUNCTIONS, "Promise"),
     ...asyncFunctionRows(),
-    // (#8572, #8612) The global object's functions of a string.
-    ...globalFunctionRows(URI_FUNCTION_NAMES, { requires: "ToString" }),
-    ...globalFunctionRows(ANNEX_B_STRING_FUNCTION_NAMES, { requires: "ToString", legacy: true }),
+    // (#8572, #8612) The global object's functions.
+    ...globalFunctionRows(URI_FUNCTION_NAMES, false),
+    ...globalFunctionRows(ANNEX_B_STRING_FUNCTION_NAMES, true),
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
     // (#8136) After every earlier row, so no earlier row moves.
     ...intlRows(),
     ...sharedBufferRows(),
     ...plainObjectRows(ATOMICS),
     ...UNLISTED_MEMBER_ROWS,
-    // (#8897) `Number` lists `parseFloat` and `parseInt` as its unlisted members.
-    ...globalFunctionRows(["parseFloat", "parseInt"], { requires: "ToString" }),
-    ...globalFunctionRows(["isFinite", "isNaN"], { requires: "ToNumber" }),
     // (#8570) After them, so no earlier row moves.
     ...weakHolderRows(),
     ...disposableStackRows(),
@@ -2131,7 +2140,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   "%Object%",
   ...OBJECT_ACCESSOR_METHODS.map((name) => realmMethodId("Object.prototype", name)),
   // (#8572, #8612) The global object's functions; past the second Object selector, whose place is fixed.
-  ...TEXT_FUNCTION_NAMES.map(intrinsicId),
+  ...HELD_STRING_FUNCTION_NAMES.map(intrinsicId),
   // (#8039) Appended past the second Object selector, so no earlier selector moves.
   ...proxyRows().map(({ id }) => id),
   // (#8096, #8459) Not with the ES5 Error constructors, whose selectors stay where they are.
@@ -2191,7 +2200,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8571) Beside their family.
   ...BUFFER_TRANSFER_IDS,
   ...NAMED_BUFFER_GETTER_IDS,
-  BUFFER_RESIZE_ID,
+  realmMethodId("ArrayBuffer.prototype", BUFFER_RESIZE_METHODS.ArrayBuffer),
   ...REGEXP_SYMBOL_METHODS.map(({ id }) => id),
   // (#8353) Appended, so no earlier selector moves.
   realmMethodId("Error", ERROR_IS_ERROR),
@@ -2205,16 +2214,20 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8589) Appended alike: the object a read of `Symbol.unscopables` names.
   ARRAY_UNSCOPABLES_ID,
   // (#8361) Appended, so no earlier selector moves.
-  ...HELPER_OBJECT_KINDS.map((name) => realmMethodId("Iterator", name)),
-  ...LAZY_ITERATOR_IDS,
+  realmMethodId("Iterator", "concat"),
+  ...lazyIteratorIds("helper"),
   // (#8653) Appended alike.
   ...BIGINT_ARRAY_IDS,
   // (#8551) The second global object selector: the program reads it by a key it does not spell.
   GLOBAL_OBJECT_ID,
   // (#8415) Appended alike.
   realmMethodId("Array", "fromAsync"),
-  // (#8897) Appended alike.
-  ...NUMBER_FUNCTION_NAMES.map(intrinsicId),
+  // (#8371) Appended alike.
+  ...lazyIteratorIds("wrapper"),
+  // (#8927) Appended alike.
+  ERROR_CAPTURE_STACK_TRACE_ID,
+  // (#8847) Appended alike.
+  REGEXP_ESCAPE_ID,
 ]);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");

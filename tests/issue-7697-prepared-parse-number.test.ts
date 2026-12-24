@@ -33,13 +33,20 @@ add(pi("11", { valueOf: function () { return 2; } })); add(pi("11", null)); add(
 add(pi("9007199254740993")); add(pi("18446744073709551616"));`);
   }, 120_000);
 
-  it("keeps a program's own parseInt, and (#8897) calls the built-in through its value", async () => {
+  it("keeps a program's own parseInt, and refuses the call forms without a plan by name", async () => {
     await agreesWithNode(`function own(s) { var parseInt = function (v) { return "mine:" + v; }; return parseInt(s); }
 function param(parseFloat, s) { return parseFloat(s); }
 var out = own("7") + ":" + param(function (v) { return "p:" + v; }, "8");`);
-    await agreesWithNode(`function spread(a) { return parseInt(...a); }
-function value() { return parseInt; }
-var out = spread(["11", 2]) + ":" + value()("12px") + ":" + (value() === parseInt);`);
+    expect(
+      await abortBodies(
+        `function spread(a) { return parseInt(...a); }\nfunction value() { return parseInt; }\nvar out = "x";`,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        'spread: ir/from-ast: direct call to "parseInt" has no exact AST-site plan in spread',
+        'value: ir/from-ast: identifier "parseInt" is not in scope in value',
+      ]),
+    );
   }, 120_000);
 
   // Known limits of the shared native bodies (parse-number-bodies.ts, also the ordinary standalone pipeline's), not

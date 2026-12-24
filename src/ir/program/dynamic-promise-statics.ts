@@ -33,7 +33,7 @@ import { createDataProperty, emptyArray } from "./dynamic-array-like.js";
 import { forEachEnumerableOwn } from "./dynamic-copy-properties.js";
 import { createIndex } from "./dynamic-index-operations.js";
 import { aggregateError } from "./dynamic-error-constructors.js";
-import { forEachIterated } from "./dynamic-for-of.js";
+import { forEachIterated } from "./dynamic-iterator-record.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callCapability, capabilityOf, invokeThen, newPromiseCapability } from "./dynamic-promise-capability.js";
 import type { PromiseAlgorithm } from "./dynamic-promise.js";
@@ -190,7 +190,13 @@ const tryCall: Algorithm = (b, { instr, receiver, args, argumentVector }, result
 };
 
 /** The Number element `index` of a record, unboxed into `result`. */
-function numberOf(b: ObjectStaticBuilders, instr: IrInstr, record: IrValueId, index: number, result: IrValueId) {
+export function numberElement(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  record: IrValueId,
+  index: number,
+  result: IrValueId,
+) {
   const element = argumentOf(b, record, index);
   return [...element.instrs, b.intrinsic(instr, "js.number.unbox", [element.value], result)];
 }
@@ -205,7 +211,7 @@ function countRemaining(
 ): IrInstr[] {
   const [count, step, boxed, first] = Array.from({ length: 4 }, b.fresh);
   return [
-    ...numberOf(b, instr, remaining, 0, count),
+    ...numberElement(b, instr, remaining, 0, count),
     numberConst(delta, step),
     { kind: "binary", op: "f64.add", lhs: count, rhs: step, result, resultType: F64 },
     b.intrinsic(instr, "js.number.box", [result], boxed),

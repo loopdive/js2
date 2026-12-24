@@ -8,13 +8,14 @@
  */
 import { REALM_BRAND, anyBrand, type RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { NUMERIC_MATH_METHODS, mathParameters, type NumericMathMethod } from "../../shared/contracts/math-methods.js";
+import type { HeldStringFunctionName } from "../../shared/contracts/realm-string-functions.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
 import { builtinMethodChain, conversionMethodTests, receiverKinds } from "./dynamic-builtin-methods.js";
 import { arrayLikeObject } from "./dynamic-array-like.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
-import { forEachIterated } from "./dynamic-for-of.js";
+import { forEachIterated } from "./dynamic-iterator-record.js";
 import {
   TO_OBJECT,
   argumentCount,
@@ -33,6 +34,8 @@ import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-stati
 import { functionChainAnswer, ordinaryHasInstance } from "./dynamic-function-operations.js";
 import type { RadixArgument } from "./number-to-string-radix.js";
 import { ownPropertyOfKind } from "./own-property-guards.js";
+import { REALM_STRING_FUNCTIONS } from "./realm-string-function-contracts.js";
+import { argumentString } from "./string-operands.js";
 
 export type Call = Extract<IrInstr, { kind: "call" }>;
 
@@ -185,6 +188,14 @@ export function jsonParse(b: ObjectStaticBuilders, { instr, args }: BuiltinCall,
     realmCall("js.object.json-parse", [boxedText, reviver], result),
   ];
 }
+
+/** (#8572) A call of the global function `name` through its value: ToString of the first argument, then its contract. */
+export const heldStringFunction =
+  (name: HeldStringFunctionName) =>
+  (b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] => {
+    const string = b.fresh();
+    return [...argumentString(b, instr, args[0], string), realmCall(REALM_STRING_FUNCTIONS[name], [string], result)];
+  };
 
 const constant =
   (answer: boolean) =>

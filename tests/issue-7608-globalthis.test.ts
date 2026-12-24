@@ -50,10 +50,10 @@ describe("#7608 — globalThis is the global object", () => {
   );
 
   it.each([
-    ["a function declaration", "function f() {} var g; g = globalThis; var v = g.f;"],
-    ["a built-in", "var g; g = globalThis; var v = g.Array;"],
+    ["a function declaration", "function f() {} var v = globalThis.f;"],
+    ["a built-in", "var v = globalThis.Array;"],
   ])(
-    "ends the read of %s, whose value it does not store (#8897: named beside no spelled object), at the run-time abort",
+    "ends the read of %s, whose value it does not store, at the run-time abort",
     (_label, source) => abortsAtRunTime(source, runnerOptions(), undefined, (body) => runInNewContext(body, {})),
     SLOW,
   );
@@ -89,11 +89,21 @@ describe("#7608 — globalThis is the global object", () => {
   );
 
   it(
-    "refuses a write of the name",
+    "refuses a write of the name by name",
     async () =>
       expect(await refusal("globalThis = 1; var out = 'w';", runnerOptions())).toContain(
         'assignment to undeclared identifier "globalThis"',
       ),
+    SLOW,
+  );
+
+  it.each([
+    "globalThis.x = 1; var out = 'w';",
+    "globalThis.x = 1; var out = String(globalThis.x) + ('x' in globalThis);",
+    "globalThis.f = function () { return 2; }; var out = String(globalThis.f());",
+  ])(
+    "(#9014) stores a member through it: %s",
+    (source) => agreesWithNode(source, true, runnerOptions(), freshRealmOut),
     SLOW,
   );
 });

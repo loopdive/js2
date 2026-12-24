@@ -18,7 +18,7 @@ import type { IntrinsicSourceLocation } from "../core/intrinsic-contracts.js";
 import type { PreparedIrFunction as IrFunction } from "../runtime/contracts/prepared.js";
 import { classifyIrFailure, IrInvariantError } from "../../shared/contracts/ir-preparation-errors.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
-import { locatedFailure, preparedIrProgramOwner } from "./owner.js";
+import { locatedFailure, preparedIrProgramOwners } from "./owner.js";
 import { preparedIrReadonlyMap } from "./data.js";
 import type { PreparedIrProgramFailure, PreparedIrProgramProducerInput } from "./prepared-contracts.js";
 import { assertPreparedIrProgramPopulation } from "./population.js";
@@ -134,6 +134,7 @@ export function prepareWholeProgramRuntimeManifest(
   const requestOwners = new Map<RuntimeFeature, IrUnitId>();
   const builtinDemands: IrNativeAsyncCallableDemand[] = [];
   const vectorDemands: IrVectorCallableDemand[] = [];
+  const ownerOf = preparedIrProgramOwners(input);
   for (const fn of input.ir.functions) {
     try {
       builtinDemands.push(collectNativeAsyncCallableDemands([fn])[0]!);
@@ -142,7 +143,7 @@ export function prepareWholeProgramRuntimeManifest(
       if (!(error instanceof IrNativeAsyncCallableError) && !(error instanceof IrVectorCallableError)) throw error;
       return invariant(input, fn.unitId, error.message);
     }
-    const owner = preparedIrProgramOwner(input, fn.unitId)!;
+    const owner = ownerOf(fn.unitId)!;
     const demand = input.demands.get(fn.unitId);
     if ((fn.funcKind === "async" || fn.funcKind === "generator") && !fn.asyncPlan) {
       return invariant(input, fn.unitId, `semantic ${fn.funcKind} plan is missing for ${fn.name}`);

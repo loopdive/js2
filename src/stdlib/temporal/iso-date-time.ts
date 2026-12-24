@@ -3,9 +3,9 @@
 // #8527 — a date with a time of day, and the operations on it.
 import { calendarDateAdd } from "./calendar-date.js";
 import { type DurationRecord, createDateDuration } from "./duration-record.js";
-import { getSlots, rangeError } from "./intrinsics.js";
+import { getSlots, rangeError } from "../shared/intrinsics.js";
 import { type ISODate, addDaysToISODate, compareISODate, isoDateTimeWithinLimits } from "./iso-calendar.js";
-import { floor, truncate } from "./mathematical.js";
+import { floor, truncate } from "../shared/mathematical.js";
 import type { Overflow } from "./options.js";
 import type { RoundingMode } from "./rounding.js";
 import { type PlainDateTimeSlots, plainDateSlots, plainDateTimeSlots, zonedDateTimeSlots } from "./slots.js";

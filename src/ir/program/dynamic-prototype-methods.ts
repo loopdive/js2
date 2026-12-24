@@ -1,15 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { LazyIteratorKind, LazyIteratorMethod } from "../../runtime/contracts/iterator-objects.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { DISPOSABLE_STACK_METHODS, DISPOSABLE_STACK_PROTOTYPE } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
-import {
-  EAGER_ITERATOR_HELPERS,
-  HELPER_OBJECT_KINDS,
-  ITERATOR_GETTER_IDS,
-  type HelperObjectKind,
-} from "../../shared/contracts/iterator-members.js";
+import { ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
 import { collectionMethod } from "./dynamic-collections.js";
 import { weakHolderMethod } from "./dynamic-weak-holders.js";
@@ -18,7 +14,11 @@ import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
 import { iteratorConcat } from "./dynamic-iterator-concat.js";
 import { HELPER_METHODS } from "./dynamic-lazy-iterators.js";
-import { iteratorHelper } from "./dynamic-iterator-helpers.js";
+import { WRAPPER_METHODS, iteratorFrom } from "./dynamic-iterator-from.js";
+import { iteratorHelper, type Helper } from "./dynamic-iterator-helper-calls.js";
+import { helperKinds, reachesLazyIterator } from "./dynamic-iterator-helper-object.js";
+import { EAGER_HELPERS } from "./dynamic-iterator-helpers.js";
+import { LAZY_HELPERS } from "./dynamic-lazy-helpers.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { REVOKER_ID } from "../../shared/contracts/proxy.js";
 import { revocable, revokeProxy } from "./dynamic-proxy-revocable.js";
@@ -67,7 +67,7 @@ import {
   FUNCTION_PROTOTYPE_ID,
   BUILTIN_RUNG_NAMES,
   realmConstructorId,
-  BUFFER_RESIZE_METHOD,
+  BUFFER_RESIZE_METHODS,
   BUFFER_TRANSFER_METHODS,
   NAMED_BUFFER_GETTERS,
   NATIVE_GETTER_IDS,
@@ -93,6 +93,7 @@ import {
   isRawJson,
   isError,
   isView,
+  heldStringFunction,
   jsonParse,
   mathFixed,
   mathRandom,
@@ -139,7 +140,6 @@ import {
   mayReplaceSymbolMethod,
   holdsIteratorPrototype,
   reachesIteratorPrototype,
-  holdsRegExpExec,
   namesUnheldSymbol,
   readsSymbolKey,
   type LegalizationProgram,
@@ -177,15 +177,19 @@ import { arraySplice } from "./dynamic-array-splice.js";
 import { arraySort, arrayToSorted } from "./dynamic-array-sort.js";
 import { disposableStackMethod } from "./dynamic-disposable-stacks.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
+import { iteratorConstructorRungs } from "./dynamic-iterator-constructor.js";
 import { OBJECT_ACCESSOR_ALGORITHMS } from "./dynamic-legacy-accessors.js";
-import { errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
+import { captureStackTrace, errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
 import {
+  ERROR_CAPTURE_STACK_TRACE,
+  ERROR_CAPTURE_STACK_TRACE_ID,
   ERROR_STACK,
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
-import { GLOBAL_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
-import { globalFunctionCall } from "./global-function-algorithms.js";
+import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import { REGEXP_ESCAPE_ID, REGEXP_ESCAPE_METHOD } from "../../runtime/contracts/native-realm-catalog.js";
+import { regexpEscape } from "./regexp-escape.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -236,22 +240,32 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   ),
 ]);
 
-/** The methods of %Iterator% making an iterator over others. */
-const LAZY_ITERATOR_STATICS = { concat: iteratorConcat } as const satisfies Record<HelperObjectKind, Algorithm>;
+/** (#8358) The rung of the %IteratorPrototype% helper `name`, answered at the sites `named` tells. */
+const iteratorHelperRung = (name: string, helper: Helper, named: Pick<BuiltinRung, "name">): BuiltinRung =>
+  identityRung(
+    realmMethodId("IteratorPrototype", name),
+    (b, call, r) => iteratorHelper(b, name, helper, call, r),
+    named,
+  );
 
 /**
- * (#8361) The rungs of the methods making an iterator over others that the source may reach, and of the methods of what
- * they make. They have no name, so only the realm's caller holds their bodies: `concat` is most often an Array's or a
- * String's, whose sites would each hold one.
+ * (#8361, #8371) The rungs of the methods making an iterator over others that the source may reach, and of the methods of
+ * what they make. They have no name, so only the realm's caller holds their bodies: `concat`, `map` and `from` are most
+ * often an Array's, whose sites would each hold one.
  */
-function lazyIteratorRungs({ lazyIteratorNames, methodValues }: ProgramObjects): BuiltinRung[] {
+function lazyIteratorRungs(objects: ProgramObjects): BuiltinRung[] {
+  const [kinds, wraps] = [helperKinds(objects), reachesLazyIterator(objects, "from")];
+  const methodsOf = (kind: LazyIteratorKind, algorithms: Readonly<Record<LazyIteratorMethod, Algorithm>>) =>
+    LAZY_ITERATOR_METHODS.map((name) => identityRung(lazyIteratorMethodId(kind, name), algorithms[name], {}));
   return [
-    ...HELPER_OBJECT_KINDS.filter((name) => lazyIteratorNames.has(name) || methodValues.has(name)).map((name) =>
-      identityRung(realmMethodId("Iterator", name), LAZY_ITERATOR_STATICS[name], {}),
+    ...kinds.map((kind) =>
+      kind === "concat"
+        ? identityRung(realmMethodId("Iterator", kind), iteratorConcat, {})
+        : iteratorHelperRung(kind, LAZY_HELPERS[kind], {}),
     ),
-    ...LAZY_ITERATOR_METHODS.map((method) =>
-      identityRung(lazyIteratorMethodId("helper", method), HELPER_METHODS[method], {}),
-    ),
+    ...(kinds.length > 0 ? methodsOf("helper", HELPER_METHODS) : []),
+    ...(wraps ? [identityRung(realmMethodId("Iterator", "from"), iteratorFrom, {})] : []),
+    ...(wraps ? methodsOf("wrapper", WRAPPER_METHODS) : []),
   ];
 }
 
@@ -295,9 +309,9 @@ const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
 function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
   const ids = [
     ...NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held),
-    ...(holdsFamily(program, "buffer")
-      ? NAMED_BUFFER_GETTERS.filter(([name]) => heldAsValue(program, { name })).map(([, id]) => id)
-      : []),
+    ...NAMED_BUFFER_GETTERS.filter((row) => holdsFamily(program, row.family) && heldAsValue(program, row)).map(
+      ({ id }) => id,
+    ),
     ...(reachesIteratorPrototype(program) ? ITERATOR_GETTER_IDS : []),
   ];
   // A descriptor can expose any held @@species getter. TypedArray is reached
@@ -323,6 +337,14 @@ const bufferSliceRung = (name: ByteBuffer): BuiltinRung =>
   identityRung(realmMethodId(`${name}.prototype`, "slice"), (b, call, r) => bufferSlice(b, call, name, r), {
     name: "slice",
   });
+
+/** (#8692, #8929) `resize`, or a shared buffer's `grow`. */
+const bufferResizeRung = (owner: ByteBuffer): BuiltinRung => {
+  const name = BUFFER_RESIZE_METHODS[owner];
+  return identityRung(realmMethodId(`${owner}.prototype`, name), (b, call, r) => bufferResize(b, call, owner, r), {
+    name,
+  });
+};
 
 /** (#8083) Array's statics: IsArray reads no `this`, the others construct theirs. */
 const ARRAY_STATIC_ALGORITHMS = { isArray, from: arrayFrom, of: arrayOf, fromAsync: arrayFromAsync };
@@ -373,9 +395,7 @@ const ARRAY_ALGORITHMS = {
 /** The methods of an ArrayBuffer and a DataView. */
 const bufferRungs = (program: LegalizationProgram): BuiltinRung[] => [
   bufferSliceRung("ArrayBuffer"),
-  identityRung(realmMethodId("ArrayBuffer.prototype", BUFFER_RESIZE_METHOD), bufferResize, {
-    name: BUFFER_RESIZE_METHOD,
-  }),
+  bufferResizeRung("ArrayBuffer"),
   ...BUFFER_TRANSFER_METHODS.map((name) =>
     identityRung(realmMethodId("ArrayBuffer.prototype", name), (b, call, r) => bufferTransfer(b, call, name, r), {
       name,
@@ -454,10 +474,15 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
                 identityRung(ERROR_STACK_SETTER_ID, errorStackSetter, {}),
               ]
             : []),
+          ...(objects.methodValues.has(ERROR_CAPTURE_STACK_TRACE)
+            ? [identityRung(ERROR_CAPTURE_STACK_TRACE_ID, captureStackTrace, { thisless: true })]
+            : []),
         ]
       : []),
     ...(holdsFamily(program, "buffer") ? bufferRungs(program) : []),
-    ...(holdsFamily(program, "sharedBuffer") ? [bufferSliceRung("SharedArrayBuffer")] : []),
+    ...(holdsFamily(program, "sharedBuffer")
+      ? [bufferSliceRung("SharedArrayBuffer"), bufferResizeRung("SharedArrayBuffer")]
+      : []),
     ...(holdsFamily(program, "typedArray")
       ? [
           ...BUILTIN_RUNG_NAMES.typedArrayStatics.map((name) =>
@@ -491,6 +516,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     // (#8142) The wrapper constructors called through a value (`[].map(String)`).
     ...heldConstructorRungs(program),
+    ...iteratorConstructorRungs(program),
     // (#7732) `BigInt` called through a value (`var f = BigInt; f(s)`).
     ...(holdsFamily(program, "bigint")
       ? [
@@ -506,10 +532,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           identityRung(realmMethodId("BigInt", name), bigintAsWidth(name === "asIntN"), { name, thisless: true }),
         )
       : []),
-    // (#8572) The global functions called through a value (`["%41"].map(decodeURI)`).
+    // (#8572) The global functions of a string called through a value (`["%41"].map(decodeURI)`).
     ...(holdsFamily(program, "globalFunction")
-      ? GLOBAL_FUNCTION_NAMES.map((name) =>
-          identityRung(heldGlobalFunction(name)!, globalFunctionCall(name), { name, thisless: true }),
+      ? HELD_STRING_FUNCTION_NAMES.map((name) =>
+          identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
         )
       : []),
     // (#7934) `Symbol` called through a value.
@@ -562,7 +588,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ),
           identityRung(REGEXP_COMPILE_ID, regexpCompile, { name: REGEXP_COMPILE_METHOD }),
           identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
-          ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
+          identityRung(REGEXP_ESCAPE_ID, regexpEscape, { name: REGEXP_ESCAPE_METHOD, thisless: true }),
+          identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD }),
         ]
       : []),
     ...(holdsFamily(program, "collection")
@@ -613,11 +640,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "lazyIterator") ? lazyIteratorRungs(objects) : []),
     // (#8358) %IteratorPrototype%'s helpers.
     ...(reachesIteratorPrototype(program)
-      ? EAGER_ITERATOR_HELPERS.map((name) =>
-          identityRung(realmMethodId("IteratorPrototype", name), (b, call, r) => iteratorHelper(b, name, call, r), {
-            name,
-          }),
-        )
+      ? Object.entries(EAGER_HELPERS).map(([name, helper]) => iteratorHelperRung(name, helper, { name }))
       : []),
     // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`, where the source spells its key.
     ...(holdsIteratorPrototype(program) && objects.iteratorKey

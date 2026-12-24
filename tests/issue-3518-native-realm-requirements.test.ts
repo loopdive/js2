@@ -135,6 +135,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.raw%",
       "%String.prototype.charAt%",
       "%String.prototype.charCodeAt%",
+      "%String.prototype.codePointAt%",
       "%String.prototype.concat%",
       "%String.prototype.endsWith%",
       "%String.prototype.includes%",
@@ -374,6 +375,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%PromiseThrowerFunctions%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
+      // (#8847) RegExp.escape
+      "%RegExp.escape%",
       "%RegExp.prototype.exec%",
       "%RegExp.prototype.test%",
       "%RegExp.prototype.compile%",
@@ -432,14 +435,19 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakSet.prototype.delete%",
       "%WeakSet.prototype.has%",
       "%WeakSet.prototype.add%",
-      // (#8358) Iterator.prototype's eager helpers and its two accessors' getters
+      // (#8358, #8371) Iterator.prototype's helpers, %Iterator%'s statics and the two accessors' getters
+      "%IteratorPrototype.drop%",
       "%IteratorPrototype.every%",
+      "%IteratorPrototype.filter%",
       "%IteratorPrototype.find%",
+      "%IteratorPrototype.flatMap%",
       "%IteratorPrototype.forEach%",
+      "%IteratorPrototype.map%",
       "%IteratorPrototype.reduce%",
       "%IteratorPrototype.some%",
+      "%IteratorPrototype.take%",
       "%IteratorPrototype.toArray%",
-      // (#8361) Iterator.concat
+      "%Iterator.from%",
       "%Iterator.concat%",
       "%get IteratorPrototype.constructor%",
       "%get IteratorPrototype.Symbol.toStringTag%",
@@ -461,6 +469,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#8361) the methods of the iterator helper objects
       "%IteratorHelperPrototype.next%",
       "%IteratorHelperPrototype.return%",
+      // (#8371) the methods of Iterator.from's wrapper
+      "%WrapForValidIteratorPrototype.next%",
+      "%WrapForValidIteratorPrototype.return%",
       // (#8039) the Proxy constructor, (#8254) `revocable` and the revokers' algorithm
       "%Proxy%",
       "%Proxy.revocable%",
@@ -593,11 +604,15 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get RegExp[@@species]%",
       "%get Set[@@species]%",
       "%get TypedArray[@@species]%",
-      // (#8365) SharedArrayBuffer's species, itself, and its prototype's getter and slice
+      // (#8365) SharedArrayBuffer's species, itself, and its prototype's getters ((#8929) `growable`, `maxByteLength`),
+      // slice and grow
       "%get SharedArrayBuffer[@@species]%",
       "%SharedArrayBuffer%",
       "%get SharedArrayBuffer.prototype.byteLength%",
+      "%get SharedArrayBuffer.prototype.growable%",
+      "%get SharedArrayBuffer.prototype.maxByteLength%",
       "%SharedArrayBuffer.prototype.slice%",
+      "%SharedArrayBuffer.prototype.grow%",
       // (#8540) the Atomics functions
       "%Atomics.add%",
       "%Atomics.and%",
@@ -607,15 +622,12 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Atomics.load%",
       "%Atomics.notify%",
       "%Atomics.or%",
+      "%Atomics.pause%",
       "%Atomics.store%",
       "%Atomics.sub%",
       "%Atomics.wait%",
+      "%Atomics.waitAsync%",
       "%Atomics.xor%",
-      // (#8897) the global functions of a number
-      "%parseFloat%",
-      "%parseInt%",
-      "%isFinite%",
-      "%isNaN%",
       // (#8570) the weak holders
       "%WeakRef%",
       "%WeakRef.prototype.deref%",

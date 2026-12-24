@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   changedFilesFromGit,
@@ -29,20 +29,28 @@ function copyArtifacts() {
 }
 
 describe("npm-compat promotion artifact validation", () => {
-  it("recognizes only the complete six-file generated diff", () => {
+  const timings = (path: string) => path.endsWith("-perf.json");
+
+  it("recognizes only a complete generated diff", () => {
     expect(isNpmCompatPromotionOnly(NPM_COMPAT_PROMOTION_ARTIFACTS)).toBe(true);
-    expect(isNpmCompatPromotionOnly(NPM_COMPAT_PROMOTION_ARTIFACTS.slice(0, -1))).toBe(false);
     expect(isNpmCompatPromotionOnly([...NPM_COMPAT_PROMOTION_ARTIFACTS, "src/index.ts"])).toBe(false);
-    expect(classifyNpmCompatChange(NPM_COMPAT_PROMOTION_ARTIFACTS.slice(0, -1))).toMatchObject({
+    for (const missing of NPM_COMPAT_PROMOTION_ARTIFACTS.filter((path) => !timings(path))) {
+      expect(classifyNpmCompatChange(NPM_COMPAT_PROMOTION_ARTIFACTS.filter((path) => path !== missing))).toEqual({
+        touchesArtifacts: true,
+        complete: false,
+        promotionOnly: false,
+      });
+    }
+    expect(classifyNpmCompatChange([...NPM_COMPAT_PROMOTION_ARTIFACTS, "src/index.ts"])).toEqual({
       touchesArtifacts: true,
-      hasAllArtifacts: false,
+      complete: true,
       promotionOnly: false,
     });
-    expect(classifyNpmCompatChange([...NPM_COMPAT_PROMOTION_ARTIFACTS, "src/index.ts"])).toMatchObject({
-      touchesArtifacts: true,
-      hasAllArtifacts: true,
-      promotionOnly: false,
-    });
+  });
+
+  it("a refresh that timed no package leaves the timings unchanged (#8913)", () => {
+    expect(isNpmCompatPromotionOnly(NPM_COMPAT_PROMOTION_ARTIFACTS.filter((path) => !timings(path)))).toBe(true);
+    expect(classifyNpmCompatChange(NPM_COMPAT_PROMOTION_ARTIFACTS.filter(timings)).complete).toBe(false);
   });
 
   it("accepts the committed report, mirrors, timings, and provenance", () => {
@@ -75,7 +83,13 @@ describe("npm-compat promotion artifact validation", () => {
 // A passing merge group also lands the entries beneath it, so an artifact refresh on top of a source change must not
 // take the fast path: on 2026-12-23 one carried a red PR onto main (#6763).
 describe("#6763 — a stacked merge group is classified by the whole stack", () => {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  // In a git hook these name the real repository, for the classifier's own git calls too.
+  beforeAll(() => {
+    for (const name of Object.keys(process.env)) if (name.startsWith("GIT_")) vi.stubEnv(name, undefined);
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+  });
 
   /** Commits `files` on top of the last commit. */
   function commit(root: string, files: readonly string[]) {
@@ -88,7 +102,7 @@ describe("#6763 — a stacked merge group is classified by the whole stack", () 
   }
 
   function git(root: string, ...args: string[]) {
-    execFileSync("git", args, { cwd: root, env });
+    execFileSync("git", args, { cwd: root });
   }
 
   /** What the classifier says about a queue of `entries`, each one commit on main. */

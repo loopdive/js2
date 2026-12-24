@@ -111,7 +111,7 @@ function f() { var JSON = 3; return JSON; } out += f() + typeof own(this, "JSON"
   it.each([
     [
       "a write by a name it does not see beside the object",
-      `var g; g = globalThis; set(g, "JSON", 5); out = typeof JSON;`,
+      `var g = globalThis; set(g, "JSON", 5); out = typeof JSON;`,
     ],
     ["a computed read beside a var of a built-in", `var k = "JSON"; var JSON = 5; out = typeof globalThis[k];`],
   ])(

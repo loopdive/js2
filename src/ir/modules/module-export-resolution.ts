@@ -2,6 +2,10 @@
 
 import { ts } from "../../ts-api.js";
 import { occurrenceIsWriteTarget } from "../../shared/binding-writes.js";
+import { moduleFile, typedModuleName } from "../../shared/contracts/typed-module.js";
+import { requestedType } from "../../shared/requested-module.js";
+import { functionLikeReferencesOwnThis } from "../../shared/body-references-own-this.js";
+import { callReadsBinding } from "./module-binding-script-var.js";
 import { moduleRequests, type RequestsModule } from "./module-requests.js";
 
 /**
@@ -38,7 +42,8 @@ export interface ModuleExports {
   namespaceMember(access: ts.PropertyAccessExpression): ExportResolution | undefined;
   /**
    * (#8162) Whether `reference`, a namespace import, is read as its object, and not only as the base of a member read
-   * (or call) that names an export. A write or a delete of a member asks the object, whose answer is a TypeError.
+   * that names an export or a call that needs no receiver (`callsWithReceiver`). A write or a delete of a member asks
+   * the object, whose answer is a TypeError.
    */
   readsNamespaceObject(reference: ts.Identifier): boolean;
   /** An import binding's resolution, for an import of a program module. */
@@ -71,17 +76,29 @@ export function symbolAt(checker: ts.TypeChecker, node: ts.Node): ts.Symbol | un
   }
 }
 
-/** The module of `sourceFiles` a specifier names. */
+/** The module the checker resolves a specifier to, which is the same for each of its requests in one source. */
+export function checkedModule(checker: ts.TypeChecker, specifier: ts.Expression): ts.SourceFile | undefined {
+  const moduleSymbol = symbolAt(checker, specifier);
+  return [moduleSymbol?.valueDeclaration, ...(moduleSymbol?.declarations ?? [])].find(
+    (declaration): declaration is ts.SourceFile => declaration !== undefined && ts.isSourceFile(declaration),
+  );
+}
+
+/** The module of `sourceFiles` a specifier names, (#9014) under the type its attributes ask for. */
 export function programModuleOf(checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[]): ModuleOf {
-  const programSources = new Set(sourceFiles);
+  const programSources = new Map(sourceFiles.map((source) => [source.fileName, source]));
   return (specifier) => {
-    const moduleSymbol = specifier && symbolAt(checker, specifier);
-    return [moduleSymbol?.valueDeclaration, ...(moduleSymbol?.declarations ?? [])].find(
-      (declaration): declaration is ts.SourceFile =>
-        declaration !== undefined && ts.isSourceFile(declaration) && programSources.has(declaration),
-    );
+    const module = specifier && checkedModule(checker, specifier);
+    if (!module || programSources.get(module.fileName) !== module) return undefined;
+    const type = requestedType(specifier);
+    // A project's loader supplies a `.json` file under its own name, with the source of its value.
+    if (type === "other" || (type === "json" && isJsonFile(module.fileName))) return module;
+    const file = moduleFile(module.fileName);
+    return programSources.get(type === "javascript" ? file : typedModuleName(file, type));
   };
 }
+
+const isJsonFile = (name: string): boolean => /\.json(\.ts)?$/.test(name);
 
 /** `resolvedDependencies`: the import edges the driver resolved on disk, which the checker may not know. */
 export function createModuleExports(
@@ -124,7 +141,11 @@ export function createModuleExports(
       if (!ts.isPropertyAccessExpression(access) || access.expression !== reference) return true;
       const member = namespaceMember(access);
       if (member === undefined || !isResolvedBinding(member)) return true;
-      return occurrenceIsWriteTarget(access, false) || ts.isDeleteExpression(access.parent);
+      return (
+        occurrenceIsWriteTarget(access, false) ||
+        ts.isDeleteExpression(access.parent) ||
+        callsWithReceiver(checker, access, member)
+      );
     },
     importBinding(binding) {
       const declaration = ts.isImportClause(binding) ? binding.parent : binding.parent.parent.parent;
@@ -139,12 +160,32 @@ export function createModuleExports(
   };
 }
 
+/**
+ * (#8879) Whether `access`, a member of a namespace that names the export `member`, is called with the namespace object
+ * as `this` (§13.3.6.1 EvaluateCall). Only a function declaration can do without, called directly: one that reads no
+ * `this` and whose binding nothing else is written to.
+ */
+function callsWithReceiver(
+  checker: ts.TypeChecker,
+  access: ts.PropertyAccessExpression,
+  member: ts.Declaration,
+): boolean {
+  const call = access.parent;
+  if (!ts.isCallExpression(call) || call.expression !== access) return false;
+  return (
+    !ts.isFunctionDeclaration(member) ||
+    ts.isOptionalChain(call) ||
+    functionLikeReferencesOwnThis(member) ||
+    callReadsBinding(checker, member)
+  );
+}
+
 function importedName(binding: ts.ImportClause | ts.ImportSpecifier): string {
   return ts.isImportClause(binding) ? "default" : (binding.propertyName ?? binding.name).text;
 }
 
 /** The program module `statement` requests, an `import` or `export … from` declaration. */
-function importedModule(
+export function importedModule(
   moduleOf: ModuleOf,
   requestsModule: RequestsModule,
   statement: ts.Statement,
@@ -157,7 +198,7 @@ function importedModule(
 type ResolvedDependencies = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
 /** The program modules each module requests (`moduleRequests`), itself included. */
 type ImportGraph = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
-type ModuleOf = (specifier: ts.Expression | undefined) => ts.SourceFile | undefined;
+export type ModuleOf = (specifier: ts.Expression | undefined) => ts.SourceFile | undefined;
 
 function importGraph(
   sourceFiles: readonly ts.SourceFile[],

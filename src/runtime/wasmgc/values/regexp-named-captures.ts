@@ -25,12 +25,16 @@ function increment(slot: number, amount: NeutralInstr[] = [i32(1)]): NeutralInst
   return [get(slot), ...amount, { op: "i32.add" }, put(slot)];
 }
 
-export function namedRegExpCaptures(
+/**
+ * The names of the matched RegExp's groups (`REGEXP_PREPARED_NAMES_FIELD`). `object` builds a match's groups object: each
+ * name, in the order of the pattern, with what `capture` answers for the group in `group`; `undefined` where no group has
+ * a name.
+ */
+export function regExpCaptureNames(
   d: RegExpResultOperands,
   group: number,
-  capture: NeutralInstr[],
   local: (name: string, type: ValType) => number,
-): NeutralInstr[] {
+) {
   const num = { kind: "i32" } as const;
   const table = local("capture-names", { kind: "ref", typeIdx: d.words });
   const output = local("named-captures", { kind: "externref" });
@@ -67,7 +71,14 @@ export function namedRegExpCaptures(
     { op: "record.new", type: flat },
     { op: "value.from_object" },
   ];
-  return [
+  const define = (value: NeutralInstr[]): NeutralInstr[] => [
+    get(output),
+    ...key,
+    ...value,
+    { op: "f64.const", value: FULL_DATA_DESCRIPTOR },
+    call(d.defineData),
+  ];
+  const object = (capture: NeutralInstr[]): NeutralInstr[] => [
     ...names,
     put(table),
     ...at([i32(0)]),
@@ -89,11 +100,7 @@ export function namedRegExpCaptures(
             ...at([get(position)]),
             put(size),
             ...increment(position),
-            get(output),
-            ...key,
-            ...capture,
-            { op: "f64.const", value: FULL_DATA_DESCRIPTOR },
-            call(d.defineData),
+            ...define(capture),
             ...increment(position, [get(size)]),
             ...increment(remaining, [i32(-1)]),
           ],
@@ -103,4 +110,41 @@ export function namedRegExpCaptures(
       else: [...d.undefinedValue],
     },
   ];
+  /**
+   * (#8847) After `object`, `start` and then `define` give the name of the group in `group`, where it has one, another
+   * value. Only a program under the `d` flag says where a group's name stands (`literal-table.ts`).
+   */
+  const redefinition = (allocate: typeof local) => {
+    const places = allocate("name-places", num);
+    return {
+      start: [get(position), put(places)],
+      define: (value: NeutralInstr[]): NeutralInstr[] => [
+        ...at([i32(0)]),
+        { op: "i32.eqz" },
+        get(group),
+        { op: "i32.eqz" },
+        { op: "i32.or" },
+        { op: "i32.eqz" },
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            ...at([get(places), get(group), { op: "i32.add" }, i32(1), { op: "i32.sub" }]),
+            { op: "local.tee", index: position },
+            {
+              op: "if",
+              blockType: { kind: "empty" },
+              then: [
+                ...at([...increment(position), get(position)]),
+                put(size),
+                ...increment(position),
+                ...define(value),
+              ],
+            },
+          ],
+        },
+      ],
+    };
+  };
+  return { object, redefinition };
 }

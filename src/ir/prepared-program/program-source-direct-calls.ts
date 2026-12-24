@@ -26,7 +26,6 @@ import {
   resolveNamespaceMemberFunctionTarget,
 } from "../modules/imported-functions.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
-import { functionLikeReferencesOwnThis } from "../../shared/body-references-own-this.js";
 import { callReadsBinding } from "../modules/module-binding-script-var.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import type { buildIrPlanningIdentityContext, IrPlanningDiagnosticOwner } from "../planning-identity.js";
@@ -78,7 +77,7 @@ export function prepareSourceDirectCalls(
   startup: readonly IrModuleInitPlan[],
   signatures: ReadonlyMap<IrUnitId, IrDirectCallSignature>,
   uses: ReturnType<typeof buildIrProgramCallableBindingGraph>["uses"],
-  contracts: Pick<ProgramDynamicContracts, "codeStrictness" | "declarationValues" | "declaresGlobalProperty">,
+  contracts: Pick<ProgramDynamicContracts, "codeStrictness" | "declarationValues">,
   diagnostic: IrPlanningDiagnosticOwner,
 ): ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan> {
   const directCalls = new Map<ts.CallExpression, IrDirectCallLoweringPlan>();
@@ -91,7 +90,6 @@ export function prepareSourceDirectCalls(
       ts.isFunctionDeclaration(declaration) &&
       declaration.name !== undefined &&
       (callReadsBinding(checker, declaration) ||
-        contracts.declaresGlobalProperty(declaration) ||
         (declarationValues.has(declaration) &&
           (codeStrictness(declaration).ambientThisStrict !== undefined ||
             (ts.isIdentifier(call.expression) && !hasCountedArguments(call)))))
@@ -168,16 +166,13 @@ export function prepareSourceDirectCalls(
       if (!member || child !== declaration.name) visit(unit.id, child, member);
     });
   }
-  for (const [call, { ownerUnitId, target }] of directCalls) {
+  for (const { ownerUnitId, target } of directCalls.values()) {
     const declaration =
       target.binding.kind === "unit" ? identity.declarationByUnitId.get(target.binding.unitId) : undefined;
     if (!declaration || !ts.isFunctionDeclaration(declaration)) continue;
     diagnostic.active = ownerUnitId;
     if (codeStrictness(declaration).ambientThisStrict !== undefined)
       unsupported(`a direct call of ${target.name} installs no receiver for its 'this'`);
-    // (#8093) `ns.f()` binds `this` to the namespace object (§13.3.6.1 EvaluateCall), which a direct call has not.
-    if (ts.isPropertyAccessExpression(call.expression) && functionLikeReferencesOwnThis(declaration))
-      unsupported(`a namespace member call of ${target.name} passes no namespace object as its 'this'`);
   }
   return directCalls;
 }

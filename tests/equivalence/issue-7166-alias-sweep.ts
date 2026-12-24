@@ -8,7 +8,7 @@
 // destructuring (as a binding and as an element target), callbacks and
 // comparators that use their element, call spreads (with and without a rest
 // parameter), and reads that run before the declaration. Shared by
-// issue-7166-sort-reverse-identity.test.ts and the head-vs-base review probe.
+// issue-7166-alias-sweep.test.ts and the head-vs-base review probe.
 // Each program exports `test()` returning a number digest of a string result.
 
 const ENC = `function enc(s) { let h = s.length; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 1000003; return h; }\n`;

@@ -8,8 +8,8 @@ export type Found = IntegerRange | null;
 
 /** How often a place may grow by what flows to it. After that it grows to the next bound that matters. */
 const EXACT_ROUNDS = 3;
-const UPPER_BOUNDS = [I32_MAX, 2 ** 32 - 1, Number.MAX_SAFE_INTEGER];
-const LOWER_BOUNDS = [0, I32_MIN, Number.MIN_SAFE_INTEGER];
+const UPPER_BOUNDS = [I32_MAX, 2 ** 32 - 1, Infinity];
+const LOWER_BOUNDS = [0, I32_MIN, -Infinity];
 
 export class RangeJoin {
   /** Absent as long as nothing has reached the place. */
@@ -29,7 +29,6 @@ export class RangeJoin {
     const { found, growths } = this;
     const next = unionOfFound([found, flowing]);
     if (!next || !found || growths < EXACT_ROUNDS) return next;
-    // Every bound of a range is a safe integer, and so is the last one of each list.
     const min = next.min < found.min ? LOWER_BOUNDS.find((bound) => bound <= next.min)! : next.min;
     const max = next.max > found.max ? UPPER_BOUNDS.find((bound) => bound >= next.max)! : next.max;
     return { min, max };

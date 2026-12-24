@@ -2,7 +2,7 @@
 /**
  * (#7697, #8400, #8572) The contract each of the realm's global functions of a string
  * (`shared/contracts/realm-string-functions.ts`) calls, from a source-bound direct call (`ir/realm/realm-static-call.ts`)
- * and from a call through its value (`global-function-algorithms.ts`): `parseInt` / `parseFloat` (§19.2.5, §19.2.4) answer a
+ * and from a call through its value (`heldStringFunction`): `parseInt` / `parseFloat` (§19.2.5, §19.2.4) answer a
  * number, Annex B's `escape` / `unescape` (§B.2.1) and the URI functions (§19.2.6) a string.
  */
 import { URI_FUNCTION_NAMES, type RealmStringFunctionName } from "../../shared/contracts/realm-string-functions.js";

@@ -8,7 +8,7 @@
 // 2. Import attributes (`with { type: "json" }`) parse without error and emit
 //    a single one-line warning, NOT a throw.
 // 3. The `tsRuntime` named export reflects the JS2WASM_TS7 env var: under TS7
-//    it loads a synthesized TS7 namespace (from `typescript7/unstable/*`)
+//    it loads a synthesized TS7 namespace (from `typescript7/*`)
 //    that throws on the entry-points still tracked in #1029.
 //
 // Note: these tests intentionally do NOT enable JS2WASM_TS7 globally — the

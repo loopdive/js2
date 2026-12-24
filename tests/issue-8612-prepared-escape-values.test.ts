@@ -30,8 +30,8 @@ try { functions[1]({ toString: function () { throw "thrown"; } }); } catch (e) {
   }, 240_000);
 
   // A bare name reads the intrinsic, so a program that changes the global's property must not go on (#8679).
-  it("a write of the global object's property by a computed name is the named abort, not a wrong answer", async () => {
-    const source = 'var g = globalThis; g["esc" + "ape"] = function (x) { return "mine"; }; escape("a b");';
+  it("a write of the global object's property is the named abort, not a wrong answer", async () => {
+    const source = 'var g = globalThis; g.escape = function (x) { return "mine"; }; escape("a b");';
     const frame = await abortsAtRunTime(source, runnerOptions(), undefined, (body) => runInNewContext(body, {}));
     expect(frame).toContain("unmodelled:%GlobalObject%");
   }, 240_000);

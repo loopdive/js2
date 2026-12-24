@@ -11,7 +11,6 @@ import { createIrBindingId, type BuildIrUnitInventoryOptions, type IrBindingId, 
 import {
   declarationValueBindings,
   exportsAsValue,
-  globalFunctionBindings,
   type CarrierExportProgram,
   type ValueDeclaration,
 } from "../functions/function-declaration-values.js";
@@ -88,11 +87,14 @@ export interface BuildIrModuleInitPlanInput {
   readonly declarationValues?: readonly ValueDeclaration[];
   /** (#8825) The class whose definition gives a source startup work where no other statement does. */
   readonly evaluatedClass?: BuildIrUnitInventoryOptions["evaluatedClass"];
-  /** (#8825) Whether a class's binding needs a TDZ slot (`class-binding-reads.ts`). */
-  readonly readBeforeDefinition?: (declaration: ts.ClassDeclaration) => boolean;
+  /** Whether (#8825) a class's binding (`class-binding-reads.ts`) or (#8894) a module's namespace needs a TDZ slot. */
+  readonly needsTdzSlot?: (declaration: ts.ClassDeclaration | ts.SourceFile) => boolean;
   /** (#7829) The program's carrier-export projection (`exportsAsValue`); absent: none. */
   readonly carrierExports?: CarrierExportProgram;
-  /** (#7363) The source holds a literal eval's text: its call site runs it, not startup (`literal-dynamic-code.ts`). */
+  /**
+   * Its call site runs the source, not startup: (#7363) it holds a literal eval's text (`literal-dynamic-code.ts`), or
+   * (#8894) only an `import()` reaches it.
+   */
   readonly called?: boolean;
   /** (#7377) Which `var` lists declare script vars (`isModuleInitVarList`): the pipeline's own model. */
   readonly scriptEntry?: boolean;
@@ -107,6 +109,8 @@ export interface BuildIrModuleInitPlanInput {
   readonly globalNames?: IrModuleInitPlan["globalNames"];
   /** (#8862) `IrModuleInitPlan.storesUndefined`. */
   readonly storesUndefined?: boolean;
+  /** (#8894) `IrModuleInitPlan.importable`. */
+  readonly importable?: boolean;
   /** (#7672, #8373) The `var` names a property the global object has before the Script runs, so it binds nothing. */
   readonly repeatsGlobal?: (declaration: ts.Node) => boolean;
   /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
@@ -349,7 +353,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     declarationValues,
     declarationOrder.length,
     "var",
-    input.readBeforeDefinition,
+    input.needsTdzSlot,
   );
   const valueHomes = exportedValueHomes(input, valueBindings);
   for (const [{ name }, home] of valueHomes) if (name) targetBindingByName.set(name.text, home);
@@ -575,13 +579,12 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       input.evalVarProperty === true,
     ),
   );
+  bindings.push(...valueBindings);
   const { blockFunctions = [], scriptVarProperty } = input;
   const blockFunctionOrdinal = blockFunctionFirstOrdinal(sourceFile, declarationValues, scriptVarModel);
   bindings.push(
-    ...valueBindings,
     ...blockFunctionBindings(sourceFile, sourceId, blockFunctions, blockFunctionOrdinal, scriptVarProperty),
   );
-  bindings.push(...globalFunctionBindings(sourceFile, sourceId, declarationValues, bindings.length, scriptVarProperty));
 
   collectLiveSeeds(input, liveSeeds);
   // A bare "let undefined;" throws even though it has no initializer to evaluate.
@@ -591,6 +594,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     evaluations: Object.freeze(evaluations),
     ...(restrictedGlobalConflict ? { restrictedGlobalConflict: true as const } : {}),
     ...(input.storesUndefined ? { storesUndefined: true as const } : {}),
+    ...(input.importable ? { importable: true as const } : {}),
   };
   const executable = hasStartupWork(work);
   const unitId = identityContext.moduleInitUnitIdBySourceFile.get(sourceFile) ?? null;

@@ -12,6 +12,7 @@
  * comparison, `instanceof` (it reads the prototype chain only) and `typeof` read no key the source does not name next
  * to it; the caller observes those keys itself.
  */
+import { ownThisBinder } from "../../shared/body-references-own-this.js";
 import { isStrictFunction } from "../../shared/is-strict-function.js";
 import { outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
@@ -19,31 +20,19 @@ import { literalFieldName } from "../objects/literal-field-name.js";
 import { OBJECT_PROTOTYPE_KEYS } from "../program/builtin-prototype-keys.js";
 
 /**
- * Whether `node` is a `this` whose sloppy function code may bind the global object: a function or an object literal's
- * method or accessor (an inherited one receives the global object), never a class member or strict code.
+ * The function whose sloppy code may bind the global object as the `this` that `node` is: a function or an object
+ * literal's method or accessor (an inherited one receives the global object), never a class member or strict code.
  */
-export function mayBeGlobalFunctionThis(node: ts.Node): boolean {
-  if (node.kind !== ts.SyntaxKind.ThisKeyword) return false;
-  for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
-    if (ts.isClassLike(parent)) return false;
-    if (ts.isFunctionLike(parent) && !ts.isArrowFunction(parent))
-      return (
-        (ts.isFunctionDeclaration(parent) ||
-          ts.isFunctionExpression(parent) ||
-          ts.isObjectLiteralExpression(parent.parent)) &&
-        !isStrictFunction(parent as ts.FunctionLikeDeclaration, false)
-      );
-  }
-  return false;
-}
-
-/** (#8897) Whether `node` is the `this` of a sloppy function called where it is written: surely the global object. */
-export function isCalledFunctionThis(node: ts.Node): boolean {
-  if (!mayBeGlobalFunctionThis(node)) return false;
-  const fn = ts.findAncestor(node.parent, (parent) => ts.isFunctionLike(parent) && !ts.isArrowFunction(parent))!;
-  if (!ts.isFunctionExpression(fn)) return false;
-  const callee = outermostParenthesized(fn);
-  return ts.isCallExpression(callee.parent) && callee.parent.expression === callee;
+export function globalFunctionThisBinder(node: ts.Node): ts.FunctionLikeDeclaration | undefined {
+  if (node.kind !== ts.SyntaxKind.ThisKeyword) return undefined;
+  const binder = ownThisBinder(node);
+  return binder !== undefined &&
+    (ts.isFunctionDeclaration(binder) ||
+      ts.isFunctionExpression(binder) ||
+      ((ts.isMethodDeclaration(binder) || ts.isAccessor(binder)) && ts.isObjectLiteralExpression(binder.parent))) &&
+    !isStrictFunction(binder, false)
+    ? binder
+    : undefined;
 }
 
 /** The `Object` statics that read only the key their second argument spells (`script-var-properties.ts` observes it). */

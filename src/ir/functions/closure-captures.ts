@@ -14,6 +14,7 @@ import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { asVal, irVal, irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy, type IrUnsupportedCode } from "../outcomes.js";
+import { bindInitializedCell, type EntryCell } from "./entry-lexical-cells.js";
 import { forStatementOf, sharedStorage, type LocalDeclaration, type SharedStorage } from "./shared-bindings.js";
 import { arrowInheritedBindings } from "./this-binding.js";
 import { isDerivedConstructor, isInitializerCode } from "../../shared/class-syntax.js";
@@ -32,9 +33,13 @@ export interface CaptureCellContext {
   readonly resolver?: IrFromAstResolver;
 }
 
-/** The value a slot or local binding holds: a slot's logical type, a local's, or (#7354 L0c) its cell's content. */
+/**
+ * The value a slot, local or (#8984) mapped parameter holds: a slot's logical type, a local's, or (#7354 L0c) its
+ * cell's content.
+ */
 export function heldType(binding: ScopeBinding): IrType | undefined {
   if (binding.kind === "slot") return binding.asType ?? binding.type;
+  if (binding.kind === "mappedParameter") return binding.type;
   if (binding.kind !== "local") return undefined;
   return binding.type.kind === "boxed" ? binding.type.inner : binding.type;
 }
@@ -44,6 +49,13 @@ function refCellInnerType(type: IrType, cx: CaptureCellContext): IrType | undefi
   const scalar = asVal(type);
   if (scalar) return irVal(scalar);
   return type.kind === "dynamic" && onPreparedDynamicLane(cx.resolver) ? irDynamic() : undefined;
+}
+
+function requireCellInnerType(name: string, type: IrType, code: IrUnsupportedCode, cx: CaptureCellContext): IrType {
+  return (
+    refCellInnerType(type, cx) ??
+    demoteToLegacy(code, `ir/from-ast: mutable closure capture "${name}" must be a primitive (${cx.funcName})`)
+  );
 }
 
 /** What declaring a slot needs: the function's builder, and the resolver that names the carrier's storage. */
@@ -140,8 +152,7 @@ export function mutableCaptureCell(
 ): { value: IrValueId; type: Extract<IrType, { kind: "boxed" }> } {
   const live = cx.scope.get(name);
   if (live?.kind === "local" && live.type.kind !== "boxed" && !onPreparedDynamicLane(cx.resolver)) {
-    if (!refCellInnerType(live.type, cx))
-      demoteToLegacy(code, `ir/from-ast: mutable closure capture "${name}" must be a primitive (${cx.funcName})`);
+    requireCellInnerType(name, live.type, code, cx);
     bindCapturedLocal(name, cx);
   }
   const cell = bindingOf(name, cx);
@@ -304,13 +315,15 @@ export interface NestedCapture {
   readonly outerValue: IrValueId;
   /** Rehydrate an invocation-time object-property binding, not a value snapshot. */
   readonly mappedParameter?: true;
+  /** (#8477) The cell that says whether the binding of the capture before this one, of the same name, is initialized. */
+  readonly initialized?: true;
   readonly withField?: { readonly name: string; readonly type: IrType };
 }
 
 /** The enclosing binding of a name: a local, a `with` field, a module global (no capture), or another kind. */
 export type CaptureSource =
   | { readonly kind: "mappedParameter"; readonly cell: IrValueId; readonly type: IrType }
-  | { readonly kind: "local"; readonly value: IrValueId; readonly type: IrType }
+  | { readonly kind: "local"; readonly value: IrValueId; readonly type: IrType; readonly entry?: EntryCell }
   | {
       readonly kind: "withField";
       readonly receiver: IrValueId;
@@ -471,6 +484,11 @@ function codeCaptures(
       mutable: isMutable,
       outerValue: binding.value,
     });
+    const initialized = binding.entry?.initialized;
+    if (initialized !== undefined) {
+      const type = host.builder.typeOf(initialized);
+      captures.push({ name, type, mutable: false, outerValue: initialized, initialized: true });
+    }
   }
   return captures;
 }
@@ -501,24 +519,55 @@ function validateExactCapturePlan(
 }
 
 /**
- * What a closure created in `cx` stores for its captures: each one's value and stored type. A mutable capture passes
- * its cell; a read-only one the current value, unboxed where a sibling closure already moved the binding to a cell, as
- * the lifted body reads it (`cap.type`).
+ * What a closure or a call of a nested function passes for `cap`, which {@link bindCapture} receives. The binding is the
+ * one the analysis found: at a call, the name may mean another one. Nobody writes a capture that is not mutable, and a
+ * mutable one that had no cell then gets it here (`mutableCaptureCell`).
  */
+export function captureArgument(
+  cap: NestedCapture,
+  code: IrUnsupportedCode,
+  cx: CaptureCellContext,
+): { readonly value: IrValueId; readonly type: IrType } {
+  const type = cx.builder.typeOf(cap.outerValue);
+  return cap.mutable && type.kind !== "boxed"
+    ? mutableCaptureCell(cap.name, code, cx)
+    : { value: cap.outerValue, type };
+}
+
+/** {@link captureArgument} of each of `captures`, for a closure created in `cx`. */
 export function captureArguments(
   captures: readonly NestedCapture[],
   cx: CaptureCellContext,
 ): { readonly types: readonly IrType[]; readonly values: readonly IrValueId[] } {
-  const stored = captures.map((cap): { type: IrType; value: IrValueId } => {
-    if (cap.withField || cap.mappedParameter) return { type: cap.type, value: cap.outerValue };
-    if (cap.mutable) return mutableCaptureCell(cap.name, "body-shape-rejected", cx);
-    const live = cx.scope.get(cap.name);
-    if (live?.kind !== "local")
-      demoteToLegacy("body-shape-rejected", `ir/from-ast: closure capture "${cap.name}" not in scope (${cx.funcName})`);
-    const { type, value } = live;
-    return { type: cap.type, value: type.kind === "boxed" ? cx.builder.emitRefCellGet(value, type.inner) : value };
-  });
+  const stored = captures.map((cap) => captureArgument(cap, "body-shape-rejected", cx));
   return { types: stored.map(({ type }) => type), values: stored.map(({ value }) => value) };
+}
+
+/**
+ * The type in which a nested function receives `cap`. On the Prepared lane its parameters are a callable contract, which
+ * has no cell: the function that declares it is refused, and not the whole program.
+ */
+export function captureParameterType({ name, mutable, type }: NestedCapture, cx: CaptureCellContext): IrType {
+  if (!mutable) return type;
+  if (onPreparedDynamicLane(cx.resolver))
+    demoteToLegacy(
+      "body-shape-rejected",
+      `ir/from-ast: an annotated nested function shares the written "${name}" (${cx.funcName})`,
+    );
+  return { kind: "boxed", inner: requireCellInnerType(name, type, "body-shape-rejected", cx) };
+}
+
+/** Bind `cap`, received as `value`, in the scope of the function that captures it. */
+export function bindCapture(
+  cap: NestedCapture,
+  value: IrValueId,
+  type: IrType,
+  scope: Map<string, ScopeBinding>,
+): void {
+  if (cap.mappedParameter) scope.set(cap.name, { kind: "mappedParameter", cell: value, type: irDynamic() });
+  else if (cap.withField) scope.set(cap.name, { kind: "withField", receiver: value, ...cap.withField });
+  else if (cap.initialized) bindInitializedCell(cap.name, value, scope);
+  else scope.set(cap.name, { kind: "local", value, type });
 }
 
 /** Bind each captured field of a lifted closure before installing its own arguments binding. */
@@ -529,21 +578,8 @@ export function lowerClosureCaptureBindings(
   builder: IrFunctionBuilder,
   scope: Map<string, ScopeBinding>,
 ): void {
-  for (let i = 0; i < captures.length; i++) {
-    const cap = captures[i]!;
-    const fieldType = captureFieldTypes[i]!;
-    const v = builder.emitClosureCap(selfV, i, fieldType);
-    if (cap.mappedParameter) {
-      scope.set(cap.name, { kind: "mappedParameter", cell: v, type: { kind: "dynamic" } });
-    } else if (cap.withField) {
-      scope.set(cap.name, {
-        kind: "withField",
-        receiver: v,
-        name: cap.withField.name,
-        type: cap.withField.type,
-      });
-    } else {
-      scope.set(cap.name, { kind: "local", value: v, type: fieldType });
-    }
-  }
+  captures.forEach((cap, index) => {
+    const type = captureFieldTypes[index]!;
+    bindCapture(cap, builder.emitClosureCap(selfV, index, type), type, scope);
+  });
 }
