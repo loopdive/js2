@@ -4,7 +4,7 @@ title: "Prepared: Atomics.waitAsync, its waiters and timeouts, and Atomics.pause
 status: done
 sprint: current
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 completed: 2026-12-23
 priority: high
 horizon: m
@@ -117,9 +117,14 @@ throw on main, at the first use of `$262.agent`; 12 of them, run here again, sti
 
 ### Next slices
 
-- BigInt elements in Atomics, on PR 8690: on a scratch merge 5 of the 35 `bigint/` files without a second agent
-  pass and 29 end at a run-time abort, which that PR names `Atomics.<name> of a BigInt element`. The waiter list needs no change: it keys on byte positions.
-- Growable SharedArrayBuffers, on PR 8694: 43 `SharedArrayBuffer` files and the 3 above.
+- BigInt elements in Atomics (#8653 is on main): of the 35 `bigint/` files of the first four rows without a second
+  agent 5 pass, 29 end at the run-time abort `Atomics.<name> of a BigInt element`, and `waitAsync/bigint/true-for-timeout.js`
+  needs the agent's clock. The other functions have 28 `bigint/` files. It takes: `BigInt64Array` as a second waitable
+  element; the operand through `elementConversion`; the arithmetic of the BigInt operators and the 64-bit comparison of
+  `BigInt.asUintN` beside the Number ones in `readModifyWrite` and `compareExchange`; ToBigInt as `store`'s answer. The
+  waiter list needs no change: it keys on byte positions.
+- Growable SharedArrayBuffers: 43 `SharedArrayBuffer` files (counted 2026-12-23) and the 3 above. Resizable ArrayBuffers
+  (#8692) are on main.
 - `Reflect.construct(SharedArrayBuffer, …)` with another new.target: 4 files.
 
 ## Review
@@ -140,3 +145,8 @@ The null carrier is still written out in ten other places, left for a clean-up o
 
 After the fixes, on the merge with main 5bbb7fae62 (2026-12-23): `waitAsync` 29 of 32, `pause` 5 of 5 and `notify` 25 of
 29 pass, as before.
+
+On the merge with main 8b8384963d (2026-12-24), which brought BigInt64Array (#8653) and resizable buffers (#8692), the
+261 files of the first four rows and the sample ran once more, with the 35 `bigint/` files: `waitAsync` 29 of 32, `pause`
+5 of 5, `wait` 23 of 25, `notify` 27 of 29 (its two resizable ArrayBuffers pass now), `bigint/` 5 of 35, the sample 153
+of 170. No pass was lost.
