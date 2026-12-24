@@ -30,18 +30,22 @@ Found with Node's own test files of `assert` (`internal/assert/calltracker` wrap
 
 ## Implementation Plan
 
-- `src/ir/program/builtin-prototype-keys.ts`: `Proxy` joins `VALUE_CONSTRUCTORS`. The rungs of
-  `dynamic-held-constructors.ts` then construct it by its identity with the existing `dynamicProxyConstruction`, which
-  throws the TypeError of a call without `new`. No new module and no new arm.
+- `src/ir/program/builtin-prototype-keys.ts`: `Proxy` joins `VALUE_CONSTRUCTORS`. Then
+  `dynamic-held-constructors.ts` finds it by its identity: `new` is the existing `dynamicProxyConstruction`, which
+  throws the TypeError where a rung calls it. No new module and no new arm.
+- `dynamic-held-constructors.ts`: `heldConstruction` goes. It turned a refusal of the construction into an abort, and
+  no constructor of the list is refused any more: only `Function` is, and the list leaves it out.
 
 ## Acceptance criteria
 
 - `tests/issue-8663-constructor-through-a-value.test.ts` compares proxies made through a value with Node.
-- The case of that file that expected an abort for `TypeError` in a program with its own `Symbol` failed on main
-  (`008d69d05b` or earlier made it work). It compares with Node now.
-- Programs that do not read `Proxy` as a value keep their bytes (805 programs).
+- The case of that file that expected an abort for `TypeError` in a program with its own `Symbol` fails on main at
+  `4d79badb88`: the construction works there. The case compares with Node now.
+- Programs that do not read `Proxy` as a value keep their bytes (`scripts/prepared-byte-identity.mts`,
+  805 programs, same main).
 - Quality: the family filter loses a case, nothing is added.
 
 ## Not part of this
 
-`Reflect.construct(Proxy, …)` still aborts at run time.
+These still abort at run time: `Reflect.construct(Proxy, …)`, `new P(...args)`, a class that extends `P`, and `new` of
+a proxy whose target is `Proxy`.
