@@ -3,11 +3,6 @@
 // (#8635) A library is compiled once and stored as a file. A program on it is a module that starts with the library's
 // entries, and gives the same result as the library's text and the program's compiled together.
 
-import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { promisify } from "node:util";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { decodeLibrary, type CompiledLibrary } from "../src/compiler/program-library.js";
 import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
@@ -15,21 +10,7 @@ import { SECTION } from "../src/emit/opcodes.js";
 import { readSections, readU32 } from "../src/emit/wasm-sections.js";
 import { compileRealmLibrary } from "../src/test262/compile-realm-library.js";
 import { compileOnLibrary } from "./helpers/program-on-library.js";
-
-/** In a process of its own, because the whole runtime needs more memory than a test worker has. */
-async function storedLibrary(source: string): Promise<Uint8Array> {
-  const directory = mkdtempSync(join(tmpdir(), "js2-library-"));
-  try {
-    const [input, output] = [join(directory, "library.js"), join(directory, "library.wasm")];
-    writeFileSync(input, source);
-    const script = join(import.meta.dirname, "helpers/compile-library.ts");
-    const node = ["--max-old-space-size=6144", "--stack-size=4000", "--import", "tsx"];
-    await promisify(execFile)(process.execPath, [...node, script, input, output]);
-    return new Uint8Array(readFileSync(output));
-  } finally {
-    rmSync(directory, { recursive: true });
-  }
-}
+import { storedLibrary } from "./helpers/stored-library.js";
 
 async function moduleOf(source: string, library?: CompiledLibrary): Promise<Uint8Array> {
   const result = await compileOnLibrary(source, library);
@@ -52,6 +33,10 @@ async function outcome(source: string, library?: CompiledLibrary): Promise<"pass
 
 const LIBRARY = `
   var shared = 1;
+  var unread = 7;
+  String.prototype.trim = () => "trimmed";
+  String.prototype.charCodeAt = () => "c";
+  Object.prototype.inherited = "inherited";
   class Bad extends RangeError {}
   Math.max = () => 5;
   Math.L = {
@@ -91,6 +76,12 @@ const CASES: readonly (readonly [string, string])[] = [
   ["L.make(Date, 5).getTime() + L.make(Set, [1, 1]).size + L.make(Array, 3).length", "9"],
   ["typeof L.make(Number, 2) + L.make(RegExp, 'a+').test('aa')", "'objecttrue'"],
   ["[1, 2].map(String).join('-')", "'1-2'"],
+  ["unread + globalThis.unread + typeof unread", "'14number'"],
+  // What the library changed of a built-in, by each route that takes the built-in where nothing changes it.
+  ["' x '.trim() + 'abc'.charCodeAt(0)", "'trimmedc'"],
+  ["(() => { const s = 'abc'; let n = 0; for (let i = 0; i < 3; i++) n += s.charCodeAt(i); return n })()", "'0ccc'"],
+  ["(() => { const { inherited } = { q: 1 }; return inherited })()", "'inherited'"],
+  ["(() => { const a = [1, 2]; a.push(3); return a.length + a[2] })()", "6"],
 ];
 
 const program = (body: string) => `(function (L) { ${body} })(Math.L);`;

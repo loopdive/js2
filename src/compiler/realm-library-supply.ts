@@ -48,7 +48,7 @@ export function demandedLibraries(
   if (compiled === undefined) return { sources };
   if (others.length || sources.length)
     throw new Error(`a program on the compiled realm library ${compiled.library.name} can have no other library`);
-  return { sources, compiled: compiled.load() };
+  return { sources, compiled: { ...compiled.load(), globals: compiled.library.globals } };
 }
 
 /** `files` with the libraries' sources. */

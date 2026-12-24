@@ -2,9 +2,11 @@
 /** (#8759) A realm library compiled as the test262 runner compiles its files, so that each of them can be on top of it. */
 import { compilePreparedLibrary, type runPreparedIrPipelinePresentation } from "../compiler.js";
 import { encodeLibrary } from "../compiler/program-library.js";
+import { markBuiltinSource } from "../ir/realm-library/program-parts.js";
 import { compile, type Test262CompileOptions } from "./test262-prepared-entry.js";
 
-const OPTIONS: Test262CompileOptions = {
+/** What a library and the programs on it have in common, beside being a Module. */
+export const REALM_LIBRARY_OPTIONS: Test262CompileOptions = {
   fileName: "library.js",
   allowJs: true,
   target: "standalone",
@@ -21,13 +23,16 @@ export async function compileRealmLibrary(
   options?: Partial<Test262CompileOptions>,
 ): Promise<Uint8Array> {
   let result: ReturnType<typeof compilePreparedLibrary> | undefined;
+  // What a library does not read itself, a program may.
+  const keepAll = (files: Record<string, string>) => files;
   // The entry presents programs only, so a library leaves it as an exception.
   const stop = new Error("the library is compiled");
   const pipeline: typeof runPreparedIrPipelinePresentation = (input) => {
+    input.userSourceFiles.forEach(markBuiltinSource);
     result = compilePreparedLibrary(input);
     throw stop;
   };
-  const compiled = await compile(source, { ...OPTIONS, ...options }, undefined, undefined, pipeline).catch((error) => {
+  const compiled = await compile(source, { ...REALM_LIBRARY_OPTIONS, ...options }, keepAll, undefined, pipeline).catch((error) => {
     if (error !== stop) throw error;
   });
   if (result?.kind !== "library")

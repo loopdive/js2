@@ -4,7 +4,6 @@
  * (#8606) What the compiler assumes about the whole program because it has read every source. A library compiled on its
  * own (#8374) cannot read its consumer, so the two must agree on these facts. The group a fact stands in says how.
  */
-import type { LibraryRole } from "../program/prepared-contracts.js";
 import { ts } from "../../ts-api.js";
 import { PRIMITIVE_OBJECT_CONSTRUCTORS } from "../../runtime/contracts/primitive-object-constructors.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
@@ -98,13 +97,10 @@ export function programAbsences(
   sourceGoal: SourceGoalPlan,
   functionObjects: boolean,
   repeatedGlobals: RepeatedGlobals,
-  libraryRole: LibraryRole | undefined,
 ): ProgramAbsences {
   const globals: RealmGlobals = {
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles, repeatedGlobals),
-    // (#8635) The library may have replaced a member, so a program on it reads each one when it runs.
-    foldsBuiltinMember:
-      libraryRole === "on-library" ? () => false : foldsBuiltinMember(checker, sourceFiles, repeatedGlobals),
+    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles, repeatedGlobals),
   };
   const symbolIsIsolated = perPart(sourceFiles, (part) => {
     let isolated: boolean | undefined;

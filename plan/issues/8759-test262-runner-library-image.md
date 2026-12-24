@@ -34,9 +34,10 @@ after 30 s, and a file with `temporalHelpers.js` took up to 28 s in the sample b
 | The file is missing or damaged | the test fails with that reason. The worker never changes to the text by itself, the pre-warm step builds a damaged file again |
 | No compiler bundle | refused: without its hash a library of an older compiler would be found |
 
-- `RealmLibrarySupply` (`src/compiler/realm-library-supply.ts`) is the one place that knows both forms: `source` joins the program's
-  graph, `compiled` is what the program is emitted on (#8635).
-- `compileRealmLibrary` (`src/test262/compile-realm-library.ts`) compiles with the runner's options. It was a test helper.
+- `RealmLibrarySupply` (`src/compiler/realm-library-supply.ts`) alone reads a supply's `kind`: `source` joins the program's graph,
+  `compiled` is what the program is emitted on (#8635).
+- `compileRealmLibrary` (`src/test262/compile-realm-library.ts`) compiles the library for a program with the runner's options, and gives its
+  functions the source text of built-ins. It was a test helper.
 - The reader of a thrown error's kind (`exceptionKindExport`, which the runner sets) is the program's own on a library. Before, every
   file was refused with `image lacks inspection:flat`.
 
@@ -50,6 +51,13 @@ All pass in both forms. Compile time per file (both variants) in seconds, median
 | 43 without `temporalHelpers.js` | 9.5 / 11.2 | 5.6 / 7.6 |
 | 29 with it | 24.6 / 28.0 | 15.4 / 20.6 |
 | Sum of all 72 | 1,125 | 712 |
+
+## Limits
+
+- `(0, eval)("Temporal")` is refused by name on the library: the library may have replaced `eval`. No Temporal file spells `eval`.
+- The worker needs the source checkout's compiler bundle. The packaged one has no `decodeLibrary`.
+- From the text, a top-level statement that reads a library's global with a name TypeScript does not know is refused by name, on
+  main too. `Temporal` is known.
 
 ## Not in this change
 

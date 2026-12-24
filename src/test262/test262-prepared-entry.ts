@@ -695,9 +695,8 @@ function presentAnalyzed(
   // including allowJs. Multi-source calls retain their captured option policy, (#8722) except that a grammar error in
   // a source that is a Module by its metadata is one.
   const { realmLibraries: _supplied, ...own } = options;
-  const pipelineOptions = singleSource || options.moduleGoal === true
-    ? (freezePreparedIrValue({ ...own, strictJsSyntax: true }) as Test262CompileOptions)
-    : options;
+  const strictSyntax = singleSource || options.moduleGoal === true ? { strictJsSyntax: true } : {};
+  const pipelineOptions = freezePreparedIrValue({ ...own, ...strictSyntax }) as Test262CompileOptions;
   const importableModules = ast.sourceFiles.filter(({ fileName }) => importable.has(normalizeMultiFileName(fileName)));
   const errors: CompileError[] = [];
   // This entry measures how far the path reaches: a body it cannot lower aborts when run instead of refusing all.

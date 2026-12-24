@@ -28,6 +28,13 @@ export function realmLibraryPath(name, text, { root = DEFAULT_ROOT, env, scripts
   return join(root, `bundle-${compiler}`, `${name}-${key}.wasm`);
 }
 
+/** Whether the run takes the compiled libraries (`TEST262_REALM_LIBRARY`). */
+export function takesCompiledLibraries(raw) {
+  if (raw === undefined || raw === "" || raw === "source") return false;
+  if (raw === "compiled") return true;
+  throw new Error(`Invalid realm library form: ${raw}; expected source or compiled`);
+}
+
 /**
  * `supplies` with each library as the pre-warm step compiled it. A worker reads the file for the first test that names
  * the library. A missing or damaged file fails that test and every later one by name: the text in its place would take
@@ -38,8 +45,10 @@ export function realmLibraryPath(name, text, { root = DEFAULT_ROOT, env, scripts
  */
 export const compiledSupplies = (supplies, decode, place) =>
   supplies.map(({ library, text }) => {
+    // The path names the compiler this process has loaded, whatever is built while it runs.
+    const path = realmLibraryPath(library.name, text, place);
     let loaded;
-    const load = () => (loaded ??= decode(readFileSync(realmLibraryPath(library.name, text, place))));
+    const load = () => (loaded ??= decode(readFileSync(path)));
     return { library, kind: "compiled", load };
   });
 

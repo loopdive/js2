@@ -24,12 +24,15 @@ interface NumberBufferReservation {
 export function reserveNumberBuffers(
   tx: PhysicalModuleReservations,
   functions: readonly IrFunction[],
+  /** (#8635) A program may have a buffer at the same place of a file of the same name as its library. */
+  inLibrary: boolean,
 ): readonly NumberBufferReservation[] {
   const buffers = new Map<string, IrNumberBuffer>();
   for (const fn of functions)
     forEachPreparedIrInstruction(fn, (instr) => {
       if (instr.kind === "buffer.get" || instr.kind === "buffer.set") buffers.set(instr.buffer.id, instr.buffer);
     });
+  const scope = `physical:${inLibrary ? "library-" : ""}number-buffer`;
   const arrays = new Map<string, TypeReservation>();
   const arrayOf = (kind: BufferElementLayout["storage"]): TypeReservation => {
     let array = arrays.get(kind);
@@ -52,7 +55,7 @@ export function reserveNumberBuffers(
     return {
       buffer,
       array,
-      global: tx.reserveGlobal(`physical:number-buffer:${buffer.id}`, buffer.name, type, false, "program"),
+      global: tx.reserveGlobal(`${scope}:${buffer.id}`, buffer.name, type, false, "program"),
     };
   });
 }
