@@ -88,7 +88,8 @@ function fromObject(
       ...fromArrayLike(b, instr, element, items, r),
     ];
   };
-  if (kind === "function") return iterate(result);
+  // A function or a proxy has no internal slot of a TypedArray or an ArrayBuffer.
+  if (!isOrdinaryObject(kind)) return iterate(result);
   // InitializeTypedArrayFromTypedArray uses internal slots even when the
   // source shadows length or @@iterator. Equal element types copy raw bytes.
   const typed: Arm = (r) => {
@@ -109,7 +110,7 @@ function fromObject(
 
 /**
  * `new` of the TypedArray constructor whose element type is the i32 `element`: without an argument or with a
- * primitive, AllocateTypedArray of ToIndex of it (§23.2.5.1 steps 4 and 7); with an object (a function too),
+ * primitive, AllocateTypedArray of ToIndex of it (§23.2.5.1 steps 4 and 7); with an object (a function or a proxy too),
  * {@link fromObject}.
  */
 function typedArrayConstruction(
@@ -127,14 +128,11 @@ function typedArrayConstruction(
     return [...toIndex(b, instr, first, length), ...allocate(allocated(length)(element))(r)];
   };
   if (first === undefined) return ofLength(result);
-  return b.kindChain(
+  return b.answeringProxies.kindChain(
     instr,
     first,
     result,
-    (kind, r) =>
-      isOrdinaryObject(kind) || kind === "function"
-        ? allocate((s) => fromObject(b, instr, element, args, s, kind))(r)
-        : ofLength(r),
+    (kind, r) => (IS_OBJECT[kind] ? allocate((s) => fromObject(b, instr, element, args, s, kind))(r) : ofLength(r)),
     b.kinds.kindsOf(first),
     CARRIER,
   );

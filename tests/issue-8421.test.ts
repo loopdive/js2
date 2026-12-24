@@ -53,6 +53,15 @@ print("sync"); ticks(6);`,
 );
 
 agrees(
+  "parameters bound in the `try` that a closure shares and the body or the closure writes",
+  `${BOOM}var p = async function ({ x }, [y] = [1]) { var g = () => x + y; x = 9; await 0; y++; return g(); };
+on("pattern", p({ x: 1 })); on("pattern throws", p({ get x() { return boom(); } }));
+class A { async m({ x }) { var g = () => x++; g(); await 0; return x; } } on("method", new A().m({ x: 1 }));
+var q = async (a = 1, ...r) => { var g = () => { a += r.length; }; g(); await 0; g(); return a; }; on("default", q(undefined, 2, 3));
+on("arrow", (async ({ a }) => (a += 1, [() => a][0]()))({ a: 1 })); print("sync"); ticks(6);`,
+);
+
+agrees(
   "a generator's binding throws out of the call, sync or async",
   `${BOOM}async function* g(a = boom()) { yield a; }
 function* h({ a }) { yield a; }

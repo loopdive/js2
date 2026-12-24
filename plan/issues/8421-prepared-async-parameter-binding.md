@@ -77,3 +77,6 @@ of a frame is `lowerFrameFunction` in `from-ast.ts` now, which keeps `lowerFunct
 
 test262 on the Prepared path, 138 files with async functions, 2026-12-24, against main 0abe1c1b6d: 97 → 112 pass, none
 lost. The 124 files above were not run again.
+
+Merged with 8521's branch as well: a pattern's name that a closure shares lives in a cell made inside the `try`, which the
+frame carries, so such a parameter may be written by the body and by the closure (test row).
