@@ -141,10 +141,11 @@ export function isAssignedByPatternOrForOfHead(target: ts.Expression): boolean {
   );
 }
 
-/** Whether each step of a for-in writes the name `id`: `for (id in o)`, or the name a `for (var id in o)` head declares. */
+/** Whether each step of a for-in writes the name `id`: `for (id in o)`, parenthesized or not, or the name a `for (var id in o)` head declares. */
 export function isForInHeadName(id: ts.Identifier): boolean {
+  const head = outermostParenthesized(id);
+  if (ts.isForInStatement(head.parent)) return head.parent.initializer === head;
   const { parent } = id;
-  if (ts.isForInStatement(parent)) return parent.initializer === id;
   if (!ts.isVariableDeclaration(parent) || parent.name !== id) return false;
   const list = parent.parent;
   return ts.isVariableDeclarationList(list) && isVarDeclarationList(list) && ts.isForInStatement(list.parent);

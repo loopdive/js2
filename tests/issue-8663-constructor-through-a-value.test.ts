@@ -2,13 +2,12 @@
 //
 // #8663 — on the Prepared path a constructor of the realm the source reads as a value answers a call and a `new`
 // through that value. Each program computes `out`; node evaluates the same source for the answer.
-import { afterEach, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { afterEach, it, vi } from "vitest";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 180_000;
-const ABORT = "__js_value_unsupported_at";
 const ID = `function id(x) { return x; }
 function thrown(f) { try { f(); return "none"; } catch (e) { return e.name; } }
 `;
@@ -57,6 +56,14 @@ for (var i = 0; i < table.length; i++) kinds.push(typeof table[i]() + typeof new
 var holder = { C: Array };
 var out = kinds.join() + holder.C(2).length + new holder.C(1, 2).length;`,
   ],
+  [
+    "Proxy (#9072), of an object and of a function, also as a parameter",
+    `var table = { Proxy: Proxy }, P = table["Proxy"];
+function wrap(Proxy, f) { return new Proxy(f, { apply: function (t, self, args) { return "p" + t(args[0]); } }); }
+var seen = new P({ a: 1 }, { get: function (t, k) { return k + t[k]; } });
+var out = [seen.a, wrap(P, function (n) { return n + 1; })(2), new (id(Proxy))([1, 2], {}).length, typeof P,
+  thrown(function () { P({}, {}); }), thrown(function () { new P({}); }), thrown(function () { new P(1, {}); })].join();`,
+  ],
 ])("%s", async (_name, source) => agreesWithNode(ID + source, false, runnerOptions()), SLOW);
 
 it(
@@ -72,11 +79,10 @@ it(
 );
 
 it(
-  "a constructor whose construction the program refuses is a value, and its construction the named abort: TypeError in a program with its own `Symbol` binding",
+  "TypeError is constructed through a value in a program with its own `Symbol` binding (#9072)",
   async () => {
-    const held = `${ID}function own(Symbol) { return Symbol; } var out = own(typeof id(TypeError));`;
-    await agreesWithNode(held, false, runnerOptions());
-    expect(await abortsAtRunTime(`${held}id(TypeError)("m");`, runnerOptions())).toBe(ABORT);
+    const held = `${ID}function own(Symbol) { return Symbol; }`;
+    await agreesWithNode(`${held} var out = own(typeof id(TypeError)) + id(TypeError)("m");`, false, runnerOptions());
   },
   SLOW,
 );

@@ -218,8 +218,7 @@ export const scannerCases = [
 ] as const;
 
 // Original measured debt denominator retained. The two missing-exponent rows
-// now require semantic acceptance; the precision row remains an explicit debt
-// observation, not a claim that this scanner is a correctly rounded strtod.
+// require semantic acceptance, and since #8959 the precision row does too.
 export const scannerSemanticDebtCases = [
   ["missing-exponent", "1e", NaN],
   ["missing-positive-exponent", "1e+", NaN],
