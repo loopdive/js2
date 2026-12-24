@@ -3,6 +3,7 @@
 import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../shared/contracts/regexp-line-terminator.js";
 import { stripParens } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import { propertyRead, thisRead } from "./property-patterns.js";
 
 export interface RegExpLineTerminatorRangePlan {
   readonly receiver: ts.Expression;
@@ -28,17 +29,6 @@ function literalBindings(source: ts.SourceFile): ReadonlySet<string> {
   return found;
 }
 
-function thisField(expression: ts.Expression): ts.PropertyAccessExpression | undefined {
-  const node = stripParens(expression);
-  if (
-    ts.isPropertyAccessExpression(node) &&
-    !node.questionDotToken &&
-    ts.isIdentifier(node.name) &&
-    node.expression.kind === ts.SyntaxKind.ThisKeyword
-  )
-    return node;
-}
-
 /** The literal is a site hint; the live matcher and all reads skipped by the fast arm still require a runtime proof. */
 export function planRegExpLineTerminatorRange(call: ts.CallExpression): RegExpLineTerminatorRangePlan | undefined {
   const method = call.expression;
@@ -61,9 +51,15 @@ export function planRegExpLineTerminatorRange(call: ts.CallExpression): RegExpLi
     slice.expression.name.text !== "slice"
   )
     return;
-  const input = thisField(slice.expression.expression);
-  const start = thisField(slice.arguments[0]!);
-  const end = thisField(slice.arguments[1]!);
-  if (!input || !start || !end || !literalBindings(call.getSourceFile()).has(method.expression.text)) return;
-  return { receiver: input.expression, keys: [input.name.text, start.name.text, end.name.text] };
+  const input = propertyRead(slice.expression.expression, "read");
+  const start = thisRead(slice.arguments[0], "read");
+  const end = thisRead(slice.arguments[1], "read");
+  if (
+    input?.owner.kind !== ts.SyntaxKind.ThisKeyword ||
+    !start ||
+    !end ||
+    !literalBindings(call.getSourceFile()).has(method.expression.text)
+  )
+    return;
+  return { receiver: input.owner, keys: [input.key, start, end] };
 }

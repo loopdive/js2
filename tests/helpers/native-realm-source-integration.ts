@@ -51,7 +51,7 @@ export const REALM_THROW_SOURCE = `export function run(message: string): number 
   return Number(object.value);
 }`;
 /** Constructed typed-IR backend control. This does not attest frontend admission of Object.create. */
-/** A program of `operations` alone: `js.object.create-null`, or a number, the selector of a `js.object.intrinsic`. */
+/** A program of `operations`, which answers 7: `js.object.create-null`, or a number, the selector of a `js.object.intrinsic`. */
 export function prepareBackendRealmProgram(
   operations: readonly ("js.object.create-null" | number)[] = ["js.object.create-null"],
 ): PreparedIrProgram {
@@ -63,13 +63,21 @@ export function prepareBackendRealmProgram(
     original.exported,
   );
   builder.openBlock();
+  const f64 = { kind: "val", val: { kind: "f64" } } as const;
+  let result = builder.emitConst({ kind: "f64", value: 7 }, f64);
   for (const operation of operations) {
     const selects = typeof operation === "number";
     const args = selects ? [builder.emitConst({ kind: "i32", value: operation }, { kind: "val", val: i32 })] : [];
     const target = irIntrinsicFuncRef(selects ? "js.object.intrinsic" : operation);
-    builder.emitCall(target, args, { kind: "val", val: ext });
+    const made = builder.emitCall(target, args, { kind: "val", val: ext })!;
+    // The answer reads each value: nothing would create an object that nobody reads (#9052).
+    result = builder.emitSelect(
+      builder.emitRefIsNull(made),
+      builder.emitConst({ kind: "f64", value: 8 }, f64),
+      result,
+      f64,
+    );
   }
-  const result = builder.emitConst({ kind: "f64", value: 7 }, { kind: "val", val: { kind: "f64" } });
   builder.terminate({ kind: "return", values: [result] });
   const fn = builder.finish();
   const input = {

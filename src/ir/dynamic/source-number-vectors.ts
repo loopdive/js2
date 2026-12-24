@@ -42,8 +42,8 @@ import {
 import { vectorMethodCall } from "../arrays/vector-methods.js";
 import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
-import { enclosingFunction, enclosingFunctionBody } from "../functions/function-declaration-values.js";
 import type { CallsInSight } from "../functions/calls-in-sight.js";
+import { enclosingFunction, enclosingFunctionBody } from "../functions/function-declaration-values.js";
 import { typedArrayFlow } from "../functions/typed-array-flow.js";
 import { inPlaceCall } from "../functions/in-place-callback.js";
 import { prototypesArePristine } from "../realm/pristine-prototypes.js";
@@ -100,11 +100,12 @@ export interface NumberVectorProgram
     Pick<NumberConsumption, "convertsArguments"> {
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly oracle: TypeOracle;
+  /** The functions all of whose calls the source spells. */
+  readonly calls: () => CallsInSight;
   /** The fixpoint `carries` is answered by. */
   readonly solved: FixpointQuestions;
   /** A `var` that may be read before its declaration stores into it. */
   readonly isHoisted: (declaration: ts.VariableDeclaration) => boolean;
-  readonly calls: () => CallsInSight;
 }
 
 type VectorFunction = Parameters<typeof inferArrayElementTypes>[0];
@@ -171,6 +172,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     solved,
     isInitializedLocal,
     otherWrites,
+    calls,
     findsElement: (read) => (groupOf(read.expression) === undefined ? buffers.hasElement(read) : findsElement(read)),
     mayHoldNonFinite: (array) => buffers.mayHoldNonFinite(array),
   });
@@ -227,6 +229,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     mayBeNaN,
     tellsMissingApart: buffers.tellsMissingApart,
     convertsArguments,
+    calls,
     answeredTo: (value) => answeredTo(value),
     argumentOf: (value) => argumentOf(value),
     isDiscarded: (value) => isDiscarded(value),

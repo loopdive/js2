@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { LiteralStringEqualitySlots, TypeDef } from "../../../wasm/model/module-records.js";
+import { recordTruthinessCarrier } from "./truthiness-profile.js";
 import type { NativeBigIntReservations } from "../resources/native-bigint.js";
 import type { AllocSiteId } from "../../../ir/core/nodes.js";
 import type { IrStringEncoding } from "../../../ir/core/string-types.js";
@@ -711,15 +713,20 @@ export function nativeStringValueReservationInventory(
   return ownerFor(pack).rows;
 }
 /**
- * `realm`, where the program has one: its closure wrapper root (the source closures', if any), which the function test
- * reads, and (#7732) its BigInt carriers, which the dynamic value's BigInt arms read.
+ * The realm supplies native object roots for equality and the function test, plus BigInt carriers.
  */
 export function fillNativeStringValueResources(
   tx: PhysicalModuleReservations,
   pack: NativeStringValueReservations,
   realm:
-    | { readonly closures: { readonly root: TypeReservation }; readonly bigints: NativeBigIntReservations }
+    | {
+        readonly closures: { readonly root: TypeReservation };
+        readonly ordinaryObject: TypeReservation;
+        readonly bigints: NativeBigIntReservations;
+      }
     | undefined,
+  module?: { types: TypeDef[]; literalStringEquality?: LiteralStringEqualitySlots },
+  options?: { readonly mapTruthinessSites?: boolean },
 ): void {
   const owner = ownerFor(pack);
   if (owner.filled) fail("duplicate native string value fill");
@@ -734,10 +741,33 @@ export function fillNativeStringValueResources(
     if (pack.number.booleanBoxes) fillNativeBooleanBoxResources(tx, pack.number.booleanBoxes);
     if (pack.number.booleans) fillNativeBooleanResources(tx, pack.number.booleans);
     if (pack.number.dynamicValues)
-      fillNativeDynamicValueResources(tx, pack.number.dynamicValues, realm?.closures.root, realm?.bigints);
+      fillNativeDynamicValueResources(
+        tx,
+        pack.number.dynamicValues,
+        realm?.closures.root,
+        realm?.bigints,
+        realm?.ordinaryObject,
+      );
   }
   if (pack.equality) fillNativeStringEqualityResources(tx, pack.equality);
   if (pack.output) fillNativeStringOutputResources(tx, pack.output);
+  if (module) {
+    const strictEq = pack.number?.dynamicValues?.strictEq;
+    if (owner.input.plan.dynamicValues?.strictEqStrings && strictEq && pack.equality) {
+      module.literalStringEquality = {
+        strictEq: strictEq.handle,
+        equals: pack.equality.equals.handle,
+        string: pack.strings.layout.anyStrTypeIdx,
+        hashedString: pack.strings.layout.hashedStrTypeIdx,
+      };
+    }
+    if (options?.mapTruthinessSites && pack.number?.dynamicValues?.toBoolean)
+      recordTruthinessCarrier(module.types, {
+        check: pack.number.dynamicValues.toBoolean.handle,
+        boxedBoolean: pack.number.values.types.boxedBoolean.typeIndex,
+        ordinaryObject: realm?.ordinaryObject.typeIndex,
+      });
+  }
   owner.filled = true;
 }
 export function publishNativeStringValueOutput(

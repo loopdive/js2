@@ -252,6 +252,7 @@ export const INTRINSIC_DEFINITIONS: Readonly<Record<IntrinsicId, IntrinsicDefini
   "js.value.strict_eq": definition("js.value.strict_eq", EXTERNREF_PAIR_TO_I32_INTRINSIC_SIGNATURE),
   "js.value.string_compare": definition("js.value.string_compare", STRING_PAIR_TO_I32_INTRINSIC_SIGNATURE),
   "js.value.to_boolean": definition("js.value.to_boolean", EXTERNREF_TO_I32_INTRINSIC_SIGNATURE),
+  "js.value.try_i31_difference": definition("js.value.try_i31_difference", EXTERNREF_PAIR_TO_I32_INTRINSIC_SIGNATURE),
   "js.value.undefined": definition("js.value.undefined", NULLARY_TO_EXTERNREF_INTRINSIC_SIGNATURE),
   "js.value.unsupported": definition("js.value.unsupported", NULLARY_TO_STRING_INTRINSIC_SIGNATURE),
   "js.value.unsupported_at": definition("js.value.unsupported_at", I32_TO_STRING_INTRINSIC_SIGNATURE),
@@ -291,6 +292,15 @@ export const INTRINSIC_DEFINITIONS: Readonly<Record<IntrinsicId, IntrinsicDefini
 });
 
 const INTRINSIC_ID_SET: ReadonlySet<string> = new Set(INTRINSIC_IDS);
+
+/** Questions about the kind of a value that an ordinary object answers with no. */
+export const KIND_QUESTIONS: ReadonlySet<string> = new Set([
+  "js.value.is_string",
+  "js.value.is_number",
+  "js.value.is_boolean",
+  "js.value.is_function",
+  "js.extern.is_undefined",
+]);
 
 /**
  * (#7354 C2, #7486) The Prepared run-time abort, plain and (in a build that records its sites) naming its site: pure,

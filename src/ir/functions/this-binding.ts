@@ -28,7 +28,7 @@ import {
 } from "../../shared/new-target-reads.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { IR_CLOSURE_TAKE_NEW_TARGET } from "../core/closure-invocation-callables.js";
-import { isDerivedConstructor, isInitializerElement } from "../../shared/class-syntax.js";
+import { isClassConstructor, isDerivedConstructor, isInitializerElement } from "../../shared/class-syntax.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
@@ -83,7 +83,7 @@ type EntryScope = { set(name: string, binding: LocalThis): unknown };
  */
 export function newTargetParameter(fn: ts.Node, lane: boolean): boolean {
   if (!lane || !isNewTargetObserver(fn)) return false;
-  return ts.isConstructorDeclaration(fn) ? !isDerivedConstructor(fn) : ts.isSourceFile(fn.parent);
+  return isClassConstructor(fn) ? !isDerivedConstructor(fn) : ts.isSourceFile(fn.parent);
 }
 
 /** (#7844) The part of `fn`'s unit contract {@link newTargetParameter} decides (`IrDirectCallSignature`). */
@@ -133,7 +133,7 @@ export function enterClosure(
   at: (emit: () => void) => void,
 ): void {
   const lane = onPreparedDynamicLane(resolver);
-  const takes = lane && isNewTargetObserver(fn) && !ts.isConstructorDeclaration(fn);
+  const takes = lane && isNewTargetObserver(fn) && !isClassConstructor(fn);
   if (thisStrict === undefined && !takes) return;
   at(() => {
     if (thisStrict !== undefined) bindEntryThis(scope, builder, thisStrict);
@@ -215,7 +215,7 @@ export function environmentRead(
   const bound = cx.scope.get(NEW_TARGET);
   if (bound?.kind === "local") return bound.value;
   const owner = newTargetOwner(expr);
-  if (owner !== undefined && !isFunctionConstructor(owner) && !ts.isConstructorDeclaration(owner))
+  if (owner !== undefined && !isFunctionConstructor(owner) && !isClassConstructor(owner))
     return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
   throw new IrInvariantError(
     "selection-preparation-mismatch",
