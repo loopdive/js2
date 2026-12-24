@@ -80,10 +80,11 @@ function carriesThisPublisher({ git }, sha) {
 }
 
 const json = (fs, path) => JSON.parse(fs.readFileSync(path, "utf8"));
+const lines = (fs, path) => fs.readFileSync(path, "utf8").split("\n").filter(Boolean);
 // Edition files are optional (older measurements predate them): absent means unmeasured.
-const optional = (fs, path) => {
+const optional = (fs, path, read = json) => {
   try {
-    return json(fs, path);
+    return read(fs, path);
   } catch {
     return undefined;
   }
@@ -134,7 +135,8 @@ function readFull({ fs }, directory, execution) {
  * An edition measurement read back and checked against the run that produced it and against the
  * edition configured at that commit; a string says why not. Its row is counted from its own result
  * rows exactly as generate-editions counts the full run's (host-free), without the feature breakdown
- * the edition run does not compute.
+ * the edition run does not compute. The queue also measures later editions (#8864): `edition-paths.txt`
+ * names the edition's own files; a run without it measured nothing else.
  */
 function readEdition({ fs, git }, directory, execution, artifact) {
   const sha = execution.head_sha;
@@ -151,15 +153,17 @@ function readEdition({ fs, git }, directory, execution, artifact) {
   if (report.sourceSha !== sha || report.edition !== scope.edition)
     return "IR edition report does not match its actual source run";
   const records = new Map();
-  for (const line of fs.readFileSync(`${directory}/results.jsonl`, "utf8").split("\n")) {
-    if (!line.trim()) continue;
+  for (const line of lines(fs, `${directory}/results.jsonl`)) {
     const record = JSON.parse(line);
     records.set(record.file, record);
   }
+  if (records.size !== report.counts?.total) return "IR edition results contradict their edition report";
+  const files = optional(fs, `${directory}/edition-paths.txt`, lines) ?? [...records.keys()];
+  if (files.length === 0 || !files.every((file) => records.has(file)))
+    return "IR edition results do not hold the edition they name";
   const counts = { pass: 0, fail: 0, ce: 0, skip: 0 };
-  for (const record of records.values()) counts[editionBucket(record, true)]++;
-  const total = counts.pass + counts.fail + counts.ce + counts.skip;
-  if (total <= 0 || total !== report.counts?.total) return "IR edition results contradict their edition report";
+  for (const file of files) counts[editionBucket(records.get(file), true)]++;
+  const total = files.length;
   const provenance = { sourceSha: sha, measuredAt: artifact.created_at, runId: String(execution.id) };
   return {
     row: { edition: scope.edition, ...counts, total, pct: Math.round((counts.pass / total) * 100), ...provenance },
