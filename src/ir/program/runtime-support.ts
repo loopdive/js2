@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { bufferFields, isBufferList, type BufferValue } from "../core/instruction-fields.js";
 import { forEachNestedBuffer, type AllocSiteId, type IrFunction, type IrInstr } from "../core/nodes.js";
 import type { IrSupportRefType, IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
@@ -11,7 +12,11 @@ import { numberFormatEntries, numberFormatRadixSupportDeclarations } from "./for
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
 import type { CompiledRegExpLiteralTable } from "../../runtime/contracts/regexp-bytecode.js";
-import { assertRegExpLiteralSupport, type RegExpLiteralValidationPhase } from "./regexp-literal-support.js";
+import {
+  assertRegExpLiteralSupport,
+  usesRegExpLiterals,
+  type RegExpLiteralValidationPhase,
+} from "./regexp-literal-support.js";
 
 export type IrFormatterKernelRole = "new" | "get" | "set" | "fin" | "trap";
 
@@ -83,30 +88,13 @@ type SupportPath = readonly (string | number)[];
 
 /** Paths only: the canonical walker below remains the buffer-population authority. */
 function childPaths(instr: IrInstr): readonly SupportPath[] {
-  switch (instr.kind) {
-    case "if":
-    case "if.stmt":
-      return [["then"], ["else"]];
-    case "forof.vec":
-    case "forof.iter":
-    case "forof.string":
-    case "labeled.block":
-      return [["body"]];
-    case "while.loop":
-      return [["cond"], ["body"]];
-    case "for.loop":
-      return [["cond"], ["body"], ["update"]];
-    case "try":
-      return [
-        ["body"],
-        ...(instr.catchClause ? [["catchClause", "body"]] : []),
-        ...(instr.finallyBody ? [["finallyBody"]] : []),
-      ];
-    case "switch":
-      return instr.bodies.map((_, index) => ["bodies", index]);
-    default:
-      return [];
-  }
+  const fields = instr as unknown as Readonly<Record<string, BufferValue | undefined>>;
+  return bufferFields(instr.kind).flatMap((name): readonly SupportPath[] => {
+    const field = fields[name];
+    if (field === undefined) return [];
+    if (isBufferList(name, field)) return field.map((_, index) => [name, index]);
+    return ["body" in field ? [name, "body"] : [name]];
+  });
 }
 
 function walkSupportBody(body: IrFunction, visit: (instr: IrInstr, path: SupportPath) => void): void {
@@ -328,6 +316,22 @@ export function irNumberFormatDemandOwners(
     if (demanded) owners.push(fn.unitId);
   });
   return Object.freeze(owners);
+}
+
+/**
+ * The support that optimized functions still demand: a folded branch may have held the last call of a formatter, or
+ * (#9129) the last RegExp literal.
+ */
+export function demandedIrRuntimeSupport(
+  support: IrRuntimeSupport,
+  functions: readonly IrFunction[],
+  inventory: IrUnitInventory,
+): IrRuntimeSupport | undefined {
+  const { regexpLiterals, ...rest } = support;
+  const literals = regexpLiterals && usesRegExpLiterals(functions, regexpLiterals) ? { regexpLiterals } : undefined;
+  const demandOwners = irNumberFormatDemandOwners(functions, inventory);
+  if (demandOwners.length === 0) return literals && { ...rest, ...literals, batches: [] };
+  return { ...rest, ...literals, batches: support.batches.map((batch) => ({ ...batch, demandOwners })) };
 }
 
 /** Additional bodies only; never substitutes for the primary program population. */

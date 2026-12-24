@@ -45,7 +45,15 @@ import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js"
 import { emitComputedElementKey, emitPropertyKey } from "../objects/element-key.js";
 import { emitRecord, setRecordSlot } from "../objects/realm-record.js";
 import { instanceInitializerName, runInitializer, type ClassInitializer } from "./class-initializer-units.js";
-import { classRecordContract, holdsClassRecord, keepClassOfRecord, takesClassRecord } from "./class-record.js";
+import {
+  classRecordContract,
+  classRecordName,
+  holdsClassRecord,
+  keepClassOfRecord,
+  keepPrototypeOfRecord,
+  readsHome,
+  takesClassRecord,
+} from "./class-record.js";
 import { DERIVED_FRAME, derivedConstructorContract } from "./derived-constructors.js";
 import { privateMethodSlot } from "./private-elements.js";
 import {
@@ -53,6 +61,7 @@ import {
   evaluatedFieldKey,
   evaluatedKey,
   findConstructorImplementation,
+  isClassConstructor,
   isDerivedConstructor,
   isPrivateMethod,
   isStaticElement,
@@ -138,7 +147,7 @@ export interface ClassValueHost
  */
 function sourceCallable(
   cx: ClassValueHost,
-  declaration: ts.ClassLikeDeclaration | ClassElementDeclaration,
+  declaration: ts.ClassLikeDeclaration | ClassMemberDeclaration,
   held?: SourceCallableCaptures,
 ) {
   const callable = cx.resolver!.sourceCallableUnit!(declaration);
@@ -226,20 +235,23 @@ function defineClass(
   const elements = node.members.filter(isClassElement).filter((member) => !isPrivateMethod(member));
   // A value id of 0 is a value: the first one a module-init chunk makes.
   const derived = heritage !== undefined;
+  const isHome = readsHome(node, "instance");
   const homes = {
     constructor: elements.some(isStaticElement) || derived ? b.emitCoerceToExternref(classValue) : undefined,
     prototype:
-      elements.every(isStaticElement) && !derived
+      elements.every(isStaticElement) && !derived && !isHome
         ? undefined
         : b.emitCoerceToExternref(
             b.emitDynMemberGet(classValue, b.emitBox(b.emitStringConst("prototype"), irDynamic(JS_TAG_IDS.String))),
           ),
   };
+  if (isHome) keepPrototypeOfRecord(b, record!, homes.prototype!);
   if (derived)
     b.emitCall(irRuntimeFuncRef(CLASS_HERITAGE_HELPER), [heritage, homes.prototype!, homes.constructor!], DYNAMIC);
+  const keys = record === undefined ? cx : recordScope(cx, node, record);
   for (const member of node.members) {
     const fieldKey = record !== undefined && evaluatedFieldKey(member);
-    if (fieldKey) setRecordSlot(b, record, fieldKeySlot(node, member), emitPropertyKey(cx, fieldKey));
+    if (fieldKey) setRecordSlot(b, record, fieldKeySlot(node, member), emitPropertyKey(keys, fieldKey));
     if (!isClassElement(member)) continue;
     const functionObject = (functionName?: IrValueId) => {
       const element = sourceCallable(cx, member, takesClassRecord(member, true) ? { record } : undefined);
@@ -251,7 +263,7 @@ function defineClass(
     }
     const home = homes[isStaticElement(member) ? "constructor" : "prototype"]!;
     const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
-    const key = elementKey(cx, member);
+    const key = elementKey(keys, member);
     const callable = functionObject(key.functionName);
     defineElement(b, home, key.value, { field, value: callable, enumerable: false });
   }
@@ -261,14 +273,20 @@ function defineClass(
   return classValue;
 }
 
+/** (#9031) The scope a class's computed keys evaluate in: a private name of the class is read from its `record`. */
+function recordScope(cx: ClassValueHost, node: ts.ClassLikeDeclaration, record: IrValueId): ClassValueHost {
+  const scope = cx.classScope();
+  scope.bindLocal(classRecordName(node), record);
+  return scope;
+}
+
 /** The slot of a class's record that holds `field`'s key: the field's position among the class's elements. */
 export const fieldKeySlot = (node: ts.ClassLikeDeclaration, field: ts.ClassElement): string =>
   String(node.members.indexOf(field));
 
-type ClassElementDeclaration = Exclude<ClassMemberDeclaration, ts.ConstructorDeclaration>;
-
-const isClassElement = (member: ts.ClassElement): member is ClassElementDeclaration =>
-  isClassMemberDeclaration(member) && !ts.isConstructorDeclaration(member);
+/** A member defined as a property of a home: any but the class's constructor (`static constructor() {}` is one). */
+const isClassElement = (member: ts.ClassElement): member is ClassMemberDeclaration =>
+  isClassMemberDeclaration(member) && !isClassConstructor(member);
 
 /**
  * An element's property key, as the realm's define takes it, and (#8159) for a computed key the key's part of the name
@@ -279,8 +297,9 @@ const isClassElement = (member: ts.ClassElement): member is ClassElementDeclarat
  */
 function elementKey(
   cx: ClassValueHost,
-  member: ClassElementDeclaration,
+  member: ClassMemberDeclaration,
 ): { readonly value: IrValueId; readonly functionName?: IrValueId } {
+  if (ts.isConstructorDeclaration(member)) return { value: text(cx.builder, "constructor") };
   const computed = evaluatedKey(member.name);
   if (!computed) return { value: literalNameKey(cx.builder, member.name) };
   return emitComputedElementKey(cx, computed, true);

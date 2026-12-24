@@ -1,13 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * Parameter counts and lowering plans of the numeric Math intrinsics. A method without a backend plan (`op`,
- * `sequence`, `composite`) is a library body (`src/stdlib/math`): `library` says whether that body agrees with node
- * on every input (`exact`, written from the reference algorithm) or is still a legacy formula (`legacy`), which the
- * Prepared path refuses rather than answer wrongly (#7564, #7666). The stdlib's `EXACT_MATH_LIBRARY` derives from
- * these marks.
+ * `sequence`, `composite`) is a library body (`src/stdlib/math`), written from the reference algorithm so that it
+ * agrees with node on every input (#7566): the Prepared path never answers a wrong value (#7564).
  */
-export type MathLibraryState = "exact" | "legacy";
-
 export const NUMERIC_MATH_METHODS = {
   abs: { arity: 1, intrinsic: "math.abs", op: "f64.abs" },
   sqrt: { arity: 1, intrinsic: "math.sqrt", op: "f64.sqrt" },
@@ -19,52 +15,45 @@ export const NUMERIC_MATH_METHODS = {
   max: { arity: 2, intrinsic: "math.max", composite: "math.max" },
   min: { arity: 2, intrinsic: "math.min", composite: "math.min" },
   trunc: { arity: 1, intrinsic: "math.trunc", op: "f64.trunc" },
-  asin: { arity: 1, intrinsic: "math.asin", library: "exact" },
-  acos: { arity: 1, intrinsic: "math.acos", library: "exact" },
-  asinh: { arity: 1, intrinsic: "math.asinh", library: "legacy" },
-  acosh: { arity: 1, intrinsic: "math.acosh", library: "legacy" },
-  atan: { arity: 1, intrinsic: "math.atan", library: "exact" },
-  atanh: { arity: 1, intrinsic: "math.atanh", library: "legacy" },
-  cbrt: { arity: 1, intrinsic: "math.cbrt", library: "legacy" },
-  round: { arity: 1, intrinsic: "math.round", library: "exact" },
-  sign: { arity: 1, intrinsic: "math.sign", library: "exact" },
-  sin: { arity: 1, intrinsic: "math.sin", library: "exact" },
-  cos: { arity: 1, intrinsic: "math.cos", library: "exact" },
-  tan: { arity: 1, intrinsic: "math.tan", library: "exact" },
-  sinh: { arity: 1, intrinsic: "math.sinh", library: "legacy" },
-  cosh: { arity: 1, intrinsic: "math.cosh", library: "legacy" },
-  tanh: { arity: 1, intrinsic: "math.tanh", library: "legacy" },
-  exp: { arity: 1, intrinsic: "math.exp", library: "exact" },
-  expm1: { arity: 1, intrinsic: "math.expm1", library: "legacy" },
-  log: { arity: 1, intrinsic: "math.log", library: "exact" },
-  log10: { arity: 1, intrinsic: "math.log10", library: "legacy" },
-  log1p: { arity: 1, intrinsic: "math.log1p", library: "legacy" },
-  log2: { arity: 1, intrinsic: "math.log2", library: "legacy" },
-  pow: { arity: 2, intrinsic: "math.pow", library: "exact" },
-  atan2: { arity: 2, intrinsic: "math.atan2", library: "exact" },
+  asin: { arity: 1, intrinsic: "math.asin" },
+  acos: { arity: 1, intrinsic: "math.acos" },
+  asinh: { arity: 1, intrinsic: "math.asinh" },
+  acosh: { arity: 1, intrinsic: "math.acosh" },
+  atan: { arity: 1, intrinsic: "math.atan" },
+  atanh: { arity: 1, intrinsic: "math.atanh" },
+  cbrt: { arity: 1, intrinsic: "math.cbrt" },
+  round: { arity: 1, intrinsic: "math.round" },
+  sign: { arity: 1, intrinsic: "math.sign" },
+  sin: { arity: 1, intrinsic: "math.sin" },
+  cos: { arity: 1, intrinsic: "math.cos" },
+  tan: { arity: 1, intrinsic: "math.tan" },
+  sinh: { arity: 1, intrinsic: "math.sinh" },
+  cosh: { arity: 1, intrinsic: "math.cosh" },
+  tanh: { arity: 1, intrinsic: "math.tanh" },
+  exp: { arity: 1, intrinsic: "math.exp" },
+  expm1: { arity: 1, intrinsic: "math.expm1" },
+  log: { arity: 1, intrinsic: "math.log" },
+  log10: { arity: 1, intrinsic: "math.log10" },
+  log1p: { arity: 1, intrinsic: "math.log1p" },
+  log2: { arity: 1, intrinsic: "math.log2" },
+  pow: { arity: 2, intrinsic: "math.pow" },
+  atan2: { arity: 2, intrinsic: "math.atan2" },
 } as const;
 
 export type NumericMathMethod = keyof typeof NUMERIC_MATH_METHODS;
-type NumericMathPlan = (typeof NUMERIC_MATH_METHODS)[NumericMathMethod];
-
-/** (#8402) The numeric methods whose intrinsic is exact on every input: a backend plan, or an exact library body. */
-export const EXACT_MATH_METHODS: readonly NumericMathMethod[] = (
-  Object.keys(NUMERIC_MATH_METHODS) as NumericMathMethod[]
-).filter((name) => {
-  const plan: NumericMathPlan = NUMERIC_MATH_METHODS[name];
-  return !("library" in plan) || plan.library !== "legacy";
-});
 
 /** (#8402) `Math.random` (§21.3.2.27): no numeric intrinsic, the realm's generator. */
 export const MATH_RANDOM = "random";
 
 /**
- * (#8402) The Math members whose call through the function value the realm answers natively: the exact numeric
- * methods and `random`. A legacy library member is a function object the realm holds but cannot call (#7564: never a
- * wrong value).
+ * (#8402) The Math members whose call through the function value the realm answers natively: the numeric methods
+ * and `random`.
  */
 export type RealmMathAlgorithm = NumericMathMethod | typeof MATH_RANDOM;
-export const REALM_MATH_ALGORITHMS: readonly RealmMathAlgorithm[] = [...EXACT_MATH_METHODS, MATH_RANDOM];
+export const REALM_MATH_ALGORITHMS: readonly RealmMathAlgorithm[] = [
+  ...(Object.keys(NUMERIC_MATH_METHODS) as NumericMathMethod[]),
+  MATH_RANDOM,
+];
 
 /** (#8359) §21.3.2.34: the one Math function whose argument is an iterable, not Numbers. */
 export const MATH_SUM_PRECISE = "sumPrecise";

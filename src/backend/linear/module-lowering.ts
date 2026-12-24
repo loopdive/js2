@@ -6,26 +6,29 @@
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmExport, WasmFunction } from "../../wasm/model/module-records.js";
+import { constant } from "../../wasm/model/constants.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import type { WithBodies } from "../../wasm/physical/neutral-program.js";
+import { isScalar } from "../../wasm/physical/numeric-signatures.js";
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
-import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
+import { physicalFunctionIndex, physicalFunctionType } from "../../wasm/physical/validate-module.js";
 import { AllocatingCode } from "./allocating-code.js";
 import { BumpAllocator } from "./bump-allocator.js";
 import { DeclaredTypes } from "./declared-types.js";
-import { evaluateStartup, type ProgramState, type StartedProgram, type StartModule } from "./evaluated-startup.js";
+import { evaluateStartup, type ProgramState, type StartedProgram } from "./evaluated-startup.js";
 import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
 import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
 import { LiveHeap } from "./live-heap.js";
 import { pagesOf } from "./memory-image.js";
 import { MemoryRegions } from "./memory-regions.js";
+import type { StartModule } from "../../wasm/physical/started-module.js";
 import type { ModuleSink } from "./module-sink.js";
 import { Layouts } from "./record-layout.js";
 import { SequenceScans } from "./sequence-scans.js";
-import { constant, StaticImage } from "./static-image.js";
+import { StaticImage } from "./static-image.js";
 import { TypeTests } from "./type-tests.js";
 
 /** A program without objects has nothing to lower and is returned as it is. With `start`, top-level code runs now (#9024). */
@@ -49,6 +52,21 @@ function usesObjects({ types, functions, globals }: PhysicalModuleStorage<Neutra
       found ||= isObjectOperation(instr) || instr.op === "function.call";
     });
   return found;
+}
+
+/** Whether the exports take and give plain numbers only, so that no reference leaves the module or enters it. */
+function hasNumericInterface(program: PhysicalModuleStorage<NeutralInstr>): boolean {
+  return program.exports.every(({ desc }) => {
+    if (desc.kind === "global") {
+      const { type, mutable } = program.globals[desc.index]!;
+      // A writable f64 global could import arbitrary NaN payloads without the parameter check.
+      return isScalar(type) && !(mutable && type.kind === "f64");
+    }
+    if (desc.kind !== "func") return false;
+    const { typeIdx } = program.functions[physicalFunctionIndex(program, desc.index)]!;
+    const { params, results } = physicalFunctionType(program, typeIdx);
+    return [...params, ...results].every(isScalar);
+  });
 }
 
 class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
@@ -75,7 +93,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
 
   constructor(program: PhysicalModuleStorage<NeutralInstr>) {
     this.#program = program;
-    this.types = new DeclaredTypes(program.types);
+    this.types = new DeclaredTypes(program.types, hasNumericInterface(program));
     this.layouts = new Layouts(this.types);
     this.functions = new FunctionTable(program, this.types);
     this.tests = new TypeTests(this.types, this.functions);
@@ -174,9 +192,13 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   }
   #lowerGlobals(): LoweredGlobal[] {
     return this.#program.globals.map(({ name, type, mutable, init }) => {
-      const value = constant(this.#image.global(init, type));
+      const initial = this.#image.global(init, type);
+      const value = constant(initial);
+      // Fields may change, but an immutable binding still names the same allocation.
+      const known =
+        !mutable && initial.sourceType.kind === "ref" ? { type: initial.sourceType.typeIdx, nonNull: true } : undefined;
       const index = this.addGlobal({ name, type: this.types.carrier(type), mutable, init: [value] });
-      return { type, index, mutable, read: mutable ? { op: "global.get", index } : value };
+      return { type, index, mutable, known, read: mutable ? { op: "global.get", index } : value };
     });
   }
 }

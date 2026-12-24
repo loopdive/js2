@@ -6,7 +6,8 @@ import * as emitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
-import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
+import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -46,6 +47,8 @@ const script = `
   old.score = 11; note(score());
   for (var j = 0; j < 80; j++) old["extra" + j] = j;
   old.score = 12; note(score());
+  old.score = null; note(score()); note(score());
+  old.score = undefined; note(score()); note(score());
   delete old.score; note(score()); old.score = 13; note(score()); note(score());
 
   var parent = {};
@@ -86,16 +89,61 @@ function counter(mod: WasmModule, name: string): Instr[] {
 function observe(mod: WasmModule) {
   const bind = mod.functions.findIndex((fn) => fn.name === "__bind_module_field");
   const generic = mod.functions.findIndex((fn) => fn.name === "__get_with_property_read_base");
-  expect(mod.globals.find((g) => g.name === "moduleFields")?.mutable).toBe(false);
+  const storage = mod.globals.find((g) => g.name === "moduleFields");
+  expect(storage?.mutable).toBe(false);
+  if (storage?.type.kind !== "ref") throw new Error("Missing module field storage");
+  const typeIdx = storage.type.typeIdx;
+  const layout = indexPhysicalTypes(mod.types).entries[typeIdx]?.definition;
+  if (layout?.kind !== "struct") throw new Error("Missing fixed module field struct");
+  expect(layout.name).toBe("$ModuleFieldStorage");
+  expect(layout.fields.length).toBeGreaterThan(1);
+  expect(layout.fields.every(({ mutable, type }) => mutable && type.kind === "ref")).toBe(true);
+  expect(storage.init).toHaveLength(layout.fields.length + 1);
+  const seed = storage.init[0];
+  expect(seed?.op).toBe("global.get");
+  expect(
+    storage.init
+      .slice(0, -1)
+      .every((op) => seed?.op === "global.get" && op.op === "global.get" && op.index === seed.index),
+  ).toBe(true);
+  expect(storage.init.at(-1)).toMatchObject({ op: "struct.new", typeIdx });
   expect(bind).toBeGreaterThanOrEqual(0);
   expect(generic).toBeGreaterThanOrEqual(0);
   const calls = (op: Instr, target: number) => op.op === "call" && absoluteFuncIndex(mod, op.funcIdx) === target;
   const hit = counter(mod, "fieldHits");
-  for (const fn of mod.functions) {
+  let reads = 0;
+  let clears = 0;
+  let dispatches = 0;
+  let entryProjections = 0;
+  for (const [index, fn] of mod.functions.entries()) {
     walkInstructionDag(fn.body, (op) => {
+      if (op.op === "struct.get" && op.typeIdx === typeIdx) reads++;
+      if (op.op === "struct.set" && op.typeIdx === typeIdx && index !== bind) clears++;
+      if (op.op === "ref.as_non_null" && index === bind) entryProjections++;
+      if (op.op === "br_table" && index === bind) {
+        expect(op.targets).toEqual(layout.fields.map((_, i) => i));
+        expect(op.defaultDepth).toBe(layout.fields.length);
+        dispatches++;
+      }
       if (op.op === "if" && op.else && op.then.some((item) => calls(item, bind))) op.else.unshift(...hit);
+      if (op.op !== "block" || !op.body.some((item) => calls(item, bind))) return;
+      const at = op.body.findIndex((item) => item.op === "br_on_non_null");
+      const save = op.body[at - 1];
+      if (at < 0 || save?.op !== "local.tee") return;
+      op.body.splice(
+        at,
+        0,
+        { op: "local.get", index: save.index },
+        { op: "ref.is_null" },
+        { op: "i32.eqz" },
+        { op: "if", blockType: { kind: "empty" }, then: [...hit] },
+      );
     });
   }
+  expect(reads).toBeGreaterThan(8);
+  expect(clears).toBeGreaterThan(0);
+  expect(dispatches).toBe(1);
+  expect(entryProjections).toBe(1);
   const body = mod.functions[bind]!.body;
   const fallback = body.findIndex((op) => calls(op, generic));
   expect(fallback).toBeGreaterThanOrEqual(0);
@@ -107,7 +155,20 @@ function observe(mod: WasmModule) {
     return fn.body;
   };
   const enumeration = counter(mod, "enumerations");
-  bodyOf("__create_compact_record").unshift(...counter(mod, "created"));
+  const compact = indexPhysicalTypes(mod.types).entries.find(({ definition }) => definition.name === "$CompactRecord");
+  if (!compact) throw new Error("Missing compact record type");
+  const created = counter(mod, "created");
+  const seen = new WeakSet<Instr[]>();
+  function observeAllocation(body: Instr[]) {
+    if (seen.has(body)) return;
+    seen.add(body);
+    for (let i = body.length - 1; i >= 0; i--) {
+      const op = body[i]!;
+      if (op.op === "struct.new" && op.typeIdx === compact!.typeIndex) body.splice(i, 0, ...created);
+      walkChildren(op, observeAllocation);
+    }
+  }
+  for (const fn of mod.functions) observeAllocation(fn.body);
   bodyOf("enumerate").unshift(...enumeration);
   bodyOf("__materialize_record").unshift(
     ...counter(mod, "materialized"),

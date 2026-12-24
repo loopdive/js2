@@ -167,8 +167,6 @@ import { reserveBoolToLocaleString } from "./expressions/bool-to-locale-string.j
 // re-export the two public entries so existing importers keep resolving.
 export { compileArrayLikePrototypeCall, compileArrayPrototypeCall } from "./array-prototype-borrow.js";
 
-type ArrayMethodAccess = ts.PropertyAccessExpression | ts.ElementAccessExpression;
-
 /**
  * True for the exact unshadowed builtin `Array.prototype` value used while the
  * realm is still pristine. `Array.prototype` is itself an initially empty

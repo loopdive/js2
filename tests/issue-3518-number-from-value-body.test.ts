@@ -28,6 +28,7 @@ import {
 import {
   buildDecimalPowerArrayType,
   buildDecimalPowerArrayInitializer,
+  scaleByPowerTable,
 } from "../src/runtime/wasmgc/values/decimal-scale-bodies.js";
 import {
   reserveNativeStringLiteralResources,
@@ -164,7 +165,9 @@ function runtime(offset: boolean) {
     locals: buildStringToNumberLocals(strings.layout),
     body: [
       ...buildStringToNumberPrelude(strings.layout, flatten.flatten.handle),
-      ...buildStringToNumberResult({ arrayTypeIndex: powers.typeIndex, globalIndex: tx.physicalIndex(powerGlobal) }),
+      ...buildStringToNumberResult(
+        scaleByPowerTable({ arrayTypeIndex: powers.typeIndex, globalIndex: tx.physicalIndex(powerGlobal) }),
+      ),
     ],
   });
   tx.fillFunction(primitive, {

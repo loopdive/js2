@@ -59,6 +59,11 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     ]);
   });
 
+  // (#8981) The program stops at the call, and only for a String (`issue-8981-run-time-eval.test.ts`).
+  it("lowers a computed source", async () => {
+    expect(await gaps('var s = "1";\neval(s);')).toEqual([]);
+  });
+
   // The rebinding rows call from a function: a top-level site would add a source, and then a script `var` has no
   // home until #7363 A3, so the compile would stop at the `var` first.
   it.each([
@@ -66,11 +71,11 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     ["an alias of the global", 'function f() { eval("1"); }\nvar e = eval;', "f"],
     ["an eval property", 'function f() { eval("1"); }\nvar o = {};\no.eval = 1;', "f"],
     ["the name as a string", 'function f() { eval("1"); }\nvar key = "eval";', "f"],
-    ["a computed source", 'var s = "1";\neval(s);', "<module-init>"],
     // (#8042) A literal text through the indirect spelling is a site with a called source.
     ["the indirect (0, eval) spelling of a computed source", 'var s = "1";\n(0, eval)(s);', "<module-init>"],
     // Not lexical: what the global binding holds when the call runs is slice 2's question.
     ["a write through globalThis", 'function f() { eval("1"); }\nglobalThis.eval = function (x) { return x; };', "f"],
+    ["a computed source beside such a write", "function f(s) { eval(s); }\nglobalThis.eval = f;", "f"],
     // (#7354 C2) "a write through this" (`this.eval = …` beside `f()`) now refuses first at the receiverless direct
     // call of f, which reads `this` through the eval.
     // A binding in a scope that does not enclose the call.
@@ -116,7 +121,7 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     [
       "a switch let",
       'function f() { switch (1) { case 1: let eval = 1; default: eval("1"); } }',
-      `ir/from-ast: a switch clause reads "eval", an earlier clause's lexical binding, in f`,
+      `dynamic operation js.closure.call:1 in a program that creates no function value has no Prepared intrinsic`,
     ],
   ])("does not take %s for the global eval", async (_label, source, gap) => {
     if (gap !== COMPILES) return expect(await gaps(source)).toEqual([gap]);
