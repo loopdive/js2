@@ -31,13 +31,15 @@ export function positions(fresh: () => IrValueId, body: IrInstr[]) {
   };
   const binary = (op: IrBinop, resultType: IrType) => (lhs: IrValueId, rhs: IrValueId, into?: IrValueId) =>
     emit((result) => ({ kind: "binary", op, lhs, rhs, result, resultType }), into);
-  const unary = (op: IrUnop, resultType: IrType) => (rand: IrValueId) =>
-    emit((result) => ({ kind: "unary", op, rand, result, resultType }));
+  const unary = (op: IrUnop, resultType: IrType) => (rand: IrValueId, into?: IrValueId) =>
+    emit((result) => ({ kind: "unary", op, rand, result, resultType }), into);
   const select = (condition: IrValueId, whenTrue: IrValueId, whenFalse: IrValueId) =>
     emit((result) => ({ kind: "select", condition, whenTrue, whenFalse, result, resultType: I32 }));
   const constant = (value: number) =>
     emit((result) => ({ kind: "const", value: { kind: "i32", value }, result, resultType: I32 }));
   const [add, sub, times] = [binary("i32.add", I32), binary("i32.sub", I32), binary("i32.mul", I32)];
+  /** Of two positive numbers, rounded down. */
+  const quotient = binary("i32.div_s", I32);
   /** Whether both conditions hold. */
   const both = binary("i32.and", BOOLEAN);
   const below = binary("i32.lt_s", BOOLEAN);
@@ -55,6 +57,7 @@ export function positions(fresh: () => IrValueId, body: IrInstr[]) {
     add,
     sub,
     times,
+    quotient,
     both,
     below,
     min,

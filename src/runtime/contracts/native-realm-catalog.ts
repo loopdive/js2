@@ -456,7 +456,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "includes",
   "startsWith",
   "endsWith",
-  "repeat",
+  ...(["at", "repeat", "padStart", "padEnd", "isWellFormed", "toWellFormed"] as const),
   "matchAll",
   "replaceAll",
   ...STRING_HTML_METHOD_NAMES,

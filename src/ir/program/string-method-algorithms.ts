@@ -16,12 +16,14 @@ import {
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
-import { codePointAt } from "./dynamic-string-code-point.js";
+import { codePointAt, stringAt } from "./dynamic-string-code-point.js";
 import { stringConcat } from "./dynamic-string-concat.js";
 import { createHtml } from "./dynamic-string-html.js";
+import { pad } from "./dynamic-string-pad.js";
 import { repeat } from "./dynamic-string-repeat.js";
 import { replace, replaceAll } from "./dynamic-string-replace.js";
 import { split } from "./dynamic-string-split.js";
+import { isWellFormed, toWellFormed } from "./dynamic-string-well-formed.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { regexpMatchOrSearch } from "./dynamic-regexp-test.js";
@@ -84,6 +86,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   charCodeAt: { args: ["position"], native: "js.object.string-char-code-at", answer: "code-unit" },
   // §22.1.3.4 (`dynamic-string-code-point.ts`).
   codePointAt: { algorithm: codePointAt },
+  // (#9144) §22.1.3.1.
+  at: { algorithm: stringAt },
   // §22.1.3.25: the callable clamps both positions and orders them.
   substring: { args: ["position", "bound"], native: "js.object.string-substring", answer: "string" },
   // §22.1.3.2: empty where the position is no index.
@@ -134,6 +138,12 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   endsWith: { rejectsRegExp: true, args: ["string", "bound"], native: "js.object.string-ends-with", answer: "boolean" },
   // §22.1.3.18 (`dynamic-string-repeat.ts`).
   repeat: { algorithm: repeat, answer: "string" },
+  // (#9144) §22.1.3.17 (`dynamic-string-pad.ts`).
+  padStart: { algorithm: (b, call, result) => pad(b, call, "start", result), answer: "string" },
+  padEnd: { algorithm: (b, call, result) => pad(b, call, "end", result), answer: "string" },
+  // (#9144) §22.1.3.10, §22.1.3.32 (`dynamic-string-well-formed.ts`).
+  isWellFormed: { algorithm: isWellFormed },
+  toWellFormed: { algorithm: toWellFormed, answer: "string" },
   // (#8411) §22.1.3.14 (`regexp-match-all.ts`).
   matchAll: { algorithm: stringMatchAll },
   // (#8429) §22.1.3.20 (`dynamic-string-replace.ts`).

@@ -21637,6 +21637,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-string-well-formed.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/realm-string-function-contracts.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -22415,6 +22420,11 @@
     },
     {
       "path": "src/ir/program/dynamic-string-code-point.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-string-pad.ts",
       "state": "clean",
       "layer": "ir-program"
     },
