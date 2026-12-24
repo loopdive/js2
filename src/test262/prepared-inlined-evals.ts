@@ -28,6 +28,13 @@ const holdsGlobalObject = (source: ts.SourceFile): boolean =>
       sourceMayWriteGlobalObject(ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)),
   );
 
+/** `$262.evalScript(…)`: the harness gives a test this object, whose method has the host run a Script. */
+const runsScript = ({ expression }: ts.CallExpression): boolean =>
+  ts.isPropertyAccessExpression(expression) &&
+  expression.name.text === "evalScript" &&
+  ts.isIdentifier(expression.expression) &&
+  expression.expression.text === "$262";
+
 /**
  * The graph with its literal eval texts written into their callers (`inline-eval-text.ts`), analyzed again. The texts
  * join the program there, so the result says whether code may replace the global `eval`; then each call asks for it
@@ -42,7 +49,7 @@ export function withInlinedEvals(
   const isBuiltin = pristineBuiltinGlobal(ast.checker, ast.sourceFiles);
   const isOnlyScript = ownSources(ast.sourceFiles).length === 1 && !ast.sourceFiles.some(isModuleSourceFile);
   const observesGlobalObject = ast.sourceFiles.some(holdsGlobalObject);
-  const facts = { isBuiltin, observesGlobalObject, isOnlyScript };
+  const facts = { isBuiltin, observesGlobalObject, isOnlyScript, runsScript };
   const asBefore: Graph = { files, ast, writtenOver: new Map() };
   const write = (mayReplaceEval: boolean): Graph => {
     const inlined = { ...files };

@@ -20,12 +20,13 @@ export interface DeclarationEdits {
 
 /**
  * Undefined where a declaration has no such store: a pattern, or a list that mixes both kinds of name. `receiver` is
- * the global object at the call.
+ * the global object at the call. The global properties of an eval's text are deletable, those of a Script are not.
  */
 export function declarationEdits(
   script: ParsedEvalScript,
   places: NamePlaces,
   receiver: "this" | "globalThis",
+  deletable: boolean,
 ): DeclarationEdits | undefined {
   const { sourceFile } = script;
   const functions = new Map<string, string>();
@@ -68,7 +69,7 @@ export function declarationEdits(
     setters.push(`let ${setterOf(text)} = (value) => { ${text} = value; };`);
   }
   const created = [...places].flatMap(([name, place]) =>
-    place === "global" ? createGlobal(name, receiver, functions.has(name)) : [],
+    place === "global" ? createGlobal(name, receiver, functions.has(name), deletable) : [],
   );
   return { hoisted: [...created, ...functions.values(), ...new Set(setters)], edits };
 }
@@ -77,9 +78,12 @@ export function declarationEdits(
  * CreateGlobalVarBinding (§9.1.1.4.17) or CreateGlobalFunctionBinding (§9.1.1.4.18) without the function's value. Strict
  * code throws the TypeError of a global object that takes no property, or keeps one that is no writable data property.
  */
-function createGlobal(name: string, global: string, isFunction: boolean): string {
+function createGlobal(name: string, global: string, isFunction: boolean, deletable: boolean): string {
   const has = (test: string) => `({}).${test}.call(${global}, "${name}")`;
-  const create = `${global}.${name} = void 0;`;
+  const descriptor = "{ value: void 0, writable: true, enumerable: true, configurable: false }";
+  const create = deletable
+    ? `${global}.${name} = void 0;`
+    : `({}).constructor.defineProperty(${global}, "${name}", ${descriptor});`;
   const body = isFunction
     ? `try { delete ${global}.${name}; } catch (error) { if (!${has("propertyIsEnumerable")}) throw error; } ${create}`
     : `if (!${has("hasOwnProperty")}) ${create}`;

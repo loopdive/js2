@@ -23,8 +23,11 @@ import { precedingStringBinding } from "../analysis/first-evaluation.js";
 import { globalEvalCallee } from "../../eval-call-shape.js";
 import { hasScriptOnlyEarlyError, type ParsedEvalScript } from "../../frontend/eval/script.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
+import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
+import { sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes.js";
 import { hasUseStrictPrologue, isStrictContext } from "../../shared/is-strict-function.js";
 import { constantStringValue, constantTexts } from "../../shared/literal-string-value.js";
+import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { opensVarScope } from "../../shared/var-scopes.js";
 import { insertion, type TextEdit, textMark } from "../../shared/written-over-source.js";
 import { convertedFunctionCall } from "./converted-function-call.js";
@@ -56,6 +59,8 @@ export interface InlineEvalFacts {
   readonly mayReplaceEval: boolean;
   /** No other script or module of the program runs before the file. */
   readonly isOnlyScript: boolean;
+  /** The call has the host run its first argument as a further Script of the realm. */
+  readonly runsScript: (call: ts.CallExpression) => boolean;
 }
 
 /** The edits that write every literal eval of `file` that can run in its caller there. */
@@ -72,6 +77,7 @@ export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): r
   };
   const writtenCall = (call: ts.CallExpression | ts.NewExpression): string | undefined => {
     if (ts.isNewExpression(call)) return madeFunction(call);
+    if (facts.isOnlyScript && facts.runsScript(call)) return furtherScript(call, facts, written);
     const isHeld = mayCallHeldEval(call, holders);
     const inlined = inlinedCall(call, isHeld, facts, written);
     if (inlined !== undefined && (isHeld || facts.mayReplaceEval)) return guardedEvalCall(call, inlined);
@@ -147,24 +153,47 @@ function runOfText(
   return inlinedText(call, site, facts, written);
 }
 
+/**
+ * The run of a further Script (§16.1.6), whose text is constant: that of an indirect eval, except that its global
+ * properties are not deletable and that its lexical declarations stay. One that repeats a name of the program's own
+ * script is a SyntaxError (§16.1.7 steps 3 and 4), any other has no place here.
+ */
+function furtherScript(call: ts.CallExpression, facts: InlineEvalFacts, written: Written): string | undefined {
+  const text = call.arguments.length === 1 ? constantStringValue(call.arguments[0]!) : undefined;
+  const site = text === undefined ? undefined : evalTextSite(call, false, text);
+  if (!site) return undefined;
+  const { sourceFile, statements } = site.script;
+  const lexical = scriptGlobalLexicalNames(sourceFile).map((name) => name.text);
+  const declared = new Set(scriptGlobalDeclarations(call.getSourceFile()).names);
+  if (rejectsEvalSite(call, site) || lexical.some((name) => declared.has(name))) return INVALID_SCRIPT;
+  if (lexical.length > 0 || statements.some(ts.isFunctionDeclaration)) return undefined;
+  if (["constructor", "defineProperty"].some((asked) => sourceWritesMemberNamed(call.getSourceFile(), asked)))
+    return undefined;
+  return inlinedText(call, site, facts, written, false);
+}
+
+/** A call that throws the realm's SyntaxError. */
+const INVALID_SCRIPT = `(0, eval)("let a, a")`;
+
 function inlinedText(
   call: ts.CallExpression,
   site: EvalTextSite,
   facts: InlineEvalFacts,
   written: Written,
+  isEval = true,
 ): string | undefined {
   const { script, text, direct } = site;
   if (site.mayThrow || hasScriptOnlyEarlyError(script.sourceFile) || hasNameWithOtherMeaning(script.sourceFile))
     return undefined;
   if (!direct && !script.bodyIsStrict && isStrictContext(call) && !meansTheSameStrict(call, site)) return undefined;
-  const atScript = !direct && !bindsTheSameAtCall(call, site, written.fresh);
+  const atScript = !direct && !(isEval && bindsTheSameAtCall(call, site, written.fresh));
   if (atScript && !facts.isOnlyScript) return undefined;
   if (!atScript && namesLaterParameter(call, text)) return undefined;
   const body = direct ? callerBody(call) : undefined;
   const freshBefore = (body && written.fresh.get(body)) ?? NONE;
   const places = placeNames(call, site, freshBefore, facts.observesGlobalObject, atScript);
   const declarations =
-    places && declarationEdits(script, places, !atScript && callerBody(call) ? "globalThis" : "this");
+    places && declarationEdits(script, places, !atScript && callerBody(call) ? "globalThis" : "this", isEval);
   if (!declarations) return undefined;
   const freshNames = [...places].filter(([, place]) => place === "fresh").map(([name]) => name);
   if (freshNames.length > 0) written.fresh.set(body!, new Set([...freshBefore, ...freshNames]));
