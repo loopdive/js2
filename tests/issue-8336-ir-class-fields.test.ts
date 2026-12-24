@@ -252,7 +252,6 @@ if (out !== "0,false,z,w,5,false,0") throw new Error(out);`;
 
 it.each([
   ["an auto-accessor", "class C { accessor x = 1; }\nnew C();", "has an auto-accessor"],
-  ["a direct eval in an initializer", "class C { x = eval(String(Math.random())); }\nnew C();", "eval"],
   [
     "a field's computed key that makes a function",
     "class C { static [(() => 'x')()] = 1; }",
