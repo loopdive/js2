@@ -20799,12 +20799,32 @@
       "layer": "ir-program"
     },
     {
-      "path": "src/ir/program/dynamic-lazy-iterators.ts",
+      "path": "src/ir/program/dynamic-lazy-helpers.ts",
       "state": "clean",
       "layer": "ir-program"
     },
     {
       "path": "src/ir/program/dynamic-iterator-helpers.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-iterator-constructor.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-iterator-from.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-iterator-helper-calls.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-lazy-iterators.ts",
       "state": "clean",
       "layer": "ir-program"
     },

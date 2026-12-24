@@ -66,6 +66,8 @@ export const REALM_BRAND = {
   regexpStringIterator: numbered(10),
   /** (#8361) An iterator helper object's state, count and kind. */
   iteratorHelper: numbered(11),
+  /** (#8371) The iterator record Iterator.from's wrapper forwards to. */
+  iteratorWrapper: numbered(12),
   /** (#8570) The weak holders' slots, each by its constructor's name. */
   WeakRef: numbered(13),
   FinalizationRegistry: numbered(14),
