@@ -55,7 +55,7 @@ import {
   readsHome,
   takesClassRecord,
 } from "./class-record.js";
-import { DERIVED_FRAME, derivedConstructorContract } from "./derived-constructors.js";
+import { derivedConstructorContract } from "./derived-constructors.js";
 import { privateMethodSlot } from "./private-elements.js";
 import {
   classHeritage,
@@ -164,7 +164,7 @@ function sourceCallable(
 function closureParameters(contract: IrDirectCallSignature): IrType[] {
   return [
     ...(contract.leadingNewTarget ? [DYNAMIC] : []),
-    ...(contract.leadingDerivedFrame ? DERIVED_FRAME : []),
+    ...Array.from({ length: contract.leadingDerivedFrame ?? 0 }, () => DYNAMIC),
     ...(contract.leadingClassRecord ? [DYNAMIC] : []),
     ...(contract.leadingFunctionObject ? [DYNAMIC] : []),
     ...contract.params,
