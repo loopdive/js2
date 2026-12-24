@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ITERATOR_BINDING_PREAMBLE, needsIteratorBinding } from "../scripts/test262-iterator-binding.mjs";
 import { ts } from "../src/ts-api.js";
+import { agentProgramsSource } from "./test262-agent-programs.js";
 
 interface HarnessMeta {
   flags?: string[];
@@ -105,6 +106,7 @@ export interface LinkedHarnessAssembly {
 const PROJECT_ROOT = join(import.meta.dirname ?? ".", "..");
 const HARNESS_ROOT = join(PROJECT_ROOT, "test262", "harness");
 const RUNTIME_PATH = join(PROJECT_ROOT, "scripts", "test262-fyi-runtime.js");
+const AGENT_RUNTIME_PATH = join(PROJECT_ROOT, "tests", "test262-agent-runtime.js");
 const sourceCache = new Map<string, string>();
 
 function cachedSource(path: string): string {
@@ -175,21 +177,34 @@ function dedupeTopLevelFunctionDeclarations(prefix: string): string {
  * specific; the honest path dedupes the directive+includes together, which is
  * byte-identical to deduping includes alone since the directive line contains no
  * function declaration).
+ *
+ * (#4365) A `body` that uses `$262.agent` gets the host's agents: the runtime
+ * shim, the agent runtime and the body's agent programs come before the
+ * includes, as `atomicsHelper.js` reads `$262.agent` at its top level, which a
+ * host's `$262` answers before any script runs.
  */
-export function harnessSourceParts(meta: HarnessMeta, async: boolean): HarnessSourcePart[] {
+export function harnessSourceParts(meta: HarnessMeta, async: boolean, body = ""): HarnessSourcePart[] {
   const parts: HarnessSourcePart[] = [];
   if (async) parts.push({ name: "doneprintHandle.js", source: harnessSource("doneprintHandle.js") });
+  const runtime = { name: "__js2wasm_test262_runtime__.js", source: cachedSource(RUNTIME_PATH) };
+  const agents = /\$262\.agent\b/.test(body);
+  if (agents)
+    parts.push(
+      runtime,
+      { name: "__js2wasm_test262_agents__.js", source: cachedSource(AGENT_RUNTIME_PATH) },
+      { name: "__js2wasm_test262_agent_programs__.js", source: agentProgramsSource(body) },
+    );
   for (const include of meta.includes ?? []) {
     parts.push({ name: include, source: harnessSource(include) });
   }
-  parts.push({ name: "__js2wasm_test262_runtime__.js", source: cachedSource(RUNTIME_PATH) });
+  if (!agents) parts.push(runtime);
   parts.push({ name: "assert.js", source: harnessSource("assert.js") });
   parts.push({ name: "sta.js", source: harnessSource("sta.js") });
   return parts;
 }
 
-function assemblePrefixIncludes(meta: HarnessMeta, async: boolean): string {
-  return harnessSourceParts(meta, async)
+function assemblePrefixIncludes(meta: HarnessMeta, async: boolean, body: string): string {
+  return harnessSourceParts(meta, async, body)
     .map((part) => part.source)
     .join("");
 }
@@ -214,7 +229,7 @@ function assembleVariant(
   // that a JS engine tolerates last-wins. Rename all-but-last in place (line-count
   // preserving) so bodyLineOffset below stays exact.
   let prefix = dedupeTopLevelFunctionDeclarations(
-    (strict ? '"use strict";\n' : "") + assemblePrefixIncludes(meta, async) + iteratorBinding,
+    (strict ? '"use strict";\n' : "") + assemblePrefixIncludes(meta, async, source) + iteratorBinding,
   );
   // (#4626) A test that DECLARES its own top-level `$262` (harness
   // detachArrayBuffer-host-detachArrayBuffer.js: `var $262 = {
@@ -339,7 +354,7 @@ function assembleNativeVariant(
 ): NativeHarnessVariant {
   // Raw tests carry no harness — nothing to run natively, nothing to bind. The
   // strict directive (if any) still leads the compiled body unit.
-  const harnessPrefix = raw ? "" : dedupeTopLevelFunctionDeclarations(assemblePrefixIncludes(meta, async));
+  const harnessPrefix = raw ? "" : dedupeTopLevelFunctionDeclarations(assemblePrefixIncludes(meta, async, source));
   const binds = raw ? "" : buildBindingShim(source);
   const bindingShim = (strict ? '"use strict";\n' : "") + binds;
   return {
@@ -562,7 +577,7 @@ export function assembleOriginalHarness(source: string, meta: HarnessMeta): Orig
   const raw = flags.has("raw");
   const async = flags.has("async");
   const onlyStrict = flags.has("onlyStrict");
-  const decision = resolveStrictRerun(source, meta, raw ? "" : assemblePrefixIncludes(meta, async));
+  const decision = resolveStrictRerun(source, meta, raw ? "" : assemblePrefixIncludes(meta, async, source));
   const strictRerun = decision.rerun;
 
   return {
@@ -588,7 +603,7 @@ export function assembleNativeHarness(source: string, meta: HarnessMeta): Native
   const raw = flags.has("raw");
   const async = flags.has("async");
   const onlyStrict = flags.has("onlyStrict");
-  const decision = resolveStrictRerun(source, meta, raw ? "" : assemblePrefixIncludes(meta, async));
+  const decision = resolveStrictRerun(source, meta, raw ? "" : assemblePrefixIncludes(meta, async, source));
   const strictRerun = decision.rerun;
 
   return {
@@ -639,9 +654,9 @@ export function assembleLinkedHarness(source: string, meta: HarnessMeta): Linked
   const raw = flags.has("raw");
   const async = flags.has("async");
   const onlyStrict = flags.has("onlyStrict");
-  const decision = resolveStrictRerun(source, meta, raw ? "" : assemblePrefixIncludes(meta, async));
+  const decision = resolveStrictRerun(source, meta, raw ? "" : assemblePrefixIncludes(meta, async, source));
   const strictRerun = decision.rerun;
-  const harnessParts = raw ? [] : harnessSourceParts(meta, async);
+  const harnessParts = raw ? [] : harnessSourceParts(meta, async, source);
   const harnessPrefix = raw ? "" : dedupeTopLevelFunctionDeclarations(harnessParts.map((part) => part.source).join(""));
 
   return {

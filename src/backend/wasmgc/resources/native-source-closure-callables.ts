@@ -9,6 +9,7 @@ import { irUnitCallableBindingId } from "../../../ir/core/callable-bindings.js";
 import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
 import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import {
+  nativeSourceClosureSignature,
   requireNativeSourceClosureTypes,
   resolveNativeSourceClosureShape,
   type NativeSourceClosureTypes,
@@ -43,10 +44,12 @@ function resolveSourceEntries(
   slots: ReadonlyMap<IrUnitId, FunctionReservation>,
   selected: ReadonlySet<IrUnitId>,
 ): NativeSourceClosureCallable[] {
+  const { functions } = types.requirements.demands.projection.prepared;
+  const sources = new Map(functions.map((fn) => [fn.unitId, fn]));
   const entries = types.requirements.units
     .filter((unit) => selected.has(unit.unitId))
     .map((unit) => {
-      const source = types.requirements.demands.projection.prepared.functions.find((fn) => fn.unitId === unit.unitId);
+      const source = sources.get(unit.unitId);
       const slot = slots.get(unit.unitId);
       if (!source?.closureSubtype || !slot || slot.key !== irUnitCallableBindingId(unit.unitId))
         fail(`unit ${unit.unitId} has no exact prepared source and original function slot`);
@@ -60,8 +63,7 @@ function resolveSourceEntries(
       );
       if (!shape || shape.id !== unit.shapeId || slot.object.typeIdx !== shape.lowering.funcTypeIdx)
         fail(`unit ${unit.unitId} has a substituted capture shape or lifted signature`);
-      const description = types.requirements.shapes.find((row) => row.id === shape.id)!;
-      const signature = types.closures?.signatures.find((row) => row.id === description.signatureId)?.binding;
+      const signature = nativeSourceClosureSignature(tx, types, source.closureSubtype.signature);
       if (!signature || signature.liftedFuncTypeIndex !== slot.object.typeIdx)
         fail(`unit ${unit.unitId} has no exact issued signature binding`);
       const parameters = source.closureSubtype.parameters;
@@ -83,6 +85,25 @@ function resolveSourceEntries(
     });
   if (entries.length !== selected.size) fail("selected invocation lacks an original lifted source unit");
   return entries;
+}
+
+/** The association that was bound still is what the program's units resolve to. */
+function assertSameEntries(
+  fresh: readonly NativeSourceClosureCallable[],
+  bound: readonly NativeSourceClosureCallable[],
+): void {
+  if (fresh.length !== bound.length) fail("changed callable population");
+  for (const [index, row] of fresh.entries()) {
+    const old = bound[index]!;
+    if (
+      row.source !== old.source ||
+      row.slot !== old.slot ||
+      row.shape !== old.shape ||
+      row.signature !== old.signature ||
+      row.publicLength !== old.publicLength
+    )
+      fail(`changed callable association for ${row.unitId}`);
+  }
 }
 
 function resolveEntries(
@@ -181,18 +202,7 @@ export function requireNativeRealmSourceClosureCallables(
     new Map(pack.entries.map((row) => [row.unitId, row.slot])),
     expectedRealm,
   );
-  if (fresh.length !== pack.entries.length) fail("changed realm callable population");
-  for (const [index, row] of fresh.entries()) {
-    const old = pack.entries[index]!;
-    if (
-      row.source !== old.source ||
-      row.slot !== old.slot ||
-      row.shape !== old.shape ||
-      row.signature !== old.signature ||
-      row.publicLength !== old.publicLength
-    )
-      fail(`changed realm callable association for ${row.unitId}`);
-  }
+  assertSameEntries(fresh, pack.entries);
   return pack;
 }
 
@@ -211,18 +221,7 @@ export function requireNativeSourceClosureCallables(
     new Map(pack.entries.map((row) => [row.unitId, row.slot])),
     pack.requirements,
   );
-  if (fresh.length !== pack.entries.length) fail("changed callable population");
-  for (const [index, row] of fresh.entries()) {
-    const old = pack.entries[index]!;
-    if (
-      row.source !== old.source ||
-      row.slot !== old.slot ||
-      row.shape !== old.shape ||
-      row.signature !== old.signature ||
-      row.publicLength !== old.publicLength
-    )
-      fail(`changed callable association for ${row.unitId}`);
-    if (completed) tx.assertCompletedReservation(row.slot);
-  }
+  assertSameEntries(fresh, pack.entries);
+  if (completed) for (const { slot } of fresh) tx.assertCompletedReservation(slot);
   return pack;
 }
