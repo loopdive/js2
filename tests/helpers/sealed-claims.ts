@@ -187,12 +187,12 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     calling(index: number): void {
       starting.push(nodes[index]!);
     },
-    /** The context in which the function runs that starts now. */
-    here(index: number): Context | undefined {
+    /** The context in which the function runs that starts now and was made in `outer`. */
+    here(index: number, outer?: Context): Context | undefined {
       const own = contextsOf(nodes[index]!);
       const at = starting.findLastIndex((call) => own.some((each) => each.call === call));
       const [start] = at < 0 ? [] : starting.splice(at);
-      return own.find(({ call }) => call === start);
+      return own.find((each) => each.call === start && each.outer === outer) ?? outer;
     },
     made(fn: object, context: Context | undefined): object {
       if (context) madeIn.set(fn, context);
@@ -210,7 +210,8 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
         made.set(self, maker);
         if (maker.hasOnePrototype) keep(maker, "prototype", Object.getPrototypeOf(self));
       }
-      for (const callable of new Set([callableAt(node, undefined), callableAt(node, context)]))
+      // The body for the context runs for no `new` that makes a prototype.
+      for (const callable of new Set([callableAt(node, undefined), callableAt(node, isHeir ? undefined : context)]))
         if (callable) checkInputs(callable, self, passed);
     },
     receiver(index: number, value: unknown, context?: Context): unknown {
@@ -253,8 +254,11 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   /** Names the context that the code at `node` runs in, where it has one. */
   const contextAt = (node: ts.Node): string => {
     const isIn = (fn: ts.Node): boolean => fn !== node && contextsOf(fn).length > 0;
-    return ts.findAncestor(node, isIn) ? ",__context" : "";
+    const around = ts.findAncestor(node, isIn);
+    return around ? `,${nameOf(around)}` : "";
   };
+  /** The variable for the context of the function. */
+  const nameOf = (fn: ts.Node): string => `__context${fn.pos}`;
   const mark = (node: ts.Node, at: ts.Node, method: string, first = ""): void => {
     let outer = at;
     while (ts.isAccessExpression(outer.parent) && outer.parent.expression === outer) outer = outer.parent;
@@ -268,25 +272,28 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const visit = (node: ts.Node): void => {
     if (ts.isAccessExpression(node)) {
       if (node.expression.kind !== ts.SyntaxKind.SuperKeyword) mark(node, node.expression, "receiver");
-    } else if (ts.isNewExpression(node)) mark(node, node, "constructed", `__check.constructing(${nodes.length}),`);
+    } else if (ts.isNewExpression(node))
+      mark(node, node, "constructed", `__check.constructing(${nodes.length}),${callingAt(node)}`);
     else if (ts.isCallExpression(node) && (hasContext.has(node) || views.some(({ calls }) => calls.has(node))))
-      mark(node, node, "returned", hasContext.has(node) ? `__check.calling(${nodes.length}),` : "");
+      mark(node, node, "returned", callingAt(node));
     else if (isConstructor(node)) {
       const directives = node.body!.statements.filter(
         (each) => ts.isExpressionStatement(each) && ts.isStringLiteral(each.expression),
       );
       const at = directives.at(-1)?.end ?? node.body!.getStart() + 1;
-      const start = contextsOf(node).length > 0 ? `const __context=__check.here(${nodes.length});` : "";
+      const start =
+        contextsOf(node).length > 0 ? `const ${nameOf(node)}=__check.here(${nodes.length}${contextAt(node)});` : "";
       const open = `;__check.entered(${nodes.length},this,new.target,arguments${contextAt(node)});${start}`;
       marks.push({ from: at, to: at, open, close: "" });
       nodes.push(node);
       if (ts.isFunctionExpression(node) && contextAt(node))
-        marks.push({ from: node.getStart(), to: node.end, open: "__check.made(", close: ",__context)" });
+        marks.push({ from: node.getStart(), to: node.end, open: "__check.made(", close: `${contextAt(node)})` });
     }
     ts.forEachChild(node, visit);
   };
   const views = [facts, ...facts.bodies.values()];
   const hasContext = new Set<ts.Node>();
+  const callingAt = (node: ts.Node): string => (hasContext.has(node) ? `__check.calling(${nodes.length}),` : "");
   const findContexts = (node: ts.Node): void => {
     if (isConstructor(node)) for (const { call } of contextsOf(node)) hasContext.add(call);
     ts.forEachChild(node, findContexts);

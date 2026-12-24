@@ -8,6 +8,7 @@
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
+import type { Turn } from "./start-up.js";
 
 export const BEFORE_THE_FILE = -1;
 export const AFTER_THE_FILE = Number.POSITIVE_INFINITY;
@@ -37,10 +38,12 @@ export class Clock {
     return result;
   }
 
-  /** Whether a store at `moment` belongs to a later statement than the one whose code runs now, and only now. */
+  /** Whether a store at `moment` comes after the code that runs now, and only now. */
   isLater(moment: number): boolean {
-    const isOver = this.#stores !== AFTER_THE_FILE && moment !== AFTER_THE_FILE;
-    return isOver && Math.floor(moment) > Math.floor(this.#now);
+    if (this.#stores === AFTER_THE_FILE || moment === AFTER_THE_FILE) return false;
+    const [now, then] = [Math.floor(this.#now), Math.floor(moment)];
+    // What the statement stores itself can come before the functions that it calls.
+    return then > now || (then === now && moment > this.#stores && moment !== now + LAST);
   }
 
   /** `statement` at the top of the file runs, or a function that it calls. */
@@ -48,10 +51,11 @@ export class Clock {
     return this.at(statement.pos, run, statement.pos + LAST);
   }
 
-  /** The statement at the top of the file that runs now calls a function with these steps, and no other function. */
-  inOrder<T>(steps: readonly T[], run: (step: T) => void): void {
+  /** The statement at the top of the file that runs now calls a function with these steps, as the call of this turn. */
+  inOrder<T>(steps: readonly T[], turn: Turn, run: (step: T) => void): void {
     const statement = this.#now;
-    const moment = (index: number): number => statement + (LAST * index) / (2 * steps.length + 1);
+    const moment = (index: number): number =>
+      statement + (LAST * (turn.index + index / (2 * steps.length + 1))) / turn.count;
     steps.forEach((step, index) => this.at(moment(2 * index + 1), () => run(step), moment(2 * index + 2)));
   }
 

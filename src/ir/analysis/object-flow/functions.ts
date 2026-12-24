@@ -153,7 +153,7 @@ export class Functions {
     const { contexts } = this.flow;
     const around = contexts.at(fn);
     const call = (self: Known, args: Arguments, at: ts.Node): Known =>
-      contexts.within(around ?? (this.#isCalledBy(object, at) ? contexts.ofCall(fn, at) : undefined), () =>
+      contexts.within((this.#hasOwnContext(object, at) ? contexts.ofCall(fn, at, around) : undefined) ?? around, () =>
         this.#run(fn, self, args),
       );
     const { parameters, body } = fn;
@@ -294,6 +294,12 @@ export class Functions {
     return !unknown && [...types].every(isEither);
   }
 
+  /** Start-up code tells calls of the function apart, and a `new` that makes a prototype from others. */
+  #hasOwnContext(fn: AbstractObject, at: ts.Node): boolean {
+    if (api.isNewExpression(at)) return isStoredAsPrototype(at) && this.flow.valueAt(at.expression).types.has(fn);
+    return !fn.origin.context && this.#isCalledBy(fn, at);
+  }
+
   /** `at` calls the function itself, and does not only pass it to one that does. */
   #isCalledBy(fn: AbstractObject, at: ts.Node): boolean {
     if (!api.isCallExpression(at)) return false;
@@ -311,6 +317,7 @@ export class Functions {
 
   /** `at` is a call of `fn` that calls nothing else, or a `fn.call(…)`. */
   isOnlyCallee(at: ts.Node, fn: ts.Node | string): boolean {
+    if (api.isNewExpression(at)) return this.#isJust(at.expression, fn);
     if (!api.isCallExpression(at) || at.questionDotToken) return false;
     const { expression } = at;
     if (this.#isJust(expression, fn)) return true;

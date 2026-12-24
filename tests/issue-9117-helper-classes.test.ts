@@ -121,6 +121,40 @@ describe("#9117 classes that a start-up helper makes", { timeout: 120_000 }, () 
       function test() { return String(${value}); }`),
   );
 
+  const MATERIAL = `${CLASS} function mix(to, from) { for (var k in from) to[k] = from[k]; return to; }
+    var M = Class.create(); M.prototype = { gloss: 2, initialize: function () {}, getColor: function () { return "none"; } };
+    var S = Class.create(); S.prototype = mix(new M(), { initialize: function (c) { this.color = c; this.gloss = 1; },
+      getColor: function () { return this.color + this.gloss; } });`;
+
+  it("have structs where their prototype is an instance that a helper extends", () =>
+    checkCalls(
+      `${MATERIAL} function test() { var s = new S("red"), m = new M(); return [s.getColor(), m.getColor(), m.gloss, s instanceof M].join(); }`,
+      // What `for … in` stores is never certain, so S can seem to find the methods of M.
+      ["Class.create", "m.getColor", "this.initialize.apply"],
+    ));
+
+  /** `see` keeps the method that it finds, and `set` stores another one. */
+  const SEE = `var seen = null, n = 0; function B() { this.v = 1; } B.prototype.m = function () { return "first"; };
+    function see(c) { seen = c.prototype.m; return c; } function set(c) { c.prototype.m = function () { return "set"; }; return c; }`;
+
+  it.each([
+    ["a helper that reads before another one stores", "see(B), set(B);"],
+    ["a helper that reads after another one stored", "set(B), see(B);"],
+    ["a helper that gets the result of another one", "see(set(B));"],
+    ["a store of the statement before the helper's", 'B.prototype.m = function () { return "own"; }, see(B), set(B);'],
+    ["a store of the statement after the helper's", 'see(B), (B.prototype.m = function () { return "own"; });'],
+    [
+      "a helper that calls itself",
+      'function again(c) { if (n++ < 1) again(c); seen = c.prototype.m; c.prototype.m = function () { return "again" + n; }; } again(B);',
+    ],
+    [
+      "a prototype whose constructor stores in the parent",
+      'function A() { seen = B.prototype.m; B.prototype.m = function () { return "made" + n; }; this.id = n++; } function C() { this.v = 2; } C.prototype = new A(), see(B); C.prototype.m = B.prototype.m; seen = [seen(), new C().id, new C().m()].join; seen = B.prototype.m;',
+    ],
+  ])("know what start-up code finds with %s", (_, code) =>
+    agrees(`${SEE} ${code} function test() { return seen() + " " + new B().m() + n; }`),
+  );
+
   it("start with what the prototype holds, also where the instance changes it", () =>
     agrees(
       `${CLASS} var I = Class.create(); I.prototype = { n: 1, isHit: false, at: null, name: "i", initialize: function (n) { if (n) this.n = n; },

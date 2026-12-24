@@ -50,7 +50,7 @@ export class Definitions {
       if (!fn.body) return;
       if (!api.isBlock(fn.body)) return activation.result.add(this.evaluation.expression(fn.body));
       const { current } = contexts;
-      if (current?.fn === fn && current.isOrdered) clock.inOrder(fn.body.statements, statement);
+      if (current?.fn === fn && current.statement) clock.inOrder(fn.body.statements, current.turn, statement);
       else statement(fn.body);
       if ((fn.flags & api.NodeFlags.HasImplicitReturn) !== 0) activation.result.add(UNDEFINED);
     });

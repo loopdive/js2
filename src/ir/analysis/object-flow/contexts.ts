@@ -7,22 +7,27 @@ import { ts as api } from "../../../ts-api.js";
 import { suspends } from "../loop-counter.js";
 import { isInside } from "../loop-shape.js";
 import type { FunctionNode } from "./source-index.js";
-import { hasOneCall, runsApart, statementAtTop } from "./start-up.js";
+import { runsApart, statementAtTop, type Turn, turnOf } from "./start-up.js";
 
 /** One call, and what the code inside the function means in it. */
 export interface Context {
   readonly fn: FunctionNode;
+  /** The one that the function was made in. */
+  readonly outer?: Context;
   readonly copies: Map<object, object>;
-  readonly call: ts.CallExpression;
+  readonly call: Call;
   /** The statement at the top of the file that makes the call. */
   readonly statement?: ts.Node;
-  /** Nothing else that the statement calls has a context, so what the function does comes in one order. */
-  readonly isOrdered: boolean;
+  /** Which of the statement's calls it is, in the order in which they run. */
+  readonly turn: Turn;
 }
+
+/** A call, or a `new` that makes a prototype. */
+type Call = ts.CallExpression | ts.NewExpression;
 
 export class Contexts {
   #current?: Context;
-  readonly #ofFunction = new Map<ts.Node, Map<ts.Node, Context>>();
+  readonly #ofFunction = new Map<ts.Node, Context[]>();
 
   get current(): Context | undefined {
     return this.#current;
@@ -38,8 +43,7 @@ export class Contexts {
 
   /** The context that code at `node` belongs to; the function itself belongs to what is around it. */
   at(node: ts.Node): Context | undefined {
-    const context = this.#current;
-    return context && node !== context.fn && isInside(node, context.fn) ? context : undefined;
+    return outward(this.#current).find(({ fn }) => node !== fn && isInside(node, fn));
   }
 
   /** Stands for `item` in this context, where `node`, which it comes from, belongs to one. */
@@ -53,23 +57,22 @@ export class Contexts {
   }
 
   /** The context for a call of `fn` that `at` makes, where it gets one of its own. */
-  ofCall(fn: FunctionNode, at: ts.Node): Context | undefined {
-    if (suspends(fn) || !api.isCallExpression(at) || !runsOnce(at) || isInside(fn, at)) return undefined;
-    if (!this.#ofFunction.has(fn)) this.#ofFunction.set(fn, new Map());
+  ofCall(fn: FunctionNode, at: ts.Node, outer?: Context): Context | undefined {
+    const isCall = api.isCallExpression(at) || api.isNewExpression(at);
+    if (suspends(fn) || !isCall || !runsOnce(at) || isInside(fn, at)) return undefined;
+    if (!this.#ofFunction.has(fn)) this.#ofFunction.set(fn, []);
     const contexts = this.#ofFunction.get(fn)!;
-    if (!contexts.has(at)) {
-      const statement = statementAtTop(at);
-      const isOrdered = statement !== undefined && hasOneCall(statement);
-      contexts.set(at, { fn, copies: new Map(), call: at, statement, isOrdered });
-    }
-    return contexts.get(at);
+    const known = contexts.find((context) => context.call === at && context.outer === outer);
+    if (known) return known;
+    const statement = statementAtTop(at);
+    const context = { fn, outer, copies: new Map(), call: at, statement, turn: turnOf(at, statement ?? at) };
+    contexts.push(context);
+    return context;
   }
 
   /** The contexts of the calls that `statement`, at the top of the file, makes itself. */
   startedBy(statement: ts.Node): Context[] {
-    return [...this.#ofFunction.values()].flatMap((contexts) =>
-      [...contexts.values()].filter((context) => context.statement === statement),
-    );
+    return [...this.#ofFunction.values()].flat().filter((context) => context.statement === statement);
   }
 
   /**
@@ -91,10 +94,14 @@ export class Contexts {
     if (this.at(node) || (this.#current && this.#current.fn === node)) return [get()];
     const contexts: (Context | undefined)[] = [undefined];
     if (this.#ofFunction.size > 0)
-      for (let outer = node; outer; outer = outer.parent)
-        contexts.push(...(this.#ofFunction.get(outer)?.values() ?? []));
+      for (let outer = node; outer; outer = outer.parent) contexts.push(...(this.#ofFunction.get(outer) ?? []));
     return contexts.map((context) => this.within(context, get));
   }
+}
+
+/** The context and those around it. */
+function outward(context: Context | undefined): Context[] {
+  return context ? [context, ...outward(context.outer)] : [];
 }
 
 function copyIn(context: Context | undefined, item: object): object {

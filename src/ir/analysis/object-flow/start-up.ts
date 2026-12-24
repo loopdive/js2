@@ -38,15 +38,22 @@ export function isAlwaysRunBy({ body }: FunctionNode, statement: ts.Statement): 
 const canReturn = (node: ts.Node): boolean =>
   api.isReturnStatement(node) || (!runsApart(node) && api.forEachChild(node, canReturn) === true);
 
-/** Whether `statement` holds one call, not counting those that a function in it makes. */
-export function hasOneCall(statement: ts.Node): boolean {
-  let calls = 0;
+/** Place `index` of `count`. */
+export interface Turn {
+  readonly index: number;
+  readonly count: number;
+}
+
+/** Where `call` comes among the calls of `statement`, not counting those that a function in it makes. */
+export function turnOf(call: ts.Node, statement: ts.Node): Turn {
+  const calls: ts.Node[] = [];
   const visit = (node: ts.Node): void => {
-    if (api.isCallExpression(node)) calls++;
     if (!api.isFunctionLike(node)) api.forEachChild(node, visit);
+    // What it is called with was evaluated before.
+    if (api.isCallExpression(node) || api.isNewExpression(node)) calls.push(node);
   };
   visit(statement);
-  return calls === 1;
+  return { index: calls.indexOf(call), count: calls.length };
 }
 
 /** `B.prototype = new A()`, also where a function gets the object first, as in `B.prototype = extend(new A(), …)`. */

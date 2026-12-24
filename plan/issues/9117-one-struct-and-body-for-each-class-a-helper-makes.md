@@ -1,7 +1,7 @@
 ---
 id: 9117
 title: "One struct and one typed body for each class that a start-up helper makes"
-status: in-progress
+status: in-review
 created: 2026-12-24
 updated: 2026-12-24
 priority: high
@@ -48,6 +48,59 @@ the start-up call that made it). A declaration with one function object is the s
 - `new C(…)` runs the typed body directly.
 - `classes/sealed-addends.ts` (new): `+` on an instance is a direct call of the `toString` its class keeps.
 
+- A `new` whose object becomes a prototype (`S.prototype = extend(new M(), …)`) has a context of its own, inside the one
+  that its constructor was made in, and the calls of one statement run in their order (`turnOf` in `start-up.ts`). A
+  constructor then does not seem to run the `initialize` that the helper stores on that object afterwards.
+
 **Quality criterion:** no name of a program in the code, no second path for functions told apart, no module above about 400
 lines. **Reuse:** the views replace the maps that `sealed-facts.ts` kept by declaration.
 **Correctness:** `tests/helpers/sealed-claims.ts` compares every claim, also those of each context, with a run.
+
+## Result (2026-12-24)
+
+Own CPU time of one run, each module in a process of its own, alternating, after `-O4`, on a shared box with load 12 to 20,
+where a program needs about 1.6 times its time on a free one. *main* is a11cb508b1, *before* is 498545f4b4, the head
+this branch starts from. In each row all modules ran in the same minutes, with 12 samples each and 36 for the last two of raytrace.
+
+| Program | main (min / median) | before | with structs | also a context for `new` | size main → before → now |
+| --- | --- | --- | --- | --- | --- |
+| raytrace | 78.8 / 81.5 ms | 74.4 / 79.6 ms | 2.49 / 2.79 ms | **2.29 / 2.52 ms** | 194,199 → 203,542 → 197,860 bytes |
+| deltablue | 3.83 / 3.93 ms | 1.68 / 1.74 ms | 1.67 / 1.70 ms | 1.69 / 1.73 ms | 318,391 → 191,476 → 191,129 bytes |
+| richards | 1.82 / 1.91 ms | 0.24 / 0.26 ms | 0.24 / 0.26 ms | 0.24 / 0.25 ms | 257,107 → 151,094 → 151,087 bytes |
+
+V8 needs 1.33 / 1.39 ms for raytrace at the same load. What brought raytrace down, each step measured as it was made:
+structs, typed bodies and direct calls without Vector 30.9 ms; Vector too, once `+` calls its `toString`, 3.0 ms; a first
+instance that the others copy, 2.75 ms; structs for the materials, 2.0 to 2.3 ms.
+
+**Checks.** No wrong claim in raytrace (full scene, 15 structs, 847,340 accesses, 147,361 direct calls), deltablue,
+richards, splay and crypto, in 1,350 random programs that set prototypes, and in 700 random programs of class helpers
+(`tests/helpers/class-programs.ts`: a helper called twice, in a loop and by another helper, inheritance, `initialize`
+missing, replaced or throwing, more and fewer arguments, changed `arguments`). 460 of these compiled, before the context
+for `new`: 385 answer as node, 13 throw as node does, 62 stop at the run-time abort for text of an object without a
+`toString` of its own (`"" + new K()`), a gap from before; none differs.
+
+**Simplified:** `sealed-facts.ts` lost its maps by declaration and three concerns (constructors, places, forms of a call);
+`hasOneCall` and `Context.isOrdered` became `turnOf`; the roles of derived bodies are asked in one place
+(`isLiftedBodyRole`).
+
+**Changed for other programs:** a program with sealed constructors also changes where no helper makes them: `new F(…)` of
+a function expression runs F's typed body directly, and instances copy what the prototype gives them at the start.
+A program without sealed constructors keeps its bytes.
+
+### Not proven, so left generic
+
+- What `for (k in from) to[k] = from[k]` stores is never certain. A class extended so has a struct, but its methods can
+  also seem to be the parent's, and are called through the generic path.
+- A constructor behind a prototype-making `new` that stores through another function (`initialize` that sets fields):
+  that function has no context, so its stores seem to come at any time.
+- A function made by a helper that makes functions itself, and `apply` with another list than `arguments`.
+- `s += instance` and `${instance}`: only `+` calls the class's `toString`; the others keep the class from having a struct.
+- With a source map the Prepared path refuses the program anyway; the validation accepts the new role, untested.
+
+### Next costs of raytrace
+
+1. `testIntersection`: `scene.shapes.length` and `scene.shapes[i]`, an array in a field, go through the generic
+   read with a test for every type.
+2. Allocation: every vector and colour is an object, and `IntersectionInfo` has seven fields.
+3. `number | null` fields (`distance`) hold boxed numbers; `shape != exclude` compares by the general rule.
+4. `material.getColor`, `wrapUp`: certain stores of `for … in`.
