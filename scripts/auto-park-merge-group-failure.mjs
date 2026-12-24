@@ -230,19 +230,35 @@ function isForwardingStep(name) {
 
 // (#8545) The queue builds an entry on top of the entries before it. While that
 // base is not on main, a red run can repeat a predecessor's failure, so it
-// blames nobody. `comparison` is GitHub's status of `base...main`. A PR that is
-// really broken fails again once its base has landed, and is parked then.
+// blames nobody by itself. `comparison` is GitHub's status of `base...main`.
 export function baseLanded(comparison) {
   return comparison === "identical" || comparison === "ahead";
 }
 
-// A cancelled run is attributable only on a landed base, and while the PR still
-// has the tested head.
-function attributableCancellation(details, commit, base, prHead, comparison) {
+// (#9112) Whether the entry a red one is built on passed the same workflow. Then
+// the failure is the red entry's own, and waiting for its base to land would
+// only keep every entry behind it red. `readRun()` gives the base's run,
+// `{status, conclusion}`, or null: GitHub's list can miss a run for a moment.
+// Both entries start together, so wait for the answer.
+export async function predecessorPassed(readRun, pause, tries = 12) {
+  for (let i = 0; i < tries; i++) {
+    const run = readRun();
+    if (run?.status === "completed") return run.conclusion === "success";
+    await pause();
+  }
+  return false;
+}
+// Only `CI` answers for itself: a test262 run that deferred is green without a
+// measurement, and a shared one names its PR (#8967).
+const SELF_CONTAINED_WORKFLOW = "CI";
+const PREDECESSOR_POLL_MS = 30 * 1000;
+
+// Whether a verdict failed on exactly this base and the PR's present head. The
+// caller knows that the base itself is sound.
+function ownFailure(details, commit, base, prHead) {
   return (
     testedHead(commit, prHead) &&
     commit.parents[0] === base &&
-    baseLanded(comparison) &&
     details.some(
       (d) =>
         !d.runnerKilled &&
@@ -1019,11 +1035,10 @@ function selfCheck() {
   const verdict = classifyRun([
     { name: "ir", conclusion: "failure", steps: [{ name: "Compiler inventory", conclusion: "failure" }] },
   ]).failedDetails;
-  const eligible = (details, comparison = "identical", head = "b") =>
-    attributableCancellation(details, { parents: ["a", "b"] }, "a", head, comparison);
+  const eligible = (details, base = "a", head = "b") => ownFailure(details, { parents: ["a", "b"] }, base, head);
   eq(eligible(verdict), true, "cancelled after genuine failure");
-  eq(eligible(verdict, "diverged"), false, "unmerged predecessor");
-  eq(eligible(verdict, "ahead", "new"), false, "superseded head");
+  eq(eligible(verdict, "other"), false, "built on another base");
+  eq(eligible(verdict, "a", "new"), false, "superseded head");
   eq(["identical", "ahead"].map(baseLanded), [true, true], "#8545: base is main, or main moved on from it");
   eq(["behind", "diverged"].map(baseLanded), [false, false], "#8545: base is another queue entry");
   eq(eligible([]), false, "plain cancellation");
@@ -1105,15 +1120,26 @@ if (isMain()) {
       const details = failedDetails.filter((d) => d.blamed.length > 0).map((d) => ({ ...d, notes }));
       await park(pr, details, runUrl);
     }
-    if (blamed.length === 0)
+    if (blamed.length > 0) process.exit(0);
+    const baseRun = () =>
+      JSON.parse(
+        api(
+          `actions/workflows/ci.yml/runs?event=merge_group&head_sha=${base}`,
+          "[.workflow_runs[] | {status, conclusion}][0]",
+        ) || "null",
+      );
+    const pause = () => new Promise((resolve) => setTimeout(resolve, PREDECESSOR_POLL_MS));
+    const own = runJson.name === SELF_CONTAINED_WORKFLOW && (await predecessorPassed(baseRun, pause));
+    if (own && ownFailure(failedDetails, readCommit(runJson.head_sha), base, openHead(prNumber))) {
+      await park(prNumber, failedDetails, runUrl);
+    } else
       console.log(
         `auto-park: run ${runId} (PR #${prNumber}) was built on queue commit ${base.slice(0, 8)}, which is not on main — the failure may be a predecessor's, NOT parking. See ${runUrl}`,
       );
     process.exit(0);
   }
   if (runJson.conclusion === "cancelled") {
-    const commit = readCommit(runJson.head_sha);
-    if (attributableCancellation(failedDetails, commit, base, openHead(prNumber), comparison)) {
+    if (ownFailure(failedDetails, readCommit(runJson.head_sha), base, openHead(prNumber))) {
       await park(prNumber, failedDetails, runUrl);
     } else console.log("auto-park: cancellation lacks an attributable current failure, skipping.");
     process.exit(0);
