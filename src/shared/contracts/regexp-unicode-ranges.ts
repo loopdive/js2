@@ -108,3 +108,30 @@ export function generalCategorySpans(categories: readonly string[]): readonly nu
   generalCategoryTables.set(categories, packed);
   return packed;
 }
+
+/** A property a RegExp names in `\p{…}`, with its members as `lo, hi, lo, hi, …`. */
+export interface UnicodeProperty {
+  readonly name: string;
+  readonly bounds: readonly number[];
+}
+/** The properties `texts` spell in a `\p{…}` or `\P{…}`, each once, but for the names `known` answers. */
+export function spelledUnicodeProperties(
+  texts: Iterable<string>,
+  known: (name: string) => boolean,
+): readonly UnicodeProperty[] {
+  const names = new Set<string>();
+  for (const text of texts) for (const [, name] of text.matchAll(/\\[pP]\{([\w=]+)\}/g)) names.add(name!);
+  return [...names]
+    .filter((name) => !known(name) && namesProperty(name))
+    .map((name) => ({
+      name,
+      bounds: hostUnicodeClassRanges(`\\p{${name}}`, "u", (reason) => new RangeError(reason)).flat(),
+    }));
+}
+function namesProperty(name: string): boolean {
+  try {
+    return new RegExp(`\\p{${name}}`, "u") !== undefined;
+  } catch {
+    return false; // The text is no property of code points, and a pattern that spells it is refused.
+  }
+}
