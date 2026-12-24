@@ -45,7 +45,6 @@ import { inSet } from "./unit-set.js";
 /** `(data, offset, length, start, sticky, captures) -> i32`: whether the pattern matches, its captures in the array. */
 export function buildDirectMatcherBody(
   steps: readonly PatternStep[],
-  captureSlots: number,
   slots: number,
   operands: DirectMatcherOperands,
 ): RegExpVmBody {
@@ -53,7 +52,7 @@ export function buildDirectMatcherBody(
   const frame = matcherFrame(operands, slots);
   const { locals, from, at, end, unit, state, top, work, budget, frames, slotLocals, reloadStack } = frame;
   const entered = enteredSteps(steps);
-  const code = stepCode(steps, entered, captureSlots, words, frame);
+  const code = stepCode(steps, entered, words, frame);
 
   /** Back to the last way kept, or to the next first position where none is left. */
   const backtrack: X = [

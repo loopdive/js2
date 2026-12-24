@@ -35,7 +35,6 @@ import { disjoint, inSet, isLineTerminator, isWordUnit } from "./unit-set.js";
 export function stepCode(
   steps: readonly PatternStep[],
   entered: readonly number[],
-  captureSlots: number,
   words: TypeHandle,
   { at, end, unit, state, work, slotLocals, loadUnit, unitIs, nextIsIn, behindStart, beforeEnd, keep }: MatcherFrame,
 ): (here: number) => X {
@@ -47,18 +46,16 @@ export function stepCode(
   const enter = (step: number, here: number): X =>
     step > here ? br(`step${step}`) : [...set(state, c(entered.indexOf(step))), ...br("run")];
 
-  /** The match: its captures, counted from the start of the subject. */
+  /** The match: its slots, counted from the start of the subject. A repeated name's group is behind the pattern's own. */
   const matched: X = [
-    ...slotLocals
-      .slice(0, captureSlots)
-      .flatMap(
-        (slot, i): X => [
-          ...get(CAPTURES),
-          ...c(i),
-          ...sel({ kind: "i32" }, eq(get(slot), c(-1)), c(-1), sub(get(slot), get(OFFSET))),
-          { op: "sequence.set", type: words },
-        ],
-      ),
+    ...slotLocals.flatMap(
+      (slot, i): X => [
+        ...get(CAPTURES),
+        ...c(i),
+        ...sel({ kind: "i32" }, eq(get(slot), c(-1)), c(-1), sub(get(slot), get(OFFSET))),
+        { op: "sequence.set", type: words },
+      ],
+    ),
     ...ret(c(1)),
   ];
 

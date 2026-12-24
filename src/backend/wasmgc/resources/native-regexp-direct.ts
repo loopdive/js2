@@ -58,7 +58,7 @@ export function reserveDirectRegExpMatchers(
         stepCapThrow: [...stepCapThrow],
       };
       for (const { steps, nGroups, nScratch, search } of matchers)
-        tx.fillFunction(search, buildDirectMatcherBody(steps, 2 * nGroups, 2 * nGroups + nScratch, operands));
+        tx.fillFunction(search, buildDirectMatcherBody(steps, 2 * nGroups + nScratch, operands));
     },
   });
 }
