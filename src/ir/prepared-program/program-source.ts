@@ -20,6 +20,7 @@ import {
 import type { AbortBodies } from "../control-flow/abort-bodies.js";
 import type { TypedIrProgramInput } from "../program/input-contracts.js";
 import { legalizeDynamicGlobals } from "../program/dynamic-value-legalization.js";
+import { dropUnreadSourceTexts } from "../program/function-source-demand.js";
 import { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "../abi-bindings.js";
 import { irUnitCallableBindingId } from "../callable-bindings.js";
@@ -65,6 +66,7 @@ import { preparedSelectRefusal } from "./prepared-select-refusals.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { PreparedIrProgramFailure } from "../program/prepared-contracts.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
+import { classesEvaluatedAlone, readBeforeDefinition } from "../classes/class-binding-reads.js";
 import { postStartupCallableUnits } from "./program-startup-proof.js";
 import { prepareSourceDirectCalls, receiverlessFunctions } from "./program-source-direct-calls.js";
 import { prepareSourceFunctionSignatures } from "./program-source-signatures.js";
@@ -1313,6 +1315,7 @@ function sourceInventoryOptions(
       input.policy,
       input.sourceFiles.filter((file) => !sources.has(file) && !uninitialized.has(file)),
     ),
+    evaluatedClass: createsFunctionObjects(input.policy) ? classesEvaluatedAlone(input) : undefined,
     resolvedDependencies: librariesFirst(input.sourceFiles, [
       ...(input.inventoryOptions?.resolvedDependencies ?? []),
       ...dependencies,
@@ -1370,6 +1373,8 @@ function prepareInitializedSources(
     checker: input.checker,
     identity,
     functionObjects: createsFunctionObjects(input.policy),
+    dynamicTexts: code.sources,
+    carrierExports: input,
     scriptEntry: input.entrySourceGoal === "script" ? input.entrySource : undefined,
     asked: uninitialized.size > 0 ? uninitialized : undefined, // the others were asked with the units they still have
   });
@@ -1462,6 +1467,8 @@ function prepareInitializedSources(
           deferTopLevelInit: input.deferTopLevelInit,
           declarationValues: dynamicContracts.declarationValues.filter((node) => node.getSourceFile() === sourceFile),
           carrierExports: input,
+          evaluatedClass: inventoryOptions.evaluatedClass,
+          readBeforeDefinition: (declaration) => readBeforeDefinition(input.checker, moduleExports, declaration),
           called: code.calledSources.has(sourceFile),
           scriptEntry: input.entrySourceGoal === "script" && sourceFile === input.entrySource,
           scriptVarModel: "with-for-in-of-heads",
@@ -1618,7 +1625,7 @@ function prepareInitializedSources(
       );
     const sourceMap =
       sourceMapProjector && finishSourceMapCatalog(sourceMapProjector, derivedSourceRows!, derivedUnits);
-    const dynamic = legalizeDynamicGlobals(functions, globals);
+    const dynamic = legalizeDynamicGlobals(dropUnreadSourceTexts(functions), globals);
     const prepared: IrProgramSourcePreparation = {
       kind: "prepared",
       ...(sourceMap === undefined ? {} : { sourceMap }),

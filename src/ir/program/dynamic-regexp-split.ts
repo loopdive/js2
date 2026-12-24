@@ -6,7 +6,8 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
-import { appendAt, emptyArray, getIndex, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { appendAt, emptyArray, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { INDEX, POSITION, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { lengthNumber, uint32 } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";

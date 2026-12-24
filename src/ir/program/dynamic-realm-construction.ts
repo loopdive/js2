@@ -60,6 +60,7 @@ export function dynamicRealmConstruction(
     case "sharedBuffer":
       return dynamicBufferConstruction(b, instr, ctor, args, allocate);
     case "typedArray":
+    case "bigintArray":
       return dynamicTypedArrayConstruction(b, instr, ctor.name, args, allocate);
     case "collection":
       return dynamicCollectionConstruction(b, instr, ctor, args, allocate);

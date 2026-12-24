@@ -84,7 +84,7 @@ const deferred =
     const absent = operand(b, instr, undefined);
     const adopted = adopts ? [operand(b, instr, args[0])] : [];
     const onDispose = operand(b, instr, args[adopted.length]);
-    const callable = b.holds(instr, onDispose.value, ["function"]);
+    const callable = b.callable(instr, onDispose.value);
     const values = adopted.map(({ value }) => value);
     const capability = b.fresh();
     const add: Arm = (r) => [

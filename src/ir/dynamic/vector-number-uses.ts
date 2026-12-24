@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8369) Where a number out of a number vector is typed.
+ * (#8369) Where a number out of a number vector or (#8886) a number buffer is typed.
  *
  * Out of a realm array the same number is the dynamic value, and so is every place it goes to, which then holds
  * anything. Typed, it would give those places a slot for numbers only. So it is typed for a user known to take a number
@@ -22,11 +22,13 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { enclosingFunction } from "../functions/function-declaration-values.js";
 import { everyReturn } from "../functions/function-returns.js";
 import { asVal, irDynamic, type IrValueId } from "../nodes.js";
+import { isNumberFact } from "./proven-numbers.js";
 import type { SourceNumberVectors } from "./source-number-vectors.js";
+import { answeringFunction } from "./vector-method-calls.js";
 
 /** The resolver question about such a number. */
 export interface VectorNumberResolver {
-  /** The value comes out of a number vector, and its user may take any value. */
+  /** The value comes out of a number vector or buffer, and its user may take any value. */
   vectorNumberStaysDynamic?(expression: ts.Expression): boolean;
 }
 
@@ -45,8 +47,8 @@ export function vectorNumberForUser(
 
 export interface VectorNumberProgram {
   readonly oracle: TypeOracle;
-  readonly vectors: Pick<SourceNumberVectors, "isVector" | "isNumber" | "onlyHoldsNumbers">;
-  /** The value is read out of a number vector. The answer never changes. */
+  readonly vectors: Pick<SourceNumberVectors, "holdsNumbers" | "isNumber" | "onlyHoldsNumbers" | "isInPlace">;
+  /** The value is read out of a number vector or buffer. The answer never changes. */
   readonly readsNumber: (value: ts.Expression) => boolean;
   readonly otherWrites: (name: ts.Identifier) => readonly IdentifierWrite[] | undefined;
   /** The source function `call` surely calls. */
@@ -58,7 +60,7 @@ export interface VectorNumberProgram {
   readonly isPristineGlobal: (name: ts.Identifier) => boolean;
 }
 
-/** The value comes out of a number vector, and its user may take any value. */
+/** The value comes out of a number vector or buffer, and its user may take any value. */
 export function vectorNumberStaysDynamic(program: VectorNumberProgram): (expression: ts.Expression) => boolean {
   const isVectorNumber = vectorNumberFlow(program);
   const goesToNumber = numberUsers(program);
@@ -134,10 +136,10 @@ function numberUsers({
   /** The variable has a slot for numbers. A typed global gets its slot by its declared type. */
   const holdsNumbers = (variable: ts.VariableDeclaration): boolean =>
     vectors.onlyHoldsNumbers(variable) ||
-    (ts.isIdentifier(variable.name) && oracle.typeFactOf(variable.name).kind === "number" && isTypedGlobal(variable));
+    (ts.isIdentifier(variable.name) && isNumberFact(oracle.typeFactOf(variable.name)) && isTypedGlobal(variable));
   const storesNumber = (target: ts.Expression): boolean => {
     const node = skipOuterExpressions(target);
-    if (ts.isElementAccessExpression(node)) return vectors.isVector(node.expression);
+    if (ts.isElementAccessExpression(node)) return vectors.holdsNumbers(node.expression);
     const variable = ts.isIdentifier(node) ? oracle.variableDeclarationOf(node) : undefined;
     return variable !== undefined && holdsNumbers(variable);
   };
@@ -145,10 +147,12 @@ function numberUsers({
     const user = value.parent;
     if (ts.isExpression(user) && skipOuterExpressions(user) !== user) return goesToNumber(user);
     if (isDiscardedValue(value) || isCondition(value) || ts.isPrefixUnaryExpression(user)) return true;
+    // (#8537) The method takes the answer for a number, or for its truth.
+    if (vectors.isInPlace(answeringFunction(value))) return true;
     if (ts.isVariableDeclaration(user)) return holdsNumbers(user);
     if (ts.isReturnStatement(user)) return returnsNumbers(enclosingFunction(user));
     if (ts.isConditionalExpression(user)) return isNumberGoingToNumber(user);
-    if (ts.isElementAccessExpression(user)) return vectors.isVector(user.expression);
+    if (ts.isElementAccessExpression(user)) return vectors.holdsNumbers(user.expression);
     if (ts.isCallExpression(user)) return takesNumberArgument(user, value);
     if (!ts.isBinaryExpression(user)) return false;
     const { left, operatorToken } = user;
@@ -175,7 +179,7 @@ function numberUsers({
     if (ts.isPropertyAccessExpression(callee)) {
       const { expression: receiver } = callee;
       const isMath = ts.isIdentifier(receiver) && receiver.text === "Math" && isPristineGlobal(receiver);
-      return isMath || vectors.isVector(receiver);
+      return isMath || vectors.holdsNumbers(receiver);
     }
     const declaration = calleeOf(call);
     const parameter = args.some(ts.isSpreadElement) ? undefined : declaration?.parameters[args.indexOf(argument)];

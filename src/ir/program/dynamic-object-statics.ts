@@ -18,7 +18,6 @@ import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-ca
 import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
 import { proxyDescriptor, proxyKeyList } from "./proxy-key-lists.js";
 import { ownKeyListOf, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { ObjectTrap } from "../../shared/contracts/proxy.js";
 import { NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
@@ -48,6 +47,7 @@ import {
   type conversionBuilders,
 } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { constantIndex, createIndex, hasBy, indexKey, whereIndex } from "./dynamic-index-operations.js";
 import { unnamedAccessError } from "./dynamic-property-errors.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
 import { preventExtensionsOf } from "./dynamic-typed-array-resize.js";
@@ -350,7 +350,26 @@ export function byProxy(
     );
 }
 
+/** {@link hasProperty} of a `receiver` that is no proxy: (#8552) of an element by its index, else {@link hasByKey}. */
 function ordinaryHasProperty(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  receiver: IrValueId,
+  operand: IrValueId,
+  known: string | undefined,
+  result: IrValueId,
+): IrInstr[] {
+  const constant = known === undefined ? undefined : constantIndex(b, known);
+  if (constant) return [...constant.instrs, hasBy(receiver, constant, result)];
+  const byKey: Arm = (r) => hasByKey(b, instr, receiver, operand, known, r);
+  if (known !== undefined) return byKey(result);
+  const element =
+    (index: IrValueId): Arm =>
+    (r) => [hasBy(receiver, { index }, r)];
+  return whereIndex(b.memberAccess, instr, operand, element, byKey, result, BOOLEAN);
+}
+
+function hasByKey(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   receiver: IrValueId,
@@ -461,7 +480,7 @@ const answersProxy = (name: NativeObjectStatic): name is ProxyAnswer =>
  */
 export function objectStatic(
   b: ObjectStaticBuilders,
-  instr: Call,
+  instr: IrInstr,
   name: NativeObjectStatic,
   args: readonly IrValueId[],
   result: IrValueId,
@@ -484,7 +503,7 @@ export function objectStatic(
 /** (#8158) `Object.<name>(proxy, …operands)`: the proxy's internal methods, their answer the static's. */
 function proxyStatic(
   b: ObjectStaticBuilders,
-  instr: Call,
+  instr: IrInstr,
   name: ProxyAnswer,
   proxy: IrValueId,
   operands: readonly IrValueId[],
@@ -546,22 +565,23 @@ const defineOnProxy = (
   );
 
 /**
- * (#8690) CreateDataPropertyOrThrow(`object`, `key`, `value`) (§7.3.7): a proxy's [[DefineOwnProperty]], else the
- * realm's define, which throws its TypeError. `defineIndex` is the same step of an object known to be no proxy.
+ * (#8690) CreateDataPropertyOrThrow(`object`, `index`, `value`) (§7.3.7) of an element: a proxy's [[DefineOwnProperty]] of
+ * the index's text, else {@link createIndex}, the same step of an object known to be no proxy.
  */
-export function createDataPropertyOrThrow(
+export function createIndexOrThrow(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   object: IrValueId,
-  key: IrValueId,
+  index: IrValueId,
   value: IrValueId,
 ): IrInstr[] {
   const proxied =
     (proxies: ProxyArms, proxy: IrValueId): Arm =>
     (r) => {
-      const [set, attributes] = [b.fresh(), b.fresh()];
+      const [key, set, attributes] = [b.fresh(), b.fresh(), b.fresh()];
       const flags = ["writable", "enumerable", "configurable"].map((name) => [name, set] as const);
       return [
+        ...indexKey(b, index, key),
         ...boxedBoolean(b, instr, (s) => [booleanConst(true, s)], set),
         ...dataObject(b, [["value", value], ...flags], attributes, "js.object.create-null"),
         ...defineOnProxy(b, instr, proxies, proxy, key, attributes)(r),
@@ -569,14 +589,7 @@ export function createDataPropertyOrThrow(
     };
   const ordinary =
     (target: IrValueId): Arm =>
-    (r) => {
-      const word = b.fresh();
-      return [
-        numberConst(FULL_DATA_DESCRIPTOR, word),
-        realmCall("js.object.define-data", [target, key, value, word]),
-        carried(target, r),
-      ];
-    };
+    (r) => [createIndex(target, index, value), carried(target, r)];
   return withProxies(b, instr, object, proxied, ordinary, CARRIER)(b.fresh());
 }
 
@@ -737,7 +750,7 @@ export const describedBy =
 /** {@link objectStatic} of a first argument that is no proxy. */
 function ordinaryObjectStatic(
   b: ObjectStaticBuilders,
-  instr: Call,
+  instr: IrInstr,
   name: Exclude<NativeObjectStatic, "assign" | "entries" | "values">,
   args: readonly IrValueId[],
   result: IrValueId,

@@ -52,20 +52,15 @@ describe("#7446 — Prepared path runs class static initialization", () => {
     expect(await refusal(source, "refuse")).toEqual({ success: false, codes: ["class-value-unsupported"] });
   });
 
-  // An exported class has no class value yet, so its static code cannot run either.
+  // (#8825) An exported class is a value, an anonymous default-exported one too.
   it.each([
     ["an exported class", "export var n = 0; export class C { static { n = 7; } } if (n !== 7) throw 0;"],
-    ["an anonymous default-exported class", "export var n = 0; export default class { static { n = 7; } }"],
-  ])("refuses %s with a static block", async (_label, source) => {
-    expect((await refusal(source, "refuse")).success).toBe(false);
-  });
-
-  // The inventory's other select-stage refusal: an anonymous class has no stable class identity.
-  it("refuses an anonymous default-exported class by the inventory's code", async () => {
-    expect(await refusal("export default class { m() { return 1; } }", "refuse")).toEqual({
-      success: false,
-      codes: ["anonymous-class"],
-    });
+    [
+      "an anonymous default-exported class",
+      "export var n = 0; export default class { static { n = 7; } } if (n !== 7) throw 0;",
+    ],
+  ])("runs the static block of %s", { timeout: 120_000 }, async (_label, source) => {
+    expect(await runPrepared(source)).toBe("returned");
   });
 
   // A class whose definition only installs members runs no code, so the program still compiles and runs.

@@ -6,8 +6,8 @@
 // entry and assigned the block's function when the declaration is evaluated (B.3.3.1); an `if` arm's function is a
 // block of its own (B.3.4). A function body binds a `var` that code reaches outside its statement, or before it, at
 // entry. Strict code and a block `let` of a hoisted name keep aborting.
-import { describe, expect, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { describe, it } from "vitest";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions());
 
@@ -99,8 +99,7 @@ describe("#7354 L0c — vars reached outside their statement", () => {
 });
 
 // (#7554 review r1) A function the lowering never creates (it sits in a dead arm, after a `continue`, in a
-// non-matching case) leaves its var binding `undefined`; a cell whose only capturing closure is dead code has no
-// closure root, which the program refuses by name instead of throwing.
+// non-matching case) leaves its var binding `undefined`.
 describe("#7354 L0c — block functions in dead code", () => {
   it("reads the var binding of a function the lowering never creates", async () => {
     await agrees(
@@ -125,13 +124,10 @@ describe("#7354 L0c — block functions in dead code", () => {
     );
   });
 
-  it("refuses a cell whose capturing closure is dead code", async () => {
-    // Read the captured value without a numeric return contract so the physical cell check runs.
-    expect(
-      await refusal(
-        "function t(){ if (false) { function g(){ x; } } var x = 1; return typeof x; }\nvar r = t();",
-        runnerOptions(),
-      ),
-    ).toContain("a mutable capture cell needs a closure root, and the program creates no closure");
+  it("holds a cell whose capturing closure is dead code", async () => {
+    await agrees(
+      "function t(n){ if (false) { function g(){ x; } } var x = n; return typeof x + x; }\n" +
+        "var out = t(1) + t('a');",
+    );
   });
 });

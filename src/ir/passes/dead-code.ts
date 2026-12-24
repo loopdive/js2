@@ -36,6 +36,7 @@ import {
   type IrTerminator,
   type IrValueId,
 } from "../nodes.js";
+import { successorsOf } from "../core/node-questions.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
 // #2134 slice 1 — the DCE side-effect facet moved (verbatim) into the unified
@@ -167,21 +168,9 @@ function computeReachable(fn: IrFunction): Set<number> {
     if (id < 0 || id >= fn.blocks.length) continue;
     reachable.add(id);
     const block = fn.blocks[id]!;
-    for (const succ of successors(block.terminator)) queue.push(succ);
+    for (const { target } of successorsOf(block.terminator)) queue.push(target);
   }
   return reachable;
-}
-
-function successors(t: IrTerminator): readonly number[] {
-  switch (t.kind) {
-    case "br":
-      return [t.branch.target as number];
-    case "br_if":
-      return [t.ifTrue.target as number, t.ifFalse.target as number];
-    case "return":
-    case "unreachable":
-      return [];
-  }
 }
 
 // ---------------------------------------------------------------------------

@@ -140,11 +140,9 @@ it.each([
   SLOW,
 );
 
-it("a class whose module loses its initializer is still asked for its refusals", async () => {
-  const source = "class C { m() { return 1; } } export function run(): number { return new C().m(); }";
-  const options = { ...preparedOptions(), fileName: "m.ts", skipSemanticDiagnostics: true };
-  const { errors } = await compile(source, options);
-  expect(errors.map(({ message }) => message).join()).toMatch(/class C is read /);
+it("a module of a class and a function", async () => {
+  const source = "class C { m() { return 1; } } export function run() { return new C().m(); }";
+  expect(await run({ "m.js": source })).toBe(1);
 });
 
 // (#8855) With the caller functions are values, so a plain call would have to install the receiver, which it does not.

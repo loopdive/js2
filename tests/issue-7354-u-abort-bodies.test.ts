@@ -3,8 +3,8 @@
 // #7354 U — abort bodies (src/ir/control-flow/abort-bodies.ts) through the strict Prepared entry, which switches the policy on.
 // A function whose body the path cannot lower gets the run-time abort as its body: a program that never enters it
 // gives node's answer (checked twice: node's answer returns, a wrong one throws), a program that enters it traps in
-// that function, uncatchably, and the entry's table names it with its refusal. Top-level code, async functions and
-// generators still refuse at compile time, by the same text as without the policy.
+// that function, uncatchably, and the entry's table names it with its refusal. Top-level code still refuses at compile
+// time, by the same text as without the policy.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   abortBodies,
@@ -48,6 +48,7 @@ async function abortsIn(source: string, name: string): Promise<void> {
 describe("#7354 U — a function never entered: node's answer", () => {
   it.each([
     ["a declaration", `function g(){ return ${UNLOWERABLE}; } var out = 'x';`],
+    ["a generator", `function* g(){ yield ${UNLOWERABLE}; } var out = 'x';`],
     [
       "its value: typeof, length, name, identity",
       `function g(a, b){ return ${UNLOWERABLE}; } var h = g;` +
@@ -125,6 +126,7 @@ describe("#7354 U — the table", () => {
 describe("#7354 U — a function entered: the abort, which no catch or finally sees", () => {
   it.each([
     ["called at top level", `function g(){ return ${UNLOWERABLE}; } g();`, "g"],
+    ["(#8330) an async function, called at top level", `async function g(){ return ${UNLOWERABLE}; } g();`, "g"],
     ["hoisted, called before the declaration", `g(); function g(){ return ${UNLOWERABLE}; }`, "g"],
     ["inside try/catch", `function g(){ return ${UNLOWERABLE}; } var c = 0; try { g(); } catch (e) { c = 1; }`, "g"],
     [
@@ -179,7 +181,6 @@ describe("#7354 U — what still refuses at compile time, by the same text", () 
       `var x = 0, y; if (x) { y = ${UNLOWERABLE}; } var out = typeof y;`,
       REGEXP_REFUSAL("<module-init>"),
     ],
-    ["an async function", `async function a(){ return ${UNLOWERABLE}; }`, "complete synchronous numeric or Boolean"],
     ["an early error in a function body", `function g(){ "use strict"; var eval = 1; }`, "'eval' in strict mode"],
   ])("%s", async (_label, source, text) => {
     const withAbortBodies = await compile(source, preparedOptions());

@@ -20,7 +20,7 @@ import {
   FAMILY_PRIMITIVES,
   type FamilyPrimitive,
   ASYNC_GENERATOR_PROTOTYPE_ID,
-  GENERATOR_FUNCTIONS,
+  FUNCTION_KINDS,
   GENERATOR_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
   ITERATOR_OBJECT_FAMILIES,
@@ -76,7 +76,7 @@ const BRAND_TAG = {
 const ITERATOR_TAGS: readonly (readonly [family: RealmFamily, id: string, tag: string])[] = [
   ["generator", GENERATOR_PROTOTYPE_ID, "Generator"],
   ["asyncGenerator", ASYNC_GENERATOR_PROTOTYPE_ID, "AsyncGenerator"],
-  ...GENERATOR_FUNCTIONS.map(({ family, prototype, tag }) => [family, prototype, tag] as const),
+  ...FUNCTION_KINDS.map(({ family, prototype, tag }) => [family, prototype, tag] as const),
   ...ITERATOR_OBJECT_KINDS.map(
     (kind) => [ITERATOR_OBJECT_FAMILIES[kind], iteratorPrototypeId(kind), ITERATOR_OBJECTS[kind].tag] as const,
   ),
@@ -166,8 +166,8 @@ export function tagOr(
 }
 
 /**
- * (#8038) A function's tag: the one of its [[Prototype]] where that is (#8130) %GeneratorFunction.prototype% or (#8386)
- * %AsyncGeneratorFunction.prototype%; every other function has the `builtin` one.
+ * (#8038) A function's tag: the one of its [[Prototype]] where that is one of {@link FUNCTION_KINDS}'
+ * (#8130, #8386, #8368); every other function has the `builtin` one.
  */
 function functionTag(
   b: ChainBuilders,
@@ -177,7 +177,7 @@ function functionTag(
   builtin: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const rows = GENERATOR_FUNCTIONS.filter(({ family }) => holdsFamily(program, family)).map(
+  const rows = FUNCTION_KINDS.filter(({ family }) => holdsFamily(program, family)).map(
     ({ prototype: id, tag }): TaggedObject => ({ id, answer: (r) => [b.text(`[object ${tag}]`, r)] }),
   );
   if (rows.length === 0) return builtin(result);
