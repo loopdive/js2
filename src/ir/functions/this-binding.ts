@@ -42,7 +42,7 @@ import {
   derivedFrameParameters,
   derivedThisRecord,
   derivedThisRead,
-  THIS_RECORD,
+  THIS_BINDINGS,
   type FrameScope,
 } from "../classes/derived-constructors.js";
 
@@ -68,7 +68,7 @@ export function bindEntryThis(
  */
 export function arrowInheritedBindings(fn: ts.ArrowFunction): readonly string[] {
   const names: string[] = [];
-  if (functionLikeReferencesOwnThis(fn)) names.push("this", THIS_RECORD);
+  if (functionLikeReferencesOwnThis(fn)) names.push(...THIS_BINDINGS);
   if (referencesOwnNewTarget(fn)) names.push(NEW_TARGET);
   return names;
 }

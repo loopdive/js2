@@ -14,7 +14,7 @@ import type { ScopeBinding } from "../from-ast.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { classHome, classRecordName } from "../classes/class-record.js";
-import { DERIVED_FRAME_NAMES, THIS_RECORD, type FrameScope } from "../classes/derived-constructors.js";
+import { DERIVED_FRAME_NAMES, THIS_BINDINGS, type FrameScope } from "../classes/derived-constructors.js";
 import { instanceInitializerName } from "../classes/class-initializer-units.js";
 import { throwRealmError } from "../functions/function-object-lowering.js";
 import { boundThis } from "../functions/this-binding.js";
@@ -50,7 +50,7 @@ export function superBindings(arrow: ts.ArrowFunction): readonly string[] {
   const element = homeElement(arrow);
   if (!element) return [];
   const { parent } = element;
-  const ofProperty = [homeName(element), "this", THIS_RECORD];
+  const ofProperty = [homeName(element), ...THIS_BINDINGS];
   const ofCall = ts.isClassLike(parent)
     ? [...DERIVED_FRAME_NAMES, homeName(element), instanceInitializerName(parent)]
     : [];

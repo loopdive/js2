@@ -53,6 +53,9 @@ const NUMBER = irVal({ kind: "f64" });
 const HERITAGE = "super";
 const NEW_OBJECT = "super.object";
 export const THIS_RECORD = "super.this";
+
+/** The scope entries an arrow captures for the `this` of the code around it. */
+export const THIS_BINDINGS = ["this", THIS_RECORD] as const;
 const THIS_SLOT = "this";
 
 /** The frame in order: each entry's scope name and its parameter's. */

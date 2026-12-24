@@ -90,7 +90,14 @@ placement in `class-record.ts`. Its extra file, `new.target/value-via-super-prop
 
 **Bytes.** Before main was merged, 140 proving programs (rows 0–44, 300–329, 600–629, 770–804 of `prepared-byte-identity.mts`): no difference.
 
-**Not supported, refused by name:** a tagged template through `super`, a `for (super.x in o)` head (as any member there).
+**Not supported, refused by name:** a tagged template through `super`, a `for (super.x in o)` head (as any member there);
+both are refused while lowering. A class member read into a number local (`s += super.x`) is refused as `s += this.x` is
+on main: the number-slot proof does not look into class members.
+
+**Fresh-context review of 3aa562c836:** no wrong answer and no program that main compiles and this refuses. Fixed: a dead
+`super` hook in `lowerStatementMethodCall`, and the pair of `this` bindings two capture lists spelled out
+(`THIS_BINDINGS`). Rebutted: `keepClassOfRecord` checks its own condition because it has two causes, while its caller
+already holds the one of `keepPrototypeOfRecord`; `this.#m?.()` is a feature of its own.
 
 **Checked after the review of #8947** (main d85e64513b merged), with a test for each:
 
