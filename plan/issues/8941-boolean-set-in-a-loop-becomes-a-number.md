@@ -77,7 +77,10 @@ Checked: with that line answering false, all seven programs that were tried then
   `isWrapI32Lowerable` and `isFusedI32Operand` both ask it for each term, so `((a < b) + (c < d)) | 0` still is one i32
   addition.
 - `+` and `+=` read a boolean beside a number, `null`, `undefined` or another boolean with ToNumber, as `-` already did.
-  Before, `s += c` and `s = s + c` with a boolean `c` did not compile, nor did `s + (c as unknown as number)`.
+  Before, `s += c` and `s = s + c` with a boolean `c` did not compile, nor did `s + (c as unknown as number)`. A boolean
+  that may be a missing element of an array stays refused for both: `undefined` adds NaN, not 0.
+- A `+` whose operand is cast to `any` is judged by the operand itself, `((a < b) as any) + 5`. The selector does so too, and
+  without this from-ast withdrew what the selector had claimed, also for `(n as any) + 5` with a number on main.
 - TypeScript types `c + 5` with a boolean `c` as `any`, so a variable that starts with such a sum is no proven number.
   `lowerVariableDeclaration` keeps it as a dynamic value, as before (`unprovenNumberLocal`), instead of refusing it.
 - `forwardBoxedNumbers` takes the ToNumber of a boxed boolean from the boolean itself. Where the types of a sum are not
@@ -102,7 +105,9 @@ Not changed, or refused now:
   i32 locals. `planI32Slots` asks `isCanonI32Lowerable` as well, except for a copy: `d = c as any` into a number variable
   still stores 0 or 1, as on main.
 - `d = (a < b) as unknown as number` into a number variable no longer compiles, as `const d: number = (a < b) as any` never
-  did. Main stored the number 1. The cast is wrong, since `d` is `true` in JavaScript.
+  did. Main stored the number 1. The cast is wrong, since `d` is `true` in JavaScript. The same holds for such a cast of a
+  variable that is an argument, `f(c as unknown as number)`.
+- `s -= a[5]` with an array of booleans is 0 instead of NaN on the ordinary path, as on main.
 - `s += c && 5` is refused, as main refuses it for nearly every `c`. Main took it only where all values of `c` are
   comparisons, through this bug.
 
@@ -112,4 +117,5 @@ Not changed, or refused now:
 backends: the five of the table, sums with each kind of value, `+=` and `-=`, bits, a copy into another variable, a number
 that a loop computes from it, and an array that a loop fills. It also covers TypeScript's cast to a number and pins that
 the sums whose bits are taken are i32 additions without a box. `tests/issue-8010-prepared-number-forwarding.test.ts` pins
-the boolean box.
+the boolean box. The view of a program's types (`tests/fixtures/type-view/report.*`) now shows that four more types follow
+from the file itself: with TypeScript's types erased, `const size = width * height` was refused before.

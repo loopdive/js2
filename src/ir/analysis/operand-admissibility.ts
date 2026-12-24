@@ -665,8 +665,10 @@ export function compoundWriteAdmissible(
     return isNumeric || value === "dynamic" || (dynamicToNumber && compoundRhsReadsToNumber(op, value));
   // (#8378) A slot stays a Number beside a dynamic value: every operator but `+=` answers a Number there, or throws.
   // (#8941) Beside a boolean `+=` does too.
-  const adds = op === ts.SyntaxKind.PlusEqualsToken;
-  const readsToNumber = value === "boolean" || (!adds && (value === "string" || value === "dynamic"));
+  const readsToNumber =
+    value === "boolean" ||
+    compoundRhsReadsToNumber(op, value) ||
+    (value === "dynamic" && op !== ts.SyntaxKind.PlusEqualsToken);
   return slot === "number" && (isNumeric || (dynamicToNumber && readsToNumber));
 }
 

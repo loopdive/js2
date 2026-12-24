@@ -116,6 +116,7 @@ import {
   booleanReadAsNumber,
   compoundRhsReadsToNumber,
   laneReadsToNumber,
+  mayBeElementRead,
   compoundWriteAdmissible,
   incrementSlotAdmissible,
   isEqualityOperator,
@@ -13605,7 +13606,13 @@ function lowerCompoundAssignment(
   const lhs = read();
   const rhsValue = lowerExpr(rhs, cx, logicalType);
   const rhsType = cx.builder.typeOf(rhsValue);
-  if (!compoundWriteAdmissible(compoundOp, slotFamily, irOperandFamily(rhsType, rhs), toNumber)) {
+  const rhsFamily = irOperandFamily(rhsType, rhs);
+  // (#8941) As for `+`: a missing element is `undefined`, which adds NaN, but as a boolean it would add 0.
+  const addsMissing =
+    compoundOp === ts.SyntaxKind.PlusEqualsToken &&
+    rhsFamily === "boolean" &&
+    mayBeElementRead(rhs, additiveLaneOf(cx).leafReadsElement);
+  if (addsMissing || !compoundWriteAdmissible(compoundOp, slotFamily, rhsFamily, toNumber)) {
     // (#3565) DESIGNED demote: an RHS with no numeric carrier (e.g. an
     // externref value yielded by a generator in `s += v`) is a typed refusal,
     // not a producer contradiction, so legacy compiles it.
@@ -14461,16 +14468,11 @@ function proveAdditiveOperand(node: ts.Expression, cx: LowerCtx): PrimitiveProof
   if (!checker) return "no-checker";
   const byChecker = classifyPrimitiveProof(checker.getTypeAtLocation(node));
   if (byChecker !== "unprovable") return byChecker;
-  // #4177 — the checker says `any` for an unannotated param / a call to an
-  // unannotated local function, but SELECTION may have claimed this function
-  // off the #1131 interprocedural fixpoint's lattice facts (an f64 param atom,
-  // an f64 callee return atom). The proof must consume the SAME facts, or the
-  // claim hard-fails after the legacy body was already skipped (the exact
-  // split-brain of #4177). Only already-proved facts are consulted — the
-  // per-declaration param map and the certified direct-call plan signatures —
-  // never fresh inference and never the lowered Wasm kind (the Row-7 trap:
-  // the lattice's bool atom is i32-branded and deliberately unmapped there).
-  // See src/ir/numeric/lattice-param-facts.ts for the full soundness argument.
+  // (#8941) `(a < b) as any`: the value is the expression's own, and the selector judges it by that.
+  const uncast = skipOuterExpressions(node);
+  if (uncast !== node) return proveAdditiveOperand(uncast, cx);
+  // #4177 — the checker says `any` for an unannotated param or a call of an unannotated function, where SELECTION may
+  // have claimed this one off the fixpoint's lattice facts. The proof has to consume the SAME facts (soundness: there).
   return latticeAdditiveFact(node, cx) ?? "unprovable";
 }
 
