@@ -42,7 +42,8 @@ import {
 } from "./dynamic-json-text.js";
 import { forEachKey } from "./own-key-loop.js";
 import { ownKeyList } from "./own-property-guards.js";
-import { JSON_FORMAT_HELPER, JSON_SERIALIZE_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
+import { sharedCall } from "./shared-function-family.js";
+import { JSON_FORMAT_HELPER, JSON_SERIALIZE_HELPER } from "./to-primitive-variants.js";
 
 const METHOD = "JSON.stringify";
 /** The kinds Str answers: a JSON text, or `undefined` for a value without a representation. */
@@ -65,8 +66,8 @@ export function serialize(
   result: IrValueId,
 ): IrInstr {
   const operands = [value, key, stack];
-  if (format === undefined) return sharedConversionCall(instr, JSON_SERIALIZE_HELPER, operands, result, CARRIER);
-  return sharedConversionCall(instr, JSON_FORMAT_HELPER, [...operands, ...formatOperands(format)], result, CARRIER);
+  if (format === undefined) return sharedCall(instr, JSON_SERIALIZE_HELPER, operands, result, CARRIER);
+  return sharedCall(instr, JSON_FORMAT_HELPER, [...operands, ...formatOperands(format)], result, CARRIER);
 }
 
 /** {@link serialize} into `text`, and the test `missing` of a value without a representation. */

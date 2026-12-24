@@ -9,7 +9,7 @@ import type { IrType } from "../core/types.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { booleanOf } from "./dynamic-value-types.js";
-import { sharedConversionCall } from "./to-primitive-variants.js";
+import { sharedCall } from "./shared-function-family.js";
 
 /** The call the front end makes of a dynamic operator, whose arguments are the operands. */
 export type OperatorCall = Extract<IrInstr, { kind: "call" }>;
@@ -33,7 +33,7 @@ export const numbersOrShared = (
   result: IrValueId,
   resultType: IrType,
 ): IrInstr[] => {
-  const shared: Arm = (r) => [sharedConversionCall(instr, helper, operands, r, resultType)];
+  const shared: Arm = (r) => [sharedCall(instr, helper, operands, r, resultType)];
   const tests = operands.map((operand) => b.holds(instr, operand, NUMBER)).filter(({ known }) => known !== true);
   if (tests.some(({ known }) => known === false)) return shared(result);
   const { instrs, cond } = tests.reduce((all, test) => {

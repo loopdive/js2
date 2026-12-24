@@ -3598,6 +3598,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/shared-function-family.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/shared-operator-site.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -21364,6 +21369,11 @@
     },
     {
       "path": "src/ir/program/retarget-calls.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-shared-member-access.ts",
       "state": "clean",
       "layer": "ir-program"
     },
