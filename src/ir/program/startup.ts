@@ -113,14 +113,21 @@ export interface IrModuleInitPlan {
   };
   /** (#8862) The source owns a global of the dynamic value, into which its init stores `undefined` first. */
   readonly storesUndefined?: true;
+  /** (#8894) An `import()` may answer the module's namespace object, which its init makes. */
+  readonly importable?: true;
 }
 
 /** The fields `plan` holds: the required ones, then the optional ones it carries. */
 export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
   ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
-  ...["restrictedGlobalConflict", "globalKeys", "readsUnstoredGlobalKey", "globalNames", "storesUndefined"].filter(
-    (field) => Object.hasOwn(plan, field),
-  ),
+  ...[
+    "restrictedGlobalConflict",
+    "globalKeys",
+    "readsUnstoredGlobalKey",
+    "globalNames",
+    "storesUndefined",
+    "importable",
+  ].filter((field) => Object.hasOwn(plan, field)),
 ];
 
 /** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */
@@ -170,12 +177,16 @@ export function moduleEnforcesStartup(policy: IrModuleInitInvocationPolicy): boo
  * one is `undefined` only once the init has stored that.
  */
 export function hasStartupWork(
-  plan: Pick<IrModuleInitPlan, "evaluations" | "liveSeeds" | "restrictedGlobalConflict" | "storesUndefined">,
+  plan: Pick<
+    IrModuleInitPlan,
+    "evaluations" | "liveSeeds" | "restrictedGlobalConflict" | "storesUndefined" | "importable"
+  >,
 ): boolean {
   return (
     plan.evaluations.length > 0 ||
     plan.liveSeeds.length > 0 ||
     plan.restrictedGlobalConflict === true ||
-    plan.storesUndefined === true
+    plan.storesUndefined === true ||
+    plan.importable === true
   );
 }
