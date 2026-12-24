@@ -52,7 +52,7 @@ place, or it does not compile.
 - **Speed: no measurable change.** Thirteen programs, minimum of interleaved rounds, geometric mean new / base: 1.00 on
   WasmGC, 0.99 on linear memory. An earlier run said 0.98; more runs showed that this was noise (`nbody` has the same
   minimum on both, and medians that differ by up to 9 % from run to run).
-- **Size** after `wasm-opt`: 0.4 % smaller to 0.4 % larger (`richards`).
+- **Size** after `wasm-opt`: within 0.1 % (15 programs).
 - **test262 found one mistake.** The first sample (every 60th path, standalone IR path) lost
   `Array/prototype/Symbol.unscopables/array-find-from-last.js`. `js.object.intrinsic` had a row, so the unread `Symbol` in
   `Array.prototype[Symbol.unscopables]` was dropped, and the realm, which builds what the program names, left the
