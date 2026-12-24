@@ -190,7 +190,9 @@ export function boxableIntoDynamic(family: OperandFamily): boolean {
  * number where the lane formats numbers, but no boolean or number that may be
  * an element read ({@link mayBeElementRead}); or a native static RegExp, whose
  * ToPrimitive is `RegExp.prototype.toString` (#7106 lever R3). Otherwise it is
- * the unboxed add of two numbers, (#8941) which a boolean is one of by ToNumber.
+ * the unboxed add of two operands that are each a number or (#8941) a boolean,
+ * read with ToNumber. A boolean that may be an element read stays out here too:
+ * where the element is missing, the sum is NaN.
  */
 export function additiveOperandsProvable(
   expr: ts.BinaryExpression,
@@ -367,9 +369,9 @@ function numberIfNullOrUndefined(family: OperandFamily): OperandFamily {
  * (#7282) ToNumber(boolean) is 0 / 1. A numeric reader reads a boolean as an
  * f64 beside an operand it ToNumbers too: a number, the `null` / `undefined`
  * it reads as one, or the dynamic carrier (`undefined` is one on the native
- * lanes); `+ - * / % **` read a boolean pair as two f64s (bitwise and relational
- * operators take that pair as i32s). (#8941) So does `+`, but beside the carrier,
- * which may be a string. from-ast's `lowerBinaryOperands`
+ * lanes); `- * / % **` read a boolean pair as two f64s (bitwise and relational
+ * operators take that pair as i32s). (#8941) `+` reads a boolean the same way,
+ * except beside the carrier, which may be a string. from-ast's `lowerBinaryOperands`
  * converts each boolean operand, on the RAW lowered families (an f64
  * `undefined` sentinel, an f64 `null` +0), so this predicate normalizes them
  * itself rather than relying on the nullish / undefined arms below.
@@ -658,13 +660,14 @@ export function compoundWriteAdmissible(
   if (!isNumberCompoundAssignOperator(op)) return false;
   // ToNumber(undefined) is the NaN sentinel the number arithmetic reads.
   const isNumeric = value === "number" || value === "undefined";
-  const toNumbered = dynamicToNumber && compoundRhsReadsToNumber(op, value);
   // Dynamic numeric compounds use the same ToNumber path as binary arithmetic.
-  if (slot === "dynamic") return isNumeric || toNumbered || value === "dynamic";
+  if (slot === "dynamic")
+    return isNumeric || value === "dynamic" || (dynamicToNumber && compoundRhsReadsToNumber(op, value));
   // (#8378) A slot stays a Number beside a dynamic value: every operator but `+=` answers a Number there, or throws.
   // (#8941) Beside a boolean `+=` does too.
-  const staysNumber = value === "boolean" || (value === "dynamic" && op !== ts.SyntaxKind.PlusEqualsToken);
-  return slot === "number" && (isNumeric || toNumbered || (dynamicToNumber && staysNumber));
+  const adds = op === ts.SyntaxKind.PlusEqualsToken;
+  const readsToNumber = value === "boolean" || (!adds && (value === "string" || value === "dynamic"));
+  return slot === "number" && (isNumeric || (dynamicToNumber && readsToNumber));
 }
 
 /**

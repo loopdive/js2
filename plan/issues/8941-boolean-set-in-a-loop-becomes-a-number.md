@@ -60,15 +60,16 @@ Checked: with that line answering false, all seven programs that were tried are 
   question "is this value an int32 number" are different; the slot plan needs the second.
 - Look at the other callers of `isCanonI32Lowerable` in `src/ir/from-ast.ts` and `src/ir/arrays/`: those that compare or store the
   value as a number need the second question too. If all do, remove the arm for comparisons.
+- Once such a variable is a boolean, `x + c` and `s += c` meet a boolean beside a number. The other arithmetic operators read
+  it with ToNumber (`booleanReadAsNumber`, `src/ir/analysis/operand-admissibility.ts`); `+` has to do the same. Extend
+  that predicate and the two that ask it, no new arm in `from-ast.ts`.
 
 ## Acceptance criteria
 
 1. Every row of the table answers as Node does, on both backends.
 2. The bytes of the number loops of `tests/issue-8891-integer-words.test.ts` do not change.
-
-- Once such a variable is a boolean, `x + c` and `s += c` meet a boolean beside a number. The other arithmetic operators read
-  it with ToNumber (`booleanReadAsNumber`, `src/ir/analysis/operand-admissibility.ts`); `+` has to do the same. Extend
-  that predicate and the two that ask it, no new arm in `from-ast.ts`.
+3. Code quality: `+` with a boolean is an answer of the existing predicates, not an arm of its own in `from-ast.ts`, which
+   does not grow; the two questions about an i32 have one function each, and nothing is written twice.
 
 ## Result (2026-12-24)
 
@@ -79,12 +80,15 @@ Checked: with that line answering false, all seven programs that were tried are 
   addition.
 - `+` and `+=` read a boolean beside a number, `null`, `undefined` or another boolean with ToNumber, as `-` already did.
   Before, `s += c` and `s = s + c` with a boolean `c` did not compile, nor did `s + (c as unknown as number)`.
+- TypeScript types `c + 5` with a boolean `c` as `any`, so a variable that starts with such a sum is no proven number.
+  `lowerVariableDeclaration` keeps it as a dynamic value, as before (`unprovenNumberLocal`), instead of refusing it.
 - `forwardBoxedNumbers` takes the ToNumber of a boxed boolean from the boolean itself. Where the types of a sum are not
   known up front (an element of a typed array may be missing), the boolean went through a box in each pass.
 
 Random programs (8 functions each, sums of booleans, numbers, `null` and `undefined` in loops, both backends, seeds 1 to 3),
 against Node: 470 of 480 answers are right and 10 do not compile. On main `93444e9a1` 262 are right, 8 wrong and 210 do
-not compile. The 10 are sums of three terms that the type checker calls `any`; main refuses them as well.
+not compile. The 10 are sums of three terms that the type checker calls `any`; main refuses them as well. With such sums in
+variables of their own (seeds 4 and 5) all 192 answers are right; on main 116 are right, 2 wrong and 74 do not compile.
 
 Time of a million passes of `h = (A[i & 15] + h + c) >>> 0; c = i > 500` in a cloud container, best of 30:
 
@@ -94,8 +98,15 @@ Time of a million passes of `h = (A[i & 15] + h + c) >>> 0; c = i > 500` in a cl
 | `const c` in the loop | 5.3 ms | 0.8 ms | 5.6 ms | 0.7 ms |
 | `let c = 1 > 2` before the loop (was a number by this bug) | 0.8 ms | 0.8 ms | 0.6 ms | 0.6 ms |
 
-`INT32_RESULT_OPERATORS` in `i32-coerced-locals.ts` still lists the comparisons. That is the direct path's question, "does
-an i32 local hold it", and its boolean locals are i32; `planI32Slots` asks `isCanonI32Lowerable` as well.
+Not changed, or refused now:
+
+- `INT32_RESULT_OPERATORS` in `i32-coerced-locals.ts` still lists the comparisons, because the direct path keeps booleans in
+  i32 locals. `planI32Slots` asks `isCanonI32Lowerable` as well, except for a copy: `d = c as any` into a number variable
+  still stores 0 or 1, as on main.
+- `d = (a < b) as unknown as number` into a number variable no longer compiles, as `const d: number = (a < b) as any` never
+  did. Main stored the number 1. The cast is wrong, since `d` is `true` in JavaScript.
+- `s += c && 5` is refused, as main refuses it for nearly every `c`. Main took it only where all values of `c` are
+  comparisons, through this bug.
 
 ## Tests
 

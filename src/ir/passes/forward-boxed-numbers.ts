@@ -24,8 +24,7 @@ const F64 = irVal({ kind: "f64" });
  */
 export function forwardBoxedNumbers(fn: IrFunction): IrFunction {
   if (fn.asyncPlan) return fn;
-  const boxes = new Map<IrValueId, IrValueId>();
-  const booleans = new Set<IrValueId>();
+  const boxes = new Map<IrValueId, { readonly value: IrValueId; readonly boolean: boolean }>();
   const rename = new Map<IrValueId, IrValueId>();
   const converted = new Map<IrValueId, IrValueId>();
   let types: ReturnType<typeof irValueTypes> | undefined;
@@ -34,10 +33,10 @@ export function forwardBoxedNumbers(fn: IrFunction): IrFunction {
     // A narrowed use may copy a carrier into a fresh externref. A known
     // number box already is an externref, so this copy preserves its payload.
     if (instr.kind === "coerce.to_externref") {
-      const raw = boxes.get(instr.value);
+      const box = boxes.get(instr.value);
       const type = instr.resultType;
-      if (raw !== undefined && type?.kind === "val" && type.val.kind === "externref" && !type.typeRef)
-        boxes.set(instr.result, raw);
+      if (box !== undefined && type?.kind === "val" && type.val.kind === "externref" && !type.typeRef)
+        boxes.set(instr.result, box);
       return;
     }
     if (
@@ -49,12 +48,11 @@ export function forwardBoxedNumbers(fn: IrFunction): IrFunction {
       return;
     const input = instr.args[0]!;
     if (instr.id !== "js.number.unbox") {
-      boxes.set(instr.result, rename.get(input) ?? input);
-      if (instr.id === "js.boolean.box") booleans.add(input);
+      boxes.set(instr.result, { value: rename.get(input) ?? input, boolean: instr.id === "js.boolean.box" });
       return;
     }
-    const raw = boxes.get(input);
-    if (raw !== undefined) (booleans.has(raw) ? converted : rename).set(instr.result, raw);
+    const box = boxes.get(input);
+    if (box !== undefined) (box.boolean ? converted : rename).set(instr.result, box.value);
   };
   for (const block of fn.blocks) for (const root of block.instrs) forEachInstrDeep(root, visit);
   if (!rename.size && !converted.size) return fn;

@@ -2,6 +2,7 @@
 /** #8941: a variable that holds comparisons holds booleans, also where a loop writes it. */
 import { describe, expect, it } from "vitest";
 import { annotateIr } from "../scripts/annotate-ir.mts";
+import { compile } from "../src/index.js";
 import { expected, runAll } from "./helpers/number-vector-programs.js";
 
 /** What a function does with `c`, which is the comparison of the last pass by then. */
@@ -25,10 +26,30 @@ const USES = {
   "in a number that a loop writes": `let k = 5; for (let i = 0; i < 3; i++) { k = c | 0; c = k > 0; } return typeof c === "boolean" ? k : 9;`,
   "in an array that a loop fills": `const a = []; for (let i = 0; i < 3; i++) a.push(i < 2); return a[0] === true ? 1 : 2;`,
 };
+/** A sum with a boolean in it, which TypeScript types `any`, in a variable of its own. */
+const SUMS = {
+  "in a const": `const t = c + 5; return t;`,
+  "of two booleans": `const t = (n > 1) + (n > 5); return t;`,
+  "in a var": `var t = c + 5; return t;`,
+  "in a let that is stored into": `let t = c + 5; t += c; t = t * 2; t++; return t;`,
+  "in a let that holds a string later": `let t = c + 5; if (c) t = "abc"; return t === "abc" ? 1 : 2;`,
+  "in a loop's counter": `let s = 0; for (let i = (n > 1) + 1; i < 5; i++) s += i; return s;`,
+  "of a loop's pass": `let s = 0; for (let i = 0; i < 9; i++) { const t = (i > 3) + (i > 5); s += t; } return s;`,
+  "in one arm": `const t = c ? c + 1 : 5; return t;`,
+  "behind a comma": `const t = (0, c + 1); return t;`,
+  "that a function captures": `const t = c + 1; const f = () => t + 1; return f();`,
+  "that a function writes": `let t = c + 1; const f = () => { t = t + 2; }; f(); return t;`,
+  "in a sum of its own": `const t = c + 1; const u = t + 1; const v = u + c; return v;`,
+  "in a string": `const t = c + 1; return "" + t + c === "2true" ? 1 : 2;`,
+  "asked for its type": `const t = c + 1; return typeof t === "number" ? t : 9;`,
+};
 const TARGETS = ["standalone", "linear"] as const;
 
-describe("#8941 a comparison in a variable that a loop writes", () => {
-  const programs = Object.entries(USES).map(([use, body], i) => {
+describe.each([
+  ["what a function does with it", USES],
+  ["a sum with it", SUMS],
+])("#8941 a comparison in a variable that a loop writes: %s", (_, uses) => {
+  const programs = Object.entries(uses).map(([use, body], i) => {
     const text = `function f${i}(n) { let c = n > 1; for (let i = 0; i < n; i++) c = i >= 2; ${body} }`;
     return {
       use,
@@ -37,13 +58,15 @@ describe("#8941 a comparison in a variable that a loop writes", () => {
     };
   });
   const source = programs.map(({ text }) => text).join("\n");
-  it.each(TARGETS)("is a boolean on %s", async (target) => {
+  it.each(TARGETS)("is right on %s", async (target) => {
     const byUse = (answers: readonly number[]) => Object.fromEntries(programs.map(({ use }, i) => [use, answers[i]]));
     const entries = programs.map(({ entry }) => entry);
     const { values } = await runAll(source, entries, target);
     expect(byUse(values)).toEqual(byUse(entries.map((entry) => expected(source, entry))));
   });
+});
 
+describe("#8941 a comparison as a number", () => {
   it.each(TARGETS)("is a number where TypeScript is told so on %s", async (target) => {
     const source = `export function run() {
       let s = 0;
@@ -61,5 +84,13 @@ describe("#8941 a comparison in a variable that a loop writes", () => {
     const ir = annotateIr("main.js", `const A = new Int32Array(4); export function run(k) { ${body} }`);
     expect(ir).toContain("i32.add");
     expect(ir).not.toMatch(/f64\.add|js\.boolean\.box/);
+  });
+
+  it("still is an i32 there on the ordinary path", async () => {
+    const source = "export function two(a, b) { return ((a < 1) + (b < 2)) | 0; }";
+    const { success, wat } = await compile(source, { fileName: "main.js", allowJs: true, target: "standalone" });
+    expect(success).toBe(true);
+    const [, two] = wat.split("(func $two ");
+    expect(two!.split("(func ")[0]).toMatch(/^(?!.*f64\.add).*i32\.add/s);
   });
 });

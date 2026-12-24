@@ -4739,21 +4739,9 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
       );
     }
   }
-  // #2782 (hybrid Row 5) + #2790 (i32 arm) — no-box NUMBER-local proof gate.
-  // The bindings below keep an `f64` / `i32`-typed local UNBOXED (as a `local`
-  // SSA value or a numeric `slot`). Per the Hybrid Invariant that no-box
-  // specialization must be discharged by a proof on the TS *type*, never the
-  // lowered Wasm kind: `number` / `boolean` / `symbol` all collapse to `f64` /
-  // `i32`, so the kind alone cannot tell a genuine numeric local from an `any`
-  // / union one a scalar hint coerced opaquely. Prove the local's TS type is a
-  // pure number — or (i32 only, #2790) a pure `boolean`, the other sound
-  // tag-determinable i32 brand that boxes via `__box_boolean` (#2785) —
-  // (`proveUnboxedNumberLocal`, reusing #2781's `classifyPrimitiveProof`);
-  // anything unprovable — `any` / `unknown` / a MIXED `number | string` union —
-  // demotes to the SAFE boxed legacy lowering (which carries the dynamic tag).
-  // No checker → unchanged (#2780 / #2781's no-checker arm). `inferred` is the
-  // bound representation here (an `annotated` mismatch already threw above),
-  // and `d.name` is an Identifier (non-identifier decls threw earlier).
+  // #2782 / #2790 — an `f64` / `i32` local stays unboxed only where its TS type is provably a number or, for an `i32`,
+  // a boolean ({@link proveUnboxedNumberLocal}): the Wasm kind alone cannot tell those from an `any` that a scalar
+  // hint coerced. An `annotated` mismatch already threw above.
   const scalarVecValue =
     cx.resolver?.isVecValueExpression?.(d.initializer) === true ||
     cx.emptyArrayInference.isResolvedVectorExpression(d.initializer);
@@ -4765,19 +4753,8 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   // f64 local.
   const hostDateSnapshotCarrier =
     ts.isNewExpression(d.initializer) && cx.hostDateSnapshots?.has(d.initializer) === true;
-  if (!scalarVecValue && !hostDateSnapshotCarrier && !proveUnboxedNumberLocal(d, inferred, cx)) {
-    const boundKind = asVal(inferred)?.kind === "i32" ? "i32" : "f64";
-    // (#3784) Typed `unsupported`, never a plain `Error` — an untyped throw is
-    // classified `invariant` and hard-fails, defeating the demotion below.
-    throw new IrUnsupportedError(
-      "unboxed-number-local-unprovable",
-      "build",
-      `ir/from-ast: local '${name}' is bound as an unboxed ${boundKind} but its TS type is not ` +
-        `provably a pure number${boundKind === "i32" ? " or boolean" : ""} — keeping the no-box ` +
-        `number representation is unsound (the ${boundKind} Wasm kind conflates number / boolean / ` +
-        `any); demote to the SAFE boxed legacy lowering in ${cx.funcName} (#2782/#2790)`,
-    );
-  }
+  const unproven = !scalarVecValue && !hostDateSnapshotCarrier && !proveUnboxedNumberLocal(d, inferred, cx);
+  if (unproven) value = unprovenNumberLocal(value, d.initializer, name, cx);
   if (moduleBinding) {
     loweringTrace.typed(d, moduleBinding.type);
     storeModuleBinding(name, moduleBinding, value, cx, stringEncoding);
@@ -4795,7 +4772,29 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
       });
     return;
   }
-  bindLocalName(d, name, value, isConst, cx, { widenDynamic, promoteI32Slot, stringEncoding });
+  bindLocalName(d, name, value, isConst, cx, {
+    widenDynamic: widenDynamic || unproven,
+    promoteI32Slot,
+    stringEncoding,
+  });
+}
+
+/**
+ * An initializer that lowered to a number or boolean the checker does not type as one, so nothing says how to box a
+ * later read of it. (#8941) The Prepared lane boxes it here instead: `const t = b + 5` with a boolean `b`.
+ */
+function unprovenNumberLocal(value: IrValueId, initializer: ts.Expression, name: string, cx: LowerCtx): IrValueId {
+  const carried = functionObjects.onPreparedDynamicLane(cx.resolver)
+    ? carrierOperand(value, initializer, functionObjectLoweringHost(cx))
+    : null;
+  if (carried !== null) return carried;
+  // (#3784) Typed `unsupported`, never a plain `Error`: an untyped throw is classified `invariant` and hard-fails.
+  throw new IrUnsupportedError(
+    "unboxed-number-local-unprovable",
+    "build",
+    `ir/from-ast: local '${name}' is bound as an unboxed ${describeIrType(cx.builder.typeOf(value))} but its TS type ` +
+      `is not provably a number or boolean in ${cx.funcName} (#2782/#2790)`,
+  );
 }
 
 /**
