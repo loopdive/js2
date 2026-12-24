@@ -94,7 +94,7 @@ that call `$262.agent.start`, 0 pass. Every one throws at harness init: the runn
 | Scheduler | `scripts/test262-agent-runtime.js` (new, plain JS) | the `evalScript` ReferenceError probe | Matches the run-time text against the patterns (hole = canonical non-negative Number or BigInt literal), runs agents round-robin at `broadcast`, `getReport`, `sleep` and every main-side Atomics call. Hang guards throw named errors. Without the private entries `$262.agent` stays absent. `scripts/test262-fyi-runtime.js` is untouched, so programs without agents do not change. |
 | Waits and clock | `src/ir/program/dynamic-agent-waiters.ts` | the #8846 waiter list, `expireEarliest`, `agentHead`, `settleWaiters` | An agent's `Atomics.wait` is `Atomics.waitAsync` plus polls of `__js2wasm_agent_woken(promise)`, so `notify` counts and wakes agent waiters in FIFO order through the same list. `__js2wasm_agent_clock(ms)` advances the list's clock and times out every waiter whose deadline it passes (`expireEarliest` gains an optional bound). `__js2wasm_agent_scheduler(fn)` stores the scheduler in the head's new third element. |
 | Main-side preemption | `src/ir/program/dynamic-atomics.ts` | `letAgentsRun` | Each Atomics function first calls the stored scheduler, only in a program that may hold waiters (`mayHoldWaiters`). |
-| Entry recognition | `src/ir/functions/function-object-lowering.ts` | the #8168 detach entry | The single detach predicate and lowering become one `HOST_ENTRIES` table (detach plus the three agent entries), with no second copy. |
+| Entry recognition | `src/ir/functions/private-entries.ts` (#8987's table of js2's private functions) | the detach entry's lowering | The three agent entries are rows of the same table with one parameterised lowering, `agentEntry(name)`; the argument handling it shares with the detach entry is one helper, `firstOperand`. |
 
 **Time.** `monotonicNow` reads `__js2wasm_agent_clock(1)`: each read takes a millisecond. The three files that use
 `$262.agent` without `start` poll `monotonicNow` from `setTimeout(…, 0)` jobs while `Atomics.waitAsync` waiters time
@@ -108,7 +108,7 @@ compares constructors across agents).
 - Correctness: on the 109 files, every file that passes agrees with Node running real worker-thread agents
   (`tests/issue-4365-262-agent.test.ts`), and changed programs fail where Node fails.
 - 0 ES5 pass→not-pass on the 1,200-file sample; byte identity of the 805 `prepared-byte-identity` programs.
-- Code quality: no duplicated entry lowering (one `HOST_ENTRIES` table), no second waiter list or clock, and the
+- Code quality: no duplicated entry lowering (rows of the one private-entry table), no second waiter list or clock, and the
   shared prelude unchanged. No file over its size budget.
 
 ## Result (2026-12-24, `prepared-census.mts --harness real --jobs 2`; base main `009190de2f`)
