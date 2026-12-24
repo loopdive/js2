@@ -34,6 +34,11 @@ export const EAGER_ITERATOR_HELPERS = [
   "some",
   "toArray",
 ] as const;
+/** (#9039) Those whose names are most often an Array's: a program holds each only where it may read an iterator's. */
+export const ARRAY_NAMED_HELPERS: ReadonlySet<string> = new Set([
+  "includes",
+  "join",
+] satisfies (typeof EAGER_ITERATOR_HELPERS)[number][]);
 export type EagerIteratorHelper = (typeof EAGER_ITERATOR_HELPERS)[number];
 /**
  * (#8121) %IteratorPrototype%'s methods (§27.1.4.2-13), and (#9039) those of the proposals `includes`, `join` and

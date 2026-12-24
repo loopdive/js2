@@ -326,7 +326,10 @@ export interface ProgramObjects {
    * (`var S = String`, `[].map(String)`), which are held for the same reason (`dynamic-held-constructors.ts`).
    */
   readonly methodValues: ReadonlySet<string>;
-  /** (#8361) The names of the methods making an iterator over others that the source may read off %Iterator%. */
+  /**
+   * (#8361) The names, of those `isGatedIteratorName` tells, of the methods the source may read off an iterator or
+   * %Iterator%.
+   */
   readonly lazyIteratorNames: ReadonlySet<string>;
   /**
    * (#7671) How a program that does not hold the root can leave an object without the `toString` its realm chain is

@@ -51,9 +51,19 @@ Acceptance: the 140 files pass; other programs keep their bytes; no second copy 
 ## Result
 
 - 140 of 140 files pass, 125 of them newly, and none of 90 other files of `built-ins/Iterator` is lost.
-- `scripts/prepared-byte-identity.mts`: all 805 programs keep their bytes. Programs that `join` or search an array beside
-  a generator do not grow.
+- `scripts/prepared-byte-identity.mts`: all 805 programs keep their bytes. None of them holds an iterator, so this shows
+  only that programs without one are untouched; the other helpers are covered by the 90 files and by
+  `tests/issue-8371*` and `issue-8358*`.
+- Size, unoptimized, 2026-12-24: a program with a generator grows by 0.3 %, by 0.9 % if it also calls `join` on an array
+  and by 1.5 % with `includes`; by 6.9 % where the receiver of both is unknown and may be an iterator.
 - Tests: `tests/issue-9039-iterator-includes-join-chunks-windows.test.ts`. Node has none of the methods, so node runs the
   programs with the proposals' steps written in JavaScript.
 
 `Iterator.zip` and `Iterator.zipKeyed` are not part of this.
+
+## Review
+
+A review with fresh context (2026-12-24) ran 22 programs with several hundred checks and found no wrong result. It found
+that a generator beside an array `join` and `includes` grew by 5.3 %: the two are now held like the lazy helpers, only
+where the source may read them off an iterator. Shared since: the conversion of an argument that closes the iterator, the
+pieces of `join` and SameValueZero, each in a module of its own.

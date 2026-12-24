@@ -3248,6 +3248,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/joined-text.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/native-value-resources.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20715,6 +20720,11 @@
     },
     {
       "path": "src/ir/program/runtime-validation.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/same-value-zero.ts",
       "state": "clean",
       "layer": "ir-program"
     },

@@ -6,8 +6,16 @@
  * `dynamic-lazy-helpers.ts`, `dynamic-iterator-buffers.ts`.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrType } from "../core/types.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { closeIterator, requireObject, selfIterator, type IteratorRecord } from "./dynamic-iterator-protocol.js";
+import { readSlot, writeSlot } from "./dynamic-index-loop.js";
+import {
+  closeIterator,
+  closingOnThrow,
+  requireObject,
+  selfIterator,
+  type IteratorRecord,
+} from "./dynamic-iterator-protocol.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, operand, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -46,6 +54,28 @@ export function direct(
 ): Arm {
   const { instrs, record } = selfIterator(b, iterator);
   return (r) => [...instrs, ...consume(record)(r)];
+}
+
+/**
+ * What `convert` answers, of `type`, into `result`, over `slot`; what it throws closes the iterator, whose `next` is not
+ * read.
+ */
+export function convertedArgument(
+  b: ObjectStaticBuilders,
+  { instr, what, iterator }: HelperCall,
+  slot: number,
+  type: IrType,
+  convert: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const converted = b.fresh();
+  return [
+    closingOnThrow(b, what, closeIterator(b, instr, what, iterator, "throw"), [
+      ...convert(converted),
+      writeSlot(slot, converted),
+    ]),
+    readSlot(slot, result, type),
+  ];
 }
 
 /** A check of a helper's argument: where `cond` does not hold, the call is `error` of `message`. */

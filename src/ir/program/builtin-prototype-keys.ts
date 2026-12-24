@@ -21,7 +21,7 @@ import {
   isProvidedGlobalName,
 } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
-import { HELPER_OBJECT_KINDS, ITERATOR_HELPERS } from "../../shared/contracts/iterator-members.js";
+import { ARRAY_NAMED_HELPERS, HELPER_OBJECT_KINDS, ITERATOR_HELPERS } from "../../shared/contracts/iterator-members.js";
 import { DATE_FIELD_METHODS, DATE_TIME_METHODS } from "../../shared/contracts/date-components.js";
 import {
   DISPOSABLE_STACK,
@@ -373,6 +373,8 @@ type IteratorObjectFamily = (typeof ITERATOR_OBJECT_FAMILIES)[IteratorObjectKind
 const LAZY_ITERATOR_NAMES: ReadonlySet<string> = new Set([...HELPER_OBJECT_KINDS, "from"]);
 /** (#8361) Whether `name` is that of a method making an iterator over others. */
 export const isLazyIteratorName = (name: string): boolean => LAZY_ITERATOR_NAMES.has(name);
+/** (#9039) Whether a program holds the iterator method `name` only where it may read an iterator's. */
+export const isGatedIteratorName = (name: string): boolean => isLazyIteratorName(name) || ARRAY_NAMED_HELPERS.has(name);
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
  * list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).

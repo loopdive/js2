@@ -38,15 +38,13 @@ export interface HelperStep {
   readonly finish: () => IrInstr[];
 }
 
-/** Whether the source may read the method `name`, which makes an iterator over others. */
-export const reachesLazyIterator = (
-  { lazyIteratorNames, methodValues }: ProgramObjects,
-  name: HelperObjectKind | "from",
-): boolean => lazyIteratorNames.has(name) || methodValues.has(name);
+/** Whether the source may read the iterator method `name` (`isGatedIteratorName`). */
+export const reachesIteratorMethod = ({ lazyIteratorNames, methodValues }: ProgramObjects, name: string): boolean =>
+  lazyIteratorNames.has(name) || methodValues.has(name);
 
 /** The kinds of helper objects the source may make. */
 export const helperKinds = (objects: ProgramObjects): readonly HelperObjectKind[] =>
-  HELPER_OBJECT_KINDS.filter((kind) => reachesLazyIterator(objects, kind));
+  HELPER_OBJECT_KINDS.filter((kind) => reachesIteratorMethod(objects, kind));
 
 /** A new helper object of `kind` over `source`, whose count is `count`, or 0. */
 export const helperObject =

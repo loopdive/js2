@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8371) The lazy helpers of %IteratorPrototype% (§27.1.4: `map`, `filter`, `take`, `drop`, `flatMap`;
- * `dynamic-iterator-buffers.ts`: `chunks`, `windows`) in the
- * dynamic-value legalization. Each answers a helper object (`dynamic-iterator-helper-object.ts`) whose source is the
- * argument vector « iterator, next, callback » and whose count is that of the values its callback has seen, or what
- * remains of a limit; {@link LAZY_PULLS} is what its `next` does with the iterator below it.
+ * (#8371) The lazy helpers of %IteratorPrototype% (§27.1.4: `map`, `filter`, `take`, `drop`, `flatMap`) in the
+ * dynamic-value legalization, and in one table with them `chunks` and `windows` (`dynamic-iterator-buffers.ts`). Each
+ * answers a helper object (`dynamic-iterator-helper-object.ts`); {@link LAZY_PULLS} is what its `next` does with the
+ * iterator below it. The source of those here is the argument vector « iterator, next, callback » and their count that of
+ * the values the callback has seen, or what remains of a limit.
  */
 import type { LazyIteratorHelper } from "../../shared/contracts/iterator-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -12,12 +12,19 @@ import { INDEX, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { flattenable } from "./dynamic-iterator-from.js";
 import { chunks, pullChunk, pullWindow, windows } from "./dynamic-iterator-buffers.js";
 import { naturalOrInfinite } from "./dynamic-iterator-counts.js";
-import { afterChecks, direct, overCallback, visitor, type Helper } from "./dynamic-iterator-helper-calls.js";
+import {
+  afterChecks,
+  convertedArgument,
+  direct,
+  overCallback,
+  visitor,
+  type Helper,
+} from "./dynamic-iterator-helper-calls.js";
 import { overRecord, recordIn, stepBelow, withValue, type HelperStep } from "./dynamic-iterator-helper-object.js";
 import { closeIterator, closingOnThrow } from "./dynamic-iterator-protocol.js";
 import { truncatedNumber } from "./dynamic-number-steps.js";
 import { argumentOf, operand } from "./dynamic-realm-calls.js";
-import { F64, booleanOf, numberConst, statementIf } from "./dynamic-value-types.js";
+import { F64, booleanOf, difference, numberConst, statementIf } from "./dynamic-value-types.js";
 
 const lazyOverCallback = (name: LazyIteratorHelper): Helper =>
   overCallback(
@@ -34,17 +41,13 @@ const lazyOverLimit =
   (name: LazyIteratorHelper): Helper =>
   (b, call) =>
   (r) => {
-    const { instr, what, iterator } = call;
+    const { instr, what } = call;
     const limit = operand(b, instr, call.args[0]);
     const slot = b.slot(`${what} limit`, INDEX);
-    const [converted, remaining] = [b.fresh(), b.fresh()];
+    const remaining = b.fresh();
     return [
       ...limit.instrs,
-      closingOnThrow(b, what, closeIterator(b, instr, what, iterator, "throw"), [
-        ...truncatedNumber(b, instr, limit.value, converted),
-        writeSlot(slot, converted),
-      ]),
-      readSlot(slot, remaining),
+      ...convertedArgument(b, call, slot, F64, (s) => truncatedNumber(b, instr, limit.value, s), remaining),
       ...afterChecks(
         b,
         call,
@@ -103,16 +106,7 @@ function whereRemaining({ b, count }: HelperStep, some: IrInstr[], none: IrInstr
     readSlot(count, remaining),
     numberConst(0, zero),
     booleanOf("f64.lt", zero, remaining, above),
-    statementIf(
-      above,
-      [
-        numberConst(1, one),
-        { kind: "binary", op: "f64.sub", lhs: remaining, rhs: one, result: less, resultType: F64 },
-        writeSlot(count, less),
-        ...some,
-      ],
-      none,
-    ),
+    statementIf(above, [numberConst(1, one), difference(remaining, one, less), writeSlot(count, less), ...some], none),
   ];
 }
 

@@ -33,7 +33,7 @@ const reference = `
 const root = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
 const helperRoot = Object.getPrototypeOf([].values().map((x) => x));
 const refuse = (iterator, error) => { try { const r = iterator.return; if (r != null) r.call(iterator); } catch {} throw error; };
-const close = (iterator) => { const r = iterator.return; if (r != null && Object(r.call(iterator)) !== r.call) return; };
+const close = (iterator) => { const r = iterator.return; if (r != null) requireObject(r.call(iterator)); };
 const requireObject = (o) => { if (Object(o) !== o) throw new TypeError(); };
 const requireCount = (o, n, least, most) => {
   if (typeof n !== "number" || (Number.isFinite(n) ? Math.trunc(n) !== n : least === 1 || n !== n)) refuse(o, new TypeError());
@@ -87,7 +87,8 @@ define("includes", { includes(search, skipped = 0) {
   for (let i = 0; ; i++) {
     const r = next.call(this); requireObject(r);
     if (r.done) return false;
-    if (i >= skipped && [r.value].includes(search)) { close(this); return true; }
+    const { value } = r;
+    if (i >= skipped && [value].includes(search)) { close(this); return true; }
   }
 } });
 define("join", { join(separator) {
@@ -154,7 +155,9 @@ note(thrown(function () { IP.chunks.call(1, 1); })); note(thrown(function () { I
 note([NaN].values().includes(NaN)); note([0].values().includes(-0)); note([-0].values().includes(0)); note([1n].values().includes(1n)); note([1n].values().includes(1));
 note([[]].values().includes([])); note(["ab"].values().includes("a" + "b")); note([,].values().includes(undefined)); note([undefined].values().includes()); note([null].values().includes(undefined));
 [null, "1", true, {}, 1n, NaN, 0.5, -1, -Infinity, Math.pow(2, 53), 0, -0, undefined].forEach(function (skipped) { note(thrown(function () { note(it(1, "s").includes(1, skipped)); })); });
-note(g().includes(2)); note(thrown(function () { IP.includes.call("a", "a"); }));`,
+note(g().includes(2)); note(thrown(function () { IP.includes.call("a", "a"); }));
+var bad = it(3, "x"); bad.return = function () { return 1; }; note(thrown(function () { bad.includes(1); }));
+var late = { next: function () { return { done: false, get value() { throw 6; } }; } }; note(thrown(function () { IP.includes.call(late, 4, 1); }));`,
   ],
   [
     "join converts the separator first and nothing twice",

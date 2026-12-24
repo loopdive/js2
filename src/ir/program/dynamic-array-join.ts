@@ -22,7 +22,8 @@ import { ARRAY_TO_LOCALE_STRING_HELPER, ARRAY_TO_STRING_HELPER } from "./to-prim
 import { sharedCall } from "./shared-function-family.js";
 import { BOOLEAN, CARRIER, numberConst, statementIf } from "./dynamic-value-types.js";
 
-import { appendText, emptyText } from "./slot-instrs.js";
+import { joinElement, separatorText } from "./joined-text.js";
+import { emptyText } from "./slot-instrs.js";
 
 const METHOD = "join";
 
@@ -106,47 +107,6 @@ function elementToLocaleString(b: ObjectStaticBuilders, instr: Call, receiver: I
       CARRIER,
     ),
     ...b.stringOf(instr, returned, text),
-  ];
-}
-
-/** Array.prototype.join's separator as a String into `result`: "," where it is missing or `undefined`. */
-export function separatorText(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  separator: IrValueId | undefined,
-  result: IrValueId,
-): IrInstr[] {
-  const absent = (r: IrValueId) => [b.text(",", r)];
-  if (separator === undefined) return absent(result);
-  const missing = b.holds(instr, separator, ["undefined"]);
-  return [...missing.instrs, b.branch(missing.cond, absent, (r) => b.stringOf(instr, separator, r), result)];
-}
-
-/** Where a join has come to: the slot it accumulates in, the separator's text, the element's index and the constant 0. */
-export interface JoinStep {
-  readonly output: number;
-  readonly separator: IrValueId;
-  readonly index: IrValueId;
-  readonly zero: IrValueId;
-}
-
-/** One element of a join, which `read` defines: the separator before every one but the first, then its text, if any. */
-export function joinElement(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  { output, separator, index, zero }: JoinStep,
-  element: IrValueId,
-  read: IrInstr[],
-  convert = (value: IrValueId, text: IrValueId) => b.stringOf(instr, value, text),
-): IrInstr[] {
-  const [nonfirst, text] = [b.fresh(), b.fresh()];
-  const absent = b.holds(instr, element, ["undefined", "null"]);
-  return [
-    { kind: "binary", op: "f64.gt", lhs: index, rhs: zero, result: nonfirst, resultType: BOOLEAN },
-    statementIf(nonfirst, appendText(b, instr, output, separator)),
-    ...read,
-    ...absent.instrs,
-    statementIf(absent.cond, [], [...convert(element, text), ...appendText(b, instr, output, text)]),
   ];
 }
 

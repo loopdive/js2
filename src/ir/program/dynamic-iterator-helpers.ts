@@ -1,18 +1,24 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8358) The iterator helpers that consume their iterator before they answer (§27.1.4: `every`, `find`, `forEach`,
- * `reduce`, `some`, `toArray`) and (#9039) `includes` and `join` of the proposals of those names, in the dynamic-value legalization, over the iterator protocol
- * (`dynamic-iterator-protocol.ts`), on what every helper starts with (`dynamic-iterator-helper-calls.ts`).
+ * `reduce`, `some`, `toArray`; (#9039) `includes` and `join` of the proposals of those names) in the dynamic-value
+ * legalization, over the iterator protocol (`dynamic-iterator-protocol.ts`), on what every helper starts with
+ * (`dynamic-iterator-helper-calls.ts`).
  */
 import type { EagerIteratorHelper } from "../../shared/contracts/iterator-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { emptyArray } from "./dynamic-array-like.js";
 import { createIndex } from "./dynamic-index-operations.js";
 import { readSlot, VALUE, writeSlot } from "./dynamic-index-loop.js";
-import { sameValueZero } from "./dynamic-array-index-of.js";
-import { joinElement, separatorText } from "./dynamic-array-join.js";
 import { integralNumber, naturalOrInfinite } from "./dynamic-iterator-counts.js";
-import { afterChecks, direct, overCallback, type Helper, type HelperCall } from "./dynamic-iterator-helper-calls.js";
+import {
+  afterChecks,
+  convertedArgument,
+  direct,
+  overCallback,
+  type Helper,
+  type HelperCall,
+} from "./dynamic-iterator-helper-calls.js";
 import {
   closeIterator,
   closingOnThrow,
@@ -23,7 +29,9 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { operand, passedArgument, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, booleanConst, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
-import { emptyText, startText } from "./slot-instrs.js";
+import { joinElement, separatorText } from "./joined-text.js";
+import { sameValueZero } from "./same-value-zero.js";
+import { emptyText } from "./slot-instrs.js";
 
 const FLAG = { kind: "i32" } as const;
 
@@ -96,7 +104,7 @@ const WHETHER_FOUND: SearchAnswer = { found: answers(true), missed: answers(fals
 /** `includes`: a value SameValueZero to the argument, after the first `skippedElements`, which are not converted. */
 const includes: Helper = (b, call) => (r) => {
   const { instr, args } = call;
-  const search = operand(b, instr, args[0]);
+  const wanted = operand(b, instr, args[0]);
   const [skipped, toSkip] = [b.fresh(), b.fresh()];
   const none: Arm = (s) => {
     const zero = b.fresh();
@@ -108,19 +116,19 @@ const includes: Helper = (b, call) => (r) => {
   const matches = (value: IrValueId, count: IrValueId, matched: IrValueId): IrInstr[] => {
     const [same, reached] = [b.fresh(), b.fresh()];
     return [
-      ...sameValueZero(b, instr, value, search.value, same),
+      ...sameValueZero(b, instr, value, wanted.value, same),
       booleanOf("f64.le", toSkip, count, reached),
       booleanOf("i32.and", same, reached, matched),
     ];
   };
   const name = "skippedElements";
   return [
-    ...search.instrs,
+    ...wanted.instrs,
     ...unlessUndefined(b, instr, args[1], { absent: none, present: given }, skipped, CARRIER),
     ...afterChecks(
       b,
       call,
-      [...integralNumber(b, call, skipped, toSkip, name, false), naturalOrInfinite(b, toSkip, name)],
+      [...integralNumber(b, instr, skipped, toSkip, name, false), naturalOrInfinite(b, toSkip, name)],
       direct(b, call, (record) => firstMatch(b, call, record, matches, WHETHER_FOUND)),
     )(r),
   ];
@@ -128,15 +136,15 @@ const includes: Helper = (b, call) => (r) => {
 
 /** `join`: the separator is converted before `next` is read; what a conversion throws closes the iterator. */
 const join: Helper = (b, call) => (r) => {
-  const { instr, what, iterator, args } = call;
+  const { instr, what, args } = call;
   const [separators, output] = [b.slot(`${what} separator`, VALUE), b.slot(`${what} output`, VALUE)];
-  const [converted, held, separator, zero] = Array.from({ length: 4 }, b.fresh);
+  const [held, separator, zero] = Array.from({ length: 3 }, b.fresh);
+  const convert: Arm = (s) => {
+    const text = b.fresh();
+    return [...separatorText(b, instr, args[0], text), carried(text, s)];
+  };
   return [
-    closingOnThrow(b, what, closeIterator(b, instr, what, iterator, "throw"), [
-      ...separatorText(b, instr, args[0], converted),
-      ...startText(b, separators, converted),
-    ]),
-    readSlot(separators, held, CARRIER),
+    ...convertedArgument(b, call, separators, CARRIER, convert, held),
     b.intrinsic(instr, "js.value.as_string", [held], separator),
     numberConst(0, zero),
     ...emptyText(b, output),

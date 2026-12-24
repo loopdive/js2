@@ -2,7 +2,8 @@
 /**
  * (#9039) `chunks` and `windows` of %IteratorPrototype% (the iterator chunking proposal) in the dynamic-value
  * legalization: a helper object (`dynamic-iterator-helper-object.ts`) whose source is the argument vector « iterator,
- * next, buffer, size », for `windows` with `undersized` too, and whose count is that of the values the buffer holds. The buffer is a realm array no program reaches: what is yielded is a copy.
+ * next, buffer, size », for `windows` with `undersized` too, and whose count is that of the values the buffer holds. The
+ * buffer is a realm array no program reaches: what is yielded is a copy.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { appendAt, emptyArray } from "./dynamic-array-like.js";
@@ -20,7 +21,7 @@ import { overRecord, recordIn, stepBelow, withValue, type HelperStep } from "./d
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentOf, operand, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { booleanOf, carried, difference, numberConst, statementIf } from "./dynamic-value-types.js";
+import { booleanConst, booleanOf, carried, difference, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** The helper `name` of the first argument, `sizeName`, after which `checks` holds; its source ends with `held`. */
 function overSize(
@@ -34,7 +35,7 @@ function overSize(
   const { instr, args } = call;
   const given = operand(b, instr, args[0]);
   const [size, buffer] = [b.fresh(), b.fresh()];
-  const sizeChecks = [...integralNumber(b, call, given.value, size, sizeName, true), arraySize(b, size, sizeName)];
+  const sizeChecks = [...integralNumber(b, instr, given.value, size, sizeName, true), arraySize(b, size, sizeName)];
   const make = direct(b, call, (record) => (r) => [
     ...emptyArray(b, buffer),
     ...overRecord(b, instr, name, record, [buffer, given.value, ...held])(r),
@@ -98,8 +99,8 @@ function copyDown(
 interface Buffering {
   /** Room in the full `buffer` for the next value. */
   readonly makeRoom: (step: HelperStep, buffer: IrValueId, size: IrValueId) => IrInstr[];
-  /** Whether it yields a buffer that is neither empty nor full once the iterator below is done; without it, it does. */
-  readonly yieldsRest?: (step: HelperStep, source: IrValueId, result: IrValueId) => IrInstr[];
+  /** Whether it yields a buffer that is neither empty nor full once the iterator below is done. */
+  readonly yieldsRest: (step: HelperStep, source: IrValueId, result: IrValueId) => IrInstr[];
 }
 
 /** The next `size` values of the iterator below, or what is left of them. */
@@ -131,8 +132,9 @@ const pullBuffer =
         booleanOf("f64.lt", zero, held, some),
         booleanOf("f64.lt", held, size, fewer),
         booleanOf("i32.and", some, fewer, partial),
-        ...(yieldsRest ? [...yieldsRest(step, source, allowed), booleanOf("i32.and", partial, allowed, yielded)] : []),
-        statementIf(yieldsRest ? yielded : partial, copy(held, settleLast), finish()),
+        ...yieldsRest(step, source, allowed),
+        booleanOf("i32.and", partial, allowed, yielded),
+        statementIf(yielded, copy(held, settleLast), finish()),
       ];
     };
     return [
@@ -150,6 +152,7 @@ export const pullChunk = pullBuffer({
     const none = b.fresh();
     return [numberConst(0, none), writeSlot(count, none)];
   },
+  yieldsRest: (_step, _source, result) => [booleanConst(true, result)],
 });
 
 /** A window moves on by one value. */

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9039) The checks of the counts the iterator helpers take, in the dynamic-value legalization. */
-import type { IrValueId } from "../core/nodes.js";
-import type { ArgumentCheck, HelperCall } from "./dynamic-iterator-helper-calls.js";
+import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { ArgumentCheck } from "./dynamic-iterator-helper-calls.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { F64, booleanOf, difference, numberConst } from "./dynamic-value-types.js";
@@ -44,7 +44,7 @@ export const arraySize = between(1, 2 ** 32 - 1, false);
  */
 export function integralNumber(
   b: ObjectStaticBuilders,
-  { instr }: HelperCall,
+  instr: IrInstr,
   value: IrValueId,
   count: IrValueId,
   name: string,

@@ -9,6 +9,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { passedArgument, realmCall } from "./dynamic-realm-calls.js";
 import { boxedBoolean } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, booleanOf, numberConst } from "./dynamic-value-types.js";
+import { sameValueZero } from "./same-value-zero.js";
 
 /** The search's bounds, from its `length` (positive) and the call's fromIndex. */
 type Range = (b: ObjectStaticBuilders, call: BuiltinCall, length: IrValueId) => Bounds;
@@ -68,25 +69,6 @@ const STRICT_INDEX: Match = {
     return [numberConst(-1, number), b.intrinsic(instr, "js.number.box", [number], result)];
   },
 };
-
-/**
- * SameValueZero(`left`, `right`) (§7.2.11): strictly equal, or SameValue, which adds the one pair `===` misses (NaN,
- * NaN) and no other, as SameValue's one pair `===` holds and it does not (+0, -0) is `===`'s.
- */
-export function sameValueZero(
-  b: Pick<ObjectStaticBuilders, "fresh" | "intrinsic">,
-  instr: IrInstr,
-  left: IrValueId,
-  right: IrValueId,
-  result: IrValueId,
-): IrInstr[] {
-  const [equal, same] = [b.fresh(), b.fresh()];
-  return [
-    b.intrinsic(instr, "js.value.strict_eq", [left, right], equal),
-    realmCall("js.object.same-value", [left, right], same),
-    booleanOf("i32.or", equal, same, result),
-  ];
-}
 
 /**
  * (#8122) includes': every element, a hole read as `undefined` (no HasProperty), {@link sameValueZero} to the search
