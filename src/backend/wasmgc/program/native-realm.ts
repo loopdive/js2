@@ -21,7 +21,6 @@ import {
   nativeRealmBufferInventory,
   reserveNativeRealmBuffers,
 } from "../resources/native-realm-buffers.js";
-import { OWN_KEY_LIST_CONTRACTS } from "../../../ir/runtime/contracts/manifest.js";
 import { firstSlot, reserveSlotCarrier } from "../resources/native-slot-carriers.js";
 import { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "../resources/native-realm-regexp.js";
 import { heldRegExpAccessors, reserveNativeRealmRegExpAccessors } from "../resources/native-realm-regexp-accessors.js";
@@ -62,6 +61,7 @@ import {
   seedsAccessors,
   unheldKeysOf,
   type NativeRealmRequirements,
+  OWN_KEY_WALKS,
 } from "../../../ir/program/native-realm-requirements.js";
 import { collectNativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
 import {
@@ -615,15 +615,6 @@ function reserveKernelValues(
   return { equality, booleans, ownsBooleans: !number.booleans, bigintPlan, bigints, symbols };
 }
 type KernelValues = ReturnType<typeof reserveKernelValues>;
-
-/** (#8902) The contracts whose bodies read the kernel's own-key list. */
-const OWN_KEY_WALKS: ReadonlySet<string> = new Set([
-  ...OWN_KEY_LIST_CONTRACTS,
-  "js.object.for-in-keys",
-  "js.object.set-integrity",
-  "js.object.test-integrity",
-  "js.object.descriptors-define",
-]);
 
 /** The index keys and arrays, the ordinary object, and its wrapper, Date and buffer subtypes. */
 function reserveKernelLayouts(
