@@ -3162,7 +3162,7 @@ function lowerTailStatement(stmt: ts.Statement, cx: LowerCtx): void {
   // terminator differs. The selector proved one of:
   //   - void return → control may fall out of the loop into the implicit
   //     empty return (mirrors the `tail-if-noelse` / tail-switch void arms);
-  //   - non-void → `loopNeverFallsThrough` proved the loop has no normal
+  //   - non-void → `neverCompletes` proved the loop has no normal
   //     completion (no falsifiable condition, no `break` binding it), so the
   //     instruction after it is unreachable.
   if (ts.isWhileStatement(stmt) || ts.isForStatement(stmt) || ts.isDoStatement(stmt)) {
