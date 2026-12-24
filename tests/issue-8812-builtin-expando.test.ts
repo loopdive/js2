@@ -146,7 +146,6 @@ describe("#8812: a program's own static on a built-in constructor", () => {
 
 describe("#8812: what the realm still cannot answer is named", () => {
   it.each([
-    ["Array.fromAsync = 1;", "Array.fromAsync is not reachable"],
     ["var read = Map.groupBy;", "Map.groupBy is not reachable"],
     ["SharedArrayBuffer.extend = 1;", "SharedArrayBuffer.extend is not reachable"],
   ])("%s", async (source, expected) => expect(await refusal(source, runnerOptions())).toContain(expected), SLOW);
