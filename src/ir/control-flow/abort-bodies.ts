@@ -11,7 +11,10 @@
 // identity, the constructor bit, its strictness), so a program that creates, stores, passes, compares or `typeof`s it
 // sees JavaScript's answer.
 //
-// Who owns a refusal (one rule, `ordinaryOwner`): the innermost function expression or script-level function
+// (#9021) `AbortBodies` is also the retry record of the policy `"throw"` (`unsupported-throws.ts`), whose smaller owners
+// throw an Error. A refusal keeps the node it was raised at, and each policy finds its owner from there (`ownerOf`).
+//
+// Who owns a refusal here (one rule, `ordinaryOwner`): the innermost function expression or script-level function
 // declaration around the refused construct. A refusal inside an arrow, a method, an accessor or a nested declaration
 // belongs to the function around it: those are lowered with their enclosing function, and aborting the enclosing
 // function never runs them either. A refusal with no such owner (top-level code) stays the program's. (#7874) A
@@ -65,6 +68,8 @@ export interface SourcePlace {
   readonly file: string;
   readonly line?: number;
   readonly column?: number;
+  /** The function around it, where it has a name. */
+  readonly function?: string;
 }
 
 /** The function that owns a refusal raised at `node` (see the header), if any. */
@@ -234,10 +239,9 @@ export class AbortBodies {
    */
   site(fn: IrFunction, reason: string, shared = false, source?: ts.Node): AbortAnswer {
     const known = shared ? this.#shared.get(reason) : undefined;
-    if (known !== undefined) return this.answerAt(known);
-    const id = this.#sites.push(this.siteRow(fn, reason, shared ? undefined : source)) - 1;
+    const id = known ?? this.#sites.push(this.siteRow(fn, reason, shared ? undefined : source)) - 1;
     if (shared) this.#shared.set(reason, id);
-    return this.answerAt(id);
+    return this.answerAt(id, this.#sites[id]!);
   }
 
   /** The row of a new site in `fn`, whose body is written in `source`. */
@@ -245,8 +249,8 @@ export class AbortBodies {
     return { name: fn.name, detail: reason };
   }
 
-  /** What the site `id` does. */
-  protected answerAt(id: number): AbortAnswer {
+  /** What the site `id`, whose row is `_row`, does. */
+  protected answerAt(id: number, _row: AbortSiteRow): AbortAnswer {
     return id;
   }
 

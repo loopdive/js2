@@ -47,8 +47,8 @@ An opt-in policy beside `"abort"` and `"refuse"`: `unsupportedCode: "throw"`. Th
 program is never counted as compiled by test262, the benchmarks or CI: a test that expects an `Error` must not pass
 because the compiler threw one.
 
-- **Which code throws:** the smallest piece that can take the refusal, tried outwards: the innermost statement, the
-  function's body, the function (a refused parameter), up to the unit's declaration.
+- **Which code throws:** the smallest piece that can take the refusal, tried outwards: the innermost statement or
+  field initializer, the function's body, the function (a refused parameter), up to the unit's declaration.
 - **What it throws:** `Error("Not supported by js2: <reason> (<file>:<line>:<column>)")`. The run-time abort sites
   (#7486: an operation that fails for some values only) throw the same way.
 - **Report:** `requiredPreparedUnsupportedCode(result)`: refused code first, then the operations, in source order.
@@ -57,7 +57,7 @@ because the compiler threw one.
 ### Target structure
 
 - `control-flow/abort-bodies.ts` keeps the retry record. It remembers the **node** a refusal was raised at instead of its
-  function; the policy (which node takes it, what a site answers) is four small methods.
+  function; the policy is what a subclass overrides: which node takes a refusal, and what a site answers.
 - `control-flow/unsupported-throws.ts` (new): the policy `"throw"` as a subclass, the report, and the two calls the
   statement lowering makes.
 - `realm/throw-reference-error.ts`: `emitThrowNativeError`, taken out of `emitBindingReferenceError`, which reuses it.
@@ -71,7 +71,8 @@ because the compiler threw one.
 
 ## Result
 
-Measured 2026-12-24 on `781884879` plus this change.
+Measured 2026-12-24 on `781884879` plus this change, before the review's fixes; the 805 programs again on
+main `d2dfee8af` after them.
 
 | Check | Result |
 |---|---|
@@ -83,8 +84,20 @@ Measured 2026-12-24 on `781884879` plus this change.
 Cost of the option on the 243 test262 files compiled both ways: +8% bytes, +1% compile time. A program without an Error
 of its own grows by up to 25 kB, the realm's Error family.
 
+Compile time grows with the refusals, because each lowers its unit again: 200 refused top-level statements took 1.5 s,
+the same program with supported ones 0.12 s.
+
+An independent review found one wrong answer (statements after a block function with a refused parameter were dropped)
+and three gaps (async functions that threw at once, instance fields, internal names in messages); all are fixed and in
+the tests.
+
 ## Left out
 
+- A refused **parameter** of an async function throws at the call; JavaScript would reject the promise.
+- A gap the physical plan finds after lowering (`Math.cosh`) takes the whole function, not the statement, and at the top
+  level it still fails the compile.
+- `import.meta` in a Script is an early error the path does not report. In a function the default compiles it already;
+  the option extends that to the top level.
 - A gap inside the runtime's own built-in functions (`unmodelled` in the realm, e.g. `Object.seal` of a typed array)
   still traps: 9 of the 243 files reached one.
 - An `arguments` element that `Object.prototype` answers still traps (`functions/arguments-element-read.ts`).

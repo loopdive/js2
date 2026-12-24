@@ -77,7 +77,7 @@ import {
 } from "./arrays/number-buffer-lowering.js";
 import { vectorNumberForUser, type VectorNumberResolver } from "./dynamic/vector-number-uses.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
-import { endsRefused, lowerOrThrow } from "./control-flow/unsupported-throws.js";
+import { endsRefused, lowerOrThrow, throwsRefused } from "./control-flow/unsupported-throws.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { int32ExactRange, staticRangeContextOf } from "./analysis/static-numeric-range.js";
 import { constBindingNumber, isStaticArrayIndex, staticElementKey } from "../shared/array-index-key.js";
@@ -4344,8 +4344,12 @@ function lowerNamedDefinition(
 
 /** (#8336) The lowering of an initializer's fields and static blocks in `cx`, its body. */
 const initializerCode = (cx: LowerCtx): InitializerCode => ({
-  value: (initializer, functionName) =>
-    boxDynamicStoreOperand(lowerNamedDefinition(initializer, functionName, cx, irDynamic()), initializer, cx),
+  value: (initializer, functionName) => {
+    if (throwsRefused(initializer, cx)) return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
+    return owningRefusals(initializer, () =>
+      boxDynamicStoreOperand(lowerNamedDefinition(initializer, functionName, cx, irDynamic()), initializer, cx),
+    );
+  },
   block: (body) => {
     const mutatedLets = hoisting.collectMutatedLetNames(body, true);
     // The unit binds what any of its elements reads from outside; a name this block binds is none of those.
@@ -12648,8 +12652,8 @@ function lowerDefaultExport(stmt: ts.ExportAssignment, cx: LowerCtx): void {
  * those are statement-list / tail-context features that don't make
  * sense inside a non-terminating loop body.
  */
-function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
-  lowerOrThrow(stmt, cx, () => lowerBodyStatement(stmt, cx));
+function lowerStmt(stmt: ts.Statement, cx: LowerCtx): boolean {
+  return lowerOrThrow(stmt, cx, () => lowerBodyStatement(stmt, cx));
 }
 
 function lowerBodyStatement(stmt: ts.Statement, cx: LowerCtx): void {
@@ -12779,8 +12783,7 @@ function lowerBodyStatements(statements: readonly ts.Statement[], cx: LowerCtx):
     return;
   }
   for (const s of hoisting.executableStatements(statements, cx, true)) {
-    lowerStmt(s, cx);
-    if (cx.builder.activeBufferBranched() || cx.resolver?.refusedCode?.(s) !== undefined) return;
+    if (lowerStmt(s, cx) || cx.builder.activeBufferBranched()) return;
   }
 }
 
@@ -16807,7 +16810,7 @@ function liftClosureBody(
   if (isAsyncFunction(expr)) {
     const lowerBody = (unit: LowerCtx): void => {
       if (ts.isBlock(body)) lowerStatementList(body.statements, unit);
-      else {
+      else if (!endsRefused(body, unit)) {
         bindSharedParameters(parameters, unit);
         terminateImplicitSourceReturn(unit, [coerceReturnValue(lowerExpr(body, unit, irDynamic()), unit, body)]);
       }

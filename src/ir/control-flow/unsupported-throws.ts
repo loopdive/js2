@@ -3,9 +3,9 @@
  * (#9021) The policy `unlowerableBodies: "throw"`: code the Prepared path cannot compile throws an ordinary Error, with
  * the reason and its place, when it is reached. `"abort"` (`abort-bodies.ts`) ends the program with a trap instead.
  *
- * What throws is the smallest piece that can take a refusal: the innermost statement around the refused construct; else
- * a function's body, whose call then throws (or, for an async function, answers a rejected promise); else the function,
- * whose parameters are not read either. Each is tried in turn, outwards to the declaration of the unit: where a piece
+ * What throws is the smallest piece that can take a refusal: the innermost statement or field initializer around the
+ * refused construct; else a function's body, whose call then throws (or, for an async function, answers a rejected
+ * promise); else the function, whose parameters are not read either and whose call throws at once. Each is tried in turn, outwards to the declaration of the unit: where a piece
  * does not remove the refusal, the next one takes its place. The effects a refused statement would have had before the
  * construct are not made.
  *
@@ -27,8 +27,6 @@ export interface UnsupportedCode extends Partial<SourcePlace> {
    * a kind of object the runtime does not handle; without a file it is in the compiler's own runtime functions.
    */
   readonly kind: "code" | "operation";
-  /** The function around it, where it has a name. */
-  readonly function?: string;
   readonly reason: string;
 }
 
@@ -41,23 +39,37 @@ const messageAt = (reason: string, { file, line, column }: Partial<SourcePlace>)
 };
 
 /** A refusal's text without the compiler's own names: the module that refused, and the lowered function's. */
-const reasonOf = (detail: string): string => detail.replace(/^ir\/from-ast: /, "").replace(/ \([^\s()]+\)$/, "");
+const reasonOf = (detail: string): string =>
+  detail
+    .replace(/^ir\/[\w-]+: /, "")
+    .replace(/^body \S+ (?=intrinsic )/, "")
+    .replace(/ (in \S*<[\w-]+>\S*|\([^\s()]+\))$/, "");
+
+/** The function's own statements or concise body, or a field's initializer: code that runs as a whole. */
+function isCodePart(node: ts.Node): boolean {
+  const { parent } = node;
+  if (parent && ts.isPropertyDeclaration(parent)) return parent.initializer === node;
+  return parent !== undefined && ts.isFunctionLike(parent) && bodyOf(parent) === node;
+}
+
+const bodyOf = (fn: ts.SignatureDeclaration): ts.Node | undefined => (fn as ts.FunctionLikeDeclaration).body;
+
+/** Whether `node` can throw in place of its code. A function declaration's statement only makes the function. */
+const canThrow = (node: ts.Node): boolean => ts.isFunctionLike(node) || isCodePart(node) || ts.isStatement(node);
 
 function placeOf(node: ts.Node): SourcePlace {
   const source = node.getSourceFile();
   if (node === source) return { file: source.fileName };
-  const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
-  return { file: source.fileName, line: line + 1, column: character + 1 };
-}
-
-/** Whether `node` can throw in place of its code. A function declaration's statement only makes the function. */
-const canThrow = (node: ts.Node): boolean =>
-  ts.isFunctionLike(node) || (ts.isBlock(node) ? ts.isFunctionLike(node.parent) : ts.isStatement(node));
-
-function enclosingFunctionName(node: ts.Node): string | undefined {
-  const fn = ts.findAncestor(node, ts.isFunctionLike) as ts.SignatureDeclaration | undefined;
+  const at = ts.isBlock(node) && isCodePart(node) ? node.parent : node;
+  const { line, character } = source.getLineAndCharacterOfPosition(at.getStart(source));
+  const fn = ts.findAncestor(at, ts.isFunctionLike) as ts.SignatureDeclaration | undefined;
   const name = fn?.name ?? (fn && ts.isVariableDeclaration(fn.parent) ? fn.parent.name : undefined);
-  return name?.getText();
+  return {
+    file: source.fileName,
+    line: line + 1,
+    column: character + 1,
+    ...(name && { function: name.getText() }),
+  };
 }
 
 const inSourceOrder = (a: UnsupportedCode, b: UnsupportedCode): number =>
@@ -73,8 +85,9 @@ export class UnsupportedThrows extends AbortBodies {
   }
 
   protected override ownerOf(origin: ts.Node | undefined, unitDeclaration: ts.Node | undefined): ts.Node | undefined {
-    const start =
-      origin ?? (unitDeclaration as Partial<ts.FunctionLikeDeclaration> | undefined)?.body ?? unitDeclaration;
+    const raisedAt = origin ?? unitDeclaration;
+    // What a function as a whole raised is its body's, until the body is refused and raises it again.
+    const start = (raisedAt && ts.isFunctionLike(raisedAt) && bodyOf(raisedAt)) || raisedAt;
     const unit = unitDeclaration && ts.getOriginalNode(unitDeclaration);
     let owner: ts.Node | undefined;
     for (let node = start && ts.getOriginalNode(start); node; node = node.parent) {
@@ -97,22 +110,20 @@ export class UnsupportedThrows extends AbortBodies {
     return { name: fn.name, detail: reason, ...(source && { place: placeOf(ts.getOriginalNode(source)) }) };
   }
 
-  protected override answerAt(id: number): AbortAnswer {
-    const { detail, place = {} } = this.sites()[id]!;
-    return messageAt(detail, place);
+  protected override answerAt(_id: number, { detail, place }: AbortSiteRow): AbortAnswer {
+    return messageAt(detail, place ?? {});
   }
 
   /** The places the program holds, refused code first, each in source order. */
   unsupported(): readonly UnsupportedCode[] {
-    const code = [...this.refusals].map(([node, refusal]): UnsupportedCode => {
-      const name = enclosingFunctionName(node);
-      return { kind: "code", ...placeOf(node), ...(name && { function: name }), reason: reasonOf(refusal.message) };
-    });
+    const code = [...this.refusals].map(
+      ([node, refusal]): UnsupportedCode => ({ kind: "code", ...placeOf(node), reason: reasonOf(refusal.message) }),
+    );
     // A function repeats a reason once per site, and the program's shared functions hold reasons of no place at all.
     const operations = new Map(
-      this.sites().map(({ name, detail, place }): [string, UnsupportedCode] => [
+      this.sites().map(({ detail, place }): [string, UnsupportedCode] => [
         messageAt(detail, place ?? {}),
-        { kind: "operation", ...place, ...(place && { function: name }), reason: detail },
+        { kind: "operation", ...place, reason: detail },
       ]),
     );
     return [...code.sort(inSourceOrder), ...[...operations.values()].sort(inSourceOrder)];
@@ -124,8 +135,8 @@ interface RefusedCodeHost {
   readonly resolver?: { refusedCode?(node: ts.Node): string | undefined };
 }
 
-/** Throw in place of the statement or function body `code`, where it was refused. Answers whether it was. */
-function throwsRefused(code: ts.Node, { builder, resolver }: RefusedCodeHost): boolean {
+/** Throw in place of the statement, field initializer or function body `code`, where it was refused. Answers whether it was. */
+export function throwsRefused(code: ts.Node, { builder, resolver }: RefusedCodeHost): boolean {
   const message = ts.isFunctionDeclaration(code) ? undefined : resolver?.refusedCode?.(code);
   if (message === undefined) return false;
   emitThrowNativeError(builder, "Error", message);
@@ -139,7 +150,9 @@ export function endsRefused(code: ts.Node, host: RefusedCodeHost): boolean {
   return refused;
 }
 
-/** `lower(statement)`, whose refusals originate in it, or its throw. */
-export function lowerOrThrow(statement: ts.Statement, host: RefusedCodeHost, lower: () => void): void {
-  if (!throwsRefused(statement, host)) owningRefusals(statement, lower);
+/** `lower(statement)`, whose refusals originate in it, or its throw. Answers whether it throws. */
+export function lowerOrThrow(statement: ts.Statement, host: RefusedCodeHost, lower: () => void): boolean {
+  const refused = throwsRefused(statement, host);
+  if (!refused) owningRefusals(statement, lower);
+  return refused;
 }

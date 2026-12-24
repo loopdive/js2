@@ -89,6 +89,11 @@ console.log("after", typeof r);`);
       `async function f() { await 1; return ${REFUSED}; } f().catch((e) => console.log(e.message));`,
     ],
     [
+      "a concise async arrow answers a rejected promise",
+      `var f = async () => ${REFUSED}; f().catch((e) => console.log(e.message));`,
+    ],
+    ["a field", `class A { a = 1; r = ${REFUSED}; } try { new A(); } catch (e) { console.log(e.message); }`],
+    [
       "a generator throws from next",
       `function* g() { yield 1; yield ${REFUSED}; } var i = g(); i.next();
 try { i.next(); } catch (e) { console.log(e.message); }`,
@@ -117,6 +122,31 @@ for (const x of [1, 2]) { try { const y = ${REFUSED}; console.log(y); } catch (e
 function g() { var s = ""; for (var i = 0; i < 3; i++) { s += "x"; if (i === 1) s += ${REFUSED}; } return s; }
 try { g(); } catch (e) { console.log("append"); }`);
       expect(printed).toEqual(["finally", "caught", "1", "2", "append"]);
+    },
+    SLOW,
+  );
+
+  it(
+    "a function whose parameter is refused throws when called; the statements after its declaration run",
+    async () => {
+      const { printed } = await run(`{ function h(a = ${REFUSED}) {} console.log("block"); }
+switch (1) { case 1: function n(a = ${REFUSED}) {} console.log("clause"); }
+try { n(); } catch (e) { console.log(e instanceof Error); }`);
+      expect(printed).toEqual(["block", "clause", "true"]);
+    },
+    SLOW,
+  );
+
+  it(
+    "(#8402) a gap of the physical plan is the function's: an async one rejects",
+    async () => {
+      const { printed, code } = await run(`async function f(x) { await 1; return Math.cosh(x); }
+f(1).catch((e) => console.log(e.message)); console.log("sync");`);
+      expect(printed).toEqual([
+        "sync",
+        expect.stringMatching(/^Not supported by js2: .*math\.cosh.* \(test\.js:1:1\)$/),
+      ]);
+      expect(code).toEqual([expect.objectContaining({ line: 1, column: 1, function: "f" })]);
     },
     SLOW,
   );

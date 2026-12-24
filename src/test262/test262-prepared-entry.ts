@@ -815,7 +815,8 @@ function presentAnalyzed(
 
 /**
  * `elide` and `unlowerableBodies` are test seams only: a test passes the identity to compare the gate's verdict without
- * the elision, and "refuse" to compare the program's refusal without abort bodies.
+ * the elision, and "refuse" to compare the program's refusal without abort bodies. A program picks
+ * `"throw"` with the option `unsupportedCode`.
  */
 export async function compile(
   source: string,
