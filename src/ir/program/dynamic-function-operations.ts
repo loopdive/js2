@@ -224,9 +224,9 @@ export const whereSourceClosure =
 export const SOURCE_TEXT_READ = "js.object.source-text";
 
 /**
- * §20.2.3.5: the text of the function `value`: (#8327) the one a source function keeps, (#8631) a built-in's NativeFunction
- * text, else `unknown` (a bound function, a class, a method, an accessor). (#8853) Where the build omits the texts, step
- * 4 answers the NativeFunction text for every function.
+ * §20.2.3.5: the text of the function `value`: (#8327) the one a source or bound function keeps, (#8631) a built-in's
+ * NativeFunction text, else `unknown` (a function of a TypeScript source, `functionSourceTextOf`). (#8853) Where the build
+ * omits the texts, step 4 answers the NativeFunction text for every function.
  */
 export const functionSourceText =
   (b: Pick<Builders, "fresh" | "branch" | "text" | "program">, value: IrValueId, unknown: Arm): Arm =>

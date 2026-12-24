@@ -2575,6 +2575,14 @@
       "nextBoundary": "The front end's questions about the Prepared lane, over the resolver's answer and an IR type; a leaf that is clean once the active ir-core layer lists it."
     },
     {
+      "path": "src/ir/functions/function-source-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "The text a source function keeps, read from its syntax node; moves with from-ast's frontend half."
+    },
+    {
       "path": "src/ir/functions/spread-arguments.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
