@@ -5,7 +5,7 @@
 // standalone natives share (`tests/issue-2500-uri-encoding.test.ts`).
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions, scriptRealmOut } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -78,8 +78,6 @@ add(delete encodeURI.length); add(encodeURI.length); add(encodeURI("a b"));`);
     ],
     ["a write under a computed key", `var g = globalThis, k = ["encodeURI"][0]; g[k] = ${mine}; encodeURI("a b");`],
     ["a delete", `var g = globalThis; delete g.decodeURI; typeof decodeURI;`],
-    ["a define", `var g = globalThis; Object.defineProperty(g, "encodeURI", { value: ${mine} }); encodeURI("a b");`],
-    ["a define of a getter", `var g = globalThis; Object.defineProperty(g, "encodeURI", { get: ${mine} }); encodeURI;`],
   ])(
     "%s of the global object's property is the named abort, not a wrong answer",
     async (_route, source) => {
@@ -87,6 +85,19 @@ add(delete encodeURI.length); add(encodeURI.length); add(encodeURI("a b"));`);
       const frame = await abortsAtRunTime(source, runnerOptions(), undefined, node);
       expect(frame).toContain("unmodelled:%GlobalObject%");
     },
+    240_000,
+  );
+
+  // (#8897) A name spelled beside the global object is read from there.
+  it.each([
+    [
+      "a define",
+      `var g = globalThis; Object.defineProperty(g, "encodeURI", { value: ${mine} }); add(encodeURI("a b"));`,
+    ],
+    ["a define of a getter", `var g = this; Object.defineProperty(g, "encodeURI", { get: ${mine} }); add(encodeURI);`],
+  ])(
+    "%s of the global object's property is what the bare name reads",
+    async (_route, body) => agreesWithNode(`${ADD}\n${body}`, true, runnerOptions(), scriptRealmOut),
     240_000,
   );
 
