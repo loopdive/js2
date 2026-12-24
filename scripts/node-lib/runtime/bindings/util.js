@@ -90,6 +90,24 @@ module.exports.getConstructorName = function getConstructorName(value) {
     "Object"
   );
 };
+const unavailable = {};
+absent(unavailable, ["previewEntries of a WeakMap or WeakSet"]);
+// The index in `ITERATION_KINDS` (`iterator-objects.ts`) of the kind of `entries()`.
+const KIND_ENTRIES = 2;
+/**
+ * What a Map, a Set or an iterator of one still holds, in one list; with `isIterator` also whether that list alternates
+ * keys and values. Of an iterator a copy is read, so `value` itself does not move on.
+ */
+module.exports.previewEntries = function previewEntries(value, isIterator) {
+  const { isMap, isSet, isWeakMap, isWeakSet } = requireBuiltin("internal/util/types");
+  if (isWeakMap(value) || isWeakSet(value)) unavailable["previewEntries of a WeakMap or WeakSet"]();
+  const collection = isMap(value) || isSet(value);
+  const rest = collection ? value : __js2wasm_slot(value, "iteratorCopy");
+  if (rest === undefined) return undefined;
+  const isKeyValue = isMap(value) || __js2wasm_slot(value, "iteratorKind") === KIND_ENTRIES;
+  const entries = isKeyValue ? [...rest].flat() : [...rest];
+  return isIterator ? [entries, isKeyValue] : entries;
+};
 // Known difference: a js2 program does not know the file of a caller, so a deprecated function that only a package calls
 // warns too.
 module.exports.isInsideNodeModules = () => false;
@@ -103,7 +121,6 @@ absent(module.exports, [
   "guessHandleType",
   "markPromiseAsHandled",
   "parseEnv",
-  "previewEntries",
   "sleep",
 ]);
 absentValues(module.exports, ["shouldAbortOnUncaughtToggle"]);

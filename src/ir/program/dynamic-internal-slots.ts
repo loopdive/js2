@@ -8,13 +8,15 @@ import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND, type RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import { brandOfKind, constant, undefinedAnswer, type Call } from "./builtin-method-algorithms.js";
+import { COLLECTION_ITERATOR_KINDS, ITERATOR_OBJECTS, type IteratorObjectKind } from "./builtin-prototype-keys.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { isPromise } from "./dynamic-promise-jobs.js";
+import { copyIterator, iteratorKind } from "./dynamic-iterator-objects.js";
 import { byLink } from "./dynamic-proxy.js";
-import { realmCall } from "./dynamic-realm-calls.js";
+import { hasBrand, realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, numberConst } from "./dynamic-value-types.js";
 
 export const HAS_SLOT_ENTRY = "__js2wasm_has_slot";
 export const SLOT_ENTRY = "__js2wasm_slot";
@@ -55,6 +57,25 @@ const ofProxy =
     return kind === "proxy" ? byLink(b, instr.args[0]!, () => other, found(b, instr), resultType) : other;
   };
 
+/** `found` where the value is a Map or Set iterator, else `undefined`. */
+const ofIterator =
+  (found: (b: ObjectStaticBuilders, instr: Call, family: IteratorObjectKind) => Arm): SlotArm =>
+  (b, instr, kind) => {
+    const none = undefinedAnswer(b, instr);
+    if (!isOrdinaryObject(kind)) return none;
+    return COLLECTION_ITERATOR_KINDS.reduce<Arm>(
+      (other, family) => (result) => {
+        const is = b.fresh();
+        const brand = REALM_BRAND[ITERATOR_OBJECTS[family].brand];
+        return [
+          ...hasBrand(b, instr.args[0]!, brand, is),
+          b.branch(is, found(b, instr, family), other, result, CARRIER),
+        ];
+      },
+      none,
+    );
+  };
+
 const no: SlotArm = () => constant(false);
 
 /** By the name `HAS_SLOT_ENTRY` gives a slot: the test of a value of each kind. */
@@ -84,6 +105,17 @@ const promiseResult = (b: ObjectStaticBuilders, instr: Call, state: IrValueId): 
 
 /** By the name `SLOT_ENTRY` gives a slot: its value in a value of each kind. */
 const READS: SlotTable = {
+  /** (#9096) An iterator that goes on where the value is, so that it can be read to its end in place of the value. */
+  iteratorCopy: ofIterator((b, instr, family) => copyIterator(b, family, instr.args[0]!)),
+  /** An index in `ITERATION_KINDS`. */
+  iteratorKind: ofIterator((b, instr) => (result) => {
+    const [kind, number] = [b.fresh(), b.fresh()];
+    return [
+      iteratorKind(instr.args[0]!, kind),
+      { kind: "unary", op: "f64.convert_i32_s", rand: kind, result: number, resultType: F64 },
+      b.intrinsic(instr, "js.number.box", [number], result),
+    ];
+  }),
   /** A number of `PROMISE_STATE`. */
   promiseState: ofPromise(
     (b, instr, state) => (result) => [b.intrinsic(instr, "js.number.box", [state], result)],
