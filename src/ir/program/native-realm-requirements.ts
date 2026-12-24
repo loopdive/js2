@@ -983,6 +983,8 @@ function reachCompleteRows(uses: readonly Use[], held: Set<string>): readonly st
     if (row === undefined) continue;
     complete.push(id);
     for (const value of row.properties.flatMap(propertyFunctions)) held.add(value);
+    // A constructor's [[Prototype]] is a function the realm links to (%Function% of %GeneratorFunction%).
+    if (row.callable && row.prototype) held.add(row.prototype);
   }
   return complete;
 }

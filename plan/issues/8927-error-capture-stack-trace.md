@@ -56,6 +56,10 @@ Quality: no second source of the two properties, no copy of the property definit
 property. The header line now converts a `name` or `message` that is no string, for `stack` of an error too: before,
 `e.message = 5; e.stack` stopped the program.
 
+A program that lists the keys of an iterator's prototype failed to compile on main ("unsupported prototype role"; two rows
+of #8804's test): its realm held %GeneratorFunction% through `constructor`, but not %Function%, whose [[Prototype]] link
+that needs. `reachCompleteRows` now holds a listed constructor's [[Prototype]] too.
+
 Checks (2026-12-24, base ef4490b73): 805 byte-identity rows equal; 150 test262 files on the Prepared path, chosen for
 `stack`, Error and the own keys of built-ins, same verdict on both trees (105 pass); 121 review programs compared with Node.
 
