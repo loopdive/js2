@@ -19,6 +19,7 @@ import {
 } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { SHARED_OBJECT_OPERATION } from "./dynamic-object-operations.js";
 import { SHARED_ELEMENT_OPERATION } from "./typed-array-element-keys.js";
+import { SHARED_COLLECTION_FILL } from "./dynamic-shared-collection-fill.js";
 import { SHARED_MEMBER_ACCESS } from "./dynamic-shared-member-access.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, F64 } from "./dynamic-value-types.js";
@@ -146,6 +147,7 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   ...SHARED_OBJECT_OPERATION.functions,
   ...SHARED_ELEMENT_OPERATION.functions,
   ...SHARED_MEMBER_ACCESS.functions,
+  ...SHARED_COLLECTION_FILL.functions,
 ]);
 
 /** The shared conversion a helper symbol names, if it names one. ToNumber's slow arms answer a Number. */
