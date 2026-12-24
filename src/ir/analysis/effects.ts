@@ -444,16 +444,22 @@ export function verifyEmissionSchedule(
     return false;
   };
 
+  // (#8981) The earliest any effectful instruction from `b` on executes: once that is after `i`, no later one can
+  // precede it, so a long block in program order takes one look per instruction instead of one per pair.
+  const earliestFrom: number[] = new Array(effectful.length + 1);
+  earliestFrom[effectful.length] = Infinity;
+  for (let b = effectful.length - 1; b >= 0; b--)
+    earliestFrom[b] = Math.min(emissionIdx[effectful[b]!]!, earliestFrom[b + 1]!);
+
   for (let a = 0; a < effectful.length; a++) {
-    for (let b = a + 1; b < effectful.length; b++) {
-      const i = effectful[a]!;
+    const i = effectful[a]!;
+    const ei = emissionIdx[i]!;
+    const fi = effectsOf(instrs[i]!, cache);
+    for (let b = a + 1; earliestFrom[b]! <= ei; b++) {
       const k = effectful[b]!;
-      const fi = effectsOf(instrs[i]!, cache);
-      const fk = effectsOf(instrs[k]!, cache);
-      if (!effectsConflict(fi, fk)) continue;
-      const ei = emissionIdx[i]!;
       const ek = emissionIdx[k]!;
       if (ei < ek) continue; // program order preserved
+      if (!effectsConflict(fi, effectsOf(instrs[k]!, cache))) continue;
       if (ei === ek) {
         const r = instrs[i]!.result;
         if (r !== null && treeConsumes(k, r) && canRunInside(fi, instrs[k]!)) continue; // operand-before-consumer
