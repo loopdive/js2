@@ -16511,6 +16511,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/passes/fold-into-arms.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Move the complete fold-into-arms implementation into the clean ir-passes layer; the contract-only subroot does not complete src/ir/passes."
+    },
+    {
       "path": "src/ir/passes/forward-boxed-numbers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
