@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) Where the values of a file can go: into properties, and through calls into parameters and results.
-// `evaluation.mts` walks the code and reports each value here.
+// `evaluation.ts` walks the code and reports each value here.
 import type ts from "typescript";
-import { BuiltIns, type Machine, PROTOTYPE_OWNERS } from "./built-ins.mts";
-import { PROMISE } from "./built-ins/calls.mts";
-import { Functions } from "./functions.mts";
+import { BuiltIns, type Machine, PROTOTYPE_OWNERS } from "./built-ins.js";
+import { PROMISE } from "./built-ins/calls.js";
+import { Functions } from "./functions.js";
 import {
   isPrimitive,
   join,
@@ -21,7 +21,7 @@ import {
   STRING,
   type Type,
   UNDEFINED,
-} from "./known.mts";
+} from "./known.js";
 import {
   AbstractObject,
   ANY,
@@ -34,8 +34,8 @@ import {
   type Key,
   type Shape,
   SYMBOL,
-} from "./objects.mts";
-import { Outside } from "./outside.mts";
+} from "./objects.js";
+import { Outside } from "./outside.js";
 
 /** Methods that operators and built-ins call without the file spelling it. */
 const CALLED_UNSEEN: ReadonlySet<Key> = new Set([

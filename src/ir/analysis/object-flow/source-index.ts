@@ -3,12 +3,12 @@
 // (#8839) The names of a file: what is stored in them, and what code can reach them without spelling them. The file
 // counts as the whole program.
 import type ts from "typescript";
-import { isHoistedVar } from "../../../../src/ir/functions/function-hoisting.ts";
+import { isHoistedVar } from "../../functions/function-hoisting.js";
 import {
   type NamedVariableDeclaration,
   scriptVarReadsFollowInitializer,
-} from "../../../../src/ir/modules/module-binding-script-var.ts";
-import { annexBDeclaringRange, enclosingVarScope } from "../../../../src/shared/annexb-block-functions.ts";
+} from "../../modules/module-binding-script-var.js";
+import { annexBDeclaringRange, enclosingVarScope } from "../../../shared/annexb-block-functions.js";
 import {
   hasDynamicScope,
   type IdentifierWrite,
@@ -16,15 +16,15 @@ import {
   identifierWritesOf,
   isTypePosition,
   isStoreTarget,
-} from "../../../../src/shared/binding-writes.ts";
+} from "../../../shared/binding-writes.js";
 import {
   sourceMayWriteBindingUnseen,
   sourceMayWriteGlobalObject,
   sourceRunsDynamicCode,
-} from "../../../../src/shared/intrinsic-prototype-writes.ts";
-import { isStrictContext } from "../../../../src/shared/is-strict-function.ts";
-import { isVarDeclarationList } from "../../../../src/shared/var-declaration-lists.ts";
-import { ts as api } from "../../../../src/ts-api.ts";
+} from "../../../shared/intrinsic-prototype-writes.js";
+import { isStrictContext } from "../../../shared/is-strict-function.js";
+import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
+import { ts as api } from "../../../ts-api.js";
 
 export type FunctionNode = ts.FunctionLikeDeclaration;
 export type Binding = ts.VariableDeclaration | ts.ParameterDeclaration | ts.BindingElement;

@@ -2,9 +2,9 @@
 //
 // (#8839) Which operators give a boolean, and which give one of their operands.
 import type ts from "typescript";
-import { isComparisonResultOperator } from "../../../src/ir/analysis/operand-admissibility.ts";
-import { logicalAssignmentOperator, type ShortCircuitOperator } from "../../../src/ir/control-flow/logical-select.ts";
-import { ts as api } from "../../../src/ts-api.ts";
+import { isComparisonResultOperator } from "../operand-admissibility.js";
+import { logicalAssignmentOperator, type ShortCircuitOperator } from "../../control-flow/logical-select.js";
+import { ts as api } from "../../../ts-api.js";
 
 const { SyntaxKind } = api;
 

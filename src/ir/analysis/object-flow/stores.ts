@@ -2,11 +2,11 @@
 //
 // (#8869) Where an assignment or a declaration puts its value: into names, properties and the parts of patterns.
 import type ts from "typescript";
-import { skipOuterExpressions } from "../../../../src/shared/binding-writes.ts";
-import { ts as api } from "../../../../src/ts-api.ts";
-import type { Evaluation } from "./evaluation.mts";
-import { join, keep, type Known, only, UNDEFINED } from "./known.mts";
-import { Cell } from "./objects.mts";
+import { skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { ts as api } from "../../../ts-api.js";
+import type { Evaluation } from "./evaluation.js";
+import { join, keep, type Known, only, UNDEFINED } from "./known.js";
+import { Cell } from "./objects.js";
 
 export class Stores {
   /** The objects of every `with`. */
@@ -18,8 +18,10 @@ export class Stores {
   ) {}
 
   assign(target: ts.Expression | ts.BindingName, value: Known): void {
-    if (api.isObjectBindingPattern(target) || api.isArrayBindingPattern(target))
-      return this.#bindPattern(target, value);
+    if (api.isObjectBindingPattern(target) || api.isArrayBindingPattern(target)) {
+      this.#bindPattern(target, value);
+      return;
+    }
     if (!api.isExpression(target)) return;
     const node = skipOuterExpressions(target);
     if (api.isIdentifier(node)) this.bind(this.evaluation.symbolOf(node), node, value);

@@ -8,9 +8,9 @@
 // So an open value can be any object that was handed out. One object stands for all of them: what the file does to an
 // open value happens to it, and each object that was handed out has its properties too.
 import type ts from "typescript";
-import { join, type Known, NONE, OBJECT, objectsOf, only, open } from "./known.mts";
-import { AbstractObject, ANY, type Cell, SYMBOL } from "./objects.mts";
-import type { ProgramFlow } from "./program-flow.mts";
+import { join, type Known, NONE, OBJECT, objectsOf, only, open } from "./known.js";
+import { AbstractObject, ANY, type Cell, SYMBOL } from "./objects.js";
+import type { ProgramFlow } from "./program-flow.js";
 
 const fromOutside = (at: ts.Node): Known => open("value from outside the file", at);
 

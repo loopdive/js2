@@ -2,9 +2,9 @@
 //
 // (#8869) Walks the statements of the code that can run.
 import type ts from "typescript";
-import { ts as api } from "../../../../src/ts-api.ts";
-import type { Evaluation } from "./evaluation.mts";
-import { isPrimitive, join, type Known, STRING, UNDEFINED } from "./known.mts";
+import { ts as api } from "../../../ts-api.js";
+import type { Evaluation } from "./evaluation.js";
+import { isPrimitive, join, type Known, STRING, UNDEFINED } from "./known.js";
 
 /** Every key that `for … in` can give, with "0" for any index of a string, or undefined where the file does not spell them all. */
 function enumerated(value: Known): Set<string> | undefined {
@@ -100,7 +100,10 @@ export class Statements {
     const target = api.isVariableDeclarationList(node.initializer) ? node.initializer.declarations[0]?.name : undefined;
     const symbol = target && this.checker.getSymbolAtLocation(target);
     const keys = from.open || !symbol || !this.evaluation.names.isWrittenOnce(symbol) ? undefined : enumerated(from);
-    if (!keys) return this.statement(node.statement);
+    if (!keys) {
+      this.statement(node.statement);
+      return;
+    }
     for (const key of keys) {
       this.evaluation.constants.set(symbol!, key);
       this.statement(node.statement);

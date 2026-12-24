@@ -2,12 +2,12 @@
 //
 // (#8869) The functions and classes of a file: what evaluating one creates, and what its body does.
 import type ts from "typescript";
-import { isStrictContext } from "../../../../src/shared/is-strict-function.ts";
-import { ts as api } from "../../../../src/ts-api.ts";
-import type { Evaluation, Place } from "./evaluation.mts";
-import { join, type Known, NONE, OBJECT, objectsOf, only, UNDEFINED } from "./known.mts";
-import type { Key } from "./objects.mts";
-import { type FunctionNode, hasModifier, isFunction } from "./source-index.mts";
+import { isStrictContext } from "../../../shared/is-strict-function.js";
+import { ts as api } from "../../../ts-api.js";
+import type { Evaluation, Place } from "./evaluation.js";
+import { join, type Known, NONE, OBJECT, objectsOf, only, UNDEFINED } from "./known.js";
+import type { Key } from "./objects.js";
+import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
 
 /** `new Token(…)` gives a Token, where `Token` is a function or a variable that holds one. */
 function instanceName(fn: FunctionNode | ts.ClassLikeDeclaration): string {

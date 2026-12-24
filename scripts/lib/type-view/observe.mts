@@ -9,8 +9,8 @@ import { loweringTrace } from "../../../src/ir/lowering/lowering-trace.ts";
 import type { PreparedIrProgram } from "../../../src/ir/program/prepared-contracts.ts";
 import { ts as api } from "../../../src/ts-api.ts";
 import { type CheckerView, prepareProgram } from "../prepare-program.mts";
-import { OBJECT } from "./analysis/known.mts";
-import { isTruth, valueSources } from "./operators.mts";
+import { OBJECT } from "../../../src/ir/analysis/object-flow/known.ts";
+import { isTruth, valueSources } from "../../../src/ir/analysis/object-flow/operators.ts";
 
 /** A type name, or undefined where the IR holds the value as the general JavaScript value. */
 type HeldType = string | undefined;

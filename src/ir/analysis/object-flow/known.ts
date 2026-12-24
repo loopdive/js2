@@ -3,9 +3,9 @@
 // (#8839) What is known of a value: the types it can have, or why nothing is. The operators give the types of a result
 // from those of the operands.
 import type ts from "typescript";
-import type { ShortCircuitOperator } from "../../../../src/ir/control-flow/logical-select.ts";
-import { ts as api } from "../../../../src/ts-api.ts";
-import type { AbstractObject } from "./objects.mts";
+import type { ShortCircuitOperator } from "../../control-flow/logical-select.js";
+import { ts as api } from "../../../ts-api.js";
+import type { AbstractObject } from "./objects.js";
 
 /** Why nothing is known: the kind of value that is open, and the place it comes from. */
 export interface Open {

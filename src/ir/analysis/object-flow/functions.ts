@@ -2,9 +2,9 @@
 //
 // (#8869) The functions and classes of a file as objects, and what reaches each of them over all its calls.
 import type ts from "typescript";
-import { isStrictContext } from "../../../../src/shared/is-strict-function.ts";
-import { ts as api } from "../../../../src/ts-api.ts";
-import { fieldsFromTheStart, type Start } from "./constructor-fields.mts";
+import { isStrictContext } from "../../../shared/is-strict-function.js";
+import { ts as api } from "../../../ts-api.js";
+import { fieldsFromTheStart, type Start } from "./constructor-fields.js";
 import {
   isPrimitive,
   join,
@@ -17,10 +17,10 @@ import {
   only,
   open,
   STRING,
-} from "./known.mts";
-import { type AbstractObject, argument, type Arguments, argumentsFrom, type Cell, type Shape } from "./objects.mts";
-import type { ProgramFlow } from "./program-flow.mts";
-import { type FunctionNode, hasModifier } from "./source-index.mts";
+} from "./known.js";
+import { type AbstractObject, argument, type Arguments, argumentsFrom, type Cell, type Shape } from "./objects.js";
+import type { ProgramFlow } from "./program-flow.js";
+import { type FunctionNode, hasModifier } from "./source-index.js";
 
 /** What reaches one function, over all its calls. */
 export interface Activation {
@@ -116,14 +116,14 @@ export class Functions {
   }
 
   classObject(node: ts.ClassLikeDeclaration, name: string, parent: Known | undefined): AbstractObject {
-    const constructor = node.members.find(
+    const ctor = node.members.find(
       (member): member is ts.ConstructorDeclaration =>
         api.isConstructorDeclaration(member) && member.body !== undefined,
     );
     const construct = (self: Known, args: Arguments, at: ts.Node): Known => {
       this.enter(node, self, { listed: [] });
-      if (!parent) return constructor ? this.#run(constructor, self, args) : NONE;
-      const made = constructor ? this.#run(constructor, self, args) : this.constructParent(node, self, args, at);
+      if (!parent) return ctor ? this.#run(ctor, self, args) : NONE;
+      const made = ctor ? this.#run(ctor, self, args) : this.constructParent(node, self, args, at);
       return join(made, this.activation(node).result);
     };
     const shape = this.#functionShape;
@@ -134,7 +134,7 @@ export class Functions {
         call: () => NONE,
         construct,
         create: () => {
-          const { parameters, body } = constructor ?? {};
+          const { parameters, body } = ctor ?? {};
           const fields = node.members.filter(
             (member): member is ts.PropertyDeclaration =>
               api.isPropertyDeclaration(member) && !hasModifier(member, api.ModifierFlags.Static),

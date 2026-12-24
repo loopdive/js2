@@ -2,11 +2,11 @@
 //
 // (#8869) The values that the names of a file hold.
 import type ts from "typescript";
-import { ts as api } from "../../../../src/ts-api.ts";
-import { join, type Known, open, UNDEFINED } from "./known.mts";
-import type { Cell } from "./objects.mts";
-import type { ProgramFlow } from "./program-flow.mts";
-import { type indexSource, isBinding } from "./source-index.mts";
+import { ts as api } from "../../../ts-api.js";
+import { join, type Known, open, UNDEFINED } from "./known.js";
+import type { Cell } from "./objects.js";
+import type { ProgramFlow } from "./program-flow.js";
+import { type indexSource, isBinding } from "./source-index.js";
 
 export class Names {
   readonly #cells = new Map<ts.Symbol, Cell>();

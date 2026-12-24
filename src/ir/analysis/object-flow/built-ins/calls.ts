@@ -2,9 +2,9 @@
 //
 // (#8869) How the tables describe a function of the language, and what several of them share.
 import type ts from "typescript";
-import type { BuiltIns } from "../built-ins.mts";
-import { isPrimitive, join, type Known, objectsOf, only, open, openPart, UNDEFINED } from "../known.mts";
-import { argument, type Arguments } from "../objects.mts";
+import type { BuiltIns } from "../built-ins.js";
+import { isPrimitive, join, type Known, objectsOf, only, open, openPart, UNDEFINED } from "../known.js";
+import { argument, type Arguments } from "../objects.js";
 
 export interface Call {
   readonly self: Known;

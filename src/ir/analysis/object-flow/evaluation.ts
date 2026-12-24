@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8869) The value of each expression, which `program-flow.mts` gets to know.
+// (#8869) The value of each expression, which `program-flow.ts` gets to know.
 import type ts from "typescript";
-import { identifierValueSymbol, skipOuterExpressions } from "../../../../src/shared/binding-writes.ts";
-import { ts as api } from "../../../../src/ts-api.ts";
+import { identifierValueSymbol, skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { ts as api } from "../../../ts-api.js";
 import {
   add,
   arithmetic,
@@ -19,16 +19,16 @@ import {
   STRING,
   type Type,
   UNDEFINED,
-} from "./known.mts";
-import { type AbstractObject, ANY, type Arguments, Cell, INDEX, type Key, SYMBOL } from "./objects.mts";
-import { Definitions } from "./definitions.mts";
-import { Statements } from "./statements.mts";
-import { Stores } from "./stores.mts";
-import { isTruth, shortCircuitOperator } from "../operators.mts";
-import type { Names } from "./names.mts";
-import type { Activation } from "./functions.mts";
-import { ProgramFlow } from "./program-flow.mts";
-import { isBinding, isFunction } from "./source-index.mts";
+} from "./known.js";
+import { type AbstractObject, ANY, type Arguments, Cell, INDEX, type Key, SYMBOL } from "./objects.js";
+import { Definitions } from "./definitions.js";
+import { Statements } from "./statements.js";
+import { Stores } from "./stores.js";
+import { isTruth, shortCircuitOperator } from "./operators.js";
+import type { Names } from "./names.js";
+import type { Activation } from "./functions.js";
+import { ProgramFlow } from "./program-flow.js";
+import { isBinding, isFunction } from "./source-index.js";
 
 /** The code being walked. */
 export interface Place {

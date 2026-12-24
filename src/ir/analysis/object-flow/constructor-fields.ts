@@ -2,7 +2,7 @@
 //
 // (#8869) Which fields a constructor always gives its object.
 import type ts from "typescript";
-import { ts as api } from "../../../../src/ts-api.ts";
+import { ts as api } from "../../../ts-api.js";
 
 /** What runs on a new object, in order, for a class without a parent or a constructor function. */
 export interface Start {

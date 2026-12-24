@@ -2,7 +2,7 @@
 //
 // (#8869) The objects a file creates, one for each place that creates them, and what is stored in their properties.
 import type ts from "typescript";
-import { join, type Known, NONE, objectsOf, type Open, openPart, type Type, UNDEFINED } from "./known.mts";
+import { join, type Known, NONE, objectsOf, type Open, openPart, type Type, UNDEFINED } from "./known.js";
 
 /** Counts every value that arrives at a place it had not reached: the analysis is done when a round adds none. */
 export class Growth {
@@ -204,7 +204,10 @@ export class AbstractObject {
     this.#anyHandedOut?.read(key, run, found, NONE, seen);
     if (typeof key === "string" && this.#isAlways(key)) return;
     const inherent = typeof key === "string" ? this.shape.inherent?.(key) : undefined;
-    if (inherent) return found.add(inherent);
+    if (inherent) {
+      found.add(inherent);
+      return;
+    }
     for (const prototype of objectsOf(this.prototypes)) prototype.read(key, run, found, absent, seen);
     found.add(openPart(this.prototypes));
     found.add(absent);

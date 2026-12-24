@@ -1,22 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of Object, Reflect, Function and JSON give, store and call.
-import {
-  BOOLEAN,
-  join,
-  type Known,
-  NONE,
-  OBJECT,
-  objectsOf,
-  only,
-  open,
-  openPart,
-  present,
-  STRING,
-} from "../known.mts";
-import type { Machine } from "../built-ins.mts";
-import { type Accessor, ANY, argument, type Arguments, argumentsFrom, type Key } from "../objects.mts";
-import { asObject, type Call, first, type Row } from "./calls.mts";
+import { BOOLEAN, join, type Known, NONE, OBJECT, objectsOf, only, open, openPart, present, STRING } from "../known.js";
+import type { Machine } from "../built-ins.js";
+import { type Accessor, ANY, argument, type Arguments, argumentsFrom, type Key } from "../objects.js";
+import { asObject, type Call, first, type Row } from "./calls.js";
 
 /** Runs `row` for each key that the second argument can spell. */
 const forKeys = (call: Call, run: (key: Key) => void): void =>
