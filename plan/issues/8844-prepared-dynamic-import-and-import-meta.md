@@ -92,10 +92,16 @@ Prepared path, standalone, `scripts/ir-census/prepared-census.mts --harness real
 | 156 files of `language/module-code` and `language/import` | 30 | 66 | 66, the same files |
 | 150 control files outside the family | 139 | not measured | 139, the same files |
 
-What is left in the family is not `import()` itself: async function declarations as values and with a body that ends
-without `return` (#8401, #8330), async generators (#8386), exported classes (#7842), `Function` literals beside a module.
+Again on 2026-12-24, on this branch merged with main (`50c83a4bcd`), against a clean worktree of that main:
 
-After the fixes of the review below (2026-12-23) the first two lists were measured again: 286 and 66, the same files.
+| List | Main `ef4490b73e` | With this change |
+| --- | --- | --- |
+| the 502 files above | 43 | 429, none lost |
+| 156 files of `language/module-code` and `language/import` | 77 | 77, the same files |
+| 150 control files outside the family | 141 | 141, the same files |
+
+What is left in the family is mostly not `import()` itself: `Function` literals beside a module (20), JSON modules (15),
+an `await` as the operand of `import()`, `[[DefineOwnProperty]]` of a namespace that answers false.
 
 ## Review
 
