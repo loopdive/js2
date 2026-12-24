@@ -3,7 +3,7 @@
 // Explicit compatibility surface. Implementations live at their owning seams.
 export { lowerIrFunctionBody } from "./lower-generic.js";
 export { lowerIrTypeToValType } from "./lowering/value-types.js";
-export { bufferHasBrLabel, collectForOfBodyUses } from "./lowering/buffer-walks.js";
+export { bufferHasBrLabel, collectBufferUses } from "./lowering/buffer-walks.js";
 export { wasmValueTypeConverter, projectIrFunctionSignature, lowerIrFunctionToWasm } from "./backend/wasm-lowering.js";
 export { emitConstInstr } from "./backend/wasm-constants.js";
 export type {

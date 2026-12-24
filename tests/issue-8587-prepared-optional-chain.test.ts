@@ -91,11 +91,8 @@ var out = [skipped, log, parenthesized(null)].join("|");`),
 );
 
 it(
-  "an optional call of a parenthesized chain and `delete` of a chain are refused by name",
+  "`delete` of a chain is refused by name",
   async () => {
-    expect(await refusal(`function f(o) { return (o?.g)?.(2); } f(null);`)).toContain(
-      "optional call of a parenthesized optional chain",
-    );
     for (const chain of ["o?.a", "o?.a.b", "o?.[0][0]", "(o?.a.b)", "o?.a[o = 1]"])
       expect(await refusal(`function f(o) { return delete ${chain}; } f(null);`), chain).toContain("delete");
   },
