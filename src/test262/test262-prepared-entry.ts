@@ -8,7 +8,6 @@ import {
 } from "../compiler/realm-library-supply.js";
 import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
-import { numberParameters } from "../ir/functions/number-parameters.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import {
   multiFileScriptKind,
@@ -39,6 +38,7 @@ import {
 } from "../ir/eval/literal-dynamic-code.js";
 import { failResult } from "../compiler/output.js";
 import { normalizeScriptHtmlLikeComments } from "../compiler/html-like-comments.js";
+import { STANDALONE_SOURCE_ANALYSIS } from "../compiler/prepared-source-analysis.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 import { type UnsupportedCode, UnsupportedThrows } from "../ir/control-flow/unsupported-throws.js";
@@ -564,15 +564,9 @@ function present(
       {
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
-        // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
-        jsDocIsComment: standalone,
-        requireIsOrdinary: standalone,
-        // (#8886) An unannotated parameter is the dynamic value there, unless every call passes a number.
-        numberParameters: standalone ? numberParameters : undefined,
-        fixedWidthTypes: standalone,
         moduleGoal: options.moduleGoal || importable,
-        // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
-        platform: options.platform ?? (standalone ? "none" : undefined),
+        ...(standalone ? STANDALONE_SOURCE_ANALYSIS : {}),
+        ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
     );

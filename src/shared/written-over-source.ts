@@ -47,16 +47,14 @@ export function markWrittenOver(files: readonly ts.SourceFile[], byName: Readonl
   }
 }
 
-/** The text of `node` before its file was written over. A node that an edit brought in has the edit's text. */
-export function suppliedNodeText(node: ts.Node): string {
-  const file = node.getSourceFile();
+/** What `[start, end)` of `file` held before it was written over. A range that an edit brought in has the edit's text. */
+export function suppliedText(file: ts.SourceFile, start: number, end: number): string {
+  const written = file.text.slice(start, end);
   const made = writtenOver.get(file);
-  if (!made) return node.getText();
-  const start = placeBefore(made.edits, node.getStart(file));
-  const end = placeBefore(made.edits, node.end);
-  return start === undefined || end === undefined
-    ? node.getText().replace(NAME_MARKS, "$1")
-    : made.source.slice(start, end);
+  if (!made) return written;
+  const from = placeBefore(made.edits, start);
+  const to = placeBefore(made.edits, end);
+  return from === undefined || to === undefined ? written.replace(NAME_MARKS, "$1") : made.source.slice(from, to);
 }
 
 /** The place in the source that `at` in the written text had; undefined inside an edit's text. */

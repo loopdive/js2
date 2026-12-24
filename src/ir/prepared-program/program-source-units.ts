@@ -108,6 +108,8 @@ export interface SourceUnitLowering {
   readonly functionValues: ReturnType<NonNullable<IrFromAstResolver["moduleInitFunctionValues"]>>;
   readonly blockFunctionHomes: BlockFunctionHomes | undefined;
   readonly directCalls: ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan>;
+  /** (#8855) `receiverlessFunctions` of the direct calls. */
+  readonly receiverless: ReadonlySet<ts.Node>;
   readonly nativeFamily: NativeAsyncSourceFamilies | undefined;
   readonly nativeStringValues: boolean;
   readonly nativeStringOutput: boolean;
@@ -356,6 +358,11 @@ function lowerUnitOnce(
       : identity.declarationByUnitId.get(unit.id)!;
   if (!ts.isFunctionDeclaration(declaration) && !isClassMemberDeclaration(declaration))
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
+  if (lowering.receiverless.has(declaration) && !abortBodies?.has(declaration))
+    demoteToLegacy(
+      "type-resolution-unsupported",
+      `a direct call of ${unit.displayName} installs no receiver for its 'this'`,
+    );
   const sourceRoots = population ?? (initializer ? classInitializerCode(initializer) : declaration);
   const home = ts.isFunctionDeclaration(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
   Object.assign(resolver, prepareSourceBuiltinResolvers(lowering, sourceRoots));

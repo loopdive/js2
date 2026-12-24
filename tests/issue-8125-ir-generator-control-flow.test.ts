@@ -200,11 +200,11 @@ var out = all(g(1, 2, 3)) + all(d(undefined, 2)) + all(e()) + all(e(1, 2));`,
       // (#8139) A yield* over an array compiles now; issue-8128 pins the yield* that still refuses.
       const program = `var held = function* (x) { var s = typeof x; yield 1; yield s; };
 function* legalized(x) { yield [x, "q" + x].join(); }
-function* indexed(a) { yield arguments[0 + 0]; }
-var out = typeof held + typeof legalized + typeof indexed;`;
+function* rebound(a) { (arguments) = 1; yield arguments; }
+var out = typeof held + typeof legalized + typeof rebound;`;
       await agreesWithNode(program, true, runnerOptions());
       expect((await abortBodies(program, runnerOptions())).sort()).toEqual([
-        "indexed: ir/from-ast: a generator's arguments object (indexed)",
+        "rebound: ir/from-ast: arguments object beyond arguments.length (rebound)",
         // (#8137) `legalized` is held: the string its legalization computes fuses into its reader's helper. (#8595) So is
         // `held`: the frame holds its string's view.
       ]);

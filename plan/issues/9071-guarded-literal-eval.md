@@ -50,7 +50,15 @@ Quality: one module per concern; the analysis and writing steps of `withInlinedE
 Measured 2026-12-24 on the Prepared path against CI's run on main `cbb0964c`, together with #8958, #8995 and #9035:
 
 - Of the 222 ES5 files that still failed with those, 66 more pass; 156 of 8,987 are left.
-- Control: 2,046 test runs of every file that names `eval` or `Function` code, none of the passing ones lost.
+- Control: of the 3,086 files that name `eval` or `Function` code, 3,076 ran (the harness leaves out ten of
+  `staging/sm`). 775 newly pass with the four pieces together, none is lost.
+
+## Review
+
+A review with fresh context compared programs with Node. Corrected since: a replaced `eval` whose text declares a `var`
+aborts at the call, because the caller would keep the variable; `yield` and `for await` at the top of a text are refused,
+since the caller gives them another meaning; a script that starts with an eval call captures the original `eval` before it.
+`withInlinedEvals` is split by concern, and the test for a string statement is shared with the directive prologue.
 
 ## Left out
 

@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, expect, it, vi } from "vitest";
-import { compile, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -162,17 +161,24 @@ var out="";Object.prototype.x=3;var a={get x(){return super.x;},set y(v){super.z
   180000,
 );
 
-it.each(["super.x++", "super[k] += 1", "delete super.x", "super.m(...xs)"])(
-  "refuses unsupported super operation %s before emission",
-  async (operation) => {
-    const result = await compile(
-      `var o = { m(k, xs) { ${operation}; } }; o.m();`,
+// (#8901) The forms the shared reference lowerings add.
+it(
+  "updates, deletes, optionally calls and spreads a call through super",
+  () =>
+    agreesWithNode(
+      `
+var o = {
+  __proto__: { x: 1, m(...a) { return a.join("") + this.x; } },
+  up() { super.x++; super.x += 5; super.y ??= 7; return this.x + ":" + this.y; },
+  call(xs) { return super.m(...xs) + super.m?.(9) + super.none?.(9); },
+  del() { try { delete super.x; } catch (e) { return e instanceof ReferenceError; } },
+  assign() { [super.a, super["b"]] = [1, 2]; return this.a + this.b; },
+};
+var out = [o.up(), o.call([1, 2]), o.del(), o.assign()].join();
+`,
+      true,
       runnerOptions(),
-      undefined,
-      "refuse",
-    );
-    expect(requiredPreparedEmission(result)).toBeUndefined();
-    expect(result.errors.map(({ message }) => message)).toContain("unsupported object literal super reference");
-  },
+      freshRealmOut,
+    ),
   180000,
 );
