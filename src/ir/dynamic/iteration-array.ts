@@ -18,7 +18,7 @@ export interface IterationSteps {
   readonly value: (at: () => IrValueId) => IrValueId;
 }
 
-/** Collect values as own data properties, bypassing inherited index setters for both rest and spread. */
+/** Collect values as own data properties, bypassing inherited index setters for a rest element. */
 export function iterationArray(builder: IrFunctionBuilder) {
   const zero = builder.emitConst({ kind: "f64", value: 0 }, F64);
   const rest = builder.emitCall(irRuntimeFuncRef(ARRAY_LITERAL_HELPER), [zero], irDynamic())!;
@@ -38,10 +38,6 @@ export function iterationArray(builder: IrFunctionBuilder) {
     const one = builder.emitConst({ kind: "f64", value: 1 }, F64);
     builder.emitSlotWrite(count, builder.emitBinary("f64.add", builder.emitSlotRead(count), one, F64));
   };
-  const append = (value: IrValueId) => {
-    create(value);
-    advance();
-  };
   const consume = (steps: IterationSteps, from = 0) => {
     const position = () =>
       builder.emitBinary(
@@ -59,5 +55,5 @@ export function iterationArray(builder: IrFunctionBuilder) {
     const update = builder.collectBodyInstrs(advance);
     builder.emitForLoop({ cond, condValue, body, update, loopLabel: builder.freshLoopLabel() });
   };
-  return { array: rest, append, consume, length: () => builder.emitSlotRead(count) };
+  return { array: rest, consume };
 }
