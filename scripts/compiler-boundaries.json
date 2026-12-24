@@ -21379,6 +21379,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-string-code-point.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-string-repeat.ts",
       "state": "clean",
       "layer": "ir-program"
