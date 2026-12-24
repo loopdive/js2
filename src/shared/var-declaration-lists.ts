@@ -25,12 +25,7 @@ export function isAwaitUsingDeclarationList(list: ts.VariableDeclarationList): b
   return (list.flags & ts.NodeFlags.AwaitUsing) === ts.NodeFlags.AwaitUsing;
 }
 
-/** A `using` list, whose resources the end of its scope disposes; an `await using` list is none. */
-export function isUsingDeclarationList(list: ts.VariableDeclarationList): boolean {
-  return (list.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Using;
-}
-
-/** A resource list: `using` or `await using`. */
+/** A resource list, `using` or `await using`, whose resources the end of its scope disposes of. */
 export function isResourceDeclarationList(list: ts.VariableDeclarationList): boolean {
   return (list.flags & ts.NodeFlags.Using) !== 0;
 }

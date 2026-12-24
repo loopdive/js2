@@ -41,6 +41,7 @@ import {
   BIGINT_ARRAY_PROTOTYPE_ID,
   SHARED_BUFFER_CREATION,
   SHARED_BUFFER_CONTRACTS,
+  SHARED_BUFFER_RESIZE_CONTRACTS,
   TYPED_ARRAY_CONTRACTS,
   BUFFER_RESIZE_CONTRACTS,
   BUFFER_TRANSFER_CONTRACTS,
@@ -275,10 +276,11 @@ const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] =>
   );
 /**
  * The contracts that can raise each error beyond TypeError: (#7350 B3e) a RangeError's creation and (#7715) a match
- * past the VM's step budget; (#7699) a SyntaxError, a constructed RegExp's invalid flags or pattern.
+ * past the VM's step budget, whose VM a read of the flags holds too, though every match after it may abort; (#7699) a
+ * SyntaxError, a constructed RegExp's invalid flags or pattern.
  */
 const RAISING_FEATURES: Readonly<Record<RaisedErrorName, ReadonlySet<string>>> = {
-  RangeError: new Set(["js.object.create-range-error", ...REGEXP_MATCH_CONTRACTS]),
+  RangeError: new Set(["js.object.create-range-error", "js.object.regexp-global", ...REGEXP_MATCH_CONTRACTS]),
   SyntaxError: new Set(["js.object.construct-regexp"]),
 };
 /**
@@ -390,6 +392,14 @@ const ARRAY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.string-split",
   "js.object.regexp-split",
   "js.object.json-parse",
+]);
+/** (#8902) The contracts whose bodies read the kernel's own-key list. */
+export const OWN_KEY_WALKS: ReadonlySet<string> = new Set([
+  ...OWN_KEY_LIST_CONTRACTS,
+  "js.object.for-in-keys",
+  "js.object.set-integrity",
+  "js.object.test-integrity",
+  "js.object.descriptors-define",
 ]);
 const ARRAY_PROTOTYPE: PinnedPrototype = {
   name: "Array",
@@ -717,7 +727,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   },
   BUFFER_FAMILY,
   // (#8365) The shared buffers, with the buffers, whose carrier and views they use.
-  bufferFamily(SHARED_BUFFER_CREATION, SHARED_BUFFER_CONTRACTS, BUFFER_FAMILY),
+  bufferFamily(SHARED_BUFFER_CREATION, [...SHARED_BUFFER_CONTRACTS, ...SHARED_BUFFER_RESIZE_CONTRACTS], BUFFER_FAMILY),
   // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone, and (#8136) the rows held
   // with it (%Intl%'s services with their getters). (#8402) Math holds every member the realm calls natively, because a
   // key no use names (`Math[k]`, `Reflect.get(Math, k)`) may read any of them.
@@ -985,7 +995,7 @@ function reachCompleteRows(uses: readonly Use[], held: Set<string>): readonly st
     complete.push(id);
     for (const value of row.properties.flatMap(propertyFunctions)) held.add(value);
     // A constructor's [[Prototype]] is a function the realm links to (%Function% of %GeneratorFunction%).
-    if (row.callable && row.prototype) held.add(row.prototype);
+    if (row.callable && row.prototype && id !== FUNCTION_PROTOTYPE_ID) held.add(row.prototype);
   }
   return complete;
 }
