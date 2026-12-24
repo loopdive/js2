@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ts } from "../src/ts-api.js";
 import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
+import { createModuleExports } from "../src/ir/modules/module-export-resolution.js";
 import { programDynamicContracts } from "../src/ir/dynamic/source-dynamic-contracts.js";
 import { createIrSourceId } from "../src/ir/identity.js";
 import * as gc from "../src/codegen/index.js";
@@ -130,18 +131,8 @@ describe("#7354 Fa — function values on the Prepared path", () => {
     // (#7354 H2) A second store into the binding is a store into its home: tests/issue-7354-h2-*.test.ts.
     // Function objects: `arguments` and properties (slice C). (#7354 C2) `this` binds: tests/issue-7354-c2-this.test.ts.
     // (#7680) `arguments.length` in a function expression reads the call's count: tests/issue-7562-prepared-arguments.test.ts.
-    // A var that shares its name with a function declaration: its home does not hold the hoisted function, and a
-    // direct call of the name would bind the declaration and ignore the var's store (review round 2, N1).
-    ...[
-      "var f = function (a) { return 1; }; function f(a) { return 2; } f(0);",
-      "function f(a) { return 2; } var f = function (a) { return 1; }; f(0);",
-      "var f = 1; function f(a) { return 2; } f(0);",
-      "function f(a) { return 2; } var f = 1; function h() { return f(0); } h();",
-    ].map((program) => [
-      `a var sharing its name with a function declaration: ${program}`,
-      program,
-      "script var f shares its binding with a function declaration",
-    ]),
+    // (#8300) A top-level `var` sharing its name with a function declaration stores into the function's home:
+    // tests/issue-8300-script-function-bindings.test.ts.
     // Literals without the all-dynamic contract keep the annotated-closure rule.
     // (#7743) An arrow function in a var is a function value now: an agreement test below.
     // (#7354 F1) A closure returned as a dynamic result is a function value
@@ -164,6 +155,12 @@ describe("#7354 Fa — function values on the Prepared path", () => {
   // (#7743) An untyped arrow function stored in a var is called through its function value.
   it("calls an arrow function stored in a var", () => agreesWithNode("var f = (a) => a; var out = String(f(1));"));
 
+  // (#8383) A rest parameter binds a new Array of the arguments (tests/issue-8383-prepared-rest-parameters.test.ts).
+  it("calls a function expression with a rest parameter", () =>
+    agreesWithNode(
+      "var f = function (...a) { return a; }; f(); var out = [f().length, f(1, 2).join(), f(1) !== f(1), f.length].join('|');",
+    ));
+
   // (#7717) A sloppy closure's mapped arguments object aliases its written parameter.
   it("reads `arguments` aliasing a written parameter", () =>
     agreesWithNode("var f = function (a) { a = 2; return arguments[0]; }; var out = String(f(1)) + f(5, 6);"));
@@ -184,16 +181,16 @@ describe("#7354 Fa — function values on the Prepared path", () => {
   it("binds a sloppy function value's `this` without a receiver to the global object", () =>
     agreesWithNode("var f = function () { return this; }; var out = typeof f();"));
 
-  // (#8477) The nested declaration finds the constant, which its body's entry binds as a dynamic value: the call's
-  // result reaches the annotated `number` with no conversion the source wrote.
+  // The ABI join admits a closure only as a lifted closure body's `__self`: a nested function taking a captured
+  // closure as a parameter (annotated TypeScript, so it reaches the join) still needs a boundary producer.
   it(
-    "refuses an annotated declaration that calls a constant closure of the body around it",
+    "refuses a closure in a callable contract anywhere but a closure body's `__self`",
     async () => {
       const program =
         "function g(): number { const f = (a: number): number => a + 1; function inner(): number { return f(1); } " +
         "return inner(); } if (g() !== 2) throw 1;";
       expect(await refusal(program, "standalone", "test.ts")).toContain(
-        "a dynamic value flows into number without a conversion",
+        "promise/reference callable contracts require an explicit boundary producer",
       );
     },
     SLOW,
@@ -228,13 +225,12 @@ describe("#7354 Fa — the closure contracts", () => {
     };
     const program = ts.createProgram(names, { noLib: true, allowJs: true }, host);
     const files = names.map((name) => program.getSourceFile(name)!);
-    const contracts = programDynamicContracts(
-      { checker: program.getTypeChecker(), policy },
-      files,
-      new AllocSiteRegistry(),
-      files,
-      { numberFormatOwner: createIrSourceId({ kind: "entry", order: 0, sourceKey: names[0]! }) },
-    );
+    const checker = program.getTypeChecker();
+    const contracts = programDynamicContracts({ checker, policy }, files, new AllocSiteRegistry(), files, {
+      numberFormatOwner: createIrSourceId({ kind: "entry", order: 0, sourceKey: names[0]! }),
+      identity: { moduleInitUnitIdBySourceFile: new Map() },
+      moduleExports: createModuleExports(checker, files),
+    });
     const declarations: ts.VariableDeclaration[] = [];
     const visit = (node: ts.Node): void => {
       if (ts.isVariableDeclaration(node) && node.initializer && ts.isFunctionExpression(node.initializer))
@@ -264,8 +260,6 @@ describe("#7354 Fa — the closure contracts", () => {
   });
 
   it.each([
-    ["an async generator", "var f = async function* () {};"],
-    ["an async function", "var f = async function () {};"],
     // (#7354 O2) Inside an exported function (a typed program) the checker types a descriptor literal's closures,
     // nested ones included (`ownedByDescriptorLiteral`).
     [
@@ -281,7 +275,11 @@ describe("#7354 Fa — the closure contracts", () => {
     // (#7926) A default is evaluated in the body's entry, from the first one on; a pattern binds there.
     ["a parameter default", "var f = function (a = 1) {};", { defaultParamStart: 0 }],
     ["a pattern parameter", "var f = function ({ a }) {};", {}],
+    // (#8383) The entry makes a rest parameter's Array, and the function's `length` stops at it.
+    ["a rest parameter", "var f = function (...a) {};", { defaultParamStart: 0 }],
     ["(#8123) a sync generator expression", "var f = function* (a) {};", {}],
+    ["(#8333) an async function", "var f = async function (a) {};", {}],
+    ["(#8386) an async generator", "var f = async function* (a) {};", {}],
   ])("gives %s the all-dynamic signature", (_, source, defaults) => {
     const { resolver, f } = contractsOf([source]);
     expect(resolver.dynamicClosureSignature!(f.initializer as ts.FunctionExpression)).toEqual({
@@ -291,8 +289,11 @@ describe("#7354 Fa — the closure contracts", () => {
     });
   });
 
-  it("knows a top-level var written only by its declaration holds its closure", () => {
-    const { resolver, f } = contractsOf(["var f = function (a) { return a; }; f(1);"]);
+  it.each([
+    ["with a fixed parameter", "var f = function (a) { return a; }; f(1);"],
+    ["(#8383) with a rest parameter", "var f = function (...a) { return a; }; f(1);"],
+  ])("knows a top-level var written only by its declaration holds its closure %s", (_, source) => {
+    const { resolver, f } = contractsOf([source]);
     expect(resolver.staticFunctionValue!(f)).toBe(true);
   });
 
@@ -307,7 +308,6 @@ describe("#7354 Fa — the closure contracts", () => {
       ["var f = function (a) { return a; }; function w(o) { ({ f = 3 } = o); }"],
     ],
     ["in a program of two scripts", ["var f = function (a) { return a; };", "var k = 1;"]],
-    ["initialized with a literal without the contract", ["var f = async function* (a) { yield a; };"]],
     // (#7372 2a-3) An Annex B block function of the name writes the var when it is evaluated (§B.3.2.2).
     ["redeclared by a block-level function", ["var f = function (a) { return 1; }; { function f(a) { return 2; } }"]],
     // A top-level `this.f = ...` writes the Script global's `f`, so the var no longer holds its closure.

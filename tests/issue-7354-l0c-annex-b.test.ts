@@ -99,8 +99,7 @@ describe("#7354 L0c — vars reached outside their statement", () => {
 });
 
 // (#7554 review r1) A function the lowering never creates (it sits in a dead arm, after a `continue`, in a
-// non-matching case) leaves its var binding `undefined`; a cell whose only capturing closure is dead code has no
-// closure root, which the program refuses by name instead of throwing.
+// non-matching case) leaves its var binding `undefined`.
 describe("#7354 L0c — block functions in dead code", () => {
   it("reads the var binding of a function the lowering never creates", async () => {
     await agrees(
@@ -125,10 +124,10 @@ describe("#7354 L0c — block functions in dead code", () => {
     );
   });
 
-  it("keeps a cell whose capturing closure is dead code", async () => {
+  it("holds a cell whose capturing closure is dead code", async () => {
     await agrees(
-      "function t(){ if (false) { function g(){ x; } } var x = 1; return typeof x; }\n" +
-        "var out = t(); try { null.x; } catch (e) { out += e.name; }",
+      "function t(n){ if (false) { function g(){ x; } } var x = n; return typeof x + x; }\n" +
+        "var out = t(1) + t('a');",
     );
   });
 });

@@ -47,7 +47,7 @@ test that reads a binding of its own block read the outer one of the same name a
 ## Implementation Plan
 
 - **Which names** — `src/ir/functions/entry-lexicals.ts`, read from the syntax and the checker, no emission. The entry of
-  a Block or CaseBlock binds a `let` or `const` that a function declaration of the list names, or anything that stands
+  a Block or CaseBlock binds a `let` or `const` that an unannotated function declaration of the list names, or anything that stands
   before the declaration's end; in a CaseBlock also one that another clause names. It also says whether a use can
   come before the initialization. That is so for a function made before the declaration, except the one that is the whole
   initializer, and for a function declaration that code before the declaration may call, directly or through another one.
@@ -94,21 +94,38 @@ After the review of 2026-12-22, on main 7220feebbe merged in:
 - A `switch` on a value that is not a number or string and whose clauses hold a function
   (`switch (typeof 1) { case "number": function q() {} }`) has other bytes: the block is entered after the discriminant.
 
-After the review of 2026-12-23: a program that creates no closure (`function f() { let x = x + 1; return x; }`) was
-refused, because the physical plan asked for a closure root beside each cell. A cell's type does not depend on that
-root, so the check is gone; test262 programs did not show it, their harness holds closures. Left: where a cell's only
-closure is dead code and the program has no realm either, the presentation refuses the program (it was refused before).
-
 Still refused by name, each also without a hoisted function: a class in a function or block (#7842), a write to a
-`const`, `{ let k; }` below a `k` of the same function, and a
-generator whose frame would hold a cell.
+`const`, and `{ let k; }` below a `k` of the same function where a function names the inner one (#8528).
+
+After the merge of main 0077f74c1a (2026-12-23) a generator's frame holds these cells. Ten programs that keep one across
+a `yield` agree with node, the check for the declaration included. main's own rule for a block's name that hides an outer
+one (#8244) and this entry step run in one place, `enterBlock`: this branch had replaced the call that main's rule
+went into, and without it 51 of 122 programs with a shadowed name were lost.
+
+After the review of 9657aa738a (2026-12-23), four errors of this change and an older one:
+
+- A generator or async function that used a captured binding before its declaration got `undefined`, and its write went
+  through. The frame of its body received the binding's cell, but not the cell that says whether it is initialized. It
+  receives both now, and a use throws.
+- An annotated function (`function g(): number`) is made where it stands, not at entry, and took the typed value of a
+  declaration before it. The entry step had made that a dynamic cell, and the function was refused. The entry binds
+  only what an unannotated function names (`hasNoAnnotation`, the rule of the all-dynamic signature).
+- An annotated function that writes such a binding threw out of the compile. Closures, nested functions and calls now
+  pass and bind a capture in one place each (`captureArgument`, `bindCapture`); the function around it is
+  refused by name while it is lowered, and the rest of the program runs (a callable contract has no cell).
+- A program with such a binding and no closure at all was refused as a whole ("a mutable capture cell needs a closure
+  root"). The refusal had no reason left: cell types are reserved on their own. It is gone. A program that takes nothing
+  from the native runtime, not even a string, can still be refused, now with "nondefaultable reference widening …"
+  (`function t() { if (false) { function g() { x; } } var x = 1; return x; } if (t() !== 1) throw 1;`).
+  **Lost against main:** the same program with `let x = 1`, where main never saw the dead function's name. Not called, the
+  whole program is refused; with `return x;` in `g`, `t` aborts for a dynamic value that flows into a number.
+- **Older, on main too:** a call of an annotated nested function looked its captures up by name where the call stands.
+  `const a = x; function g(): number { return a; } { const a = 50; return g(); }` answered 50. The call passes the
+  binding that the function captured.
 
 Tests outside this issue's own file:
 
+- `tests/issue-7354-l0c-annex-b.test.ts`: the row that expected the closure-root refusal agrees with node.
+- `tests/issue-8137-ir-generator-yield-try.test.ts`: a generator that reads another clause's binding agrees with node.
 - `tests/issue-8489.test.ts` loses its row "refuses a closure made before the declaration"; the program agrees with
   node now, as a row of `tests/issue-8477.test.ts`. With main merged in, "a number that becomes a string" agrees too.
-- `tests/issue-7354-fa-function-values.test.ts`: an annotated declaration that calls a constant closure of the body
-  around it is still refused, with another reason. A second row of that file was red on main already: since #8143 a
-  script `var` is a property of an escaping global object, so its closure is not static. The row moves to the table of
-  refusals, in the same words as PR 8376. Three rows about a rest parameter are red on main since #8383: two go, one
-  names another literal without the contract.

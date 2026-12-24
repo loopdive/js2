@@ -18,6 +18,13 @@ const agrees = (what: string, ...bodies: readonly string[]) =>
   it(what, async () => printsAsNode(functions(bodies)), SLOW);
 
 agrees(
+  "a logical assignment to a shared local or parameter",
+  "let k = 0, m = 1, n; const g = () => [k, m, n].join(); k ||= 5; m &&= 7; n ??= 9; return g();",
+  "let k = 0; const h = () => (k ||= 3); h(); k &&= k + 1; return h() + k;",
+  "const g = () => a + ',' + b; a &&= 0; b ??= 5; return g();",
+);
+
+agrees(
   "a written `let` a closure reads",
   "let k = 1; const g = () => k; k = 2; return g();",
   "let k = 1; k = 2; const g = () => k; return g();",
@@ -161,4 +168,25 @@ it.each([
     expect((requiredPreparedAbortBodies(result) ?? []).some(({ detail }) => detail.includes(named))).toBe(true);
   },
   SLOW,
+);
+
+agrees(
+  "a shared local as an operand of a bitwise operator: both operands are evaluated before either becomes a number",
+  "let k = 1; const g = () => k; k = 6; let n = 0; for (let i = 0; i < 3; i++) { n = (n + g()) | 0; } return n;",
+  "let k = 1; const g = () => k; k = 7; let n = 0; for (let i = 0; i < 2; i++) { n = (g() >>> 1) | 0; } return n;",
+  "let k = 1; const log = []; const g = (v) => { log.push(v); return { valueOf() { log.push('v' + v); return v + k; } }; }; k = 2; let n = 0; for (let i = 0; i < 2; i++) { n = g(i) | g(8); } return n + log.join();",
+);
+
+agrees(
+  "a shared local on the right of `|=` over a counter",
+  "let k = 1; const g = () => k; k = 6; let r = 1; for (let i = 0; i < 3; i++) { r |= g(); r &= 14; } return r;",
+  "let r = 0; const g = () => ({ valueOf() { throw new TypeError('x'); } }); try { r |= g(); } catch (e) { return e.name + r; }",
+);
+
+agrees(
+  "a write that only throws, or does nothing, leaves the name what another closure reads (`storesBinding`)",
+  "class C { m() { try { C = 1; } catch (e) { return e.name; } } n() { return () => C === this.constructor; } } const c = new C(); return c.m() + c.n()();",
+  "const h = function self(n) { if (!n) return 'end'; const w = () => { self = 1; }; const r = () => self(0); w(); return r(); }; return h(1);",
+  "const h = function self(n) { 'use strict'; if (!n) return 'end'; const w = () => { try { self = 1; } catch (x) { return x.name; } }; const r = () => self(0); return w() + r(); }; return h(1);",
+  "const k = 1; const w = () => { k = 2; }; const r = () => k; let n = ''; try { w(); } catch (e) { n = e.name; } return n + r() + k;",
 );

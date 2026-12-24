@@ -6,13 +6,15 @@
  * chains (`dynamic-function-operations.ts`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { IR_CLOSURE_APPLY_ARGUMENTS, IR_CLOSURE_PUBLISH_CONSTRUCT } from "../core/closure-invocation-callables.js";
-import { closureCall, realmCall } from "./dynamic-realm-calls.js";
+import { callWithList, realmCall } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, article, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
-import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
+import { bindsFunctions, builtinMethodChain } from "./dynamic-builtin-methods.js";
+import { unwrapConstructor } from "./dynamic-bound-construction.js";
+import { builtinSuperTests } from "./dynamic-builtin-super.js";
 import {
   getPrototype,
+  ordinaryConstruct,
   throwing,
   whereConstructor,
   whereFunction,
@@ -22,9 +24,6 @@ import {
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
-
-/** The realm's `Object`, the one built-in parent whose [[Construct]] for a derived new.target is the new object. */
-const OBJECT_ID = "%Object%";
 
 const undefinedInto = (b: FunctionOperationBuilders, instr: IrInstr) => (r: IrValueId) =>
   b.intrinsic(instr, "js.value.undefined", [], r);
@@ -73,41 +72,55 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
 }
 
 /**
- * `__ir_super_construct(parent, receiver, arguments)`: Construct(parent, arguments, new.target) of a derived
- * constructor's `super(…)`, whose new object is `receiver`, the one its own [[Construct]] made from new.target's
- * `prototype` (OrdinaryCreateFromConstructor reads only that, and a class's `prototype` is fixed). A source parent's
- * body runs with `receiver` as `this` (after the record its class trampoline takes), and an object result replaces it;
- * `Object` answers `receiver` itself; any other built-in parent is the run-time abort. A parent that is no function
- * (a class that `extends null`) is a TypeError.
+ * `__ir_super_construct(parent, receiver, newTarget, arguments)`: Construct(parent, arguments, newTarget) of a derived
+ * constructor's `super(…)`. `receiver` is the object its own [[Construct]] made from newTarget's `prototype`, and no
+ * program code sees it: (#8471) each `super(…)` makes a new object with its [[Prototype]]. (#8470) A bound parent's
+ * construction is its target's, which also takes the place of a newTarget that is the bound parent (§10.4.1.2). A
+ * source parent's is `new`'s (`ordinaryConstruct`); a built-in the program names as a heritage makes its object
+ * (`dynamic-builtin-super.ts`), and any other built-in parent is the run-time abort. A parent that is no function (a
+ * class that `extends null`) is a TypeError.
  */
 export function superConstruct(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const f = b.functionOperations;
-  const [parent, receiver, list] = instr.args as readonly [IrValueId, IrValueId, IrValueId];
+  const [parent, receiver, newTarget, list] = instr.args as readonly [IrValueId, IrValueId, IrValueId, IrValueId];
   f.kinds.learn(instr.result!, f.objects);
-  const source: Arm = (r) => {
-    const answer = f.fresh();
-    const isObject = f.holds(instr, answer, f.objects);
+  const own = f.fresh();
+  f.kinds.learn(own, ["object"]);
+  const construct = (fn: IrValueId, args: IrValueId, target: IrValueId, prototype: IrValueId): Arm => {
+    const invoke = (callee: IrValueId, object: IrValueId, answer: IrValueId) =>
+      callWithList(callee, object)(args)(answer);
+    const builtin = builtinMethodChain(
+      f,
+      builtinSuperTests(b, { instr, parent: fn, prototype, list: args }),
+      (s) => f.abort(instr, "super() of a realm built-in constructor no class names as its heritage", s),
+      CARRIER,
+    );
+    const source = ordinaryConstruct(f, instr, fn, invoke, target, (r) => [carried(prototype, r)]);
+    return whereSourceClosure(f, fn, source, builtin);
+  };
+  const constructed: Arm = (r) => {
+    if (!bindsFunctions(b.program)) return construct(parent, list, newTarget, own)(r);
+    const walk = unwrapConstructor(f, instr, parent, { list, newTarget });
+    const args = walk.args!;
+    const [same, prototype] = [f.fresh(), f.fresh()];
     return [
-      closureCall(IR_CLOSURE_PUBLISH_CONSTRUCT, [parent, parent], null),
-      closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [parent, receiver, list], answer),
-      ...isObject.instrs,
+      ...walk.instrs,
+      f.intrinsic(instr, "js.value.strict_eq", [args.newTarget, newTarget], same),
       f.branch(
-        isObject.cond,
-        (s) => [carried(answer, s)],
-        (s) => [carried(receiver, s)],
-        r,
+        same,
+        (s) => [carried(own, s)],
+        (s) => getPrototype(f, args.newTarget, s),
+        prototype,
         CARRIER,
       ),
+      ...construct(walk.target, args.list, args.newTarget, prototype)(r),
     ];
   };
-  const builtin = builtinMethodChain(
-    f,
-    [() => identityTest(f, instr, OBJECT_ID, parent, (s) => [carried(receiver, s)])],
-    (s) => f.abort(instr, "super() of a realm built-in constructor other than Object", s),
-    CARRIER,
-  );
   const notConstructor = throwing(f, "Super constructor is not a constructor", undefinedInto(f, instr));
-  return whereFunction(f, instr, parent, whereSourceClosure(f, parent, source, builtin), notConstructor)(instr.result!);
+  return [
+    realmCall("js.object.get-prototype-of", [receiver], own),
+    ...whereFunction(f, instr, parent, constructed, notConstructor)(instr.result!),
+  ];
 }
 
 /**

@@ -8,6 +8,7 @@ import type { ValType } from "../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import { BLOCK_HEADER, JS_NULL, JS_STRING_WIDE, jsValue } from "../../shared/contracts/quickjs-layout.js";
 import type { DeclaredTypes } from "./declared-types.js";
+import type { FunctionTable } from "./function-table.js";
 import { align, type FieldLayout, HEADER_COUNT, HEADER_TYPE, type Layouts } from "./record-layout.js";
 
 /** A value in the carrier of its type: a bigint is an i64, any other a number. */
@@ -21,12 +22,14 @@ const FIRST_ADDRESS = 16;
 export class StaticImage {
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
+  readonly #functions: FunctionTable;
   #view = new DataView(new ArrayBuffer(1 << 16));
   #end = FIRST_ADDRESS;
 
-  constructor(types: DeclaredTypes, layouts: Layouts) {
+  constructor(types: DeclaredTypes, layouts: Layouts, functions: FunctionTable) {
     this.#types = types;
     this.#layouts = layouts;
+    this.#functions = functions;
   }
 
   /** The first address behind the image. */
@@ -53,8 +56,21 @@ export class StaticImage {
           stack.push({ type: { kind: instr.op.slice(0, 3) as "i32" | "i64" | "f32" | "f64" }, value: instr.value });
           break;
         case "object.null":
-          stack.push(this.#null(instr.type));
+          stack.push(
+            this.#null(instr.type === undefined ? { kind: "anyref" } : { kind: "ref_null", typeIdx: instr.type }),
+          );
           break;
+        case "value.null":
+          stack.push(this.#null({ kind: "externref" }));
+          break;
+        case "function.null":
+          stack.push(this.#null({ kind: "funcref" }));
+          break;
+        case "function.value": {
+          const { slot, type: typeIdx } = this.#functions.value(instr.function);
+          stack.push({ type: { kind: "ref", typeIdx }, value: slot });
+          break;
+        }
         case "record.new":
           stack.push(this.#record(instr.type, take(this.#types.record(instr.type).fields.length)));
           break;
@@ -68,8 +84,7 @@ export class StaticImage {
     return { type, value: this.#convert(stack.pop()!, type) };
   }
 
-  #null(typeIdx: number | undefined): Constant {
-    const type: ValType = typeIdx === undefined ? { kind: "anyref" } : { kind: "ref_null", typeIdx };
+  #null(type: ValType): Constant {
     return { type, value: this.#types.isValue(type) ? JS_NULL : 0 };
   }
 

@@ -2,20 +2,16 @@
 
 import { isBindingObjectName, pastBinding, type ObjectEnvironment } from "../lowering/object-environment.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import {
-  identifierValueSymbol,
-  isLexicalBindingWrite,
-  isNonReferenceName,
-  varDeclaratorWrittenNames,
-} from "../../shared/binding-writes.js";
+import { identifierValueSymbol, isNonReferenceName, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
 import { collectPatternBindingNames } from "../analysis/ast-scope.js";
 import type { Encoding } from "../analysis/encoding.js";
+import { storesBinding } from "../bindings/const-binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { asVal, irVal, irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy, type IrUnsupportedCode } from "../outcomes.js";
-import type { EntryCell } from "./entry-lexical-cells.js";
+import { bindInitializedCell, type EntryCell } from "./entry-lexical-cells.js";
 import { forStatementOf, sharedStorage, type LocalDeclaration, type SharedStorage } from "./shared-bindings.js";
 import { arrowInheritedBindings } from "./this-binding.js";
 
@@ -40,6 +36,13 @@ function refCellInnerType(type: IrType, cx: CaptureCellContext): IrType | undefi
   const scalar = asVal(type);
   if (scalar) return irVal(scalar);
   return type.kind === "dynamic" && onPreparedDynamicLane(cx.resolver) ? irDynamic() : undefined;
+}
+
+function requireCellInnerType(name: string, type: IrType, code: IrUnsupportedCode, cx: CaptureCellContext): IrType {
+  return (
+    refCellInnerType(type, cx) ??
+    demoteToLegacy(code, `ir/from-ast: mutable closure capture "${name}" must be a primitive (${cx.funcName})`)
+  );
 }
 
 /** What declaring a slot needs: the function's builder, and the resolver that names the carrier's storage. */
@@ -136,8 +139,7 @@ export function mutableCaptureCell(
 ): { value: IrValueId; type: Extract<IrType, { kind: "boxed" }> } {
   const live = cx.scope.get(name);
   if (live?.kind === "local" && live.type.kind !== "boxed" && !onPreparedDynamicLane(cx.resolver)) {
-    if (!refCellInnerType(live.type, cx))
-      demoteToLegacy(code, `ir/from-ast: mutable closure capture "${name}" must be a primitive (${cx.funcName})`);
+    requireCellInnerType(name, live.type, code, cx);
     bindCapturedLocal(name, cx);
   }
   const cell = bindingOf(name, cx);
@@ -161,7 +163,8 @@ type CapturingFunction =
   | ts.FunctionExpression
   | ts.MethodDeclaration
   | ts.GetAccessorDeclaration
-  | ts.SetAccessorDeclaration;
+  | ts.SetAccessorDeclaration
+  | ts.ConstructorDeclaration;
 
 /**
  * Conservatively collect writes in the function-like enclosing a lifted closure. (#8489) With the `captured` symbols of
@@ -207,7 +210,7 @@ function collectOuterWrites(
   };
   const visit = (node: ts.Node): void => {
     if (node === fn) return;
-    if (ts.isIdentifier(node) && isLexicalBindingWrite(node) && !ofAnother(node)) writes.add(node.text);
+    if (ts.isIdentifier(node) && storesBinding(node) && !ofAnother(node)) writes.add(node.text);
     for (const id of varDeclaratorWrittenNames(node)) if (declared.has(id.text)) writes.add(id.text);
     if (ts.isVariableDeclaration(node)) for (const n of collectPatternBindingNames(node.name)) declared.add(n);
     forEachChild(node, visit);
@@ -274,7 +277,7 @@ export function collectFreeBindings(
       if (symbol?.declarations?.some((declaration) => declaredInside(declaration, fn))) return;
       referenced.add(node.text);
       if (symbol) symbols.add(symbol);
-      if (isLexicalBindingWrite(node)) written.add(node.text);
+      if (storesBinding(node)) written.add(node.text);
     }
     const descendant =
       nested || ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node);
@@ -461,6 +464,49 @@ function validateExactCapturePlan(
   }
 }
 
+/**
+ * What a closure or a call of a nested function passes for `cap`, which {@link bindCapture} receives. The binding is the
+ * one the analysis found: at a call, the name may mean another one. Nobody writes a capture that is not mutable, and a
+ * mutable one that had no cell then gets it here (`mutableCaptureCell`).
+ */
+export function captureArgument(
+  cap: NestedCapture,
+  code: IrUnsupportedCode,
+  cx: CaptureCellContext,
+): { readonly value: IrValueId; readonly type: IrType } {
+  const type = cx.builder.typeOf(cap.outerValue);
+  return cap.mutable && type.kind !== "boxed"
+    ? mutableCaptureCell(cap.name, code, cx)
+    : { value: cap.outerValue, type };
+}
+
+/**
+ * The type in which a nested function receives `cap`. On the Prepared lane its parameters are a callable contract, which
+ * has no cell: the function that declares it is refused, and not the whole program.
+ */
+export function captureParameterType({ name, mutable, type }: NestedCapture, cx: CaptureCellContext): IrType {
+  if (!mutable) return type;
+  if (onPreparedDynamicLane(cx.resolver))
+    demoteToLegacy(
+      "body-shape-rejected",
+      `ir/from-ast: an annotated nested function shares the written "${name}" (${cx.funcName})`,
+    );
+  return { kind: "boxed", inner: requireCellInnerType(name, type, "body-shape-rejected", cx) };
+}
+
+/** Bind `cap`, received as `value`, in the scope of the function that captures it. */
+export function bindCapture(
+  cap: NestedCapture,
+  value: IrValueId,
+  type: IrType,
+  scope: Map<string, ScopeBinding>,
+): void {
+  if (cap.mappedParameter) scope.set(cap.name, { kind: "mappedParameter", cell: value, type: irDynamic() });
+  else if (cap.withField) scope.set(cap.name, { kind: "withField", receiver: value, ...cap.withField });
+  else if (cap.initialized) bindInitializedCell(cap.name, value, scope);
+  else scope.set(cap.name, { kind: "local", value, type });
+}
+
 /** Bind each captured field of a lifted closure before installing its own arguments binding. */
 export function lowerClosureCaptureBindings(
   captures: readonly NestedCapture[],
@@ -469,26 +515,8 @@ export function lowerClosureCaptureBindings(
   builder: IrFunctionBuilder,
   scope: Map<string, ScopeBinding>,
 ): void {
-  for (let i = 0; i < captures.length; i++) {
-    const cap = captures[i]!;
-    const fieldType = captureFieldTypes[i]!;
-    const v = builder.emitClosureCap(selfV, i, fieldType);
-    if (cap.mappedParameter) {
-      scope.set(cap.name, { kind: "mappedParameter", cell: v, type: { kind: "dynamic" } });
-    } else if (cap.withField) {
-      scope.set(cap.name, {
-        kind: "withField",
-        receiver: v,
-        name: cap.withField.name,
-        type: cap.withField.type,
-      });
-    } else if (cap.initialized) {
-      scope.set(cap.name, {
-        ...(scope.get(cap.name) as Extract<ScopeBinding, { kind: "local" }>),
-        entry: { initialized: v },
-      });
-    } else {
-      scope.set(cap.name, { kind: "local", value: v, type: fieldType });
-    }
-  }
+  captures.forEach((cap, index) => {
+    const type = captureFieldTypes[index]!;
+    bindCapture(cap, builder.emitClosureCap(selfV, index, type), type, scope);
+  });
 }

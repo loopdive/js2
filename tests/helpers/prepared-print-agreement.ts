@@ -20,7 +20,7 @@ async function nodeLines(body: string): Promise<string[]> {
 }
 
 /** The lines the Prepared program of `body` prints; its initializer drains the jobs. */
-async function preparedLines(body: string): Promise<string[]> {
+export async function preparedLines(body: string): Promise<string[]> {
   const result = await compileAfterRpc(PRINT + body, runnerOptions());
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   const exports = instantiatePreparedArtifact(result).instance.exports;
@@ -36,3 +36,16 @@ export async function printsAsNode(body: string): Promise<void> {
   expect(expected.length).toBeGreaterThan(1);
   expect(await preparedLines(body)).toEqual(expected);
 }
+
+/**
+ * A program's prelude: `ticks(n)` numbers `n` microtasks and `on` prints a promise's result with the number it falls in,
+ * so a missing or an extra await changes the output.
+ */
+export const TICKS = `var tick = 0;
+function ticks(n) { if (n) Promise.resolve().then(function () { tick++; ticks(n - 1); }); }
+function on(name, promise) {
+  promise.then(
+    function (r) { print(tick + " " + name + " " + (typeof r === "object" ? r.value + ":" + r.done : r)); },
+    function (e) { print(tick + " " + name + " threw " + (e && e.name ? e.name : e)); });
+}
+`;

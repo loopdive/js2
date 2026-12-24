@@ -230,7 +230,14 @@ if (!Object.isFrozen(array)) throw 2;`;
   );
   it(
     "does not freeze a partially materialized realm intrinsic",
-    () => aborts('Object.freeze(Object); var out = "";'),
+    () => aborts('Object.freeze(Array.prototype); var out = "";'),
+    SLOW,
+  );
+  it(
+    "freezes the constructor Object",
+    () =>
+      agrees(`Object.freeze(Object);
+var out = String(Object.isFrozen(Object)) + String(Object.isExtensible(Object)) + typeof Object.keys;`),
     SLOW,
   );
   it(
@@ -274,11 +281,11 @@ var out = f(1, 2);`),
     SLOW,
   );
   it(
-    "ends at the run-time abort for sort of a frozen array",
+    "throws a TypeError for sort of a frozen array and leaves it as it was",
     () =>
-      aborts(`var a = Object.freeze([2, 1]);
+      agrees(`var a = Object.freeze([2, 1]);
 var out = "";
-try { a.sort(); } catch (e) { out = String(e instanceof TypeError); }`),
+try { a.sort(); } catch (e) { out = String(e instanceof TypeError) + a[0] + a[1]; }`),
     SLOW,
   );
 });
@@ -344,10 +351,17 @@ var out = run();`,
       "a static written with a literal key on the global",
       'Object["defineProperty"] = function () { return "f"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
     ],
-    // (#7574 r2) A static's ToString is Function.prototype's, its source text, never the root's tag.
-    ["ToString of a static held as a value", "var c = Object.create;\nvar out = String(c);"],
-    ["a static held as a value concatenated", 'var c = Object.create;\nvar out = "" + c;'],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
+
+  // (#7574 r2) A static's ToString is Function.prototype's, its source text, never the root's tag. (#8631) The text has
+  // the NativeFunction form, in which node writes the name.
+  it(
+    "answers the source text of a static held as a value, also concatenated",
+    () =>
+      agrees(`var c = Object.create, native = /^function \\w*\\(\\) \\{ \\[native code\\] \\}$/;
+var out = String(native.test(String(c))) + String("" + c === String(c));`),
+    SLOW,
+  );
 
   it(
     "aborts a computed key off Object",

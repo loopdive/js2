@@ -956,7 +956,7 @@ export function isStatementPosition(parent: ts.Node, child: ts.Node): boolean {
 }
 
 /** Check if a node has the 'async' modifier. */
-export function hasAsyncModifier(node: ts.FunctionDeclaration): boolean {
+export function hasAsyncModifier(node: ts.FunctionDeclaration | ts.AccessorDeclaration): boolean {
   return node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false;
 }
 

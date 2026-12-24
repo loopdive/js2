@@ -60,6 +60,7 @@ import { coerceType, tryStructToString } from "./type-coercion.js";
 import { symbolWrapperToStringThrowArm } from "./symbol-to-primitive-arms.js"; // (#6651 H1)
 import { ensureObjectRuntime } from "./object-runtime.js";
 import { anyValuePayloadToNumberBody } from "./helpers/anyvalue-to-number.js"; // (#6998)
+import { NATIVE_FUNCTION_SOURCE } from "../shared/contracts/native-function-source.js";
 
 /**
  * The three coercion modes the backend dispatches over. Derived once from the
@@ -227,7 +228,7 @@ export function installCompiledClosureToStringArm(ctx: CodegenContext): void {
     { op: "any.convert_extern" },
     { op: "local.set", index: anyLocalIdx },
     ...buildClosureRefTestArms(ctx, anyLocalIdx, [
-      ...stringConstantExternrefInstrs(ctx, "function () { [native code] }"),
+      ...stringConstantExternrefInstrs(ctx, NATIVE_FUNCTION_SOURCE),
       { op: "return" },
     ]),
     ...toStringFn.body,

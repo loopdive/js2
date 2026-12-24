@@ -1,0 +1,72 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8634) The brands of the realm's objects: which internal slots an object has, kept in its flags word above the
+ * object flags (`OBJ_FLAG_*`, `BUILTIN_*_FLAG`), which stop at 0x400. `js.object.has-brand` tests one.
+ *
+ * A brand is a bit of its own or a number in the bits {@link BRAND_NUMBER_BITS}. An object has at most one numbered
+ * brand. A brand that is tested together with another (`anyBrand`) or inline on a hot path is a bit; a new one is
+ * otherwise a number, since few bits are left. Whoever sets or tests a brand need not know which it is.
+ */
+declare const KIND: unique symbol;
+export type BrandBit = number & { readonly [KIND]: "bit" };
+export type NumberedBrand = number & { readonly [KIND]: "number" };
+export type RealmBrand = BrandBit | NumberedBrand;
+
+const NUMBER_SHIFT = 25;
+/** The bits of the flags word that hold the number of a numbered brand, or 0. */
+export const BRAND_NUMBER_BITS = -1 << NUMBER_SHIFT;
+
+const LOWEST_BIT = 11;
+const LARGEST_NUMBER = 127;
+// A bit among the number's, or a number that does not fit, would be tested as another brand and never fail to compile.
+const inRange = (value: number, from: number, to: number): number => {
+  if (value < from || value > to)
+    throw new RangeError(`A realm brand's bit or number is ${value}, not ${from} to ${to}`);
+  return value;
+};
+export const bit = (index: number): BrandBit => (1 << inRange(index, LOWEST_BIT, NUMBER_SHIFT - 1)) as BrandBit;
+export const numbered = (number: number): NumberedBrand =>
+  (inRange(number, 1, LARGEST_NUMBER) << NUMBER_SHIFT) as NumberedBrand;
+
+export const REALM_BRAND = {
+  /** (#7354 G1) [[ErrorData]]. */
+  error: bit(11),
+  /** (#7352) An Array exotic object. */
+  array: bit(12),
+  arrayBuffer: bit(13),
+  regexp: bit(14),
+  date: bit(15),
+  dataView: bit(16),
+  typedArray: bit(17),
+  arguments: bit(18),
+  /** (#8038) A generator object's [[GeneratorState]] and frame (`realm-generator-bodies.ts`). */
+  generator: bit(19),
+  /**
+   * (#8038) A generator function, on its bag (`source-function-object-bodies.ts`): (#8130) its [[Prototype]] is
+   * %GeneratorFunction.prototype%.
+   */
+  generatorFunction: bit(20),
+  /** (#8365) A shared buffer, which no ArrayBuffer method takes. */
+  sharedArrayBuffer: bit(21),
+  /** (#8114) An array iterator's [[IteratedObject]], [[ArrayIteratorNextIndex]] and [[IterationKind]]. */
+  arrayIterator: numbered(1),
+  /** (#8126) A Map iterator's and a Set iterator's slots, as an array iterator's (`realm-iterator-bodies.ts`). */
+  mapIterator: numbered(2),
+  setIterator: numbered(3),
+  /** (#8129) A String iterator's slots: its string, the index of its next code point, no kind it reads. */
+  stringIterator: numbered(4),
+  /** (#7933) The keyed collections' slots ([[MapData]], …), each by its constructor's name. */
+  Map: numbered(5),
+  Set: numbered(6),
+  WeakMap: numbered(7),
+  WeakSet: numbered(8),
+  /** (#8386) An async generator object's record (`realm-generator-bodies.ts`), which no generator method accepts. */
+  asyncGenerator: numbered(9),
+} as const satisfies Readonly<Record<string, RealmBrand>>;
+
+/** The brand an object has where it has any of `brands`. Only bits can be tested together. */
+export const anyBrand = (...brands: readonly BrandBit[]): BrandBit =>
+  brands.reduce((any, brand) => any | brand, 0) as BrandBit;
+
+/** Whether `brand` is a number in {@link BRAND_NUMBER_BITS}, and so tested by its value, not by its bits. */
+export const isNumberedBrand = (brand: RealmBrand): brand is NumberedBrand => (brand & BRAND_NUMBER_BITS) !== 0;

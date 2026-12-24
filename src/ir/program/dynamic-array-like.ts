@@ -12,6 +12,7 @@ import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { DETACHED_BUFFER_MESSAGE, REALM_BRAND, isFamilyPrimitive } from "./builtin-prototype-keys.js";
 import { MEMBER_ACCESS_ARM, OBJECT_TAG, article, type CarrierKind, holdsFamily } from "./dynamic-value-kinds.js";
 import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-methods.js";
+import { primitiveBase } from "./dynamic-member-reads.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -104,6 +105,18 @@ export function arrayLikeObject(
     CARRIER,
   );
 }
+
+/**
+ * The object a `from` reads its elements off where `items`, of `kind`, has no iterator: {@link arrayLikeObject}, but for
+ * a primitive without a prototype the program can reach, whose object holds nothing: only the reads could see it. (A
+ * String's object holds its characters; a program that iterates one always holds String.prototype.)
+ */
+export const arrayLikeItems =
+  (b: ObjectStaticBuilders, instr: IrInstr, items: IrValueId, kind: CarrierKind, reader: string): Arm =>
+  (r) =>
+    MEMBER_ACCESS_ARM[kind] === "primitive" && primitiveBase(b.memberAccess, kind) === undefined
+      ? [realmCall("js.object.create-default", [], r)]
+      : arrayLikeObject(b, instr, items, [kind], reader, undefined, r);
 
 /**
  * What an algorithm Array.prototype shares with (#8070) %TypedArray.prototype% asks of its receiver: the receiver step
@@ -281,10 +294,17 @@ export function defineIndex(
   return [...indexKey(b, index, key), realmCall("js.object.define-data", [object, key, value, descriptor])];
 }
 
-/** (#8096) ArrayCreate(0) into `array`: the list a collecting algorithm fills with {@link createDataElement}. */
-export function emptyArray(b: ObjectStaticBuilders, array: IrValueId): IrInstr[] {
+/**
+ * (#8096) ArrayCreate(0) into `array`: the list a collecting algorithm fills with {@link createDataElement}, or with
+ * {@link appendAt} at the index slot `count`, which starts at 0.
+ */
+export function emptyArray(b: ObjectStaticBuilders, array: IrValueId, count?: number): IrInstr[] {
   const length = b.fresh();
-  return [numberConst(0, length), realmCall("js.object.create-array", [length], array)];
+  return [
+    numberConst(0, length),
+    realmCall("js.object.create-array", [length], array),
+    ...(count === undefined ? [] : [writeSlot(count, length)]),
+  ];
 }
 
 /**
@@ -378,6 +398,25 @@ export function copyPresent(
         ...defineIndex(b, target, at, value, descriptor),
       ];
     }),
+  ];
+}
+
+/**
+ * pop and (#8512) shift of a realm array whose elements the realm proves to be plain own data: `remove` answers the
+ * removed value, or `null` before any change, where `ordinary` runs the specified steps.
+ */
+export function unlessRemovedByRealm(
+  b: ObjectStaticBuilders,
+  call: InPlaceCall,
+  remove: "js.object.try-array-pop" | "js.object.try-array-shift",
+  ordinary: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const [removed, missed] = [b.fresh(), b.fresh()];
+  return [
+    realmCall(remove, [call.receiver], removed),
+    { kind: "unary", op: "ref.is_null", rand: removed, result: missed, resultType: BOOLEAN },
+    b.branch(missed, ordinary, (r) => [carried(removed, r)], result, CARRIER),
   ];
 }
 

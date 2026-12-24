@@ -427,7 +427,7 @@ callee's first statement and read it after the trap). Binary-patching the
 
 Other emitters that pass a non-empty block type to `buildStandardTryTable` /
 `buildTargetTaggedTry` are suspect; grep for them before assuming a lane is
-clean (`src/ir/backend/wasmgc-emitter.ts` passes a variable block type).
+clean (`src/ir/backend/neutral-emitter.ts` passes a variable block type).
 
 ## Verification floor (every issue, before `status: done`)
 

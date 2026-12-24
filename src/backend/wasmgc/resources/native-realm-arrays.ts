@@ -22,7 +22,11 @@ import {
   type RealmArrayOperands,
 } from "../../../runtime/wasmgc/values/realm-array-bodies.js";
 import type { PartialOwnKeyReceiver } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
-import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
+import {
+  heldPrototype,
+  nativeBuiltinFunctionOperands,
+  type NativeBuiltinFunctionReservations,
+} from "./native-builtin-functions.js";
 import type { NativeValueReservations } from "./native-values.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import {
@@ -121,14 +125,6 @@ export const realmRangeError =
         ]
       : builtinTypeError(d, d.text(message));
 
-export function nativeArrayPrototypeGlobal(
-  objects: ReturnType<typeof nativeBuiltinFunctionOperands>["objects"],
-): number {
-  const prototype = objects.find(({ id }) => id === "%Array.prototype%");
-  if (!prototype) throw new Error("native realm arrays: the realm holds no %Array.prototype%");
-  return prototype.global;
-}
-
 export function fillNativeRealmArrays(
   tx: PhysicalModuleReservations,
   arrays: NativeRealmArrays,
@@ -148,7 +144,7 @@ export function fillNativeRealmArrays(
     entryTypeIdx: d.entryTypeIdx,
     mapTypeIdx: d.mapTypeIdx,
     boxedBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
-    readPrototype: readBuiltinRealmGlobal(d, nativeArrayPrototypeGlobal(d.objects)),
+    readPrototype: readBuiltinRealmGlobal(d, heldPrototype(d.objects, "%Array.prototype%")),
     createWithPrototype: d.createWithPrototype,
     findOwn: d.findOrdinary,
     deleteOwn: kernel.functions.deleteOwn.handle,
@@ -226,12 +222,13 @@ type Requests = NativeBuiltinFunctionReservations["requests"];
 const OWN_KEY_LIST_PARTIALS: Readonly<Record<OwnKeyListContract, (requests: Requests) => readonly string[]>> = {
   "js.object.own-names": (requests) => requests.partialOwnNames,
   "js.object.own-enumerable-names": () => [],
+  "js.object.own-symbols": (requests) => requests.partialOwnKeys,
   "js.object.own-keys": (requests) => requests.partialOwnKeys,
 };
 
 /**
- * The body of an own-key list `contract` (`OWN_KEY_LISTS`): every own string key, or (#7710) the enumerable ones
- * alone, or (#8005) every own key. Materialize keys only for receivers with a complete own key table.
+ * The body of an own-key list `contract` (`OWN_KEY_LISTS`), whose keys are of the kind its row names. Materialize keys
+ * only for receivers with a complete own key table.
  */
 export function nativeRealmOwnKeyListDefinition(
   tx: PhysicalModuleReservations,

@@ -42,6 +42,11 @@ export function bindEntryLexicals(statements: readonly ts.Statement[], cx: Captu
     });
 }
 
+/** Bind the cell that says whether `name`'s binding in `scope`, a cell of an enclosing function, is initialized. */
+export function bindInitializedCell(name: string, initialized: IrValueId, scope: Map<string, ScopeBinding>): void {
+  scope.set(name, { ...(scope.get(name) as CellBinding), entry: { initialized } });
+}
+
 /** Initialize `declaration`'s binding with `value` where its block's entry made it; answers whether it did. */
 export function initializeEntryLexical(
   declaration: ts.VariableDeclaration | ts.BindingElement,

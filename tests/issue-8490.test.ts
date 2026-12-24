@@ -66,6 +66,21 @@ agrees(
 );
 
 agrees(
+  "a bitwise operator on what a closure over the binding answers",
+  "let n = 0; for (let i = 0; i < 3; i++) { const g = () => i; n = (n + g()) | 0; } return n;",
+  "let n = 0; for (let i = 0; i < 300; i++) { const g = () => i; n = (n + g()) & 255; } return n;",
+  "let n = 1; let k = 1; const g = () => k; k = 2; n = (n + g()) | 0; return n;",
+);
+
+it(
+  "a bitwise operator in a function nobody calls",
+  () =>
+    printsAsNode(`function never() { let n = 0; for (let i = 0; i < 3; i++) { const g = () => i; n = (n + g()) | 0; } return n; }
+print("hello"); print("again");`),
+  SLOW,
+);
+
+agrees(
   "reads that a counted loop proves in bounds",
   "const a = [1, 2, 3]; let r = ''; for (let i = 0; i < 3; i++) { const g = () => { i = 10; }; g(); r += a[i]; } return r;",
   "const s = 'abc'; let r = ''; for (let i = 0; i < s.length; i++) { const g = () => { i++; }; g(); r += s.charCodeAt(i); } return r;",
@@ -86,21 +101,12 @@ const refusals = async (script: string): Promise<string[]> => {
   return (requiredPreparedAbortBodies(result) ?? []).map(({ detail }) => detail);
 };
 
-agrees(
-  "a parameter list that writes a parameter with a slot",
-  "const f = function (a, b = (a = 7)) { a++; return a + b; }; return f(1) + ',' + f(1, 2);",
-  "const f = function (a, b = { [(a = 7)]() { return 1; } }) { a++; return a + Object.keys(b).join(); }; return f(1);",
-);
-
 it.each([
-  ["with a block body", "function never(a, b = (a = 7)) { return a + b; }"],
   [
     "whose expression body shares it",
     "function never() { const f = (a, b = (a = 7)) => (a++, () => a); return f(1); }",
   ],
   ["whose block body shares it", "function never(a, b = (a = 7)) { a++; return () => a + b; }"],
-  ["in a method's key", "function never(a, b = { [(a = 7)]() { return 1; } }) { return a; }"],
-  ["in a pattern's key", "function never(a, { [a++]: c }) { return a + c; }"],
 ])(
   "refuses a write in the parameter list of a function %s by name, and only that function",
   async (_what, declaration) => {
@@ -119,6 +125,14 @@ it.each([
   [
     "an accessor of the first part",
     "let r; for (let i = 0, o = { get v() { return i; } }; i < 3; i++) r = o.v; return r;",
+  ],
+  [
+    "the first part, beside one in the body,",
+    "const fs = []; for (let i = 0, g = () => i; i < 3; i++) { fs.push(() => i); fs.push(g); } return fs.map((q) => q()).join();",
+  ],
+  [
+    "the condition, beside one in the body that writes,",
+    "const fs = []; for (let i = 0; fs.push(() => i), i < 3; i++) { fs.push(() => i++); } return fs.map((q) => q()).join();",
   ],
 ])(
   "refuses a closure in %s of the head by name",

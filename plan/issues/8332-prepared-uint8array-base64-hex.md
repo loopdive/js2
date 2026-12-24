@@ -4,7 +4,7 @@ title: "Prepared: Uint8Array to and from base64 and hex (ES2026)"
 status: done
 completed: 2026-12-21
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 priority: medium
 horizon: m
 feasibility: hard
@@ -209,3 +209,9 @@ to 309 bytes, and `slice(1)` differs in one byte at the same size.
 
 Run `fin1` (2026-12-22, eeafb41dff, main ecf91d16e1 merged, pool size 1): 64 of 68 pass in one run. The other four are
 the two `ignores-receiver.js` and the two `receiver-not-uint8array.js` named under Result.
+
+### Follow-up after the merge (2026-12-22)
+
+`dynamic-uint8-array-text.ts` imported the alphabets and the `lastChunkHandling` modes from the runtime catalog, one
+more value import from `src/ir` to `src/runtime` (22 → 23 in `check:import-cycles`). They are data that the IR and the
+realm bodies share, so they moved to `src/shared/contracts/uint8-array-text.ts`; both sides read them there.

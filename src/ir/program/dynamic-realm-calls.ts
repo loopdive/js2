@@ -8,6 +8,7 @@
  * RangeError's and SyntaxError's siblings), and a realm constructor's call without `new` ({@link requiresNew}), and
  * (#8071) the catch of what a call throws ({@link attempt}).
  */
+import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import {
   MATH_ID,
@@ -16,6 +17,7 @@ import {
   realmIntrinsicSelector,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
+import type { SharedFunction } from "./to-primitive-variants.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,
@@ -74,10 +76,29 @@ export const closureCall = (
   resultType,
 });
 
+/** Call(`fn`, `thisArg`, the dispatcher's argument `list`) into `result`. */
+export const callWithList =
+  (fn: IrValueId, thisArg: IrValueId) =>
+  (list: IrValueId): Arm =>
+  (r) => [closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [fn, thisArg, list], r)];
+
 /**
- * (#7931) Call(`callee`, `self`, `args`) of a built-in method's callback into `result`. A program without function
- * values has no closure dispatcher, so the callback can only be a built-in: `method`'s abort.
+ * A built-in method's callback `call`, in a program with function values. One without has no closure dispatcher, so
+ * the callback can only be a built-in: `method`'s abort.
  */
+function dispatchedCallback(
+  b: Pick<ObjectStaticBuilders, "program" | "abort">,
+  instr: IrInstr,
+  method: string,
+  result: IrValueId,
+  call: Arm,
+): IrInstr[] {
+  return b.program.objects.functions
+    ? call(result)
+    : b.abort(instr, `${method} callback requires the realm's function dispatcher`, result);
+}
+
+/** (#7931) Call(`callee`, `self`, `args`) of a built-in method's callback into `result` ({@link dispatchedCallback}). */
 export function callbackCall(
   b: Pick<ObjectStaticBuilders, "program" | "abort">,
   instr: IrInstr,
@@ -87,10 +108,29 @@ export function callbackCall(
   args: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {
-  if (!b.program.objects.functions)
-    return b.abort(instr, `${method} callback requires the realm's function dispatcher`, result);
   const target = irClosureMethodReference(args.length);
-  return [{ kind: "call", target, args: [self, callee, ...args], result, resultType: CARRIER }];
+  return dispatchedCallback(b, instr, method, result, (r) => [
+    { kind: "call", target, args: [self, callee, ...args], result: r, resultType: CARRIER },
+  ]);
+}
+
+/**
+ * (#8347) {@link callbackCall} over the dispatcher's argument list `listOf` builds: a callback taking a run-time
+ * number of arguments. The list is the dispatcher's, so it is built only where the dispatcher runs.
+ */
+export function callbackCallWithList(
+  b: Pick<ObjectStaticBuilders, "program" | "abort" | "fresh">,
+  instr: IrInstr,
+  method: string,
+  callee: IrValueId,
+  self: IrValueId,
+  listOf: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  return dispatchedCallback(b, instr, method, result, (r) => {
+    const list = b.fresh();
+    return [...listOf(list), ...callWithList(callee, self)(list)(r)];
+  });
 }
 
 /** The operand `value` of a built-in's call, or `undefined` where the call passes none. */
@@ -174,7 +214,7 @@ export function callSpliced(
   return [
     numberConst(from, start),
     closureCall(IR_CLOSURE_ARGUMENTS, [head, start, tail], list),
-    closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [callee, thisArg, list], result),
+    ...callWithList(callee, thisArg)(list)(result),
   ];
 }
 
@@ -193,16 +233,18 @@ export function namedKey(b: Pick<ChainBuilders, "fresh" | "text">, name: string)
 
 /**
  * OrdinaryObjectCreate(%Object.prototype%) into `result`, then CreateDataProperty of each of `properties` in order:
- * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`.
+ * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`. (#8686) With `create-null`, an
+ * object whose properties nothing inherited joins: a property descriptor.
  */
 export function dataObject(
   b: Pick<ChainBuilders, "fresh" | "text">,
   properties: readonly (readonly [name: string, value: IrValueId])[],
   result: IrValueId,
+  create: "js.object.create-default" | "js.object.create-null" = "js.object.create-default",
 ): IrInstr[] {
   const word = b.fresh();
   return [
-    realmCall("js.object.create-default", [], result),
+    realmCall(create, [], result),
     numberConst(FULL_DATA_DESCRIPTOR, word),
     ...properties.flatMap(([name, value]) => {
       const { key, instrs } = namedKey(b, name);
@@ -268,6 +310,9 @@ export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
   instr.target.binding.kind === "runtime" &&
   instr.target.binding.symbol === ARRAY_LITERAL_HELPER;
 
+/** (#8335) The front end's helper symbol for a BigInt literal (`bigint-literal.ts`). */
+export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";
+
 /**
  * (#8159) The front end's helper symbols for a class element's computed key (`class-values.ts`): ToPropertyKey of the
  * key's value, a carrier, and SetFunctionName's name of that property key, a native string.
@@ -276,6 +321,11 @@ export const PROPERTY_KEY_HELPER = "__ir_property_key";
 export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
 /** (#8462) The front end's helper symbol of an object literal's `__proto__: value` (`dynamic-literal-prototype.ts`). */
 export const LITERAL_PROTOTYPE_HELPER = "__ir_literal_prototype";
+/**
+ * The front end's helper symbol for a computed key an object pattern evaluates (`dynamic-binding-pattern.ts`): the
+ * observable half of ToPropertyKey, an object's conversion, with a primitive left as it is (`dynamicEvaluatedKey`).
+ */
+export const EVALUATED_KEY_HELPER = "__ir_evaluated_key";
 /**
  * (#8167) The front end's helper symbols of a derived class (`dynamic-class-heritage.ts`): its heritage's checks and
  * its `prototype`'s link (`class-values.ts`), the parent's [[Construct]] of `super(…)` and the check of a derived
@@ -289,6 +339,14 @@ export const DERIVED_RESULT_HELPER = "__ir_derived_result";
  * argument vector's arguments from an index on (`dynamic-array-like.ts`).
  */
 export const ARGUMENT_ARRAY_HELPER = "__ir_argument_array";
+
+/**
+ * The front end's helper symbols of CopyDataProperties (`copy-data-properties.ts`, an object spread or an object rest
+ * element): the object it reads for a source, or `undefined` where the source has nothing to copy
+ * (`dynamicCopySource`), and that answer's own keys as a realm array (`dynamicCopySourceKeys`).
+ */
+export const COPY_SOURCE_HELPER = "__ir_copy_source";
+export const COPY_SOURCE_KEYS_HELPER = "__ir_copy_source_keys";
 
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
@@ -321,9 +379,25 @@ export function unlessUndefined(
 /**
  * (#7557) The front end's helper symbol for the realm's built-in caller's body (`realm-builtin-caller.ts`): its
  * operands are the built-in, the call's `this` and the argument vector; the legalization writes the built-ins'
- * algorithms (`dynamic-builtin-call.ts`).
+ * identity ladder (`dynamic-builtin-call.ts`).
  */
 export const REALM_BUILTIN_CALL_HELPER = "__ir_realm_builtin_call";
+export const BUILTIN_CALL_PARAMETERS = ["callee", "receiver", "args"] as const;
+
+/**
+ * (#8455) The helper symbol of the shared function that answers a call of a held built-in with the caller's operands
+ * (`src/ir/objects/shared-functions.ts`), so the caller's body holds the identity tests and no algorithm. `key` names
+ * the algorithm alone, never what else the program holds: a program image is linked by it (#8374).
+ */
+const BUILTIN_FUNCTION_HELPER = "__ir_realm_builtin:";
+export const builtinFunctionHelper = (key: string): string => BUILTIN_FUNCTION_HELPER + key;
+export const builtinOfHelper = (symbol: string): string | undefined =>
+  symbol.startsWith(BUILTIN_FUNCTION_HELPER) ? symbol.slice(BUILTIN_FUNCTION_HELPER.length) : undefined;
+
+export const sharedBuiltinFunction = (symbol: string): SharedFunction | undefined => {
+  const key = builtinOfHelper(symbol);
+  return key === undefined ? undefined : { name: `__realm_builtin:${key}`, parameters: BUILTIN_CALL_PARAMETERS };
+};
 
 /**
  * (#8071) The front end's helper symbol the initializer of a program holding promises ends with: the legalization
@@ -404,6 +478,10 @@ function realmErrorThen(
 /** A TypeError with `message` ({@link realmError}). */
 export const typeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
   realmError(b, REALM_TYPE_ERROR, message);
+
+/** A RangeError with `message` ({@link realmError}). */
+export const rangeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
+  realmError(b, REALM_RANGE_ERROR, message);
 
 /** {@link typeError}, then `answer`. */
 export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: IrInstr): IrInstr[] =>
@@ -500,6 +578,14 @@ export function accessFunctionArguments(
     b.branch(owns, (r) => abort("a function's own arguments object", r), ordinary, result, resultType),
   ];
 }
+
+/** (#8634) Whether (a boolean) the ordinary object `value` has the realm brand `brand`, into `result`. */
+export const hasBrand = (
+  b: Pick<ChainBuilders, "selectorCall">,
+  value: IrValueId,
+  brand: RealmBrand,
+  result: IrValueId,
+): IrInstr[] => b.selectorCall("js.object.has-brand", [value], brand, result);
 
 type StringObjectBuilders = Pick<ChainBuilders, "fresh" | "selectorCall" | "intrinsic">;
 

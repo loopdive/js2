@@ -5,6 +5,7 @@
 // as node does.
 import { afterEach, expect, it, vi } from "vitest";
 import { entryLexicals } from "../src/ir/functions/entry-lexicals.js";
+import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
 import { ts } from "../src/ts-api.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
@@ -48,7 +49,9 @@ agrees(
   "a use before the declaration is a ReferenceError, and none after it",
   "let r = ''; try { r += g(); } catch (e) { r += e.name; } const k = 1; function g() { return k; } return r + g();",
   "let r = ''; try { g(); } catch (e) { r = e.name; } let k = 1; function g() { k = 2; } g(); return r + k;",
+  "let r = ''; try { k = 2; } catch (e) { r = e.name; } try { k += 2; } catch (e) { r += e.name; } let k = 1; k = 3; return r + k;",
   "let r = ''; try { g(); } catch (e) { r = e.name; } let k = 1; function g() { k += 2; k++; } g(); return r + k;",
+  "let r = ''; try { g(); } catch (e) { r = e.name; } try { k ??= 1; } catch (e) { r += e.name; } let k = 0; function g() { k ||= 3; } g(); return r + k;",
   "let r = ''; try { g(); } catch (e) { r = e.name; } let k = 1; function g() { return typeof k; } return r + g();",
   "let r = ''; function g() { a = (r += 'x'); } try { g(); } catch (e) { return r + e.name; } let a = 1;",
   "function a() { return b(); } try { a(); } catch (e) { return e.name; } let k = 1; function b() { return k; }",
@@ -63,6 +66,14 @@ agrees(
   "let r = ''; for (let i = 0; i < 2; i++) { function g() { return k; } if (i) continue; let k = 'k'; } try { r += g(); } catch (e) { r += e.name; } return r;",
   "{ function g() { return k; } let k = 1; } return g();",
   "let r = ''; const h = () => k; try { h(); } catch (e) { r = e.name; } let k = 1; return r + h();",
+);
+
+// (#8244) A block that no function names has no entry binding: its own name hides the outer one's storage.
+agrees(
+  "a block's own name beside the outer one",
+  "let k = 1, r = ''; { let k = 2; k += 5; r += k; } k++; return r + k;",
+  "let k = 1, r = ''; { const k = 'in'; r += k; } { function g() { return r; } r += g(); } return r + k;",
+  "let k = 1, r = ''; { let k = 2; { let k = 3; r += k; } r += k; } return r + k;",
 );
 
 agrees(
@@ -145,20 +156,112 @@ it(
 );
 
 it(
-  "refuses by name a generator whose frame would hold such a binding, and an await of such a function's answer",
+  "refuses an await of such a function's answer",
   async () => {
-    const generator = await compileAfterRpc(
-      "function* g() { let k = 1; function read() { return k; } yield read(); }\ng().next();",
-      runnerOptions(),
-    );
-    expect(requiredPreparedAbortBodies(generator)?.map(({ detail }) => detail)).toEqual([
-      expect.stringContaining("its frame cannot hold"),
-    ]);
     const awaiting = await compileAfterRpc(
       "async function u() { let k = 1; function g() { return k; } await g(); }",
       runnerOptions(),
     );
     expect(awaiting.success).toBe(false);
+  },
+  SLOW,
+);
+
+it(
+  "a generator's frame keeps such a binding across a yield",
+  () =>
+    printsAsNode(
+      [
+        "function* a() { const g = () => k++; yield 0; let k = 1; yield g(); k += 10; yield g(); yield k; } for (const x of a()) print(x);",
+        "function* b(n) { let k = n; function inc() { return ++k; } yield inc(); yield inc(); }",
+        "const p = b(1), q = b(10); print([p, q, p, q].map((it) => it.next().value).join());",
+        "function* c() { for (let i = 0; i < 2; i++) { let r; try { r = g(); } catch (e) { r = e.name; } yield r; let k = i; function g() { return k; } yield g(); } }",
+        "for (const x of c()) print(x);",
+        "function* d() { const fs = []; for (let i = 0; i < 4; i++) { fs.push(() => i); yield i; i++; } yield fs.map((f) => f()).join(); } for (const x of d()) print(x);",
+      ].join("\n"),
+    ),
+  SLOW,
+);
+
+const early = (makes: string, uses = "g().next().value", declares = "let k = 3;") =>
+  `${makes} let r = "none"; try { r = ${uses}; } catch (e) { r = e.name; } ${declares} return r + k;`;
+agrees(
+  "a generator that uses a captured binding before its declaration",
+  early("function* g() { yield k; }"),
+  early("const g = function* () { yield k; };"),
+  early("function* g() { yield typeof k; }"),
+  early("function* g() { k = 5; yield 1; }", undefined, "let k;"),
+  early("function* g() { k++; yield 1; }"),
+  early("function* g() { yield (() => k)(); }"),
+  early("function* g(a = k) { yield a; }"),
+  early("function* g() { function* h() { yield k; } yield* h(); }"),
+  early("const o = { *g() { yield k; } };", "o.g().next().value"),
+  "function* g() { yield 1; k += 2; yield k; } const it = g(); let r = '' + it.next().value; try { it.next(); } catch (e) { r += e.name; } let k = 3; return r + k;",
+  "function* g() { yield 1; k += 2; yield k; } const it = g(); let r = '' + it.next().value; let k = 3; return r + it.next().value + k;",
+  byCase("case 0: let k = 1; case 1: return (function* () { yield k; })().next().value;"),
+);
+
+it(
+  "an async function rejects for such a use",
+  () =>
+    printsAsNode(`
+    const say = (v) => print("ok " + v), fail = (e) => print("rejected " + e.name);
+    function a() { const g = async () => k; g().then(say, fail); let k = 3; g().then(say, fail); } a();
+    function b() { async function g() { await 0; return k; } g().then(say, fail); let k = 4; } b();
+    function c() { const o = { async m() { return typeof k; } }; o.m().then(say, fail); let k = 5; } c();
+    function d() { async function* g() { yield k; } g().next().then(say, fail); let k = 6; } d();
+    function e(n) { switch (n) { case 0: let k = 1; case 1: (async () => k)().then(say, fail); } } e(0); e(1);
+  `),
+  SLOW,
+);
+
+const runs = (what: string, ...sources: readonly string[]) =>
+  it.each(sources)(
+    what,
+    async (source) => {
+      const result = await compileAfterRpc(source, { ...runnerOptions(), fileName: "test.ts" });
+      expect(result.success, result.errors.map(({ message }) => message).join()).toBe(true);
+      expect(() => instantiatePreparedArtifact(result).instance.exports.__module_init()).not.toThrow();
+    },
+    SLOW,
+  );
+
+runs(
+  "an annotated function keeps the typed value of a declaration before it: %s",
+  "function f(x: number): number { let self: number = x; function g(): number { return self; } return g(); } if (f(4) !== 4) throw 1;",
+  "function f(x: string): number { const s: string = x; function g(): number { return s.length; } return g(); } if (f('abc') !== 3) throw 1;",
+  "function f(x: number): boolean { const s: number = x; function g(): boolean { return s > 3; } return g(); } if (!f(5)) throw 1;",
+);
+
+runs(
+  "a call passes the captured binding, not one of the same name at the call: %s",
+  "function f(x: number): number { const a: number = x; function g(): number { return a; } { const a: number = 50; if (a > 3) return g() + a; } return 0; } if (f(1) !== 51) throw 1;",
+  "function f(x: number): number { const a: number = x; function g(y: number): number { return a * y; } let r: number = 0; for (let i = 0; i < 3; i++) { const a: number = 100; r += g(i) + a; } return r; } if (f(2) !== 306) throw 1;",
+  "function f(a: number): number { function g(): number { return a; } let r: number = 0; { const a: number = 50; r = g() + a; } return r; } if (f(1) !== 51) throw 1;",
+  "function f(x: number): number { const e: number = x; function g(): number { return e; } let r: number = 0; try { throw 50; } catch (e) { r = g(); } return r; } if (f(1) !== 1) throw 1;",
+);
+
+runs(
+  "a program without a closure can have such a binding: %s",
+  "function f(n) { switch (n) { case 1: let b = 2; b++; return b; default: b = 4; return b; } } if (f(1) !== 3) throw 1;",
+  "function f(n) { switch (n) { case 1: let b = 2; b++; return b; default: b = 4; return b; } } if (1 + 1 !== 2) throw 1;",
+  "function f(n) { if (n) { k; } let k = 1; return k; } if (f(0) !== 1) throw 1;",
+);
+
+it.each([
+  "function f(): number { let k: number = 1; function inc(): number { k++; return k; } inc(); return k; }",
+  "function f(x: number): number { function g(): number { x++; return x; } let s: number = 0; { let x: number = 9; x++; s = g() + x; } return s; }",
+  "function f(x: number): number { let k: number = x; function h() { return k; } function g(): number { k = 5; return 1; } h(); g(); return 1; }",
+])(
+  "an annotated function that writes a captured binding refuses the function around it, not the program: %s",
+  async (source) => {
+    const options = { ...runnerOptions(), fileName: "test.ts" };
+    const result = await compileAfterRpc(`${source} if (1 + 1 !== 2) throw 1;`, options);
+    expect(result.success, result.errors.map(({ message }) => message).join()).toBe(true);
+    expect((requiredPreparedAbortBodies(result) ?? []).map(({ detail }) => detail)).toEqual([
+      expect.stringContaining("an annotated nested function shares the written"),
+    ]);
+    expect(() => instantiatePreparedArtifact(result).instance.exports.__module_init()).not.toThrow();
   },
   SLOW,
 );

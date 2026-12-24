@@ -6,8 +6,10 @@
  * declaration initializes. Any other binding is made where its declaration stands (`shared-bindings.ts`).
  */
 import { ts } from "../../ts-api.js";
+import { blockScopeStatements } from "../../shared/annexb-block-functions.js";
 import { hasDynamicScope, identifierValueSymbol, stripParens } from "../../shared/binding-writes.js";
 import { patternLeaves } from "../bindings/binding-pattern-plan.js";
+import { hasNoAnnotation } from "./effective-type-annotations.js";
 import { enclosingFunctionBody } from "./function-declaration-values.js";
 import { runsLater } from "./shared-bindings.js";
 
@@ -62,7 +64,9 @@ function madeAtEntry(
     // A clause runs without the ones before it.
     const first =
       evaluatedAt(fn ?? name, list) < declaration.end || clauseOf(name, list) !== clauseOf(declaration, list);
-    const hoisted = fn !== undefined && ts.isFunctionDeclaration(fn) && lexicalListOf(fn) === list;
+    // A typed function of the list is made where it stands.
+    const hoisted =
+      fn !== undefined && ts.isFunctionDeclaration(fn) && lexicalListOf(fn) === list && hasNoAnnotation(fn);
     if (hoisted || first) bound.add(declaration);
     if (
       hoisted
@@ -86,8 +90,7 @@ function madeAtEntry(
 }
 
 function lexicalNames(list: LexicalList): LexicalDeclaration[] {
-  const statements = ts.isBlock(list) ? list.statements : list.clauses.flatMap((clause) => [...clause.statements]);
-  return statements.flatMap((statement) => {
+  return blockScopeStatements(list).flatMap((statement) => {
     if (!ts.isVariableStatement(statement)) return [];
     const kind = statement.declarationList.flags & ts.NodeFlags.BlockScoped;
     if (kind !== ts.NodeFlags.Let && kind !== ts.NodeFlags.Const) return [];

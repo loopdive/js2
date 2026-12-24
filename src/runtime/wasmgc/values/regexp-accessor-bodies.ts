@@ -7,6 +7,7 @@
  */
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { kernelGetInto } from "./kernel-get-body.js";
+import { abortOnProxy, type ProxyOperand } from "./proxy-realm-bodies.js";
 
 export interface RegExpAccessorOperands {
   /** Where the realm creates RegExp objects: their carrier, and the answer `read` leaves from one on the stack. */
@@ -18,7 +19,7 @@ export interface RegExpAccessorOperands {
   readonly incompatible: readonly Instr[];
 }
 
-export interface RegExpFlagsOperands {
+export interface RegExpFlagsOperands extends ProxyOperand {
   readonly objectTypeIdx: number;
   /** The kernel's function-object ordinal (0: not a function object). */
   readonly match: FuncHandle;
@@ -75,6 +76,7 @@ export function buildRegExpFlagsBody(d: RegExpFlagsOperands): { locals: LocalDef
       { name: "length", type: { kind: "i32" } },
     ],
     body: [
+      ...abortOnProxy(d, 0),
       ...isObject,
       { op: "i32.eqz" },
       { op: "if", blockType: { kind: "empty" }, then: [...d.incompatible] },

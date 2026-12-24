@@ -91,8 +91,8 @@ export function refuseParameterTdzReads(
 }
 
 /**
- * (#8490) A write in the parameter list to a parameter without storage of its own: only a parameter the body writes and
- * no closure shares has its slot while the list is bound.
+ * (#8490) A write in the parameter list to a parameter without storage of its own: one a closure shares, whose cell the
+ * body's entry makes, has none while the list is bound.
  */
 export function refuseParameterListWrite(target: ts.Identifier, funcName: string): void {
   if (ts.findAncestor(target, (node) => (ts.isBlock(node) ? "quit" : ts.isParameter(node))))
@@ -101,15 +101,6 @@ export function refuseParameterListWrite(target: ts.Identifier, funcName: string
       `ir/from-ast: a parameter list writes its parameter "${target.text}" (${funcName})`,
     );
 }
-
-/** An object rest element at any depth (ES2018 CopyDataProperties), which `dynamic-binding-pattern.ts` refuses. */
-const holdsObjectRest = (name: ts.BindingName): boolean =>
-  !ts.isIdentifier(name) &&
-  name.elements.some(
-    (element) =>
-      ts.isBindingElement(element) &&
-      ((element.dotDotDotToken !== undefined && ts.isObjectBindingPattern(name)) || holdsObjectRest(element.name)),
-  );
 
 /**
  * A closure in the parameter list that names a parameter the function writes. A written parameter a closure shares
@@ -140,8 +131,6 @@ export function entryBindingRefusal(
   body: ts.Block,
 ): string | undefined {
   if (parameters.some((parameter) => parameter.questionToken)) return "an optional parameter";
-  if (parameters.some((parameter) => holdsObjectRest(parameter.name)))
-    return "an object rest element in a parameter pattern";
   if (readsParameterInTdz(parameters, new Map())) return "a parameter that reads a binding in its TDZ";
   if (listClosureSharesWrittenParameter(parameters, body))
     return "a closure in its parameters that shares a written parameter";

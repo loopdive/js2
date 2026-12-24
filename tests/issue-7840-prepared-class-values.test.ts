@@ -180,23 +180,11 @@ if (r === 7) throw 1;
   );
 
   it.each([
-    // (#8124) A sync generator method is defined; an async generator method is an async method.
-    ["an async generator method", "class C { async *g() {} }\nnew C();", "has an async method"],
-    ["an async method", "class C { async m() {} }\nnew C();", "has an async method"],
+    // (#8124, #8364, #8386) A generator, an async and an async generator method are defined; its `yield*` is not yet.
     ["a field", "class C { x = 1; }\nnew C();", "has a field"],
     ["a private method", "class C { #m() {} }\nnew C();", "has a private name"],
-    [
-      "a class inside a function",
-      "function f() { class C { m() {} } return new C(); }\nf();",
-      "is declared inside a block or function",
-    ],
     ["a read before the class statement", "var c = new C();\nclass C { m() {} }", "is read before its definition"],
     ["a written binding", "class C { m() {} }\nC = 1;", "has a binding the program writes (#7842)"],
-    [
-      "a class expression's inner name",
-      "var D = class C { m() { return C.name; } };\nnew D().m();",
-      "reads its inner name binding (`C.name`)",
-    ],
   ])(
     "refuses %s at select",
     async (_label, source, detail) => {
@@ -207,9 +195,9 @@ if (r === 7) throw 1;
 
   it.each([
     [
-      "a realm built-in heritage other than Object (#8167)",
-      "class C extends Array { m() {} }\nnew C();",
-      "extends the realm global `Array`",
+      "a dynamic-code heritage (#8167, #8441)",
+      "class C extends Function { m() {} }\nnew C();",
+      "extends the realm global `Function`",
     ],
     ["an exported class", "export class C { m() {} }", "is exported"],
   ])(

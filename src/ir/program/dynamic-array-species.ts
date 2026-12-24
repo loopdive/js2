@@ -1,16 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * IsArray and ArraySpeciesCreate(O, length) for the Array.prototype algorithms that build a new array (concat, filter,
- * (#8070) slice).
- * The realm constructs no species: (#7934) where the program can name `Symbol`, a constructor with a `@@species` ends
- * at the run-time abort (`unlessSymbolProtocol`).
+ * map, (#8070) slice).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
+import { constructValue, whereSourceClosure } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { requireOwnSpecies, unlessSymbolProtocol } from "./dynamic-symbol.js";
+import { readSpecies, readsSpecies, requireOwnSpecies } from "./dynamic-symbol.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 
 /** The realm's %Array%, the constructor whose species is ArrayCreate. */
@@ -21,8 +21,59 @@ export const isArrayValue = (b: ObjectStaticBuilders, instr: IrInstr, value: IrV
   b.kindChain(instr, value, answer, (kind, r) => arrayBrandOfKind(b, value, kind)(r), b.kinds.kindsOf(value), BOOLEAN);
 
 /**
+ * The object `made` constructs to define elements on; a Proxy is the run-time abort of `operation`: the realm's define
+ * of an element does not call its `defineProperty` trap.
+ */
+export function unlessProxyMade(b: ObjectStaticBuilders, instr: IrInstr, made: Arm, operation: string): Arm {
+  if (b.memberAccess.proxies === undefined) return made;
+  return (r) => {
+    const object = b.fresh();
+    const proxy: Arm = (s) => b.abort(instr, `${operation} constructing a Proxy`, s);
+    return [
+      ...made(object),
+      ...b.answeringProxies.splitKinds(
+        instr,
+        object,
+        (kind) => kind === "proxy",
+        proxy,
+        () => (s) => [carried(object, s)],
+        r,
+        CARRIER,
+      ),
+    ];
+  };
+}
+
+/**
+ * `ordinary` of the constructor `ctor`, unless it is a function the realm made (no source closure's layout), whose
+ * construction by a species is the run-time abort of `operation`: the realm's [[Call]] of it is no [[Construct]].
+ */
+export function unlessBuiltinSpecies(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  ctor: IrValueId,
+  ordinary: Arm,
+  operation: string,
+): Arm {
+  const builtin: Arm = (r) => b.abort(instr, `${operation} with a built-in constructor`, r);
+  const operations = b.functionOperations;
+  const fn = operations.program.objects.functions ? whereSourceClosure(operations, ctor, ordinary, builtin) : builtin;
+  return (r) =>
+    b.splitKinds(
+      instr,
+      ctor,
+      (kind) => kind === "function",
+      fn,
+      () => ordinary,
+      r,
+      CARRIER,
+    );
+}
+
+/**
  * ArraySpeciesCreate(`receiver`, `length`) into `result`, where `isArray` is IsArray(`receiver`): an array receiver's
- * `constructor` is read before any element is copied.
+ * `constructor` is read before any element is copied, then its @@species where a constructor may have one other than
+ * %Array%'s own (`readsSpecies`), which is constructed with the length.
  */
 export function arraySpeciesCreate(
   b: ObjectStaticBuilders,
@@ -32,29 +83,50 @@ export function arraySpeciesCreate(
   length: IrValueId,
   result: IrValueId,
 ): IrInstr {
-  const ordinary = (r: IrValueId) => [realmCall("js.object.create-array", [length], r)];
-  const fromConstructor = (r: IrValueId): IrInstr[] => {
+  const ordinary: Arm = (r) => [realmCall("js.object.create-array", [length], r)];
+  const whereArrayElse = (ctor: IrValueId, array: Arm, otherwise: Arm): Arm =>
+    builtinMethodChain(b, [() => identityTest(b, instr, ARRAY_ID, ctor, array)], otherwise, CARRIER);
+  const constructed =
+    (species: IrValueId): Arm =>
+    (r) => {
+      const boxed = b.fresh();
+      return [
+        b.intrinsic(instr, "js.number.box", [length], boxed),
+        ...unlessProxyMade(
+          b,
+          instr,
+          constructValue(b.functionOperations, instr, species, [boxed]),
+          "ArraySpeciesCreate",
+        )(r),
+      ];
+    };
+  const fromSpecies = (ctor: IrValueId): Arm => {
+    // (#8108) %Array%'s getter answers %Array% unless the program, which then holds Symbols, redefined it.
+    const own: Arm = b.admitted.includes("symbol")
+      ? (r) => [...requireOwnSpecies(b, instr, ctor), ...ordinary(r)]
+      : ordinary;
+    return whereArrayElse(
+      ctor,
+      own,
+      readSpecies(b, instr, ctor, ordinary, (species) =>
+        whereArrayElse(
+          species,
+          ordinary,
+          unlessBuiltinSpecies(b, instr, species, constructed(species), "ArraySpeciesCreate"),
+        ),
+      ),
+    );
+  };
+  const fromConstructor: Arm = (r) => {
     const [ctor, valid] = [b.fresh(), b.fresh()];
     const read = getNamed(b, receiver, "constructor", ctor);
-    // Without a Symbol only %Array% has an intrinsic @@species, returning itself. Other functions have fixed
-    // intrinsic prototype chains, and ordinary object creation cannot link a function as [[Prototype]]
-    // (dynamic-object-statics.ts and dynamic-function-operations.ts). Their species is undefined.
-    // (#7934) With one, a constructor's @@species decides, which the realm does not construct. (#8108) %Array%'s
-    // getter answers %Array% unless the program redefined it; like TypedArraySpeciesCreate's, the check runs only
-    // where the program holds Symbols, since `species` is reached only through `constructed`.
-    const species = builtinMethodChain(
-      b,
-      [() => identityTest(b, instr, ARRAY_ID, ctor, (s) => [...requireOwnSpecies(b, instr, ctor), ...ordinary(s)])],
-      (s) => unlessSymbolProtocol(b, instr, ctor, "species", ordinary, s, CARRIER, (t) => [carried(ctor, t)]),
-      CARRIER,
-    );
-    const constructed = (s: IrValueId): IrInstr[] =>
+    const defined: Arm = (s) =>
       b.splitKinds(
         instr,
         ctor,
         (kind) => kind === "undefined",
         ordinary,
-        () => species,
+        () => fromSpecies(ctor),
         s,
         CARRIER,
       );
@@ -64,7 +136,7 @@ export function arraySpeciesCreate(
       ...b.anyKind(instr, ["undefined", "object", "function"], ctor, valid),
       b.branch(
         valid,
-        b.admitted.includes("symbol") ? constructed : ordinary,
+        readsSpecies(b) ? defined : ordinary,
         (s) => typeErrorAnswer(b, instr, "object.constructor[Symbol.species] is not a constructor", s),
         r,
         CARRIER,

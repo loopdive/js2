@@ -63,7 +63,7 @@ describe("#7558 pre-push section (6) reads the pushed refs", () => {
     mkdirSync(bin);
     writeFileSync(
       join(bin, "pnpm"),
-      `#!/bin/sh\necho "$*" >> "${calls}"\ncase "$*" in *test:changed-root*) exit "\${ROOTS_RC:-0}" ;; esac\nexit 0\n`,
+      `#!/bin/sh\necho "$*" >> "${calls}"\ncase "$*" in *test:changed-root*) exit "\${ROOTS_RC:-0}" ;; *check:compiler-boundaries*) echo report; echo "\${BOUNDARY_ERR:-}" >&2; exit "\${BOUNDARY_RC:-0}" ;; esac\nexit 0\n`,
     );
     chmodSync(join(bin, "pnpm"), 0o755);
     path = `${bin}:${process.env.PATH}`;
@@ -102,6 +102,20 @@ describe("#7558 pre-push section (6) reads the pushed refs", () => {
     expect(r.status).toBe(1);
     expect(r.output).toContain("PRE-PUSH BLOCKED: the changed root test files did not all pass in time");
     expect(r.output).not.toContain("Pre-push: changed root test files OK.");
+  });
+
+  it("(#8675) blocks the push when a module has no boundary row, and names it", () => {
+    writeFileSync(calls, "");
+    const r = push([`refs/heads/work ${head} refs/heads/work ${NULL_OID}`], {
+      BOUNDARY_RC: "1",
+      BOUNDARY_ERR: "unclassified-module: src/new.ts",
+    });
+    expect(r.status).toBe(1);
+    expect(r.output).toContain("unclassified-module: src/new.ts");
+    expect(r.output).toContain("PRE-PUSH BLOCKED: scripts/compiler-boundaries.json");
+    expect(ranRootTests()).toBe(false);
+    const base = git(repo, "merge-base", "main", "HEAD");
+    expect(readFileSync(calls, "utf8")).toContain(`check:compiler-boundaries:inventory --base ${base}`);
   });
 
   // `git push origin HEAD:x` passes the local ref as `HEAD`, `<sha>:refs/heads/x`

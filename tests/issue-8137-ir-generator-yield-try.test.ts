@@ -14,7 +14,7 @@ import { GENERATOR_SUSPENSION, prepareLinearSuspendingIrFunction } from "../src/
 import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
 import { verifyIrAsyncPlan } from "../src/ir/analysis/async-plan.js";
 import { legalizeDynamicValues } from "../src/ir/program/dynamic-value-legalization.js";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { TEST_GENERATOR_HOME } from "./helpers/generator-home.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
@@ -189,11 +189,11 @@ var out = r.join();`,
 
 describe("#8137 a switch clause that reads an earlier clause's lexical binding", () => {
   it(
-    "is refused in a generator, whose frame does not hold the cell of the binding (#8477 covers a function)",
+    "reads it in a generator, or throws where the declaration did not run (#8477 covers a function)",
     () =>
-      abortsAtRunTime(
-        "function* g(t) { switch (t) { case 0: let s = 5; yield s; case 1: yield s + 1; } }\ng(0).next();",
-        runnerOptions(),
+      agreesWithNode(
+        `${all}function* g(t) { switch (t) { case 0: let s = 5; yield s; case 1: yield s + 1; } }
+var out = all(g(0)) + "|"; try { out += all(g(1)); } catch (e) { out += e.name; }`,
       ),
     SLOW,
   );

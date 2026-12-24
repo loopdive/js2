@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { BlockPublication } from "./block-publication.js";
 import { ts } from "../../ts-api.js";
 import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
@@ -145,10 +146,14 @@ export function hasUnmodelledPublishingEval(
   scriptVars: ScriptVarBindings | undefined,
   closedSites: ReadonlySet<ts.Node>,
   foldsBuiltinMember: ((id: ts.Identifier) => boolean) | undefined,
+  proof?: BlockPublication,
 ): boolean {
   const names = new Set([...evalSources.values()].flatMap((values) => [...values]));
   const owners = new Set(evalSources.keys());
-  const permitsDescriptorRead = (call: ts.CallExpression) => {
+  if (hasConflictingEvalVarUse(sources, owners, names, scriptVars)) return true;
+  const publication = proof && owners.size === 1 && owners.has(proof.body) ? proof : undefined;
+  const permitsRealmAccess = (call: ts.CallExpression) => {
+    if (call === publication?.definition) return true;
     const member = call.expression,
       key = call.arguments[1];
     return (
@@ -164,13 +169,13 @@ export function hasUnmodelledPublishingEval(
     );
   };
   return (
-    hasConflictingEvalVarUse(sources, owners, names, scriptVars) ||
     mayObserveUnmodelledEvalRealm(
       sources,
       owners,
       new Set([...names, ...(scriptVars?.names ?? [])]),
-      permitsDescriptorRead,
+      permitsRealmAccess,
+      publication?.privateLiterals,
     ) ||
-    [...names, "__proto__"].some((name) => mayWriteGlobalKey(checker, sources, name, closedSites))
+    (!publication && [...names, "__proto__"].some((name) => mayWriteGlobalKey(checker, sources, name, closedSites)))
   );
 }
