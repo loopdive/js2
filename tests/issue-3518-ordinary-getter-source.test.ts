@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { sourceInput, sourcePacket, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { replayOptions, replayProgram } from "./helpers/ir-whole-program-replay.js";
+import { preparedPresentationPolicy } from "../src/compiler/prepared-provider-census.js";
 import { effectsOf } from "../src/ir/analysis/effects.js";
+import type { IrValueId } from "../src/ir/nodes.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../src/ir/core/callable-bindings.js";
 import { irRuntimeCallableDeclaration } from "../src/ir/runtime/callable-declarations.js";
 import { RuntimeManifestBuilder } from "../src/ir/runtime/manifest.js";
@@ -31,7 +33,9 @@ describe("ordinary getter source production", () => {
       "js.object.define-accessor",
       "js.number.from-value",
     ]);
-    for (const call of semantic) expect(effectsOf(call)).toMatchObject({ readsHeap: true, writesHeap: true });
+    const [create, ...effectful] = semantic;
+    expect(effectsOf(create!)).toMatchObject({ writes: new Set(), creates: true });
+    for (const call of effectful) expect(effectsOf(call)).toMatchObject({ reads: "any", writes: "any" });
   });
 
   it("produces an actual explicit Get with its original receiver and descriptor provenance", () => {
@@ -48,11 +52,15 @@ describe("ordinary getter source production", () => {
       "js.object.get",
     ]);
     const get = calls[2]!;
-    expect(get.args[0]).toBe(calls[0]!.result);
+    const uncoerced = (value: IrValueId): IrValueId => {
+      const definition = instructions.find(({ result }) => result === value);
+      return definition?.kind === "coerce.to_externref" ? uncoerced(definition.value) : value;
+    };
+    expect(uncoerced(get.args[0]!)).toBe(calls[0]!.result);
     expect(get.args[2]).toBe(get.args[0]);
-    expect(calls[1]!.args[0]).toBe(get.args[0]);
+    expect(calls[1]!.args[0]).toBe(calls[0]!.result);
     expect(instructions.some((instruction) => instruction.kind === "closure.new")).toBe(true);
-    expect(effectsOf(get)).toMatchObject({ readsHeap: true, writesHeap: true });
+    expect(effectsOf(get)).toMatchObject({ reads: "any", writes: "any" });
   });
 
   it("keeps ignored argument effects before Number's getter conversion", () => {
@@ -93,7 +101,9 @@ describe("ordinary getter source production", () => {
     "export let value = Number(7); export function run() {return value;}",
     "function mark(): void {} export function run() {mark(); return Number(7);}",
   ])("executes the scalar control before and after codec transport: %s", async (source) => {
-    const program = requireProgram(prepareWholeIrProgram(sourceInput({ "./entry.ts": source })));
+    const input = sourceInput({ "./entry.ts": source });
+    const policy = preparedPresentationPolicy("wasmgc", "standalone");
+    const program = requireProgram(prepareWholeIrProgram({ ...input, policy }));
     const decoded = decodePreparedIrProgram(encodePreparedIrProgram(program));
     const expected = source.includes("Number(7)") ? 7 : 0;
     for (const candidate of [program, decoded]) {

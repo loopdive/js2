@@ -6,26 +6,10 @@
 // treating that optimism alone as an ABI proof for a recursive cycle.
 
 import { forEachChild, ts } from "../../ts-api.js";
-import { buildIrUnitInventory, type IrUnitId } from "../../ir/identity.js";
-import {
-  buildIrPlanningIdentityContext,
-  IrPlanningIdentityInvariantError,
-  type IrPlanningIdentityContext,
-} from "../../ir/planning-identity.js";
-import {
-  buildConservativePropagationLegacyProjection,
-  projectIrUnitTypeMapToLegacy,
-  projectLegacyTypeMapToIrUnitsConservatively,
-  type IrUnitTypeMap,
-  type LatticeType,
-  type TypeMap,
-  type TypeMapEntry,
-} from "../../ir/propagate.js";
-import type {
-  RecursiveTypeEvidenceReason,
-  RecursiveTypeEvidence,
-  RecursiveTypeEvidenceDecision,
-} from "../../ir/selection-options.js";
+import type { IrUnitId } from "../../ir/identity.js";
+import { IrPlanningIdentityInvariantError, type IrPlanningIdentityContext } from "../../ir/planning-identity.js";
+import type { IrUnitTypeMap, LatticeType, TypeMapEntry } from "../../ir/propagate.js";
+import type { RecursiveTypeEvidenceReason } from "../../ir/selection-options.js";
 
 export interface IrRecursiveTypeEvidenceDecision {
   readonly accepted: boolean;
@@ -409,67 +393,6 @@ export function buildIrRecursiveTypeEvidence(
   }
 
   return { typeMap: certified, decisions, checkerTypeOverrides };
-}
-
-/**
- * Temporary one-to-one projection for the still-name-keyed selector seam.
- * The evidence algorithm itself runs only on structural IDs.
- */
-export function buildLegacyProjectedRecursiveTypeEvidence(
-  sourceFile: ts.SourceFile,
-  checker: ts.TypeChecker,
-  propagated: TypeMap,
-  identityContext: IrPlanningIdentityContext,
-): RecursiveTypeEvidence {
-  const sourceFiles = [sourceFile];
-  const structural = buildIrRecursiveTypeEvidence(
-    sourceFiles,
-    checker,
-    projectLegacyTypeMapToIrUnitsConservatively(sourceFiles, propagated, identityContext),
-    identityContext,
-  );
-  const projection = buildConservativePropagationLegacyProjection(sourceFiles, identityContext);
-  const decisions = new Map<string, RecursiveTypeEvidenceDecision>();
-  for (const [unitId, decision] of structural.decisions) {
-    const pair = projection.getByUnitId(unitId);
-    if (!pair) continue;
-    const component = decision.component.map((member) => projection.getByUnitId(member)?.legacyName);
-    if (component.some((member) => member === undefined)) continue;
-    decisions.set(pair.legacyName, { ...decision, component: component as string[] });
-  }
-  return {
-    typeMap: projectIrUnitTypeMapToLegacy(sourceFiles, structural.typeMap, identityContext),
-    decisions,
-    checkerTypeOverrides: structural.checkerTypeOverrides,
-  };
-}
-
-/**
- * @deprecated Local single-source compatibility overload. Production
- * multi-source planning must pass its authoritative context or call
- * `buildIrRecursiveTypeEvidence` directly.
- */
-export function buildRecursiveTypeEvidence(
-  sourceFile: ts.SourceFile,
-  checker: ts.TypeChecker,
-  propagated: TypeMap,
-): RecursiveTypeEvidence;
-export function buildRecursiveTypeEvidence(
-  sourceFile: ts.SourceFile,
-  checker: ts.TypeChecker,
-  propagated: TypeMap,
-  identityContext: IrPlanningIdentityContext,
-): RecursiveTypeEvidence;
-export function buildRecursiveTypeEvidence(
-  sourceFile: ts.SourceFile,
-  checker: ts.TypeChecker,
-  propagated: TypeMap,
-  identityContext?: IrPlanningIdentityContext,
-): RecursiveTypeEvidence {
-  const context =
-    identityContext ??
-    buildIrPlanningIdentityContext(buildIrUnitInventory([sourceFile], { entrySource: sourceFile, checker }));
-  return buildLegacyProjectedRecursiveTypeEvidence(sourceFile, checker, propagated, context);
 }
 
 function collectCanonicalCheckerTypes(

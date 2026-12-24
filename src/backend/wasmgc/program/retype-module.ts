@@ -4,6 +4,7 @@ import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { projectionRewriter } from "./closed-projection.js";
 
 type Retype = (type: ValType) => ValType;
 
@@ -23,32 +24,28 @@ export function retypeDefinition(type: TypeDef, value: Retype): TypeDef {
 }
 
 /**
- * The functions, globals and element segments with every value type mapped by `value`. `instruction` sees each
- * instruction after its nested bodies and block type; it returns undefined to drop it. Bodies that instructions share
- * stay shared.
+ * The functions, globals and element segments with every value type mapped by `value`. `emit` sees each instruction
+ * after its nested bodies and block type, and writes what replaces it behind `out`, the code before it. Bodies that
+ * instructions share stay shared.
  */
 export function retypeCode(
   mod: PhysicalModuleStorage<NeutralInstr>,
   value: Retype,
-  instruction: (op: NeutralInstr) => NeutralInstr | undefined,
+  emit: (op: NeutralInstr, out: NeutralInstr[]) => void,
 ) {
-  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
-  function body(ops: NeutralInstr[]): NeutralInstr[] {
-    const known = memo.get(ops);
-    if (known) return known;
+  const body = projectionRewriter((ops, child) => {
     const out: NeutralInstr[] = [];
-    memo.set(ops, out);
     for (const op of ops) {
-      const nested = rewriteChildren(op, body);
-      const retyped = instruction(
+      const nested = rewriteChildren(op, child);
+      emit(
         "blockType" in nested && nested.blockType.kind === "val"
           ? { ...nested, blockType: { kind: "val", type: value(nested.blockType.type) } }
           : nested,
+        out,
       );
-      if (retyped) out.push(retyped);
     }
     return out;
-  }
+  });
   return {
     functions: mod.functions.map((fn) => ({
       ...fn,

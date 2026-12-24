@@ -28,10 +28,13 @@ import {
   setDenseLength,
 } from "./dense-array-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
+import { TABLE_WALK_LOCALS, tableWalkFrom } from "./global-key-bodies.js";
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
 import {
   abortAtPartialReceivers,
+  eachGlobalObjectName,
   eachOwnKey,
+  type GlobalObjectNameOperands,
   type OwnKeyWalkOperands,
   type PartialOwnKeyReceiver,
 } from "./own-key-walk-bodies.js";
@@ -154,7 +157,8 @@ export function createArrayDataProperty(
  * GetOwnPropertyKeys with type string, returning a fresh realm array (`keys: "strings"`); (#7710) only the keys whose
  * own property is enumerable (EnumerableOwnProperties with kind key, `"enumerable-strings"`); (#8644)
  * GetOwnPropertyKeys with type symbol (`"symbols"`); (#8005) every own key, Symbols included ([[OwnPropertyKeys]],
- * `"all"`). Each reads the keys by the realm's own-key walk.
+ * `"all"`). Each reads the keys by the realm's own-key walk, but (#9011) the names of the global object, whose table
+ * knows those its storage lacks.
  */
 export function buildOwnKeyListDefinition(
   d: OwnKeyWalkOperands & {
@@ -165,7 +169,7 @@ export function buildOwnKeyListDefinition(
     /** The receivers whose own names the realm does not hold all of, each with (#7739) its row's named abort. */
     readonly partialReceivers: readonly PartialOwnKeyReceiver[];
     readonly keys: "strings" | "enumerable-strings" | "symbols" | "all";
-  },
+  } & GlobalObjectNameOperands,
 ): Definition {
   const [keys, array, index, key, word] = [1, 2, 3, 4, 5];
   const enumerableOnly = d.keys === "enumerable-strings";
@@ -176,6 +180,7 @@ export function buildOwnKeyListDefinition(
     { op: "i32.and" },
     { op: "if", blockType: empty, then: append },
   ];
+  const globalObject = d.keys === "strings" ? d.globalObject : undefined;
   return {
     locals: [
       { name: "keys", type: { kind: "externref" } },
@@ -183,12 +188,30 @@ export function buildOwnKeyListDefinition(
       { name: "index", type: { kind: "i32" } },
       { name: "key", type: { kind: "externref" } },
       ...(enumerableOnly ? [{ name: "word", type: { kind: "i32" } as const }] : []),
+      ...(globalObject ? TABLE_WALK_LOCALS : []),
     ],
     body: [
       ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, [get(0)]),
       f64(0),
       call(d.createArray),
       set(array),
+      ...(globalObject
+        ? [
+            get(0),
+            { op: "global.get", index: globalObject.object } as const,
+            call(d.sameValue),
+            ifEmpty([
+              ...eachGlobalObjectName(
+                { ...d, globalObject },
+                [get(0)],
+                { walk: tableWalkFrom(key + 1), keys, key },
+                () => appendToFreshArray(d.arrays, [get(array)], [get(key)]),
+              ),
+              get(array),
+              { op: "return" },
+            ]),
+          ]
+        : []),
       ...eachOwnKey(
         d,
         [get(0)],
@@ -307,8 +330,6 @@ const defineElement = (d: RealmArrayOperands): NeutralInstr => ({
       i32(1),
       { op: "return" },
     ]),
-    get(L.obj),
-    call(d.dense.expose),
   ],
 });
 
@@ -326,8 +347,6 @@ const setLengthOfDense = (d: RealmArrayOperands): NeutralInstr => ({
     { op: "f64.le" },
     { op: "i32.and" },
     ifEmpty([...setDenseLength(d.dense, L, [get(L.newLength), { op: "i32.trunc_f64_u" }]), i32(1), { op: "return" }]),
-    get(L.obj),
-    call(d.dense.expose),
   ],
 });
 
@@ -538,6 +557,8 @@ function arraySetLength(d: RealmArrayOperands): NeutralInstr[] {
     ...lengthToNumber(d),
     ...requireArrayLength(d, L.newLength),
     setLengthOfDense(d),
+    get(L.obj),
+    call(d.dense.expose),
     ...lengthRejection(d, true),
     get(L.newLength),
     ...lengthOf(d, L.lengthEntry),
@@ -634,7 +655,7 @@ export function buildArrayDefineDefinition(d: RealmArrayOperands): Definition {
       tee(L.index),
       { op: "i64.const", value: 0n },
       { op: "i64.ge_s" },
-      ifEmpty([defineElement(d)]),
+      ifEmpty([defineElement(d), get(L.obj), call(d.dense.expose)]),
       get(L.obj),
       ...d.lengthKey,
       call(d.findOwn),
