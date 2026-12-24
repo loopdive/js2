@@ -14,12 +14,13 @@ and call host APIs from the compiled code, stay on 0.71.0 or use the branch
 
 - **The default target is `standalone`.** Before, the default module needed
   `result.importObject`. Now you instantiate it with `{}`.
-- **Only numbers, booleans (returned as `0` and `1`) and BigInts pass between
-  JavaScript and an exported function.**
-  An export that takes a string throws a `TypeError`, and one that returns a
-  string, an array or an object gives an opaque handle that `wrapExports` cannot
-  read. With the default target of 0.71.0 all of them worked. The `standalone`
-  target of 0.71.0 had the same limit.
+- **Values are copied through `wrapExports`.** Numbers, BigInts and booleans
+  (returned as `0` and `1` by a module that exchanges nothing else) cross by
+  themselves. Strings, arrays, plain objects, `Map`, `Set`, `Date`, typed arrays,
+  promises and thrown errors need the wrapped exports: `wrapExports`, or
+  `instantiateBytes` of the generated `.imports.js`. A class instance arrives as a
+  plain object. A function or a symbol cannot cross. Give a default export a name:
+  `export default (s) => s` cannot take or return a string.
 - **The targets `gc`, `web`, `node` and `deno` are gone**, and so are the CLI
   options `--allow-fs` and `--semantic-providers`. Naming one of these targets is
   an error that says what to use instead. The targets are `standalone`, `wasi`
@@ -42,6 +43,14 @@ and call host APIs from the compiled code, stay on 0.71.0 or use the branch
 - `s?.toUpperCase()`, `a?.push(3)` and `m?.set(k, v)` on a value that exists call
   the method. They returned `undefined`.
 - `Math.pow`, `**`, `Math.sin`, `Math.cos` and `Math.tan` follow V8's algorithms.
+- An optional number that is missing is `undefined` with `-O2` and `-O3` too. In
+  some programs it became `NaN`.
+- Parsed JSON read through an `interface` answers as in JavaScript, also where the
+  type is wrong: a missing member is `undefined`, `null` stays `null`, and
+  `JSON.stringify` keeps members that the type does not name. Arrays of objects
+  trapped, and optional numbers were `NaN`.
+- `Object.keys`, `for…in` and spread see the properties of an object that is typed
+  with an `interface` and passed on as `any`.
 
 ### Test262
 
