@@ -21488,6 +21488,22 @@
       "nextBoundary": "One evaluator of a key expression's values (#7628); moves with realm-member-writes.ts under frontend/ts. Debt: class-accessor-safety.ts (destination ir-core) imports it for exactPreparedAccessorExpressionKey; ir-core may not import frontend-ts, so that caller's key reading leaves ir-core with the frontend half, and ir-core receives the exact key as a string."
     },
     {
+      "path": "src/ir/realm/declared-name-binding.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Syntax rule for what a declaration binds its name to (the declaration half of builtin-global-binding.ts); moves with builtin-global-binding.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/realm/name-writes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Syntax rule for the names a node writes (the write half of builtin-global-binding.ts); moves with builtin-global-binding.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/realm/realm-member-writes.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
