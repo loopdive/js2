@@ -91,6 +91,14 @@ import {
   MAX_BYTE_LENGTH_KEY,
 } from "../program/builtin-prototype-keys.js";
 import { SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
+import {
+  readsRootMember,
+  takesConstructorValue,
+  takesConversion,
+  wrappersReadFrom,
+  type MemberAccess,
+  type MemberKey,
+} from "./inherited-member-reads.js";
 import { isSuperProperty } from "./super-syntax.js";
 import { ERROR_CAPTURE_STACK_TRACE, ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
@@ -110,6 +118,7 @@ import {
   isStringHtmlMethod,
   REGEXP_COMPILE_METHOD,
   REGEXP_EXEC_METHOD,
+  type NativeWrapperConstructor,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { ITERATING_COMBINATORS, KEYED_COMBINATORS } from "../../shared/contracts/promise-members.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
@@ -172,7 +181,7 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
  * whose second argument is absent or a string literal. A RegExp replace passes that function the captures as an
  * argument list; without the RegExp family no search value is a RegExp.
  */
-const mayReplaceWithFunction = (access: ts.PropertyAccessExpression | ts.ElementAccessExpression): boolean => {
+const mayReplaceWithFunction = (access: MemberAccess): boolean => {
   const call = access.parent;
   if (!ts.isCallExpression(call) || call.expression !== access) return true;
   const replacement = call.arguments[1];
@@ -417,41 +426,13 @@ function iteratesStringAt(node: ts.Node, stringTyped: ProgramLane["stringTyped"]
  * (#8588) An Annex B HTML method name or `toExponential` is common as a plain key: the member `name` names, written
  * plainly or resolved by the checker to the program's own property (`declaresMember`), is no String or Number method.
  */
-function namesOwnKey(
-  name: ts.MemberName | ts.StringLiteralLike,
-  declaresMember: ProgramLane["declaresMember"],
-): boolean {
+function namesOwnKey(name: MemberKey, declaresMember: ProgramLane["declaresMember"]): boolean {
   const access = name.parent;
   return (
     (isStringHtmlMethod(name.text) || name.text === "toExponential") &&
     ((ts.isPropertyAccessExpression(access) && access.name === name) ||
       (ts.isElementAccessExpression(access) && access.argumentExpression === name)) &&
     (isStoreOnlyTarget(access) || declaresMember?.(name) === true)
-  );
-}
-
-/** (#8600) Whether `access` may read a conversion method of Object.prototype, also after `delete` of an own one. */
-function readsConversion(
-  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
-  name: ts.MemberName | ts.StringLiteralLike,
-  mayReadRoot: ProgramLane["mayReadRoot"],
-): boolean {
-  if (objectPrototypeConversion(name.text) === undefined || isStoreOnlyTarget(access)) return false;
-  return isDeleteOperand(access) || mayReadRoot?.(name) !== false;
-}
-
-/** (#8600) Whether `node` is an element of an object pattern that takes a conversion method off its value. */
-function takesConversion(node: ts.Node): boolean {
-  let key: ts.Node | undefined;
-  if (ts.isBindingElement(node)) {
-    if (ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken) key = node.propertyName ?? node.name;
-  } else if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
-    if (isAssignmentPatternPart(node.parent)) key = node.name;
-  }
-  return (
-    key !== undefined &&
-    (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) &&
-    objectPrototypeConversion(key.text) !== undefined
   );
 }
 
@@ -467,9 +448,7 @@ function namesLengthOption(node: ts.Node): boolean {
 }
 
 /** The key `access` names: its property name, or its string literal element key. */
-function memberKeyOf(
-  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
-): ts.MemberName | ts.StringLiteralLike | undefined {
+function memberKeyOf(access: MemberAccess): MemberKey | undefined {
   if (ts.isPropertyAccessExpression(access)) return access.name;
   return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression : undefined;
 }
@@ -488,7 +467,8 @@ export interface ProgramLane {
   readonly inPlaceFunctions?: (holdsBigInts: boolean) => (fn: ts.Node) => boolean;
   readonly declaresMember?: (name: ts.Node) => boolean;
   readonly globalNames?: "all" | ReadonlySet<string>;
-  readonly mayReadRoot?: (name: ts.MemberName | ts.StringLiteralLike) => boolean;
+  readonly mayReadRoot?: (name: MemberKey) => boolean;
+  readonly primitiveOwners?: (name: MemberKey) => readonly NativeWrapperConstructor[];
   readonly moduleNamespaces?: boolean;
   /** (#9021) Code that is not supported throws an Error. */
   readonly throwsErrors?: boolean;
@@ -686,7 +666,8 @@ const namesStringMethod = (node: ts.Node, declaresMember: ProgramLane["declaresM
  * (#8588) whether the checker resolves a member name to a property only the program declares. `lane.globalNames`:
  * the built-ins a read of the global object may answer as a value: (#8551) `"all"` where the program reads it by a key it
  * does not spell (`globalThis[name]`), (#8679) otherwise those it spells beside the object. `lane.mayReadRoot`:
- * (#8600) whether a member name may be Object.prototype's; without it every one may. `lane.mayReadIteratorMember`:
+ * (#8600) whether a member name may be Object.prototype's; without it every one may. `lane.primitiveOwners`: (#9147) the
+ * wrapper prototypes it may be read from; without it all. `lane.mayReadIteratorMember`:
  * (#8361) whether one may read an iterator's. `lane.moduleNamespaces`:
  * (#8162) whether the program holds a module namespace object, which has no prototype and a well-known symbol key,
  * neither of which the source spells.
@@ -717,6 +698,7 @@ export function programObjects(
   let globalObject = false;
   let argumentsObjects = false;
   let deletes = false;
+  let handsOnConstructor = false;
   let createsFromPrototype = false;
   let setsPrototypeOf = false;
   const realmObjects = new Set<RealmObject>();
@@ -865,8 +847,11 @@ export function programObjects(
         lazyIteratorNames.add(member);
       replacesWithFunction ||= takesReplacement(member) && mayReplaceWithFunction(memberRead);
       readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, lane.declaresMember);
-      if (!isFoldedTagName(memberKey) && readsConversion(memberRead, memberKey, lane.mayReadRoot))
+      if (!isFoldedTagName(memberKey) && readsRootMember(memberRead, memberKey, lane.mayReadRoot))
         realmFamilies.add("object");
+      handsOnConstructor ||= takesConstructorValue(memberRead, memberKey);
+      for (const wrapper of wrappersReadFrom(memberRead, memberKey, lane.primitiveOwners))
+        holdWrapper(wrappers, realmFamilies, wrapper);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       namesArrayIterationKind ||=
         isIterationKind(member) && !isObjectConstructor(memberRead.expression, globals.isPristineGlobal);
@@ -883,7 +868,10 @@ export function programObjects(
   };
   sourceFiles.forEach(visit);
   reserveGlobalNames(readsGlobal, realmFamilies, wrappers, methodValues);
-  for (const { name } of globalConstructors) methodValues.add(name);
+  const mayBeRead = ({ family }: RealmConstructor): boolean => realmFamilies.has(family);
+  const handedOn = handsOnConstructor ? spelledConstructors(sourceFiles, mayBeRead) : [];
+  for (const { name } of [...globalConstructors, ...handedOn]) methodValues.add(name);
+  iterates ||= handedOn.some(iteratesArgument);
   if (listsOwnKeys) {
     realmFamilies.add("array").add("symbol");
     // A method the program may have copied under a name of its own (#8805), or reaches without a name, is read as a value.
@@ -1101,7 +1089,7 @@ const SYMBOL_KEY_STATICS: ReadonlySet<string> = new Set([
 ]);
 
 /** The name a member access spells: the `m` of `x.m` or `x["m"]`. */
-const memberName = (access: ts.PropertyAccessExpression | ts.ElementAccessExpression): string | undefined => {
+const memberName = (access: MemberAccess): string | undefined => {
   if (ts.isPropertyAccessExpression(access)) return access.name.text;
   return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression.text : undefined;
 };
@@ -1146,15 +1134,28 @@ function constructorsReadByName(
   sourceFiles: readonly ts.SourceFile[],
   readsGlobal: (name: string) => boolean,
 ): readonly RealmConstructor[] {
-  const read = VALUE_CONSTRUCTORS.filter(({ name }) => readsGlobal(name));
-  if (read.length === 0) return read;
+  return spelledConstructors(sourceFiles, ({ name }) => readsGlobal(name));
+}
+
+/**
+ * The constructors a value may be, of those `mayRead` answers for: their names the source spells, as a word or a string,
+ * or it writes their objects as literals.
+ */
+function spelledConstructors(
+  sourceFiles: readonly ts.SourceFile[],
+  mayRead: (candidate: RealmConstructor) => boolean,
+): readonly RealmConstructor[] {
+  const constructors = VALUE_CONSTRUCTORS.filter(mayRead);
+  if (constructors.length === 0) return constructors;
   const spelled = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) spelled.add(node.text);
+    else if (ts.isArrayLiteralExpression(node)) spelled.add("Array");
+    else if (ts.isRegularExpressionLiteral(node)) spelled.add("RegExp");
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  return read.filter(({ name }) => spelled.has(name));
+  return constructors.filter(({ name }) => spelled.has(name));
 }
 
 /** (#8551) What a program holds that may read each built-in `readsGlobal` answers for from the global object. */

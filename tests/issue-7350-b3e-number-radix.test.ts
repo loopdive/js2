@@ -168,13 +168,8 @@ describe("#7350 B3e, #8266 — typed-number receivers", () => {
     ]),
   )("agree: %s", (_name, body) => agrees(body), SLOW);
   it.each(["var out = (255).toString(16);", "var n = 255; var out = n.toString();"])(
-    "abort at the read without Number.prototype: %s",
-    (body) =>
-      abortsAtRunTime(
-        body + CALLS,
-        runnerOptions(),
-        "member read 'toString' of a number needs Number.prototype's properties",
-      ),
+    "agree where the program does not name Number: %s",
+    (body) => agrees(body),
     SLOW,
   );
 });
