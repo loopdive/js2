@@ -411,12 +411,13 @@ function headIteratesString(
 
 /** (#8129) Whether the source at `node` iterates a value `stringTyped` types as a string. */
 function iteratesStringAt(node: ts.Node, stringTyped: ProgramLane["stringTyped"]): boolean {
-  // A catch binding has no initializer to inspect. Any nested array pattern may receive a string.
+  // A catch binding and a for-in's key have no initializer to inspect. Any nested array pattern may receive a string.
   if (ts.isArrayBindingPattern(node)) {
     let owner: ts.Node = node.parent;
     while (ts.isBindingElement(owner) || ts.isObjectBindingPattern(owner) || ts.isArrayBindingPattern(owner))
       owner = owner.parent;
-    if (ts.isVariableDeclaration(owner) && ts.isCatchClause(owner.parent)) return true;
+    if (ts.isVariableDeclaration(owner) && (ts.isCatchClause(owner.parent) || ts.isForInStatement(owner.parent.parent)))
+      return true;
   }
   if ((ts.isForInStatement(node) || ts.isForOfStatement(node)) && headIteratesString(node, stringTyped)) return true;
   const operand = iteratedOperand(node);

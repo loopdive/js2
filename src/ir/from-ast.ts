@@ -11184,11 +11184,10 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
 
   const counterSlot = cx.builder.declareSlot("__forin_i", { kind: "i32" });
   // The loop keeps the key in a slot of its own only where the head stores it nowhere else (`forInHead`).
-  const ownName = head.kind === "own-slot" ? head.name.text : undefined;
   const loopSlot =
-    ownName === undefined
-      ? undefined
-      : { name: ownName, slot: cx.builder.declareSlot(`__forin_${ownName}`, { kind: "externref" }) };
+    head.kind === "own-slot"
+      ? { name: head.name.text, slot: cx.builder.declareSlot(`__forin_${head.name.text}`, { kind: "externref" }) }
+      : undefined;
   cx.builder.emitSlotWrite(counterSlot, cx.builder.emitConst({ kind: "i32", value: 0 }, i32));
 
   // #2952 slice 6c — the head binding is now READABLE in the body. The key
@@ -11281,7 +11280,7 @@ function forInHead(stmt: ts.ForInStatement, cx: LowerCtx): ForInHead {
     return { kind: "stored", store };
   }
   if (declaration?.initializer && (cx.moduleBindings || cx.objectEnvironment || isStrictContext(stmt)))
-    demoteToLegacy("body-shape-rejected", "for-in initializer requires a hoisted function var");
+    demoteToLegacy("body-shape-rejected", "for-in initializer outside a sloppy function's hoisted var");
   if (cx.objectEnvironment && objectEnvironments.referenceRecords(head, cx.objectEnvironment).length > 0)
     return { kind: "stored", store: (key, bodyCx) => assignForHead(head, key, bodyCx) };
   const target = declaration ? forInVarTarget(declaration, head, cx) : forInNameTarget(head, cx);
@@ -11313,9 +11312,8 @@ function forInVarTarget(
     hoisting.isDynamicForInBinding(binding)
   )
     return { kind: "scope", binding };
-  throw new IrUnsupportedError(
+  demoteToLegacy(
     "body-shape-rejected",
-    "build",
     `ir/from-ast: for-in head "${name.text}" declares no ${cx.moduleBindings === undefined ? "writable function var" : "script var"} (${cx.funcName})`,
   );
 }
@@ -11328,9 +11326,8 @@ function forInNameTarget(name: ts.Identifier, cx: LowerCtx): IdentifierWriteTarg
     target.binding.kind !== "moduleGlobal" &&
     !(cx.unselected && cx.moduleBindings === undefined && hoisting.isDynamicForInBinding(target.binding))
   )
-    throw new IrUnsupportedError(
+    demoteToLegacy(
       "body-shape-rejected",
-      "build",
       `ir/from-ast: for-in head "${name.text}" is not a script var (${cx.funcName})`,
     );
   return target;

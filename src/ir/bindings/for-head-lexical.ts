@@ -16,23 +16,7 @@ interface Resolution {
 // A for-in or for-of evaluates its right-hand side in an environment of its own, where the head's `let` or `const`
 // names are never initialized, even when a closure created there reads one after the loop has finished.
 export function readsForHeadTdz(id: ts.Identifier, cx: Resolution): boolean {
-  if (!id.parent) return false;
-  const parent = outermostParenthesized(id).parent;
-  if (
-    !parent ||
-    !(
-      ts.isForInStatement(parent) ||
-      ts.isForOfStatement(parent) ||
-      ts.isArrayLiteralExpression(parent) ||
-      ts.isPropertyAssignment(parent) ||
-      ts.isShorthandPropertyAssignment(parent) ||
-      ts.isTypeOfExpression(parent) ||
-      ts.isReturnStatement(parent) ||
-      ts.isArrowFunction(parent)
-    )
-  )
-    return false;
-  return namesForHeadTdz(id, cx);
+  return !!id.parent && !isLexicalBindingWrite(id) && namesForHeadTdz(id, cx);
 }
 
 /** Whether `id`, in the right-hand side of a loop, names a `let` or `const` its head declares. */

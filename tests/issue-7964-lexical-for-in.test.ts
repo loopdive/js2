@@ -55,7 +55,7 @@ describe("Prepared lexical for-in declarations", () => {
     );
   });
 
-  // (#9110) The receiver reads the head's name after its own effects, and a closure keeps the uninitialized binding.
+  // (#9111) The receiver reads the head's name after its own effects, and a closure keeps the uninitialized binding.
   it("throws on a receiver's read where it happens, and on one a closure makes later", async () => {
     await agreesWithNode(
       `

@@ -21,6 +21,11 @@ describe("#9111 for-in heads and the names they declare", () => {
       `function f() { try { throw "q"; } catch (e) { for (var [e] in { ab: 1 }); return e; } } var out = f();`,
     ],
     ["an assignment pattern", `var o = {}; for ([o.a, o.b] in { xy: 1 }); var out = o.a + o.b;`],
+    ["a pattern inside a pattern", `var out = ""; for (let { 0: [a] } in { xy: 1 }) out += a;`],
+    ...["{ x, b: x + 1 }", "{ a: typeof x, b: x.y }", "{ b: String(x) }", "x.y"].map((rhs) => [
+      `the uninitialized name in ${rhs}`,
+      `var out = ""; try { for (let x in ${rhs}) out += x; } catch (e) { out = e.name; }`,
+    ]),
     [
       "a closure of the right-hand side never sees a key",
       `var out = "", read; for (let x in { i: (read = function () { return typeof x; }) });

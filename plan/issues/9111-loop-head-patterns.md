@@ -57,3 +57,6 @@ Not covered:
 - A `var` of a function that shares its name with the `let` of a loop in it (`redeclaration of`), as before.
 - An array pattern over the elements of an array variable that holds strings (`for (let [a] of names)`), in a program
   that iterates no other string, as before.
+- An object pattern that hides an outer lexical name (`let b; for (let { q: a = b, length: b } in o)`), as before.
+- Direct `eval` in such a loop. A loop whose right-hand side is only the uninitialized name used to compile even then,
+  because its body never runs; the body is now compiled as well.
