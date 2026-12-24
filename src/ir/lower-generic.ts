@@ -81,7 +81,7 @@ import {
 } from "./effects.js"; // #3954 — the TagId → JsTag crossings at the frozen IrDynamicLowering contract
 import { IrInvariantError } from "./outcomes.js";
 import { irRuntimeFuncRef } from "./callable-bindings.js";
-import { placeNestedValues, stackifyMovableNestedValues } from "./nested-stackification.js";
+import { placeNestedValues, splitDeepTrees, stackifyMovableNestedValues } from "./nested-stackification.js";
 import { createIrDynamicScratchLocals } from "./lowering-dynamic-scratch.js";
 import type { LoweredInstr } from "../wasm/model/neutral-instructions.js";
 import type { BlockType, LocalDef, ValType } from "./types.js";
@@ -562,6 +562,7 @@ export function lowerIrFunctionBody<S, Slot>(
     instructionsByRegion: lexicalInstrsByRegion,
     effects: instrEffects,
   });
+  splitDeepTrees({ crossBlock, needsLocal, anchorEager, definitions: defBy }, collectIrUses);
   // --- local allocation ---------------------------------------------------
   // Stable order: scan blocks then instrs. Every `needsLocal` value gets one
   // internal emission slot, placed after the function's parameter slots.

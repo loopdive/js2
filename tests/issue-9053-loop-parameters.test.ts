@@ -209,10 +209,12 @@ const PROGRAMS: Readonly<Record<string, string>> = {
 };
 
 describe("#9053 programs", () => {
-  const source = Object.entries(PROGRAMS)
+  // What was a store to the slot in every step is one expression of three thousand sums.
+  const longRow = `let s = 0; ${"s = s + 0.5;".repeat(3000)} return s;`;
+  const source = Object.entries({ ...PROGRAMS, longRow })
     .map(([name, body]) => `export function ${name}() { ${body} }`)
     .join("\n");
-  const names = Object.keys(PROGRAMS);
+  const names = [...Object.keys(PROGRAMS), "longRow"];
   it.each(["standalone", "linear"] as const)("answer what the JS engine does on %s", async (target) => {
     const { values } = await runAll(source, names, target);
     expect(values).toEqual(names.map((name) => expected(source, name)));
