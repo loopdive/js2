@@ -95,7 +95,6 @@ import {
   isError,
   isView,
   heldStringFunction,
-  jsonParse,
   mathFixed,
   mathRandom,
   mathExtrema,
@@ -105,6 +104,7 @@ import {
   type BuiltinCall,
   type Call,
 } from "./builtin-method-algorithms.js";
+import { jsonParse } from "./dynamic-json-parse.js";
 import { stringMethod } from "./string-method-algorithms.js";
 import {
   builtinMethodChain,

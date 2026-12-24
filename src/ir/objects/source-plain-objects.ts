@@ -1175,7 +1175,7 @@ function reserveGlobalNames(
 /**
  * (#7771) JSON.parse's text determines its result: a parsed Array or ordinary Object exposes its prototype though the
  * source has no literal or constructor of that family. Its reviver is a function value, called with three arguments
- * through the built-in caller's dispatcher, which `parse` held as a value brings (`reviverCall`).
+ * through the built-in caller's dispatcher, which `parse` held as a value brings.
  */
 function reserveParsedJson(realmFamilies: Set<RealmFamily>, methodValues: Set<string>): void {
   realmFamilies.add("array").add("object");

@@ -88,6 +88,8 @@ export const REGEXP_TO_STRING_HELPER = "__ir_regexp_to_string";
 export const JSON_SERIALIZE_HELPER = "__ir_json_serialize";
 /** (#8628) {@link JSON_SERIALIZE_HELPER} with the holder, and the replacer and gap of the call. */
 export const JSON_FORMAT_HELPER = "__ir_json_format";
+/** (#9137) InternalizeJSONProperty of JSON.parse's reviver (`dynamic-json-parse.ts`): a nested member re-enters it. */
+export const JSON_REVIVE_HELPER = "__ir_json_revive";
 /** (#8474) The helper symbol of a dynamic operator's shared algorithm, which a site calls where an operand is no Number. */
 export const sharedOperatorHelper = (helper: string): string => `${helper}_shared`;
 export const SHARED_ADDITION_HELPER = sharedOperatorHelper(IR_DYN_ADD_FN);
@@ -140,6 +142,7 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
     JSON_FORMAT_HELPER,
     { name: "__json_format", parameters: ["value", "key", "stack", "holder", "replacer", "names", "gap", "indent"] },
   ],
+  [JSON_REVIVE_HELPER, { name: "__json_revive", parameters: ["holder", "key", "record", "reviver"] }],
   [ARRAY_FROM_HELPER, { name: "__array_from", parameters: FROM }],
   [TYPED_ARRAY_FROM_HELPER, { name: "__typed_array_from", parameters: FROM }],
   [
