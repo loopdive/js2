@@ -195,6 +195,7 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
     }
     case "br":
     case "br_if":
+    case "br_on_non_null":
     case "rethrow":
       writeOpcode(enc, instr.op);
       enc.u32(instr.depth);

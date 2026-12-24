@@ -573,6 +573,8 @@ function partialOwnKeyRows(
     );
     if (!row) throw new Error("native realm: unknown own names receiver " + held.id);
     if (holdsCompleteRow(held, row)) return [];
+    // (#9011) Its names are the table's (`globalKeys`), whatever the storage holds of them.
+    if (!allKeys && held.id === GLOBAL_OBJECT_ID) return [];
     if (allKeys && (held.identityOnly || held.fixed)) return [held.id];
     // (#7816) A partially materialized ordinary singleton already rejects enumeration in the bag's ownKeys.
     // Its stored entries only suffice for individual keys; comparing the complete catalog again adds no protection.
