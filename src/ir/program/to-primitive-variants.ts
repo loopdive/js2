@@ -9,8 +9,8 @@
  * its sites call (`src/ir/objects/shared-functions.ts`), whose body the dynamic-value legalization writes as the algorithm.
  * The table below also names the built-in algorithms that are shared by themselves: the joins of an Array, (#8363)
  * `JSON.stringify`, (#8575) the two `from`, (#8822) `super(…)` of a built-in, (#8829) the rare receivers of a sloppy
- * `this` and (#8909) the iteration of a spread; and it holds the families of (#8541) the object operations and (#8863) the member accesses with a computed
- * key.
+ * `this` and (#8909) the iteration of a spread; and it holds the families of (#8541) the object operations, (#8863) the member accesses with a computed
+ * key and (#9122) the steps of an iteration.
  */
 import {
   IR_DYN_ADD_FN,
@@ -21,6 +21,7 @@ import {
 import { SHARED_OBJECT_OPERATION } from "./dynamic-object-operations.js";
 import { SHARED_ELEMENT_OPERATION } from "./typed-array-element-keys.js";
 import { SHARED_COLLECTION_FILL } from "./dynamic-shared-collection-fill.js";
+import { SHARED_ITERATION } from "./dynamic-shared-iteration.js";
 import { SHARED_MEMBER_ACCESS } from "./dynamic-shared-member-access.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, F64 } from "./dynamic-value-types.js";
@@ -31,12 +32,12 @@ import type { SharedFunction } from "./shared-function-family.js";
  * `+`). Without a symbol protocol or (#8297) a Date, an ordinary object shares the numeric method order for default.
  * A custom method observes the exact hint. A function can also expose its source text, which ToNumber reads as NaN; the
  * relational operators and ToBigInt ask with hint `number` too, but read the text itself, so `order` is their
- * function's variant.
+ * function's variant. (#9103) A proxy has none: what it is a proxy of answers its text.
  */
 export type ToPrimitiveHint = "string" | "number" | "default" | "order";
 
 export interface ToPrimitiveVariant {
-  readonly receiver: "object" | "function";
+  readonly receiver: "object" | "function" | "proxy";
   readonly hint: ToPrimitiveHint;
 }
 
@@ -48,6 +49,9 @@ const VARIANTS: readonly ToPrimitiveVariant[] = [
   { receiver: "function", hint: "number" },
   { receiver: "function", hint: "default" },
   { receiver: "function", hint: "order" },
+  { receiver: "proxy", hint: "string" },
+  { receiver: "proxy", hint: "number" },
+  { receiver: "proxy", hint: "default" },
 ];
 
 /** The hint a program's own conversion method is asked with under `hint`. */
@@ -60,7 +64,8 @@ export const askedHint = (hint: ToPrimitiveHint) => (hint === "order" ? "number"
 export function toPrimitiveVariant(kind: CarrierKind, hint: ToPrimitiveHint, hintsDefault = false): ToPrimitiveVariant {
   if (kind === "function") return { receiver: "function", hint };
   const asked = askedHint(hint);
-  return { receiver: "object", hint: !hintsDefault && asked === "default" ? "number" : asked };
+  const receiver = kind === "proxy" ? "proxy" : "object";
+  return { receiver, hint: !hintsDefault && asked === "default" ? "number" : asked };
 }
 
 /** The name of a variant's function. */
@@ -173,6 +178,7 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   ...SHARED_ELEMENT_OPERATION.functions,
   ...SHARED_MEMBER_ACCESS.functions,
   ...SHARED_COLLECTION_FILL.functions,
+  ...SHARED_ITERATION.functions,
 ]);
 
 /** The shared conversion a helper symbol names, if it names one. ToNumber's slow arms answer a Number. */

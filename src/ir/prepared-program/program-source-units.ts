@@ -5,7 +5,7 @@
 
 import { importCallHelper } from "../../shared/contracts/dynamic-import-helper.js";
 import { moduleTypeOf } from "../../shared/contracts/typed-module.js";
-import { type DynamicImports, type ImportTarget, isImportCall } from "../modules/dynamic-imports.js";
+import { type DynamicImports, type ImportTarget, isImportCall, unsupportedUseAt } from "../modules/dynamic-imports.js";
 import { type ImportCallPlan, liftDynamicImport } from "../modules/import-call-lowering.js";
 import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import {
@@ -60,11 +60,8 @@ import { sourceCallableUnit, type FunctionValueGlobal } from "../functions/funct
 import { readsInnerClassName } from "../classes/class-binding-reads.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
 import { classInitializerCode, classInitializerOf } from "../classes/class-initializer-units.js";
-import {
-  isLiteralFunctionSite,
-  literalFunctionDeclaration,
-  type LiteralDynamicCodeReceipt,
-} from "../eval/literal-dynamic-code.js";
+import { isLiteralFunctionSite, type LiteralDynamicCodeReceipt } from "../eval/literal-dynamic-code.js";
+import { literalFunctionDeclaration } from "../eval/function-site-texts.js";
 import type { SourceClosureInvocationPlan } from "../functions/source-closure-invocation.js";
 import type { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
 import { prepareNativeStringOutputResolver } from "../../frontend/builtins/prepare-string-output.js";
@@ -318,10 +315,13 @@ function lowerUnitOnce(
         })),
       };
     },
-    importCall: (call) =>
-      isImportCall(call) && lowering.imports.sitesOf.has(source)
+    importCall: (call) => {
+      const unsupported = unsupportedUseAt(call);
+      if (unsupported !== undefined) demoteToLegacy("body-shape-rejected", unsupported);
+      return isImportCall(call) && lowering.imports.sitesOf.has(source)
         ? irRuntimeFuncRef(importCallHelper(sourceIndex(identity, source)))
-        : undefined,
+        : undefined;
+    },
     literalEvalTypeError: (site) => lowering.literalCode.typeErrorEvalSites.has(site),
     literalSyntaxError: (site) => {
       const { syntaxErrorEvalSites, syntaxErrorFunctionSites } = lowering.literalCode;

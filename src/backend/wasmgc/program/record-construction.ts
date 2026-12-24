@@ -367,10 +367,7 @@ function allocationPath(b: NeutralInstr[], proto: number, target: Target, checks
   for (;;) {
     const call = ops[1];
     if (local(ops[0], proto) && call?.op === "call" && call.funcIdx === factory) {
-      const save = ops[2];
-      if (ops.length !== 4 || save?.op !== "local.set" || !reload(save, ops[3])) return;
-      stored.add(save.index);
-      return { next: first.next, stored };
+      return ops.length === 2 ? { next: first.next, stored } : undefined;
     }
     const arm = knownKindBranch(ops, 0, proto, "object", checks, target);
     if (!arm) return;
