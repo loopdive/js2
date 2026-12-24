@@ -273,10 +273,11 @@ const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] =>
   );
 /**
  * The contracts that can raise each error beyond TypeError: (#7350 B3e) a RangeError's creation and (#7715) a match
- * past the VM's step budget; (#7699) a SyntaxError, a constructed RegExp's invalid flags or pattern.
+ * past the VM's step budget, whose VM a read of the flags holds too, though every match after it may abort; (#7699) a
+ * SyntaxError, a constructed RegExp's invalid flags or pattern.
  */
 const RAISING_FEATURES: Readonly<Record<RaisedErrorName, ReadonlySet<string>>> = {
-  RangeError: new Set(["js.object.create-range-error", ...REGEXP_MATCH_CONTRACTS]),
+  RangeError: new Set(["js.object.create-range-error", "js.object.regexp-global", ...REGEXP_MATCH_CONTRACTS]),
   SyntaxError: new Set(["js.object.construct-regexp"]),
 };
 /**

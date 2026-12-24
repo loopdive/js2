@@ -104,8 +104,8 @@ function bySearchValue(
  * (#7700) The realm RegExp `regexp`'s @@replace (§22.2.6.11). ToString(this) and IsCallable of the replacement come
  * first. A string replacement is ToString, the flags read ({@link ownProtocol}) and the realm's search loop: from 0
  * for a global RegExp, whose `lastIndex` the spec neither reads nor converts, else from ToNumber(lastIndex). (#8347) A
- * function replacement runs the specification's steps ({@link replaceMatches}); it needs an argument
- * list ({@link callsReplacers}): elsewhere it is the abort.
+ * function replacement runs the specification's steps ({@link replaceMatches}); it needs an argument list
+ * ({@link callsReplacers}): elsewhere it is the abort.
  */
 const regexpReplace =
   (b: ObjectStaticBuilders, call: BuiltinCall, method: string, regexp: IrValueId, unsupported: Unsupported): Arm =>

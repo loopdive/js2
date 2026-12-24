@@ -4,8 +4,8 @@ title: "Prepared path: newer RegExp pattern syntax (repeated names, identifier n
 status: done
 sprint: current
 created: 2026-12-23
-updated: 2026-12-23
-completed: 2026-12-23
+updated: 2026-12-24
+completed: 2026-12-24
 priority: high
 feasibility: medium
 reasoning_effort: medium
@@ -105,8 +105,7 @@ The branch holds main 029d99cb34 (merge a6d211f793), which writes the runtime in
 it the 721 files, the 150 of the other RegExp directories and the 30 of `property-escapes/generated` give the same
 numbers as above; the ES5/ES2015 sample has 132, two more from main. The syntax of the plan also runs on linear memory.
 
-Follow-up: link the tables of those properties only where the program's text holds `p{`;
-[#8874](8874-remove-exec-result-guards.md) removes the guards for a program that does not build the exec result.
+Follow-up: link the tables of those properties only where the program's text holds `p{`.
 
 ## Review
 
@@ -118,7 +117,7 @@ that name a behaviour fail without the change to `src/`.
 | Among several static patterns for one `new RegExp`, a repeated name is a compile error where main leaves it to the run-time compiler | The predicates of `src/codegen/regexp-standalone.ts` ask for the numbered build it then makes (`numberedRegExpPairEngineCompiles`). |
 | `new RegExp("\\b?", "ui")` is accepted | The run-time compiler's `\b` keeps its node kind under `u` and `i`; the lookarounds are its child, so every check of an assertion holds for it. |
 | The IR selector claims `/(?<x>a)\|(?<x>b)/.test("b")` and the direct backend then refuses it | The selector and the resolvers of the IR units inside the direct backend ask `numberedRegExpPairCompiles`. The Prepared path keeps `staticRegExpPairEngineCompiles`. |
-| `holdsRegExpExec` and `NO_EXEC_RESULT` are dead | Partly. `String.prototype.match` reaches its guard in a program that iterates a string but does not hold RegExp; its text named the indices and now names that. The rest is [#8874](8874-remove-exec-result-guards.md): seven open PRs change the line that would go, and one adds a use. |
+| `holdsRegExpExec` and `NO_EXEC_RESULT` are dead | Partly. `String.prototype.match` reaches its guard in a program that iterates a string but does not hold RegExp; its text named the indices and now names that. The rest went with the merge of the RegExp method stack (below). |
 | `buildsMatchIndices` and `indexedWords \|\| literals.hasIndices` derive one fact twice | The realm passes `buildsMatchIndices` to the exec body; `hasIndices` is gone. No behaviour changes: programs with a `d` literal keep their bytes. |
 
 Found while fixing the first: with a static pattern and dynamic flags, `"ab".replace(new RegExp("(?<x>a)|(?<x>b)", f),
@@ -130,3 +129,22 @@ The TypeScript parser has the second finding's gap as well, but reads only patte
 After the review, on main 97aa160093 (2026-12-23): the 114 files of `escape`, `match-indices`, `named-groups` and
 `prototype/unicodeSets` give 74 passes, file by file what they gave before it (the rest are negative tests, skipped, and
 the rows above). A program that compiles patterns at run time grows by 69 bytes (116,370 to 116,439).
+
+## After the RegExp method stack
+
+The branch holds main 6967dfb9ac (2026-12-24), with `matchAll`, `compile`, `replaceAll`, @@split and @@replace of the
+RegExp method stack.
+
+- **They read what this issue builds.** `matchAll` answers matches with indices, `replaceAll` and a compiled RegExp read
+  a repeated name by its alias, `split` and `compile` take the `v` flag. The realm has indices for every run-time `d`
+  flag, so `compile`'s abort for them is gone. A test holds 24 such rows against node.
+- **The exec-result guards are gone** (planned as #8874, whose file never reached main; that id is retired unused).
+  `holdsRegExpExec` asked what `holdsFamily(program, "regexp")` asks, and the arms of @@match, @@search, @@replace,
+  @@split and the function replacement could not be reached. `match`, `search` and `matchAll` keep the named abort for a
+  program whose member reads do not name them (`var { match } = s`). A literal key (`s["match"]("b")`) named them all
+  along but did not hold the RegExp family; it does now and agrees with node.
+- **A defect of main, fixed here:** a program that reads a RegExp's flags for a method whose every match is refused
+  (`"a,b".split(r, { valueOf })` with `r.compile`) failed to compile with "missing RegExp RangeError", because the
+  matcher's step-budget error was reserved only for a match. `tests/issue-8423.test.ts` was red on main for it.
+
+CENSUS_PLACEHOLDER

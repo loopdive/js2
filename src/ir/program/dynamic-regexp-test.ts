@@ -41,7 +41,7 @@ type TrailingOperands<C extends MatchContract> = C extends "js.object.regexp-rep
 /** What RegExpExec takes from a program's `exec`. */
 const EXEC_ANSWERS: readonly CarrierKind[] = ["null", "object", "function"];
 type MatchOrSearch = "match" | "search";
-/** The abort of a String method that makes a RegExp, reached by a key the source does not spell. */
+/** The abort of a String method that makes a RegExp, where no member read of the source names it (`var { match } = s`). */
 export const NO_EXEC_RESULT = "in a program that does not hold RegExp";
 
 /**
