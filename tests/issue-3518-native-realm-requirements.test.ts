@@ -601,11 +601,15 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get RegExp[@@species]%",
       "%get Set[@@species]%",
       "%get TypedArray[@@species]%",
-      // (#8365) SharedArrayBuffer's species, itself, and its prototype's getter and slice
+      // (#8365) SharedArrayBuffer's species, itself, and its prototype's getters ((#8929) `growable`, `maxByteLength`),
+      // slice and grow
       "%get SharedArrayBuffer[@@species]%",
       "%SharedArrayBuffer%",
       "%get SharedArrayBuffer.prototype.byteLength%",
+      "%get SharedArrayBuffer.prototype.growable%",
+      "%get SharedArrayBuffer.prototype.maxByteLength%",
       "%SharedArrayBuffer.prototype.slice%",
+      "%SharedArrayBuffer.prototype.grow%",
       // (#8540) the Atomics functions
       "%Atomics.add%",
       "%Atomics.and%",

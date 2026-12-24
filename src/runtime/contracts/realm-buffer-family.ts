@@ -121,9 +121,13 @@ export type BufferTransferMethod = (typeof BUFFER_TRANSFER_METHODS)[number];
 export const BUFFER_TRANSFER_IDS: readonly string[] = BUFFER_TRANSFER_METHODS.map(
   (name) => `%ArrayBuffer.prototype.${name}%`,
 );
-/** (#8692) §25.1.6.5: a realm holds it only where the program names it. */
-export const BUFFER_RESIZE_METHOD = "resize";
-export const BUFFER_RESIZE_ID = `%ArrayBuffer.prototype.${BUFFER_RESIZE_METHOD}%`;
+/**
+ * (#8692) §25.1.6.5, (#8929) §25.2.5.3: the method that changes the byte length of a buffer whose length varies, which
+ * a realm holds only where the program names it.
+ */
+export const BUFFER_RESIZE_METHODS = Object.freeze({ ArrayBuffer: "resize", SharedArrayBuffer: "grow" } as const);
+export const bufferResizeId = (owner: keyof typeof BUFFER_RESIZE_METHODS) =>
+  `%${owner}.prototype.${BUFFER_RESIZE_METHODS[owner]}%`;
 export const BUFFER_TRANSFER_CONTRACTS = Object.freeze(["js.object.transfer-array-buffer"] as const);
 export type BufferTransferContract = (typeof BUFFER_TRANSFER_CONTRACTS)[number];
 
@@ -217,20 +221,29 @@ export const BIGINT_ARRAY_CONTRACTS = Object.freeze(["js.object.typed-array-set-
 /**
  * (#8692) The contracts of a buffer whose length varies: AllocateArrayBuffer under a maximum length (NaN: a fixed
  * length), the TypeError of an operation on a buffer of a fixed length, the resize, whether a view follows its
- * buffer's length, and IsTypedArrayFixedLength. A realm serves those its program calls; the first gives every view of
- * the realm its live window.
+ * buffer's length, and IsTypedArrayFixedLength. A realm serves those its program calls; one that creates such a buffer
+ * gives every view of the realm its live window.
  */
-export const RESIZABLE_BUFFER_CONTRACT = "js.object.create-resizable-array-buffer";
+export const VARYING_BUFFER_CREATION = Object.freeze({
+  ArrayBuffer: "js.object.create-resizable-array-buffer",
+  SharedArrayBuffer: "js.object.create-growable-shared-array-buffer",
+} as const);
 /** The option that asks for such a buffer (§25.1.3.7), and the getter of its maximum. */
 export const MAX_BYTE_LENGTH_KEY = "maxByteLength";
 export const BUFFER_RESIZE_CONTRACTS = Object.freeze([
-  RESIZABLE_BUFFER_CONTRACT,
+  VARYING_BUFFER_CREATION.ArrayBuffer,
   "js.object.require-resizable-array-buffer",
   "js.object.resize-array-buffer",
   "js.object.view-tracks-length",
   "js.object.view-fixed-length",
 ] as const);
 export type BufferResizeContract = (typeof BUFFER_RESIZE_CONTRACTS)[number];
+/** (#8929) Those that only a realm holding the shared buffers serves; the others take either buffer. */
+export const SHARED_BUFFER_RESIZE_CONTRACTS = Object.freeze([
+  VARYING_BUFFER_CREATION.SharedArrayBuffer,
+  "js.object.grow-shared-array-buffer",
+] as const);
+export type SharedBufferResizeContract = (typeof SHARED_BUFFER_RESIZE_CONTRACTS)[number];
 export const BUFFER_FAMILY_CONTRACTS = Object.freeze([
   ...BUFFER_CONTRACTS,
   ...BUFFER_BIGINT_CONTRACTS,
@@ -239,6 +252,7 @@ export const BUFFER_FAMILY_CONTRACTS = Object.freeze([
   ...SHARED_BUFFER_CONTRACTS,
   ...BUFFER_TRANSFER_CONTRACTS,
   ...BUFFER_RESIZE_CONTRACTS,
+  ...SHARED_BUFFER_RESIZE_CONTRACTS,
 ]);
 export type BufferFamilyContract = (typeof BUFFER_FAMILY_CONTRACTS)[number];
 
@@ -255,27 +269,16 @@ export const BUFFER_ACCESSORS = Object.freeze({
 export type BufferAccessorOwner = keyof typeof BUFFER_ACCESSORS;
 /**
  * (#8571) The getters beside {@link BUFFER_ACCESSORS} a realm holds only where the program names them, as it holds the
- * methods (§25.1.6.2-4).
+ * methods (§25.1.6.2-4, §25.2.5.4-5).
  */
 export const NAMED_BUFFER_ACCESSORS = Object.freeze({
   ArrayBuffer: Object.freeze(["detached", "maxByteLength", "resizable"] as const),
-  SharedArrayBuffer: Object.freeze([] as const),
+  SharedArrayBuffer: Object.freeze(["growable", "maxByteLength"] as const),
   DataView: Object.freeze([] as const),
   TypedArray: Object.freeze([] as const),
 });
 export type NamedBufferAccessor = (typeof NAMED_BUFFER_ACCESSORS)[BufferAccessorOwner][number];
 export const bufferGetterId = (owner: BufferAccessorOwner, name: string) => `%get ${owner}.prototype.${name}%`;
-/**
- * The members of each buffer prototype beyond the modelled ones: catalog data a realm holds no value of. (#8365)
- * `grow` is not among SharedArrayBuffer's: no shared buffer of the realm is growable, so the property is absent, as
- * the feature test `SharedArrayBuffer.prototype.grow` reads it.
- */
-export const BUFFER_UNMODELLED: Readonly<Record<BufferAccessorOwner, readonly string[]>> = {
-  SharedArrayBuffer: ["growable", "maxByteLength"],
-  ArrayBuffer: [],
-  DataView: [],
-  TypedArray: [],
-};
 /**
  * (#8070) %TypedArray.prototype%'s methods (§23.2.3) and their `length`: each a function value of the realm, whose
  * call validates its receiver (ValidateTypedArray). `toString` is %Array.prototype.toString% itself, held by reference (#8187).
