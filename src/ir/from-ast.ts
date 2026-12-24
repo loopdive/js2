@@ -313,11 +313,12 @@ import {
 import { blockScopeStatements } from "../shared/annexb-block-functions.js";
 import {
   bindIteration,
-  bindSharedHead,
+  lowerSharedHeadLoop,
   writtenByIteration,
   type IterationBindings,
-  type SharedHead,
+  type LoopFrame,
 } from "./functions/loop-iteration-bindings.js";
+import { mayBeWritten } from "./functions/shared-bindings.js";
 import * as annexB from "./functions/annexb-block-function-lowering.js";
 import { sameIrGlobalBinding } from "./abi-bindings.js";
 import { HOST_CALLBACK_WRAP_CAPABILITY_RECORD } from "./runtime-host-capabilities.js";
@@ -676,7 +677,7 @@ import {
   unboundIdentifierDetail,
 } from "./bindings/identifier-read.js";
 import { numericCaseTestValue } from "./control-flow/switch-case-tests.js";
-import { switchDiscriminant } from "./control-flow/switch-dispatch.js";
+import { switchDiscriminant, switchDiscriminantHint } from "./control-flow/switch-dispatch.js";
 import { countedArguments, hasSpreadArgument } from "./functions/counted-arguments.js";
 import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./functions/direct-call-arity.js";
 import {
@@ -4941,7 +4942,7 @@ function bindLocalName(
     // SSA `local` here made the later write an untyped invariant that failed
     // the compile once #5163 (7e0180ea63) claimed mutating statements. Demote,
     // unless (#9101) only another binding of the name is written.
-    if (!functionObjects.onPreparedDynamicLane(cx.resolver) || hoisting.mayBeWritten(declaration, cx.checker))
+    if (!functionObjects.onPreparedDynamicLane(cx.resolver) || !cx.checker || mayBeWritten(declaration, cx.checker))
       demoteToLegacy(
         "body-shape-rejected",
         `ir/from-ast: mutable binding '${name}' (${describeIrType(inferred)}) has no slot representation in ${cx.funcName}`,
@@ -11226,7 +11227,7 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   const keyType = storesElsewhere && headIsDynamicCarrier ? irDynamic() : externref;
   if ((named?.lexical || head.kind === "target") && !headIsDynamicCarrier)
     demoteToLegacy("body-shape-rejected", "for-in lexical or target head requires dynamic key representation");
-  lowerCountedLoop(stmt, cx, {
+  lowerLoopFrame(stmt, cx, {
     cond: () => cx.builder.emitBinary("i32.lt_s", cx.builder.emitSlotRead(counterSlot), length, i32),
     step: (bodyCx) => {
       if (loopSlot)
@@ -11948,9 +11949,13 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   if (stmt.initializer && scriptVarHead) lowerForInitializer(stmt.initializer, { ...cx, pendingLoopLabel: undefined });
   const innerCx = hideShadowed<LowerCtx>(stmt, { ...cx, scope: new Map(cx.scope), pendingLoopLabel: undefined });
   if (stmt.initializer && !scriptVarHead) lowerForInitializer(stmt.initializer, innerCx);
-  const sharedHead = bindSharedHead(stmt, innerCx);
-  if (sharedHead) {
-    lowerSharedHeadLoop(stmt, sharedHead, { ...innerCx, pendingLoopLabel: loopLabel });
+  const sharedHeadHost = {
+    frame: (loop: LoopFrame<LowerCtx>) => lowerLoopFrame(stmt, { ...innerCx, pendingLoopLabel: loopLabel }, loop),
+    update: lowerForUpdateExpr,
+    condition: lowerForCondition,
+    body: lowerStmt,
+  };
+  if (lowerSharedHeadLoop(stmt, innerCx, sharedHeadHost)) {
     joinScopeStringEncodingFacts(cx.scope, [innerCx.scope]);
     return;
   }
@@ -12005,11 +12010,7 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
       );
       return;
     }
-    const raw = lowerExpr(cond, loopCx, irVal({ kind: "i32" }));
-    // #2136 — coerce a numeric-truthiness `for` cond (e.g. `for (...; k; ...)`
-    // with f64 `k`) to an i32 bool via ToBoolean inside the cond buffer,
-    // instead of bailing to legacy (#1980). Mirrors the while-loop arm.
-    condResult = coerceLoopCondToBool(raw, cond, loopCx, "for");
+    condResult = lowerForCondition(cond, loopCx);
   });
   if (condResult === null || condResult === undefined) {
     // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
@@ -12098,40 +12099,9 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   joinScopeStringEncodingFacts(cx.scope, [loopCx.scope]);
 }
 
-/**
- * (#9101) The iterations of a `for` loop whose head's closures share its bindings (`loop-iteration-bindings.ts`). The
- * update, the condition and the body that follow one copy of the bindings run in one step; the first has no update.
- */
-function lowerSharedHeadLoop(stmt: ts.ForStatement, head: SharedHead, cx: LowerCtx): void {
-  const { builder } = cx;
-  const { incrementor, condition } = stmt;
-  const flag = (value: number): IrValueId => builder.emitConst({ kind: "i32", value }, IR_BOOL);
-  const started = incrementor && builder.declareSlot("__for_started", { kind: "i32" });
-  if (started !== undefined) builder.emitSlotWrite(started, flag(0));
-  lowerCountedLoop(stmt, cx, {
-    cond: () => flag(1),
-    step: (bodyCx) => {
-      head.copyInto(bodyCx);
-      if (started !== undefined) {
-        const then = builder.collectBodyInstrs(() => lowerForUpdateExpr(incrementor!, bodyCx));
-        builder.emitIfStmt({ cond: builder.emitSlotRead(started), then, else: [] });
-        builder.emitSlotWrite(started, flag(1));
-      }
-      if (condition) {
-        const goesOn = coerceLoopCondToBool(
-          lowerExpr(condition, bodyCx, irVal({ kind: "i32" })),
-          condition,
-          bodyCx,
-          "for",
-        );
-        const then = builder.collectBodyInstrs(() => builder.emitBrLabel(bodyCx.loopLabel!, "break"));
-        builder.emitIfStmt({ cond: builder.emitUnary("i32.eqz", goesOn, IR_BOOL), then, else: [] });
-      }
-      lowerStmt(stmt.statement, bodyCx);
-    },
-    update: head.keep,
-  });
-}
+/** #2136 — a `for` condition's ToBoolean, emitted where the condition runs, as the while-loop arm does. */
+const lowerForCondition = (condition: ts.Expression, cx: LowerCtx): IrValueId =>
+  coerceLoopCondToBool(lowerExpr(condition, cx, irVal({ kind: "i32" })), condition, cx, "for");
 
 /** Slice 12 (#1280): the update clause of a `for` loop, whose value is dropped: a mutation as a statement. */
 function lowerForUpdateExpr(expr: ts.Expression, cx: LowerCtx): void {
@@ -12220,8 +12190,8 @@ function lowerForOfIterFromExternrefValue(
  */
 function lowerForOfDynamic(stmt: ts.ForOfStatement, cx: LowerCtx, iterableV: IrValueId): void {
   const head = forOfHeadStore(stmt, cx);
-  const loop = (element: () => IrValueId, frame: Pick<CountedLoop, "cond" | "update">) =>
-    lowerCountedLoop(stmt, cx, {
+  const loop = (element: () => IrValueId, frame: Pick<LoopFrame<LowerCtx>, "cond" | "update">) =>
+    lowerLoopFrame(stmt, cx, {
       ...frame,
       step: (bodyCx) => {
         const value = element();
@@ -12300,17 +12270,8 @@ function forOfHeadStore(stmt: ts.ForOfStatement, cx: LowerCtx): (value: IrValueI
       };
 }
 
-/**
- * (#7377, #7839) The loop frame that the dynamic for-in and for-of and (#9101) a `for` with a shared head use. `cond`
- * is lowered first, outside the frame; `step` binds the head in the body scope and lowers the body; `update` advances.
- */
-interface CountedLoop {
-  readonly cond: () => IrValueId;
-  readonly step: (bodyCx: LowerCtx) => void;
-  readonly update?: () => void;
-}
-
-function lowerCountedLoop(stmt: ts.IterationStatement, cx: LowerCtx, loop: CountedLoop): void {
+/** (#7377, #7839) The loop that the dynamic for-in and for-of and (#9101) a `for` with a shared head run in. */
+function lowerLoopFrame(stmt: ts.IterationStatement, cx: LowerCtx, loop: LoopFrame<LowerCtx>): void {
   let condValue!: IrValueId;
   const cond = cx.builder.collectBodyInstrs(() => {
     condValue = loop.cond();
@@ -13158,17 +13119,11 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
   // A labeled switch (`lbl: switch (...)`) adopts the pre-allocated label
   // as its break target, so `break lbl` and unlabeled `break` coincide.
   const breakLabel = cx.pendingLoopLabel ?? cx.builder.freshLoopLabel();
-  let switchCx!: LowerCtx;
-  const { disc: discRaw, byIndex } = switchDiscriminant(
-    stmt,
-    functionObjectLoweringHost(cx),
-    (hint) => lowerExpr(stmt.expression, cx, hint),
-    () => {
-      const block = { scope: new Map(cx.scope), breakTargetLabel: breakLabel, pendingLoopLabel: undefined };
-      switchCx = enterBlock(stmt.caseBlock, { ...cx, ...block });
-      return functionObjectLoweringHost(switchCx);
-    },
-  );
+  const host = functionObjectLoweringHost(cx);
+  const discValue = lowerExpr(stmt.expression, cx, switchDiscriminantHint(stmt, host));
+  const block = { scope: new Map(cx.scope), breakTargetLabel: breakLabel, pendingLoopLabel: undefined };
+  const switchCx = enterBlock(stmt.caseBlock, { ...cx, ...block });
+  const { disc: discRaw, byIndex } = switchDiscriminant(stmt, discValue, host, functionObjectLoweringHost(switchCx));
   const discSlot = cx.builder.declareSlot("__switch_disc", asVal(cx.builder.typeOf(discRaw))!);
   const tests: (number | null)[] = [];
   const bodies: (readonly IrInstr[])[] = [];

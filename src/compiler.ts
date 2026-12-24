@@ -115,7 +115,7 @@ import { jsHostModeRemovedError, preparedBackendTarget, resolveCompileTargetProf
 import { injectProcessStdinPrelude } from "./process-stdin-prelude.js";
 import { injectIteratorStaticsPrelude } from "./iterator-statics-prelude.js";
 import { applyIntlListFormatPrelude, applyIntlListFormatPreludeToFiles } from "./intl-listformat-prelude.js";
-import { normalizeScriptHtmlLikeComments } from "./compiler/html-like-comments.js";
+import { lexScriptSource } from "./compiler/script-source.js";
 import { normalizeForHeadParserCompat } from "./compiler/for-head-parser-compat.js";
 import * as irIds from "./compiler/ir-outcome-inventory.js";
 import { buildLinearOptions } from "./compiler/linear-options.js";
@@ -1695,11 +1695,6 @@ export async function compileSource(
   return result;
 }
 
-/** Make Annex B HTML-like comments lexable before an explicit Script-goal compile. */
-function lexScriptSource(source: string, options: CompileOptions): string {
-  return options.inferModuleStrictArguments === false ? normalizeScriptHtmlLikeComments(source) : source;
-}
-
 /**
  * Synchronous compilation core (no Binaryen optimization).
  *
@@ -1758,9 +1753,10 @@ function compileSingleSource(
   // #1928 — each pre-parse rewrite returns a PositionMap (output → its input);
   // we compose them so diagnostics computed against `processedSource` can be
   // reported at the user's ORIGINAL line/column instead of the rewritten one.
+  const lexed = lexScriptSource(source, options);
   const defineResult = options.define
-    ? applyDefineSubstitutionsWithMap(lexScriptSource(source, options), options.define)
-    : { source: lexScriptSource(source, options), positionMap: PositionMap.identity() };
+    ? applyDefineSubstitutionsWithMap(lexed.source, options.define)
+    : { source: lexed.source, positionMap: PositionMap.identity() };
   // #6836 — `for (let; ;)` / `for ([x = 'x' in o] of …)` heads TypeScript misparses.
   const forHeadResult = normalizeForHeadParserCompat(defineResult.source, {
     scriptGoal: options.inferModuleStrictArguments === false,
@@ -1823,7 +1819,7 @@ function compileSingleSource(
   const { rawWasi: wasiRawImports, memAccessors: wasiMemAccessors } = detectRawWasiImports(cjsRewritten);
   const preprocessed = preprocessImports(cjsRewritten2, { wasi: targetProfile.target === "wasi" });
   let processedSource = preprocessed.source;
-  // Compose imports → eval/super → CJS → ListFormat → Iterator → stdin → for-head → define back to the original source.
+  // Compose imports → eval/super → CJS → ListFormat → Iterator → stdin → for-head → define → script lexing back to the original source.
   const positionMap = preprocessed.positionMap
     .compose(evalResult.positionMap)
     .compose(cjsResult.positionMap)
@@ -1831,7 +1827,8 @@ function compileSingleSource(
     .compose(iterStaticsResult.positionMap)
     .compose(stdinResult.positionMap)
     .compose(forHeadResult.positionMap)
-    .compose(defineResult.positionMap);
+    .compose(defineResult.positionMap)
+    .compose(lexed.positionMap);
 
   // Step 1: Parse and type-check
   let isJsMode = options.allowJs === true || (options.fileName?.endsWith(".js") ?? false);

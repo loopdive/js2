@@ -38,17 +38,28 @@ export function sharedStorage(
   const symbol = ts.isIdentifier(declaration.name) ? checker.getSymbolAtLocation(declaration.name) : undefined;
   const owner = ts.findAncestor(declaration.parent, ownsBindings);
   if (symbol === undefined || owner === undefined) return undefined;
-  const storage = storageWithin(owner, symbol, checker, resolver);
-  if (storage === undefined) return undefined;
+  if (storageWithin(owner, symbol, checker, resolver) === undefined) return undefined;
   if (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) return "copy";
-  // A name declared twice (a `var` of a parameter's) counts as written.
-  const mayBeWritten =
-    storage === "cell" ||
-    symbol.declarations?.length !== 1 ||
-    (ts.isParameter(declaration) && writesThroughArguments(declaration.parent));
-  if (!mayBeWritten) return "copy";
+  if (!mayBeWritten(declaration, checker)) return "copy";
   const loop = forStatementOf(declaration);
   return loop === undefined || sharesHead(loop, checker, resolver) ? "cell" : undefined;
+}
+
+/**
+ * Whether something writes `declaration`'s binding after its declaration, not only an inner binding of its name. Counts
+ * as written: a name declared twice (a `var` of a parameter's), one that `eval` or a `with` body may reach, and a
+ * parameter that the arguments object may write.
+ */
+export function mayBeWritten(declaration: LocalDeclaration, checker: ts.TypeChecker): boolean {
+  const symbol = checker.getSymbolAtLocation(declaration.name);
+  const owner = ts.findAncestor(declaration.parent, ownsBindings);
+  return (
+    symbol?.declarations?.length !== 1 ||
+    owner === undefined ||
+    hasDynamicScope(owner) ||
+    namedSymbols(owner, checker).written.has(symbol) ||
+    (ts.isParameter(declaration) && writesThroughArguments(declaration.parent))
+  );
 }
 
 /** The names a `for` head declares with `let`, whose bindings each iteration copies (§14.7.4.4). */

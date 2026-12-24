@@ -2,9 +2,11 @@
 //
 // #9101 — lexical scopes on the Prepared path: closures made in the head of a `for` loop, names that a block or a
 // `switch` body declares again, and a sloppy `let` that a line break ends.
-import { describe, expect, it } from "vitest";
-import { endLetStatements } from "../src/compiler/let-statements.js";
+import { describe, expect, it, vi } from "vitest";
+import { compile } from "../src/index.js";
+import { insertLetSemicolons, maskLetStatements } from "../src/compiler/let-statements.js";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 const SLOW = 60_000;
@@ -49,6 +51,10 @@ var out = f(3);`,
     [
       "a pattern in the head",
       `var r = []; for (let [i, j] = [0, 5], s = () => i + j; i < j; r.push(() => i * j), i++, j--) r.push(s()); var out = r.map(f => typeof f == "number" ? f : f()).join();`,
+    ],
+    [
+      "an update that assigns a pattern",
+      `var r = []; for (let a = 0, b = 1, f = () => a; r.push(() => a + b), a < 9; [a, b] = [b, a + b]) r.push(f); var out = r.map(g => g()).join();`,
     ],
     [
       "a pattern, a written one of two names",
@@ -249,17 +255,72 @@ var out = String(x);`,
 { s += v; } if (1) let
 s += let; var out = s;`,
     ],
+    [
+      "one inside the block of another, after a comment",
+      `var let = 3, s = ""; if (1) let/**/
+{ s += 1; if (1) let
+{ s += 2; } } var out = s;`,
+    ],
   ])("%s", agrees, SLOW);
 
   it.each([
     ["if (0) let\n{}", "if (0) let;{}"],
-    ["while (0) let // c\nx", "while (0) let;// c\nx"],
+    ["while (0) let // c\nx", "while (0) let;    \nx"],
+    ["if (1) let/**/\n{}", "if (1) let;   \n{}"],
+    ["if (1) let\n{ if (1) let\n{} }", "if (1) let;{ if (1) let;{} }"],
     ["if (0) let\n[a] = 1", undefined],
     ["let\nx = 1", undefined],
     ["if (0) { let\n x = 1; }", undefined],
     ["'use strict'; if (0) let\n{}", undefined],
     ["function f() { if (0) let\n{} }", undefined],
   ])("%j", (source, ended) => {
-    expect(endLetStatements(source)).toBe(ended ?? source);
+    expect(maskLetStatements(source)).toBe(ended ?? source);
   });
+
+  const twice = `var let = 3;
+if (1) let
+{ print(1); }
+function f() { return 1; }
+let q = 1;
+let q = 2;`;
+  const at = (errors: readonly { message: string; line: number; column: number }[]) =>
+    errors
+      .filter(({ message }) => message === "Duplicate identifier 'q'")
+      .map(({ line, column }) => `${line}:${column}`);
+
+  it(
+    "keeps the lines behind it, on the Prepared path and on the ordinary one",
+    async () => {
+      expect(at((await compileAfterRpc(twice, runnerOptions())).errors)).toEqual(["6:5"]);
+      const script = { fileName: "test.js", allowJs: true, inferModuleStrictArguments: false } as const;
+      expect(at((await compile(twice, script)).errors)).toEqual(["6:5"]);
+    },
+    SLOW,
+  );
+
+  it("is inserted with a map back to the source", () => {
+    const { source, positionMap } = insertLetSemicolons("if (1) let\n{ if (1) let/**/\n{ a; } }");
+    expect(source).toBe("if (1) let;\n{ if (1) let;/**/\n{ a; } }");
+    expect(positionMap.toInputOffset(source.indexOf("a;"))).toBe(30);
+    expect(insertLetSemicolons("if (1) {}").positionMap.isIdentity).toBe(true);
+  });
+
+  it(
+    "runs on the ordinary path",
+    async () => {
+      vi.restoreAllMocks(); // `agrees` closes the direct generators
+      const source = `var let = 3, s = 0; if (1) let
+{ s += let; if (1) let
+{ s += 10; } } if (s !== 13) throw new Error("s");`;
+      const result = await compile(source, {
+        fileName: "test.js",
+        allowJs: true,
+        inferModuleStrictArguments: false,
+      });
+      expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
+      const { instance } = await WebAssembly.instantiate(result.binary, {});
+      expect(() => (instance.exports.__module_init as (() => void) | undefined)?.()).not.toThrow();
+    },
+    SLOW,
+  );
 });

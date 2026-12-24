@@ -17,10 +17,6 @@ goal: ir-full-coverage
 sprint: current
 related: [8477, 8490, 8952, 6836]
 assignee: "ttraenkler/lane-scopes"
-loc-budget-allow:
-  # 2026-12-24 (#9101): `lowerSharedHeadLoop` stands beside `lowerForStatement`, whose helpers it calls. The cells are in
-  # `functions/loop-iteration-bindings.ts`.
-  - src/ir/from-ast.ts
 ---
 
 # #9101 — Lexical scopes the Prepared path refuses
@@ -44,16 +40,16 @@ if (0) let⏎{}                                      // refused: a pattern witho
 
 | Cause | Change | Module |
 | --- | --- | --- |
-| A closure in the head shares the copy of one iteration (§14.7.4.4) | `sharedStorage` answers `cell` for a loop whose head captures a written name; `bindSharedHead` makes the cells of each iteration | `functions/shared-bindings.ts`, `functions/loop-iteration-bindings.ts` |
+| A closure in the head shares the copy of one iteration (§14.7.4.4) | `sharedStorage` answers `cell` for a loop whose head captures a written name; `lowerSharedHeadLoop` makes the cells of each iteration and orders its steps | `functions/shared-bindings.ts`, `functions/loop-iteration-bindings.ts` |
 | A `switch` body hid nothing | `hideShadowed` takes a `CaseBlock` | `bindings/block-shadowing.ts` |
 | A `var` whose name a block declares too was bound where it stands, and refused | the function's entry binds it (`bodyBindings`) | `functions/function-hoisting.ts` |
-| Whether a local is written was decided by its name alone | where it has no slot, `mayBeWritten` asks for the binding itself | `functions/function-hoisting.ts` |
+| Whether a local is written was decided by its name alone | where it has no slot, `mayBeWritten` asks for the binding itself; `sharedStorage` asks the same | `functions/shared-bindings.ts` |
 | A pattern's `length` leaf had no box | boxed as a number | `from-ast.ts` |
 | A class of a block counted as a global | `mayIntroduceGlobal` | `realm/declared-name-binding.ts` |
-| TypeScript parses `let⏎{}` in place of a statement as a declaration | an offset-preserving `;`, beside the mask of HTML-like comments | `compiler/let-statements.ts` |
+| TypeScript parses `let⏎{}` in place of a statement as a declaration | a `;` after it: on the Prepared path a mask that keeps the offsets, with the lines of the input; on the ordinary path (`compile()`) an insertion with a position map | `compiler/let-statements.ts`, `compiler/script-source.ts` |
 
 One copy of the head's bindings serves an update, the condition after it and the body after that. So a loop with a shared
-head runs these three in one step of the frame that `for-of` uses (`lowerCountedLoop`):
+head runs these three in one step of the frame that `for-of` uses (`lowerLoopFrame`):
 
 ```
 kept = copy of the initializer's cells          // a closure of the initializer keeps the first ones
@@ -69,7 +65,7 @@ keeps its lowering.
 
 - The same answers as Node, or a refusal; programs without these forms keep their bytes.
 - Quality: no second mechanism beside `hideShadowed` and `sharedStorage`; the discriminant and the tests of a `switch`
-  each get their own host in place of a scope that is filled later.
+  each get their own host in place of a scope that is filled later; `from-ast.ts` does not grow.
 
 ## Result
 
@@ -84,5 +80,15 @@ keeps its lowering.
 
 - `leave/outermost-binding-updated-in-catch-block-nested-block-let-declaration-unseen-outside-of-block.js` needs
   `eval('xx')` with code text.
-- `for (let i = i + 1; …)` and a closure that stands before its name's declarator in the head are refused.
 - A `let` before a line break inside a function is refused, since the function's text would show the added `;`.
+- `src/ir-option/compile.ts` (the `ir` option) compiles files that carry no Script goal, so neither the `let` nor the
+  HTML-like comments are rewritten there. A program of several files (`compileMulti`) has neither either.
+
+Refused, as on main:
+
+- `for (let i = i + 1; …)`, and a closure that stands before its name's declarator in the head;
+- `[a, b] = [b, a + b]` as the update of a head with closures that binds a pattern (`let [a, b] = [0, 1]`); after
+  `let a = 0, b = 1` it runs;
+- `(c, g = () => c) { var c = 2; { let c = 3; } }`, a parameter that the parameter list's closure shares;
+- a second `var [d]` inside a block;
+- a shared head inside `with`.

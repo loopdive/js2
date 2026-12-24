@@ -36,7 +36,7 @@ import {
 } from "../ir/eval/literal-dynamic-code.js";
 import { failResult } from "../compiler/output.js";
 import { normalizeScriptHtmlLikeComments } from "../compiler/html-like-comments.js";
-import { endLetStatements } from "../compiler/let-statements.js";
+import { keepSourceLines, maskLetStatements } from "../compiler/let-statements.js";
 import { STANDALONE_SOURCE_ANALYSIS } from "../compiler/prepared-source-analysis.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
@@ -553,6 +553,16 @@ function present(
       "strict compilation preserves exact source text",
     );
   const standalone = preparedBackendTarget(profile.target) === "standalone";
+  // The parser sees an offset-preserving mask. Frontend receipts keep the original input graph.
+  const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
+  const isJsScript =
+    singleSource &&
+    standalone &&
+    scriptGoal &&
+    !options.sourceMap &&
+    multiFileScriptKind(normalizeMultiFileName(entryFile)) === ts.ScriptKind.JS;
+  const source = exactFiles[entryFile]!;
+  const lexed = isJsScript ? maskLetStatements(normalizeScriptHtmlLikeComments(source, true)) : source;
   let libraries: readonly RealmLibrarySupply[] = [];
   const analyze = (graph: Record<string, string>) => {
     const ast = analyzeMultiSource(
@@ -569,18 +579,9 @@ function present(
       options.projectResolutions,
     );
     markLibrarySources(ast.sourceFiles, libraries);
+    if (lexed !== source) keepSourceLines(ast.entryFile, source);
     return ast;
   };
-  // The parser sees an offset-preserving mask. Frontend receipts keep the original input graph.
-  const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
-  const isJsScript =
-    singleSource &&
-    standalone &&
-    scriptGoal &&
-    !options.sourceMap &&
-    multiFileScriptKind(normalizeMultiFileName(entryFile)) === ts.ScriptKind.JS;
-  const source = exactFiles[entryFile]!;
-  const lexed = isJsScript ? endLetStatements(normalizeScriptHtmlLikeComments(source, true)) : source;
   // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
   const { files: parserFiles, ast: suppliedAst } = linkedGraph(
     lexed === source ? exactFiles : { ...exactFiles, [entryFile]: lexed },

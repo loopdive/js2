@@ -27,37 +27,38 @@ export interface SwitchDiscriminant {
   readonly byIndex: boolean;
 }
 
-/**
- * Lower the discriminant once (§14.12.9 step 1), with the hint the tests imply. Numeric literal tests compare an i32/f64
- * discriminant directly; string literal tests compare a string one by `string.eq`. (#7354 L0b) On the Prepared lane
- * any other discriminant, and mixed or non-literal tests, take the carrier dispatch. So does an `i32` discriminant
- * there: it may be a Boolean, which strict equality never equates with a number (`switch (true) { case 1: }`).
- * `host` lowers the discriminant and `enterCaseBlock` answers the one that lowers the tests, which read the block's
- * bindings.
- */
-export function switchDiscriminant(
-  stmt: ts.SwitchStatement,
-  host: FunctionObjectLoweringHost,
-  lowerDisc: (hint: IrType) => IrValueId,
-  enterCaseBlock: () => FunctionObjectLoweringHost,
-): SwitchDiscriminant {
+/** The type the tests of `stmt` ask its discriminant for. A switch that no dispatch takes is refused here. */
+export function switchDiscriminantHint(stmt: ts.SwitchStatement, host: FunctionObjectLoweringHost): IrType {
   // The selector's own predicate: the Prepared path has no selector, and the string dispatch skips non-literals.
   const caseTests = switchCaseTests(stmt);
-  const lane = onPreparedDynamicLane(host);
-  if (caseTests.kind === "rejected" && (!lane || caseTests.reason === "switch-multiple-defaults"))
+  if (
+    caseTests.kind === "rejected" &&
+    (!onPreparedDynamicLane(host) || caseTests.reason === "switch-multiple-defaults")
+  )
     throw new IrUnsupportedError(
       "body-shape-rejected",
       "build",
       `ir/from-ast: ${caseTests.reason} in ${host.funcName}`,
     );
-  const hint =
-    caseTests.kind === "string"
-      ? { kind: "string" as const }
-      : caseTests.kind === "numeric"
-        ? irVal({ kind: "f64" })
-        : irDynamic();
-  const disc = lowerDisc(hint);
-  const testHost = enterCaseBlock();
+  if (caseTests.kind === "string") return { kind: "string" };
+  return caseTests.kind === "numeric" ? irVal({ kind: "f64" }) : irDynamic();
+}
+
+/**
+ * What the ladder dispatches on for the evaluated discriminant `disc` (§14.12.9 step 1). Numeric literal tests compare an i32/f64
+ * discriminant directly; string literal tests compare a string one by `string.eq`. (#7354 L0b) On the Prepared lane
+ * any other discriminant, and mixed or non-literal tests, take the carrier dispatch. So does an `i32` discriminant
+ * there: it may be a Boolean, which strict equality never equates with a number (`switch (true) { case 1: }`).
+ * `host` stands outside the case block, and `testHost` inside: the tests read the block's bindings.
+ */
+export function switchDiscriminant(
+  stmt: ts.SwitchStatement,
+  disc: IrValueId,
+  host: FunctionObjectLoweringHost,
+  testHost: FunctionObjectLoweringHost,
+): SwitchDiscriminant {
+  const caseTests = switchCaseTests(stmt);
+  const lane = onPreparedDynamicLane(host);
   const discType = host.builder.typeOf(disc);
   const discKind = asVal(discType)?.kind ?? discType.kind;
   if (caseTests.kind === "string" && discKind === "string")
