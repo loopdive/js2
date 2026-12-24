@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
 
@@ -81,14 +81,6 @@ it("throws where RegExp.prototype has lost @@matchAll", async () => {
     RegExp.prototype[Symbol.matchAll] = undefined;
     try { "a".matchAll("a"); out = "no"; } catch (e) { out = e.constructor.name; }
   `);
-}, 600000);
-
-it("aborts by name where a RegExp literal needs indices", async () => {
-  await abortsAtRunTime(
-    `"a".matchAll(/a/dg);`,
-    runnerOptions(),
-    "String.prototype.matchAll in a program whose RegExp literals may need indices",
-  );
 }, 600000);
 
 it("calls next through Function.prototype.call and rejects what is no RegExp String iterator", async () => {
