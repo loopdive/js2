@@ -317,7 +317,7 @@ export function drainAgentJobs(b: ObjectStaticBuilders, instr: IrInstr): IrInstr
 }
 
 /**
- * (#4365) The Test262 host's private entries for its agents (`scripts/test262-agent-runtime.js`), names no program
+ * (#4365) The Test262 host's private entries for its agents (`tests/test262-agent-runtime.js`), names no program
  * binds: the host runs every agent of a program in its one realm, as generators, so their waits are this list's and
  * time is its clock.
  */

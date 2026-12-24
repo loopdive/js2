@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#4365) The agent programs of a Test262 body, compiled ahead for the host's agents (scripts/test262-agent-runtime.js).
+ * (#4365) The agent programs of a Test262 body, compiled ahead for the host's agents (tests/test262-agent-runtime.js).
  *
  * Every `$262.agent.start(text)` of the corpus passes a template literal whose substitutions stand where a number does,
  * so its text is a pattern: the literal parts around numeric holes. A text the agent runtime matches against the

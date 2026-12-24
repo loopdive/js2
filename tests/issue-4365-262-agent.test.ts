@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#4365) `$262.agent` on the Prepared path: agents compiled ahead as generators (tests/test262-agent-programs.ts),
-// run by the host's scheduler (scripts/test262-agent-runtime.js) over the realm's waiters. Each Test262 file gets the
+// run by the host's scheduler (tests/test262-agent-runtime.js) over the realm's waiters. Each Test262 file gets the
 // verdict Node gives with real agents (worker threads, tests/helpers/test262-node-agents.cjs).
 
 import { execFileSync } from "node:child_process";

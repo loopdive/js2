@@ -1,7 +1,7 @@
 // (#4365) The Test262 host's agents (`$262.agent`, test262 INTERPRETING.md) on a host with one thread. The harness
 // assembly adds this file, after the runtime shim and before the includes, to a test whose body uses `$262.agent`,
 // together with `__js2wasm_agent_programs`: the agent texts the body starts, compiled ahead as generator functions
-// (tests/test262-agent-programs.ts). Every Atomics call of an agent yields, and so does each poll of a wait, so an
+// (test262-agent-programs.ts). Every Atomics call of an agent yields, and so does each poll of a wait, so an
 // agent runs only when the main program lets it: at `broadcast`, `getReport`, `sleep` and every Atomics call of its
 // own (`__js2wasm_agent_scheduler`). Running other agents at an atomic operation is one interleaving of the memory
 // model. All agents share the main program's realm.

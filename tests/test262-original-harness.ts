@@ -106,7 +106,7 @@ export interface LinkedHarnessAssembly {
 const PROJECT_ROOT = join(import.meta.dirname ?? ".", "..");
 const HARNESS_ROOT = join(PROJECT_ROOT, "test262", "harness");
 const RUNTIME_PATH = join(PROJECT_ROOT, "scripts", "test262-fyi-runtime.js");
-const AGENT_RUNTIME_PATH = join(PROJECT_ROOT, "scripts", "test262-agent-runtime.js");
+const AGENT_RUNTIME_PATH = join(PROJECT_ROOT, "tests", "test262-agent-runtime.js");
 const sourceCache = new Map<string, string>();
 
 function cachedSource(path: string): string {
