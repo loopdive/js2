@@ -38,6 +38,8 @@ same results as the npm build.
 
 ## Result
 
+Test: `tests/issue-8914.test.ts`.
+
 - 14,489,475 bytes, 4.4 MB below the budget. The largest file went from
   17,558,235 to 12,186,148 bytes.
 - Compiled with the JSR build and run: eight programs (B-tree, expression
