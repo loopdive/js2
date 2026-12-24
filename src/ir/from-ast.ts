@@ -4908,7 +4908,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
         });
       }
       case "global-object-property":
-        return readEvalGlobalVar(cx.builder, expr.text, read.typeofRead);
+        return readEvalGlobalVar(cx.builder, expr.text, read.typeofRead, read.inherited);
       case "script-property":
       case "ambient-intrinsic":
         return lowerAmbientIntrinsicValue(expr, cx);

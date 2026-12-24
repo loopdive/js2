@@ -4,6 +4,7 @@
  * program unless every site lowers (`literalDynamicCodeSiteRefusal`), so each arm only emits its site: an eval runs
  * the called script that holds its text, a `Function` site makes a fresh function object of its source's declaration.
  */
+import { OBJECT_PROTOTYPE_ID } from "../program/builtin-prototype-keys.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { ts } from "../../ts-api.js";
 import {
@@ -217,6 +218,10 @@ export function globalBindingProperty(
   const target = callObjectIntrinsic(builder, "js.object.global-binding-object", [key], type);
   return { key, target };
 }
+function inheritedProperty(builder: IrFunctionBuilder, name: string) {
+  const key = builder.emitCoerceToExternref(builder.emitStringConst(name));
+  return { key, target: builder.emitCoerceToExternref(lowerRealmIntrinsicRead(OBJECT_PROTOTYPE_ID, builder)) };
+}
 function hasOwn(builder: IrFunctionBuilder, target: IrValueId, key: IrValueId) {
   const mode = builder.emitConst({ kind: "i32", value: 0 }, irVal({ kind: "i32" }));
   return callObjectIntrinsic(builder, "js.object.has-own", [target, key, mode], irBool());
@@ -241,10 +246,16 @@ function declareEvalGlobalVar(builder: IrFunctionBuilder, name: string): void {
 /**
  * A read of the global binding `name` through the global object: an eval's `var`, or (#8004) a name nothing binds.
  * §9.1.1.2.1 the object record's HasBinding is HasProperty, so a key `Object.prototype` holds resolves too; where
- * none does, `typeof` is "undefined" and any other read throws a ReferenceError.
+ * none does, `typeof` is "undefined" and any other read throws a ReferenceError. (#9090) `inherited`: the global object
+ * has no such own key, so the read starts at `Object.prototype`.
  */
-export function readEvalGlobalVar(builder: IrFunctionBuilder, name: string, typeofRead: boolean): IrValueId {
-  const { key, target } = globalBindingProperty(builder, name);
+export function readEvalGlobalVar(
+  builder: IrFunctionBuilder,
+  name: string,
+  typeofRead: boolean,
+  inherited = false,
+): IrValueId {
+  const { key, target } = inherited ? inheritedProperty(builder, name) : globalBindingProperty(builder, name);
   return readGlobalProperty(builder, name, typeofRead, target, key);
 }
 
