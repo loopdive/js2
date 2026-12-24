@@ -64,6 +64,11 @@ const LOGICAL_ASSIGNMENTS: ReadonlySet<ts.SyntaxKind> = new Set<ts.SyntaxKind>([
   ts.SyntaxKind.QuestionQuestionEqualsToken,
 ]);
 
+/** `=` and every compound and logical assignment. */
+export function isAssignmentOperator(operator: ts.SyntaxKind): boolean {
+  return operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment;
+}
+
 /** Whether an assignment stores its right operand itself: `=`, and `&&=`, `||=` and `??=` where they store. */
 export function storesRightOperand(operator: ts.SyntaxKind): boolean {
   return operator === ts.SyntaxKind.EqualsToken || LOGICAL_ASSIGNMENTS.has(operator);
@@ -428,9 +433,7 @@ function isOne(node: ts.Expression): boolean {
 export function directlyWrittenIdentifier(node: ts.Node): ts.Identifier | undefined {
   if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) return updatedIdentifier(node);
   if (!ts.isBinaryExpression(node)) return undefined;
-  const operator = node.operatorToken.kind;
-  const assigns = operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment;
-  return assigns ? assignedIdentifier(node) : undefined;
+  return isAssignmentOperator(node.operatorToken.kind) ? assignedIdentifier(node) : undefined;
 }
 
 function updateWrites(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): readonly IdentifierWrite[] {
@@ -576,10 +579,7 @@ function storingRootOf(target: ts.Expression): ts.Node | undefined {
   let side: ts.Node = target;
   while (side.parent !== root) side = side.parent;
   if (ts.isBinaryExpression(root)) {
-    const operator = root.operatorToken.kind;
-    const stores =
-      side === root.left && operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment;
-    return stores ? root : undefined;
+    return side === root.left && isAssignmentOperator(root.operatorToken.kind) ? root : undefined;
   }
   if (ts.isPrefixUnaryExpression(root) || ts.isPostfixUnaryExpression(root)) {
     const stores = root.operator === ts.SyntaxKind.PlusPlusToken || root.operator === ts.SyntaxKind.MinusMinusToken;
@@ -648,12 +648,7 @@ export function occurrenceIsWriteTarget(id: ts.Node, bindingElementsAreWrites = 
     break;
   }
   if (parent === undefined) return false;
-  if (
-    ts.isBinaryExpression(parent) &&
-    parent.left === current &&
-    parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-    parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-  ) {
+  if (ts.isBinaryExpression(parent) && parent.left === current && isAssignmentOperator(parent.operatorToken.kind)) {
     return true;
   }
   if ((ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.initializer === current) return true;
