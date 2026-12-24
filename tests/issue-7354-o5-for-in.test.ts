@@ -158,8 +158,11 @@ describe("#7377 — refusals by name", () => {
   });
 
   it.each([
-    ["a member head", "var o = { a: 1 }; var t = {}; for (t.p in o) {}", "for-in head is not an identifier"],
-    ["a destructuring head", "var o = { ab: 1 }; var a; for ([a] in o) {}", "for-in head is not an identifier"],
+    ["a member head", "var o = { a: 1 }; var t = {}; for (t.p in o) {} var out = t.p;"],
+    ["a destructuring head", "var o = { ab: 1 }; var a; for ({ length: a } in o) {} var out = String(a);"],
+  ])("(#9046) stores the key in %s", (_label, source) => agreesWithNode(source, true, runnerOptions()), SLOW);
+
+  it.each([
     [
       "a destructuring var head (no script var)",
       "var o = { ab: 1 }; for (var [a] in o) {}",

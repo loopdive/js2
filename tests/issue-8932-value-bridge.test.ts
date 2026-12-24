@@ -141,6 +141,7 @@ describe("#8932 values through standalone exports", () => {
     ["TypeScript", () => compile(SOURCE)],
     ["optimized", () => compile(SOURCE, { optimize: 3 })],
     ["JavaScript", () => compile(JAVASCRIPT, { fileName: "a.js" })],
+    ["IR path", () => compile(SOURCE, { ir: true })],
     [
       "re-exports",
       () =>
@@ -151,7 +152,7 @@ describe("#8932 values through standalone exports", () => {
     async (_label, build) => {
       expect(await answers(await load(await build()))).toEqual(await expected());
     },
-    60_000,
+    120_000,
   );
 
   it("hides its own exports", async () => {

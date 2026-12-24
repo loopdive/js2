@@ -1,15 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { appendToFreshArray } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
 import { denseArrayOperations } from "./native-dense-arrays.js";
-import { reserveJsonReviver, fillJsonReviver } from "./native-json-reviver.js";
-import { createJsonContainer, unwrapJsonMember } from "../../../runtime/wasmgc/values/json-reviver-bodies.js";
 import {
-  decimalMulAdd,
-  decimalCompare,
-  decimalSubtract,
-  decimalRounded,
-  decimalFromSpan,
-} from "../../../runtime/wasmgc/values/decimal-to-binary64.js";
+  buildJsonFinishRecordDefinition,
+  buildJsonRecordFieldDefinition,
+  createJsonContainer,
+  createJsonRecordType,
+  unwrapJsonMember,
+} from "../../../runtime/wasmgc/values/json-record-bodies.js";
 import { buildJsonParseBodies, createJsonParseCursorType } from "../../../runtime/wasmgc/values/json-parse-bodies.js";
 import {
   CREATE_DATA_PROPERTY as DATA,
@@ -43,26 +41,10 @@ export function reserveJsonParser(
     ...shape,
     fields: [...shape.fields, { name: "capture", type: i32, mutable: false }],
   });
-  const reviver = reserveJsonReviver(tx, key, strings.nativeStrDataTypeIdx);
-  const limbs = tx.reserveType(key + "decimal-limbs", {
-    kind: "array",
-    name: "$DecimalMagnitude",
-    element: i32,
-    mutable: true,
-  });
-  const magnitude: ValType = { kind: "ref", typeIdx: limbs.typeIndex };
-  const decimal = {
-    mulAdd: fn("decimal-mul-add", [magnitude, i32, i32], []),
-    compare: fn("decimal-compare", [magnitude, magnitude], [i32]),
-    subtract: fn("decimal-subtract", [magnitude, magnitude], []),
-    rounded: fn("decimal-rounded", [magnitude, magnitude, i32], [{ kind: "i64" }]),
-    fromSpan: fn(
-      "decimal-from-span",
-      [{ kind: "ref", typeIdx: strings.nativeStrDataTypeIdx }, i32, i32],
-      [{ kind: "f64" }],
-    ),
-  };
+  const record = tx.reserveType(key + "parse-record", createJsonRecordType());
   const f = {
+    finish: fn("finish-record", [any, { kind: "ref", typeIdx: strings.nativeStrDataTypeIdx }, i32, i32], [any]),
+    field: fn("record-field", [extern, i32], [extern]),
     value: fn("value", [any], [any]),
     string: fn("string", [any], [{ kind: "ref", typeIdx: strings.nativeStrTypeIdx }]),
     text: fn("text", [extern, i32], [any]),
@@ -71,7 +53,7 @@ export function reserveJsonParser(
     define: fn("define", [extern, extern, extern], []),
     append: fn("append", [extern, extern, i32], []),
   };
-  return { cursor, f, decimal, limbs, reviver };
+  return { cursor, f, record };
 }
 
 export function fillJsonParser(
@@ -85,20 +67,7 @@ export function fillJsonParser(
   if (!arrays?.indexKey || !kernel.errorCreate)
     throw new Error("JSON.parse requires the realm's Array and SyntaxError");
   const throwSyntaxError = realmErrorThrow("SyntaxError")(k, kernel);
-  const { f, decimal } = p;
-  const bindings = {
-    limbs: p.limbs.typeIndex,
-    chars: strings.nativeStrDataTypeIdx,
-    mulAdd: decimal.mulAdd.handle,
-    compare: decimal.compare.handle,
-    subtract: decimal.subtract.handle,
-    rounded: decimal.rounded.handle,
-  };
-  tx.fillFunction(decimal.mulAdd, decimalMulAdd(bindings.limbs));
-  tx.fillFunction(decimal.compare, decimalCompare(bindings.limbs));
-  tx.fillFunction(decimal.subtract, decimalSubtract(bindings.limbs));
-  tx.fillFunction(decimal.rounded, decimalRounded(bindings));
-  tx.fillFunction(decimal.fromSpan, decimalFromSpan(bindings));
+  const { f } = p;
   const bodies = buildJsonParseBodies({
     jsonPTypeIdx: p.cursor.typeIndex,
     strDataTypeIdx: strings.nativeStrDataTypeIdx,
@@ -112,16 +81,17 @@ export function fillJsonParser(
     appendElement: f.append.handle,
     indexedAppend: true,
     checkSimpleEscapes: true,
-    finishRecord: p.reviver.f.finish.handle,
-    numberFromSpan: decimal.fromSpan.handle,
+    finishRecord: f.finish.handle,
+    numberFromSpan: deps.scanner.decimal.functions.fromSpan.handle,
     flattenIdx: flatten.flatten.handle,
     valueFuncIdx: f.value.handle,
     strParseFuncIdx: f.string.handle,
     throwSyntaxError: (message) => [...throwSyntaxError(message), { op: "unreachable" }],
   });
   for (const role of ["value", "string", "text"] as const) tx.fillFunction(f[role], bodies[role]);
-  const record = p.reviver.record.typeIndex;
-  fillJsonReviver(tx, p.reviver, deps, f.object.handle, f.text.handle);
+  const record = p.record.typeIndex;
+  tx.fillFunction(f.finish, buildJsonFinishRecordDefinition(record, strings.nativeStrTypeIdx));
+  tx.fillFunction(f.field, buildJsonRecordFieldDefinition(record));
   tx.fillFunction(
     f.object,
     createJsonContainer(

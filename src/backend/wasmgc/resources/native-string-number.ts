@@ -1,12 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type {
-  PhysicalModuleReservations,
-  FunctionReservation,
-  TypeReservation,
-  GlobalReservation,
-} from "../../../wasm/physical/module-reservations.js";
-import type { NativeStringLiteralReservations } from "./native-string-literals.js";
+import type { PhysicalModuleReservations, FunctionReservation } from "../../../wasm/physical/module-reservations.js";
+import {
+  type NativeDecimalReservations,
+  decimalScale,
+  fillNativeDecimal,
+  nativeDecimalReservations,
+  reserveNativeDecimal,
+} from "./native-decimal-binary64.js";
+import {
+  type NativeStringLiteralReservations,
+  nativeStringLiteralReservationInventory,
+} from "./native-string-literals.js";
 import {
   type NativeStringFlattenReservations,
   requireNativeStringFlattenReservations,
@@ -16,10 +21,6 @@ import {
   type NativeValueResourcePlan,
   assertNativeValueResourcePlan,
 } from "../../../ir/program/native-value-resources.js";
-import {
-  buildDecimalPowerArrayType,
-  buildDecimalPowerArrayInitializer,
-} from "../../../runtime/wasmgc/values/decimal-scale-bodies.js";
 import {
   buildStringToNumberPrelude,
   buildStringToNumberResult,
@@ -32,7 +33,6 @@ import type {
 import {
   executeNativeResourceRecipe,
   freezeNativeResourceRecipe,
-  nativeScalarTypeDeclaration,
   requireNativeDeclaredReservation,
 } from "./native-resource-declarations.js";
 
@@ -46,20 +46,6 @@ export function declareNativeStringNumberResources(): NativeResourceRecipe {
       space: "function",
       name: "__str_to_number",
       signature: { params: [{ kind: "externref" }], results: [{ kind: "f64" }] },
-    },
-    {
-      key: key("power-array"),
-      role: ["string-number", "power-array"],
-      space: "type",
-      shape: nativeScalarTypeDeclaration(buildDecimalPowerArrayType()),
-    },
-    {
-      key: key("power-global"),
-      role: ["string-number", "power-global"],
-      space: "global",
-      name: "__pow10_f64",
-      valueType: { kind: "ref", typeKey: key("power-array") },
-      mutable: false,
     },
   ];
   return freezeNativeResourceRecipe({
@@ -75,8 +61,7 @@ export function declareNativeStringNumberResources(): NativeResourceRecipe {
 export interface NativeStringNumberReservations {
   readonly stringPack: NativeStringLiteralReservations;
   readonly flattenPack: NativeStringFlattenReservations;
-  readonly powerArray: TypeReservation;
-  readonly powerGlobal: GlobalReservation;
+  readonly decimal: NativeDecimalReservations;
   readonly toNumber: FunctionReservation;
 }
 
@@ -85,8 +70,7 @@ interface Owner {
   readonly plan: NativeValueResourcePlan;
   readonly stringPack: NativeStringLiteralReservations;
   readonly flattenPack: NativeStringFlattenReservations;
-  readonly powerArray: TypeReservation;
-  readonly powerGlobal: GlobalReservation;
+  readonly decimal: NativeDecimalReservations;
   readonly toNumber: FunctionReservation;
   filled: boolean;
 }
@@ -106,8 +90,7 @@ function requireOwner(tx: PhysicalModuleReservations, pack: NativeStringNumberRe
   if (
     pack.stringPack !== owner.stringPack ||
     pack.flattenPack !== owner.flattenPack ||
-    pack.powerArray !== owner.powerArray ||
-    pack.powerGlobal !== owner.powerGlobal ||
+    pack.decimal !== owner.decimal ||
     pack.toNumber !== owner.toNumber
   )
     fail("substituted scanner dependency or resource");
@@ -117,10 +100,9 @@ function requireOwner(tx: PhysicalModuleReservations, pack: NativeStringNumberRe
 }
 
 function validateTokens(tx: PhysicalModuleReservations, pack: NativeStringNumberReservations): void {
-  if (tx.physicalIndex(pack.powerArray) !== pack.powerArray.typeIndex) fail("stale power-array type coordinate");
   // Each call also rechecks the ledger's exact descriptors and completed bytes,
   // including global entries, mutability, function locals and shared identities.
-  tx.physicalIndex(pack.powerGlobal);
+  for (const reservation of nativeDecimalReservations(pack.decimal)) tx.physicalIndex(reservation);
   tx.physicalIndex(pack.toNumber);
 }
 
@@ -138,7 +120,7 @@ export function requireNativeStringNumberReservations(
   return pack;
 }
 
-/** Reserve the exact scanner first, then its immutable power type/global. */
+/** Reserve the exact scanner first, then the decimal conversion it calls. */
 export function reserveNativeStringNumberResources(
   tx: PhysicalModuleReservations,
   nativeValuePlan: NativeValueResourcePlan,
@@ -151,16 +133,14 @@ export function reserveNativeStringNumberResources(
   const stringPack = flattenPack.stringPack;
   const records = executeNativeResourceRecipe(tx, declareNativeStringNumberResources());
   const toNumber = requireNativeDeclaredReservation(records, key("scanner"), "function");
-  const powerArray = requireNativeDeclaredReservation(records, key("power-array"), "type");
-  const powerGlobal = requireNativeDeclaredReservation(records, key("power-global"), "global");
-  const pack = Object.freeze({ stringPack, flattenPack, powerArray, powerGlobal, toNumber });
+  const decimal = reserveNativeDecimal(tx, nativeStringLiteralReservationInventory(tx, stringPack).typePack);
+  const pack = Object.freeze({ stringPack, flattenPack, decimal, toNumber });
   owners.set(pack, {
     tx,
     plan: nativeValuePlan,
     stringPack,
     flattenPack,
-    powerArray,
-    powerGlobal,
+    decimal,
     toNumber,
     filled: false,
   });
@@ -176,16 +156,13 @@ export function fillNativeStringNumberResources(
   if (owner.filled) fail("duplicate scanner fill");
   requireCompletedNativeStringFlatten(tx, owner.flattenPack, owner.stringPack);
   validateTokens(tx, pack);
-  tx.fillGlobal(pack.powerGlobal, buildDecimalPowerArrayInitializer(pack.powerArray.typeIndex));
   const layout = owner.stringPack.layout;
+  fillNativeDecimal(tx, pack.decimal, layout.nativeStrDataTypeIdx);
   tx.fillFunction(pack.toNumber, {
     locals: buildStringToNumberLocals(layout),
     body: [
       ...buildStringToNumberPrelude(layout, owner.flattenPack.flatten.handle),
-      ...buildStringToNumberResult({
-        arrayTypeIndex: pack.powerArray.typeIndex,
-        globalIndex: tx.physicalIndex(pack.powerGlobal),
-      }),
+      ...buildStringToNumberResult(decimalScale(pack.decimal)),
     ],
   });
   owner.filled = true;

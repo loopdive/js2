@@ -2,6 +2,8 @@
 
 export {
   effectsOf,
+  ownEffectsOf,
+  writesMemory,
   effectsArePure,
   effectsConflict,
   canRunInside,
