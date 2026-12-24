@@ -33,7 +33,13 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { demoteToLegacy, IrInvariantError } from "../outcomes.js";
 import { classInitializerParameters, type ClassInitializer } from "../classes/class-initializer-units.js";
 import { classRecordParameter, takesClassRecord } from "../classes/class-record.js";
-import { derivedFrameParameters, derivedThisRecord, derivedThisRead } from "../classes/derived-constructors.js";
+import {
+  derivedFrameParameters,
+  derivedThisRecord,
+  derivedThisRead,
+  THIS_RECORD,
+  type FrameScope,
+} from "../classes/derived-constructors.js";
 
 interface LocalThis {
   readonly kind: "local";
@@ -55,11 +61,12 @@ const NEW_TARGET = "new.target";
 
 /**
  * The environment-record fields (§9.1.1.3) an arrow reads from its function's, which it captures like a binding
- * (`analyseClosureCaptures`): `this`, and (#7844) `new.target` where that function binds one.
+ * (`analyseClosureCaptures`): `this`, (#8901) in a derived constructor the record of its binding, and (#7844)
+ * `new.target` where that function binds one.
  */
 export function arrowInheritedBindings(fn: ts.ArrowFunction): readonly string[] {
   const names: string[] = [];
-  if (functionLikeReferencesOwnThis(fn)) names.push("this");
+  if (functionLikeReferencesOwnThis(fn)) names.push("this", THIS_RECORD);
   if (referencesOwnNewTarget(fn)) names.push(NEW_TARGET);
   return names;
 }
@@ -229,10 +236,21 @@ function newTargetOwner(expr: ts.Expression): ts.Node | undefined {
   );
 }
 
-/**
- * The value of the `this` expression `expr`, from the binding `scope` holds ((#8167) a derived constructor's through
- * its record) or the script's global object.
- */
+/** The `this` that `scope` binds: a local, or (#8167) a derived constructor's, read through its record. */
+export function boundThis({
+  scope,
+  builder,
+}: {
+  scope: FrameScope;
+  builder: IrFunctionBuilder;
+}): IrValueId | undefined {
+  const record = derivedThisRecord(scope);
+  if (record !== undefined) return derivedThisRead(builder, record);
+  const bound = scope.get("this");
+  return bound?.kind === "local" ? bound.value : undefined;
+}
+
+/** The value of the `this` expression `expr`: the one its scope binds ({@link boundThis}) or the script's global object. */
 function lowerThis(
   expr: ts.Expression,
   cx: {
@@ -242,8 +260,8 @@ function lowerThis(
     readonly funcName: string;
   },
 ): IrValueId {
-  const record = derivedThisRecord(cx.scope);
-  if (record !== undefined) return derivedThisRead(cx.builder, record);
+  const value = boundThis(cx);
+  if (value !== undefined) return value;
   const bound = cx.scope.get("this");
   if (bound === undefined) {
     const goal = cx.resolver?.topLevelThis?.(expr);
@@ -256,10 +274,5 @@ function lowerThis(
         : `ir/from-ast: 'this' reference outside an instance method body (${cx.funcName})`,
     );
   }
-  if (bound.kind !== "local")
-    demoteToLegacy(
-      "body-shape-rejected",
-      `ir/from-ast: unexpected 'this' binding kind ${bound.kind} in ${cx.funcName}`,
-    );
-  return bound.value;
+  demoteToLegacy("body-shape-rejected", `ir/from-ast: unexpected 'this' binding kind ${bound.kind} in ${cx.funcName}`);
 }
