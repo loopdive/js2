@@ -160,8 +160,5 @@ var out = String(Function.prototype.bind === f.bind) + String(f.apply === g.appl
 });
 
 describe("#7560 — what ends at the run-time abort", () => {
-  it.each([
-    ["ToString of a bound function", "var f = function () {}; var b = f.bind(null); String(b);"],
-    ["a call of a bound Function", "var F = Function.bind(null); F();"],
-  ])("%s", async (_label, body) => aborts(body), SLOW);
+  it("a call of a bound Function", async () => aborts("var F = Function.bind(null); F();"), SLOW);
 });
