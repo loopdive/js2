@@ -12,12 +12,33 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import { ownSources, programParts } from "../realm-library/program-parts.js";
+
+/** A part of the program (`programParts`) and the declarations some call in it names. */
+export interface CallsByName {
+  readonly part: readonly ts.SourceFile[];
+  readonly calledByName: ReadonlySet<ts.Node>;
+}
+
+/** The calls by name of each part of the program, its own code first. A Script's certified dynamic sources share its bindings. */
+export function programCallsByName(
+  checker: ts.TypeChecker,
+  startupSources: readonly ts.SourceFile[],
+  sourceFiles: readonly ts.SourceFile[],
+): readonly [CallsByName, ...CallsByName[]] {
+  const [own, ...libraries] = programParts(startupSources);
+  const callsOf = (part: readonly ts.SourceFile[], callers = part): CallsByName => ({
+    part,
+    calledByName: declarationsCalledByName(checker, callers),
+  });
+  return [
+    callsOf(own, own.every(ts.isExternalModule) ? own : ownSources(sourceFiles)),
+    ...libraries.map((library) => callsOf(library)),
+  ];
+}
 
 /** The declarations of the bindings that some call in `files` calls by name; an import's are its target's. */
-export function declarationsCalledByName(
-  checker: ts.TypeChecker,
-  files: readonly ts.SourceFile[],
-): ReadonlySet<ts.Node> {
+function declarationsCalledByName(checker: ts.TypeChecker, files: readonly ts.SourceFile[]): ReadonlySet<ts.Node> {
   const called = new Set<ts.Node>();
   const visit = (node: ts.Node): void => {
     const callee = ts.isCallExpression(node) && skipOuterExpressions(node.expression);
@@ -69,4 +90,14 @@ export function hasUndefinedReceiver(fn: ts.Node, strict: boolean): boolean {
     readsAmbientThisGlobal(fn) &&
     !hasDynamicScope(fn)
   );
+}
+
+/** {@link hasUndefinedReceiver} in a program that has `functionObjects`: of a function that is none of the `values`. */
+export function undefinedReceivers(
+  functionObjects: boolean,
+  values: readonly ts.Node[],
+  isStrict: (code: ts.Node) => boolean,
+): (code: ts.Node) => boolean {
+  const homes = new Set(values);
+  return (code) => functionObjects && !homes.has(code) && hasUndefinedReceiver(code, isStrict(code));
 }

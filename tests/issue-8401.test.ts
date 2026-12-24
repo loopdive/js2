@@ -3,7 +3,6 @@
 // #8401 — on the Prepared path `for await` and an async generator's `yield*` run the async iteration protocol, and a sync
 // iterator behind %AsyncFromSyncIteratorPrototype%. Each program prints as node does, lines numbered by microtask.
 import { afterEach, expect, it, vi } from "vitest";
-import { refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { TICKS, preparedLines, printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -173,12 +172,8 @@ agrees(
   `var f = async function (z) { var [a, b = 3] = await z; await null; return a + b; }; on("f", f(Promise.resolve([4]))); on("g", f([1, 2])); ticks(9);`,
 );
 
-// Async function declarations as values are #8330.
-it(
-  "keeps an async function declaration with a `for await` refused",
-  async () =>
-    expect(await refusal("async function f(p) { for await (var x of p) x; } f([]);", runnerOptions())).toContain(
-      "complete synchronous numeric or Boolean function declarations are required",
-    ),
-  SLOW,
+agrees(
+  "`for await` in an async function declaration (#8330)",
+  `async function f(p) { var s = ""; for await (var x of p) { print(tick + " " + x); s += x; } return s; }
+on("declaration", f([1, Promise.resolve(2)])); ticks(20);`,
 );

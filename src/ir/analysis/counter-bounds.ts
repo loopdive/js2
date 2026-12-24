@@ -1,13 +1,23 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** How far a loop condition lets a counter go: shared by the proof on the source and the one on the IR (#3760, #7683). */
 
+import { numberComparisonOf, type NumberRelation } from "../../shared/contracts/number-comparisons.js";
+
 export const I32_MIN = -2147483648;
 export const I32_MAX = 2147483647;
 
 /** How a loop condition relates the counter (on the left) to its bound. */
-export type CounterRelation = "lt" | "le" | "gt" | "ge";
+export type CounterRelation = Exclude<NumberRelation, "eq" | "ne">;
 
 const MIRRORED: Record<CounterRelation, CounterRelation> = { lt: "gt", le: "ge", gt: "lt", ge: "le" };
+
+/** The relation that the operator `op` asks for, of a counter that is read with its sign. */
+export function counterRelationOf(op: string): CounterRelation | undefined {
+  const comparison = numberComparisonOf(op);
+  if (!comparison || comparison.operands === "uint32") return undefined;
+  const { relation } = comparison;
+  return relation === "eq" || relation === "ne" ? undefined : relation;
+}
 
 /** The relation as seen from the other operand: `a < b` is `b > a`. */
 export function mirroredRelation(relation: CounterRelation): CounterRelation {

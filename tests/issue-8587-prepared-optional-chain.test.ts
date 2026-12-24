@@ -4,6 +4,7 @@
 // or `null`, and skips the whole rest of the chain. Each compile takes seconds, so sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -111,15 +112,12 @@ var out = [f(null), f({ a: { b: 1 } })].join("|");`),
 );
 
 it(
-  "an awaited operand that holds a chain is refused by name, not by an invariant",
-  async () => {
-    for (const operand of ["p?.x", "(p?.x)", "s?.length + 1", "(s ? p?.x : 1)", "local"])
-      expect(
-        await refusal(
-          `var r = 0; async function f() { const p = { x: 3 }, s = "abc", local = p?.x; r = await ${operand}; } f();`,
-        ),
-        operand,
-      ).not.toContain("contradicts its semantic type");
-  },
+  "an awaited operand may hold a chain (#8330)",
+  async () =>
+    printsAsNode(`async function f(p, s) {
+  const local = p?.x;
+  print(await p?.x); print(await (p?.x)); print(await (s?.length + 1)); print(await (s ? p?.x : 1)); print(await local);
+}
+f({ x: 3 }, "abc").then(function () { return f(null, undefined); });`),
   SLOW,
 );

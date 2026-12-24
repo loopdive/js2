@@ -5,13 +5,7 @@
 // operand, an array element, an object-literal value, a closure capture. Each evaluation creates its own object, with
 // its own `lastIndex`. A literal the in-module engine does not compile is still refused by name.
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  ENGINE_REFUSED_REGEXP,
-  refusal,
-  runPrepared,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, ENGINE_REFUSED_REGEXP, refusal, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -53,12 +47,8 @@ out += "," + (re === null) + (re !== null) + typeof re + typeof /y/;`,
   ],
 ])("a RegExp literal %s agrees with node", async (_, body) => agreesWithNode(body), SLOW);
 
-// The realm's RegExp.prototype has no ToPrimitive yet: its `unavailable` row traps, unnamed. ((#7739) It has `source`.)
-it.each([['"" + /a/', 'var s = "" + /a/;']])(
-  "%s builds and traps in the realm's unavailable row",
-  async (_, source) => abortsAtRunTime(source),
-  SLOW,
-);
+// (#8424) ToPrimitive of a RegExp calls the realm's RegExp.prototype.toString.
+it('"" + /a/ agrees with node', async () => agreesWithNode('var out = "" + /a/;'), SLOW);
 
 // The middle end inlines `k` into the top level and so copies its `create-regexp` call: the literal table must
 // survive a copied occurrence (#7722 threw "stale constructor occurrences" here until its validator repair).

@@ -134,4 +134,11 @@ export interface GlobalObjectKeys {
    * look for a key that storage lacks.
    */
   readonly realm?: readonly string[];
+  /**
+   * The built-ins its storage holds beside those of its catalog row: (#8551) `"all"` the realm models, where code reads
+   * the object by a key the source does not spell, (#8679) else those the source spells beside it.
+   */
+  readonly builtins: "all" | readonly string[];
+  /** (#8679) The stored built-ins a bare name reads from the object, so a write may replace them. */
+  readonly live: readonly string[];
 }

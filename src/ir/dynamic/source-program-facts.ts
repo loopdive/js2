@@ -64,8 +64,8 @@ interface ProgramFacts {
 }
 
 interface ProgramCosts {
-  /** (#7557) The realm's built-in caller exists. The dispatcher calls it as a source closure: it implies `held.functions`. */
-  readonly builtinCaller: boolean;
+  /** (#7557) A call through a value may reach a built-in. It needs the dispatcher, as a source closure's does: it implies `held.functions`. */
+  readonly valueCallsReachBuiltins: boolean;
   /** Some source reads a catch binding (`readsCatchPayload`). */
   readonly catches: boolean;
   /** A class or a function that reads `new.target` ({@link receiverBindings}). */
@@ -141,8 +141,6 @@ export interface ProgramFactsInput {
   readonly holdsFunctionValues: boolean;
   /** The function takes no receiver, though its code may read `this`. */
   readonly receiverFree: (code: ts.Node) => boolean;
-  /** (#8820) Some source runs top-level code: only its initializer can install the realm's built-in caller. */
-  readonly runsTopLevelCode: boolean;
   readonly topLevelThis: TopLevelThisPlan;
   readonly resolvesScriptVar: ((node: ts.Identifier) => boolean) | undefined;
   readonly lane: ProgramLane;
@@ -156,7 +154,6 @@ export function programFacts({
   functionObjects,
   holdsFunctionValues,
   receiverFree,
-  runsTopLevelCode,
   topLevelThis,
   resolvesScriptVar,
   lane,
@@ -170,8 +167,8 @@ export function programFacts({
     resolvesScriptVar,
     lane,
   );
-  const builtinCaller = functionObjects && runsTopLevelCode && callsBuiltinsThroughValues(spelled);
-  const functions = spelled.functions || builtinCaller;
+  const valueCallsReachBuiltins = functionObjects && callsBuiltinsThroughValues(spelled);
+  const functions = spelled.functions || valueCallsReachBuiltins;
   const {
     coercesReceiver,
     ambientThisMayBeGlobal,
@@ -197,7 +194,7 @@ export function programFacts({
         }
       : { ...spelled, functions },
     costs: {
-      builtinCaller,
+      valueCallsReachBuiltins,
       catches: sourceFiles.some(readsCatchPayload),
       observesNewTarget,
       closuresBindReceivers,

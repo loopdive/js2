@@ -8,6 +8,7 @@ import { firstSlot, reserveSlotCarrier } from "../src/backend/wasmgc/resources/n
 import { createEmptyModule } from "../src/ir/types.js";
 import * as buffers from "../src/runtime/wasmgc/values/realm-buffer-bodies.js";
 import * as collections from "../src/runtime/wasmgc/values/realm-collection-bodies.js";
+import * as disposables from "../src/runtime/wasmgc/values/realm-disposable-bodies.js";
 import { readRealmDateTime, writeRealmDateTime } from "../src/runtime/wasmgc/values/realm-date-bodies.js";
 import * as generators from "../src/runtime/wasmgc/values/realm-generator-bodies.js";
 import * as iterators from "../src/runtime/wasmgc/values/realm-iterator-bodies.js";
@@ -17,7 +18,7 @@ import { buildPrimitiveWrapperDataDefinition } from "../src/runtime/wasmgc/value
 import { buildLinkConstructorHeritageDefinition } from "../src/runtime/wasmgc/values/source-function-object-bodies.js";
 import { buildStringOwnKeysDefinition } from "../src/runtime/wasmgc/values/string-own-keys-body.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
-import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
+import { NO_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import type { FieldDef } from "../src/wasm/model/module-records.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 
@@ -112,6 +113,12 @@ const BODIES: Readonly<Record<string, Body>> = {
     "collection clear": collections.buildCollectionClear,
     "collection size": (d) => collections.buildCollectionSize(d, 1, 1 as never, []),
   }),
+  ...ofCarrier<disposables.DisposableOperands>("stackTypeIdx", {
+    "stack disposed": (d) => disposables.buildDisposableSlot(d, "disposed"),
+    "stack capability": (d) => disposables.buildDisposableSlot(d, "capability"),
+    "stack take": disposables.buildDisposableTake,
+    "stack disposed getter": (d) => disposables.buildDisposedGetter(d, 1, []),
+  }),
   ...ofCarrier<buffers.RealmBufferOperands>("bufferTypeIdx", {
     "buffer detach": buffers.buildArrayBufferDetachDefinition,
     "view create": buffers.buildDataViewCreateDefinition,
@@ -134,11 +141,15 @@ function ofCarrier<T extends { readonly firstSlot: number }>(
   );
 }
 
-/** The body's instructions in order, with the ordinary fields' end `slot` taken off each slot access. */
+/**
+ * The body's instructions in order, with the ordinary fields' end `slot` taken off each slot access, and without the
+ * nulls of a new object's optional fields (#8385, #8482), one for each field it has more.
+ */
 function relative(body: NeutralInstr[], slot: number): { instructions: string[]; slots: number } {
   let slots = 0;
   const instructions: string[] = [];
   walkInstructions(body, (instr) => {
+    if (instr.op === "object.null" && instr.type === NO_OBJECT) return;
     const access = (instr.op === "record.get" || instr.op === "record.set") && instr.type === CARRIER;
     const offset = access ? instr.field - slot : -1;
     if (offset >= 0) slots++;
@@ -149,10 +160,9 @@ function relative(body: NeutralInstr[], slot: number): { instructions: string[];
 
 describe("slot accesses follow the ordinary object's field count (#8480)", () => {
   it.each(Object.keys(BODIES))("%s", (name) => {
-    // From seven fields on, a new object also gets its empty list of private elements (#8385).
-    const [seven, nine] = [7, 9].map((slot) => relative(BODIES[name]!(slot), slot));
-    expect(seven!.slots).toBeGreaterThan(0);
-    expect(nine).toStrictEqual(seven);
+    const [fewest, most] = [6, 8].map((slot) => relative(BODIES[name]!(slot), slot));
+    expect(fewest!.slots).toBeGreaterThan(0);
+    expect(most).toStrictEqual(fewest);
   });
 
   it.each([6, 8])("the link of a derived constructor copies all %i ordinary fields of its bag", (count) => {

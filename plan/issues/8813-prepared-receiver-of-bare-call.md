@@ -3,7 +3,7 @@ id: 8813
 title: "Prepared path: a function that reads `this` and is called by its bare name refuses a Module and stops a Script"
 status: done
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 completed: 2026-12-23
 priority: high
 horizon: s
@@ -87,7 +87,7 @@ that reads `this`.
 |---|---|
 | T1: programs refused that main compiles | the function object is optional in a module (`supportsModuleHome`, for all such declarations or none: one alone would make the program hold function values, which refuses a direct call of the others). Strict module functions need none, and now equal Node where main stopped |
 | T2: keys matched by spelling | matched by the checker's binding |
-| T3: second census of calls by name | one, `declarationsCalledByName` |
+| T3: second census of calls by name | one, `programCallsByName` |
 | T4: uncovered cases | assignment, `f?.()`, `in` and `Object.hasOwn` fixed; the rest listed above |
 | T5: second ancestor walk, repeated key logic | `globalFunctionThisBinder` answers both questions with one walk; `spell` adds a key |
 
@@ -96,14 +96,14 @@ that reads `this`.
 | Finding | Change |
 |---|---|
 | C1: a program main compiles is refused (a strict function with a direct eval beside a sloppy one) | fixed: a declaration needs its receiver bound exactly when it is called by name, reads `this` and `hasUndefinedReceiver` does not cover it. A nested function declaration, which always has a value, no longer counts |
-| C2: the census is program-wide, main analyses each part apart (#8373) | one `declarationsCalledByName` per `programParts`; the test with a realm library fails with a program-wide set |
+| C2: the census is program-wide, main analyses each part apart (#8373) | `programCallsByName` answers per part of the program (`programParts`); the test with a realm library fails with a program-wide set |
 | C3: `this` in a nested class's computed key or `extends` | fixed: `ownThisBinder`, the inverse of the walk that finds a function's own `this`, answers `planTopLevelThis` and `globalFunctionThisBinder`, whose two own walks are gone. Such a key and `extends` at a Script's or a Module's top level, which main refuses, now equal Node too. `tests/issue-7713-prepared-script-symbol.test.ts` pinned that refusal for an escaping `this`; its five programs now behave as `var g = this` does: they equal Node, and a write of the global `Symbol` through the alias stops |
 | C4: one generator turns the function objects off for all | fixed: `hasOwnHome` names the declarations that have a home whatever their receiver, and those do not count against the others |
 | C5: 9 and 7 positional parameters | `ScriptVarPropertyInput` and `DeclarationValueFacts` |
 
 Still as on main: in a graph of several modules a generator has no function object (`supportsModuleHome`), so its call stops
 there, and a sloppy function beside a called generator that reads `this` is refused. An async function that reads `this` and
-is called by name also has none. `q` of the C1 program itself stops when it is called: its eval has no lowering in a module.
+is called by name also has none there. `q` of the C1 program itself stops when it is called: its eval has no lowering in a module.
 
 ## Result
 

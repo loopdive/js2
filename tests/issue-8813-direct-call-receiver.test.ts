@@ -235,6 +235,14 @@ describe("#8813: in a Module", () => {
       `n === "TypeError"`,
     ],
     [
+      "stored into a number local (#8817)",
+      {},
+      `function stored() { var n = 0; n = this; return n; }
+       function member() { var n = 0; try { n = this.x; } catch (error) { n = error.name; } return n; }
+       var top = 0; { let n = 0; n = this; top = n; }`,
+      `stored() === undefined && member() === "TypeError" && top === undefined`,
+    ],
+    [
       "in a class's computed key and \`extends\`, at top level and in a function",
       {},
       `class A { [String(this)]() { return 1; } static [typeof this] = 2; }

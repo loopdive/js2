@@ -42,6 +42,7 @@ import type {
 } from "./prepared-contracts.js";
 import { INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
 import { forEachPreparedIrInstruction } from "../runtime/prepared-instructions.js";
+import { HELD_GLOBALS } from "./builtin-prototype-keys.js";
 import { containsDynamic } from "./dynamic-carrier-types.js";
 import {
   prepareIrProgramRuntimeCallables,
@@ -74,6 +75,12 @@ function invalidGlobalKeys(plan: IrModuleInitPlan, stored: ReadonlySet<string>):
     storedKeys.some(({ name }) => !stored.has(name))
   );
 }
+
+/** (#8679) Built-ins a source's global object cannot store, or a bare read of one it does not store. */
+const invalidGlobalNames = ({ globalNames: { stored, live } = { stored: [], live: [] } }: IrModuleInitPlan): boolean =>
+  new Set(stored).size !== stored.length ||
+  live.some((name) => !stored.includes(name)) ||
+  !stored.every((name) => HELD_GLOBALS.has(name));
 
 function invalid(detail: string): never {
   throw new PreparedIrProgramInvariantError("invalid-prepared-data", detail);
@@ -477,6 +484,7 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
     }
     if (invalidGlobalKeys(plan, scriptProperties))
       invalid(`startup source ${source.id} has invalid global object keys`);
+    if (invalidGlobalNames(plan)) invalid(`startup source ${source.id} stores an invalid global name`);
   }
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");
   const projections = new Set<string>();

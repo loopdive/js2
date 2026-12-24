@@ -12,7 +12,7 @@ import {
 export interface OrdinaryObjectCreateResources {
   readonly objectTypeIdx: TypeHandle;
   readonly propMapTypeIdx: TypeHandle;
-  /** How many fields the program's ordinary object has; omitted, those of an object without private elements. */
+  /** How many fields the program's ordinary object has; omitted, those of an object without optional ones. */
   readonly fieldCount?: number;
   readonly initialCapacity: number;
 }
@@ -38,7 +38,7 @@ export const ORDINARY_OBJECT_COUNT_FIELD = 2;
 
 /**
  * Initialize the storage fields shared by ordinary objects and their native subtypes, `fieldCount` with the
- * [[Prototype]] before them; `flags` is the word or pushes it. (#8385) An object starts without private elements.
+ * [[Prototype]] before them; `flags` is the word or pushes it. The optional fields start null.
  */
 export function ordinaryObjectStorageFields(
   propMapTypeIdx: TypeHandle,
@@ -53,13 +53,13 @@ export function ordinaryObjectStorageFields(
     { op: "i32.const", value: 0 }, // tombstones
     ...(typeof flags === "number" ? [{ op: "i32.const", value: flags } as const] : flags),
     { op: "i32.const", value: 0 }, // nextSeq
-    ...emptyPrivateElements(fieldCount),
+    ...emptyOptionalFields(fieldCount),
   ];
 }
 
-/** (#8385) The null list of private elements, in a program whose ordinary object has that field. */
-const emptyPrivateElements = (fieldCount: number): NeutralInstr[] =>
-  fieldCount > OBJECT_FIELD_COUNT ? [{ op: "object.null", type: NO_OBJECT }] : [];
+/** The nulls of the optional fields (`OPTIONAL_OBJECT_FIELD`) of an object with `fieldCount` fields. */
+export const emptyOptionalFields = (fieldCount: number): NeutralInstr[] =>
+  Array.from({ length: fieldCount - OBJECT_FIELD_COUNT }, () => ({ op: "object.null", type: NO_OBJECT }));
 
 /** What the header of a native subtype's allocation reads of its body's operands. */
 interface NativeObjectHeaderOperands {

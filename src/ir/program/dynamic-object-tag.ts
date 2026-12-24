@@ -20,12 +20,14 @@ import {
   FAMILY_PRIMITIVES,
   type FamilyPrimitive,
   ASYNC_GENERATOR_PROTOTYPE_ID,
-  GENERATOR_FUNCTIONS,
+  FUNCTION_KINDS,
   GENERATOR_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
   ITERATOR_OBJECT_FAMILIES,
   ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECTS,
+  LAZY_ITERATOR_OBJECTS,
+  lazyIteratorPrototypeId,
   ITERATOR_PROTOTYPE_ID,
   REALM_BRAND,
   TYPED_ARRAY_PROTOTYPE_ID,
@@ -34,6 +36,7 @@ import {
   type RealmFamily,
   REALM_OBJECT_ROWS,
 } from "./builtin-prototype-keys.js";
+import { DISPOSABLE_STACK } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
 import { INTL_SERVICES, intlServicePath } from "../../shared/contracts/intl-services.js";
@@ -73,10 +76,11 @@ const BRAND_TAG = {
 const ITERATOR_TAGS: readonly (readonly [family: RealmFamily, id: string, tag: string])[] = [
   ["generator", GENERATOR_PROTOTYPE_ID, "Generator"],
   ["asyncGenerator", ASYNC_GENERATOR_PROTOTYPE_ID, "AsyncGenerator"],
-  ...GENERATOR_FUNCTIONS.map(({ family, prototype, tag }) => [family, prototype, tag] as const),
+  ...FUNCTION_KINDS.map(({ family, prototype, tag }) => [family, prototype, tag] as const),
   ...ITERATOR_OBJECT_KINDS.map(
     (kind) => [ITERATOR_OBJECT_FAMILIES[kind], iteratorPrototypeId(kind), ITERATOR_OBJECTS[kind].tag] as const,
   ),
+  ["lazyIterator", lazyIteratorPrototypeId("helper"), LAZY_ITERATOR_OBJECTS.helper.tag],
 ];
 
 /** The tag of `value` (Object.prototype.toString's algorithm, called with `value` as `this`) into `result`. */
@@ -162,8 +166,8 @@ export function tagOr(
 }
 
 /**
- * (#8038) A function's tag: the one of its [[Prototype]] where that is (#8130) %GeneratorFunction.prototype% or (#8386)
- * %AsyncGeneratorFunction.prototype%; every other function has the `builtin` one.
+ * (#8038) A function's tag: the one of its [[Prototype]] where that is one of {@link FUNCTION_KINDS}'
+ * (#8130, #8386, #8368); every other function has the `builtin` one.
  */
 function functionTag(
   b: ChainBuilders,
@@ -173,7 +177,7 @@ function functionTag(
   builtin: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const rows = GENERATOR_FUNCTIONS.filter(({ family }) => holdsFamily(program, family)).map(
+  const rows = FUNCTION_KINDS.filter(({ family }) => holdsFamily(program, family)).map(
     ({ prototype: id, tag }): TaggedObject => ({ id, answer: (r) => [b.text(`[object ${tag}]`, r)] }),
   );
   if (rows.length === 0) return builtin(result);
@@ -254,6 +258,7 @@ function tagHolders(program: LegalizationProgram): { readonly id: string; readon
     ...(holdsFamily(program, "weakHolder") ? WEAK_HOLDERS.map(({ name }) => name) : []),
     ...(holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
     ...(holdsFamily(program, "sharedBuffer") ? SHARED_BUFFER_CONSTRUCTORS : []),
+    ...(holdsFamily(program, "disposableStack") ? [DISPOSABLE_STACK] : []),
     ...(holdsFamily(program, "promise") ? ["Promise"] : []),
     ...(holdsFamily(program, "intl") ? INTL_SERVICES.map(({ name }) => intlServicePath(name)) : []),
   ];
