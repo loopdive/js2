@@ -686,8 +686,8 @@ const WHOLE_INTRINSICS: ReadonlySet<string> = new Set([
   ASYNC_ITERATOR_PROTOTYPE_ID,
   ASYNC_GENERATOR_PROTOTYPE_ID,
 ]);
-// A global function is seeded for every named access to a held global object.
-// Preserve the miss guard for other owners of the same key.
+// (#8213) A named access of a global function's key seeds it on the global object, whose key table answers for one left
+// out. So the key is no reason to doubt a miss on another owner.
 const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
   stringKeys(
     NATIVE_REALM_CATALOG.intrinsics

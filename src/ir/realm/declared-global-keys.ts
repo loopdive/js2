@@ -51,7 +51,7 @@ export const globalKeyPlans =
     source: ts.SourceFile,
     receiverMayEscape: boolean,
   ):
-    | (Pick<IrModuleInitPlan, "globalKeys" | "globalNames" | "unseededGlobalFunctions"> & {
+    | (Pick<IrModuleInitPlan, "globalKeys" | "globalNames"> & {
         readonly readsUnstoredGlobalKey: boolean;
       })
     | undefined =>
@@ -59,9 +59,14 @@ export const globalKeyPlans =
       ? {
           globalKeys: declaredGlobalKeys(source, goalOf(source), vars?.names, libraryGlobals(startupSources)),
           readsUnstoredGlobalKey: isLibrarySource(source) || vars?.readsUnstoredKey(receiverMayEscape) === true,
-          unseededGlobalFunctions: unseeded,
-          ...(stored.size > 0 && source === ownSources(startupSources)[0]
-            ? { globalNames: Object.freeze({ stored: Object.freeze([...stored]), live: Object.freeze([...live]) }) }
+          ...((stored.size > 0 || unseeded.length > 0) && source === ownSources(startupSources)[0]
+            ? {
+                globalNames: Object.freeze({
+                  stored: Object.freeze([...stored]),
+                  live: Object.freeze([...live]),
+                  unseeded,
+                }),
+              }
             : {}),
         }
       : undefined;

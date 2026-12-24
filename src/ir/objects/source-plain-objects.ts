@@ -275,7 +275,7 @@ const iteratesArgument = (ctor: RealmConstructor | undefined): boolean =>
   ctor?.family === "collection" || isTypedArrayFamily(ctor?.family) || ctor?.name === "AggregateError";
 
 /** (#8572) Whether `node` reads a global function the realm holds, other than to call it (planned without its value). */
-function readsGlobalFunction(node: ts.Node, isPristine: (identifier: ts.Identifier) => boolean): boolean {
+function readsHeldGlobalFunction(node: ts.Node, isPristine: (identifier: ts.Identifier) => boolean): boolean {
   if (!ts.isIdentifier(node) || heldGlobalFunction(node.text) === undefined || isNonReferenceName(node)) return false;
   const call = node.parent;
   const planned =
@@ -767,7 +767,7 @@ export function programObjects(
     }
     const written = writtenFamily(node, globals);
     if (written !== undefined) realmFamilies.add(written);
-    if (readsGlobalFunction(node, globals.isPristineGlobal)) realmFamilies.add("globalFunction");
+    if (readsHeldGlobalFunction(node, globals.isPristineGlobal)) realmFamilies.add("globalFunction");
     if (lane.generatorObjects) {
       coroutineFamilies(node).forEach((family) => realmFamilies.add(family));
       syncGenerators ||= isSyncGeneratorFunction(node);

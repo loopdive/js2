@@ -178,11 +178,6 @@ export interface NativeRealmDescription {
   readonly ownMisses?: Readonly<Record<string, readonly string[]>>;
   /** (#8718) The held global object's own keys at the start. */
   readonly globalKeys?: GlobalObjectKeys;
-  /**
-   * (#8213) The global functions whose property the held global object lacks, by name: the realm may hold the function
-   * itself for another owner (`Number.parseInt`).
-   */
-  readonly unseededGlobalFunctions?: readonly string[];
   readonly unavailable: readonly { readonly id: string; readonly role: string }[];
   readonly completionScope: "native-realm-bootstrap";
 }
@@ -1041,16 +1036,18 @@ const holdsMathProperties = (holds: (selector: number) => boolean): boolean =>
   holds(MATH_OWN_PROPERTIES_SELECTOR) || holds(GLOBAL_NAMES_SELECTOR);
 const usesSelector = (uses: readonly Use[], selector: number): boolean =>
   uses.some((use) => selectorOf(use) === selector);
-const withoutUnseededFunctions = (row: NativeRealmIntrinsic, unseeded: readonly string[] = []): NativeRealmIntrinsic =>
-  unseeded.length
-    ? { ...row, properties: row.properties.filter(({ key }) => key.kind !== "string" || !unseeded.includes(key.value)) }
-    : row;
+/** (#8213) `row` without the properties of the global functions the program's global object leaves out. */
+const withoutUnseeded = (row: NativeRealmIntrinsic, unseeded: readonly string[]): NativeRealmIntrinsic => ({
+  ...row,
+  properties: row.properties.filter(({ key }) => key.kind !== "string" || !unseeded.includes(key.value)),
+});
 /** The catalog rows the realm `description` holds, each as far as a realm models it, or (#8547) complete. */
 const heldRows = (description: NativeRealmDescription): readonly NativeRealmIntrinsic[] =>
   description.catalog.intrinsics.flatMap((row) => {
     if (row.heldWith !== undefined && !description.intrinsics.includes(row.heldWith)) return [];
     if (description.completeRows?.includes(row.id)) return [completeRow(row.id)!];
-    if (row.id === GLOBAL_OBJECT_ID) return [withoutUnseededFunctions(row, description.unseededGlobalFunctions)];
+    if (row.id === GLOBAL_OBJECT_ID && description.globalKeys)
+      return [withoutUnseeded(row, description.globalKeys.unseeded)];
     return [withErrorStack(modelledRow(row), (id) => description.intrinsics.includes(id))];
   });
 /**
@@ -1163,7 +1160,7 @@ function globalObjectKeys(
   const bindingKeys = uses.flatMap(({ feature, constantKey }) =>
     feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
   );
-  const { stored: names = [], live: writtenNames = [] } = globalNamesOf(startup) ?? {};
+  const { stored: names = [], live: writtenNames = [], unseeded = [] } = globalNamesOf(startup) ?? {};
   // (#8213) The realm seeds its global functions as configurable properties, and a value read of one asks the object.
   const live = [...writtenNames, ...GLOBAL_FUNCTION_IDS.keys()];
   if (bindingKeys.some((key) => realmGlobalMayHold(key) && !live.includes(key)))
@@ -1181,13 +1178,14 @@ function globalObjectKeys(
   if (uses.some(({ constantKey }) => constantKey !== undefined && GLOBAL_FUNCTION_IDS.has(constantKey)))
     for (const id of GLOBAL_FUNCTION_IDS.values()) held.add(id);
   if (!readsUnstored && !uses.some(({ feature }) => feature === "js.object.for-in-keys"))
-    return { declared: stored, builtins: names, live };
+    return { declared: stored, builtins: names, live, unseeded };
   const unnamed: readonly string[] = held.has(BIGINT_ARRAY_PROTOTYPE_ID) ? [] : BIGINT_ARRAY_CONSTRUCTORS;
   return {
     declared,
     realm: STANDALONE_GLOBAL_NAMES.filter((name) => !unnamed.includes(name)),
     builtins: readsNames ? "all" : names,
     live,
+    unseeded,
   };
 }
 function calculate(
@@ -1216,7 +1214,6 @@ function calculate(
   const completeRows = reachCompleteRows(access.uses, held);
   const ownMisses = namedOwnMisses(access.uses);
   const globalKeys = globalObjectKeys(program.startup, access.uses, held);
-  const unseeded = globalKeys ? program.startup.flatMap((plan) => plan.unseededGlobalFunctions ?? []) : [];
   if (!selectedSource && !access.uses.length && !numbers && !globalKeys && !ownsGenerator(program)) return undefined;
   return {
     key: "native-realm",
@@ -1232,7 +1229,6 @@ function calculate(
     restrictedFunctionAccessors:
       access.uses.some(readsRestrictedFunctionKey) || completeRows.includes(FUNCTION_PROTOTYPE_ID),
     ...(globalKeys ? { globalKeys } : {}),
-    ...(unseeded.length ? { unseededGlobalFunctions: [...new Set(unseeded)] } : {}),
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>
         row.callable?.implementation === "unavailable" ? [{ id: row.id, role: row.callable.algorithm }] : [],

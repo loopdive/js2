@@ -794,7 +794,7 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
 }
 /** The Script realm's global object. Unmodelled own keys still use the identity-only guard. */
 export const GLOBAL_OBJECT_ID = "%GlobalObject%";
-// These rows supply the function values. Calls through an alias retain the
+// (#8213) These rows supply the function values. Calls through an alias retain the
 // named unavailable algorithm until the realm has that call implementation.
 // Each is held alone, so a program that reads none of them carries none.
 const globalFunctions = [

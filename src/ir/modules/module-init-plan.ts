@@ -99,10 +99,9 @@ export interface BuildIrModuleInitPlanInput {
   readonly evalVarProperty?: boolean;
   /** A `var`'s or (#8143) an Annex B block function's var binding is the global object's property. */
   readonly scriptVarProperty?: (declaration: ts.VariableDeclaration | ts.FunctionDeclaration) => boolean;
-  /** (#8718, #8213) The fields of `IrModuleInitPlan` with these names; absent: none. */
+  /** (#8718) `IrModuleInitPlan.globalKeys` and `readsUnstoredGlobalKey`; absent: none. */
   readonly globalKeys?: readonly DeclaredGlobalKey[];
   readonly readsUnstoredGlobalKey?: boolean;
-  readonly unseededGlobalFunctions?: readonly string[];
   /** (#8679) `IrModuleInitPlan.globalNames`; absent: none. */
   readonly globalNames?: IrModuleInitPlan["globalNames"];
   /** (#8862) `IrModuleInitPlan.storesUndefined`. */
@@ -612,30 +611,12 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     exports: Object.freeze(exports),
     invocation: invocationPolicy(executable, input.target, input.deferTopLevelInit, input.called === true),
     gaps: Object.freeze(gaps),
-    ...globalObjectFields(input),
+    ...(input.globalKeys?.length ? { globalKeys: Object.freeze(input.globalKeys.map(frozen)) } : {}),
+    ...(input.readsUnstoredGlobalKey ? { readsUnstoredGlobalKey: true as const } : {}),
+    ...(input.globalNames ? { globalNames: input.globalNames } : {}),
   });
   verifyIrModuleInitPlan(plan, sourceFile, (input.blockFunctions?.length ?? 0) > 0);
   return plan;
-}
-
-/** What the plan states about the global object's keys, each field only where it says something. */
-function globalObjectFields({
-  globalKeys,
-  readsUnstoredGlobalKey,
-  unseededGlobalFunctions,
-  globalNames,
-}: BuildIrModuleInitPlanInput): Pick<
-  IrModuleInitPlan,
-  "globalKeys" | "readsUnstoredGlobalKey" | "unseededGlobalFunctions" | "globalNames"
-> {
-  return {
-    ...(globalKeys?.length ? { globalKeys: Object.freeze(globalKeys.map(frozen)) } : {}),
-    ...(readsUnstoredGlobalKey ? { readsUnstoredGlobalKey: true } : {}),
-    ...(unseededGlobalFunctions?.length
-      ? { unseededGlobalFunctions: Object.freeze([...unseededGlobalFunctions]) }
-      : {}),
-    ...(globalNames ? { globalNames } : {}),
-  };
 }
 
 /**

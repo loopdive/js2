@@ -101,13 +101,16 @@ export interface IrModuleInitPlan {
    * sloppy write creates the key, or the source spells one nothing stores. The realm then knows the object's own keys.
    */
   readonly readsUnstoredGlobalKey?: true;
-  /** (#8213) The global functions whose property the realm leaves out (`realm/global-function-values.ts`); absent: none. */
-  readonly unseededGlobalFunctions?: readonly string[];
   /**
    * (#8679) On the program's first own source: the built-ins the global object stores for the keys the source spells
-   * beside it, and those of them a bare name reads from the object, since code may write them; absent: none.
+   * beside it, those of them a bare name reads from the object, since code may write them, and (#8213) the global
+   * functions whose property it leaves out (`realm/global-function-values.ts`); absent: none.
    */
-  readonly globalNames?: { readonly stored: readonly string[]; readonly live: readonly string[] };
+  readonly globalNames?: {
+    readonly stored: readonly string[];
+    readonly live: readonly string[];
+    readonly unseeded: readonly string[];
+  };
   /** (#8862) The source owns a global of the dynamic value, into which its init stores `undefined` first. */
   readonly storesUndefined?: true;
 }
@@ -115,14 +118,9 @@ export interface IrModuleInitPlan {
 /** The fields `plan` holds: the required ones, then the optional ones it carries. */
 export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
   ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
-  ...[
-    "restrictedGlobalConflict",
-    "globalKeys",
-    "readsUnstoredGlobalKey",
-    "unseededGlobalFunctions",
-    "globalNames",
-    "storesUndefined",
-  ].filter((field) => Object.hasOwn(plan, field)),
+  ...["restrictedGlobalConflict", "globalKeys", "readsUnstoredGlobalKey", "globalNames", "storesUndefined"].filter(
+    (field) => Object.hasOwn(plan, field),
+  ),
 ];
 
 /** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */
