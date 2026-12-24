@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed: wrong results
+
+- Parsed JSON typed with an `interface` behaves as in JavaScript: a missing number is
+  `undefined`, `null` stays `null`, and a callback with a typed parameter works
+  (default path).
+- With `ir: true`, `console.log` prints objects, arrays, maps, sets and dates as Node does.
+
 ## v0.72.0 - 2026-12-24
 
 **This release has breaking changes.** The compiler now only produces modules

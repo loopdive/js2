@@ -230,8 +230,6 @@ export interface NativeSourceObjectDependencies
   readonly flatten: NativeStringFlattenReservations;
   /** (#7697) The string-number scanner, whose power table `parseFloat` scales by. */
   readonly scanner: NativeStringNumberReservations;
-  /** Standard three-argument Call for reviver(key, value, context), including the holder receiver. */
-  readonly reviverCall?: FunctionReservation;
   readonly values: NativeValueReservations;
   readonly layouts: NativeObjectLayoutReservations;
   readonly storage: NativeObjectStorageReservations;
@@ -577,6 +575,18 @@ const stringTrimRow = (narrow: typeof trimStringBounds): Row => ({
   body: ({ kernel, flatten }, tx) =>
     buildStringTrimDefinition(stringLayout(tx, kernel), flatten.flatten.handle, narrow),
 });
+/** An adapter that calls its one helper, the entry of a pack bound at reservation, then runs `after`. */
+const packEntryRow = (signature: Signature, after: readonly NeutralInstr[] = []): Row => ({
+  signature,
+  body: (_dependencies, _tx, _helpers, [entry]) => ({
+    locals: [],
+    body: [
+      ...signature.params.map((_type, index) => ({ op: "local.get", index }) as const),
+      { op: "call", funcIdx: entry! },
+      ...after,
+    ],
+  }),
+});
 /** (#8572) A URI function's row: Encode or Decode (`build`) of param 0, `component` or not. */
 const uriRow = (build: typeof buildUriEncodeDefinition, component: boolean): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
@@ -871,18 +881,10 @@ const ROWS = {
       buildStringEscapeQuoteDefinition(stringLayout(tx, kernel), flatten.flatten.handle),
   },
   "js.object.json-parse": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    literals: [...Object.values(JSON_PARSE_ERRORS), "", "source"],
-    // Its one helper is the parser pack's entry (`reserveJsonParser`), bound at reservation.
-    body: (_dependencies, _tx, _helpers, [parser]): SourceObjectDefinition => ({
-      locals: [],
-      body: [
-        { op: "local.get", index: 0 },
-        { op: "local.get", index: 1 },
-        { op: "call", funcIdx: parser! },
-      ],
-    }),
+    ...packEntryRow({ params: [EXTERNREF, I32], results: [EXTERNREF] }, [{ op: "value.from_object" }]),
+    literals: Object.values(JSON_PARSE_ERRORS),
   },
+  "js.object.json-record": packEntryRow({ params: [EXTERNREF, I32], results: [EXTERNREF] }),
   "js.object.json-quote": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) => buildJsonQuoteDefinition(stringLayout(tx, kernel), flatten.flatten.handle),
@@ -920,13 +922,7 @@ const ROWS = {
     body: (dependencies, tx) => buildUnescapeDefinition(flatStringBindings(dependencies, tx)),
   },
   // (#8402) Math.random: its one helper is the generator's step (`reserveMathRandom`), bound at reservation.
-  "js.object.math-random": {
-    signature: { params: [], results: [F64] },
-    body: (_dependencies, _tx, _helpers, [next]): SourceObjectDefinition => ({
-      locals: [],
-      body: [{ op: "call", funcIdx: next! }],
-    }),
-  },
+  "js.object.math-random": packEntryRow({ params: [], results: [F64] }),
   "js.object.encode-uri": uriRow(buildUriEncodeDefinition, false),
   "js.object.encode-uri-component": uriRow(buildUriEncodeDefinition, true),
   "js.object.decode-uri": uriRow(buildUriDecodeDefinition, false),
@@ -1225,7 +1221,7 @@ const ROWS = {
       const { kernel, unheld = fail("missing the realm's unheld keys") } = dependencies;
       const key = literalKey(tx, dependencies);
       return buildSourceObjectUnheldDefinition(nativeBuiltinFunctionOperands(tx, kernel), unheldKeyHashes(unheld), {
-        anyReceiver: unheld.anyReceiver.map(key),
+        error: unheld.error.map(key),
         boundFunction: unheld.boundFunction.map(key),
         objects: unheld.objects.map(({ object, keys, blocking }) => ({
           object: heldObject(tx, kernel, object),
@@ -1385,7 +1381,7 @@ export function reserveNativeSourceObjectResources(
   // (#7771) The parser is one pack with its own types, so no `OwnHelper` row: its entry is the adapter's helper,
   // filled with the pack.
   const json = features.includes("js.object.json-parse") ? reserveJsonParser(tx, realmKey, dependencies) : undefined;
-  if (json) own.set("js.object.json-parse", [json.reviver.f.parse]);
+  if (json) own.set("js.object.json-parse", [json.f.text]).set("js.object.json-record", [json.f.field]);
   const casing = reserveStringCase(tx, realmKey, dependencies, features);
   for (const { feature, fn } of casing?.mappings ?? []) own.set(feature, [fn]);
   const random = features.includes("js.object.math-random") ? reserveMathRandom(tx, realmKey) : undefined;
@@ -1418,7 +1414,7 @@ const ownedHelpers = ({
   toPropertyDescriptor,
 }: Owner): readonly FunctionReservation[] => [
   ...helpers.values(),
-  ...(json ? [...Object.values(json.f), ...Object.values(json.reviver.f)] : []),
+  ...(json ? Object.values(json.f) : []),
   ...(casing?.functions ?? []),
   ...(random ? [random.next] : []),
   ...(toPropertyDescriptor ? [toPropertyDescriptor] : []),
@@ -1426,7 +1422,7 @@ const ownedHelpers = ({
 /** Physical types allocated only by the requested JSON and String algorithms. */
 export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
   const { json, casing } = requireOwner(tx, pack);
-  return [...(json ? [json.cursor, json.reviver.record] : []), ...(casing ? [casing.array] : [])];
+  return [...(json ? [json.cursor, json.record] : []), ...(casing ? [casing.array] : [])];
 }
 
 export function nativeSourceObjectGlobals(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {

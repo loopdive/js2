@@ -5,11 +5,12 @@
  */
 import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { UNHELD_ACCESS, type UnheldKeys } from "../../contracts/native-realm-catalog.js";
+import { REALM_BRAND, UNHELD_ACCESS, type UnheldKeys } from "../../contracts/native-realm-catalog.js";
 import { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   ifArrayBrand,
+  isBrandedObject,
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
 import { isBoundFunction } from "./builtin-function-bodies.js";
@@ -534,7 +535,7 @@ export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }):
 
 /** The hash of each name in `unheld`, as `hashKey` answers it: without the bit that marks a kept one. */
 export function unheldKeyHashes(unheld: UnheldKeys): readonly number[] {
-  const names = [...unheld.anyReceiver, ...unheld.boundFunction, ...unheld.objects.flatMap(({ keys }) => keys)];
+  const names = [...unheld.error, ...unheld.boundFunction, ...unheld.objects.flatMap(({ keys }) => keys)];
   return names.map((name) => nativeStringLiteralHash(name) & 0x7fffffff);
 }
 
@@ -564,14 +565,14 @@ function isOneOf(local: number, constants: readonly number[]): NeutralInstr[] {
 /**
  * (#7692) `js.object.unheld(object, key, selector) -> i32`: whether a member the realm left out (`unheld`) would answer
  * the access `selector` names (`UNHELD_ACCESS`) of `key` on `object`, before any property the realm holds: V8's own
- * `stack` of an error, on any object (but for `own`), else one of a held object's keys on the chain walked with the
- * kernel's [[GetPrototypeOf]] step, met before an object that owns `key` (which answers the access exactly, so a
- * property behind a left-out member never stands in for it). Every key of the object counts at `object` itself and, for
- * a read, past it; past it a write counts only those that stop it creating `object`'s own property (each object's first
- * `blocking`), and a delete and `own` none. (#8827) A read past a bound function counts `boundFunction`, V8's keys of
- * %Error%: its [[Prototype]] is its target's (§10.4.1.3), which may be that constructor, but Function.prototype in the
- * realm (#8133). Those keys are writable, so a write creates the bound function's own property. A link the kernel cannot
- * follow aborts.
+ * `stack` of an error (but for `own`), or one of a held object's keys, on the chain walked with the kernel's
+ * [[GetPrototypeOf]] step, met before an object that owns `key` (which answers the access exactly, so a property behind
+ * a left-out member never stands in for it). Every key of the object counts at `object` itself and, for a read, past
+ * it; past it a write counts only those that stop it creating `object`'s own property (each object's first `blocking`,
+ * and `stack`, an accessor), and a delete and `own` none. (#8827) A read past a bound function counts `boundFunction`, V8's
+ * keys of %Error%: its [[Prototype]] is its target's (§10.4.1.3), which may be that constructor, but Function.prototype
+ * in the realm (#8133). Those keys are writable, so a write creates the bound function's own property. A link the kernel
+ * cannot follow aborts.
  *
  * (#9153) Most keys are none of the names, which their hash tells: `hashes` are those of all names.
  */
@@ -607,7 +608,6 @@ export function buildSourceObjectUnheldDefinition(
       ...isOneOf(hash, hashes),
       { op: "i32.eqz" },
       { op: "if", blockType: { kind: "empty" }, then: answer(0) },
-      ...testsWhere(compareAccess("i32.ne", UNHELD_ACCESS.own), unheld.anyReceiver),
       { op: "local.get", index: 0 },
       { op: "local.set", index: cursor },
       { op: "i32.const", value: 1 },
@@ -622,6 +622,16 @@ export function buildSourceObjectUnheldDefinition(
           { op: "object.is_null" },
           { op: "i32.eqz" },
           { op: "if", blockType: { kind: "empty" }, then: answer(0) },
+          ...testsWhere(
+            [
+              ...isBrandedObject(d.objectTypeIdx, [{ op: "local.get", index: cursor }], REALM_BRAND.error),
+              { op: "i32.const", value: 0 },
+              { op: "i32.ne" },
+              ...compareAccess("i32.ne", UNHELD_ACCESS.own),
+              { op: "i32.and" },
+            ],
+            unheld.error,
+          ),
           ...unheld.objects.flatMap(({ object, keys, blocking }) =>
             ifSameValue(d.sameValue, cursor, object, [
               ...tests(keys.slice(0, blocking)),

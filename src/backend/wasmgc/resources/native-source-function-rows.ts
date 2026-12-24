@@ -32,6 +32,21 @@ export function sourceFunctionRows(
       signature: { params: [EXTERNREF, EXTERNREF, F64, I32, I32, EXTERNREF], results: [] },
       body: (d, tx) => sourceFunctionInit(d, tx, sourceBag(d, tx)),
     },
+    // (#9137) `define-data` of a property of a function: of its bag, the ordinary object that holds them.
+    "js.object.function-define-data": {
+      signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, F64], results: [] },
+      body: ({ kernel, descriptors }) => ({
+        locals: [],
+        body: [
+          { op: "local.get", index: 0 },
+          { op: "call", funcIdx: kernel.functions.bag.handle },
+          { op: "local.get", index: 1 },
+          { op: "local.get", index: 2 },
+          { op: "local.get", index: 3 },
+          { op: "call", funcIdx: descriptors.defineData.handle },
+        ],
+      }),
+    },
     "js.object.has-source-text": {
       signature: { params: [EXTERNREF], results: [I32] },
       body: (d, tx) => sourceTextBody(nativeBuiltinFunctionOperands(tx, d.kernel), sourceBag(d, tx), true),
