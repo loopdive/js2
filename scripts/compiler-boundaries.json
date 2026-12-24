@@ -19323,6 +19323,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-regexp-linear-search.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/runtime/wasmgc/values/boolean-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -23747,6 +23752,11 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/runtime/contracts/regexp-step-bound.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
       "path": "src/runtime/wasmgc/values/regexp-carrier-layouts.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -23758,6 +23768,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-linear-search-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
