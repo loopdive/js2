@@ -27,15 +27,16 @@ the same read by an object pattern. The npm package html-escaper starts with `co
 
 ## Implementation Plan
 
-- `src/ir/objects/source-plain-objects.ts`: `takenStringMethods` answers the String methods an object pattern takes off
-  a value typed as a string; the survey notes them as it notes a member read.
-- Only a value typed as a string counts. `function f({ match, depth })` is a common option object, and treating it as a
+- `src/ir/objects/source-plain-objects.ts`: `takenStringMethod` answers the String method an element of an object pattern
+  takes off a value that may be a string by its type; the survey notes it as it notes a member read.
+- A value of unknown type does not count. `function f({ match, depth })` is a common option object, and treating it as a
   read of `String.prototype.match` took a 28 kB program to 133 kB.
-- `takenKey` comes out of `takesConversion` and `destructuring` out of `iteratedOperand`, so each shape of a pattern is
-  read in one place.
+- `src/ir/bindings/destructuring-pattern-shape.ts` gets the two syntax readers this needs: `takenPropertyName`, which
+  replaces three copies (`takesConversion`, `renamed-builtin-names.ts`, `realm-library/demand.ts`), and `destructuring`,
+  out of `iteratedOperand`.
 
 Acceptance: Node's answers for a declaration, a renamed element, a string key and an assignment; option objects keep
-their size. Quality: no second reader of a pattern's keys or of its value in this file.
+their size. Quality: one reader of the name a pattern's element takes.
 
 ## Result
 
@@ -43,7 +44,11 @@ their size. Quality: no second reader of a pattern's keys or of its value in thi
 - `tests/issue-9085-destructured-string-methods.test.ts`.
 - `scripts/prepared-byte-identity.mts`: BYTES
 
+- Cost: a pattern on a union such as `"none" | { match }` now holds what `value.match` holds (45,852 to 125,600 bytes
+  in the review's program, 125,432 written as a member read on main).
+
 ## Left out
 
-A pattern on a value of unknown type that is a string at run time (`function f(s) { const { slice } = s; }`), one nested
-in another pattern or in a parameter, and a Number method (`const { toFixed } = 1`) still stop by name.
+These still stop at run time, as on main: a pattern on a value of unknown type that is a string (`function f(s) { const
+{ slice } = s; }`), one nested in a binding pattern, in a parameter, a for-of head or a catch clause, and a Number method
+(`const { toFixed } = 1`).

@@ -105,7 +105,12 @@ import {
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { ITERATING_COMBINATORS, KEYED_COMBINATORS } from "../../shared/contracts/promise-members.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
-import { copiesDataProperties, isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
+import {
+  copiesDataProperties,
+  destructuring,
+  isAssignmentPatternPart,
+  takenPropertyName,
+} from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { hasSpreadArgument } from "../functions/counted-arguments.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
@@ -365,14 +370,6 @@ const ITERATING_STATICS: Partial<Record<RealmFamily, readonly string[]>> = {
   promise: ITERATING_COMBINATORS,
 };
 
-/** The pattern of `node`, a declaration or an assignment, and the value it takes apart. */
-function destructuring(node: ts.Node): { readonly pattern: ts.Node; readonly value: ts.Expression } | undefined {
-  if (ts.isVariableDeclaration(node)) return node.initializer && { pattern: node.name, value: node.initializer };
-  return ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
-    ? { pattern: node.left, value: node.right }
-    : undefined;
-}
-
 /**
  * (#8129) The value the source at `node` runs GetIterator on, where it spells one: a for-of's, a spread's or a
  * `yield*`'s operand, an array pattern's initializer or assigned value, the first argument of a keyed collection's
@@ -383,8 +380,8 @@ function iteratedOperand(node: ts.Node): ts.Expression | undefined {
   if (ts.isNewExpression(node))
     return namedConstructor(node.expression)?.family === "collection" ? node.arguments?.[0] : undefined;
   if (ts.isYieldExpression(node)) return node.asteriskToken && node.expression;
-  const { pattern, value } = destructuring(node) ?? {};
-  if (pattern) return ts.isArrayBindingPattern(pattern) || ts.isArrayLiteralExpression(pattern) ? value : undefined;
+  const { target, value } = destructuring(node) ?? {};
+  if (target) return ts.isArrayBindingPattern(target) || ts.isArrayLiteralExpression(target) ? value : undefined;
   if (ts.isCallExpression(node)) {
     const callee = node.expression;
     if (!ts.isPropertyAccessExpression(callee)) return undefined;
@@ -436,15 +433,11 @@ function readsConversion(
   return isDeleteOperand(access) || mayReadRoot?.(name) !== false;
 }
 
-/** The key by which `node`, an element of an object pattern, takes a member off its value: `{ replace }`, `{ at: f }`. */
+/** The spelled key by which `node`, an element of an object pattern, takes a member: `{ at }`, `{ ["at"]: f }`. */
 function takenKey(node: ts.Node): string | undefined {
-  let key: ts.Node | undefined;
-  if (ts.isBindingElement(node)) {
-    if (ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken) key = node.propertyName ?? node.name;
-  } else if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
-    if (isAssignmentPatternPart(node.parent)) key = node.name;
-  }
-  return key !== undefined && (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) ? key.text : undefined;
+  const name = takenPropertyName(node);
+  const key = name && ts.isComputedPropertyName(name) ? name.expression : name;
+  return key && ((ts.isIdentifier(key) && key === name) || ts.isStringLiteralLike(key)) ? key.text : undefined;
 }
 
 /** (#8600) Whether `node` is an element of an object pattern that takes a conversion method off its value. */
@@ -454,18 +447,15 @@ function takesConversion(node: ts.Node): boolean {
 }
 
 /**
- * (#9085) The String methods the object pattern of `node` takes off a string: `const { replace } = ""`. A pattern on a
- * value of another or an unknown type takes none: `{ match }` is a common option, and the RegExp family is large.
+ * (#9085) The String method `node`, an element of an object pattern, takes off a value that may be a string by its
+ * type, a union with one included: `const { replace } = ""`. Off a value of unknown type it takes none: `{ match }` is a
+ * common option, and the RegExp family is large.
  */
-function takenStringMethods(node: ts.Node, stringTyped: ProgramLane["stringTyped"]): readonly string[] {
-  const { pattern, value } = destructuring(node) ?? {};
-  if (!pattern || !(ts.isObjectBindingPattern(pattern) || ts.isObjectLiteralExpression(pattern))) return [];
-  const elements = ts.isObjectBindingPattern(pattern) ? pattern.elements : pattern.properties;
-  const methods = elements.flatMap((element) => {
-    const key = takenKey(element);
-    return key !== undefined && NATIVE_STRING_METHOD_NAMES.has(key) ? [key] : [];
-  });
-  return methods.length > 0 && stringTyped?.(value!) === true ? methods : [];
+function takenStringMethod(node: ts.Node, stringTyped: ProgramLane["stringTyped"]): string | undefined {
+  const key = takenKey(node);
+  if (key === undefined || !NATIVE_STRING_METHOD_NAMES.has(key)) return undefined;
+  const taken = destructuring(node.parent.parent);
+  return taken && stringTyped?.(taken.value) === true ? key : undefined;
 }
 
 /**
@@ -867,10 +857,11 @@ export function programObjects(
       readsGlobalThisObject(node, globals.isPristineGlobal) ||
       (ts.isIdentifier(node) && readsScriptProperty(node));
     if (takesConversion(node)) realmFamilies.add("object");
-    for (const method of takenStringMethods(node, lane.stringTyped)) {
-      memberNames.add(method);
+    const taken = takenStringMethod(node, lane.stringTyped);
+    if (taken !== undefined) {
+      memberNames.add(taken);
       callsStringMethods = true;
-      replacesWithFunction ||= takesReplacement(method);
+      replacesWithFunction ||= takesReplacement(taken);
     }
     const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
     const memberKey = memberRead && memberKeyOf(memberRead);

@@ -16,6 +16,7 @@ var name = function (m) { return names[m]; };
 it.each([
   ["html-escaper's declaration", `const { replace } = "";`, "replace"],
   ["another name", `const { replace: put } = String.prototype;`, "put"],
+  ["a computed string key", `const { ["replace"]: put } = "";`, "put"],
   ["a string key", `const { "replace": put } = "";`, "put"],
   ["an assignment", `var put; ({ replace: put } = "");`, "put"],
 ])(
@@ -51,7 +52,8 @@ it("a pattern on a value that is not typed as a string holds no RegExp", () => {
     );
   };
   expect(holds(`const { match } = "a";`)).toBe(true);
-  expect(holds(`const { depth, length } = "a" as any;`)).toBe(false);
+  expect(holds(`const { match } = Date.now() ? "a" : { match: 1 };`)).toBe(true);
+  expect(holds(`const { match } = "a" as any;`)).toBe(false);
   expect(holds(`function find({ match, search }) { return match || search; }`)).toBe(false);
   expect(holds(`const { match } = { match: 1 };`)).toBe(false);
 });
