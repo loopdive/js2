@@ -3,7 +3,7 @@ id: 3337
 title: "wasi: materialize process.argv through args_get instead of a silent empty vector"
 status: ready
 created: 2026-07-17
-updated: 2026-07-17
+updated: 2026-12-24
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -455,3 +455,9 @@ end
   — argv is an additive sibling branch, not a replacement.
 - Keep the change WasmGC-backend-only; the linear backend (`src/codegen-linear/`)
   is out of scope for this slice.
+
+## Update (2026-12-24, main `93444e9a1`, #8915)
+
+`console.log(process.argv.length)` as a command no longer reports 0: it stops
+with an uncaught Wasm exception on Wasmtime 52, still without a compile-time
+message. See #8918 for the other missing host functions.
