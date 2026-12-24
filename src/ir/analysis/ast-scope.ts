@@ -641,15 +641,14 @@ export function hasArgumentsFrame(fn: ts.Node): fn is ArgumentsFrameOwner {
 }
 
 /**
- * (#8229) A class constructor or ordinary method, whose entry takes its arguments as a function expression's does.
+ * (#8229) A class constructor, ordinary method or (#8885) accessor, whose entry takes its arguments as a function expression's does.
  * Class code is strict: no index aliases a parameter.
  */
 export function hasClassArgumentsFrame(fn: ts.Node): boolean {
   if (ts.isConstructorDeclaration(fn)) return true;
   return (
-    ts.isMethodDeclaration(fn) &&
+    (ts.isAccessor(fn) || (ts.isMethodDeclaration(fn) && !fn.asteriskToken)) &&
     ts.isClassLike(fn.parent) &&
-    !fn.asteriskToken &&
     !(ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async)
   );
 }
@@ -669,12 +668,11 @@ function isNestedDeclaration(fn: ts.SignatureDeclaration): boolean {
 
 /**
  * The formals a materialized arguments object must alias in sloppy code. An empty set needs only ordinary storage.
- * (#8229) A constructor's object maps none; an ordinary class method's entry builds no object.
+ * (#8229) A class member's object maps none: class code is strict.
  */
 export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
   if (
     !hasArgumentsFrame(fn) ||
-    (ts.isMethodDeclaration(fn) && hasClassArgumentsFrame(fn)) ||
     !fn.body ||
     fn.asteriskToken ||
     fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
@@ -732,7 +730,7 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
     return forEachChild(node, (child) => visit(child, nested));
   };
   const names = [...fn.parameters, fn.body].some((part) => visit(part, false)) ? false : observed;
-  const mapped = names && ts.isConstructorDeclaration(fn) ? new Set<string>() : names;
+  const mapped = names && hasClassArgumentsFrame(fn) ? new Set<string>() : names;
   argumentObjectShapes.set(fn, mapped);
   return mapped;
 }

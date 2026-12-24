@@ -255,7 +255,7 @@ export function declarationArgumentsFrame(
   // Class code is strict. CreateUnmappedArgumentsObject installs the throwing
   // callee accessor, so the mapped callee operand is never observed.
   const read =
-    ts.isConstructorDeclaration(fn) && options.functionCodeStrict && options.unselected
+    hasClassArgumentsFrame(fn) && options.functionCodeStrict && options.unselected
       ? () => builder.emitDynUndefined()
       : home && (() => builder.emitGlobalGet(home.globalRef, home.type));
   const cx = { builder, resolver: options.resolver, funcName };
