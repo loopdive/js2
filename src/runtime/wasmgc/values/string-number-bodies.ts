@@ -113,6 +113,16 @@ export function buildStringToNumberPrelude(layout: NativeStringLayout, flattenHa
       ],
     },
 
+    // (#7351) A sign alone is no number.
+    { op: "local.get", index: L_I },
+    { op: "local.get", index: L_END },
+    { op: "i32.ge_s" },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [{ op: "f64.const", value: NaN }, { op: "return" }],
+    },
+
     // --- Infinity (must be exactly "Infinity" to the end) ---
     ...emitInfinityExact(L_I, L_END, L_DATA, L_SIGN, strDataTypeIdx),
 
