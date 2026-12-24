@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8952) A lexical declaration of a block, a function body or a `for` head hides the outer binding of its name from
- * the scope's entry on. Code that may use the name before the declaration ran finds the checked cell that the entry
- * makes for it (`functions/entry-lexical-cells.ts`). Where there is no such cell the name is not in scope, and the unit
- * is refused: it never reads the outer binding.
+ * (#8952) A lexical declaration of a block, a case block, a function body or a `for` head hides the outer binding of
+ * its name from the scope's entry on. Code that may use the name before the declaration ran finds the checked cell that
+ * the entry makes for it (`functions/entry-lexical-cells.ts`). Where there is no such cell the name is not in scope, and
+ * the unit is refused: it never reads the outer binding.
  */
 import { ts } from "../../ts-api.js";
 import { hasDynamicScope } from "../../shared/binding-writes.js";
@@ -21,14 +21,6 @@ interface ShadowingContext {
 }
 
 type ShadowingScope = ts.Block | ts.CaseBlock | ts.ForStatement;
-
-/** Whether {@link hideShadowed} hides the outer binding of the name of `declaration`, on the Prepared lane. */
-export function hidesOuterBinding(declaration: ts.VariableDeclaration): boolean {
-  const { parent: list } = declaration;
-  if (!ts.isVariableDeclarationList(list) || lexicalListNames(list).length === 0) return false;
-  const scope = ts.isForStatement(list.parent) ? list.parent : lexicalListOf(list.parent);
-  return scope !== undefined && !ts.isFunctionLike(scope.parent) && !hasDynamicScope(scope);
-}
 
 /** The names `scope` declares lexically, where its code names bindings by identifiers alone. */
 function shadowingNames(scope: ShadowingScope, cx: ShadowingContext): readonly string[] {

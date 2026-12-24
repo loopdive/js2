@@ -257,6 +257,7 @@ interface RealmFamilyNames {
   readonly weakHolder: WeakHolderName;
   readonly disposableStack: typeof DISPOSABLE_STACKS.disposableStack.name;
   readonly asyncDisposableStack: typeof DISPOSABLE_STACKS.asyncDisposableStack.name;
+  readonly iterator: "Iterator";
 }
 /**
  * (#7709) A realm plain object, read off its catalog row: its global name and catalog id, the family a program holds it
@@ -420,6 +421,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("weakHolder", WEAK_HOLDER_NAMES),
   ...constructors("disposableStack", [DISPOSABLE_STACKS.disposableStack.name]),
   ...constructors("asyncDisposableStack", [DISPOSABLE_STACKS.asyncDisposableStack.name]),
+  ...constructors("iterator", ["Iterator"]),
 ]);
 
 /**
@@ -749,13 +751,14 @@ export const realmGlobalMayHold = (name: string): boolean =>
 /**
  * (#8045) The provided and realm globals a standalone realm's global object has. (#8136) `Intl`, a provided global
  * before the realm held it, keeps its provided place, so the literals of a program that does not name it stay put;
- * (#8365) the shared buffers, (#8540) `Atomics` and (#8570) the weak holders alike.
+ * (#8365) the shared buffers, (#8540) `Atomics`, (#8570) the weak holders and (#8961) `Iterator` alike.
  */
 const PROVIDED_BEFORE_HELD: ReadonlySet<string> = new Set([
   INTL_NAMESPACE,
   ...SHARED_BUFFER_CONSTRUCTORS,
   "Atomics",
   ...WEAK_HOLDER_NAMES,
+  "Iterator",
 ]);
 export const STANDALONE_GLOBAL_NAMES: readonly string[] = [
   ...new Set([...[...REALM_GLOBAL_NAMES].filter((name) => !PROVIDED_BEFORE_HELD.has(name)), ...PROVIDED_GLOBAL_NAMES]),
@@ -909,6 +912,7 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["buffer", [...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHODS.ArrayBuffer, ...NAMED_BUFFER_ACCESSORS.ArrayBuffer]],
   ["sharedBuffer", [BUFFER_RESIZE_METHODS.SharedArrayBuffer, ...NAMED_BUFFER_ACCESSORS.SharedArrayBuffer]],
   ...DISPOSABLE_STACK_FAMILIES.map((family) => [family, DISPOSABLE_STACKS[family].methods] as const),
+  ["iterator", ITERATOR_HELPER_NAMES],
 ];
 /**
  * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain
