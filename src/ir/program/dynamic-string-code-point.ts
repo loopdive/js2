@@ -3,8 +3,8 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
-import { codePointValue } from "./string-operands.js";
+import { CARRIER, carried } from "./dynamic-value-types.js";
+import { argumentNumber, codePointValue } from "./string-operands.js";
 import { positions } from "./string-positions.js";
 
 /**
@@ -17,7 +17,7 @@ export function codePointAt(b: ObjectStaticBuilders, call: BuiltinCall, result: 
   const body: IrInstr[] = [
     ...b.stringOf(instr, receiver, text),
     carried(text, subject),
-    ...(args[0] === undefined ? [numberConst(0, number)] : b.toNumber(instr, args[0], number)),
+    ...argumentNumber(b, instr, args[0], number),
   ];
   const p = positions(b.fresh, body);
   const at = p.integer(number);
