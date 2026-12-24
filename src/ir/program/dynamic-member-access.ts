@@ -39,7 +39,9 @@ import { callPropertyReadBase } from "./dynamic-property-read-base.js";
 import {
   MEMBER_ACCESS_ARM,
   article,
+  IS_OBJECT,
   isSymbolKind,
+  propertyKeyKinds,
   type CarrierKind,
   type ProgramObjects,
 } from "./dynamic-value-kinds.js";
@@ -115,8 +117,8 @@ export interface MemberAccessBuilders
   readonly objects: ProgramObjects;
   /** (#7579) The program's ToString, and the kinds a computed key's arm narrows. */
   readonly stringOf: Conversion;
-  /** (#7934) The ToString half of a computed key's ToPropertyKey (`conversionBuilders`). */
-  readonly keyTextOf: Conversion;
+  /** (#7934) A computed key's ToPropertyKey, but of a Symbol (`conversionBuilders`). */
+  readonly keyOf: Conversion;
   readonly kinds: Pick<KnownKinds, "learn">;
   readonly concat: (lhs: IrValueId, rhs: IrValueId, result: IrValueId) => IrInstr;
   /** (#7574) The program can obtain the realm's root, `Object.prototype` (it holds the Object family). */
@@ -852,9 +854,9 @@ function ordinaryMemberDelete(
 }
 
 /**
- * (#7579) A read, write or delete whose key is computed, over the key's kinds: a string is the key; any other value is the
- * program's ToString of it (ToPropertyKey: `"1"`, `"true"`, `"null"`, an object's ToPrimitive, which runs at the
- * access, so after a write's value). (#8577) A compound's accesses take the key its reference
+ * (#7579) A read, write or delete whose key is computed, over the key's kinds: a string is the key; any other value is
+ * converted by ToPropertyKey (`"1"`, `"true"`, `"null"`, an object's ToPrimitive, a Symbol among its answers, which
+ * runs at the access, so after a write's value). (#8577) A compound's accesses take the key its reference
  * converted once (`dynamicReferenceKey`). A primitive
  * receiver is the run-time abort but for (#7693) a string read by a Number or (#7350 B3c) a string key.
  *
@@ -913,8 +915,10 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
           return [getBy(recv, property, mode.receiver ?? recv, s)];
       }
     };
-    const bySymbol = (name: WellKnownSymbolName | undefined) => (s: IrValueId) =>
-      accessSymbolKey(b, site, name, s, resultType, (t) => access({ key: site.key }, t), abort);
+    const bySymbol =
+      (name: WellKnownSymbolName | undefined, key = site.key): Arm =>
+      (s) =>
+        accessSymbolKey(b, { ...site, key }, name, s, resultType, (t) => access({ key }, t), abort);
     if (wellKnown !== undefined) return bySymbol(wellKnown)(r);
     /**
      * A string key: the abort where a member the realm left out would answer it before any property the chain holds,
@@ -949,27 +953,31 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
       ];
       return unlessUnpinned(b, recv, key, mode.kind, held, (t) => abort(UNPINNED_KEY, t), s, resultType);
     };
-    /** The access by the key's ToString, where it holds one of `kinds` (no Symbol). */
-    const byString = (kinds: readonly CarrierKind[], s: IrValueId): IrInstr[] => {
+    /** The access by the property key of a value that holds one of `kinds` (no Symbol). */
+    const byConverted = (kinds: readonly CarrierKind[], s: IrValueId): IrInstr[] => {
       if (kinds.length === 1 && kinds[0] === "string") return named(site.key, s);
 
       // Strings and object coercions can produce any name. Other primitives use the direct access path.
       const isNamedKind = (kind: CarrierKind) =>
         kind === "string" || MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
-      const [text, key] = [b.fresh(), b.fresh()];
-      const conversion = [...b.keyTextOf(instr, site.key, text, kinds), carried(text, key)];
+      const key = b.fresh();
+      // (#8994) Only an object or a function converts to a Symbol, where the program holds one.
+      const byKey: Arm = (t) =>
+        kinds.some((kind) => IS_OBJECT[kind])
+          ? b.splitKinds(
+              instr,
+              key,
+              isSymbolKind,
+              bySymbol(undefined, key),
+              () => (u) => named(key, u),
+              t,
+              resultType,
+              propertyKeyKinds(b.admitted),
+            )
+          : named(key, t);
       return [
-        ...conversion,
-        ...b.splitKinds(
-          instr,
-          site.key,
-          isNamedKind,
-          (t) => named(key, t),
-          () => (t) => access({ key }, t),
-          s,
-          resultType,
-          kinds,
-        ),
+        ...b.keyOf(instr, site.key, key, kinds),
+        ...b.splitKinds(instr, site.key, isNamedKind, byKey, () => (t) => access({ key }, t), s, resultType, kinds),
       ];
     };
     // (#8571) A literal key (`Reflect.get(o, "x")`) stays visible to the realm's requirement analysis, as `o.x`'s does.
@@ -978,14 +986,14 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
       const [text, key] = [b.fresh(), b.fresh()];
       return [b.text(literal, text), carried(text, key), ...named(key, r)];
     }
-    // (#7934) ToPropertyKey: a Symbol is its own key, any other value its ToString.
+    // (#7934) ToPropertyKey: a Symbol is its own key; any other value is converted by `keyOf`.
     const byPropertyKey: Arm = (s) =>
       b.splitKinds(
         instr,
         site.key,
         isSymbolKind,
         bySymbol(undefined),
-        (strings) => (t) => byString(strings, t),
+        (others) => (t) => byConverted(others, t),
         s,
         resultType,
       );

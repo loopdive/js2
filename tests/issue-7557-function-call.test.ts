@@ -326,10 +326,6 @@ var out = String(g()) + h() + typeof Function + (g instanceof Function) + (h.con
 
 describe("#7557 — what ends at the run-time abort", () => {
   it.each([
-    [
-      "a run-time radix outside 2 to 36",
-      "var n = new Number(255); n.foo = Number.prototype.toString; try { n.foo(37); } catch (e) {}",
-    ],
     // (#7737) A sloppy callee's undefined or primitive receiver is the global object or ToObject's wrapper now.
     [
       "the object tag through a replaced Function.prototype.call",

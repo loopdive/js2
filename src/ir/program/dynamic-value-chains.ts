@@ -451,7 +451,6 @@ const SOURCE_TEXT = {
   default: "+ of a function: its source text, which the closure does not carry",
   order: "ordering or ToBigInt of a function: its source text, which the closure does not carry",
 } as const;
-const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Symbol";
 const PARTIAL_FUNCTION = "ToPrimitive of a built-in function whose own properties the realm does not all know";
 const FUNCTION_WITHOUT_TO_STRING =
   "ToPrimitive of a function whose chain lost Function.prototype's toString: Object.prototype's, which the realm lacks";
@@ -565,13 +564,7 @@ export function conversionBuilders(
     if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
     return [sharedCall(instr, toPrimitiveHelper(variant), [value], result, CARRIER)];
   };
-  const toStringArm = (
-    instr: IrInstr,
-    kind: CarrierKind,
-    value: IrValueId,
-    result: IrValueId,
-    primitiveText: Conversion = stringOf,
-  ): IrInstr[] => {
+  const toStringArm = (instr: IrInstr, kind: CarrierKind, value: IrValueId, result: IrValueId): IrInstr[] => {
     switch (TO_STRING_ARM[kind]) {
       case "as-string":
         return [intrinsic(instr, "js.value.as_string", [value], result)];
@@ -604,7 +597,7 @@ export function conversionBuilders(
       case "to-primitive": {
         const primitive = fresh();
         const variant = toPrimitiveVariant(kind, "string");
-        return [...toPrimitive(instr, value, variant, primitive), ...primitiveText(instr, primitive, result, answers)];
+        return [...toPrimitive(instr, value, variant, primitive), ...stringOf(instr, primitive, result, answers)];
       }
     }
   };
@@ -615,31 +608,36 @@ export function conversionBuilders(
     result: IrValueId,
     held: readonly CarrierKind[] = kinds.kindsOf(value),
   ): IrInstr[] => kindChain(instr, value, result, (kind, r) => toStringArm(instr, kind, value, r), held);
+  /** {@link stringOf} as a carrier. */
+  const boxedStringOf: Conversion = (instr, value, result, held) => {
+    const string = fresh();
+    return [...stringOf(instr, value, string, held), carried(string, result)];
+  };
   /**
-   * (#7934) The ToString half of ToPropertyKey (§7.1.19) of `value`, which holds no Symbol: {@link stringOf}, but an
-   * object whose primitive is a Symbol is keyed by that Symbol, which a text cannot carry: the run-time abort, where
-   * ToString's own answer would be the TypeError.
+   * (#7934) ToPropertyKey (§7.1.19) of `value`, which holds no Symbol, as a carrier: its ToString, but (#8994) an
+   * object whose primitive is a Symbol is keyed by that Symbol.
    */
-  const keyTextOf: Conversion = (instr, value, result, held = kinds.kindsOf(value)) =>
-    kindChain(
-      instr,
-      value,
-      result,
-      (kind, r) =>
-        toStringArm(instr, kind, value, r, (site, primitive, text, answered) =>
-          builders.splitKinds(
-            site,
-            primitive,
-            isSymbolKind,
-            (s) => builders.abortText(site, SYMBOL_KEY_PRIMITIVE, s),
-            (strings) => (s) => stringOf(site, primitive, s, strings),
-            text,
-            STRING,
-            answered,
-          ),
+  const keyOf: Conversion = (instr, value, result, held = kinds.kindsOf(value)) => {
+    if (!answers.some(isSymbolKind)) return boxedStringOf(instr, value, result, held);
+    const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
+      if (TO_STRING_ARM[kind] !== "to-primitive") return boxedStringOf(instr, value, r, [kind]);
+      const primitive = fresh();
+      return [
+        ...toPrimitive(instr, value, toPrimitiveVariant(kind, "string"), primitive),
+        ...builders.splitKinds(
+          instr,
+          primitive,
+          isSymbolKind,
+          (s) => [carried(primitive, s)],
+          (strings) => (s) => boxedStringOf(instr, primitive, s, strings),
+          r,
+          CARRIER,
+          answers,
         ),
-      held,
-    );
+      ];
+    };
+    return kindChain(instr, value, result, arm, held, CARRIER);
+  };
   // The lifted continuation is shared only by sites with exactly these possible slow kinds.
   // Leave Symbol protocol checks in the converting function.
   const slowNumberKinds = admitted.filter((kind) => TO_NUMBER_ARM[kind] !== "unbox");
@@ -742,5 +740,5 @@ export function conversionBuilders(
     const variant = toPrimitiveVariantOfHelper(symbol);
     if (variant !== undefined) return toPrimitiveBody(instr, instr.args[0]!, variant, instr.result!);
   };
-  return { stringOf, keyTextOf, toNumber, primitiveOf, primitivesOf, sharedConversion };
+  return { stringOf, keyOf, toNumber, primitiveOf, primitivesOf, sharedConversion };
 }

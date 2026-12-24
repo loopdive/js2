@@ -73,6 +73,7 @@ import {
   article,
   holdsFamily,
   isSymbolKind,
+  propertyKeyKinds,
   objectKinds,
   type CarrierKind,
   type LegalizationProgram,
@@ -94,8 +95,8 @@ export type ObjectStaticBuilders = ChainBuilders & {
   readonly iterations: Map<IrValueId, IterationSlots>;
   /** `held`: the kinds `value` may hold, where fewer than its own (one arm of a kind chain). */
   readonly stringOf: Conversion;
-  /** The ToString half of ToPropertyKey: an object whose primitive is a Symbol is the run-time abort. */
-  readonly keyTextOf: Conversion;
+  /** ToPropertyKey of a value that is no Symbol, a carrier (`conversionBuilders`). */
+  readonly keyOf: Conversion;
   readonly primitivesOf: RealmConstructionBuilders["primitivesOf"];
   readonly toNumber: Conversion;
   /** (#8297) ToPrimitive under a hint (`conversionBuilders`' `primitiveOf`): its steps and the primitive carrier. */
@@ -119,7 +120,7 @@ const served = (kind: CarrierKind): boolean =>
 /** `undefined` and `null`, which ToObject refuses. */
 const nullish = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "type-error";
 
-/** `value` as a carrier into `key`: itself where its kind is `kept`, elsewhere its ToString. */
+/** `value` as a carrier into `key`: itself where its kind is `kept`, elsewhere its property key. */
 function keyKeeping(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -132,10 +133,7 @@ function keyKeeping(
     value,
     kept,
     (r) => [carried(value, r)],
-    (others) => (r) => {
-      const text = b.fresh();
-      return [...b.keyTextOf(instr, value, text, others), carried(text, r)];
-    },
+    (others) => (r) => b.keyOf(instr, value, r, others),
     key,
     CARRIER,
   );
@@ -143,7 +141,7 @@ function keyKeeping(
 
 /**
  * ToPropertyKey (§7.1.19) of `value`, or of the constant `known`, as a carrier into `key`: (#7934) a Symbol is its own
- * key, any other value its ToString. Literal strings stay visible to the realm's own-property requirement analysis.
+ * key, any other value its ToString, (#8994) or the Symbol an object converts to. Literal strings stay visible to the realm's own-property requirement analysis.
  */
 export function toPropertyKey(
   b: ObjectStaticBuilders,
@@ -165,10 +163,7 @@ export function toPropertyKey(
  */
 export function dynamicPropertyKey(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const result = instr.result!;
-  b.kinds.learn(
-    result,
-    b.admitted.filter((kind) => kind === "string" || isSymbolKind(kind)),
-  );
+  b.kinds.learn(result, propertyKeyKinds(b.admitted));
   return toPropertyKey(b, instr, instr.args[0]!, result);
 }
 
@@ -191,7 +186,7 @@ function learnEvaluatedKey(b: ObjectStaticBuilders, value: IrValueId, key: IrVal
   const held = b.kinds.kindsOf(value);
   const primitives = held.filter((kind) => !IS_OBJECT[kind]);
   b.kinds.learn(key, [
-    ...new Set<CarrierKind>([...primitives, ...(primitives.length < held.length ? ["string" as const] : [])]),
+    ...new Set<CarrierKind>([...primitives, ...(primitives.length < held.length ? propertyKeyKinds(b.admitted) : [])]),
   ]);
 }
 
