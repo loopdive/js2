@@ -53,4 +53,15 @@ actions; dense arrays pay nothing; one module knows the state, and `expose` stay
 
 ## Result
 
-RESULT
+CPU time per run of Octane crypto (2026-12-24, Node 22.24, the 4-core box under a load of 28 to 50, builds alternating): main
+685d94bc61 206.6 ms at best (median 241.9), this change 119.1 ms (median 120.5). V8 runs the source in 3.5 ms. In the profile
+the table is gone; what is left is `am3` with 60 %. The module grows from 436,431 to 437,016 bytes.
+
+Every program that makes an array changes: the array has two more fields, and the functions above are longer. Programs without
+arrays keep their bytes.
+
+The first version read the length of an array in the table as a small integer and trapped at `a[4294967294] = 1; a[1] = 1`; the
+tests of #8536 found it.
+
+Not covered: an array longer than 1,024 elements, one that holds null, `push` on an array with holes, and a loop that asks for
+keys by text in between. They go to the table as before.
