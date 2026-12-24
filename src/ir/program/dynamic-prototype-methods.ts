@@ -179,8 +179,10 @@ import { disposableStackMethod } from "./dynamic-disposable-stacks.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
 import { iteratorConstructorRungs } from "./dynamic-iterator-constructor.js";
 import { OBJECT_ACCESSOR_ALGORITHMS } from "./dynamic-legacy-accessors.js";
-import { errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
+import { captureStackTrace, errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
 import {
+  ERROR_CAPTURE_STACK_TRACE,
+  ERROR_CAPTURE_STACK_TRACE_ID,
   ERROR_STACK,
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
@@ -465,6 +467,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
                 identityRung(ERROR_STACK_GETTER_ID, errorStackGetter, {}),
                 identityRung(ERROR_STACK_SETTER_ID, errorStackSetter, {}),
               ]
+            : []),
+          ...(objects.methodValues.has(ERROR_CAPTURE_STACK_TRACE)
+            ? [identityRung(ERROR_CAPTURE_STACK_TRACE_ID, captureStackTrace, { thisless: true })]
             : []),
         ]
       : []),
