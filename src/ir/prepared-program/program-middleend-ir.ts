@@ -7,6 +7,7 @@ import { analyzeEncoding } from "../analysis/encoding.js";
 import type { IrFunction, IrModule } from "../nodes.js";
 import { constantFold } from "../passes/constant-fold.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
+import { splitBoxedNumbers } from "../passes/split-boxed-numbers.js";
 import { projectTruth } from "../passes/project-truth.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js";
@@ -86,7 +87,8 @@ export function optimizePreparedIrProgramIr(
   // A number stored into a field of a record that is gone needs no box.
   const withoutLocalRecords = (fn: IrFunction): IrFunction => {
     const scalar = scalarizeRecords(fn);
-    return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
+    if (!nativeNumbers) return scalar;
+    return splitBoxedNumbers(scalar === fn ? scalar : forwardBoxedNumbers(scalar), allocations);
   };
   const hygienic = input.ir.functions.map((fn) => {
     const forwarded = nativeNumbers ? forwardBoxedNumbers(fn) : fn;
