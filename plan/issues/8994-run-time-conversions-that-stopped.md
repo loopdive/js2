@@ -59,4 +59,5 @@ Measured on main `6d5c829af`, 2026-12-24, IR path, standalone:
 - `tests/issue-8994-run-time-conversions.test.ts` compares the four forms with node. `++o[key]` is left out: V8 converts
   such a key twice, the specification (§13.4.4.1) and this path once.
 
-Tests that expected the four aborts now expect node's answer (#7350, #7557, #7934, #8653, #8752).
+A call of a value that is not callable, which #7557 expected to be refused, compiles on main and now has to agree with
+node. Tests that expected the four aborts now expect node's answer (#7350, #7557, #7934, #8653, #8752).

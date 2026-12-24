@@ -9,13 +9,7 @@
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
 import { runInNewContext } from "node:vm";
 import { describe, it } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
 const CALLS = "\nvar k = function () { return 1; }; k();";
@@ -228,14 +222,11 @@ var out = String(Object.prototype.hasOwnProperty.call(o, "x")) + String(h.call(o
       `var w = new Number(3); var o = { a: 1 };
 var out = String(w.valueOf()) + String(o.hasOwnProperty("a")) + w.toString();`,
     ],
+    [
+      "a call of a value that is not callable where no value is a function",
+      "var n = {}, out = ''; n.valueOf = 7; try { n.valueOf(); } catch (e) { out += e instanceof TypeError; }",
+    ],
   ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions(), freshRealmOut), SLOW);
-
-  it("refuses a call of a value that is not callable where no value is a function", async () => {
-    await refusal(
-      "var n = {}, r; n.valueOf = 7; try { n.valueOf(); } catch (e) { r = e instanceof TypeError; }",
-      runnerOptions(),
-    );
-  });
 });
 
 // On the #7580 base that holds #7574's rule for a function's ToPrimitive, #7350's radix and the literal `Function`.
