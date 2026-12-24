@@ -9500,13 +9500,13 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
   ) {
     return lowerArrayPrototypeBorrowCall(arrayBorrow, cx);
   }
-  // (#7106 S1c) `Object.prototype.toString.call(v)` on the ambient `Object`:
-  // the classifier runs in the lane's runtime.
+  // (#7106 S1c) `Object.prototype.toString.call(v)` on an ambient `Object` (#8762) no code writes: the runtime's tag.
   const tagReceiver = objectTagCallReceiver(expr);
   if (
     tagReceiver !== undefined &&
     cx.scope.get("Object") === undefined &&
-    cx.resolver?.isAmbientBinding?.(tagReceiver) !== false
+    cx.resolver?.isAmbientBinding?.(tagReceiver) !== false &&
+    cx.resolver?.unboundGlobalName?.(tagReceiver) !== "global-object"
   ) {
     const argument = expr.arguments[0]!;
     const raw = lowerExpr(argument, cx, irDynamic());

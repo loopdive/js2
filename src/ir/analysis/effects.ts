@@ -297,6 +297,10 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     case "slot.write":
       fx.writeSlots.add(instr.slotIndex);
       break;
+    // A loop gives its parameters their values, so none can leave it or stand for another one of the same type.
+    case "loop.param":
+      fx.control = true;
+      break;
     case "forof.vec":
       fx.reads = memoryOf("vector length", "vector elements");
       break;
