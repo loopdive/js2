@@ -134,3 +134,15 @@ Limits:
   loses its type inside the module.
 - Arrays and objects need the object runtime, about 75 KB at `-O3`. Typed
   builders per static type would avoid it.
+
+## Gates that count a program's functions
+
+The IR-only readiness gate, the standalone IR cutover corpus, the stack-balance ratchet and
+`tests/issue-3520-closure-host-bridge-abi.test.ts` compile the playground examples or a fixture and count functions,
+fixups or export names. The bridge's helpers are not the program's, so these four compile with `hostBridge: "off"`,
+which keeps their baselines as they were.
+
+With the bridge on, the helpers compile on the direct route, and so does a function that a bridged export reaches: in
+`async.ts` the readiness gate counted 19 helpers and the file's 5 own units outside the IR. Results do not change (the
+equivalence suite passed with the bridge on). A program without a bridged export is not affected, and `hostBridge: "off"`
+restores the old route.
