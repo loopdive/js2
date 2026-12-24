@@ -26,7 +26,7 @@ export function withoutTypeHints(
   const { edits: planned, refusals } = planFixedWidthTypes(checker, sources);
   const edited = new Map<string, ts.SourceFile>();
   const entrySource = program.getSourceFile(entry)!;
-  const called = isTypeScript(entrySource) ? hostFunctions(checker, entrySource, sources) : { typed: [], entries: [] };
+  const called = isTypeScript(entrySource) ? hostFunctions(checker, entrySource) : { typed: [], entries: [] };
   for (const source of sources) {
     const edits = planned.get(source) ?? new SourceEdits();
     if (isTypeScript(source)) for (const node of erasedModuleSyntax(checker, source)) edits.add(node, { kind: "drop" });

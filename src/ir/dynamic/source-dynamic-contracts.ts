@@ -33,7 +33,7 @@ import { type DynamicImports, importingParts, NO_DYNAMIC_IMPORTS } from "../modu
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { countedArguments } from "../functions/counted-arguments.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
-import { isDeclaredNumber, isPassedAsNumber } from "../../shared/passed-as-number.js";
+import { isPassedAsProven, isReturnedAsProven } from "../../shared/passed-as-proven.js";
 import { ts } from "../../ts-api.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction } from "../core/nodes.js";
@@ -1118,7 +1118,8 @@ function refuseImplicitDynamicFlows(
       realmBuiltinOperand(e, globals) ||
       ts.isSpreadAssignment(parent) ||
       isStoredIntoBuffer(e) ||
-      isPassedAsNumber(e, oracle) ||
+      isPassedAsProven(e, oracle) ||
+      isReturnedAsProven(e) ||
       isAssignmentPatternPart(e) ||
       // (#8668) The plan of the read types the function a getter returns.
       (ts.isPropertyAccessExpression(e) && preparedOrdinaryPropertyRead(e)?.resultType.kind === "callable");
@@ -1369,8 +1370,6 @@ function returnLands(
     const annotation = syntacticAnnotation(owner);
     return !annotation || annotatedAny(checker, annotation);
   }
-  // (#9018) The proof of a declared result is about the value, which the body may hold as the carrier.
-  if (isDeclaredNumber(owner.type)) return true;
   return (
     ts.isFunctionDeclaration(owner) &&
     !nativeContractLane(policy, owner) &&

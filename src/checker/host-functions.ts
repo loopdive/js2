@@ -4,7 +4,7 @@
  * and answers an i32. Inside the module such a type is a hint like any other. So a function of numbers and Booleans gets
  * an entry for the host: `function f$host(x: number): boolean { return !!f(+x); }`, which the module exports as `f`.
  */
-import { forEachChild, ts } from "../ts-api.js";
+import { ts } from "../ts-api.js";
 import { adoptNode, parsedStatement, replaceNodes } from "./js-variable-split.js";
 import type { SourceEdits } from "./source-edits.js";
 
@@ -21,11 +21,7 @@ export interface HostFunctions {
 }
 
 /** The functions `entry` exports, also those it has from another module. */
-export function hostFunctions(
-  checker: ts.TypeChecker,
-  entry: ts.SourceFile,
-  sources: readonly ts.SourceFile[],
-): HostFunctions {
+export function hostFunctions(checker: ts.TypeChecker, entry: ts.SourceFile): HostFunctions {
   const module = checker.getSymbolAtLocation(entry);
   const typed: ts.Node[] = [];
   const entries: HostEntry[] = [];
@@ -33,7 +29,7 @@ export function hostFunctions(
     const isAlias = (exported.flags & ts.SymbolFlags.Alias) !== 0;
     const fn = (isAlias ? checker.getAliasedSymbol(exported) : exported).valueDeclaration;
     if (!fn || !ts.isFunctionDeclaration(fn)) continue;
-    const text = fn.getSourceFile() === entry ? hostEntry(checker, fn, exported.name, sources) : undefined;
+    const text = fn.getSourceFile() === entry ? hostEntry(checker, fn, exported.name) : undefined;
     if (text) entries.push({ fn, text });
     else typed.push(fn);
   }
@@ -63,13 +59,8 @@ export function appendHostEntries(file: ts.SourceFile, { entries }: HostFunction
 /** What an entry makes of a value of the type, by its text. */
 const CONVERSIONS: Readonly<Record<string, string>> = { number: "+", boolean: "!!", void: "" };
 
-/** The entry for `fn` that the module exports as `name`, or `undefined` where its own types serve, or have no entry. */
-function hostEntry(
-  checker: ts.TypeChecker,
-  fn: ts.FunctionDeclaration,
-  name: string,
-  sources: readonly ts.SourceFile[],
-): string | undefined {
+/** The entry for `fn` that the module exports as `name`, or `undefined` where its types have none. */
+function hostEntry(checker: ts.TypeChecker, fn: ts.FunctionDeclaration, name: string): string | undefined {
   const signature = checker.getSignatureFromDeclaration(fn);
   if (!signature || !fn.name || !fn.body || fn.asteriskToken || fn.typeParameters) return undefined;
   const result = checker.typeToString(checker.getReturnTypeOfSignature(signature));
@@ -80,24 +71,9 @@ function hostEntry(
   });
   if (![result, ...parameters.map((parameter) => parameter?.type)].every((type) => type && type in CONVERSIONS))
     return undefined;
-  if (result !== "boolean" && !isUsed(checker, fn, sources)) return undefined;
   const taken = parameters.map((parameter) => `${parameter!.name}: ${parameter!.type}`).join(", ");
   const passed = parameters.map((parameter) => `${CONVERSIONS[parameter!.type]}${parameter!.name}`).join(", ");
   const host = `${fn.name.text}$host`;
   const call = `${CONVERSIONS[result]}${fn.name.text}(${passed});`;
   return `function ${host}(${taken}): ${result} { ${result === "void" ? "" : "return "}${call} } export { ${host} as ${name} };`;
-}
-
-/** The program uses `fn` somewhere, its own exports aside: a call may pass a value of another type. */
-function isUsed(checker: ts.TypeChecker, fn: ts.FunctionDeclaration, sources: readonly ts.SourceFile[]): boolean {
-  const mayBeFn = (name: ts.Identifier): boolean => {
-    const symbol = checker.getSymbolAtLocation(name);
-    const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
-    return !target?.valueDeclaration || target.valueDeclaration === fn;
-  };
-  const uses = (node: ts.Node): boolean =>
-    !ts.isExportSpecifier(node) &&
-    ((ts.isIdentifier(node) && node !== fn.name && node.text === fn.name!.text && mayBeFn(node)) ||
-      forEachChild(node, uses) === true);
-  return sources.some(uses);
 }

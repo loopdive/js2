@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8886) The unannotated parameters that only ever hold a number, because every call of their function is in sight and
- * passes one, and (#9018) the results that only ever are one.
+ * passes one.
  *
  * On the Prepared path such a parameter is the dynamic value, since a caller may pass anything: `mul32(a, b)` boxes both
  * numbers at each call and takes them apart in each operator. A function of a module that is only ever called by its name
  * has no other callers, so the arguments decide.
  *
  * Asked before the program is prepared, because the checker types every use of the parameter: the answer becomes the
- * type of the parameter or the result (`withDeclaredNumbers`). So this proof stands on its own, on the syntax and on which binding a name
+ * parameter's type (`checker/declared-types.ts`). So this proof stands on its own, on the syntax and on which binding a name
  * reads, never on the checker's types: it takes a value for a number only where the operators, literals and stores in
  * the source make it one, or (#8968) the built-in `Math` answers it. Every question asks for what may be no number, so
  * numbers that only depend on each other (a recursive call's argument) stay numbers.
@@ -17,7 +17,6 @@
  * takes one too where every use of it applies ToNumber, or asks its truth: then the NaN the call makes of `undefined`
  * answers the same.
  */
-import type { TypeOracle } from "../../checker/oracle.js";
 import {
   type IdentifierWrite,
   identifierValueSymbol,
@@ -33,13 +32,12 @@ import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { answersNumber } from "../analysis/number-operations.js";
 import { fillStatement, isOnlyConstructed, referencesTo } from "../arrays/typed-array-uses.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
-import { isNumberFact } from "../dynamic/proven-numbers.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { TYPED_ARRAY_CONSTRUCTORS, objectPrototypeConversion } from "../program/builtin-prototype-keys.js";
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import { numberMathCallee } from "../realm/math-method-table.js";
 import { prototypesArePristine } from "../realm/pristine-prototypes.js";
-import { type NamedFunction, calledFunction, callsInSight, passedArguments } from "./calls-in-sight.js";
+import { type CallsInSight, type NamedFunction, calledFunction, passedArguments } from "./calls-in-sight.js";
 import { returnedExpressions } from "./function-body-shape.js";
 import { missingShown } from "./missing-element-uses.js";
 
@@ -58,20 +56,22 @@ function readsRealmMember(name: string, node: ts.Node): boolean {
   return forEachChild(node, (child) => readsRealmMember(name, child)) === true;
 }
 
+/** (#9065) `x: number`: the host and every call hand it a number, whatever the caller held. */
+export const isDeclaredNumber = ({ type, questionToken }: ts.ParameterDeclaration): boolean =>
+  type?.kind === ts.SyntaxKind.NumberKeyword && !questionToken;
+
+/** The parameter has no type yet, and one of its own takes no member of the realm away from it. */
+export const takesProvenType = ({ parent, name, type }: ts.ParameterDeclaration): boolean =>
+  ts.isIdentifier(name) && !type && !readsRealmMember(name.text, parent);
+
 const NUMBER_ARRAYS: ReadonlySet<string> = new Set(TYPED_ARRAY_CONSTRUCTORS);
 
-/**
- * The parameters of `sources`, all files of the program, that only ever hold a number, and (#9018) the functions that
- * only ever answer one where the checker does not see it: it calls the result of a recursive function `any`. It asks the
- * checker only where to declare a result.
- */
-export function numberDeclarations(
+/** The parameters of `sources`, all files of the program, that only ever hold a number. `calls` are theirs. */
+export function numberParameters(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
-  oracle: TypeOracle,
-): readonly (ts.ParameterDeclaration | NamedFunction)[] {
-  const calls = callsInSight(checker, sources);
-  if (calls.size === 0) return [];
+  calls: CallsInSight,
+): readonly ts.ParameterDeclaration[] {
   const isBuiltinMath = foldsBuiltinMember(checker, sources);
   const isBuiltinConstructor = pristineBuiltinGlobal(checker, sources);
   const solved = leastFixpointOfQuestions();
@@ -98,7 +98,7 @@ export function numberDeclarations(
   const bindingIsNumber = (name: ts.Identifier): boolean => {
     const declaration = declarationOf(name);
     if (declaration === undefined) return false;
-    if (ts.isParameter(declaration)) return !parameterMayBeOther(declaration);
+    if (ts.isParameter(declaration)) return isDeclaredNumber(declaration) || !parameterMayBeOther(declaration);
     return ts.isVariableDeclaration(declaration) && !variableMayBeOther(declaration);
   };
   /**
@@ -198,25 +198,15 @@ export function numberDeclarations(
     isNumberParameter: (parameter) => !parameterMayBeOther(parameter),
   });
   const parameterMayBeOther = solved((parameter: ts.ParameterDeclaration): boolean => {
-    const { parent: fn, name, type } = parameter;
-    if (!ts.isIdentifier(name) || type || readsRealmMember(name.text, fn)) return true;
+    if (!takesProvenType(parameter)) return true;
     const isPassable = (argument: ts.Expression): boolean =>
       isNumber(argument) || (isNumberOrMissing(argument) && !showsMissing(parameter));
-    return passedArguments(parameter, calls)?.every(isPassable) !== true || !onlyStores(name, isNumber);
-  });
-  /** The checker sees the result of a function that does not call itself. */
-  const isResultToDeclare = (fn: NamedFunction): boolean => {
-    const ofFn = calls.get(fn)!;
     return (
-      !fn.type &&
-      ofFn.some((call) => !isNumberFact(oracle.typeFactOf(call))) &&
-      // Such a call answers the dynamic value, whatever the result's type is.
-      !ofFn.some((call) => call.arguments.some(ts.isSpreadElement)) &&
-      !resultMayBeOther(fn)
+      passedArguments(parameter, calls)?.every(isPassable) !== true ||
+      !onlyStores(parameter.name as ts.Identifier, isNumber)
     );
-  };
-  return ([...calls.keys()] as NamedFunction[]).flatMap((fn) => [
-    ...fn.parameters.filter((parameter) => !parameterMayBeOther(parameter)),
-    ...(isResultToDeclare(fn) ? [fn] : []),
-  ]);
+  });
+  return [...calls.keys()].flatMap((fn) =>
+    (fn as NamedFunction).parameters.filter((parameter) => !parameterMayBeOther(parameter)),
+  );
 }

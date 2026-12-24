@@ -14,9 +14,9 @@ import { DTS_ENTRY_DECLS_NAME } from "./dts-entrypoint-seeds.js";
 import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } from "./js-collection-inference.js";
 import { buildModuleDecls } from "./node-capability-map.js";
 import { bindRequireResultsAsVariables } from "./ordinary-require.js";
-import { withDeclaredNumbers } from "./declared-numbers.js";
+import { withDeclaredTypes } from "./declared-types.js";
+import type { ProvenDeclaration } from "../shared/proven-types.js";
 import { inEvaluationOrder } from "./evaluation-order.js";
-import { checkerOracleOf, type TypeOracle } from "./oracle.js";
 import { programTypeChecker } from "./program-type-checker.js";
 import { withoutTypeHints } from "./type-hints.js";
 import { traceTs5Checker } from "./ts5-trace.js";
@@ -390,12 +390,12 @@ export interface AnalyzeOptions {
   allowJs?: boolean;
   /** Skip semantic diagnostics collection (faster — checker still available for type queries) */
   skipSemanticDiagnostics?: boolean;
-  /** (#8886) The parameters and results of a graph's files that surely are numbers; the result's checker types them so. */
-  numberDeclarations?: (
+  /** (#8886, #9065) What a graph's parameters and results surely hold; the result's checker types them so. */
+  provenTypes?: (
     checker: ts.TypeChecker,
     sources: readonly ts.SourceFile[],
-    oracle: TypeOracle,
-  ) => readonly (ts.ParameterDeclaration | ts.FunctionDeclaration)[];
+    entry: ts.SourceFile,
+  ) => readonly ProvenDeclaration[];
   /** (#9018) Declared types do not reach the checker, except where a conversion makes them true (#8930). */
   typesAreHints?: boolean;
   /**
@@ -1291,9 +1291,8 @@ export function analyzeMultiSource(
         ?.resolvedFileName,
   );
 
-  const checker = programTypeChecker(program);
-  const numbers = analyzeOptions?.numberDeclarations?.(checker, userSourceFiles, checkerOracleOf(checker)) ?? [];
-  const declared = withDeclaredNumbers(program, compilerHost, numbers);
+  const proven = analyzeOptions?.provenTypes?.(programTypeChecker(program), userSourceFiles, entrySourceFile) ?? [];
+  const declared = withDeclaredTypes(program, compilerHost, proven);
   return {
     sourceFiles: userSourceFiles,
     entryFile: entrySourceFile,

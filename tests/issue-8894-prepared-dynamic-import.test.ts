@@ -7,7 +7,8 @@ import { compileAfterRpc as compile } from "./helpers/prepared-compile-after-rpc
 import { modulesPrintAsNode, scriptPrintsAsNode } from "./helpers/prepared-module-agreement.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 
-const REPORT = `const failed = (error) => console.log("failed", error.name, error instanceof Error);`;
+// What the programs print of a value without a type is made a text: `console.log` of any other needs the console library.
+const REPORT = `const failed = (error) => console.log("failed " + error.name, error instanceof Error);`;
 
 describe("#8894 import() in a module", () => {
   it("runs a module on its first import, after the code that asked for it", async () => {
@@ -58,7 +59,7 @@ describe("#8894 import() in a Script", () => {
       `
         var first;
         import("./bad.mjs")
-          .catch((error) => { first = error; console.log(error.message); return import("./bad.mjs"); })
+          .catch((error) => { first = error; console.log("" + error.message); return import("./bad.mjs"); })
           .catch((error) => { console.log(error === first); return import("./user.mjs"); })
           .catch((error) => console.log(error === first));
       `,
@@ -76,7 +77,7 @@ describe("#8894 import() in a Script", () => {
         import("./syntax.mjs").catch(failed)
           .then(() => import("./missing.mjs")).catch(failed)
           .then(() => import("./user.mjs")).catch(failed)
-          .then(() => import("./good.mjs")).then((ns) => console.log(ns.a));
+          .then(() => import("./good.mjs")).then((ns) => console.log("" + ns.a));
       `,
       {
         "syntax.mjs": `console.log("never"); let a; let a;`,
@@ -92,8 +93,8 @@ describe("#8894 import() in a Script", () => {
       `
         ${REPORT}
         var name = { toString() { console.log("converted"); return "./b.mjs"; } };
-        import(name).then((ns) => console.log(ns.b));
-        import(false || "./a.mjs").then((ns) => console.log(ns.a));
+        import(name).then((ns) => console.log("" + ns.b));
+        import(false || "./a.mjs").then((ns) => console.log("" + ns.a));
         import({ toString() { throw new RangeError("no"); } }).catch(failed);
         import(Symbol()).catch(failed);
         console.log("entry ends");
@@ -106,7 +107,7 @@ describe("#8894 import() in a Script", () => {
     await scriptPrintsAsNode(
       `
         ${REPORT}
-        const answers = (ns) => console.log(ns.a);
+        const answers = (ns) => console.log("" + ns.a);
         const badWith = { get with() { throw new RangeError("no"); } };
         import("./a.mjs", undefined).then(answers)
           .then(() => import("./a.mjs", {})).then(answers)
@@ -125,7 +126,7 @@ describe("#8894 import() in a Script", () => {
       `
         var name = "./b.mjs";
         import("./a.mjs").then((ns) => import("././a.mjs").then((again) => console.log(again === ns)))
-          .then(() => import(name)).then((ns) => console.log(ns.b));
+          .then(() => import(name)).then((ns) => console.log("" + ns.b));
       `,
       { "a.mjs": `console.log("a runs"); export var a = "a";`, "b.mjs": `export var b = "b";` },
     );
@@ -141,7 +142,7 @@ describe("#8894 import() in a Script", () => {
     await scriptPrintsAsNode(
       `
         class K { m() { return 1; } }
-        import("./a.mjs").then((ns) => console.log(new K().m(), new ns.L().m()));
+        import("./a.mjs").then((ns) => console.log(new K().m(), "" + new ns.L().m()));
       `,
       { "a.mjs": `export class L { m() { return 2; } }` },
     );
@@ -151,8 +152,8 @@ describe("#8894 import() in a Script", () => {
     await scriptPrintsAsNode(
       `
         const fail = () => { throw new RangeError("operand"); };
-        try { import(fail()); } catch (error) { console.log(error.message); }
-        try { import("./a.mjs", fail()); } catch (error) { console.log(error.message); }
+        try { import(fail()); } catch (error) { console.log("" + error.message); }
+        try { import("./a.mjs", fail()); } catch (error) { console.log("" + error.message); }
       `,
       { "a.mjs": `console.log("never");` },
     );
