@@ -147,7 +147,7 @@ export function scriptVarProperties({
         } else if (
           ts.isIdentifier(name) &&
           !isRealmGlobalKey(name.text) &&
-          name.getSourceFile() === script &&
+          (name.getSourceFile() === script || scriptReceiverWrites) &&
           // A block function's var binding exists before the write, though the checker has no symbol for it here.
           !annexBWritesScriptBinding(script, name.text) &&
           identifierValueSymbol(checker, name) === undefined
@@ -191,10 +191,10 @@ export function scriptVarProperties({
     for (const source of sources)
       if (
         source !== script &&
-        (source.text.includes("this") ||
+        (scriptReceiverWrites ||
+          source.text.includes("this") ||
           source.text.includes("globalThis") ||
-          source.text.includes("\\") ||
-          (scriptReceiverWrites && (source.text.includes("eval") || source.text.includes("with"))))
+          source.text.includes("\\"))
       )
         visit(source);
     // (#8373) A realm library creates its properties before the Script runs; a `var` of the name finds them there.

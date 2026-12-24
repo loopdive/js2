@@ -2420,6 +2420,22 @@
       "nextBoundary": "Move the run of a text in place of its call to the frontend with literal eval admission."
     },
     {
+      "path": "src/ir/eval/function-text-scope.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9143",
+      "nextBoundary": "Move what a dynamic function's text may reach to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/sloppy-function-call.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9143",
+      "nextBoundary": "Move the rewrite of a sloppy text to the frontend with the run of a text in place of its call."
+    },
+    {
       "path": "src/ir/eval/nested-eval-texts.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

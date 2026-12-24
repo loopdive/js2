@@ -771,7 +771,8 @@ export function programDynamicContracts(
         scriptGoal: isScript,
         evalGlobalNames,
         libraryNames: libraryGlobals(sourceFiles),
-        receivesGlobalObject,
+        // A dynamic function is a value whose calls are not followed.
+        receivesGlobalObject: (fn) => receivesGlobalObject(fn) || literalFunctions.has(fn.getSourceFile()),
       })
     : undefined;
   const closureIsDynamic = closureContract(policy);

@@ -5,7 +5,7 @@
  * block that completes normally leaves the value its `try` had.
  */
 import type { ParsedEvalScript } from "../../frontend/eval/script.js";
-import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isAnonymousFunctionDefinition } from "../../shared/named-evaluation.js";
 import { isStringStatement } from "../../shared/use-strict-directive.js";
 import { ts } from "../../ts-api.js";
 import { applyEdits, insertion, type TextEdit } from "../../shared/written-over-source.js";
@@ -62,9 +62,8 @@ function recordCompletion(node: ts.Node, sourceFile: ts.SourceFile, edits: TextE
   if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
   if (ts.isExpressionStatement(node)) {
     const { expression } = node;
-    const inner = skipOuterExpressions(expression);
     // An anonymous function takes the name of the variable it is stored in.
-    const named = ts.isFunctionExpression(inner) || ts.isArrowFunction(inner) || ts.isClassExpression(inner);
+    const named = isAnonymousFunctionDefinition(expression);
     edits.push(insertion(expression.getStart(sourceFile), `${COMPLETION} = (${named ? "0, " : ""}`));
     edits.push({ pos: expression.end, end: node.end, text: "\n);" });
     return;

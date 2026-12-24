@@ -10,16 +10,18 @@
  * What an arrow function does not give is the caller's variable environment, in which a sloppy text declares its
  * `var`s and functions: `eval-name-places.ts` says where each of them lives instead.
  * An indirect eval runs in the global scope. Where a name of its text means another binding at the call, the text runs
- * in a function that stands at the script's start.
+ * in a function that stands at the script's start, one that `Function` makes where strict code cannot hold it
+ * (`sloppy-function-call.ts`).
  */
 import type { ParsedEvalScript } from "../../frontend/eval/script.js";
 import { isStrictContext } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
 import { completionEdits, holdsOnlyExpressions } from "./eval-completion.js";
 import { declarationEdits } from "./eval-declaration-edits.js";
-import { placeNames, textMayName } from "./eval-name-places.js";
+import { placeNames } from "./eval-name-places.js";
 import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
 import { discardsValue, type EvalTextSite, isValidEvalSite } from "./literal-eval-site.js";
+import { globalArgumentsStores, sloppyFunctionCall } from "./sloppy-function-call.js";
 import { meansTheSameStrict } from "./strict-eval-text.js";
 import { bindsTheSameAtCall, callerBody, hasOtherMeaningInCaller, namesLaterParameter } from "./text-at-call.js";
 
@@ -39,16 +41,15 @@ export function inlinedText(
   const { facts, fresh, declaring } = rewrite;
   const isEval = kind !== "script";
   if (!isValidEvalSite(site) || hasOtherMeaningInCaller(script.sourceFile)) return undefined;
-  if (
+  const isSloppy =
     !direct &&
     !script.bodyIsStrict &&
     isStrictContext(call) &&
-    !meansTheSameStrict(call, site, facts.observesGlobalObject)
-  )
-    return undefined;
-  const atScript = !direct && !(isEval && bindsTheSameAtCall(call, site, fresh));
-  // An arrow function of the script has no lowering of `arguments`, an unbound name there.
-  if (atScript && (!facts.isOnlyScript || textMayName(text, "arguments"))) return undefined;
+    !meansTheSameStrict(call, site, facts.observesGlobalObject);
+  const argumentsStores = isSloppy ? globalArgumentsStores(call, site) : [];
+  if (!argumentsStores || (isSloppy && !isEval)) return undefined;
+  const atScript = isSloppy || (!direct && !(isEval && bindsTheSameAtCall(call, site, fresh)));
+  if (atScript && !facts.isOnlyScript) return undefined;
   if (!atScript && namesLaterParameter(call, text)) return undefined;
   const body = direct ? callerBody(call) : undefined;
   const freshBefore = (body && fresh.get(body)) ?? NONE;
@@ -62,6 +63,11 @@ export function inlinedText(
   if (freshNames.length > 0) {
     fresh.set(body!, new Set([...freshBefore, ...freshNames]));
     declaring.add(call);
+  }
+  if (isSloppy) {
+    const edits = [...declarations.edits, ...argumentsStores];
+    const body = completionEdits(script, !discardsValue(call), { ...declarations, edits });
+    return sloppyFunctionCall(call.getSourceFile(), rewrite, body);
   }
   const expressions = holdsOnlyExpressions(script) && !script.bodyIsStrict ? expressionsOf(script) : undefined;
   const run = expressions ?? `{${completionEdits(script, !discardsValue(call), declarations)}\n}`;

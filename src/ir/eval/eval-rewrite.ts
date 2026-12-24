@@ -35,8 +35,12 @@ export const newRewrite = (facts: InlineEvalFacts): EvalRewrite => ({
 });
 
 /** A call of a function at the script's start with the arrow function body `body`. */
-export function runAtScriptStart({ atScript }: EvalRewrite, body: string): string {
+export const runAtScriptStart = (rewrite: EvalRewrite, body: string): string =>
+  callMadeAtScriptStart(rewrite, `() => ${body}`);
+
+/** A call of the function that `made` answers at the script's start. */
+export function callMadeAtScriptStart({ atScript }: EvalRewrite, made: string): string {
   const name = `${WRITTEN_NAME_PREFIX}text_${atScript.length}`;
-  atScript.push(`const ${name} = () => ${body}; `);
+  atScript.push(`const ${name} = ${made}; `);
   return `${name}()`;
 }

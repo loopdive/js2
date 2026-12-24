@@ -14,8 +14,12 @@ export interface TextEdit {
 
 export const insertion = (pos: number, text: string): TextEdit => ({ pos, end: pos, text });
 
-/** The sort is stable: two insertions at one place keep the order they were made in, the outer statement's first. */
-const inOrder = (edits: readonly TextEdit[]): TextEdit[] => [...edits].sort((a, b) => a.pos - b.pos);
+/**
+ * The sort is stable: two insertions at one place keep the order they were made in, the outer statement's first. Both
+ * come before what replaces the text there.
+ */
+const inOrder = (edits: readonly TextEdit[]): TextEdit[] =>
+  [...edits].sort((a, b) => a.pos - b.pos || Number(a.end > a.pos) - Number(b.end > b.pos));
 
 export function applyEdits(source: string, edits: readonly TextEdit[]): string {
   let at = 0;
@@ -57,7 +61,7 @@ export function markWrittenOver(files: readonly ts.SourceFile[], byName: Readonl
 export function suppliedText(file: ts.SourceFile, start: number, end: number): string {
   const written = file.text.slice(start, end);
   const made = writtenOver.get(file);
-  if (!made) return written;
+  if (!made) return written.replace(NAME_MARKS, "$1");
   const from = placeBefore(made.edits, start);
   const to = placeBefore(made.edits, end);
   if (from !== undefined && to !== undefined) return made.source.slice(from, to);

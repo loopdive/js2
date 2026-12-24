@@ -14,6 +14,9 @@ import { runnerOptions } from "./prepared-node-agreement.js";
 
 const PRINT = "var print = function (value) { console.log(value); };\n";
 
+/** `body` with its `print`, after the directive that makes it strict code. */
+const printing = (body: string): string => body.replace(/^(\s*"use strict";)?/, `$1${PRINT}`);
+
 /**
  * The lines node prints for `body`, after `prelude`, once its jobs have run. A realm of its own, because the compiler
  * trusts no check it has made once a program has changed the prototypes of the realm it runs in.
@@ -27,7 +30,7 @@ async function nodeLines(body: string, prelude: string): Promise<string[]> {
 
 /** The lines the Prepared program of `body` prints on `backend`; its initializer drains the jobs. */
 export async function preparedLines(body: string, backend: Backend = "wasmgc"): Promise<string[]> {
-  const result = await compileAfterRpc(PRINT + body, { ...runnerOptions(), ...laneOptions(backend) });
+  const result = await compileAfterRpc(printing(body), { ...runnerOptions(), ...laneOptions(backend) });
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   const exports = instantiatePreparedArtifact(result).instance.exports;
   (exports.__module_init as () => void)();
