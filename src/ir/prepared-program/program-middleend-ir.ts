@@ -88,7 +88,7 @@ export function optimizePreparedIrProgramIr(
   const withoutLocalRecords = (fn: IrFunction): IrFunction => {
     const scalar = scalarizeRecords(fn);
     if (!nativeNumbers) return scalar;
-    return splitBoxedNumbers(scalar === fn ? scalar : forwardBoxedNumbers(scalar), allocations);
+    return splitBoxedNumbers(scalar === fn ? scalar : forwardBoxedNumbers(scalar));
   };
   const hygienic = input.ir.functions.map((fn) => {
     const forwarded = nativeNumbers ? forwardBoxedNumbers(fn) : fn;

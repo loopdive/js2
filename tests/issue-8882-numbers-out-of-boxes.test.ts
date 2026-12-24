@@ -6,8 +6,9 @@ import { describe, expect, it } from "vitest";
 import { numberHomesOf } from "../src/ir/analysis/number-homes.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { type IrFunction, type IrValueId, forEachInstrDeep, irVal } from "../src/ir/nodes.js";
-import { deadCode } from "../src/ir/passes/dead-code.js";
+import { createGvnCounters } from "../src/ir/passes/gvn-core.js";
 import { splitBoxedNumbers } from "../src/ir/passes/split-boxed-numbers.js";
+import { runHygienePassesIr } from "../src/ir/prepared-program/program-middleend-ir.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -19,13 +20,16 @@ const F64 = irVal({ kind: "f64" });
 const I32 = irVal({ kind: "i32" });
 const REF = irVal({ kind: "externref" });
 
-/** A function of a carrier and an i32 with one dynamic variable. */
-function functionOf(build: (b: IrFunctionBuilder, slot: number, value: IrValueId, flag: IrValueId) => IrValueId) {
+/** A function of a carrier and an i32 with one dynamic variable, whose loop runs `build`. */
+function loopOf(build: (b: IrFunctionBuilder, slot: number, value: IrValueId, flag: IrValueId) => IrValueId) {
   const b = new IrFunctionBuilder(ids.next("f"), [F64]);
   const [value, flag] = [b.addParam("value", REF), b.addParam("flag", I32)];
   const slot = b.declareSlot("v", { kind: "externref" });
+  const result = b.declareSlot("result", { kind: "f64" });
   b.openBlock();
-  b.terminate({ kind: "return", values: [build(b, slot, value, flag)] });
+  const body = b.collectBodyInstrs(() => b.emitSlotWrite(result, build(b, slot, value, flag)));
+  b.emitWhileLoop({ cond: [], condValue: flag, body });
+  b.terminate({ kind: "return", values: [b.emitSlotRead(result)] });
   const fn = b.finish();
   expect(verifyIrFunction(fn)).toEqual([]);
   return fn;
@@ -44,9 +48,10 @@ const numberOr = (b: IrFunctionBuilder, value: IrValueId) =>
 
 function kindsOf(fn: IrFunction): string[] {
   const kinds: string[] = [];
-  const split = deadCode(splitBoxedNumbers(fn));
+  const split = splitBoxedNumbers(fn);
   expect(verifyIrFunction(split)).toEqual([]);
-  for (const instr of split.blocks[0]!.instrs)
+  const clean = runHygienePassesIr(split, undefined, "on", createGvnCounters());
+  for (const instr of clean.blocks[0]!.instrs)
     forEachInstrDeep(instr, (i) => kinds.push(i.kind === "intrinsic" ? i.id : i.kind));
   return kinds;
 }
@@ -54,7 +59,7 @@ function kindsOf(fn: IrFunction): string[] {
 describe("#8882 — a Number beside its dynamic value", { timeout: 600_000 }, () => {
   it("hands a written Number on without its box, and answers the test at compile time", () => {
     const kinds = kindsOf(
-      functionOf((b, slot) => {
+      loopOf((b, slot) => {
         b.emitSlotWrite(slot, box(b, number(b, 7)));
         return numberOr(b, b.emitSlotRead(slot));
       }),
@@ -65,7 +70,7 @@ describe("#8882 — a Number beside its dynamic value", { timeout: 600_000 }, ()
   });
 
   it("asks a merged variable for its flag, and keeps the other value beside it", () => {
-    const fn = functionOf((b, slot, value, flag) => {
+    const fn = loopOf((b, slot, value, flag) => {
       b.emitSlotWrite(slot, value);
       const then = b.collectBodyInstrs(() => b.emitSlotWrite(slot, box(b, number(b, 7))));
       b.emitIfStmt({ cond: flag, then, else: [] });
@@ -79,12 +84,22 @@ describe("#8882 — a Number beside its dynamic value", { timeout: 600_000 }, ()
   });
 
   it("leaves a variable alone that no operator asks for its Number", () => {
-    const fn = functionOf((b, slot, value) => {
+    const fn = loopOf((b, slot, value) => {
       b.emitSlotWrite(slot, box(b, number(b, 7)));
       b.emitIntrinsic("js.value.strict_eq", [b.emitSlotRead(slot), value]);
       return number(b, 0);
     });
     expect(numberHomesOf(fn).slots.size).toBe(0);
+    expect(splitBoxedNumbers(fn)).toBe(fn);
+  });
+
+  it("leaves a variable alone that no loop computes", () => {
+    const b = new IrFunctionBuilder(ids.next("f"), [F64]);
+    const slot = b.declareSlot("v", { kind: "externref" });
+    b.openBlock();
+    b.emitSlotWrite(slot, box(b, number(b, 7)));
+    b.terminate({ kind: "return", values: [numberOr(b, b.emitSlotRead(slot))] });
+    const fn = b.finish();
     expect(splitBoxedNumbers(fn)).toBe(fn);
   });
 
@@ -123,6 +138,33 @@ var FUNCTIONS = [
 var VALUES = [[-5, undefined, mk(3)], [5, null, "8"], [2.5, true, 7], ["3", 3, mk("4")], [NaN, "", -0], [1073741824, 1, 2147483648]];
 for (var k = 0; k < FUNCTIONS.length; k++) for (var n = 0; n < VALUES.length; n++) {
   out += k + ":" + FUNCTIONS[k](VALUES[n][0], VALUES[n][1], VALUES[n][2]).map(show).join() + trace + ";";
+  trace = "";
+}`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ));
+
+  it("agrees with node where something else can see or change the variable", () =>
+    agreesWithNode(
+      `var trace = "", out = "";
+function mk(v) { return { valueOf: function () { trace += "v"; return v; } }; }
+function show(v) { return v === 0 && 1 / v < 0 ? "-0" : typeof v + (typeof v == "object" && v !== null ? "" : String(v)); }
+var same = {};
+var FUNCTIONS = [
+  function (a, b) { function set(v) { a = v; } for (var i = 0; i < 4; i++) { a = a - 1; if (i == 1) set("7"); if (i == 2) set(b); } return [a]; },
+  function (a, b) { function* g() { for (var i = 0; i < 3; i++) { a = a * 2; b = yield a; a = a - b; } } var it = g(); return [it.next().value, it.next(3).value, it.next("4").value, a, b]; },
+  function (a, b) { for (var i = 0; i < 4; i++) { switch (i) { case 0: a = a - 1; case 1: a = i ? a + "s" : a * 2; break; case 2: b = a; a = i * 1.5; continue; default: b = b + a; } a = a + b; } return [a, b]; },
+  function (a, b) { for (var i = 0; i < 4; i++) { try { a = a - 1; if (i & 1) throw a; a = "t" + a; } catch (e) { b = e - 1; continue; } finally { a = i == 3 ? same : b - i; } } return [a === same, b]; },
+  function (a, b) { for (var i = 0; i < 3; i++) { try { a = i * 2; a = a - b; a = [a]; } catch (e) { b = a; } } return [a, b]; },
+  function (a, b) { var z = b; for (var i = 0; i < 5; i++) { z = z - 0; a = z; z = i == 2 ? same : z * -0; if (z === same) { b = z === same; z = 3; } } return [a, b, z, 1 / z]; },
+  function (a, b) { var z = 9007199254740991; for (var i = 0; i < 4; i++) { a = z + i; z = z * 2 + (a - a); b = z % 7; if (i == 3) z = a / 0; } return [a, b, z, z - z]; },
+  function (a, b) { var t = a, u = b; for (var i = 0; i < 5; i++) { var h = t; t = u; u = h; t = t - 1; } return [t, u]; },
+  function (a, b) { var n = 0; do { a = a - 1; b = a; if (a > 3 && ++n < 5) continue; a = -a; break; } while (b); return [a, b]; }];
+var VALUES = [[5, 2], ["6", mk(3)], [mk(7), "x"], [-0, null], [NaN, undefined], [Infinity, true], [9007199254740993, -1], [2.5, 4294967296], [5n, 2n], [5n, 1], ["", 3n]];
+for (var k = 0; k < FUNCTIONS.length; k++) for (var n = 0; n < VALUES.length; n++) {
+  try { out += k + ":" + FUNCTIONS[k](VALUES[n][0], VALUES[n][1]).map(show).join(); } catch (e) { out += e instanceof TypeError; }
+  out += trace + ";";
   trace = "";
 }`,
       true,
