@@ -13,12 +13,14 @@
  * digits a key of that shape is the shortest round trip of its value, so the scan is exact; a longer one may not be,
  * and is the named abort.
  */
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import {
   f64Const as f64,
   i32Const as i32,
   ifEmpty,
+  increment,
   localGet as get,
   localSet as set,
   whileLoopInstrs,
@@ -63,41 +65,44 @@ const L = {
   exponentNegative: 13,
 } as const;
 
-const answer = (value: number): Instr[] => [f64(value), { op: "return" }];
-const ordinaryUnless = (test: Instr[]): Instr[] => [...test, { op: "i32.eqz" }, ifEmpty(answer(ORDINARY))];
+const answer = (value: number): NeutralInstr[] => [f64(value), { op: "return" }];
+const ordinaryUnless = (test: NeutralInstr[]): NeutralInstr[] => [
+  ...test,
+  { op: "i32.eqz" },
+  ifEmpty(answer(ORDINARY)),
+];
 
 /** The code unit `delta` past the scan position (the caller keeps it inside the key). */
-const unitAt = (d: TypedArrayKeyOperands, delta: number): Instr[] => [
+const unitAt = (d: TypedArrayKeyOperands, delta: number): NeutralInstr[] => [
   get(L.flat),
-  { op: "struct.get", typeIdx: d.strings.nativeStrTypeIdx, fieldIdx: 2 },
+  { op: "record.get", type: d.strings.nativeStrTypeIdx, field: 2 },
   get(L.offset),
   get(L.at),
   { op: "i32.add" },
-  ...(delta === 0 ? [] : [i32(delta), { op: "i32.add" } as Instr]),
-  { op: "array.get_u", typeIdx: d.strings.nativeStrDataTypeIdx },
+  ...(delta === 0 ? [] : [i32(delta), { op: "i32.add" } as NeutralInstr]),
+  { op: "sequence.get_unsigned", type: d.strings.nativeStrDataTypeIdx },
 ];
 /** The code unit at the scan position into `char`, -1 at the end. */
-const peek = (d: TypedArrayKeyOperands): Instr[] => [
+const peek = (d: TypedArrayKeyOperands): NeutralInstr[] => [
   get(L.at),
   get(L.length),
   { op: "i32.lt_u" },
   { op: "if", blockType: { kind: "val", type: { kind: "i32" } }, then: unitAt(d, 0), else: [i32(-1)] },
   set(L.char),
 ];
-const advance: Instr[] = [get(L.at), i32(1), { op: "i32.add" }, set(L.at)];
-const is = (code: number): Instr[] => [get(L.char), i32(code), { op: "i32.eq" }];
-const isDigit = (from = ZERO): Instr[] => [
+const advance: NeutralInstr[] = [get(L.at), i32(1), { op: "i32.add" }, set(L.at)];
+const is = (code: number): NeutralInstr[] => [get(L.char), i32(code), { op: "i32.eq" }];
+const isDigit = (from = ZERO): NeutralInstr[] => [
   get(L.char),
   i32(from),
   { op: "i32.sub" },
   i32(NINE - from),
   { op: "i32.le_u" },
 ];
-const increment = (local: number): Instr[] => [get(local), i32(1), { op: "i32.add" }, set(local)];
 
 /** Whether (an i32) the rest of the key from the scan position is `word`. */
-function restIs(d: TypedArrayKeyOperands, word: string): Instr[] {
-  const unit = (index: number): Instr[] => [...unitAt(d, index), i32(word.charCodeAt(index)), { op: "i32.eq" }];
+function restIs(d: TypedArrayKeyOperands, word: string): NeutralInstr[] {
+  const unit = (index: number): NeutralInstr[] => [...unitAt(d, index), i32(word.charCodeAt(index)), { op: "i32.eq" }];
   return [
     get(L.length),
     get(L.at),
@@ -107,7 +112,10 @@ function restIs(d: TypedArrayKeyOperands, word: string): Instr[] {
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
-      then: [...unit(0), ...[...word].slice(1).flatMap((_, index) => [...unit(index + 1), { op: "i32.and" } as Instr])],
+      then: [
+        ...unit(0),
+        ...[...word].slice(1).flatMap((_, index) => [...unit(index + 1), { op: "i32.and" } as NeutralInstr]),
+      ],
       else: [i32(0)],
     },
   ];
@@ -117,7 +125,7 @@ function restIs(d: TypedArrayKeyOperands, word: string): Instr[] {
  * The run of decimal digits at the scan position, counting the significant ones (and, where `zeros` is given, the
  * zeros before the first non-zero digit into it) and every digit into `digits`, if given.
  */
-const digitRun = (d: TypedArrayKeyOperands, digits?: number, zeros?: number): Instr[] =>
+const digitRun = (d: TypedArrayKeyOperands, digits?: number, zeros?: number): NeutralInstr[] =>
   whileLoopInstrs([
     ...isDigit(),
     { op: "i32.eqz" },
@@ -142,35 +150,35 @@ const digitRun = (d: TypedArrayKeyOperands, digits?: number, zeros?: number): In
     ...peek(d),
   ]);
 
-const undecided = (d: TypedArrayKeyOperands): Instr[] => [
+const undecided = (d: TypedArrayKeyOperands): NeutralInstr[] => [
   { op: "call", funcIdx: d.undecidedKey },
   { op: "unreachable" },
 ];
 
 /** A realm TypedArray and a String key that is no array index, flattened into the scan's locals; else the answer. */
-const flattenedKey = (d: TypedArrayKeyOperands): Instr[] => [
+const flattenedKey = (d: TypedArrayKeyOperands): NeutralInstr[] => [
   ...ordinaryUnless(isBranded(d, 0, REALM_BRAND.typedArray)),
   get(1),
   { op: "call", funcIdx: d.arrayIndex },
   { op: "i64.const", value: 0n },
   { op: "i64.ge_s" },
   ifEmpty([get(1), { op: "call", funcIdx: d.arrayIndex }, { op: "f64.convert_i64_s" }, { op: "return" }]),
-  ...ordinaryUnless([get(1), { op: "any.convert_extern" }, { op: "ref.test", typeIdx: d.strings.anyStrTypeIdx }]),
+  ...ordinaryUnless([get(1), { op: "value.to_object" }, { op: "object.is", type: d.strings.anyStrTypeIdx }]),
   get(1),
-  { op: "any.convert_extern" },
-  { op: "ref.cast", typeIdx: d.strings.anyStrTypeIdx },
+  { op: "value.to_object" },
+  { op: "object.as", type: d.strings.anyStrTypeIdx },
   { op: "call", funcIdx: d.strings.flatten },
   set(L.flat),
   get(L.flat),
-  { op: "struct.get", typeIdx: d.strings.nativeStrTypeIdx, fieldIdx: 0 },
+  { op: "record.get", type: d.strings.nativeStrTypeIdx, field: 0 },
   set(L.length),
   get(L.flat),
-  { op: "struct.get", typeIdx: d.strings.nativeStrTypeIdx, fieldIdx: 1 },
+  { op: "record.get", type: d.strings.nativeStrTypeIdx, field: 1 },
   set(L.offset),
 ];
 
 /** An optional sign, then `Infinity` or `NaN` (answered), or the integer part: one `0`, or digits from a non-zero one. */
-const signAndInteger = (d: TypedArrayKeyOperands): Instr[] => [
+const signAndInteger = (d: TypedArrayKeyOperands): NeutralInstr[] => [
   ...peek(d),
   ...is(MINUS),
   ifEmpty(advance),
@@ -192,7 +200,7 @@ const signAndInteger = (d: TypedArrayKeyOperands): Instr[] => [
 ];
 
 /** A fraction: `.`, then at least one digit, the last not `0`. */
-const fraction = (d: TypedArrayKeyOperands): Instr[] => [
+const fraction = (d: TypedArrayKeyOperands): NeutralInstr[] => [
   ...peek(d),
   ...is(DOT),
   ifEmpty([
@@ -211,7 +219,7 @@ const fraction = (d: TypedArrayKeyOperands): Instr[] => [
  * An exponent after a one-digit non-zero integer part: `e`, a sign, then digits from a non-zero one, where the
  * magnitude is at least 1e21 or below 1e-6.
  */
-const exponentForm = (d: TypedArrayKeyOperands): Instr[] => [
+const exponentForm = (d: TypedArrayKeyOperands): NeutralInstr[] => [
   ...ordinaryUnless([
     get(L.integerDigits),
     i32(1),
@@ -261,7 +269,7 @@ const exponentForm = (d: TypedArrayKeyOperands): Instr[] => [
 ];
 
 /** The decimal form, where the magnitude is below 1e21 and, but for zero, at least 1e-6. */
-const decimalForm: Instr[] = ordinaryUnless([
+const decimalForm: NeutralInstr[] = ordinaryUnless([
   get(L.integerDigits),
   i32(DECIMAL_DIGITS),
   { op: "i32.le_u" },
@@ -271,7 +279,7 @@ const decimalForm: Instr[] = ordinaryUnless([
   { op: "i32.and" },
 ]);
 
-export function buildTypedArrayKeyDefinition(d: TypedArrayKeyOperands): { locals: LocalDef[]; body: Instr[] } {
+export function buildTypedArrayKeyDefinition(d: TypedArrayKeyOperands): { locals: LocalDef[]; body: NeutralInstr[] } {
   const i32Locals = Object.keys(L)
     .slice(1)
     .map((name): LocalDef => ({ name, type: { kind: "i32" } }));

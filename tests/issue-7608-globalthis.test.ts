@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7608 — `globalThis` as a value through the strict Prepared entry: the realm's global object, the value #7609 A1
-// gives script-level `this`. Its identity, `typeof` and truthiness answer as node's in a fresh realm; it is sealed, so
-// a read of its properties ends at the run-time abort. A source that binds or writes the name keeps its binding. Each
-// agreement also runs with a wrong answer, which must throw.
+// gives script-level `this`. Its identity, `typeof` and truthiness answer as node's in a fresh realm. (#8414) A read of
+// a property it lacks answers undefined; of one it has without storing it, the read ends at the run-time abort. A
+// source that binds or writes the name keeps its binding. Each agreement also runs with a wrong answer, which must
+// throw.
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -39,14 +40,26 @@ describe("#7608 — globalThis is the global object", () => {
     SLOW,
   );
 
-  it(
-    "ends a property read through it at the run-time abort (sealed, as this; the seal is a kernel abort with no site)",
-    () => abortsAtRunTime("var v = globalThis.x;", runnerOptions(), undefined, (body) => runInNewContext(body, {})),
+  it.each([
+    ["a name", "globalThis.x"],
+    ["a computed key", "globalThis['x' + 'y']"],
+  ])(
+    "answers undefined for %s the global object lacks",
+    (_label, read) => agreesWithNode(`var out = String(${read});`, true, runnerOptions(), freshRealmOut),
+    SLOW,
+  );
+
+  it.each([
+    ["a function declaration", "function f() {} var v = globalThis.f;"],
+    ["a built-in", "var v = globalThis.Array;"],
+  ])(
+    "ends the read of %s, whose value it does not store, at the run-time abort",
+    (_label, source) => abortsAtRunTime(source, runnerOptions(), undefined, (body) => runInNewContext(body, {})),
     SLOW,
   );
 
   it(
-    "twin of the sealed read: the same read route answers on an ordinary object",
+    "twin of the reads: the same read route answers on an ordinary object",
     () => agreesWithNode("var g = { x: 'k' }; var v = g.x; var out = String(v);", true, runnerOptions(), freshRealmOut),
     SLOW,
   );
@@ -64,10 +77,13 @@ describe("#7608 — globalThis is the global object", () => {
   );
 
   it(
-    "refuses a script var without an initializer, which keeps the global object's own property (§16.1.7)",
-    async () =>
-      expect(await refusal("var globalThis; var out = typeof globalThis;", runnerOptions())).toContain(
-        "script var 'globalThis' binds the global's existing globalThis",
+    "(#7672) a script var without an initializer keeps the global object's own property (§16.1.7)",
+    () =>
+      agreesWithNode(
+        "var globalThis; var out = typeof globalThis + (globalThis === this);",
+        true,
+        runnerOptions(),
+        freshRealmOut,
       ),
     SLOW,
   );

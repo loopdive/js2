@@ -3,7 +3,12 @@
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { isIssuedTypedIrProgram, settledChecks } from "./settled-verdict.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
-import { bindsRealm, moduleInitPlanFields, type IrModuleInitPlan, type IrModuleInitBindingIntent } from "./startup.js";
+import {
+  globalObjectOwner,
+  moduleInitPlanFields,
+  type IrModuleInitPlan,
+  type IrModuleInitBindingIntent,
+} from "./startup.js";
 import type { IrSiteId, IrInstr } from "../core/nodes.js";
 import type {
   IrSourceMapSpan,
@@ -37,6 +42,7 @@ import type {
 } from "./prepared-contracts.js";
 import { INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
 import { forEachPreparedIrInstruction } from "../runtime/prepared-instructions.js";
+import { HELD_GLOBALS } from "./builtin-prototype-keys.js";
 import { containsDynamic } from "./dynamic-carrier-types.js";
 import {
   prepareIrProgramRuntimeCallables,
@@ -52,6 +58,29 @@ import { numberFormatRadixSupportDeclarations } from "./formatter-support.js";
 import { assertPreparedIrRuntimeSupportDependencies } from "./runtime-support-dependencies.js";
 import { irRuntimeCallableHasNoSlot } from "../runtime/native-async-callables.js";
 import { assertPreparedIrRuntimeProjection, assertPreparedIrSemanticRuntimeSeparation } from "./runtime-validation.js";
+
+/** (#8718) The keys a source declares on the global object: distinct, of a realm's own Script, its stored ones `stored`. */
+function invalidGlobalKeys(plan: IrModuleInitPlan, stored: ReadonlySet<string>): boolean {
+  const { globalKeys: keys, readsUnstoredGlobalKey: reads, invocation } = plan;
+  if (reads !== undefined && reads !== true) return true;
+  if (keys === undefined) return stored.size > 0 && invocation.kind !== "called";
+  const storedKeys = keys.filter(({ state }) => state === "stored");
+  return (
+    keys.length === 0 ||
+    invocation.target !== "standalone" ||
+    invocation.kind === "called" ||
+    new Set(keys.map(({ name }) => name)).size !== keys.length ||
+    keys.some(({ name, state }) => !name || !["stored", "declared", "undetermined"].includes(state)) ||
+    storedKeys.length !== stored.size ||
+    storedKeys.some(({ name }) => !stored.has(name))
+  );
+}
+
+/** (#8679) Built-ins a source's global object cannot store, or a bare read of one it does not store. */
+const invalidGlobalNames = ({ globalNames: { stored, live } = { stored: [], live: [] } }: IrModuleInitPlan): boolean =>
+  new Set(stored).size !== stored.length ||
+  live.some((name) => !stored.includes(name)) ||
+  !stored.every((name) => HELD_GLOBALS.has(name));
 
 function invalid(detail: string): never {
   throw new PreparedIrProgramInvariantError("invalid-prepared-data", detail);
@@ -236,9 +265,8 @@ function assertIntrinsicProviders(projection: PreparedIrProgramRuntimeProjection
 
 const checkedPrograms = settledChecks<PreparedIrProgram>();
 
-/** Backend acceptance and emission both authenticate the same program. Only reuse a successful
- * default check on an immutable typed transaction. Issuance alone does not imply validation:
- * the compiler can skip its optional stage checks. Decoded data and audits always run in full. */
+/** Only reuse a successful default check on an immutable typed transaction. Issuance alone does not imply
+ * validation: a compile runs this only as a self-check (#7380). Decoded data and audits always run in full. */
 export function assertPreparedIrProgram(program: PreparedIrProgram, options?: IrVerificationOptions): void {
   if (
     options !== undefined ||
@@ -416,18 +444,16 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
     if (errors.length) invalid(`body ${fn.unitId}: ${errors.map((error) => error.message).join("; ")}`);
   }
   if (program.startup.length !== program.inventory.sources.length) invalid("startup omits or duplicates a source");
-  const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called");
-  const realmPlans = program.startup.filter(bindsRealm);
+  const globalOwner = globalObjectOwner(program.startup, program.inventory.sources);
   for (const [index, plan] of program.startup.entries()) {
     const source = program.inventory.sources[index]!;
-    const ownsOnlyRealm = source.kind === "entry" && realmPlans.length === 1 && realmPlans[0] === plan;
     if (plan.sourceId !== source.id) invalid("startup contradicts canonical dependency order");
     const original = program.inventory.terminalUnits.filter(
       (unit) => unit.sourceId === source.id && unit.kind === "module-init",
     );
     if (plan.executable && (original.length !== 1 || plan.unitId !== original[0]!.id || !functions.has(plan.unitId)))
       invalid(`startup source ${source.id} lacks its one exact typed body`);
-    // A source of declarations only (`var x;`) owns one module-init unit that the startup never invokes.
+    // A source of declarations only (`var x: number;`) owns one module-init unit that the startup never invokes.
     if (!plan.executable && (original.length > 1 || plan.unitId !== (original[0]?.id ?? null)))
       invalid(`non-executable startup source ${source.id} names other than its one module-init unit`);
     if (plan.gaps.length) invalid(`startup source ${source.id} retains unresolved binding/export gaps`);
@@ -447,7 +473,7 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
           name.length === 0 ||
           scriptProperties.has(name) ||
           plan.invocation.target !== "standalone" ||
-          (startupScripts.length !== 1 && !ownsOnlyRealm)
+          (plan.invocation.kind === "called" ? globalOwner === undefined : plan !== globalOwner)
         )
           invalid(`startup source ${source.id} has an invalid Script property binding`);
         scriptProperties.add(name!);
@@ -456,36 +482,15 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
         if (id !== null && entries.get(id)?.contract.kind !== "global")
           invalid(`startup source ${source.id} lacks declared storage ${id}`);
     }
-    const { createdProperties: created, declaredProperties: declared } = plan;
-    // The global object's keys of the startup Script (`sources`: the startup it must be alone in): distinct names.
-    const invalidRealmKeys = (
-      names: readonly string[] | undefined,
-      excluded: ReadonlySet<string>,
-      sources: readonly IrModuleInitPlan[],
-    ): boolean =>
-      names !== undefined &&
-      (!Array.isArray(names) ||
-        names.length === 0 ||
-        new Set(names).size !== names.length ||
-        names.some((name) => typeof name !== "string" || name.length === 0 || excluded.has(name)) ||
-        plan.invocation.target !== "standalone" ||
-        plan.invocation.kind === "called" ||
-        (sources.length !== 1 && !ownsOnlyRealm));
-    if (invalidRealmKeys(created, scriptProperties, program.startup))
-      invalid(`startup source ${source.id} has an invalid created Script property`);
-    if (
-      invalidRealmKeys(declared, new Set(), startupScripts) ||
-      (declared !== undefined && [...scriptProperties].some((name) => !declared.includes(name)))
-    )
-      invalid(`startup source ${source.id} has invalid declared Script properties`);
-    if (plan.readsUndeclaredKeys !== undefined && (plan.readsUndeclaredKeys !== true || declared === undefined))
-      invalid(`startup source ${source.id} reads undeclared keys of no declared Script`);
+    if (invalidGlobalKeys(plan, scriptProperties))
+      invalid(`startup source ${source.id} has invalid global object keys`);
+    if (invalidGlobalNames(plan)) invalid(`startup source ${source.id} stores an invalid global name`);
   }
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");
   const projections = new Set<string>();
   for (const projection of program.runtime) {
-    if (program.runtimeSupport !== undefined && (projection.backend !== "wasmgc" || projection.target !== "standalone"))
-      invalid("formatter runtime support requires a wasmgc:standalone projection");
+    if (program.runtimeSupport !== undefined && projection.target !== "standalone")
+      invalid("formatter runtime support requires a standalone projection");
     const key = `${projection.backend}:${projection.target}`;
     if (projections.has(key)) invalid(`program duplicates runtime projection ${key}`);
     projections.add(key);

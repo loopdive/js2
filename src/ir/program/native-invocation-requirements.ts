@@ -10,7 +10,7 @@ import {
   publishExtrasArity,
   closureVectorArity,
 } from "../core/closure-invocation-callables.js";
-import { nativeAsyncCallableValueTypes } from "../runtime/native-async-callables.js";
+import { preparedValueTypes } from "./prepared-value-types.js";
 import type { NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
 import { indexNativeStringValueOwners, type NativeStringValueOwner } from "./native-string-value-demands.js";
 import { collectNativePromiseSourceCensus, type NativePromiseSourceCensus } from "./native-promise-inventory.js";
@@ -140,6 +140,15 @@ function packedCallable(
   return type?.kind === "callable" ? { type, pack: defs.get(erased.value) } : undefined;
 }
 
+/** The `closure.new` a pack holds, unless the packed closure comes from elsewhere: `closure.self`, a cell, a join. */
+function packedAllocation(
+  pack: IrInstr | undefined,
+  defs: ReadonlyMap<IrValueId, IrInstr>,
+): Extract<IrInstr, { kind: "closure.new" }> | undefined {
+  const allocation = pack?.kind === "coerce.to_externref" ? defs.get(pack.value) : undefined;
+  return allocation?.kind === "closure.new" ? allocation : undefined;
+}
+
 /**
  * (#7354 F2, O2) The source closures the dispatcher can call, and a gap for each one it cannot, in one pass. A dynamic
  * callee may be any source closure, so each one must be dispatchable: the fixed-parameter contract the dispatcher
@@ -180,10 +189,9 @@ function callableAllocation(
 ) {
   const callable = packedCallable(value, defs, types);
   if (!callable) fail(`${role} lost its actual logical callable signature`);
-  const { type, pack: packed } = callable;
-  const allocation = packed?.kind === "coerce.to_externref" ? defs.get(packed.value) : undefined;
-  if (allocation?.kind !== "closure.new" || allocation.liftedFunc.binding.kind !== "unit")
-    fail(`${role} is not its selected source allocation`);
+  const { type, pack } = callable;
+  const allocation = packedAllocation(pack, defs);
+  if (allocation?.liftedFunc.binding.kind !== "unit") fail(`${role} is not its selected source allocation`);
   if (!closureSignatureEquals(type.signature, allocation.signature))
     fail(`${role} pack differs from its actual allocation signature`);
   const associations = source.allocations.filter((item) => {
@@ -261,7 +269,6 @@ function calculate(
   }
   const { demands } = source,
     index = indexNativeStringValueOwners(demands);
-  const typeMaps = new Map<IrUnitId, ReturnType<typeof nativeAsyncCallableValueTypes>>();
   const definitions = new Map<IrUnitId, Map<IrValueId, IrInstr>>();
   // ArraySetLength can call a source valueOf, toString or @@toPrimitive
   // even when the program never defines an accessor.
@@ -284,12 +291,9 @@ function calculate(
     if (!kind) continue;
     const arity = closureMethodArity(binding.symbol);
     const unitId = buffer.ownerUnitId;
-    let types = typeMaps.get(unitId);
-    if (!types) {
-      const fn = index.owners.get(unitId)?.projectedFunction;
-      if (!fn) fail("invocation occurrence has no actual selected owner");
-      typeMaps.set(unitId, (types = nativeAsyncCallableValueTypes(fn)));
-    }
+    const fn = index.owners.get(unitId)?.projectedFunction;
+    if (!fn) fail("invocation occurrence has no actual selected owner");
+    const types = preparedValueTypes(fn);
     const { params, results } = irClosureInvocationCallableDeclaration(call.target)!;
     if (call.args.length !== params.length) fail(`canonical ${kind} callable operand count differs`);
     if (results.some(external) && (call.result === null || !external(call.resultType ?? undefined)))
@@ -331,7 +335,7 @@ function calculate(
     }
     // (#7354 F2) A callee that is no packed allocation is a dynamic value: the dispatcher answers it over every source
     // closure (each meets the contract `dynamicCalleeGaps` checks), or throws its TypeError.
-    if (kind === "method" && !packedCallable(callee, defs, types)) {
+    if (kind === "method" && !packedAllocation(packedCallable(callee, defs, types)?.pack, defs)) {
       uses.push({ occurrence, ownerUnitId: unitId, kind, arity: arity!, dynamicCallee: true });
       continue;
     }
@@ -385,6 +389,9 @@ function calculate(
     });
   }
   const builtinCaller = uses.some((use) => use.kind === "install-builtin-caller");
+  // (#8737) A list's loop asks the realm's caller for each element, which only module-init installs.
+  const listUse = builtinCaller ? undefined : uses.find((use) => use.kind === "argument-list");
+  if (listUse) gaps.push({ unitId: listUse.ownerUnitId, detail: "an argument list needs the realm's built-in caller" });
   const dispatch = dispatchPartition(source);
   if (uses.some((use) => use.dynamicCallee)) gaps.push(...dispatch.gaps);
   const getters = objectAccess
@@ -461,7 +468,7 @@ export function planNativeInvocationRequirements(
 function needsObjectResultProof(source: NativeSourceClosureRequirements): boolean {
   const index = indexNativeStringValueOwners(source.demands);
   for (const owner of source.demands.owners) {
-    const types = nativeAsyncCallableValueTypes(owner.projectedFunction);
+    const types = preparedValueTypes(owner.projectedFunction);
     for (const occurrence of index.occurrences.get(owner.unitId)!) {
       const row = source.demands.occurrences[occurrence]!;
       if (source.demands.buffers[row.bufferIndex]!.view !== "projection") continue;

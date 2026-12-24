@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { localGet, localSet, localSlotTable } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { PhysicalTypeEntry } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -18,11 +19,11 @@ const MAX_GROUP = 4;
  * in reads. Reuse its proof only on the straight-line edge where no arm executes.
  * The only local written on that edge is the intermediate SSA value. */
 export function trailingFieldTests(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   types: readonly PhysicalTypeEntry[],
   slots: NativeReceiverSlots,
   fused: number | undefined,
-  ops: Instr[],
+  ops: NeutralInstr[],
   reads: ReadonlyMap<number, number> | undefined,
 ) {
   const test = slots.fieldTest;
@@ -76,7 +77,7 @@ export function trailingFieldTests(
   }
   return {
     start,
-    guard(layout: number, slot: number, base: number, locals: LocalDef[]): Instr {
+    guard(layout: number, slot: number, base: number, locals: LocalDef[]): NeutralInstr {
       const table = localSlotTable(base, {
         value: { name: "chainValue", type: { kind: "anyref" } },
         map: { name: "chainMap", type: { kind: "ref_null", typeIdx: slots.propMap } },

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Instr } from "../src/wasm/model/instructions.js";
+import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import * as delay from "../src/runtime/wasmgc/promise/delay-bodies.js";
 import * as combinator from "../src/runtime/wasmgc/promise/combinator-bodies.js";
 // Bootstrap the actual historical graph before importing its context adapters.
@@ -25,6 +26,7 @@ import {
   shiftLateImportIndices,
 } from "../src/codegen/expressions/late-imports.js";
 import { shiftAsyncSideChannelFuncIdxs } from "../src/codegen/async-scheduler.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const paths = ["src/runtime/wasmgc/promise/delay-bodies.ts", "src/runtime/wasmgc/promise/combinator-bodies.ts"];
@@ -65,7 +67,8 @@ function closure(reader: (path: string) => string): void {
     };
     visit(file);
     assert.deepEqual(edges, [
-      ["../../../wasm/model/instructions.js", true, ["FuncHandle", "Instr", "LocalDef", "TypeHandle", "ValType"]],
+      ["../../../wasm/model/instructions.js", true, ["FuncHandle", "LocalDef", "TypeHandle", "ValType"]],
+      ["../../../wasm/model/neutral-instructions.js", true, ["NeutralInstr"]],
       ...(path.endsWith("delay-bodies.ts")
         ? [["../../../wasm/physical/exception-control.js", false, ["buildStandardTryTable"]]]
         : []),
@@ -109,7 +112,6 @@ const subscription: combinator.CombinatorSubscriptionResources = {
   enqueueFuncIdx: 81,
   resolveValueFuncIdx: 82,
   markRejectionHandledFuncIdx: 83,
-  bagInit: { op: "ref.null.extern" },
 };
 const locals: combinator.NativePromiseCombinatorVectorLocals = {
   argVecLocal: 9,
@@ -145,7 +147,9 @@ describe("context-free delay/combinator executable ownership", () => {
   it("keeps callback root/capture fields, exact boxing then resolve-value, and no locals", () => {
     expect(delay.buildNativePromiseDelayCallbackLocals()).toEqual([]);
     expect(
-      delay.buildNativePromiseDelayCallbackBody({ capture, boxNumberFuncIdx: 40, resolveValueFuncIdx: 41 }),
+      neutralToGc(
+        delay.buildNativePromiseDelayCallbackBody({ capture, boxNumberFuncIdx: 40, resolveValueFuncIdx: 41 }),
+      ),
     ).toEqual([
       { op: "local.get", index: 0 },
       { op: "ref.cast", typeIdx: 31 },
@@ -170,7 +174,9 @@ describe("context-free delay/combinator executable ownership", () => {
       ...combinator.buildSettleWrapperLocals(types),
       { name: "$rem", type: { kind: "i32" } },
     ]);
-    const body = combinator.buildAllFulfillBody({ ...types, arrTypeIdx: 36, vecTypeIdx: 37, fulfillFuncIdx: 84 });
+    const body = neutralToGc(
+      combinator.buildAllFulfillBody({ ...types, arrTypeIdx: 36, vecTypeIdx: 37, fulfillFuncIdx: 84 }),
+    );
     expect(body.slice(13, 20)).toEqual([
       { op: "local.get", index: 3 },
       { op: "local.get", index: 3 },
@@ -310,7 +316,7 @@ describe("real registration and detached-buffer adapter lifecycle", () => {
       emitStandalonePromiseCombinatorRuntime(ctx, fctx, method, 0, ids.vecTypeIdx, ids.arrTypeIdx);
       expect(spy).toHaveBeenCalledTimes(1);
       const [projection, allocation] = spy.mock.calls[0]!;
-      const emitted = spy.mock.results[0]!.value as Instr[];
+      const emitted = fctx.body.slice(1);
       expect(projection.subscribeFuncIdx).toBe(ids.subscribeFuncIdx);
       expect(allocation).toEqual({ argVecLocal: 0, resultLocal: 2, arrLocal: 3, stateLocal: 4, nLocal: 5, iLocal: 6 });
       expect(fctx.locals.slice(1).map((local) => local.name)).toEqual([
@@ -320,8 +326,7 @@ describe("real registration and detached-buffer adapter lifecycle", () => {
         "__comb_n_4",
         "__comb_i_5",
       ]);
-      expect(fctx.body.slice(1)).toEqual(emitted);
-      emitted.forEach((instruction, index) => expect(fctx.body[index + 1]).toBe(instruction));
+      expect(emitted).toEqual(neutralToGc(spy.mock.results[0]!.value as NeutralInstr[]));
       for (const key of ["body", "locals", "localMap", "savedBodies"] as const) expect(fctx[key]).toBe(before[key]);
       expect(ctx.liveBodies).toBe(before.liveBodies);
       const handles = walk(emitted)

@@ -14,6 +14,7 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { irUnitCallableBindingId } from "../core/callable-bindings.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import {
+  nativeSourceClosureRootRef,
   reserveNativeSourceClosureTypes,
   requireCompletedNativeSourceClosureState,
   resolveNativeSourceClosure,
@@ -36,13 +37,12 @@ import {
   requireNativeRealmSourceClosureCallables,
   type NativeRealmSourceClosureCallables,
 } from "../../backend/wasmgc/resources/native-source-closure-callables.js";
-import type { Instr, ValType } from "../../wasm/model/instructions.js";
+import type { ValType } from "../../wasm/model/instructions.js";
+import type { LoweredInstr, NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import { lowerIrFunctionBody } from "../lower-generic.js";
 import { wasmValueTypeConverter } from "../backend/wasm-lowering.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
-import { WasmGcEmitter } from "../backend/wasmgc-emitter.js";
-import { LinearEmitter } from "../backend/linear-emitter.js";
-import type { IrBackendKind } from "../backend/legality.js";
+import { NeutralEmitter } from "../backend/neutral-emitter.js";
 import type { NativeBuiltinFunctionRequestIssuer } from "../../backend/wasmgc/resources/native-builtin-function-requests.js";
 
 export interface NativeSourceClosureEmission {
@@ -175,9 +175,7 @@ export function nativeSourceClosureValueType(
   if (logical.kind !== "closure" && logical.kind !== "callable") return undefined;
   if (!resolveNativeSourceClosure(tx, pack.types, logical.signature))
     fail("logical signature has no selected wrapper owner");
-  return logical.kind === "callable"
-    ? { kind: "externref" }
-    : { kind: "ref", typeIdx: pack.types.closures?.root.typeIndex ?? fail("missing source wrapper root") };
+  return logical.kind === "callable" ? { kind: "externref" } : nativeSourceClosureRootRef(pack.types.closures);
 }
 
 export function nativeSourceClosureResolver(
@@ -218,7 +216,6 @@ export function fillPreparedPrimaryUnit(
   slot: FunctionReservation,
   signature: PhysicalFunctionSignature,
   resolver: IrLowerResolver,
-  backend: IrBackendKind,
   source?: NativeSourceClosureEmission,
 ): void {
   const owner = source ? requireOwner(tx, source) : undefined;
@@ -226,12 +223,11 @@ export function fillPreparedPrimaryUnit(
   if (association && (association.fn !== fn || association.slot !== slot || owner!.completed.has(fn.unitId)))
     fail("source canonical lowering uses a changed function/slot or repeats completion");
   if (fn.closureSubtype && source && !association) fail("unbound source closure body");
-  const emitter = backend === "wasmgc" ? new WasmGcEmitter(resolver) : new LinearEmitter();
-  const lowered = lowerIrFunctionBody<Instr[], ValType>(
+  const lowered = lowerIrFunctionBody<LoweredInstr[], ValType>(
     fn,
     resolver,
-    emitter,
-    wasmValueTypeConverter(backend, resolver, fn.name),
+    new NeutralEmitter(resolver),
+    wasmValueTypeConverter("wasmgc", resolver, fn.name),
   );
   const params = lowered.params.flatMap((param) => [...param.slots]);
   const results = lowered.results.flatMap((result) => [...result]);
@@ -268,9 +264,9 @@ export function requireCompletedNativeSourceClosures(
 export function bindRealmReads(
   plan: PhysicalSetupPlan["nativeSourceObjects"],
   realm: NativeRealmRequirements | undefined,
-  values: ReadonlyMap<number, readonly Instr[]> | undefined,
-): (call: IrInstrCall) => readonly Instr[] | undefined {
-  const reads = new Map<IrInstrCall, readonly Instr[]>();
+  values: ReadonlyMap<number, readonly NeutralInstr[]> | undefined,
+): (call: IrInstrCall) => readonly NeutralInstr[] | undefined {
+  const reads = new Map<IrInstrCall, readonly NeutralInstr[]>();
   for (const { occurrence, selector } of plan?.constantRealmReads ?? []) {
     const call = realm?.access.demands.occurrences[occurrence]?.instruction;
     if (call?.kind !== "call") {

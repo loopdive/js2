@@ -7,29 +7,30 @@
  * A PromiseCapability record is an argument vector `[promise, resolve, reject]` ({@link CAPABILITY}). %Promise%'s is
  * made in place: a new promise and its resolving functions, which is what its [[Construct]] with the executor
  * yields. Any other constructor is [[Construct]]ed with the executor, a function of the anonymous built-in over the
- * record `[resolve, reject]` it fills; the construction is `new`'s (`constructOr`), whose run-time abort a built-in
+ * record `[resolve, reject]` it fills; the construction is `new`'s (`constructAnyOr`), whose run-time abort a built-in
  * constructor other than %Promise% is.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { realmConstructorId } from "./builtin-prototype-keys.js";
+import { REGEXP_ID, realmConstructorId } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { constructOr } from "./dynamic-function-operations.js";
-import { primitiveBase } from "./dynamic-member-reads.js";
+import { primitiveRead } from "./dynamic-member-reads.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { constructAnyOr } from "./dynamic-proxy-invocation.js";
 import { createResolvingFunctions, promiseFunction } from "./dynamic-promise-jobs.js";
+import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
 import {
   TO_OBJECT,
   argumentOf,
   callbackCall,
-  getNamed,
+  namedKey,
   realmCall,
   typeErrorAnswer,
   vectorOf,
 } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
-import { MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
-import { wellKnownSymbol } from "./dynamic-symbol.js";
+import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
+import { readSpecies } from "./dynamic-symbol.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
 export const PROMISE_ID = realmConstructorId("Promise")!.id;
@@ -63,7 +64,7 @@ function constructedCapability(b: ObjectStaticBuilders, instr: IrInstr, ctor: Ir
   const [absent, record, executor, promise] = Array.from({ length: 4 }, b.fresh);
   const [resolve, reject] = [argumentOf(b, record, 0), argumentOf(b, record, 1)];
   const callable = (fn: IrValueId, then: Arm): Arm => {
-    const test = b.holds(instr, fn, ["function"]);
+    const test = b.callable(instr, fn);
     return (r) => [
       ...test.instrs,
       b.branch(
@@ -82,7 +83,7 @@ function constructedCapability(b: ObjectStaticBuilders, instr: IrInstr, ctor: Ir
     b.intrinsic(instr, "js.value.undefined", [], absent),
     ...vectorOf(b, [absent, absent], record),
     ...promiseFunction(b, instr, "executor", [record], executor),
-    ...constructOr(b.functionOperations, instr, ctor, [executor], notConstructor)(promise),
+    ...constructAnyOr(b, instr, ctor, [executor], notConstructor)(promise),
     ...resolve.instrs,
     ...reject.instrs,
     ...callable(resolve.value, callable(reject.value, capability))(result),
@@ -141,18 +142,9 @@ export function capabilityExecutor(
 }
 
 /**
- * Whether no primitive's `then` can be set in this program: it obtains no realm object a primitive reads through
- * (`primitiveBase`), and pristine Object.prototype and wrapper prototypes own no `then`.
- */
-const primitivesLackThen = (b: ObjectStaticBuilders): boolean =>
-  Object.entries(MEMBER_ACCESS_ARM).every(
-    ([kind, arm]) => arm !== "primitive" || primitiveBase(b.memberAccess, kind as CarrierKind) === undefined,
-  );
-
-/**
- * Invoke(`receiver`, "then", `args`) (§7.3.20) into `result`, for `method`. GetV's ToObject throws for `undefined` and
- * `null`; another primitive's `then` is `undefined`, Call's TypeError, where the program cannot set one
- * ({@link primitivesLackThen}), else the run-time abort.
+ * Invoke(`receiver`, "then", `args`) (§7.3.20) into `result`, for `method`. GetV reads a primitive's `then` off the realm
+ * object it reads through ({@link primitiveRead}) and throws for `undefined` and `null`; Call throws for a `then` that is
+ * no function.
  */
 export function invokeThen(
   b: ObjectStaticBuilders,
@@ -163,18 +155,25 @@ export function invokeThen(
   result: IrValueId,
 ): IrInstr[] {
   const then = b.fresh();
-  const read = getNamed(b, receiver, "then", then);
+  const { key, instrs } = namedKey(b, "then");
   const object = holdsObject(b, instr, receiver);
-  const nullish = b.holds(instr, receiver, ["undefined", "null"]);
-  const invoke: Arm = (r) => [...read.instrs, read.get, ...callbackCall(b, instr, method, then, receiver, args, r)];
-  const primitiveThen: Arm = primitivesLackThen(b)
-    ? (s) => typeErrorAnswer(b, instr, `${method}: the value's then is not a function`, s)
-    : (s) => b.abort(instr, `${method} on a primitive`, s);
-  const primitive: Arm = (r) => [
-    ...nullish.instrs,
-    b.branch(nullish.cond, (s) => typeErrorAnswer(b, instr, TO_OBJECT, s), primitiveThen, r, CARRIER),
+  const primitive = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
+    MEMBER_ACCESS_ARM[kind] === "type-error"
+      ? typeErrorAnswer(b, instr, TO_OBJECT, r)
+      : primitiveRead(b.memberAccess, instr, { recv: receiver, key, kind, name: "then" }, r);
+  const primitives = b.admitted.filter((kind) => !IS_OBJECT[kind]);
+  return [
+    ...instrs,
+    ...object.instrs,
+    b.branch(
+      object.cond,
+      (r) => [objectOperation(b, "get", [receiver, key, receiver], r)],
+      (r) => b.kindChain(instr, receiver, r, primitive, primitives, CARRIER),
+      then,
+      CARRIER,
+    ),
+    ...callbackCall(b, instr, method, then, receiver, args, result),
   ];
-  return [...object.instrs, b.branch(object.cond, invoke, primitive, result, CARRIER)];
 }
 
 /** The capability's `field` function called with `argument` for its effects (`Call(capability.[[field]], undefined, «argument»)`). */
@@ -206,18 +205,12 @@ export function speciesConstructor(
   result: IrValueId,
   defaultId: string = PROMISE_ID,
 ): IrInstr[] {
-  const [ctor, key, species] = Array.from({ length: 3 }, b.fresh);
-  const read = getNamed(b, receiver, "constructor", ctor);
+  const ctor = b.fresh();
+  const read = getNamedOf(b, receiver, "constructor", ctor);
   const intrinsic: Arm = (r) => b.realmIntrinsic(defaultId, r);
-  const unset = (value: IrValueId, kinds: readonly CarrierKind[], otherwise: Arm): Arm => {
-    const test = b.holds(instr, value, kinds);
-    return (r) => [...test.instrs, b.branch(test.cond, intrinsic, otherwise, r, CARRIER)];
-  };
-  const fromSpecies: Arm = (r) => [
-    ...wellKnownSymbol(b, "species", key),
-    realmCall("js.object.get", [ctor, key, ctor], species),
-    ...unset(species, ["undefined", "null"], (s) => [carried(species, s)])(r),
-  ];
+  const answeringProxies = { ...b, splitKinds: b.answeringProxies.splitKinds };
+  const fromSpecies = readSpecies(answeringProxies, instr, ctor, intrinsic, (species) => (r) => [carried(species, r)]);
+  const absent = b.holds(instr, ctor, ["undefined"]);
   const object = holdsObject(b, instr, ctor);
   const defined: Arm = (r) => [
     ...object.instrs,
@@ -235,12 +228,14 @@ export function speciesConstructor(
           instr,
           defaultId === PROMISE_ID
             ? "The promise's constructor is not an object"
-            : "ArrayBuffer constructor is not an object",
+            : defaultId === REGEXP_ID
+              ? "The RegExp constructor property is not an object"
+              : "ArrayBuffer constructor is not an object",
           s,
         ),
       r,
       CARRIER,
     ),
   ];
-  return [...read.instrs, read.get, ...unset(ctor, ["undefined"], defined)(result)];
+  return [...read.instrs, read.get, ...absent.instrs, b.branch(absent.cond, intrinsic, defined, result, CARRIER)];
 }

@@ -2,14 +2,15 @@
 /**
  * (#8358) The iterator helpers that consume their iterator before they answer (§27.1.4: `every`, `find`, `forEach`,
  * `reduce`, `some`, `toArray`) in the dynamic-value legalization, over the iterator protocol
- * (`dynamic-iterator-protocol.ts`) and the steps all helpers share (`dynamic-iterator-helper-calls.ts`).
+ * (`dynamic-iterator-protocol.ts`), on what every helper starts with (`dynamic-iterator-helper-calls.ts`).
  */
 import type { EagerIteratorHelper } from "../../shared/contracts/iterator-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { createDataElement, emptyArray } from "./dynamic-array-like.js";
+import { emptyArray } from "./dynamic-array-like.js";
+import { createIndex } from "./dynamic-index-operations.js";
 import { readSlot, VALUE, writeSlot } from "./dynamic-index-loop.js";
 import { direct, overCallback, type Helper } from "./dynamic-iterator-helper-calls.js";
-import { closeIterator, forEachIteratorValue } from "./dynamic-iterator-protocol.js";
+import { forEachIteratorValue } from "./dynamic-iterator-protocol.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { passedArgument, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -106,9 +107,10 @@ const reduce = overCallback((b, call, visit) => (record) => (r) => {
 const toArray: Helper = (b, call) =>
   direct(b, call, (record) => (r) => [
     ...emptyArray(b, r),
-    ...forEachIteratorValue(b, call.instr, call.what, record, (value, count) => createDataElement(b, r, count, value)),
+    ...forEachIteratorValue(b, call.instr, call.what, record, (value, count) => [createIndex(r, count, value)]),
   ]);
 
+/** The eager helpers of %IteratorPrototype%. */
 export const EAGER_HELPERS: Readonly<Record<EagerIteratorHelper, Helper>> = {
   every: search(false, answers(false), answers(true)),
   find: search(true, (_b, _instr, value) => (r) => [carried(value, r)], undefinedAnswer),

@@ -173,7 +173,7 @@ let activeTransaction: object | undefined;
 let generationOrdinal = 0;
 let lastCensus: LinearIrCoverageCensusV1 | undefined;
 
-const SOURCE_KINDS = new Set<IrSourceKind>(["entry", "source", "library", "synthetic"]);
+const SOURCE_KINDS = new Set<IrSourceKind>(["entry", "source", "library", "realm-library", "synthetic"]);
 const OBSERVED_KINDS = new Set<IrTerminalObservedKind>(["function", "class-member"]);
 const FUNCTION_TERMINAL_KINDS = new Set<IrUnitKind>(["top-level-function", "synthetic-support"]);
 const CLASS_MEMBER_TERMINAL_KINDS = new Set<IrUnitKind>([
@@ -202,6 +202,8 @@ const UNIT_KINDS = new Set<IrUnitKind>([
   "class-instance-field-initializer",
   "class-static-field-initializer",
   "class-static-block",
+  "class-instance-initializer",
+  "class-static-initializer",
   "object-method",
   "object-getter",
   "object-setter",

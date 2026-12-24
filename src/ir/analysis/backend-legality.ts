@@ -117,7 +117,7 @@ function checkInstr(
 // #2954 — the linear backend's whole-function lowering boundary now permits the
 // CORE-OP families (const / arithmetic / locals-as-slots / structured control
 // flow / direct call). These lower to core Wasm and `LinearEmitter` emits them
-// byte-identically to `WasmGcEmitter`. The representation-DIVERGENT families
+// byte-identically to `NeutralEmitter`. The representation-DIVERGENT families
 // (closures, dynamic boxing, exceptions, non-fixed vec
 // iteration, promises) stay rejected here — the linear analogue lands
 // with the production wiring (#2956). This mirrors `bytecodeInstrError`'s

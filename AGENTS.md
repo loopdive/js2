@@ -6,6 +6,14 @@
 - Start with [MEMORY.md](.claude/memory/MEMORY.md), then read any task-relevant files in the same directory.
 - Treat those memory files as repo-specific operating context, especially around test262 workflow, agent coordination, cleanup rules, and user preferences.
 
+## Every PR refactors the code it touches
+
+Project-lead rule, 2026-12-23, for every agent and every PR: leave the code the
+PR touches slimmer and more modular, with no regression in functionality or
+performance. State in the PR body what was simplified and how that was checked.
+Scope and proof: [CLAUDE.md](CLAUDE.md), section "Every PR refactors the code
+it touches".
+
 ## Test262 scope in every PR
 
 Include `Test262-Editions: default` in every PR body, even when skipping the

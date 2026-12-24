@@ -1,0 +1,92 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8369, #8624) Whether a built-in prototype and `Object.prototype` above it keep what the realm gave them, for the
+ * whole program. `Array`: no index property a missing element would read, no accessor an element store would call, no
+ * other `push`. `String`: every method of a string is the realm's. `Object` belongs to it because a getter there that
+ * is read off `String.prototype` sees that prototype as `this`.
+ *
+ * A prototype is changed through a value that is it. The sources hand one out only by naming it
+ * (`sourceMayPatchPrototype`), through a reflective name (`x.constructor`, `x.__proto__`, `Reflect`), through the
+ * global object, from code no source holds, or by a computed read whose key evaluates to such a name. The last is
+ * asked of every computed read: its key's values are known and name none, or `isNumber` answers for it. Every use
+ * of the constructor is one that hands it to no code of the program: a member read off it is a static of the realm that
+ * the program does not write, since any other one, called there or as a getter, sees the constructor as its `this`.
+ */
+import {
+  mayReadGlobalBindingWriter,
+  sourceConstructorMembers,
+  sourceMayPatchPrototype,
+  sourceMayWriteGlobalObject,
+  sourceNamesReflectiveRoute,
+  sourceOnlyReadsMember,
+  sourceRunsDynamicCode,
+  sourceWritesMemberNamed,
+} from "../../shared/intrinsic-prototype-writes.js";
+import {
+  ARRAY_STATICS,
+  NATIVE_STRING_STATICS,
+  OBJECT_STATIC_NAMES,
+} from "../../runtime/contracts/native-realm-catalog.js";
+import { ts } from "../../ts-api.js";
+import { keyValues } from "../objects/key-values.js";
+import { memberWrites } from "./realm-member-writes.js";
+
+/** The constructors whose prototypes matter, with their statics. A method of `Function.prototype` sees each as `this`. */
+const REALM_STATICS: Readonly<Record<"Array" | "Function" | "Object" | "String", readonly string[]>> = {
+  Array: ARRAY_STATICS,
+  Function: [],
+  Object: OBJECT_STATIC_NAMES,
+  String: NATIVE_STRING_STATICS,
+};
+
+export function prototypesArePristine(
+  intrinsic: "Array" | "String",
+  sourceFiles: readonly ts.SourceFile[],
+  isNumber: (key: ts.Expression) => boolean,
+): boolean {
+  const readsPrototype = (key: ts.Expression): boolean => {
+    const values = keyValues(key);
+    return values === undefined
+      ? !isNumber(key)
+      : [...values].some(
+          (value) =>
+            typeof value === "string" && (mayReadGlobalBindingWriter(value) || Object.hasOwn(REALM_STATICS, value)),
+        );
+  };
+  const handsOutPrototype = (node: ts.Node): boolean => {
+    let found = false;
+    memberWrites(node, (write) => {
+      found ||= "computedKey" in write && readsPrototype(write.computedKey);
+    });
+    return found || ts.forEachChild(node, handsOutPrototype) === true;
+  };
+  const isRealmStatic = (owner: keyof typeof REALM_STATICS, member: string | undefined): boolean =>
+    member !== undefined &&
+    REALM_STATICS[owner].includes(member) &&
+    !sourceFiles.some((file) => sourceWritesMemberNamed(file, member));
+  const mayPatch = (file: ts.SourceFile, owner: keyof typeof REALM_STATICS): boolean =>
+    sourceMayPatchPrototype(file, owner) ||
+    [...sourceConstructorMembers(file, owner)].some(
+      (member) => member !== "prototype" && !isRealmStatic(owner, member),
+    );
+  return sourceFiles.every(
+    (file) =>
+      !mayPatch(file, intrinsic) &&
+      !mayPatch(file, "Object") &&
+      !mayPatch(file, "Function") &&
+      !sourceNamesReflectiveRoute(file) &&
+      !sourceMayWriteGlobalObject(file) &&
+      !sourceRunsDynamicCode(file) &&
+      !handsOutPrototype(file),
+  );
+}
+
+/**
+ * (#8624) Whether no object of the program has a member named `name` but the ones the realm made: whatever `x` is, `x.m`
+ * then is a built-in or absent. It does not matter who holds the prototypes, only that no code writes under that name.
+ */
+export const memberIsRealms = (
+  name: string,
+  sourceFiles: readonly ts.SourceFile[],
+  isNumber: (key: ts.Expression) => boolean,
+): boolean => sourceFiles.every((file) => sourceOnlyReadsMember(file, name, isNumber) && !sourceRunsDynamicCode(file));

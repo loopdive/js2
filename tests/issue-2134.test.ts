@@ -57,6 +57,16 @@ describe("#2134 — emission-schedule verifier", () => {
     expect(verifyEmissionSchedule(tree, [1, 1], [true, false], treeUses)).toEqual([]);
   });
 
+  it("REJECTS a write inside of an element access, which reads the vector's data before its operands (#8865)", () => {
+    for (const access of [instr("vec.set", null), instr("vec.get", 2)]) {
+      const tree = (operand: IrInstr) => {
+        const uses = (i: IrInstr): readonly IrValueId[] => (i === access ? [vid(1)] : []);
+        return verifyEmissionSchedule([operand, access], [1, 1], [true, false], uses).length;
+      };
+      expect([tree(instr("call", 1)), tree(instr("class.get", 1))]).toEqual([1, 0]);
+    }
+  });
+
   it("REJECTS same-tree emission without a consumption ordering", () => {
     // Two conflicting effectful ops forged to the same emission index where
     // the later one does NOT consume the earlier one's result.

@@ -62,6 +62,11 @@ describe("#7377 — for-in over a dynamic receiver, script-level heads", () => {
       ].join("\n"),
     ],
     [
+      // A `let` head is no const: each key lands in the script's lexical binding, a string before the loop.
+      "writes each key into a let identifier head",
+      ['var o = { a: 1, b: 2 }; let k = ""; var out = "";', "for (k in o) out += k;", "out += '|' + k;"].join("\n"),
+    ],
+    [
       // §14.7.5.6 step 6.b; a key added during iteration is not visited (the snapshot, which §14.7.5.9 allows).
       "runs no iteration for null and undefined, and skips a key added during the loop",
       [
@@ -108,6 +113,16 @@ describe("#7377 — for-in over a dynamic receiver, script-level heads", () => {
         "out += '|' + o[Symbol.iterator];",
       ].join("\n"),
     ],
+    [
+      // (#8403) A head nothing binds is an implicit global: each key is written to the global object's property.
+      "writes a head nothing binds as the global property it creates",
+      "var o = { a: 1, b: 2 }; var out = typeof undeclaredHead; for (undeclaredHead in o) {} out += '|' + undeclaredHead;",
+    ],
+    [
+      // A `let` head is a module binding: the loop writes each key into it, whatever its initializer's type.
+      "writes a let identifier head",
+      'var o = { a: 1 }; let k = ""; for (k in o) {} var out = k;',
+    ],
   ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 });
 
@@ -149,14 +164,6 @@ describe("#7377 — refusals by name", () => {
       "a destructuring var head (no script var)",
       "var o = { ab: 1 }; for (var [a] in o) {}",
       "module-init unit contains a nested var declaration",
-    ],
-    // (N3) An undeclared head would be an implicit global: never the loop's private slot.
-    ["an undeclared head", "var o = { a: 1 }; for (k in o) {}", 'assignment to undeclared identifier "k"'],
-    // (#7434) A const head would write the const: refused like every other write to one (`refuseImmutableWrite`).
-    [
-      "a const identifier head",
-      'var o = { a: 1 }; const k = "x"; for (k in o) {}',
-      'const-write: for-in head write to "k"',
     ],
   ])(
     "refuses %s",
@@ -225,15 +232,19 @@ describe("#7377 — the script-var model", () => {
     "function f() { var g; for (var h in o) {} for (var w of o) {} }",
     "with (o) { var q; for (var r in o) {} for (var x of o) {} }",
     "try {} catch (s) { var s; for (var s in o) {} for (var s of o) {} }",
+    "try {} catch ([y]) { var y; } try {} catch (z) { var [z] = o; for (var [z] of o) {} }",
   ].join("\n");
 
-  it("admits the non-loop var inside with only in the Prepared model", () => {
+  it("admits the non-loop var inside with, and (#8299) a simple catch parameter's redeclaration, only in the Prepared model", () => {
     const rows = answers(SOURCE).filter((row) => !row.loopHead);
     expect(rows.length).toBeGreaterThan(7);
     const differences = rows.filter(
       (row) => row.answer["with-for-in-of-heads"] !== row.answer["statement-and-for-heads"],
     );
-    expect(differences.map((row) => [row.text, row.answer["with-for-in-of-heads"]])).toEqual([["var q", true]]);
+    expect(differences.map((row) => [row.text, row.answer["with-for-in-of-heads"]])).toEqual([
+      ["var q", true],
+      ["var s", true],
+    ]);
   });
 
   it("admits a for-in head only under the Prepared model, and only a plain script-level one; (#8115) any script-level for-of var head", () => {
@@ -246,6 +257,9 @@ describe("#7377 — the script-var model", () => {
       "var [u, { v }]",
       "var r",
       "var x",
+      "var s",
+      "var s",
+      "var [z]",
     ]);
   });
 });

@@ -291,7 +291,7 @@ describe("#7559 pr-file-overlap CLI", () => {
     expect(code).toBe(0);
     expect(out[0]).toContain("#7 PR 7");
     expect(out.at(-1)).toBe(
-      "pr-file-overlap: 1 open PR(s) touch 1 of your 2 path(s) — settle it with the other lane on #7526",
+      "pr-file-overlap: 1 open PR(s) touch 1 of your 2 path(s) — settle it with the other lane on #8775",
     );
   });
 

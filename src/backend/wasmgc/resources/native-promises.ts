@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { createNativePromiseShape } from "../../../runtime/wasmgc/promise/promise-layout.js";
-
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type {
   PhysicalModuleReservations,
@@ -83,8 +83,8 @@ export interface NativePromiseDeclarationPlan extends NativeResourceRecipe {
   readonly dependencies: NativePromiseDeclarationDependencies;
   readonly callbackSignatureKey: string;
 }
-function promiseKey(plan: NativePromiseResourcePlan, role: string): string {
-  return `physical:promise:${JSON.stringify(plan.anchor)}:${role}`;
+function promiseKey(role: string): string {
+  return `physical:promise:${role}`;
 }
 function promiseFunctionKey(plan: NativePromiseResourcePlan, role: string, name: string): string {
   const bindings = plan.callableBindings.filter(
@@ -94,14 +94,13 @@ function promiseFunctionKey(plan: NativePromiseResourcePlan, role: string, name:
       entry.contract.ref.binding.symbol === name,
   );
   if (bindings.length > 1) fail("duplicate canonical helper binding");
-  return bindings[0]?.plan.id ?? promiseKey(plan, role);
+  return bindings[0]?.plan.id ?? promiseKey(role);
 }
 export function declareNativePromiseResources(
   plan: NativePromiseResourcePlan,
   dependencies: NativePromiseDeclarationDependencies,
 ): NativePromiseDeclarationPlan {
-  if (!plan.required || !plan.anchor) fail("missing required native Promise plan");
-  const key = (role: string) => promiseKey(plan, role);
+  if (!plan.required) fail("missing required native Promise plan");
   const declarations: NativeStringValueDeclaration[] = [],
     reservationSteps: NativeStringValueReservationStep[] = [];
   const add = (row: NativeStringValueDeclaration) => {
@@ -109,13 +108,13 @@ export function declareNativePromiseResources(
     reservationSteps.push({ phase: "resources", kind: "reserve", resourceKey: row.key });
   };
   const type = (role: string, shape: NativeDeclaredType) =>
-    add({ key: key(role), role: ["promise", role], space: "type", shape });
+    add({ key: promiseKey(role), role: ["promise", role], space: "type", shape });
   const global = (role: string, name: string, valueType: NativeDeclaredValType) =>
-    add({ key: key(role), role: ["promise", role], space: "global", name, valueType, mutable: true });
+    add({ key: promiseKey(role), role: ["promise", role], space: "global", name, valueType, mutable: true });
   const fn = (role: string, name: string, signature: NativeDeclaredSignature) =>
     add({ key: promiseFunctionKey(plan, role, name), role: ["promise", role], space: "function", name, signature });
   type("queue:function-array", { kind: "array", name: "__arr_mt_func", element: { kind: "funcref" }, mutable: true });
-  const callbackSignatureKey = key("queue:callback-signature");
+  const callbackSignatureKey = promiseKey("queue:callback-signature");
   reservationSteps.push({
     phase: "resources",
     kind: "intern-signature",
@@ -126,7 +125,7 @@ export function declareNativePromiseResources(
   global("queue:head", "__mt_head", I32);
   global("queue:tail", "__mt_tail", I32);
   global("queue:capacity", "__mt_cap", I32);
-  global("queue:functions", "__mt_funcs", { kind: "ref_null", typeKey: key("queue:function-array") });
+  global("queue:functions", "__mt_funcs", { kind: "ref_null", typeKey: promiseKey("queue:function-array") });
   global("queue:captures", "__mt_caps", { kind: "ref_null", typeKey: dependencies.argumentArrayKey });
   global("queue:arguments", "__mt_args", { kind: "ref_null", typeKey: dependencies.argumentArrayKey });
   fn("queue:grow", "__microtask_grow", { params: [I32], results: [] });
@@ -144,7 +143,7 @@ export function declareNativePromiseResources(
       { name: "next", type: EXTERN, mutable: false },
     ],
   });
-  const promiseRef: NativeDeclaredValType = { kind: "ref", typeKey: key("carrier") };
+  const promiseRef: NativeDeclaredValType = { kind: "ref", typeKey: promiseKey("carrier") };
   type("captures", {
     kind: "struct",
     name: "$__then_caps",
@@ -175,7 +174,7 @@ export function declareNativePromiseResources(
     fields: [
       ...metadata.fields,
       { name: "cap_promise", type: promiseRef, mutable: false },
-      { name: "cap_guard", type: { kind: "ref", typeKey: key("resolving-pair") }, mutable: false },
+      { name: "cap_guard", type: { kind: "ref", typeKey: promiseKey("resolving-pair") }, mutable: false },
     ],
   });
   const trampoline = { params: [{ kind: "ref" as const, typeKey: dependencies.closureRootKey }, EXTERN], results: [] };
@@ -328,11 +327,7 @@ function requireSettleMetadata(
   const rows = closures.metadata.filter((row) => row.id === dependencies.settleMetadataRequestId);
   if (rows.length !== 1) fail("missing or ambiguous settle metadata request");
   const binding = rows[0]!.binding;
-  same(
-    binding.metadata,
-    { key: "promise:settle", name: "", length: 1, id: binding.type.typeIndex },
-    "invalid settle metadata",
-  );
+  same(binding.metadata, { key: "promise:settle", name: "", length: 1 }, "invalid settle metadata");
   if (!closures.signatures.some((row) => row.binding === binding.signature)) fail("foreign settle signature binding");
   same(binding.signature.info.paramTypes, [EXTERN], "invalid settle parameters");
   same(binding.signature.info.returnType, null, "invalid settle result");
@@ -347,7 +342,7 @@ export function reserveNativePromiseResources(
   dependencies: NativePromiseReservationDependencies,
   expectedPlan?: NativePromiseDeclarationPlan,
 ): NativePromiseReservations {
-  if (!plan.required || !plan.anchor) fail("missing required native Promise plan");
+  if (!plan.required) fail("missing required native Promise plan");
   const settleMetadata = requireSettleMetadata(tx, dependencies, true);
   const closureRoot = dependencies.closures.root;
   const layout = resolveNativeVectorForElement(dependencies.vectors, EXTERN);
@@ -368,7 +363,6 @@ export function reserveNativePromiseResources(
   });
   if (expectedPlan) same(declaration, expectedPlan, "substituted Promise declaration plan");
   const declarationPlan = expectedPlan ?? declaration;
-  const key = (role: string) => promiseKey(plan, role);
   const types = new Map([argumentArray, closureRoot, settleMetadata.type].map((token) => [token.key, token]));
   const records = new Map<string, NativeDeclaredReservation>();
   let callbackType: number | undefined;
@@ -382,7 +376,7 @@ export function reserveNativePromiseResources(
     let token: NativeDeclaredReservation;
     if (row.space === "type") {
       let descriptor = instantiateNativeDeclaredType(tx, row.shape, types);
-      if (row.key === key("settle-capture")) {
+      if (row.key === promiseKey("settle-capture")) {
         if (descriptor.kind !== "struct") fail("invalid settle-capture declaration");
         same(metadataFields, descriptor.fields.slice(0, 5), "altered inherited metadata fields");
         descriptor = {
@@ -403,8 +397,8 @@ export function reserveNativePromiseResources(
     records.set(row.key, token);
   }
   if (callbackType === undefined) fail("missing actual callback signature observation");
-  const type = (role: string) => requireNativeDeclaredReservation(records, key(role), "type");
-  const global = (role: string) => requireNativeDeclaredReservation(records, key(role), "global");
+  const type = (role: string) => requireNativeDeclaredReservation(records, promiseKey(role), "type");
+  const global = (role: string) => requireNativeDeclaredReservation(records, promiseKey(role), "global");
   const fn = (role: string) => {
     const declaration = declarationPlan.declarations.find((row) => row.role[1] === role && row.space === "function");
     if (!declaration) fail("missing Promise function declaration");
@@ -644,7 +638,7 @@ export function fillNativePromiseResources(
     if (actual !== tx.internFunctionType(params, results)) fail(`dependency signature mismatch: ${token.key}`);
     return token.handle;
   };
-  const string = (binding: NativePromiseStringBinding, text: NativePromiseStringBinding["text"]): Instr[] => {
+  const string = (binding: NativePromiseStringBinding, text: NativePromiseStringBinding["text"]): NeutralInstr[] => {
     if (!binding || binding.text !== text) fail("missing exact native string operand");
     const index = tx.physicalIndex(binding.global);
     if (binding.representation === "externref") {
@@ -652,7 +646,7 @@ export function fillNativePromiseResources(
       return [{ op: "global.get", index }];
     }
     if (binding.global.object.type.kind !== "ref") fail("wrong GC string global");
-    return [{ op: "global.get", index }, { op: "extern.convert_any" }];
+    return [{ op: "global.get", index }, { op: "value.from_object" }];
   };
   const r = dependencies.resolution,
     v = dependencies.values,
@@ -719,9 +713,9 @@ export function fillNativePromiseResources(
         { op: "i32.const", value: 1 },
         { op: "i32.const", value: 0 },
         { op: "f64.const", value: NaN },
-        { op: "ref.null", typeIdx: -19 },
-        { op: "ref.null.extern" },
-        { op: "struct.new", typeIdx: anyType },
+        { op: "object.null", type: COMPARABLE_OBJECT },
+        { op: "value.null" },
+        { op: "record.new", type: anyType },
       ],
     },
     "canonical tag-1 undefined initializer is missing",
@@ -752,7 +746,7 @@ export function fillNativePromiseResources(
     );
     same(
       dependencies.unhandledRejections.head.object,
-      { name: "__unhandled_head", type: EXTERN, mutable: true, init: [{ op: "ref.null.extern" }] },
+      { name: "__unhandled_head", type: EXTERN, mutable: true, init: [{ op: "value.null" }] },
       "invalid unhandled-rejection head",
     );
     unhandledHead = tx.physicalIndex(dependencies.unhandledRejections.head);
@@ -763,7 +757,7 @@ export function fillNativePromiseResources(
   const queue = promiseQueueReservations(tx, pack);
   const cap = {
     capTypeIdx: t.settleCapture.typeIndex,
-    capMetaTypeIdx: owner.settleMetadata.type.typeIndex,
+    capMetadataId: owner.settleMetadata.metadataOrdinal,
     capPromiseFieldIdx: 5,
     guardTypeIdx: t.resolvingPair.typeIndex,
   };
@@ -826,7 +820,7 @@ export function fillNativePromiseResources(
     tx.fillGlobal(token, [{ op: "i32.const", value: 0 }]);
   for (const token of [pack.globals.functions, pack.globals.captures, pack.globals.arguments]) {
     if (token.object.type.kind !== "ref_null") fail("wrong queue storage type");
-    tx.fillGlobal(token, [{ op: "ref.null", typeIdx: token.object.type.typeIdx }]);
+    tx.fillGlobal(token, [{ op: "object.null", type: token.object.type.typeIdx }]);
   }
   tx.fillFunction(f.grow, { locals: buildGrowLocals(queue), body: buildGrowBody(queue) });
   tx.fillFunction(f.enqueue, { locals: [], body: buildEnqueueBody(queue) });

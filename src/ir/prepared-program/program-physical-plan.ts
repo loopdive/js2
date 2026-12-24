@@ -42,7 +42,7 @@ import { ProgramAbiMap, type ProgramAbiPlanEntry } from "../program/abi.js";
 import { preparedIrCallableSignature, preparedIrTypeKey, preparedIrDataKey } from "./program-abi-contracts.js";
 import { preparedIrRuntimeAbiAnchor } from "../program-runtime-abi.js";
 import { preparedIrDataMismatch } from "../program/data.js";
-import { runsAtStartup } from "../program/startup.js";
+import { moduleEnforcesStartup, runsAtStartup } from "../program/startup.js";
 import {
   assertNativeStringValuePlanIssued,
   nativePublishedExportNames,
@@ -72,7 +72,7 @@ import {
   type NativeNumberFormatPhysicalPlan,
 } from "../../backend/wasmgc/program/native-number-format.js";
 import { nativeStringTypeKeys } from "../../backend/wasmgc/resources/native-string-literals.js";
-import { collectNativeStringValueDemands } from "../program/native-string-value-demands.js";
+import { collectNativeStringValueDemands, ownsNativeStrings } from "../program/native-string-value-demands.js";
 import { numberFormatRadixSupportDeclarations, numberFormatSetupAssociations } from "../program/formatter-support.js";
 import type { IrBindingId, IrUnitId } from "../identity.js";
 import type { IrFunction, IrType, IrInstrIntrinsic } from "../nodes.js";
@@ -81,6 +81,7 @@ import {
   freezePreparedIrValue,
   locatedFailure,
   PreparedIrProgramInvariantError,
+  type IntrinsicGap,
   type PreparedIrAbiEntry,
   type PreparedIrBackendOptions,
   type PreparedIrProgram,
@@ -176,6 +177,8 @@ export interface PhysicalImportedGlobal extends PhysicalDefinedGlobal {
 export interface PhysicalExport {
   readonly externalName: string;
   readonly targetBindingId: IrBindingId;
+  /** (#8016) Where the alias chain ends: the consumer reserves an export's entry before the ABI map exists. */
+  readonly canonicalBindingId: IrBindingId;
   /** Index space of the canonical target, decided at planning. */
   readonly space: "function" | "global";
 }
@@ -184,6 +187,8 @@ export interface PhysicalStartup {
   /** Executable startup bodies in semantic module-evaluation order. */
   readonly units: readonly IrUnitId[];
   readonly adapter: "none" | "wasm-start" | "deferred-export";
+  /** (#8016) Start-up runs once and a failed one closes the module: `moduleEnforcesStartup`. */
+  readonly guarded: boolean;
 }
 
 export interface PhysicalExceptionTag {
@@ -251,15 +256,7 @@ export function planNativeVectorResources(
       "native vector resources: selected projection does not belong to the requested program/backend/target",
     );
   }
-  const entry = program.inventory.sources.find((source) => source.kind === "entry");
-  if (!entry) {
-    throw new PreparedIrProgramInvariantError(
-      "invalid-prepared-data",
-      "native vector resources: missing entry-source anchor",
-    );
-  }
   return deriveNativeVectorResourcePlan({
-    anchor: entry.id,
     functions: program.ir.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,
@@ -348,7 +345,6 @@ function validateNativeNumberFormatInput(
 ): void {
   const { requirements } = input;
   if (
-    options.backend !== "wasmgc" ||
     options.target !== "standalone" ||
     requirements.program !== program ||
     requirements.projection !== projection ||
@@ -369,7 +365,7 @@ function validateNativeNumberFormatInput(
   if (expected.functions.length !== 1) nativeInvalid("formatter preparation must retain exactly one support body");
   const body = expected.functions[0]!;
   if (body.asyncPlan || body.asyncRuntime) nativeInvalid("formatter support unexpectedly acquired async state");
-  const errors = verifyIrBackendLegality(body, options.backend);
+  const errors = verifyIrBackendLegality(body, "wasmgc");
   if (errors.length)
     nativeInvalid(`formatter support cannot be lowered: ${errors.map((error) => error.message).join("; ")}`);
 }
@@ -545,13 +541,8 @@ function nativeStringSetup(
   projection: PreparedIrProgramRuntimeProjection,
   input: NativeStringValueReservationInput,
 ): PhysicalNativeStringSetup {
-  if (
-    options.backend !== "wasmgc" ||
-    options.target !== "standalone" ||
-    input.demands.program !== program ||
-    input.demands.projection !== projection
-  )
-    nativeInvalid("native input does not belong to the selected standalone program/projection");
+  if (!ownsNativeStrings(options) || input.demands.program !== program || input.demands.projection !== projection)
+    nativeInvalid("native input does not belong to the selected program/projection");
   assertNativeStringValuePlanIssued(input, options);
   if (input.plan.mode !== "literals") {
     if (!input.valueRequirements) nativeInvalid("missing exact issued native value plan");
@@ -1039,6 +1030,7 @@ function appendAsyncPhysicalResources(
       ...frame.callbacks.map((row) => ({
         externalName: row.externalName,
         targetBindingId: row.targetBindingId,
+        canonicalBindingId: row.targetBindingId,
         space: "function" as const,
       })),
     );
@@ -1087,7 +1079,7 @@ function planSourceClosureSetup(
   expected?: NativeSourceClosureRequirements,
 ): NativeSourceClosureRequirements | undefined {
   const sourceClosures =
-    options.backend === "wasmgc" && options.target === "standalone"
+    options.target === "standalone"
       ? (expected ?? planNativeSourceClosureRequirements(program, projection))
       : undefined;
   if (sourceClosures) {
@@ -1128,11 +1120,13 @@ function planPhysicalStartup(
   // 4. Startup: executable units in semantic order, one adapter.
   const startupUnits: IrUnitId[] = [];
   let adapter: PhysicalStartup["adapter"] = "none";
+  let guarded = false;
   for (const plan of program.startup) {
     if (!runsAtStartup(plan) || plan.unitId === null) continue;
     if (!bodies.has(plan.unitId))
       gaps.add(`startup source ${plan.sourceId} has no physical initializer body`, plan.unitId);
     startupUnits.push(plan.unitId);
+    guarded ||= moduleEnforcesStartup(plan.invocation);
     const kind = plan.invocation.kind;
     if (kind === "wasm-start" || kind === "deferred-export") {
       if (adapter !== "none" && adapter !== kind) {
@@ -1147,7 +1141,7 @@ function planPhysicalStartup(
     gaps.add("deferred startup export __module_init collides with a program export of the same name");
   }
 
-  return { units: startupUnits, adapter };
+  return { units: startupUnits, adapter, guarded };
 }
 
 /** Exact materialization guard after canonical native bindings have been authenticated. */
@@ -1175,6 +1169,15 @@ function missingIntrinsicMaterialization(
     provider.kind !== "backend-sequence" &&
     provider.kind !== "backend-composite"
   );
+}
+
+/**
+ * (#8381) What a program with objects in linear memory cannot have: the lowering has no second string storage, and an
+ * import would have to exchange objects with a host.
+ */
+function addLinearObjectGaps(options: PreparedIrBackendOptions, imports: number, gaps: Gaps) {
+  if (options.utf8Storage) gaps.add("linear memory strings have no UTF-8 storage");
+  if (imports > 0) gaps.add(`linear memory objects with ${imports} import(s) are not materializable`);
 }
 
 /**
@@ -1279,6 +1282,7 @@ export function planPhysicalSetup(
         exports.push({
           externalName: contract.externalName,
           targetBindingId: contract.targetId,
+          canonicalBindingId: target.plan.id,
           space: target.plan.slotSpace,
         });
       } else {
@@ -1312,9 +1316,8 @@ export function planPhysicalSetup(
         });
         continue;
       }
-      if (vectors.helper?.bindingId === plan.id && vectors.helper.referenceKey === irCallableBindingKey(binding)) {
-        continue;
-      }
+      const vectorKey = irCallableBindingKey(binding);
+      if (vectors.helpers.some((helper) => helper.bindingId === plan.id && helper.referenceKey === vectorKey)) continue;
       gaps.add(`${binding.kind} callable ${contract.ref.name} needs runtime function materialization`);
       continue;
     }
@@ -1352,6 +1355,8 @@ export function planPhysicalSetup(
   }
   appendAsyncPhysicalResources(asyncFrames, importedFunctions, exports);
   const exportNames = new Set<string>(nativePublishedExportNames(nativeStrings));
+  if (options.exceptionKindExport)
+    for (const name of ["__exn_tag", "__exn_render_kind", "__exn_render_char"]) exportNames.add(name);
   for (const { externalName: name } of exports)
     if (exportNames.size === exportNames.add(name).size) gaps.add(`export ${name} is declared twice`);
 
@@ -1360,7 +1365,7 @@ export function planPhysicalSetup(
   const reserved = new Set<string>([
     ...functions.map((slot) => irCallableBindingKey({ kind: "unit", unitId: slot.unitId })),
     ...importedFunctions.map((fn) => fn.referenceKey),
-    ...(vectors.helper ? [vectors.helper.referenceKey] : []),
+    ...vectors.helpers.map((helper) => helper.referenceKey),
     // A body may call only a leaf the program's own ABI declares; a provider reaches the others.
     ...f64Leaves.filter((leaf) => entries.has(leaf.entry.id)).map((leaf) => leaf.entry.structuralReferenceKey),
     ...nativeBindings.filter((row) => row.reference.kind === "func").map((row) => nativeReferenceKey(row.reference)),
@@ -1369,6 +1374,7 @@ export function planPhysicalSetup(
     ...[...importedGlobals, ...definedGlobals].map((global) => global.referenceKey),
     ...nativeBindings.filter((row) => row.reference.kind === "global").map((row) => nativeReferenceKey(row.reference)),
   ]);
+  const intrinsicGaps: IntrinsicGap[] = [];
   let exceptionRequired = vectors.exceptionRequired || holdsFrames(asyncFrames) || Boolean(errorOwner);
   for (const fn of [...physical, ...(formatter ? formatter.support.functions : [])]) {
     const diagnosticUnit =
@@ -1396,10 +1402,9 @@ export function planPhysicalSetup(
         const provider = instruction.provider!;
         const leaf = provider.kind === "callable" && leafKeys.has(irCallableBindingKey(provider.target.binding));
         if (!leaf && missingIntrinsicMaterialization(instruction, provider, reserved, projection, nativeStrings)) {
-          gaps.add(
-            `body ${fn.name} intrinsic ${instruction.id} needs ${provider.kind} provider materialization`,
-            diagnosticUnit,
-          );
+          const detail = `body ${fn.name} intrinsic ${instruction.id} needs ${provider.kind} provider materialization`;
+          gaps.add(detail, diagnosticUnit);
+          intrinsicGaps.push({ unitId: fn.unitId, intrinsic: instruction.id, detail });
         }
       } else if (instruction.kind === "throw" || instruction.kind === "try") {
         exceptionRequired = true;
@@ -1408,15 +1413,18 @@ export function planPhysicalSetup(
   }
 
   const startup = planPhysicalStartup(program, bodies, exportNames, gaps);
+  const exceptionTag: PhysicalExceptionTag = {
+    required: exceptionRequired || options.sharedExceptionTag,
+    shared: options.sharedExceptionTag,
+  };
 
   // 5. Linear physical needs beyond scalar bodies.
-  if (options.backend === "linear" && program.allocations.size > 0) {
-    gaps.add(`linear memory plan for ${program.allocations.size} allocation site(s) is not materializable`);
-  }
+  if (options.backend === "linear" && nativeStrings)
+    addLinearObjectGaps(options, importedFunctions.length + importedGlobals.length, gaps);
 
   // Preserve the existing first refusal while making missing inventory evidence
   // part of ordinary acceptance. Runtime configuration is not yet forwarded.
-  if (options.backend === "wasmgc" && options.target === "standalone") {
+  if (options.target === "standalone") {
     const inventory = planNativePromiseInventoryPreflight(program, options, projection, native, undefined);
     if (inventory.kind === "unavailable")
       for (const row of inventory.obligations)
@@ -1437,13 +1445,13 @@ export function planPhysicalSetup(
         gaps.rows.length === 1 ? "" : "s"
       }): ${gaps.rows.map((row) => row.detail).join("; ")}`,
     };
-    return locatedFailure(program, unitId, failure);
+    return Object.freeze({ ...locatedFailure(program, unitId, failure), intrinsicGaps });
   }
 
   const plan: PhysicalSetupPlan = {
     backend: options.backend,
     target: options.target,
-    exceptionTag: { required: exceptionRequired || options.sharedExceptionTag, shared: options.sharedExceptionTag },
+    exceptionTag,
     vectors,
     f64Leaves,
     ...(sourceClosures ? { sourceClosures: sourceClosureDescription(sourceClosures) } : {}),

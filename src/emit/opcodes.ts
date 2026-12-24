@@ -32,6 +32,7 @@ export const OP = {
   table_get: 0x25,
   table_set: 0x26,
   i32_load: 0x28,
+  i64_load: 0x29,
   i32_load8_s: 0x2c,
   i32_load8_u: 0x2d,
   i32_load16_u: 0x2f,
@@ -110,6 +111,7 @@ export const OP = {
   i64_ge_s: 0x59,
   i64_ge_u: 0x5a,
   // i64 arithmetic
+  i64_ctz: 0x7a,
   i64_add: 0x7c,
   i64_sub: 0x7d,
   i64_mul: 0x7e,

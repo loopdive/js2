@@ -19,18 +19,92 @@ export function isDirectObjectCreateNullCall(call: ts.CallExpression): boolean {
 }
 
 /**
+ * The checker's mark on a node whose flow type it cached (the internal `NodeFlags.TypeCached`). It is the one bit of
+ * `flags` that changes without an edit, while units are lowered.
+ */
+const TYPE_CACHED = 1 << 28;
+
+// Scalar grammar fields and child identity catch AST edits even when SourceFile.text
+// is unchanged. Of the checker's caches only `TYPE_CACHED` is read, as part of `flags`.
+function facts(node: ts.Node) {
+  const lexical = node as ts.Node & { text?: string; escapedText?: string; isTypeOnly?: boolean };
+  const source = ts.isSourceFile(node) ? node : undefined;
+  return [
+    node.kind,
+    node.pos,
+    node.end,
+    node.parent,
+    lexical.text,
+    lexical.escapedText,
+    lexical.isTypeOnly,
+    source?.fileName,
+    source?.isDeclarationFile,
+    source?.languageVersion,
+    source?.languageVariant,
+  ];
+}
+
+/** Every node of `sourceFiles` as parsed, to tell later whether the source is still the one that was proved. */
+function snapshotSource(sourceFiles: readonly ts.SourceFile[]) {
+  const files = [...sourceFiles];
+  const nodes = new WeakSet<ts.Node>();
+  const snapshots: { node: ts.Node; facts: ReturnType<typeof facts>; flags: ts.NodeFlags }[] = [];
+  const capture = (node: ts.Node) => {
+    nodes.add(node);
+    snapshots.push({ node, facts: facts(node), flags: node.flags });
+    ts.forEachChild(node, capture);
+  };
+  files.forEach(capture);
+  return {
+    files,
+    owns: (root: ts.Node) => files.includes(root.getSourceFile()) && nodes.has(root),
+    /**
+     * Each unit starts from the checker's marks as they are when its lowering begins: a call is admitted while none
+     * was added since, as when every unit scanned alone. Every other flag stays as parsed, so an edit stays one.
+     */
+    settleTypeCached(): void {
+      for (const snapshot of snapshots)
+        snapshot.flags = (snapshot.flags & ~TYPE_CACHED) | (snapshot.node.flags & TYPE_CACHED);
+    },
+    current(): boolean {
+      if (sourceFiles.length !== files.length || sourceFiles.some((file, i) => file !== files[i])) return false;
+      let index = 0;
+      let valid = true;
+      const compare = (node: ts.Node) => {
+        const snapshot = snapshots[index++];
+        if (
+          !snapshot ||
+          snapshot.node !== node ||
+          snapshot.flags !== node.flags ||
+          facts(node).some((value, i) => value !== snapshot.facts[i])
+        )
+          valid = false;
+        ts.forEachChild(node, compare);
+      };
+      files.forEach(compare);
+      return valid && index === snapshots.length;
+    },
+  };
+}
+
+/** One unit's view of the proof: its roots' original calls, re-proved against the current source at every answer. */
+export interface ObjectCreateResolver {
+  readonly preparedObjectCreateCall: (call: ts.CallExpression) => "null" | undefined;
+}
+
+/**
  * Admit only original, current source calls to the compiler library's Object.create.
  * Every other use of the ambient constructor revokes the whole-source proof.
+ *
+ * (#8372) The proof is of the whole program, so it scans the program once and each unit asks it for its own roots:
+ * a scan per unit made the Prepared path quadratic in program size.
  */
-export function prepareObjectCreateResolver(
+export function prepareObjectCreateProof(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
-): { readonly preparedObjectCreateCall: (call: ts.CallExpression) => "null" | undefined } {
-  const files = [...sourceFiles];
-  const roots = "kind" in declaration ? [declaration] : [...declaration];
+): { readonly resolver: (declaration: ts.FunctionLikeDeclaration | readonly ts.Node[]) => ObjectCreateResolver } {
+  const source = snapshotSource(sourceFiles);
   const calls = new WeakSet<ts.CallExpression>();
-  const sourceNodes = new WeakSet<ts.Node>();
   const ambient = checker.resolveName("Object", undefined, ts.SymbolFlags.Value, false);
   const ambientDeclarations = [...(ambient?.declarations ?? [])];
   const ambientLocation = ambient?.valueDeclaration ?? ambientDeclarations[0];
@@ -40,46 +114,6 @@ export function prepareObjectCreateResolver(
       : undefined;
   const memberDeclarations = [...(member?.declarations ?? [])];
 
-  // Scalar grammar fields and child identity catch AST edits even when SourceFile.text
-  // is unchanged. Checker caches are deliberately not part of the source proof.
-  const facts = (node: ts.Node) => {
-    const lexical = node as ts.Node & { text?: string; escapedText?: string; isTypeOnly?: boolean };
-    const source = ts.isSourceFile(node) ? node : undefined;
-    return [
-      node.kind,
-      node.pos,
-      node.end,
-      node.flags,
-      node.parent,
-      lexical.text,
-      lexical.escapedText,
-      lexical.isTypeOnly,
-      source?.fileName,
-      source?.isDeclarationFile,
-      source?.languageVersion,
-      source?.languageVariant,
-    ];
-  };
-  const snapshots: { node: ts.Node; facts: ReturnType<typeof facts> }[] = [];
-  const capture = (node: ts.Node) => {
-    sourceNodes.add(node);
-    snapshots.push({ node, facts: facts(node) });
-    ts.forEachChild(node, capture);
-  };
-  files.forEach(capture);
-  const currentSource = () => {
-    if (sourceFiles.length !== files.length || sourceFiles.some((file, i) => file !== files[i])) return false;
-    let index = 0;
-    let valid = true;
-    const compare = (node: ts.Node) => {
-      const snapshot = snapshots[index++];
-      const current = facts(node);
-      if (!snapshot || snapshot.node !== node || current.some((value, i) => value !== snapshot.facts[i])) valid = false;
-      ts.forEachChild(node, compare);
-    };
-    files.forEach(compare);
-    return valid && index === snapshots.length;
-  };
   const currentDeclarations = (symbol: ts.Symbol | undefined, declarations: readonly ts.Declaration[]) =>
     !!symbol &&
     declarations.length > 0 &&
@@ -109,7 +143,6 @@ export function prepareObjectCreateResolver(
       isCurrentCompilerLibrarySourceFile(signature.declaration.getSourceFile())
     );
   };
-  const ownedRoots = () => roots.every((root) => files.includes(root.getSourceFile()) && sourceNodes.has(root));
   const noEscapes = () => {
     let valid = true;
     const inspect = (node: ts.Node) => {
@@ -159,20 +192,29 @@ export function prepareObjectCreateResolver(
       }
       ts.forEachChild(node, inspect);
     };
-    files.forEach(inspect);
+    source.files.forEach(inspect);
     return valid;
   };
   const collect = (node: ts.Node) => {
     if (ts.isCallExpression(node) && exactCall(node)) calls.add(node);
     ts.forEachChild(node, collect);
   };
-  if (ownedRoots() && canonical() && noEscapes()) roots.forEach(collect);
-  // Record the settled parser facts after the initial checker queries.
-  for (const snapshot of snapshots) snapshot.facts = facts(snapshot.node);
+  if (canonical() && noEscapes()) source.files.forEach(collect);
   return Object.freeze({
-    preparedObjectCreateCall(call: ts.CallExpression): "null" | undefined {
-      if (!calls.has(call)) return undefined;
-      return currentSource() && ownedRoots() && canonical() && exactCall(call) && noEscapes() ? "null" : undefined;
+    resolver(declaration: ts.FunctionLikeDeclaration | readonly ts.Node[]): ObjectCreateResolver {
+      source.settleTypeCached();
+      const roots = new Set<ts.Node>("kind" in declaration ? [declaration] : declaration);
+      const ownedRoots = () => [...roots].every(source.owns);
+      const rooted = (call: ts.CallExpression) => {
+        for (let node: ts.Node | undefined = call; node; node = node.parent) if (roots.has(node)) return true;
+        return false;
+      };
+      return Object.freeze({
+        preparedObjectCreateCall(call: ts.CallExpression): "null" | undefined {
+          if (!calls.has(call) || !rooted(call) || !ownedRoots()) return undefined;
+          return source.current() && canonical() && exactCall(call) && noEscapes() ? "null" : undefined;
+        },
+      });
     },
   });
 }

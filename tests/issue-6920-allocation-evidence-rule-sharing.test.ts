@@ -54,6 +54,11 @@ const F64 = irVal({ kind: "f64" }),
   VEC = irVec(F64, false);
 const ids = createTestIrFunctionIdentityFactory("issue-6920-ae28-sharing");
 const isVectorEffect = (i: IrInstr) => i.kind === "vec.get" || i.kind === "vec.len" || i.kind === "vec.set";
+function firstPerKey<T, K>(all: readonly T[], keyOf: (item: T) => K): T[] {
+  const seen = new Map<K, T>();
+  for (const item of all) if (!seen.has(keyOf(item))) seen.set(keyOf(item), item);
+  return [...seen.values()];
+}
 function frozen(rule: ReturnType<typeof allocationEvidenceRule>) {
   expect(Object.isFrozen(rule)).toBe(true);
   if (rule.kind !== "effects") return;
@@ -200,17 +205,22 @@ describe("issue-6920 actual allocation rule sharing", () => {
     });
     expect(observer.adapterCalls).toBe(0);
     for (const route of ["ownership", "escape", "encoding", "leaf"]) {
-      const events = observer.events.filter((e) => e.route === route && isVectorEffect(e.instruction));
+      // A route may ask the rule again for the same instruction: ownership does for its aliases (#8530).
+      const events = firstPerKey(
+        observer.events.filter((e) => e.route === route && isVectorEffect(e.instruction)),
+        (e) => operations.findIndex((operation) => operation === e.instruction),
+      );
       expect(events.map((e) => e.instruction)).toEqual(operations);
       for (const [index, event] of events.entries()) {
         expect(event.instruction).toBe(operations[index]);
         expect(event.rule).toBe(event.instruction.kind === "vec.set" ? writeRule : readRule);
         frozen(event.rule);
       }
-      const operands = observer.operands.filter(
-        (e) => e.route === route && stores.some((store) => store === e.instruction),
+      const operands = firstPerKey(
+        observer.operands.filter((e) => e.route === route && stores.some((store) => store === e.instruction)),
+        (e) => `${stores.findIndex((store) => store === e.instruction)} ${e.role}`,
       );
-      if (route === "ownership") {
+      if (route === "ownership" || route === "escape") {
         expect(operands.map((e) => [e.instruction, e.role, e.value])).toEqual([
           [stores[0], "vec", vector],
           [stores[0], "newValue", value],

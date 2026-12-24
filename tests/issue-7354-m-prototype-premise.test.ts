@@ -4,8 +4,8 @@
 // cannot obtain them. Routes to unsupported prototypes must still refuse or abort.
 // For reachable prototypes, exercise the actual realm identity instead (#7979).
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { compile, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
-import { abortBodies, abortsAtRunTime, agreesWithNode } from "./helpers/prepared-node-agreement.js";
+import type { Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
+import { abortBodies, abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const options = (): Test262CompileOptions =>
   ({
@@ -33,25 +33,14 @@ describe("#7354 M1 — Prepared access to built-in prototypes", () => {
     await agreesWithNode(source + ' var out = f() === Object.prototype ? "same" : "different";');
   }, 180_000);
 
-  it.each([
-    [
-      "a number literal's constructor",
+  // (#8266, #8474) Read from Number.prototype, which this program does not hold: it stops at the read.
+  it("aborts at a number literal's constructor", async () => {
+    await abortsAtRunTime(
       "function f(){ return (1).constructor; } f();",
-      "ir/from-ast: property access .constructor on f64 is not in slice 2 (f)",
-    ],
-  ])(
-    "refuses %s",
-    async (_label, source, reason) => {
-      const result = await compile(source, options(), undefined, "refuse");
-      expect(result.success).toBe(false);
-      expect(result.errors.map((error) => error.message)).toContain(reason);
-      // (#7354 U) Under abort bodies the refusal is f's: f's body is the run-time abort, so the program still never
-      // obtains the prototype.
-      expect(await abortBodies(source)).toEqual([`f: ${reason}`]);
-      await abortsAtRunTime(source);
-    },
-    180_000,
-  );
+      runnerOptions(),
+      "member read 'constructor' of a number needs Number.prototype's properties",
+    );
+  }, 180_000);
 
   // `undefined` and `null` answer these reads (the TypeError), so the kinds that would reach a prototype abort.
   it.each([
@@ -74,7 +63,15 @@ describe("#7354 M1 — Prepared access to built-in prototypes", () => {
     ]),
     // (#7930) Object.getPrototypeOf answers a primitive only through a wrapper prototype the program already obtains.
     ["Object.getPrototypeOf of a primitive", "function f(){ return Object.getPrototypeOf(1); } f();"],
-    // (#7608) globalThis is a value; its [[Prototype]] is a link the realm does not name.
-    ["the global object's prototype", "function f(){ return Object.getPrototypeOf(globalThis); } f();"],
   ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), 180_000);
+
+  // (#8505) node's global object has a prototype of its host's between itself and Object.prototype.
+  it(
+    "answers the global object's prototype with an object whose chain ends at Object.prototype",
+    () =>
+      agreesWithNode(
+        "function f(){ return Object.getPrototypeOf(globalThis); } var out = typeof f() + (f() !== null) + Object.prototype.isPrototypeOf(globalThis);",
+      ),
+    180_000,
+  );
 });

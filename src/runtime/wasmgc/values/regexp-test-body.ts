@@ -5,7 +5,8 @@
  * (`realm-regexp-replace.ts`), despite the module's name.
  */
 import { RE_FLAG_G, RE_FLAG_Y } from "../../contracts/regexp-bytecode.js";
-import type { FuncHandle, Instr, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   RE_FIELD_CLASS_TABLE,
   RE_FIELD_FLAGS,
@@ -15,19 +16,24 @@ import {
 } from "./regexp-carrier-layouts.js";
 import { i32Const as int, localGet as get, localSet as set } from "./emit-idioms.js";
 import { regExpFlagSet } from "./regexp-shared-instrs.js";
-import { NATIVE_STR_FIELD_DATA, NATIVE_STR_FIELD_LEN, NATIVE_STR_FIELD_OFF, nativeStrField } from "./string-layouts.js";
+import {
+  NATIVE_STR_FIELD_DATA,
+  NATIVE_STR_FIELD_LEN,
+  NATIVE_STR_FIELD_OFF,
+  flatStringField,
+} from "./string-layouts.js";
 import { hasIndexedAlternativeProgram } from "./regexp-indexed-alternatives.js";
 import { andThen, eqz, sel } from "./regexp-pattern-compiler/dsl.js";
 
 const i32 = { kind: "i32" } as const;
 const f64 = { kind: "f64" } as const;
 
-function field(local: number, typeIdx: TypeHandle, fieldIdx: number): Instr[] {
-  return [get(local), { op: "struct.get", typeIdx, fieldIdx }];
+function field(local: number, typeIdx: TypeHandle, fieldIdx: number): NeutralInstr[] {
+  return [get(local), { op: "record.get", type: typeIdx, field: fieldIdx }];
 }
 
 /** The VM capture array includes two slots per group and the progress-guard scratch slots. */
-function regExpSlotCount(regexp: number, carrier: TypeHandle): Instr[] {
+function regExpSlotCount(regexp: number, carrier: TypeHandle): NeutralInstr[] {
   return [
     ...field(regexp, carrier, RE_FIELD_NGROUPS),
     int(2),
@@ -39,9 +45,9 @@ function regExpSlotCount(regexp: number, carrier: TypeHandle): Instr[] {
 
 interface RegExpLastIndexAccess {
   /** Read and coerce the receiver's lastIndex to Number. */
-  read(): readonly Instr[];
+  read(): readonly NeutralInstr[];
   /** Store the next index, throwing if the write is rejected. */
-  write(value: readonly Instr[]): readonly Instr[];
+  write(value: readonly NeutralInstr[]): readonly NeutralInstr[];
 }
 
 export interface RegExpBuiltinExecOperands {
@@ -58,8 +64,8 @@ export function indexedBooleanCaptureArray(
   { regexp, carrier, words }: Pick<RegExpBuiltinExecOperands, "regexp" | "carrier" | "words">,
   program: number,
   emptyCaptures: number,
-  ordinary: Instr[],
-): Instr[] {
+  ordinary: NeutralInstr[],
+): NeutralInstr[] {
   const indexedWithoutFlags = andThen(eqz(field(regexp, carrier, RE_FIELD_FLAGS)), [
     ...field(regexp, carrier, RE_FIELD_PROG),
     set(program),
@@ -74,7 +80,7 @@ export function indexedBooleanCaptureArray(
 }
 
 interface RegExpBuiltinExecOutput {
-  emit(...instructions: Instr[]): void;
+  emit(...instructions: NeutralInstr[]): void;
   local(name: string, type: ValType): number;
   acquireCaptures(slots: number): number;
   readonly lastIndex: RegExpLastIndexAccess;
@@ -108,9 +114,9 @@ export function emitRegExpBuiltinExec(
     ...field(regexp, carrier, RE_FIELD_PROG),
     ...field(regexp, carrier, RE_FIELD_CLASS_TABLE),
     get(slots),
-    ...nativeStrField(subject, flatString, NATIVE_STR_FIELD_DATA),
-    ...nativeStrField(subject, flatString, NATIVE_STR_FIELD_OFF),
-    ...nativeStrField(subject, flatString, NATIVE_STR_FIELD_LEN),
+    ...flatStringField(subject, flatString, NATIVE_STR_FIELD_DATA),
+    ...flatStringField(subject, flatString, NATIVE_STR_FIELD_OFF),
+    ...flatStringField(subject, flatString, NATIVE_STR_FIELD_LEN),
     get(stateful),
     {
       op: "if",
@@ -133,7 +139,7 @@ export function emitRegExpBuiltinExec(
         {
           op: "if",
           blockType: { kind: "val", type: f64 },
-          then: [get(captures), int(1), { op: "array.get", typeIdx: words }, { op: "f64.convert_i32_s" }],
+          then: [get(captures), int(1), { op: "sequence.get", type: words }, { op: "f64.convert_i32_s" }],
           else: [{ op: "f64.const", value: 0 }],
         },
       ]),

@@ -1,20 +1,30 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8358) §27.1.3-4: %Iterator% with its statics, and %IteratorPrototype%'s helpers and accessor properties, which the
- * catalog's rows (`native-realm-catalog.ts`, `generatorRows`) read. Their algorithms: `dynamic-iterator-helpers.ts` and
- * `dynamic-lazy-iterators.ts`.
+ * catalog's rows (`native-realm-catalog.ts`, `generatorRows`) read. The methods' algorithms:
+ * `dynamic-iterator-helpers.ts`, `dynamic-lazy-iterators.ts` and `dynamic-iterator-from.ts`.
  */
 import type { RealmMethod as Member } from "./realm-method.js";
 
 /** %Iterator%, `constructor` of %IteratorPrototype%. */
 export const ITERATOR_ID = "%Iterator%";
-export const ITERATOR_STATICS: readonly Member[] = [["from", 1, ["GetIteratorFlattenable", "OrdinaryHasInstance"]]];
+export const ITERATOR_STATICS: readonly Member[] = [
+  ["from", 1, ["GetIteratorFlattenable", "OrdinaryHasInstance"]],
+  ["concat", 0, ["GetMethod", "GetIteratorDirect"]],
+];
+
+/** (#8371) The helpers that answer an iterator over theirs. */
+export const LAZY_ITERATOR_HELPERS = ["map", "filter", "take", "drop", "flatMap"] as const;
+export type LazyIteratorHelper = (typeof LAZY_ITERATOR_HELPERS)[number];
+/**
+ * (#8361) What makes an iterator helper object (`dynamic-lazy-iterators.ts`), by the name of the method; a kind's index
+ * is its selector.
+ */
+export const HELPER_OBJECT_KINDS = ["concat", ...LAZY_ITERATOR_HELPERS] as const;
+export type HelperObjectKind = (typeof HELPER_OBJECT_KINDS)[number];
 
 /** The helpers that consume their iterator before they answer. */
 export const EAGER_ITERATOR_HELPERS = ["every", "find", "forEach", "reduce", "some", "toArray"] as const;
-/** (#8371) The helpers that answer an iterator over theirs; a helper's index is its object's kind. */
-export const LAZY_ITERATOR_HELPERS = ["map", "filter", "take", "drop", "flatMap"] as const;
-export type LazyIteratorHelper = (typeof LAZY_ITERATOR_HELPERS)[number];
 export type EagerIteratorHelper = (typeof EAGER_ITERATOR_HELPERS)[number];
 /** (#8121) %IteratorPrototype%'s methods (§27.1.4.2-13); each takes one argument but `toArray`. */
 export const ITERATOR_HELPERS: readonly Member[] = [...EAGER_ITERATOR_HELPERS, ...LAZY_ITERATOR_HELPERS]

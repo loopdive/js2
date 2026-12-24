@@ -73,17 +73,20 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
     string,
     { readonly liftedUnitId: IrUnitId; readonly shapeId: string; readonly captures: readonly IrValueId[] }
   >();
-  const anchor = demands.program.inventory.sources.find((source) => source.kind === "entry");
-  if (!anchor) invalid("missing source anchor");
-  const key = `native-source-closures:${JSON.stringify(anchor.id)}`;
-  const scalar = (type: IrType, unitId: IrUnitId, role: string): void => {
+  const key = "native-source-closures";
+  const scalar = (
+    type: IrType,
+    unitId: IrUnitId,
+    role: "closure parameter" | "closure result" | "closure capture",
+  ): void => {
     if (type.kind === "val" && !type.typeRef && type.val.kind !== "ref" && type.val.kind !== "ref_null") return;
     if (type.kind === "extern" || type.kind === "string" || nativeRefCellScalarInner(type)) return;
-    if (type.kind === "callable") {
+    // A callable is carried by externref everywhere. (#8342) A closure is carried by the source wrapper root, which
+    // only a capture field can hold: a signature declares its parameters and results before the root is issued.
+    if (type.kind === "callable" || type.kind === "closure") {
       signature(type.signature, unitId);
-      return;
+      if (type.kind === "callable" || role === "closure capture") return;
     }
-    if (type.kind === "closure") signature(type.signature, unitId);
     if (
       type.kind === "vec" &&
       !type.layout &&
@@ -210,14 +213,13 @@ export function planNativeSourceClosureRequirements(
   const demands = collectNativeStringValueDemands(program, projection);
   const data = calculate(demands);
   if (!data.signatures.length && !data.refCells.length && !data.refCellAllocations.length) {
-    const needsArgumentCount = demands.occurrences.some(({ bufferIndex, instruction }) => {
+    // (#8591) A program without a closure of its own may still call through the dispatcher, which throws its TypeError.
+    const invokes = demands.occurrences.some(({ bufferIndex, instruction }) => {
       if (demands.buffers[bufferIndex]!.view !== "projection" || instruction.kind !== "call") return false;
       const binding = instruction.target.binding;
-      if (binding.kind !== "intrinsic") return false;
-      const kind = closureInvocationKind(binding.symbol);
-      return kind === "arguments-length" || kind === "publish-argc" || kind === "publish-extras";
+      return binding.kind === "intrinsic" && closureInvocationKind(binding.symbol) !== undefined;
     });
-    if (!needsArgumentCount) return undefined;
+    if (!invokes) return undefined;
   }
   return Object.freeze({ ...freezePreparedIrRuntimeValue(data), demands });
 }

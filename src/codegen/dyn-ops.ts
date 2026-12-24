@@ -38,6 +38,7 @@ import {
   IR_DYN_METHOD_CALL_1_FN,
   IR_DYN_STRING_REPLACE_FN,
 } from "../shared/contracts/dynamic-call-helpers.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 export type IrDynamicRuntimeNeed =
   | "add"
@@ -406,8 +407,8 @@ function ensureDynamicStringReplace(ctx: CodegenContext, carrier: ValType): void
   const regexpInstrs: Instr[] = [
     { op: "i32.const", value: compiledRegExp.flags },
     { op: "i32.const", value: compiledRegExp.nGroups },
-    ...regExpI32ArrayInstrs(regexI32ArrayType(ctx), compiledRegExp.prog),
-    ...regExpI32ArrayInstrs(regexI32ArrayType(ctx), compiledRegExp.classTable),
+    ...neutralToGc(regExpI32ArrayInstrs(regexI32ArrayType(ctx), compiledRegExp.prog)),
+    ...neutralToGc(regExpI32ArrayInstrs(regexI32ArrayType(ctx), compiledRegExp.classTable)),
     ...nativeStringLiteralInstrs(ctx, "_"),
     { op: "i32.const", value: compiledRegExp.nScratch },
     { op: "f64.const", value: 0 },

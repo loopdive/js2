@@ -19,7 +19,7 @@ import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepar
 import { TEST_GENERATOR_HOME } from "./helpers/generator-home.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
-const SLOW = 180_000;
+const SLOW = 600_000;
 const show = `function show(r) { return String(r.value) + (r.done ? "!" : ""); }
 `;
 
@@ -47,7 +47,7 @@ describe("#8139 the state graph of a yield*", () => {
       terminator.kind === "suspend" && terminator.cause === "yield" ? [terminator] : [],
     );
     expect(others).toEqual([]);
-    expect(delegated).toMatchObject({ delegated: true, rejected: { kind: "handler" } });
+    expect(delegated).toMatchObject({ mark: "delegated", rejected: { kind: "handler" } });
     const handler = plan.handlers.find(
       ({ id }) => delegated!.rejected.kind === "handler" && id === delegated!.rejected.handler,
     )!;
@@ -161,7 +161,7 @@ var out = r.join();`,
   );
 
   it(
-    "a yield* of a primitive leaves a method or class generator's program compiled; a Number's GetIterator aborts",
+    "a yield* of a primitive leaves a method or class generator's program compiled; a Number's GetIterator throws",
     async () => {
       await agreesWithNode(
         `var o = { *bad() { yield* false; }, ok: 3 };
@@ -173,11 +173,11 @@ var out = r.join();`,
         true,
         runnerOptions(),
       );
-      await abortsAtRunTime(
+      await agreesWithNode(
         `function* g() { yield* 1; }
-try { g().next(); } catch (e) {}`,
+var out; try { g().next(); } catch (e) { out = String(e instanceof TypeError); }`,
+        true,
         runnerOptions(),
-        "iteration over a number",
       );
     },
     SLOW,

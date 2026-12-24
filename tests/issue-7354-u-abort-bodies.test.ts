@@ -3,8 +3,8 @@
 // #7354 U — abort bodies (src/ir/control-flow/abort-bodies.ts) through the strict Prepared entry, which switches the policy on.
 // A function whose body the path cannot lower gets the run-time abort as its body: a program that never enters it
 // gives node's answer (checked twice: node's answer returns, a wrong one throws), a program that enters it traps in
-// that function, uncatchably, and the entry's table names it with its refusal. Top-level code, async functions and
-// generators still refuse at compile time, by the same text as without the policy.
+// that function, uncatchably, and the entry's table names it with its refusal. Top-level code still refuses at compile
+// time, by the same text as without the policy.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   abortBodies,
@@ -75,10 +75,7 @@ describe("#7354 U — a function never entered: node's answer", () => {
       "`instanceof` with it on the right (no call)",
       `function G(){ this.r = ${UNLOWERABLE}; } function t(v){ return v instanceof G; } var out = String(t({}));`,
     ],
-    [
-      "a legalization refusal (JSON.stringify of a dynamic value)",
-      "function g(v){ return JSON.stringify(v); } var out = typeof g;",
-    ],
+    ["a legalization refusal (dynamic code)", "function g(v){ return Function(v); } var out = typeof g;"],
     [
       "strict code",
       `'use strict'; function g(){ return ${UNLOWERABLE}; } var f = function(){ return ${UNLOWERABLE}; };` +
@@ -128,6 +125,7 @@ describe("#7354 U — the table", () => {
 describe("#7354 U — a function entered: the abort, which no catch or finally sees", () => {
   it.each([
     ["called at top level", `function g(){ return ${UNLOWERABLE}; } g();`, "g"],
+    ["(#8330) an async function, called at top level", `async function g(){ return ${UNLOWERABLE}; } g();`, "g"],
     ["hoisted, called before the declaration", `g(); function g(){ return ${UNLOWERABLE}; }`, "g"],
     ["inside try/catch", `function g(){ return ${UNLOWERABLE}; } var c = 0; try { g(); } catch (e) { c = 1; }`, "g"],
     [
@@ -156,13 +154,13 @@ describe("#7354 U — a function entered: the abort, which no catch or finally s
     [
       "as a ToPrimitive method",
       `var o = { toString: function(){ return ${UNLOWERABLE}; } }; var s = "" + o;`,
-      "<module-init>__closure_0",
+      "<module-init>__closure_1",
     ],
     ["strict code", `'use strict'; function g(){ return ${UNLOWERABLE}; } g();`, "g"],
-    ["a legalization refusal", "function g(v){ return JSON.stringify(v); } g({});", "g"],
+    ["a legalization refusal", "function g(v){ return Function(v); } g({});", "g"],
     [
       "each of two aborted functions in its own body",
-      `function a(){ return ${UNLOWERABLE}; } function b(v){ return JSON.stringify(v); } try { b({}); } catch (e) {} a();`,
+      `function a(){ return ${UNLOWERABLE}; } function b(v){ return Function(v); } try { b({}); } catch (e) {} a();`,
       "b",
     ],
     [
@@ -182,8 +180,11 @@ describe("#7354 U — what still refuses at compile time, by the same text", () 
       `var x = 0, y; if (x) { y = ${UNLOWERABLE}; } var out = typeof y;`,
       REGEXP_REFUSAL("<module-init>"),
     ],
-    ["a generator", `function* g(){ yield ${UNLOWERABLE}; }`, "complete synchronous numeric or Boolean function"],
-    ["an async function", `async function a(){ return ${UNLOWERABLE}; }`, "complete synchronous numeric or Boolean"],
+    [
+      "a generator in a script without top-level code",
+      `function* g(){ yield ${UNLOWERABLE}; }`,
+      "function declaration 'g' read as a value is in a script that runs no top-level code",
+    ],
     ["an early error in a function body", `function g(){ "use strict"; var eval = 1; }`, "'eval' in strict mode"],
   ])("%s", async (_label, source, text) => {
     const withAbortBodies = await compile(source, preparedOptions());

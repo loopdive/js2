@@ -46,7 +46,11 @@ Measured on 3cdc3d84 (2026-12-19):
    `src/experimental/` (lead decision: keep, do not delete). Unwired native building blocks stay in their layers.
 4. [#8181](./8181-ir-topic-subdirectories.md): 202 flat `src/ir` files move into 17 topic sub-directories; the entry
    points and the 38 re-export files stay at the top.
-5. Split `from-ast.ts`, `lowerIrFunctionBody` and `IrFunctionBuilder` by concern.
+5. Split the three largest units by concern.
+   - a. `from-ast.ts` (#8182, prepared; waits until the open PRs that edit the file have landed).
+   - b. [#8447](./8447-split-lower-ir-function-body-into-instruction-families.md): `lowerIrFunctionBody` hands its
+     instruction arms to family modules under `src/ir/lowering/`.
+   - c. `IrFunctionBuilder`.
 
 Children 2–5 get their own issue when they start. Each is a move or a split without a behaviour change: the proof
 is byte identity of the Prepared proving programs (`scripts/prepared-byte-identity.mts`) on base and head.

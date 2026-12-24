@@ -10,6 +10,7 @@ import type { RealmMethod as Member } from "./realm-method.js";
 
 const CAPABILITY = ["NewPromiseCapability", "Call"];
 const COMBINATOR = [...CAPABILITY, "GetPromiseResolve", "GetIterator", "IteratorStep", "Invoke"];
+const KEYED = [...CAPABILITY, "GetPromiseResolve", "OwnPropertyKeys", "GetOwnProperty", "Get", "Invoke"];
 
 const STATICS: readonly Member[] = [
   ["all", 1, COMBINATOR],
@@ -20,6 +21,8 @@ const STATICS: readonly Member[] = [
   ["resolve", 1, ["PromiseResolve"]],
   ["try", 1, CAPABILITY],
   ["withResolvers", 0, ["NewPromiseCapability"]],
+  ["allKeyed", 1, KEYED],
+  ["allSettledKeyed", 1, KEYED],
 ];
 
 const METHODS: readonly Member[] = [
@@ -43,8 +46,22 @@ export const PROMISE_FAMILY = Object.freeze([
  */
 export const NATIVE_PROMISE_METHODS = Object.freeze(["catch", "finally", "then"] as const);
 
-/** (#8091) The statics the Prepared path answers (`dynamic-promise-statics.ts`), (#8096) `any` among them. */
-export const NATIVE_PROMISE_STATICS = Object.freeze(["all", "allSettled", "any", "race", "reject", "resolve"] as const);
+/**
+ * (#8091) The statics the Prepared path answers (`dynamic-promise-statics.ts`), (#8096) `any`, (#8420) `try`, (#8586)
+ * `withResolvers` and the await-dictionary proposal's `allKeyed` and `allSettledKeyed` too.
+ */
+export const NATIVE_PROMISE_STATICS = Object.freeze([
+  "all",
+  "allKeyed",
+  "allSettled",
+  "allSettledKeyed",
+  "any",
+  "race",
+  "reject",
+  "resolve",
+  "try",
+  "withResolvers",
+] as const);
 
 /**
  * (#8071) The anonymous built-ins §27.2 creates, each with its `length`: no property reaches them; each function the
@@ -68,6 +85,44 @@ export const PROMISE_ABSTRACT_FUNCTIONS = Object.freeze({
   thrower: { id: "%PromiseThrowerFunctions%", length: 0 },
 } as const);
 export type PromiseAbstractFunction = keyof typeof PROMISE_ABSTRACT_FUNCTIONS;
+
+/**
+ * (#8333) Await's closures (§27.7.5.3 steps 3-6), anonymous built-ins as {@link PROMISE_ABSTRACT_FUNCTIONS}: bound over
+ * the coroutine they resume and its promise's resolving functions (`dynamic-async-functions.ts`). Rows of their own,
+ * which only a program with an async function holds.
+ */
+export const AWAIT_FUNCTIONS = Object.freeze({
+  awaitFulfilled: { id: "%AwaitFulfilledFunctions%", length: 1 },
+  awaitRejected: { id: "%AwaitRejectedFunctions%", length: 1 },
+} as const);
+/** The combinators over an iterable (§27.2.4.1-3, §27.2.4.5). */
+export const ITERATING_COMBINATORS = Object.freeze(["all", "allSettled", "any", "race"] as const);
+/** The await-dictionary proposal's combinators over an object's own properties. */
+export const KEYED_COMBINATORS = Object.freeze(["allKeyed", "allSettledKeyed"] as const);
+/**
+ * (#8586) Their element functions (PerformPromiseAllKeyed's closures), as {@link PROMISE_ABSTRACT_FUNCTIONS}'. Rows of
+ * their own, which only a program that names one of {@link KEYED_COMBINATORS} holds.
+ */
+export const KEYED_ELEMENT_FUNCTIONS = Object.freeze({
+  allKeyedResolveElement: { id: "%PromiseAllKeyedResolveElementFunctions%", length: 1 },
+  allSettledKeyedResolveElement: { id: "%PromiseAllSettledKeyedResolveElementFunctions%", length: 1 },
+  allSettledKeyedRejectElement: { id: "%PromiseAllSettledKeyedRejectElementFunctions%", length: 1 },
+} as const);
+/**
+ * (#8386) The drivers of an async generator's request queue (§27.6.3), anonymous built-ins as {@link AWAIT_FUNCTIONS}
+ * over the generator's record (`dynamic-async-generators.ts`), which only a program with an async generator holds.
+ */
+export const ASYNC_GENERATOR_FUNCTIONS = Object.freeze({
+  resume: { id: "%AsyncGeneratorResumeFunctions%", length: 1 },
+  settle: { id: "%AsyncGeneratorSettleFunctions%", length: 1 },
+  serve: { id: "%AsyncGeneratorServeFunctions%", length: 0 },
+} as const);
+/** An anonymous built-in the realm creates bound functions of. */
+export type AbstractFunction =
+  | (typeof PROMISE_ABSTRACT_FUNCTIONS)[PromiseAbstractFunction]
+  | (typeof AWAIT_FUNCTIONS)[keyof typeof AWAIT_FUNCTIONS]
+  | (typeof KEYED_ELEMENT_FUNCTIONS)[keyof typeof KEYED_ELEMENT_FUNCTIONS]
+  | (typeof ASYNC_GENERATOR_FUNCTIONS)[keyof typeof ASYNC_GENERATOR_FUNCTIONS];
 
 /** (#8071) [[PromiseState]] as the realm stores it, and the state a value that is no promise reads as. */
 export const PROMISE_STATE = Object.freeze({ pending: 0, fulfilled: 1, rejected: 2, none: -1 } as const);
