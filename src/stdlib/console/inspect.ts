@@ -47,7 +47,7 @@ function propertyValue(printer: Printer, descriptor: PropertyDescriptor, level: 
 }
 
 function keyText(key: PropertyKey, isShown: boolean): string {
-  if (typeof key === "symbol") return `[${escapeText(String(key), 39)}]`;
+  if (typeof key === "symbol") return escapeText(String(key), 39);
   const name = String(key);
   if (!isShown) return `[${name}]`;
   if (name === "__proto__") return "['__proto__']";
