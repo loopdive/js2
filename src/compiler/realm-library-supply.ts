@@ -29,13 +29,13 @@ export function demandedLibraries(
   return supplies.filter(({ library }) => namesLibrary(checker, entryFile, texts, scriptGoal, library));
 }
 
-/** `files` with the libraries' sources. */
+/** `files` with the libraries' sources, whose types are checked where they are written. */
 export const withLibrarySources = (
   files: Record<string, string>,
   supplies: readonly RealmLibrarySupply[],
 ): Record<string, string> => ({
   ...files,
-  ...Object.fromEntries(supplies.map(({ library, text }) => [libraryFileName(library), text])),
+  ...Object.fromEntries(supplies.map(({ library, text }) => [libraryFileName(library), `// @ts-nocheck\n${text}`])),
 });
 
 /** Tell the front end which of `sources` are libraries'. */

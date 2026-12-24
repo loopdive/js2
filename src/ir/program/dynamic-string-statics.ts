@@ -19,6 +19,7 @@ import { rangeErrorAnswer, realmCall } from "./dynamic-realm-calls.js";
 import { I32 } from "./dynamic-value-chains.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
 import { F64, booleanOf, carried, numberConst, numberOf, statementIf } from "./dynamic-value-types.js";
+import { LEADING_SURROGATE, SUPPLEMENTARY, SURROGATE_COUNT, TRAILING_SURROGATE } from "./string-operands.js";
 
 /** The statics a value of `program` may be: those its source names, where it reads the String constructor. */
 const heldStringStatics = (program: LegalizationProgram): readonly NativeStringStatic[] =>
@@ -56,9 +57,6 @@ function charCodeUnits(count: IrValueId, buffer: IrValueId): Units {
 }
 
 const LAST_CODE_POINT = 0x10ffff;
-const FIRST_SUPPLEMENTARY = 0x10000;
-const SURROGATE_SPAN = 0x400;
-const [LEAD_BASE, TRAIL_BASE] = [0xd800, 0xdc00];
 
 /**
  * §22.1.2.2 steps 2.b-d: a RangeError unless the Number is an integral code point, else UTF16EncodeCodePoint of it
@@ -96,10 +94,10 @@ function codePointUnits(b: ObjectStaticBuilders, instr: Call, count: IrValueId, 
       numberConst(0, zero),
       numberConst(1, one),
       numberConst(LAST_CODE_POINT, last),
-      numberConst(FIRST_SUPPLEMENTARY, first),
-      numberConst(SURROGATE_SPAN, span),
-      numberConst(LEAD_BASE, leadBase),
-      numberConst(TRAIL_BASE, trailBase),
+      numberConst(SUPPLEMENTARY, first),
+      numberConst(SURROGATE_COUNT, span),
+      numberConst(LEADING_SURROGATE, leadBase),
+      numberConst(TRAILING_SURROGATE, trailBase),
       writeSlot(position, zero),
     ],
     store: (numeric) => {

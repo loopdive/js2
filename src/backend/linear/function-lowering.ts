@@ -7,12 +7,11 @@ import type { BlockType, Instr, LocalDef, TryTableCatch, ValType } from "../../w
 import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { Loop, NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
-import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
 import type { AllocatingCode } from "./allocating-code.js";
 import { withNull } from "./declared-types.js";
 import { call, get, I32, i64, op, set, when } from "./emit.js";
 import { liveAtLoops } from "./live-variables.js";
-import { LocalFacts, outcomeOf, type State } from "./local-facts.js";
+import { type Known, LocalFacts, outcomeOf, type State } from "./local-facts.js";
 import type { PassLocals } from "./memory-regions.js";
 import {
   type CoreKind,
@@ -27,6 +26,7 @@ import { canonicalNan, hostNumber } from "./value-code.js";
 export interface LoweredGlobal {
   readonly type: ValType;
   readonly mutable: boolean;
+  readonly known?: Known;
   /** Reads the global; an immutable one is its value. */
   readonly read: Instr;
   readonly index: number;
@@ -101,10 +101,13 @@ class FunctionLowering implements FunctionLocals {
     const { signature, locals, exported } = this.#fn;
     const parameters = signature.params.length;
     const body = this.#sequence(this.#fn.body, signature.results);
-    // A variable starts as null, and the null `JSValue` is not zero.
-    const nulls = locals.flatMap(({ type }, index) =>
-      types.isValue(type) ? [i64(JS_NULL), set(parameters + index)] : [],
-    );
+    // Wasm initializes locals to zero. Only the public encoding needs explicit nulls.
+    const nulls =
+      types.encoding.nil === 0n
+        ? []
+        : locals.flatMap(({ type }, index) =>
+            types.isValue(type) ? [i64(types.encoding.nil), set(parameters + index)] : [],
+          );
     const numbers = signature.params.flatMap(({ kind }, index) =>
       exported && kind === "f64" ? hostNumber(index) : [],
     );
@@ -227,9 +230,15 @@ class FunctionLowering implements FunctionLocals {
 
   /** The two instructions that can yield any NaN yield one that no `JSValue` is. */
   #numeric(instr: PlainInstr): Instr[] {
-    if (instr.op === "f64.reinterpret_i64") return [...canonicalNan(this.scratch("i64")), instr];
+    if (instr.op === "f64.reinterpret_i64")
+      return [...canonicalNan(this.#module.types.encoding, this.scratch("i64")), instr];
     if (instr.op !== "f64.promote_f32") return [instr];
-    return [instr, op("i64.reinterpret_f64"), ...canonicalNan(this.scratch("i64")), op("f64.reinterpret_i64")];
+    return [
+      instr,
+      op("i64.reinterpret_f64"),
+      ...canonicalNan(this.#module.types.encoding, this.scratch("i64")),
+      op("f64.reinterpret_i64"),
+    ];
   }
 
   #plain(instr: PlainInstr, stack: OperandStack): boolean {
@@ -262,9 +271,9 @@ class FunctionLowering implements FunctionLocals {
         return true;
       }
       case "global.get": {
-        const { read, type } = this.#module.global(instr.index);
+        const { read, type, known } = this.#module.global(instr.index);
         stack.emit([read]);
-        stack.push(type);
+        stack.push(type, { known });
         return true;
       }
       case "global.set": {

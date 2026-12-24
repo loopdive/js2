@@ -1113,10 +1113,10 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
     if (keys.length === 0) return [];
     return [{ object: id, keys, blocking: blocking.length }];
   });
-  if (!values.has(ERROR_ID)) return { anyReceiver: [], boundFunction: [], objects };
+  if (!values.has(ERROR_ID)) return { error: [], boundFunction: [], objects };
   return {
     // (#8686) V8 gives every error an own `stack`: a key the realm answers only where it holds Error.prototype's.
-    anyReceiver: values.has(ERROR_STACK_GETTER_ID) ? [] : [ERROR_STACK],
+    error: values.has(ERROR_STACK_GETTER_ID) ? [] : [ERROR_STACK],
     boundFunction: [...V8_ERROR_KEYS],
     objects,
   };
