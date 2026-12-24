@@ -5,8 +5,9 @@
  */
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { elementAt, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { lengthOfArrayLike } from "./dynamic-array-like.js";
 import { indexLoop } from "./dynamic-index-loop.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -28,7 +29,7 @@ export function forEachKey(
     numberConst(0, zero),
     ...indexLoop(b, name, zero, length, (index) => {
       const key = b.fresh();
-      return [...elementAt(b, keys, index, key), ...visit(key)];
+      return [...getIndex(b, keys, index, key), ...visit(key)];
     }),
   ];
 }

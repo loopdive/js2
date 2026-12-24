@@ -82,13 +82,14 @@ var out = before + typeof createdLater + createdLater + (key in g) + delete g[ke
 );
 
 it(
-  "the realm holds no BigInt TypedArray constructor",
+  "the realm holds the BigInt TypedArray constructors, and no Float16Array",
   async () => {
     const source = `${OPEN_WORLD}
-var big = [];
-if (typeof BigInt64Array !== "undefined") big.push(BigInt64Array);
-if (typeof BigUint64Array !== "undefined") big.push(BigUint64Array);
-if (big.length !== 0) throw 1;`;
+var held = [];
+if (typeof BigInt64Array !== "undefined") held.push(BigInt64Array);
+if (typeof BigUint64Array !== "undefined") held.push(BigUint64Array);
+if (typeof Float16Array !== "undefined") held.push(Float16Array);
+if (held.length !== 2) throw 1;`;
     expect(await runPrepared(source, runnerOptions())).toBe("returned");
   },
   SLOW,

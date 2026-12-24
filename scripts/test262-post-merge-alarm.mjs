@@ -37,11 +37,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { prNumbersFromCommitSubjects } from "./auto-park-merge-group-failure.mjs";
+import { COORDINATION_PR } from "./lib/coordination-pr.mjs";
 import { COMPLETED_RULE_SHA, readWatch } from "./lib/test262-timeout-watch.mjs";
 
 // Same default as auto-park; CI sets GH_REPO.
 const REPO = process.env.GH_REPO || "loopdive/js2wasm";
-const COORDINATION_PR = 7526;
 export const LABEL = "post-merge-regression";
 export const UNATTRIBUTED_LABEL = "post-merge-regression-unattributed";
 const REVERT_WINDOW_HOURS = 24;

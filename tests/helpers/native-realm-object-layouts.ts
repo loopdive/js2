@@ -174,7 +174,7 @@ export function realmSourceFixture(displaced = false, decoded = false) {
     target: "standalone",
   });
   const vectors = reserveNativeVectorTypes(f.tx, vectorPlan),
-    // `makeCaptured`'s closure shares its numeric parameter in a cell (`sharesCell`).
+    // `makeCaptured`'s closure shares its numeric parameter in a cell (`sharedStorage`).
     carriers = { vectors, vectorPlan, realmState: f.pack, refCells: reserveNativeRefCells(f.tx, requirements) };
   const source = beginNativeSourceClosureEmission(f.tx, requirements, carriers);
   return { ...f, program, projection, requirements, vectorPlan, vectors, carriers, source };
@@ -255,7 +255,7 @@ export function realmSourceRuntime(displaced = false, decoded = false) {
   };
   for (const [id, slot] of slots) {
     const fn = f.projection.prepared.functions.find((row) => row.unitId === id)!;
-    fillPreparedPrimaryUnit(tx, fn, slot, signatures.get(id)!, resolver, "wasmgc", source);
+    fillPreparedPrimaryUnit(tx, fn, slot, signatures.get(id)!, resolver, source);
   }
   tx.fillFunction(initFunction, { locals: [], body: [] });
   const binding = source.types.closures.signatures[0]!.binding;

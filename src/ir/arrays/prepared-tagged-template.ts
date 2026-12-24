@@ -5,7 +5,7 @@ import { irRuntimeFuncRef, irIntrinsicFuncRef } from "../callable-bindings.js";
 import {
   callNativeMemberWithValues,
   functionObjectDynamicValue,
-  nativeClosureWithValues,
+  callFunctionObject,
   type FunctionObjectLoweringHost,
 } from "../functions/function-object-lowering.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
@@ -41,10 +41,11 @@ export function lowerPreparedTemplate(
   const substitutions = ts.isTemplateExpression(t) ? t.templateSpans.map((span) => span.expression) : [];
   const boxed = (e: ts.Expression) => functionObjectDynamicValue(host.lowerExpression(e), e, host);
   const string = (s: string) => b.emitCoerceToExternref(b.emitStringConst(s));
+  const number = (value: number) => b.emitConst({ kind: "f64", value }, irVal({ kind: "f64" }));
   const array = (values: (string | undefined)[]) => {
-    const length = b.emitConst({ kind: "f64", value: values.length }, irVal({ kind: "f64" }));
+    const length = number(values.length);
     const entries = values.flatMap((s, i) => [
-      string(String(i)),
+      number(i),
       s === undefined ? b.emitCoerceToExternref(b.emitDynUndefined()) : string(s),
     ]);
     return b.emitCoerceToExternref(
@@ -67,5 +68,5 @@ export function lowerPreparedTemplate(
     return [cooked, ...substitutions.map((s) => b.emitCoerceToExternref(boxed(s)))];
   };
   if (ts.isPropertyAccessExpression(tag)) return callNativeMemberWithValues(b, boxed(tag.expression), tag, args);
-  return nativeClosureWithValues(b, boxed(tag), b.emitDynUndefined(), args());
+  return callFunctionObject(b, boxed(tag), b.emitDynUndefined(), args());
 }

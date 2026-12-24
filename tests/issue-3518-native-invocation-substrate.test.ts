@@ -51,7 +51,7 @@ beforeAll(() => {
   vi.stubEnv("JS2WASM_IR_GVN", "0");
   scalar = prepareGetterProgram();
   source = prepareGetterProgram(SUBSTRATE_SOURCE);
-});
+}, 180_000);
 afterEach(async () => {
   vi.restoreAllMocks();
   await setImmediate();

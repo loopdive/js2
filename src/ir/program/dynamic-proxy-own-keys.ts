@@ -5,8 +5,9 @@
  */
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { createDataElement, emptyArray, getIndex, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { emptyArray, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { indexLoop } from "./dynamic-index-loop.js";
+import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { InternalMethod } from "./dynamic-proxy.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
@@ -15,7 +16,8 @@ import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { forEachKey } from "./own-key-loop.js";
 import { ownKeyList, unlessStringObject } from "./own-property-guards.js";
-import { invariant, ordinaryTarget, ownDescriptor, unless } from "./proxy-target-checks.js";
+import { ownDescriptor, unlessDescriptorFlag } from "./dynamic-descriptor-objects.js";
+import { invariant, ordinaryTarget } from "./proxy-target-checks.js";
 
 const TRAP = "ownKeys";
 const PROPERTY_KEYS: readonly CarrierKind[] = ["string", "symbol"];
@@ -35,7 +37,7 @@ function answeredKeys(b: ObjectStaticBuilders, instr: IrInstr, answer: IrValueId
           ...b.anyKind(instr, PROPERTY_KEYS, key, isKey),
           statementIf(
             isKey,
-            createDataElement(b, r, index, key),
+            [createIndex(r, index, key)],
             typeErrorAnswer(b, instr, `'${TRAP}' on proxy: an element is not a valid property name`, b.fresh()),
           ),
         ];
@@ -89,7 +91,7 @@ function checkAgainstTarget(
     const [present, descriptor, missing] = [b.fresh(), b.fresh(), b.fresh()];
     const required: Arm = (r) => [
       realmCall("js.object.own-descriptor", [target, key], descriptor),
-      ...unless(b, instr, descriptor, "configurable", holds, r),
+      ...unlessDescriptorFlag(b, instr, descriptor, "configurable", holds, r),
     ];
     return [
       realmCall("js.object.has", [seen, key], present),

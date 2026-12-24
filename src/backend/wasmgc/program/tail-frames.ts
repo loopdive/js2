@@ -8,10 +8,11 @@
  * sets its callee's, and an export starts clean (`cleanEntries`). It runs after every pass that moves or matches a
  * `call`.
  */
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
-import { replaceTailCalls, type TailCall } from "../../../wasm/model/tail-calls.js";
+import { replaceTailCalls, type TailCall as TailCallOf } from "../../../wasm/model/tail-calls.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { sameValTypes } from "../../../wasm/physical/function-types.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -20,12 +21,13 @@ import { cleanEntries } from "./clean-entries.js";
 import { freeName } from "./function-names.js";
 import { invocationExpression } from "./invocation-scope.js";
 
-type Module = PhysicalModuleStorage & { invocationContext?: InvocationContextSlots };
+type TailCall = TailCallOf<NeutralInstr>;
+type Module = PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots };
 
 export function replaceTailFrames<M extends Module>(mod: M): M {
   const sources = new Set([...mod.functions.keys()].filter((f) => returnsProperly(mod.functions[f]!.body)));
   if (sources.size === 0) return mod;
-  const functions: WasmFunction[] = [...mod.functions];
+  const functions: WasmFunction<NeutralInstr>[] = [...mod.functions];
   const signatures = indexPhysicalTypes(mod.types).entries;
   const results = (typeIdx: number): readonly ValType[] => {
     const { definition } = signatures[typeIdx]!;
@@ -57,12 +59,12 @@ export function replaceTailFrames<M extends Module>(mod: M): M {
     };
     return index;
   };
-  const replacement = (fn: WasmFunction, call: TailCall): Instr | undefined => {
+  const replacement = (fn: WasmFunction<NeutralInstr>, call: TailCall): NeutralInstr | undefined => {
     const own = results(fn.typeIdx);
     // An open module keeps its extern carrier, which Wasmtime 47 lost across `return_call` (codegen/ir-tail-call.ts).
     if (own.some((type) => type.kind === "externref")) return undefined;
     const fits = (typeIdx: number) => sameValTypes(results(typeIdx), own);
-    if (call.op === "call_ref") return fits(call.typeIdx) ? { ...call, op: "return_call_ref" } : undefined;
+    if (call.op === "function.call") return fits(call.type) ? { op: "function.tail_call", type: call.type } : undefined;
     const callee = physicalFunctionIndex(mod, call.funcIdx);
     if (!fits(mod.functions[callee]!.typeIdx)) return undefined;
     return { op: "return_call", funcIdx: entry(callee, call.funcIdx) };
@@ -97,7 +99,7 @@ export function replaceTailFrames<M extends Module>(mod: M): M {
   return tailForms.size > 0 ? cleanEntries(complete, slots!) : complete;
 }
 
-function returnsProperly(body: Instr[]): boolean {
+function returnsProperly(body: NeutralInstr[]): boolean {
   let proper = false;
   walkInstructionDag(body, (op) => {
     if (op.op === "return" && op.properTail) proper = true;

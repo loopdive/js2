@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-import { addBumpAllocator } from "../src/backend/linear/bump-allocator.js";
+import { BumpAllocator } from "../src/backend/linear/bump-allocator.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule } from "../src/ir/types.js";
 
@@ -11,12 +11,12 @@ interface Heap {
 
 function instantiate(firstFree: number, maxPages?: number): Heap {
   const module = createEmptyModule();
-  const allocate = addBumpAllocator(
+  const { allocate } = new BumpAllocator(
     {
-      addFunction(name, type, locals, body) {
-        const typeIdx = module.types.push(type) - 1;
+      helper(name, params, results, locals, body) {
+        const typeIdx = module.types.push({ kind: "func", params, results }) - 1;
         const declared = locals.map((local, index) => ({ name: `l${index}`, type: local }));
-        return module.functions.push({ name, typeIdx, locals: declared, body, exported: false }) - 1;
+        return module.functions.push({ name, typeIdx, locals: declared, body: body(), exported: false }) - 1;
       },
       addGlobal: (global) => module.globals.push(global) - 1,
     },

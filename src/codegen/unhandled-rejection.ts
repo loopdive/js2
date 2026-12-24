@@ -34,6 +34,7 @@ import type { CodegenContext } from "./context/types.js";
 import { addFuncType } from "./registry/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { getOrInitState, type AsyncSchedulerState, type CodegenContextWithScheduler } from "./async-scheduler.js";
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /**
  * (#2958) Idempotently register the unhandled-rejection tracking substrate:
@@ -150,7 +151,7 @@ export function ensureUnhandledRejectionTracking(ctx: CodegenContext): void {
  * tracking is inactive (non-wasi). The value is consumed (not left on stack).
  */
 export function buildNoteUnhandledRejection(state: AsyncSchedulerState, promiseOnStack: Instr[]): Instr[] {
-  return buildUnhandledRejectionInstructions(state, promiseOnStack);
+  return neutralToGc(buildUnhandledRejectionInstructions(state, gcFragment(promiseOnStack)));
 }
 
 /**

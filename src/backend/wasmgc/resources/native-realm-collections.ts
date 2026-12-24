@@ -8,11 +8,13 @@
  */
 import { builtinFailure } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type { BuiltinFunctionBodyOperands } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { buildKeyHashDefinition, type KeyHashOperands } from "../../../runtime/wasmgc/values/key-hash-body.js";
 import {
   buildCollectionClear,
   buildCollectionCreate,
   buildCollectionEntry,
   buildCollectionFind,
+  buildCollectionIndexAdd,
   buildCollectionNext,
   buildCollectionPut,
   buildCollectionRemove,
@@ -27,11 +29,11 @@ import {
 } from "../../../shared/contracts/keyed-collections.js";
 import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import { COLLECTION_CARRIED } from "../../../shared/contracts/weak-holders.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
-import { reserveSlotCarrier } from "./native-slot-carriers.js";
+import { optionalFieldIndex, reserveSlotCarrier } from "./native-slot-carriers.js";
 
 const EXT = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -53,28 +55,69 @@ export function reserveNativeRealmCollections(
   sized: readonly KeyedCollection[],
 ) {
   const entries = { kind: "ref", typeIdx: vector.typeIndex } as const;
+  const index = tx.reserveType(`${key}:index`, {
+    kind: "array",
+    name: "$CollectionIndex",
+    element: I32,
+    mutable: true,
+  });
   const carrier = reserveSlotCarrier(tx, key, "$RealmCollection", object, [
     { name: "[[Keys]]", type: entries, mutable: false },
     { name: "[[Values]]", type: entries, mutable: false },
-    { name: "[[Size]]", type: { kind: "i32" }, mutable: true },
+    { name: "[[Size]]", type: I32, mutable: true },
+    { name: "first", type: I32, mutable: true },
+    { name: "index", type: { kind: "ref_null", typeIdx: index.typeIndex }, mutable: true },
+    { name: "filled", type: I32, mutable: true },
+    { name: "whole", type: I32, mutable: true },
   ]);
+  const keyHash = tx.reserveFunction(`${key}:key-hash`, "__realm_key_hash", { params: [EXT, I32], results: [I32] });
+  const indexAdd = tx.reserveFunction(`${key}:index-add`, "__realm_collection_index_add", {
+    params: [EXT, I32, I32],
+    results: [I32],
+  });
+  const identities = tx.reserveGlobal(`${key}:identities`, `${key}:identities`, I32, true);
   const getters = sized.map(({ name }) => ({
     name,
     token: tx.reserveFunction(`${key}:${name}:size`, `__realm_${name}_size`, { params: [EXT], results: [EXT] }),
   }));
   return Object.freeze({
     carrier,
+    index,
+    keyHash,
+    indexAdd,
+    types: Object.freeze([index, carrier]),
+    globals: Object.freeze([identities]),
     algorithms: Object.freeze(
       Object.fromEntries(getters.map(({ name, token }) => [collectionSizeGetterId(name), token])),
     ),
-    functions: Object.freeze(getters.map(({ token }) => token)),
-    fill(kernel: BuiltinFunctionBodyOperands): void {
+    functions: Object.freeze([...getters.map(({ token }) => token), keyHash, indexAdd]),
+    fill(kernel: BuiltinFunctionBodyOperands, hashed: Omit<KeyHashOperands, "identityField" | "identities">): void {
+      tx.fillGlobal(identities, [{ op: "i32.const", value: 0 }]);
+      tx.fillFunction(
+        keyHash,
+        buildKeyHashDefinition({
+          ...hashed,
+          identityField: optionalFieldIndex(object, "identityHash"),
+          identities: tx.physicalIndex(identities),
+        }),
+      );
       const collectionTypeIdx = tx.physicalIndex(carrier);
+      const { firstSlot, vectorTypeIdx, vectorArrayTypeIdx } = kernel;
+      tx.fillFunction(
+        indexAdd,
+        buildCollectionIndexAdd({
+          collectionTypeIdx,
+          firstSlot,
+          vectorTypeIdx,
+          vectorArrayTypeIdx,
+          indexTypeIdx: index.typeIndex,
+        }),
+      );
       for (const { name, token } of getters)
         tx.fillFunction(
           token,
           buildCollectionSize(
-            { collectionTypeIdx, firstSlot: kernel.firstSlot },
+            { collectionTypeIdx, firstSlot },
             REALM_BRAND[name],
             kernel.boxNumber,
             builtinFailure(kernel),
@@ -87,8 +130,8 @@ export type NativeRealmCollections = ReturnType<typeof reserveNativeRealmCollect
 
 /** What the storage rows read of the source objects' dependencies. */
 export interface CollectionStorageDependencies {
-  /** Where the realm stores keyed collections: their carrier. */
-  readonly collections?: TypeReservation;
+  /** Where the realm stores keyed collections. */
+  readonly collections?: Pick<NativeRealmCollections, "carrier" | "index" | "keyHash" | "indexAdd">;
   readonly layouts: NativeObjectLayoutReservations;
   readonly kernel: NativeBuiltinFunctionReservations;
 }
@@ -100,7 +143,10 @@ function storageOperands(
   if (!collections) throw new Error("native realm collections: missing collection storage");
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   return {
-    collectionTypeIdx: tx.physicalIndex(collections),
+    collectionTypeIdx: tx.physicalIndex(collections.carrier),
+    indexTypeIdx: collections.index.typeIndex,
+    keyHash: collections.keyHash.handle,
+    indexAdd: collections.indexAdd.handle,
     firstSlot: d.firstSlot,
     objectTypeIdx: layouts.object.typeIndex,
     mapTypeIdx: layouts.propMap.typeIndex,
@@ -123,7 +169,7 @@ export const COLLECTION_STORAGE_ROWS = {
         COLLECTION_CARRIED.flatMap((name, selector) => {
           const prototype = objects.find(({ id }) => id === `%${name}.prototype%`);
           if (!prototype) return [];
-          const held: Instr[] = [
+          const held: NeutralInstr[] = [
             { op: "call", funcIdx: initializer },
             { op: "global.get", index: prototype.global },
           ];

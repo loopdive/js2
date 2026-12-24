@@ -8,6 +8,7 @@ import {
 } from "../compiler/realm-library-supply.js";
 import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
+import { numberParameters } from "../ir/functions/number-parameters.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import {
   multiFileScriptKind,
@@ -52,6 +53,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly projectResolutions?: ProjectModuleResolutions;
   /** (#8373) The realm libraries a single-source program that names one of their keys gets. */
   readonly realmLibraries?: readonly RealmLibrarySupply[];
+  /** (#8722) The sources have the Module goal by their metadata, even those that import and export nothing. */
+  readonly moduleGoal?: boolean;
 }
 export interface RequiredPreparedEmissionObservation {
   readonly schema: "test262-required-prepared-emission-v1";
@@ -519,6 +522,7 @@ function present(
       "strict compilation does not rewrite source with define substitutions",
       "strict compilation preserves exact source text",
     );
+  const standalone = preparedBackendTarget(profile.target) === "standalone";
   let libraries: readonly RealmLibrarySupply[] = [];
   const analyze = (graph: Record<string, string>) => {
     const ast = analyzeMultiSource(
@@ -529,10 +533,13 @@ function present(
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
         // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
-        jsDocIsComment: profile.target === "standalone",
-        requireIsOrdinary: profile.target === "standalone",
+        jsDocIsComment: standalone,
+        requireIsOrdinary: standalone,
+        // (#8886) An unannotated parameter is the dynamic value there, unless every call passes a number.
+        numberParameters: standalone ? numberParameters : undefined,
+        moduleGoal: options.moduleGoal,
         // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
-        platform: options.platform ?? (profile.target === "standalone" ? "none" : undefined),
+        platform: options.platform ?? (standalone ? "none" : undefined),
       },
       options.projectResolutions,
     );
@@ -543,8 +550,7 @@ function present(
   const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
   const maskComments =
     singleSource &&
-    profile.backend === "wasmgc" &&
-    profile.target === "standalone" &&
+    standalone &&
     scriptGoal &&
     !options.sourceMap &&
     multiFileScriptKind(normalizeMultiFileName(entryFile)) === ts.ScriptKind.JS;
@@ -562,8 +568,7 @@ function present(
   )!;
   // Module code is strict, so no direct eval in it runs as a sloppy Script, and a Script source beside a Module entry
   // is a program shape this path does not take; a text is a JavaScript root, which only an allowJs program holds.
-  const isolatedEval = singleSource && scriptGoal && profile.backend === "wasmgc" &&
-    profile.target === "standalone" && !options.standaloneScriptVarBindings;
+  const isolatedEval = singleSource && scriptGoal && standalone && !options.standaloneScriptVarBindings;
   const codeTexts =
     options.inferModuleStrictArguments === true || options.allowJs !== true
       ? []
@@ -645,8 +650,9 @@ function presentAnalyzed(
   );
   const suppliedText = (source: ts.SourceFile): string => supplied.get(normalizeMultiFileName(source.fileName))!;
   // The public single-source compiler always applies its parser-syntax gate,
-  // including allowJs. Multi-source calls retain their captured option policy.
-  const pipelineOptions = singleSource
+  // including allowJs. Multi-source calls retain their captured option policy, (#8722) except that a grammar error in
+  // a source that is a Module by its metadata is one.
+  const pipelineOptions = singleSource || options.moduleGoal === true
     ? (freezePreparedIrValue({ ...options, strictJsSyntax: true }) as Test262CompileOptions)
     : options;
   const errors: CompileError[] = [];

@@ -42,7 +42,7 @@ describe("#7354 L0c — function declarations inside functions", () => {
   });
 
   // A `let`/`const` is never hoisted with the functions (its TDZ would be lost: node throws a ReferenceError where an
-  // `undefined` cell would answer), and a block `let` never writes a hoisted `var` of the same name.
+  // `undefined` cell would answer).
   it.each([
     [
       "a declaration reading a let before its binding",
@@ -52,15 +52,15 @@ describe("#7354 L0c — function declarations inside functions", () => {
       "a declaration writing a let before its binding",
       "function t(){ function g(){ x = 5; } var r='no'; try { g(); } catch(e){ r='tdz'; } let x; return r; }\nvar out = t();",
     ],
-    [
-      "a block let shadowing a hoisted var",
-      "function t(){ var x='v'; if (true) { let x='a'; } function g(){ return x; } return g(); }\nvar out = t();",
-    ],
   ])("ends at the run-time abort for %s, never a wrong value", async (_label, source) => {
     await abortsAtRunTime(source, runnerOptions());
   });
 
   it.each([
+    [
+      "never writes a hoisted var from a block let of the same name",
+      "function t(){ var x='v'; if (true) { let x='a'; } function g(){ return x; } return g(); }\nvar out = t();",
+    ],
     [
       "initializes the parameter binding before the first statement",
       "function t(g) { function capture() { return g; } return capture()(); function g() { return 1; } function g() { return 2; } }\nvar out = String(t(9));",

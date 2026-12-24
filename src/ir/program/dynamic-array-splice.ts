@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { arrayLikeReceiver, deleteOrThrow, indexKey, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
+import { arrayLikeReceiver, deleteOrThrow, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
 import { setArguments } from "./dynamic-array-push.js";
 import { moveElement } from "./dynamic-array-shift.js";
 import { copyRange } from "./dynamic-array-slice.js";
@@ -153,10 +153,7 @@ function moveTail(
     const [from, to] = [b.fresh(), b.fresh()];
     return [sum(index, skip, from), sum(index, items, to), ...moveElement(b, METHOD, object, from, to)];
   };
-  const remove = (index: IrValueId): IrInstr[] => {
-    const key = b.fresh();
-    return [...indexKey(b, index, key), ...deleteOrThrow(b, METHOD, object, key)];
-  };
+  const remove = (index: IrValueId): IrInstr[] => deleteOrThrow(b, METHOD, object, index);
   return [
     numberConst(1, one),
     booleanOf("f64.lt", items, skip, closer),

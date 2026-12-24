@@ -10,7 +10,7 @@ import type { SelfHostedFuncDef } from "../frontend/builtins/contracts.js";
 import { VEC_ELEM_SET_PREFIX } from "../shared/contracts/vector-store-helper.js";
 import type { LibrarySignature, LibrarySource } from "../stdlib/library-function.js";
 import type { MathSourceFunction } from "../stdlib/math/index.js";
-import type { WasmFunction } from "../wasm/model/module-records.js";
+import type { NeutralFunction, NeutralInstr } from "../wasm/model/neutral-instructions.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import { createDerivedIrUnitId, createIrSourceId, type IrSyntheticUnitRole, type IrUnitId } from "./identity.js";
@@ -19,7 +19,7 @@ import { lowerIrFunctionToWasm } from "./lower.js";
 import { irVal, type IrFunction, type IrType } from "./nodes.js";
 import { IrInvariantError } from "./outcomes.js";
 import { deadCode } from "./passes/dead-code.js";
-import { forwardInt32Words } from "./passes/forward-int32-words.js";
+import { narrowIntegers } from "./passes/narrow-integers.js";
 import {
   BOOLEAN_BOUNDARY_POLICY_DISABLED,
   EXTERN_IS_UNDEFINED_POLICY_DISABLED,
@@ -247,7 +247,7 @@ export function buildSelfHostedIr(def: SelfHostedFuncDef, unitId: IrUnitId, from
     resolver: fromAst ?? (def.dialect === "native-strings" ? NATIVE_STRINGS_FROMAST_RESOLVER : undefined),
   });
   // The passes of a program do not see a library function, so its int32 steps (the calendar's) get theirs here.
-  const template = selfHostedTemplate(deadCode(forwardInt32Words(ir)));
+  const template = selfHostedTemplate(deadCode(narrowIntegers([ir])[0]!));
   if (def.memoKey !== undefined) irCache.set(def.memoKey, { fingerprint: fingerprint!, template });
   return materializeSelfHostedIr(template, unitId);
 }
@@ -323,12 +323,10 @@ export function providerAttachedIr(
  * The body of a library function written as source, for a module that owns its
  * function space itself: `calleeHandle` answers the function of a callee by
  * name. A body reaches nothing else, so every other reference is an invariant
- * failure. A body over numbers alone selects the same providers on every target.
+ * failure. A body over numbers alone selects the same providers on every target
+ * and has no instruction of one backend.
  */
-export function lowerLibraryFunction(
-  fn: LibrarySource,
-  calleeHandle: (name: string) => number,
-): Pick<WasmFunction, "locals" | "body"> {
+export function lowerLibraryFunction(fn: LibrarySource, calleeHandle: (name: string) => number): NeutralFunction {
   const foreign = (what: string) => (): never => {
     throw new IrInvariantError(
       "selection-preparation-mismatch",
@@ -343,5 +341,5 @@ export function lowerLibraryFunction(
     // Only the function's own type, which is dropped here: the module reserved it with the function.
     internFuncType: () => 0,
   }).func;
-  return { locals, body };
+  return { locals, body: body as NeutralInstr[] };
 }

@@ -23,12 +23,12 @@ import {
 import { IR_NATIVE_PROMISE_DELAY_FN } from "../ir/async/promise-delay-lowering.js";
 import { ensureAsyncDriveRuntime } from "./async-scheduler.js";
 import { getOrCreateFuncRefWrapperTypes } from "./closures.js";
-import { closureBagInitInstr } from "./closures/funcref-wrapper-types.js";
 import type { CodegenContext } from "./context/types.js";
 import { definedFuncAt, funcSignatureOf, mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { ensureExnTag } from "./registry/imports.js";
 import { addFuncType } from "./registry/types.js";
 import { addUnionImportsViaRegistry } from "./shared.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 const TIMER_IMPORT = "__timer_set_timeout";
 
@@ -141,7 +141,7 @@ export function ensureIrNativePromiseDelayProvider(ctx: CodegenContext): number 
     name: "__ir_promise_delay_timer_callback",
     typeIdx: callbackWrapper.liftedFuncTypeIdx,
     locals: buildNativePromiseDelayCallbackLocals(),
-    body: timerCallbackBody,
+    body: neutralToGc(timerCallbackBody),
     exported: false,
   });
 
@@ -150,9 +150,6 @@ export function ensureIrNativePromiseDelayProvider(ctx: CodegenContext): number 
   const providerTypeIdx = addFuncType(ctx, [f64, f64], [externref], "$__ir_promise_delay_native_type");
   const providerFuncIdx = mintDefinedFunc(ctx);
   const providerLocals = buildNativePromiseDelayProviderLocals(runtime.promiseTypeIdx);
-  const bagInit = closureBagInitInstr();
-  if (bagInit.op !== "ref.null.extern")
-    throw new Error("native Promise delay requires the closure bag null initializer");
   const providerBody = buildNativePromiseDelayProviderBody({
     promiseTypeIdx: runtime.promiseTypeIdx,
     capture,
@@ -162,14 +159,13 @@ export function ensureIrNativePromiseDelayProvider(ctx: CodegenContext): number 
     rejectFuncIdx: runtime.rejectFuncIdx,
     exnTagIdx,
     callbackArity: 0,
-    bagInit,
   });
   ctx.funcMap.set(IR_NATIVE_PROMISE_DELAY_FN, providerFuncIdx);
   pushDefinedFunc(ctx, providerFuncIdx, {
     name: IR_NATIVE_PROMISE_DELAY_FN,
     typeIdx: providerTypeIdx,
     locals: providerLocals,
-    body: providerBody,
+    body: neutralToGc(providerBody),
     exported: false,
   });
 

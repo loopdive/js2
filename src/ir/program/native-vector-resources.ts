@@ -5,13 +5,16 @@ import { irCallableBindingKey } from "../core/callable-bindings.js";
 import { forEachInstrDeep, type IrFunction } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import {
+  VECTOR_CALLABLES,
   VECTOR_CALLABLE_DECLARATIONS,
+  VECTOR_CALLABLE_ELEMENT,
   VECTOR_CALLABLE_ELEMENTS,
   VECTOR_CALLABLE_RUNTIME_PROVIDERS,
   collectVectorCallableDemands,
   vectorProviderMismatch,
   vectorCallablePolicyMismatch,
   type IrVectorCallableDemand,
+  type VectorCallable,
   type VectorCallableElement,
 } from "../runtime/vector-callables.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
@@ -21,7 +24,7 @@ import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-pol
 import type { RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
 
 export interface NativeVectorHelperPlan {
-  readonly element: VectorCallableElement;
+  readonly callable: VectorCallable;
   readonly bindingId: IrBindingId;
   readonly referenceKey: string;
   readonly name: string;
@@ -31,7 +34,7 @@ export interface NativeVectorResourcePlan {
   readonly layouts: readonly VectorCallableElement[];
   /** Complete semantic owner population, including owners with no vector calls. */
   readonly demands: readonly IrVectorCallableDemand[];
-  /** The grow/store helper of each element carrier a body stores through. */
+  /** The helpers a body calls. */
   readonly helpers: readonly NativeVectorHelperPlan[];
   readonly exceptionRequired: boolean;
 }
@@ -49,9 +52,9 @@ export interface NativeVectorResourceInput {
   readonly target: RuntimeManifestPolicy["target"];
 }
 
-/** The ABI entry of `element`'s grow/store helper, once its policy, provider and declaration are the canonical ones. */
-function vectorHelperPlan(element: VectorCallableElement, input: NativeVectorResourceInput): NativeVectorHelperPlan {
-  const declaration = VECTOR_CALLABLE_DECLARATIONS[element];
+/** The helper's ABI entry, once its policy, provider and declaration are the canonical ones. */
+function vectorHelperPlan(callable: VectorCallable, input: NativeVectorResourceInput): NativeVectorHelperPlan {
+  const declaration = VECTOR_CALLABLE_DECLARATIONS[callable];
   const policyError = vectorCallablePolicyMismatch(declaration.feature, input.policy);
   if (policyError) fail(policyError);
   const canonical = VECTOR_CALLABLE_RUNTIME_PROVIDERS.find(({ feature }) => feature === declaration.feature)!;
@@ -85,14 +88,14 @@ function vectorHelperPlan(element: VectorCallableElement, input: NativeVectorRes
     preparedIrDataMismatch(declaration.results, abi.contract.results) !== undefined
   )
     fail("noncanonical vector callable ABI declaration");
-  return { element, bindingId: abi.plan.id, referenceKey, name: declaration.ref.name };
+  return { callable, bindingId: abi.plan.id, referenceKey, name: declaration.ref.name };
 }
 
 /** Pure bounded discovery, not program authentication or an emission acceptance capability. */
 export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput): NativeVectorResourcePlan {
   const demands = collectVectorCallableDemands(input.functions);
   const layouts = new Set<VectorCallableElement>();
-  const supported = input.backend === "wasmgc" && input.target === "standalone";
+  const supported = input.target === "standalone";
   const note = (type: IrType): void => {
     if (!supported || type.kind !== "vec" || type.layout || type.elementType.kind !== "val" || type.elementType.typeRef)
       return;
@@ -121,11 +124,11 @@ export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput)
   }
   const used = new Set(demands.flatMap((owner) => owner.uses.map((use) => use.feature)));
   const helpers = supported
-    ? VECTOR_CALLABLE_ELEMENTS.filter((element) => used.has(VECTOR_CALLABLE_DECLARATIONS[element].feature)).map(
-        (element) => vectorHelperPlan(element, input),
+    ? VECTOR_CALLABLES.filter((callable) => used.has(VECTOR_CALLABLE_DECLARATIONS[callable].feature)).map((callable) =>
+        vectorHelperPlan(callable, input),
       )
     : [];
-  helpers.forEach((helper) => layouts.add(helper.element));
+  helpers.forEach((helper) => layouts.add(VECTOR_CALLABLE_ELEMENT[helper.callable]));
   return freezePreparedIrValue({
     layouts: VECTOR_CALLABLE_ELEMENTS.filter((element) => layouts.has(element)),
     demands,
