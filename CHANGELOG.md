@@ -55,7 +55,9 @@ and call host APIs from the compiled code, stay on 0.71.0 or use the branch
 - `Math.pow`, `**`, `Math.sin`, `Math.cos` and `Math.tan` follow V8's algorithms.
 - An optional number that is missing is `undefined` with `-O2` and `-O3` too. In
   some programs it became `NaN`.
-- Parsed JSON read through an `interface` has its values. Arrays of objects
+- Parsed JSON read through an `interface` answers as in JavaScript, also where the
+  type is wrong: a missing member is `undefined`, `null` stays `null`, and
+  `JSON.stringify` keeps members that the type does not name. Arrays of objects
   trapped, and optional numbers were `NaN`.
 - `Object.keys`, `for…in` and spread see the properties of an object that is typed
   with an `interface` and passed on as `any`.
