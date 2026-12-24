@@ -4,6 +4,7 @@ import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { analyzeOwnership } from "../analysis/ownership.js";
 import { analyzeEscape } from "../analysis/escape.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
+import { reentryIn } from "../analysis/reentry.js";
 import type { IrFunction, IrModule } from "../nodes.js";
 import { constantFold } from "../passes/constant-fold.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
@@ -134,11 +135,13 @@ export function optimizePreparedIrProgramIr(
       tagged.errors.map((error) => `${error.unitId}: ${error.message}`).join("; "),
     );
   const batch = input.policy.stringConcatMany?.batch ?? "off";
+  const reentryOf = reentryIn(tagged.module.functions);
   const ir = {
     ...inlined,
     ...tagged.module,
-    functions: narrowIntegers(staticArrays(tagged.module.functions, allocations)).map((fn) => {
-      const optimized = hygiene(unrollAndJam(hygiene(fn)));
+    functions: narrowIntegers(tagged.module.functions).map((fn) => {
+      const unrolled = hygiene(unrollAndJam(hygiene(fn)));
+      const optimized = hygiene(staticArrays(unrolled, reentryOf(fn), allocations));
       return validate(
         batch === "off"
           ? optimized

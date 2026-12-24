@@ -166,7 +166,7 @@
         "src/ir/analysis/program-ranges.ts",
         "src/ir/analysis/word-values.ts",
         "src/ir/analysis/word-operations.ts",
-        "src/ir/analysis/unseen-code.ts",
+        "src/ir/analysis/reentry.ts",
         "src/ir/analysis/affine-index.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts"
@@ -22283,7 +22283,7 @@
       "layer": "ir-analysis"
     },
     {
-      "path": "src/ir/analysis/unseen-code.ts",
+      "path": "src/ir/analysis/reentry.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
