@@ -39,7 +39,14 @@ import {
 import type { RegExpVmBody } from "../regexp-vm-bodies.js";
 import { DATA, LENGTH, matcherFrame, OFFSET, START, STICKY, type DirectMatcherOperands } from "./matcher-frame.js";
 import { stepCode } from "./matcher-steps.js";
-import { enteredSteps, firstUnits, matchesOnlyAtStart, type PatternStep } from "./program-flow.js";
+import {
+  enteredSteps,
+  firstUnits,
+  leadingLoop,
+  matchesOnlyAtStart,
+  searchWindow,
+  type PatternStep,
+} from "./program-flow.js";
 import { inSet } from "./unit-set.js";
 
 /** `(data, offset, length, start, sticky, captures) -> i32`: whether the pattern matches, its captures in the array. */
@@ -51,7 +58,7 @@ export function buildDirectMatcherBody(
 ): RegExpVmBody {
   const { words, units, stack, growStack, stepCapThrow } = operands;
   const frame = matcherFrame(operands, slots);
-  const { locals, from, at, end, unit, state, top, work, budget, frames, slotLocals, reloadStack } = frame;
+  const { locals, from, at, end, unit, state, top, work, budget, runEnd, frames, slotLocals, reloadStack } = frame;
   const entered = enteredSteps(steps);
   const code = stepCode(steps, entered, captureSlots, words, frame);
 
@@ -81,12 +88,22 @@ export function buildDirectMatcherBody(
   });
 
   const first = firstUnits(steps, 0);
+  const unitAt = (place: X): X => [...get(DATA), ...place, { op: "sequence.get_unsigned", type: units }];
   const lastTry = matchesOnlyAtStart(steps) ? c(1) : get(STICKY);
+  const window = searchWindow(steps);
+  const skipWindow: X = window
+    ? [
+        ...if_(gt(add(get(from), c(window.size)), get(end)), ret(c(0))),
+        ...set(unit, unitAt(add(get(from), c(window.size - 1)))),
+        ...if_(eqz(inSet(window.units, unit)), [...if_(lastTry, ret(c(0))), ...inc(from, window.size), ...br("seek")]),
+      ]
+    : [];
   /** Go to the next position where a match can begin, or answer that there is none. */
   const seek: X = first
     ? loop("seek", [
+        ...skipWindow,
         ...if_(ge(get(from), get(end)), ret(c(0))),
-        ...set(unit, [...get(DATA), ...get(from), { op: "sequence.get_unsigned", type: units }]),
+        ...set(unit, unitAt(get(from))),
         ...if_(eqz(inSet(first, unit)), [...if_(lastTry, ret(c(0))), ...inc(from), ...br("seek")]),
       ])
     : if_(gt(get(from), get(end)), ret(c(0)));
@@ -117,6 +134,7 @@ export function buildDirectMatcherBody(
       ...block("attempt", loop("run", [...block("fail", run), ...backtrack])),
       ...if_(lastTry, ret(c(0))),
       ...inc(from),
+      ...(leadingLoop(steps) === undefined ? [] : if_(gt(get(runEnd), get(from)), set(from, get(runEnd)))),
       ...br("positions"),
     ]),
     { op: "unreachable" },
