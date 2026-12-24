@@ -2,7 +2,7 @@
 //
 // #8123 — a sync generator function expression on the Prepared path: its closure runs the entry (parameters,
 // patterns, defaults, `this`) at the call and hands the bound values to its generator body unit, whose frame the
-// generator object resumes. An arguments object read by computed index (#8125) and a body the generator producer or the native
+// generator object resumes. An arguments binding written in parentheses and a body the generator producer or the native
 // frame would refuse at build refuse by name: the closure, not the program. (#8348) A captured cell is held.
 import { describe, expect, it } from "vitest";
 
@@ -57,12 +57,17 @@ var out = [
   );
 
   it(
-    "an arguments object read by computed index refuses by name: the closure's body is the run-time abort",
+    "an arguments binding written in parentheses refuses by name: the closure's body is the run-time abort",
     async () => {
       expect(
-        await abortBodies(`var g = function* () { yield arguments[0 + 0]; };\nvar it = g();`, runnerOptions()),
+        await abortBodies(
+          `var g = function* () { (arguments) = 1; yield arguments; };\nvar it = g();`,
+          runnerOptions(),
+        ),
       ).toEqual([
-        expect.stringMatching(/^(<module-init>__closure_\d+): ir\/from-ast: a generator's arguments object \(\1\)$/),
+        expect.stringMatching(
+          /^(<module-init>__closure_\d+): ir\/from-ast: arguments object beyond arguments\.length \(\1\)$/,
+        ),
       ]);
     },
     SLOW,

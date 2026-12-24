@@ -21117,6 +21117,30 @@
       "nextBoundary": "Checker-and-source answer who takes a missing element as NaN (#8886); moves with source-number-vectors.ts under frontend/ts."
     },
     {
+      "path": "src/ir/dynamic/missing-numbers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8993",
+      "nextBoundary": "Checker-and-source answer what the NaN in a number may be (#8993); moves with source-number-vectors.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/dynamic/undefined-property.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8993",
+      "nextBoundary": "Checker-and-source answer when a number buffer has a property \"undefined\" (#8993); moves with source-number-buffers.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/reaching-writes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8993",
+      "nextBoundary": "Source answer which writes of a local a read may see (#8993); moves under frontend/ts."
+    },
+    {
       "path": "src/ir/functions/calls-in-sight.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

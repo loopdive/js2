@@ -6,7 +6,7 @@ import { isBindingObjectName, pastBinding, type ObjectEnvironment } from "../low
 import { forEachChild, ts } from "../../ts-api.js";
 import { identifierValueSymbol, isNonReferenceName, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
 import { isPrivateNameReference, privateNameDeclaration } from "../../shared/private-names.js";
-import { collectPatternBindingNames } from "../analysis/ast-scope.js";
+import { argumentsObjectOwner, collectPatternBindingNames } from "../analysis/ast-scope.js";
 import type { Encoding } from "../analysis/encoding.js";
 import { storesBinding } from "../bindings/const-binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -285,6 +285,12 @@ export function collectFreeBindings(roots: readonly ts.Node[], fn: ts.Node, chec
     if (privateName && !declaredInside(privateName.members[0]!, fn))
       referenced.add(classRecordName(privateName.declaringClass));
     if (ts.isIdentifier(node) && !isNonReferenceName(node)) {
+      // (#8900) No declaration binds an arguments object, so its owner tells whether it is `fn`'s, or an outer one's.
+      const owner = node.text === "arguments" ? argumentsObjectOwner(node) : undefined;
+      if (owner) {
+        if (owner !== fn && !declaredInside(owner, fn)) referenced.add(node.text);
+        return;
+      }
       const symbol = checker && identifierValueSymbol(checker, node);
       const lexical = ts.SymbolFlags.Variable | ts.SymbolFlags.Function | ts.SymbolFlags.Class;
       // Descendants transport only proven free bindings. In this body an unresolved
