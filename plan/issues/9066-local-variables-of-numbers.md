@@ -48,12 +48,11 @@ Milliseconds per run, node 22 on a shared cloud machine, least of 12 runs, three
 
 | Program | Before | After |
 | --- | ---: | ---: |
-| a loop with `t = r; r = t * 1.0001 + i` (2 million passes) | 30 | 17 |
-| navier-stokes | 58, 61, 72 | 52, 59, 73 |
-| crypto | 197, 215, 246 | 191, 199, 207 |
-| raytrace | 63, 64, 72 | 63, 67, 69 |
+| a loop with `t = r; r = t * 1.0001 + i` (2 million passes) | 27, 28, 27 | 15, 15, 15 |
+| navier-stokes | 56, 57, 55 | 52, 51, 51 |
+| raytrace | 63, 62, 62 | 62, 62, 62 |
 
-Modules grow by up to 0.7 % (crypto). With the elements of typed arrays read as numbers at the site (#9058, not on main yet) a
+crypto stays within the noise (191 to 207 against 197 to 246). Modules grow by up to 0.7 % (crypto). With the elements of typed arrays read as numbers at the site (#9058, not on main yet) a
 loop like those of mandreel goes from 60 to 33 ms.
 
 ## Review
