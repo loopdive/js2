@@ -24,8 +24,8 @@ import {
 } from "./dynamic-define-property.js";
 import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
 import { withProxies } from "./proxy-dispatch.js";
-import { proxyIntegrity } from "./proxy-integrity.js";
-import { proxyDescriptor, proxyKeyList } from "./proxy-key-lists.js";
+import { proxyHasIntegrity, proxyIntegrity } from "./proxy-integrity.js";
+import { proxyDescriptor, proxyDescriptors, proxyKeyList, proxyOwnsProperty } from "./proxy-key-lists.js";
 import { ownKeyListOf, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import { NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
@@ -416,8 +416,11 @@ const PROXY_ANSWERS = [
   "getOwnPropertyNames",
   "getOwnPropertySymbols",
   "keys",
+  "hasOwn",
   "freeze",
   "seal",
+  "isFrozen",
+  "isSealed",
 ] as const satisfies readonly NativeObjectStatic[];
 type ProxyAnswer = (typeof PROXY_ANSWERS)[number];
 const answersProxy = (name: NativeObjectStatic): name is ProxyAnswer =>
@@ -473,6 +476,18 @@ function proxyStatic(
     case "freeze":
     case "seal":
       return (r) => [...prevented(r), ...proxyIntegrity(b, instr, proxies, proxy, name === "freeze")];
+    case "isFrozen":
+    case "isSealed":
+      return (r) => boxedBoolean(b, instr, proxyHasIntegrity(b, instr, proxies, proxy, name === "isFrozen"), r);
+    case "hasOwn":
+      return (r) => {
+        const [operand] = operands as readonly [IrValueId];
+        const key = b.fresh();
+        return [
+          ...toPropertyKey(b, instr, operand, key),
+          ...proxyOwnsProperty(b, instr, proxies, proxy, key, false)(r),
+        ];
+      };
     case "getOwnPropertyDescriptor":
       return (r) => {
         // The arguments are padded to the static's `length`, 2.
@@ -591,28 +606,47 @@ function ordinaryObjectStatic(
    * string's object owns no enumerable property. `undefinedMap`: what an `undefined` map is: `Object.defineProperties`
    * throws ToObject's TypeError, `Object.create` takes it as no properties at all.
    */
-  const defineAll = (object: IrValueId, properties: IrValueId, r: IrValueId, undefinedMap: "TypeError" | "none") => {
+  const defineListed = (object: IrValueId, properties: IrValueId, undefinedMap: "TypeError" | "none"): Arm => {
     const unchanged: Arm = (s) => [carried(object, s)];
     const indexed: Arm = (s) => typeErrorAnswer(b, instr, TO_PROPERTY_DESCRIPTOR, s);
     const define: Arm = (s) => [realmCall("js.object.descriptors-define", [object, properties]), ...unchanged(s)];
     const described = unlessStringObject(b, instr, b.program, properties, undefined, define, indexed);
-    return byKind(
-      properties,
-      unlessUnheldOwnKey(b, instr, b.program, properties, undefined, described),
-      (kind, s) => {
-        if (kind === "string") {
-          const characters = b.fresh();
-          return [
-            b.intrinsic(instr, "js.value.to_boolean", [properties], characters),
-            b.branch(characters, indexed, unchanged, s, CARRIER),
-          ];
-        }
-        return nullish(kind) && !(undefinedMap === "none" && kind === "undefined")
-          ? typeErrorAnswer(b, instr, TO_OBJECT, s)
-          : unchanged(s);
-      },
-      r,
-    );
+    return (r) =>
+      byKind(
+        properties,
+        unlessUnheldOwnKey(b, instr, b.program, properties, undefined, described),
+        (kind, s) => {
+          if (kind === "string") {
+            const characters = b.fresh();
+            return [
+              b.intrinsic(instr, "js.value.to_boolean", [properties], characters),
+              b.branch(characters, indexed, unchanged, s, CARRIER),
+            ];
+          }
+          return nullish(kind) && !(undefinedMap === "none" && kind === "undefined")
+            ? typeErrorAnswer(b, instr, TO_OBJECT, s)
+            : unchanged(s);
+        },
+        r,
+      );
+  };
+  /** {@link defineListed} of a `map` that may be a proxy. */
+  const defineAll = (object: IrValueId, map: IrValueId, r: IrValueId, undefinedMap: "TypeError" | "none") => {
+    // (#9082) A proxy's descriptors are read by its traps into an object that holds them, before any define.
+    const read =
+      (proxy: IrValueId): Arm =>
+      (s) => {
+        const described = b.fresh();
+        return [...proxyDescriptors(b, instr, proxy, described), ...defineListed(object, described, undefinedMap)(s)];
+      };
+    return withProxies(
+      b,
+      instr,
+      map,
+      (_proxies, proxy) => read(proxy),
+      (listed) => defineListed(object, listed, undefinedMap),
+      CARRIER,
+    )(r);
   };
   const onObject = (object: Arm) =>
     byKind(first, object, (_kind, r) => typeErrorAnswer(b, instr, `Object.${name} called on non-object`, r), result);

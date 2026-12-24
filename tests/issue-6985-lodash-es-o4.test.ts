@@ -17,6 +17,8 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { optimizeBinaryAsync } from "../src/optimize.js";
+import { emitBinary } from "../src/emit/binary.js";
+import { createEmptyModule } from "../src/ir/types.js";
 
 interface FunctionStats {
   name: string;
@@ -145,6 +147,42 @@ describe("#6985 — runtime-eval pull helper stays flat", () => {
     if (!optimized.optimized) return; // no wasm-opt in this environment
     // Base: every chunk has one caller, so -O4 inlined all of them (0 left).
     expect(chunkCount(optimized.binary)).toBe(before);
+  });
+
+  it("keeps explicit cold chunks and initializer chunks opaque to Binaryen's full inliner", async () => {
+    const mod = createEmptyModule();
+    const i32 = { kind: "i32" } as const;
+    const input = { op: "local.get", index: 0 } as const;
+    mod.types.push({ kind: "func", params: [i32], results: [i32] });
+    for (const [name, value] of [
+      ["__module_init_chunk_42", 5],
+      ["__module_cold_chunk_word_3", 7],
+      ["__module_other", 9],
+    ] as const) {
+      mod.functions.push({
+        name,
+        typeIdx: 0,
+        exported: false,
+        locals: [],
+        body: [input, { op: "i32.const", value }, { op: "i32.mul" }],
+      });
+    }
+    mod.functions.push({
+      name: "run",
+      typeIdx: 0,
+      exported: false,
+      locals: [],
+      body: [input, { op: "call", funcIdx: 2 }, { op: "call", funcIdx: 1 }, { op: "call", funcIdx: 0 }],
+    });
+    mod.exports.push({ name: "run", desc: { kind: "func", index: 3 } });
+    const optimized = await optimizeBinaryAsync(emitBinary(mod), { level: 4, preserveNames: true });
+    if (!optimized.optimized) return;
+    const names = functionStats(optimized.binary).map(({ name }) => name);
+    expect(names).toContain("__module_init_chunk_42");
+    expect(names).toContain("__module_cold_chunk_word_3");
+    expect(names).not.toContain("__module_other");
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(optimized.binary)));
+    expect((exports.run as (x: number) => number)(2)).toBe(630);
   });
 
   it("emits no pull helpers for a program without runtime eval", async () => {

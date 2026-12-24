@@ -4,20 +4,27 @@
  * value into one name, and each read sees one of them.
  *
  * One walk in source order over the block of the declaration. Only a statement `v = …;` replaces what was written
- * before; any other write adds to it. A statement whose parts may run in another order than they are written, or be left
- * early (a loop, a `switch`, a `try`, a label), may let each part and the code after it see every write inside.
+ * before, and (#9049) a test that only a number passes empties it; any other write adds to it. A statement whose parts
+ * may run in another order than they are written, or be left early (a loop, a `switch`, a `try`, a label), may let each
+ * part and the code after it see every write inside.
  */
 import { ts } from "../../ts-api.js";
 import { enclosingFunctionBody } from "../functions/function-declaration-values.js";
+import { showsNumber, testOf } from "./number-tests.js";
 import { isDeferred } from "./static-numeric-range.js";
 
 /** The name a write stores into: the declaration's own, or the target of an assignment or an update. */
 type Writes = ReadonlySet<ts.Identifier>;
 
-/** For a read of `local`, the names in `targets` and its own whose writes the read may see. */
+/**
+ * For a read of `local`, the names in `targets` and its own whose writes the read may see. (#9049) None where a test just
+ * showed that the local holds a number: every write it could see stored one.
+ * `names` tells the names of the local.
+ */
 export function reachingWrites(
   local: ts.VariableDeclaration & { readonly name: ts.Identifier },
   targets: readonly ts.Identifier[],
+  names: (name: ts.Identifier) => boolean,
 ): (read: ts.Identifier) => Writes {
   const every: Writes = new Set([local.name, ...targets]);
   const code = ts.findAncestor(local, ownsCode);
@@ -34,15 +41,20 @@ export function reachingWrites(
       seen.set(node, before);
       return every.has(node) ? new Set([...before, node]) : before;
     }
-    if (ts.isIfStatement(node)) {
-      const tested = visit(node.expression, before);
-      const arms = [node.thenStatement, node.elseStatement].map((arm) => (arm ? visit(arm, tested) : tested));
-      return new Set(arms.flatMap((arm) => [...arm]));
-    }
+    const test = testOf(node);
     if (runsOutOfOrder(node)) {
       const inside: Writes = new Set([...before, ...writesIn(node)]);
-      ts.forEachChild(node, (part) => void visit(part, inside));
+      ts.forEachChild(
+        node,
+        (part) => void visit(part, part === test?.whenTrue ? behind(test.condition, inside) : inside),
+      );
       return inside;
+    }
+    if (test) {
+      const tested = visit(test.condition, before);
+      const arms = [visit(test.whenTrue, behind(test.condition, tested))];
+      arms.push(test.whenFalse ? visit(test.whenFalse, tested) : tested);
+      return new Set(arms.flatMap((arm) => [...arm]));
     }
     let after = before;
     ts.forEachChild(node, (part) => {
@@ -51,6 +63,8 @@ export function reachingWrites(
     const replaced = replacedBy(node);
     return replaced && every.has(replaced) ? new Set([replaced]) : after;
   };
+  const behind = (condition: ts.Expression, tested: Writes): Writes =>
+    writesIn(condition).length === 0 && showsNumber(condition, names) ? new Set() : tested;
   visit(blockOf(local), new Set());
   return (read) => seen.get(read) ?? every;
 }

@@ -1,7 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of arrays give, store and call.
-import { BOOLEAN, join, keep, type Known, NONE, NUMBER, objectsOf, only, type Type, UNDEFINED } from "../known.js";
+import {
+  BOOLEAN,
+  join,
+  keep,
+  type Known,
+  NONE,
+  NUMBER,
+  objectsOf,
+  only,
+  ownObjects,
+  STRING,
+  type Type,
+  UNDEFINED,
+} from "../known.js";
 import { argument, argumentsFrom, INDEX, SYMBOL } from "../objects.js";
 import { type Call, each, element, elementsOf, first, insert, itself, type Row } from "./calls.js";
 
@@ -68,6 +81,16 @@ const sort =
     call.in.machine.call(first(call), UNDEFINED, { listed }, call.at);
     return sorted(call);
   };
+
+/** What it gives as a text, unless the object brings its own `join`. */
+const joined: Row = (call) => {
+  const {
+    self,
+    at,
+    in: { machine },
+  } = call;
+  return join(STRING, machine.call(only(...ownObjects(machine.stored(self, "join", at))), self, { listed: [] }, at));
+};
 
 const forEach = (result: (call: Call, given: Known) => Known): Row => each(result, () => NUMBER);
 
@@ -136,7 +159,11 @@ export const ARRAYS: Record<string, Row> = {
     const given = join(elements, isLike ? UNDEFINED : NONE);
     const mapper = argument(args, 1);
     const isMapped = mapper.open || objectsOf(mapper).length > 0;
-    return call.in.array(at, isMapped ? machine.call(mapper, UNDEFINED, { listed: [given, NUMBER] }, at) : given);
+    return call.in.array(
+      at,
+      isMapped ? machine.call(mapper, argument(args, 2), { listed: [given, NUMBER] }, at) : given,
+    );
   },
+  "Array.prototype.toString": joined,
   "Array.of": (call) => call.in.array(call.at, argumentsFrom(call.args, 0)),
 };

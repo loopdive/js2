@@ -15,6 +15,16 @@ export function registerModuleNameChecks(on: RegisterCheck): void {
     }
   });
 
+  // The deferred-imports proposal: ImportClause : `defer` NameSpaceImport.
+  on([ts.SyntaxKind.ImportClause], (ctx, node) => {
+    const { phaseModifier, name, namedBindings } = node as ts.ImportClause;
+    if (
+      phaseModifier === ts.SyntaxKind.DeferKeyword &&
+      (name || !namedBindings || !ts.isNamespaceImport(namedBindings))
+    )
+      ctx.addError(node, "A deferred import takes a namespace only: import defer * as name");
+  });
+
   // ES spec: a BindingIdentifier or IdentifierReference is no reserved word, and in a module no `await`. The parser
   // accepts one spelled with an escape: `import { x as aw\u0061it }`, `export { cl\u0061ss as q }`.
   on(

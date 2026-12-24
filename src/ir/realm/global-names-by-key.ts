@@ -1,17 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8679) The built-in globals a program may reach as properties of the global object by a name it spells beside that
- * object: `verify(this, "Map")`, `Object.getOwnPropertyDescriptor(globalThis, "Map")`. A member read (`globalThis.Map`)
- * stores none and aborts: a table of such reads would make the realm hold a family for each. Nor does a presence test
+ * object: `verify(this, "Map")`, `Object.getOwnPropertyDescriptor(globalThis, "Map")`, (#9132) or as a member of a name it
+ * gives the object (`root.Map`). A member read of the object itself (`globalThis.Map`) stores none: it is the built-in
+ * where no code may write the key, else it aborts; the test262 runner lists 21 of them in every program. Nor does a presence test
  * (`"Map" in this`), which needs no value: (#8414) the object's key table answers it.
  *
- * The realm stores exactly these on its global object. The set decides coverage, not correctness: a name it misses (an
- * alias of the object, a composed name) is not stored, so an access of it still aborts by name. Which of them a bare
- * reference reads from the object is `builtin-global-binding.ts`'s answer.
+ * The realm stores these on its global object, (#8762) and the built-ins the program writes. The set decides coverage,
+ * not correctness: a name it misses (a parameter that takes the object, a composed name) is not stored, so an access of it still
+ * aborts by name. Which names the program writes, and which a bare reference reads from the object, is
+ * `builtin-global-binding.ts`'s answer.
  */
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { planTopLevelThis } from "../functions/this-binding.js";
+import { literalFieldName } from "../objects/literal-field-name.js";
 import { HELD_GLOBALS } from "../program/builtin-prototype-keys.js";
 
 // Not `readsGlobalThisObject`: whether a name is pristine depends on the names found here.
@@ -23,19 +26,80 @@ function spellsGlobalObject(node: ts.Expression): boolean {
   return (ts.isIdentifier(object) && object.text === "globalThis") || topLevelThis(object) === "script";
 }
 
-/** The literal keys `node`, a call, passes beside the global object. */
-function keysBesideGlobalObject(node: ts.Node): readonly string[] {
-  if (!ts.isCallExpression(node) || !node.arguments.some(spellsGlobalObject)) return [];
-  return node.arguments.map(skipOuterExpressions).flatMap((key) => (ts.isStringLiteralLike(key) ? [key.text] : []));
+/** Whether `node` is `Function("return this")()`, the idiom that asks for the global object in any code. */
+const callsReturnThis = (node: ts.Expression): boolean => {
+  const made = ts.isCallExpression(node) && skipOuterExpressions(node.expression);
+  if (!made || !(ts.isCallExpression(made) || ts.isNewExpression(made))) return false;
+  const [body, ...rest] = made.arguments ?? [];
+  return (
+    ts.isIdentifier(made.expression) &&
+    made.expression.text === "Function" &&
+    !!body &&
+    ts.isStringLiteralLike(body) &&
+    /^\s*return\s+this\s*;?\s*$/.test(body.text) &&
+    rest.length === 0
+  );
+};
+
+/**
+ * (#9132) The names `source` gives the global object: `var root = freeSelf || Function("return this")()`, and from there
+ * `context = context == null ? root : …`. By spelling, whatever scope each stands in: a built-in stored for a name that
+ * is something else there is never read.
+ */
+function globalObjectNames(source: ts.SourceFile): ReadonlySet<string> {
+  const names = new Set<string>();
+  const mayBeGlobalObject = (value: ts.Expression): boolean => {
+    const node = skipOuterExpressions(value);
+    if (ts.isConditionalExpression(node)) return mayBeGlobalObject(node.whenTrue) || mayBeGlobalObject(node.whenFalse);
+    if (ts.isBinaryExpression(node) && ANSWERS_AN_OPERAND.has(node.operatorToken.kind))
+      return mayBeGlobalObject(node.left) || mayBeGlobalObject(node.right);
+    return (ts.isIdentifier(node) && names.has(node.text)) || spellsGlobalObject(node) || callsReturnThis(node);
+  };
+  const visit = (node: ts.Node): void => {
+    const [name, value] = ts.isVariableDeclaration(node)
+      ? [node.name, node.initializer]
+      : isAssignment(node)
+        ? [node.left, node.right]
+        : [];
+    if (name && value && ts.isIdentifier(name) && mayBeGlobalObject(value)) names.add(name.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return names;
+}
+
+const isAssignment = (node: ts.Node): node is ts.BinaryExpression =>
+  ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+
+const ANSWERS_AN_OPERAND: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.BarBarToken,
+  ts.SyntaxKind.AmpersandAmpersandToken,
+  ts.SyntaxKind.QuestionQuestionToken,
+]);
+
+/** The literal keys `node` uses with the global object: a call that takes both, or a member of one of its `names`. */
+function keysBesideGlobalObject(node: ts.Node, names: ReadonlySet<string>): readonly string[] {
+  const isNamed = (object: ts.Expression) => ts.isIdentifier(object) && names.has(object.text);
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+    const key = isNamed(skipOuterExpressions(node.expression)) ? literalFieldName(node) : undefined;
+    return key === undefined ? [] : [key];
+  }
+  if (!ts.isCallExpression(node)) return [];
+  const operands = node.arguments.map(skipOuterExpressions);
+  if (!operands.some((operand) => spellsGlobalObject(operand) || isNamed(operand))) return [];
+  return operands.flatMap((key) => (ts.isStringLiteralLike(key) ? [key.text] : []));
 }
 
 export function globalNamesByKey(sourceFiles: readonly ts.SourceFile[]): ReadonlySet<string> {
   const names = new Set<string>();
-  const visit = (node: ts.Node): void => {
-    for (const key of keysBesideGlobalObject(node)) if (HELD_GLOBALS.has(key)) names.add(key);
-    ts.forEachChild(node, visit);
-  };
-  for (const source of sourceFiles)
-    if (source.text.includes("this") || source.text.includes("globalThis") || source.text.includes("\\")) visit(source);
+  for (const source of sourceFiles) {
+    if (!/this|globalThis|\\/.test(source.text)) continue;
+    const objects = globalObjectNames(source);
+    const visit = (node: ts.Node): void => {
+      for (const key of keysBesideGlobalObject(node, objects)) if (HELD_GLOBALS.has(key)) names.add(key);
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
   return names;
 }
