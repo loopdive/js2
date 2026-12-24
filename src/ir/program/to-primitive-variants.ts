@@ -15,6 +15,7 @@
 import {
   IR_DYN_ADD_FN,
   NUMERIC_OPERATORS,
+  RELATIONAL_OPERATORS,
   UNARY_NUMERIC_OPERATORS,
 } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { SHARED_OBJECT_OPERATION } from "./dynamic-object-operations.js";
@@ -130,11 +131,16 @@ export const toPrimitiveVariantOfHelper = (symbol: string): ToPrimitiveVariant |
 const VALUE: readonly string[] = ["value"];
 const FROM: readonly string[] = ["constructor", "items", "mapfn", "thisArg"];
 const OPERANDS: readonly string[] = ["left", "right"];
-/** (#8378) The rows of the numeric operators of one arity. */
-const operatorRows = (operators: object, parameters: readonly string[]): [string, SharedFunction][] =>
+/** (#8378) The rows of the operators of one arity. Without a `result` type they answer a carrier value. */
+const operatorRows = (
+  operators: object,
+  parameters: readonly string[],
+  family = "__numeric_",
+  result?: SharedFunction["result"],
+): [string, SharedFunction][] =>
   Object.values(operators).map(({ helper }: { readonly helper: string }) => [
     sharedOperatorHelper(helper),
-    { name: helper.replace("__ir_dyn_", "__numeric_"), parameters },
+    { name: helper.replace("__ir_dyn_", family), parameters, result },
   ]);
 const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   [SHARED_LOOSE_EQUALITY_HELPER, { name: "__loose_equals", parameters: ["left", "right"], result: BOOLEAN }],
@@ -170,6 +176,7 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   ]),
   ...operatorRows(NUMERIC_OPERATORS, OPERANDS),
   ...operatorRows(UNARY_NUMERIC_OPERATORS, VALUE),
+  ...operatorRows(RELATIONAL_OPERATORS, OPERANDS, "__compare_", BOOLEAN),
   ...SHARED_OBJECT_OPERATION.functions,
   ...SHARED_ELEMENT_OPERATION.functions,
   ...SHARED_MEMBER_ACCESS.functions,
