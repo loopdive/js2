@@ -5,7 +5,7 @@
 
 import { importCallHelper } from "../../shared/contracts/dynamic-import-helper.js";
 import { moduleTypeOf } from "../../shared/contracts/typed-module.js";
-import { type DynamicImports, type ImportTarget, isImportCall } from "../modules/dynamic-imports.js";
+import { type DynamicImports, type ImportTarget, isImportCall, unsupportedUseAt } from "../modules/dynamic-imports.js";
 import { type ImportCallPlan, liftDynamicImport } from "../modules/import-call-lowering.js";
 import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import {
@@ -40,6 +40,7 @@ import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.j
 import type { buildIrPlanningIdentityContext } from "../planning-identity.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
 import { makeModuleInitSynthetic, makeUnitSynthetic } from "../modules/module-init.js";
+import { importMetaDeclaration } from "../modules/import-meta.js";
 import { moduleNamespaceObject } from "../modules/module-namespace-objects.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import {
@@ -96,7 +97,7 @@ export interface SourceUnitLowering {
     readonly binding: ModuleBindingGlobal;
     readonly identity: IrModuleBindingIdentity | FunctionValueGlobal["identity"];
   }[];
-  readonly globalByDeclaration: ReadonlyMap<ts.Declaration, SourceUnitLowering["globals"][number]>;
+  readonly globalByDeclaration: ReadonlyMap<ts.Node, SourceUnitLowering["globals"][number]>;
   readonly postStartupUnits: ReadonlySet<IrUnitId>;
   /** Each source's Prepared module-init statements (`preparedModuleInitPopulations`). */
   readonly moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
@@ -197,9 +198,13 @@ function lowerUnitOnce(
     ownerUnitId: unit.id,
     ...(initialized || lowering.postStartupUnits.has(unit.id) ? { omitTdzReadCheck: true as const } : {}),
   });
-  const homeOf = (declaration: ts.Declaration): ModuleBindingGlobal | undefined => {
+  const homeOf = (declaration: ts.Node): ModuleBindingGlobal | undefined => {
     const global = lowering.globalByDeclaration.get(declaration);
     return global && unitBinding(global);
+  };
+  const importMetaHome = (module: ts.SourceFile): ModuleBindingGlobal | undefined => {
+    const declaration = importMetaDeclaration(module);
+    return declaration && homeOf(declaration);
   };
   const instantiates = (declaration: ts.Declaration): boolean =>
     lowering.instantiatingUnit(declaration.getSourceFile()) === unit.id;
@@ -255,6 +260,7 @@ function lowerUnitOnce(
       return declaration && isResolvedBinding(declaration) ? homeOf(declaration) : undefined;
     },
     declarationHome: homeOf,
+    importMetaHome: () => importMetaHome(source),
     ownsScriptVarProperty: dynamicContracts.declaresGlobalProperty,
     readsScriptVarProperty: (node) =>
       dynamicContracts.evalGlobalNames.has(node.text) || dynamicContracts.scriptVarProperties?.resolves(node) === true,
@@ -278,6 +284,8 @@ function lowerUnitOnce(
       input.sourceFiles
         .filter(instantiates)
         .flatMap((module) => moduleNamespaceObject(module, lowering.moduleExports, homeOf) ?? []),
+    moduleInitImportMetas: () =>
+      input.sourceFiles.filter(instantiates).flatMap((module) => importMetaHome(module) ?? []),
     importedNamespace: () => homeOf(source),
     isLexicalEvalBlockFunction: (fn) =>
       lowering.literalCode.lexicalBlockEvalSources.has(fn.getSourceFile()) ||
@@ -329,10 +337,13 @@ function lowerUnitOnce(
         })),
       };
     },
-    importCall: (call) =>
-      isImportCall(call) && lowering.imports.sitesOf.has(source)
+    importCall: (call) => {
+      const unsupported = unsupportedUseAt(call);
+      if (unsupported !== undefined) demoteToLegacy("body-shape-rejected", unsupported);
+      return isImportCall(call) && lowering.imports.sitesOf.has(source)
         ? irRuntimeFuncRef(importCallHelper(sourceIndex(identity, source)))
-        : undefined,
+        : undefined;
+    },
     literalEvalTypeError: (site) => lowering.literalCode.typeErrorEvalSites.has(site),
     literalSyntaxError: (site) => {
       const { syntaxErrorEvalSites, syntaxErrorFunctionSites } = lowering.literalCode;

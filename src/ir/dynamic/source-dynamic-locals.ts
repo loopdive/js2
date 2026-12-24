@@ -68,19 +68,17 @@ export function sourceDynamicLocals(
   });
   const mayCarry = solved((declaration: ts.VariableDeclaration): boolean => {
     const { initializer } = declaration;
-    // Without an initializer a local starts as `undefined`; a for-in or for-of head is bound by its loop.
-    return widens(declaration) || (initializer === undefined ? !isLoopHead(declaration) : initialCarries(initializer));
+    // Without an initializer a local starts as `undefined`, but its loop binds a head: to a string by for-in, and
+    // (#9109) on the lane to the dynamic value by for-of.
+    const { parent: loop } = declaration.parent;
+    const isTypedHead = ts.isForInStatement(loop) || (ts.isForOfStatement(loop) && !dynamicCarrier);
+    return widens(declaration) || (initializer === undefined ? !isTypedHead : initialCarries(initializer));
   });
   const unannotated = (declaration: ts.VariableDeclaration): boolean => syntacticAnnotation(declaration) === undefined;
   return {
     carries: (declaration) => unannotated(declaration) && mayCarry(declaration),
     widened: (declaration) => unannotated(declaration) && widens(declaration),
   };
-}
-
-function isLoopHead(declaration: ts.VariableDeclaration): boolean {
-  const loop = declaration.parent.parent;
-  return ts.isForInStatement(loop) || ts.isForOfStatement(loop);
 }
 
 /**

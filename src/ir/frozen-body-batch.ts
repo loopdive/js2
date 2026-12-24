@@ -9,7 +9,8 @@
 // selection callback. Backends authenticate the object by identity and digest;
 // the digest is useful evidence, never authority for a foreign object.
 
-import { effectsOf, type IrEffects } from "./effects.js";
+import { effectsOf, writesMemory, type IrEffects } from "./effects.js";
+import { touchesMemory } from "./analysis/memory-kinds.js";
 import { freezePreparedIrValue } from "./prepared-program/program.js";
 import { irImportFuncRef, irIntrinsicFuncRef, irRuntimeFuncRef, sameIrCallableBinding } from "./callable-bindings.js";
 import {
@@ -235,8 +236,8 @@ function projectEffects(fn: IrFunction): FrozenIrEffectFact[] {
         path,
         kind: instr.kind,
         effects: {
-          readsHeap: effect.readsHeap,
-          writesHeap: effect.writesHeap,
+          readsHeap: touchesMemory(effect.reads),
+          writesHeap: writesMemory(effect),
           control: effect.control,
           allSlots: effect.allSlots,
           readSlots: [...effect.readSlots].sort((left, right) => left - right),

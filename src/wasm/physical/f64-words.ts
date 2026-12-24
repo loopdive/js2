@@ -64,3 +64,18 @@ export function buildF64SignificandBody(): LeafBody {
     ],
   };
 }
+
+/** `(x) ->` `x` rounded sloppily away from zero to 23 bits: 2^31 is added to its bits, then the low 30 are cleared. */
+export function buildF64Outward23Body(): LeafBody {
+  return {
+    locals: [],
+    body: [
+      ...bitsOfParam(0),
+      { op: "i64.const", value: 0x80000000n },
+      { op: "i64.add" },
+      { op: "i64.const", value: -0x40000000n },
+      { op: "i64.and" },
+      { op: "f64.reinterpret_i64" },
+    ],
+  };
+}
