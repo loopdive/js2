@@ -10,8 +10,8 @@
  *
  * A site keeps at most one shape and one prototype chain, or one such object, alive.
  *
- * `namedRead` is the code in place. It holds the tests that hit. What follows a miss is in functions that all sites share
- * (`missedRead`).
+ * `recordRead` is the code in place, and `ownerRead` that of a module variable. Its code for a compact record is in a
+ * function that all such sites share (`missedOwnerRead`): their object seldom changes.
  */
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-layouts.js";
@@ -198,7 +198,10 @@ export function fillOwnerSite(d: RecordLayout, t: SiteTypes, typeIdx: number): W
   };
 }
 
-/** Remember where `key` (parameter 1) is for the receiver (parameter 0). It runs no JavaScript and changes no object. */
+/**
+ * Remember where `key` (parameter 1) is for the receiver (parameter 0). It runs no JavaScript. A prototype that is itself
+ * a compact record becomes an ordinary object, since `findOwn` reads its table.
+ */
 export function fillSite(d: RecordLayout, t: SiteTypes, typeIdx: number): WasmFunction<NeutralInstr> {
   const [receiver, key, site] = [0, 1, 2];
   const { at, locals } = localSlotTable(3, {
@@ -488,94 +491,99 @@ export function whenRecord(d: RecordLayout, base: NeutralInstr, at: SiteLocals, 
 }
 
 export interface NamedRead {
-  /** What pushes the receiver again. */
+  /** What pushes the receiver, the key and the site again. */
   readonly base: NeutralInstr;
-  /** The operands of the read that the site replaces: the receiver, the key, and a last one that depends on the read. */
-  readonly operands: readonly NeutralInstr[];
-  readonly original: NeutralInstr;
+  readonly key: NeutralInstr;
   readonly site: NeutralInstr;
-  /** Whether the receiver is a variable of the module. */
-  readonly owned: boolean;
-  /** The `__missed_read` for reads of this kind. */
-  readonly missed: number;
+  readonly at: SiteLocals;
 }
 
-/** The code of a read. `predicted` tests a record before the site is asked, and leaves with the value through `br 2`. */
-export function namedRead(
+/** Fill the site with `filler`. If it did, leave the read `depth` levels out with the value that `found` gives. */
+const fillThen = (d: RecordLayout, filler: number, read: NamedRead, found: NeutralInstr[], depth: number) => [
+  read.base,
+  read.key,
+  { op: "object.as", type: d.hashedString } as const,
+  read.site,
+  { op: "call", funcIdx: filler } as const,
+  ifEmpty([...found, { op: "br", depth }]),
+];
+
+/**
+ * A read of a compact record through its site. `predicted` tests the record before the site is asked, and leaves with the
+ * value through `br 2`. `otherwise` answers for every other receiver.
+ */
+export function recordRead(
   d: RecordLayout,
   t: SiteTypes,
   read: NamedRead,
-  at: SiteLocals,
-  predicted: readonly NeutralInstr[] = [],
+  predicted: readonly NeutralInstr[],
+  otherwise: readonly NeutralInstr[],
 ): NeutralInstr {
-  const { base, operands, original, site, owned, missed } = read;
-  const miss: NeutralInstr[] = [...operands, site, { op: "call", funcIdx: missed }];
+  const { base, site, at } = read;
+  const found: NeutralInstr[] = [
+    site,
+    field(t.site, SITE.cell),
+    tee(at.cell),
+    { op: "object.is_null" },
+    ifEmpty([
+      get(at.owner),
+      site,
+      field(t.site, SITE.slot),
+      { op: "call", funcIdx: t.slot },
+      // if, if, the arm of a record, the read
+      { op: "br", depth: 3 },
+    ]),
+    get(at.cell),
+    field(d.propEntry, PROP_ENTRY_FIELD.value),
+  ];
   return {
     op: "block",
     blockType: { kind: "val", type: { kind: "anyref" } },
     body: [
-      ...(owned ? readOwnerSite(d, t, site, base, at) : []),
       ...whenRecord(d, base, at, [
         ...predicted,
         { op: "block", blockType: { kind: "empty" }, body: readSite(d, t, site, at) },
-        ...(owned ? [] : [...miss, { op: "br", depth: 1 } as const]),
+        ...fillThen(d, t.fill, read, found, 2),
       ]),
-      ...(owned ? miss : [...operands, original]),
+      ...otherwise,
     ],
   };
 }
 
+/** A read of the object of a module variable. `missed` answers when the site knows another object or none. */
+export function ownerRead(
+  d: RecordLayout,
+  t: SiteTypes,
+  { base, site, at }: NamedRead,
+  missed: readonly NeutralInstr[],
+): NeutralInstr {
+  return {
+    op: "block",
+    blockType: { kind: "val", type: { kind: "anyref" } },
+    body: [...readOwnerSite(d, t, site, base, at), ...missed],
+  };
+}
+
 /**
- * Fill the site (the last parameter) and answer from it, or take the original read `funcIdx`, whose operands are the other
- * parameters. `fillers.owner` is there for the reads of a module variable.
+ * What the reads of module variables share. The last parameter is the site, the others are the operands of the original
+ * read `funcIdx`.
  */
-export function missedRead(
+export function missedOwnerRead(
   d: RecordLayout,
   t: SiteTypes,
   funcIdx: number,
-  fillers: { readonly record: number; readonly owner?: number },
+  fillOwner: number,
   typeIdx: number,
 ): WasmFunction<NeutralInstr> {
-  const [receiver, key, last, site, cell] = [0, 1, 2, 3, 4];
-  const fill = (filler: number, found: NeutralInstr[]): NeutralInstr[] => [
-    get(receiver),
-    get(key),
-    { op: "object.as", type: d.hashedString },
-    get(site),
-    { op: "call", funcIdx: filler },
-    ifEmpty([
-      get(site),
-      field(t.site, SITE.cell),
-      tee(cell),
-      ...found,
-      field(d.propEntry, PROP_ENTRY_FIELD.value),
-      ret,
-    ]),
-  ];
-  const ownSlot: NeutralInstr[] = [
-    { op: "object.is_null" },
-    ifEmpty([
-      get(receiver),
-      { op: "object.as", type: d.record },
-      get(site),
-      field(t.site, SITE.slot),
-      { op: "call", funcIdx: t.slot },
-      ret,
-    ]),
-    get(cell),
-  ];
+  const { at, locals } = siteLocals(d, t, 4);
+  const read: NamedRead = { base: get(0), key: get(1), site: get(3), at };
+  const found = [read.site, field(t.site, SITE.cell), field(d.propEntry, PROP_ENTRY_FIELD.value)];
+  const original: NeutralInstr[] = [get(0), get(1), get(2), { op: "call", funcIdx }];
   return {
-    name: "__missed_read",
+    name: "__missed_owner_read",
     typeIdx,
     exported: false,
-    locals: [{ name: "cell", type: nullable(d.propEntry) }],
-    body: [
-      ...fill(fillers.record, ownSlot),
-      ...(fillers.owner === undefined ? [] : fill(fillers.owner, [])),
-      get(receiver),
-      get(key),
-      get(last),
-      { op: "call", funcIdx },
-    ],
+    locals,
+    body: [recordRead(d, t, read, [], [...fillThen(d, fillOwner, read, found, 1), ...original])],
   };
 }

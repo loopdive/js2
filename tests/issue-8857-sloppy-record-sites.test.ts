@@ -124,7 +124,6 @@ var s = 0; for (var i = 0; i < 100; i++) s += o.far; put(s); o = a; for (i = 0; 
 o.far = 7; for (i = 0; i < 5; i++) s += o.far; put(s); put(sum(a, 5)); delete holder.far; put(typeof far(o)); put(sum(c, 2));`,
   ],
   [
-    // (#9008) The initialization of a module is cut into pieces that run once. Their reads share one site.
     "top-level code reads many properties of records and of other objects",
     `put(a.x); put(a.y); put(b.x); put(b.z); put(c.w); put(c.x); put(typeof a.z); put(a.deep()); put(b.deep()); put(c.mid());
 var plain = { x: 1, deep: null }; put(plain.x); put(plain.deep); put(typeof plain.mid); put("text".length); put([1, 2].length);
@@ -258,7 +257,7 @@ describe("#8857 named sites of sloppy compact records", () => {
       const result = await compileAfterRpc(CLASSES, { ...runnerOptions(), emitWat: true });
       expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
       const wat = result.wat!;
-      const added = ["__sloppy_receiver", "__create_compact_record", "__fill_property_site", "__fill_owner_site"];
+      const added = ["__sloppy_receiver", "__create_compact_record", "__fill_property_site", "__missed_owner_read"];
       expect(watFunctionNames(wat)).toEqual(expect.arrayContaining(added));
       expect(watCallTargets(wat, wat).filter((name) => name === "__bind_this")).toHaveLength(1);
       expect(watCallTargets(wat, wat).filter((name) => name === "__sloppy_receiver").length).toBeGreaterThan(5);
@@ -320,20 +319,6 @@ var out = solo.call({ k: 1 }) + "|" + solo.self() + "|" + solo.call([]) + "|" + 
   );
 
   it(
-    "(#9008) top-level reads outside of loops share one site",
-    async () => {
-      const reads = Array.from({ length: 40 }, (_, i) => `var r${i} = p.x + p.sum();`).join("\n");
-      const compiled = async (source: string) =>
-        (await compileAfterRpc(source, { ...runnerOptions(), emitWat: true })).wat!.match(/\$propertySite/g)!.length;
-      const without = await compiled(`${POINT} var p = new P(1, 2); if (p.sum() !== 3) throw 1;`);
-      expect(await compiled(`${POINT} var p = new P(1, 2);\n${reads}\nif (r39 !== 4) throw 1;`)).toBeLessThan(
-        without + 3,
-      );
-    },
-    SLOW,
-  );
-
-  it(
     "a module without a site of a module variable leaves out what fills one",
     async () => {
       const source = `(function () {
@@ -342,7 +327,7 @@ if (get(new T(1, 2, 3)) !== 2) throw 1; })();`;
       const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
       const functions = watFunctionNames(result.wat!);
       expect(functions).toContain("__fill_property_site");
-      expect(functions).not.toContain("__fill_owner_site");
+      for (const name of ["__fill_owner_site", "__missed_owner_read"]) expect(functions).not.toContain(name);
     },
     SLOW,
   );

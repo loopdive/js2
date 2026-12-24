@@ -1,6 +1,6 @@
 ---
 id: 9008
-title: "Prepared path: records for every constructor, one shared function behind the record sites, and a limit on failed fills"
+title: "Prepared path: records for every constructor, smaller code at record sites, and a limit on failed fills"
 status: done
 sprint: current
 created: 2026-12-24
@@ -28,7 +28,8 @@ PR 8830 brought an early version of #8857 to main. Four things are missing there
   than half of the `new` sites name a known constructor.
 - A module whose constructors write two fields holds no records.
 - A site that can never remember its receiver tries again at each read.
-- The code is large. Each site holds its tests, what follows a miss, and an object of its own: 117 KB of richards' 332 KB.
+- The code is large: 332 KB for richards, 418 KB for deltablue. Each site holds its tests, what follows a miss, and an
+  object of its own.
 
 ## Implementation Plan
 
@@ -37,13 +38,55 @@ PR 8830 brought an early version of #8857 to main. Four things are missing there
 | `compact-record-storage.ts`, `compact-record-shapes.ts`, `compact-records.ts` | a record that became an ordinary object gets a shape of its own, `leftShape`. Sites remember the empty shape like any other |
 | `compact-record-sites.ts` | without `mostlyKnown`: in a module with site caches every unknown constructor and every known one of at most `RECORD_WIDTH` fields allocates records. The placeholder of a binding that a closure reads first no longer hides its constructor |
 | `native-realm.ts`, `compact-records.ts` | a module without receiver layouts needs no initializer of three fields, only one known constructor of two (`MIN_KNOWN_FIELDS`) |
-| `record-site-cache.ts` | a site stops trying after 32 failures in a row. `missedRead` is what follows a miss, one function for all sites of a kind. `namedRead` is the code in place |
-| `record-site-access.ts` | keeps the search for sites. Top-level code outside of loops runs once, so its reads share one site and call `missedRead` |
+| `record-site-cache.ts` | a site stops trying after 32 failures in a row. `recordRead` and `ownerRead` are the whole code in place. `missedOwnerRead` is new: one function per kind of read, behind the sites whose receiver is a module variable |
+| `record-site-access.ts` | keeps only the search for sites and the choice between the two reads |
 
-Why a shared site is right: `missedRead` fills the site before each answer, so nothing that another key left there is read.
+Why only module variables share their code: their object seldom changes, so the site needs one test in place, the identity
+of the object. At every other site several shapes meet, and a call for each miss is measurable (below).
 
 Acceptance: every row of `tests/issue-8857-sloppy-record-sites.test.ts` agrees with node; richards is not slower than on main;
 raytrace is faster; programs without a constructor call keep their bytes. Code quality: one design, main's modules, no
 second copy of the test for a record.
 
-@@RESULT@@
+## Result
+
+Base: main `d85e64513b`. CPU time per run, node 22.24, shared box with a load of 8 to 14 (2026-12-24). The variants alternate
+inside one process, 4 to 8 processes, order reversed in every other one. "Ratio" is the median over the processes of the ratio
+of medians. The base against a copy of itself gives 1.006 for richards, 0.997 for deltablue and 1.004 for raytrace.
+
+| Bench | Main, min ms | This change, min ms | Ratio | Ratio, O4 | Bytes | Bytes, O4 |
+|---|--:|--:|--:|--:|--:|--:|
+| richards | 1.325 | 1.284 | 0.986 | 0.986 | 331,915 → 308,633 | 276,561 → 256,509 |
+| deltablue | 2.321 | 2.414 | 0.991 | 0.971 | 417,849 → 380,447 | 354,170 → 321,836 |
+| raytrace | 51.7 | 43.1 | 0.850 | 0.880 | 256,849 → 438,630 | 210,839 → 370,705 |
+| splay | not measurable | | | | 290,627 → 275,066 | 239,779 → 226,185 |
+| crypto | same bytes | | | | 422,809 | |
+
+splay: the base against a copy of itself gives 0.56 to 1.26, by the garbage collector's timing.
+
+Each item alone:
+
+| Item | Effect |
+|---|---|
+| `leftShape` with the rule still there | nothing: the rule keeps raytrace on ordinary objects, and no other bench changes |
+| `leftShape` without the rule | raytrace 51.9 → 44.2 ms (minimum of 8 processes). The rule has no use left and is gone |
+| records from two fields on | `p = p.add(d)` with a two-field `Point` and no other constructor: 2.87 → 1.38 ms for 20,000 rounds. 60,784 → 72,352 bytes |
+| at most 32 failures in a row | a value five prototypes up, 20,000 reads: 1.29 ms without the limit, 1.03 to 1.09 ms with it, 1.24 ms on main. No bench changes |
+| shared code behind module variables | richards 7 %, deltablue 9 %, splay 5 % smaller than main, no loss of time |
+
+Tried and left out:
+
+| Variant | Bytes, richards | Why not |
+|---|--:|---|
+| the whole read of every site in one function | 250,203 | deltablue 1.17 of main |
+| one function behind every miss | 293,348 | richards 1.02 to 1.03 of main (control 1.003): 3,550 of its reads per run miss |
+| top-level code shares one site and calls the function | 5 KB less | a second kind of site for 1.6 % |
+
+raytrace grows by 71 %: on main it has no record sites at all, now it has about 900. Its 507 reads that are neither of a
+module variable nor of a predicted slot hold some 160 bytes each, and each site has an object of 27 bytes in the module's
+globals. The Wasm instruction that creates an object with default fields would save about 20 of them.
+
+- Acorn (`tests/dogfood/acorn-prepared-standalone-corpus.mjs`): 23 of 23 trees, 2 of 2 API cases, the same bytes as main
+  (2,410,338), so the self-parse is the same.
+- `scripts/prepared-byte-identity.mts --from 0 --to 200`: no difference.
+

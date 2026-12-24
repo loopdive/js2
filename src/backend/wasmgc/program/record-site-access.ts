@@ -10,7 +10,6 @@ import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { MODULE_INIT_CHUNK_FUNCTION_PREFIX } from "../../../shared/module-init-chunk-plan.js";
 import type { Children } from "./compact-record-sites.js";
 import { loadValue, nullable, shapeKey, storeValue, type RecordLayout } from "./compact-record-storage.js";
 import { globalLocals } from "./global-locals.js";
@@ -19,13 +18,13 @@ import {
   emptySite,
   fillOwnerSite,
   fillSite,
-  missedRead,
-  namedRead,
+  missedOwnerRead,
+  ownerRead,
+  recordRead,
   sameChain,
   siteLocals,
   siteType,
   slotValue,
-  type NamedRead,
   type SiteLocals,
   type SiteTypes,
   whenRecord,
@@ -106,35 +105,33 @@ export function specializeRecordSites<M extends PhysicalModuleStorage<NeutralIns
     const init = emptySite(cache.site);
     return { op: "global.get", index: globals.push({ name: "propertySite", type, mutable: false, init }) - 1 };
   };
-  let shared: Global | undefined;
 
-  let owners: number | undefined;
-  /** The `__fill_owner_site`, which only a site of a module variable needs. */
-  const ownerFiller = () => (owners ??= functions.push(fillOwnerSite(d, cache, cache.site + 1)) - 1);
-
-  const missedReads = new Map<string, number>();
-  /** The `__missed_read` for sites that replace a call of `funcIdx`. */
-  function missedReadOf(funcIdx: number, owned: boolean): number {
-    const kind = `${funcIdx}:${owned}`;
-    let index = missedReads.get(kind);
+  let fillOwner: number | undefined;
+  const missedReads = new Map<number, number>();
+  /** The function that answers for a module variable instead of a call of `funcIdx`. */
+  function missedOwner(funcIdx: number): number {
+    let index = missedReads.get(funcIdx);
     if (index === undefined) {
+      fillOwner ??= functions.push(fillOwnerSite(d, cache, cache.site + 1)) - 1;
       const signature = signatures[mod.functions[funcIdx]!.typeIdx]!.definition;
       if (signature.kind !== "func") throw new Error("A property read has no signature");
       const typeIdx = indexPhysicalTypes(types).entries.length;
       types.push({ ...signature, params: [...signature.params, nullable(cache.site)] });
-      const fillers = owned ? { record: cache.fill, owner: ownerFiller() } : { record: cache.fill };
-      index = functions.push(missedRead(d, cache, funcIdx, fillers, typeIdx)) - 1;
-      missedReads.set(kind, index);
+      index = functions.push(missedOwnerRead(d, cache, funcIdx, fillOwner, typeIdx)) - 1;
+      missedReads.set(funcIdx, index);
     }
     return index;
   }
 
-  function read(key: Global, access: Omit<NamedRead, "site">, at: SiteLocals): NeutralInstr {
+  function read(base: Local, key: Global, operands: NeutralInstr[], funcIdx: number, owned: boolean, at: SiteLocals) {
+    const access = { base, key, site: newSite(), at };
+    if (owned)
+      return ownerRead(d, cache, access, [...operands, access.site, { op: "call", funcIdx: missedOwner(funcIdx) }]);
     const predicted = slotsOf(key.index).flatMap((slot): NeutralInstr[] => [
       ...holds(key, slot, at),
       ifEmpty([...loadValue(d, at.owner, slot), { op: "br", depth: 2 }]),
     ]);
-    return namedRead(d, cache, { ...access, site: newSite() }, at, predicted);
+    return recordRead(d, cache, access, predicted, [...operands, { op: "call", funcIdx }]);
   }
 
   // A key of the shape is a writable data property: every other attribute turns the record into an ordinary object.
@@ -164,8 +161,6 @@ export function specializeRecordSites<M extends PhysicalModuleStorage<NeutralIns
   function specialize(fn: WasmFunction<NeutralInstr>, params: number): WasmFunction<NeutralInstr> {
     const locals = [...fn.locals];
     let at: SiteLocals | undefined;
-    // The code of a module outside of its functions and loops.
-    let once = fn.name.startsWith(MODULE_INIT_CHUNK_FUNCTION_PREFIX);
     const allocate = () => {
       const table = siteLocals(d, cache, params + locals.length);
       locals.push(...table.locals);
@@ -175,7 +170,7 @@ export function specializeRecordSites<M extends PhysicalModuleStorage<NeutralIns
     let held: ReturnType<typeof globalLocals> | undefined;
     const globalsOf = () => (held ??= globalLocals(fn, (call) => isRead(physicalFunctionIndex(mod, call.funcIdx))));
     // The operands of a site are the last instructions emitted, each a plain push. The first may also save its value.
-    function access(out: NeutralInstr[], op: NeutralInstr, ops: NeutralInstr[], i: number): NeutralInstr[] | undefined {
+    function access(out: NeutralInstr[], op: NeutralInstr, ops: NeutralInstr[], i: number): NeutralInstr | undefined {
       if (op.op !== "call") return;
       const target = physicalFunctionIndex(mod, op.funcIdx);
       const count = target === targets.set ? 4 : isRead(target) ? 3 : 0;
@@ -194,28 +189,14 @@ export function specializeRecordSites<M extends PhysicalModuleStorage<NeutralIns
           : receiver?.op !== "local.get" || receiver.index !== base.index
       )
         return;
-      const operandsOff = () => {
-        out.length -= count;
-        if (first.op === "local.tee") out.push({ op: "local.set", index: first.index });
-        return [base, ...operands.slice(1)];
-      };
-      if (target === targets.set) {
-        if (once || value?.op !== "local.get" || !slotsOf(key.index).length) return;
-        return [write(base, key, value, [...operandsOff(), op], (at ??= allocate()))];
-      }
-      // A site that runs once needs no memory of its own, but its record must not become an ordinary object.
-      if (once) return [...operandsOff(), (shared ??= newSite()), { op: "call", funcIdx: missedReadOf(target, false) }];
-      const owned = globalsOf().variable(base.index);
-      const missed = missedReadOf(target, owned);
-      return [read(key, { base, operands: operandsOff(), original: op, owned, missed }, (at ??= allocate()))];
-    }
-    /** Rewrite the children of `op`. A loop runs its code more than once. */
-    function nested(op: NeutralInstr): NeutralInstr {
-      const before = once;
-      once &&= op.op !== "loop";
-      const result = children(op, rewrite);
-      once = before;
-      return result;
+      const stored = target === targets.set ? value : undefined;
+      if (stored && (stored.op !== "local.get" || !slotsOf(key.index).length)) return;
+      out.length -= count;
+      if (first.op === "local.tee") out.push({ op: "local.set", index: first.index });
+      at ??= allocate();
+      const again = [base, ...operands.slice(1)];
+      if (stored?.op === "local.get") return write(base, key, stored, [...again, op], at);
+      return read(base, key, again, target, globalsOf().variable(base.index), at);
     }
     const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
     function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
@@ -223,11 +204,11 @@ export function specializeRecordSites<M extends PhysicalModuleStorage<NeutralIns
       if (known) return known;
       const out: NeutralInstr[] = [];
       memo.set(ops, out);
-      for (const [i, op] of ops.entries()) out.push(...(access(out, op, ops, i) ?? [nested(op)]));
+      for (const [i, op] of ops.entries()) out.push(access(out, op, ops, i) ?? children(op, rewrite));
       return out;
     }
     const body = rewrite(fn.body);
-    return { ...fn, locals, body };
+    return at ? { ...fn, locals, body } : fn;
   }
 
   for (const [i, fn] of mod.functions.entries()) {
