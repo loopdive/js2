@@ -7,7 +7,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { iteratedLength, type IndexedFamily } from "./dynamic-array-like.js";
-import { getIterator, type Iterated, type IteratedFamily } from "./dynamic-for-of.js";
+import { type Iterated, type IteratedFamily } from "./dynamic-for-of.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import { readSlot, slotLoop, successor, writeSlot } from "./dynamic-index-loop.js";
 import { closingDefaultIterator, forEachIteratorValue, type ValueStep } from "./dynamic-iterator-protocol.js";
@@ -15,6 +15,7 @@ import {
   byFamily,
   FAMILY_CODES,
   familyTest,
+  openRecord,
   readRecord,
   recordSlots,
   writeConst,
@@ -127,7 +128,7 @@ export function forEachIterated(
   what: string,
   step: ValueStep,
 ): IrInstr[] {
-  const search: Search = (opened) => (r) => getIterator(b, instr, iterable, what, opened, r);
+  const search: Search = (opened) => (r) => openRecord(b, instr, iterable, what, opened, r);
   const over: IterableConsumer["over"] = (values) => (r) => [
     ...values(step),
     b.intrinsic(instr, "js.value.undefined", [], r),
