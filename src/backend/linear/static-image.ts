@@ -15,6 +15,7 @@ import {
   jsValue,
 } from "../../shared/contracts/quickjs-layout.js";
 import { type DeclaredTypes, isNeverNull } from "./declared-types.js";
+import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
 import { i32, i64 } from "./emit.js";
 import type { FunctionTable } from "./function-table.js";
 import { nonZeroSegments, withRoom } from "./memory-image.js";
@@ -32,7 +33,6 @@ export function constant({ type, value }: Constant): Instr {
 }
 /** Address zero is null. The three words behind it are the block of the region of a call from the host (#8531). */
 export const CALL_REGION = 4;
-export const FIRST_ADDRESS = 16;
 
 export class StaticImage {
   readonly #types: DeclaredTypes;

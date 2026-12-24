@@ -5,6 +5,7 @@
  */
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import {
+  equals,
   i32Const,
   i32Local,
   ifEmpty,
@@ -12,10 +13,12 @@ import {
   localGet,
   localSet,
   localSlotTable,
+  localTee,
   shifted,
   whileLoopInstrs,
 } from "../../wasmgc/values/emit-idioms.js";
 import { HOST_AREA } from "./host-area.js";
+import { waitForWrite } from "./host-wait.js";
 
 interface Body {
   readonly locals: LocalDef[];
@@ -23,6 +26,8 @@ interface Body {
 }
 
 const STDOUT = 1;
+/** `errno`: the call would block. */
+const ERRNO_AGAIN = 6;
 /** The most bytes UTF-8 needs for a code point. */
 const LONGEST = 4;
 const REPLACEMENT = 0xfffd;
@@ -34,10 +39,14 @@ const store = (address: number, value: Instr[]): Instr[] => [
 ];
 const load = (address: number): Instr[] => [i32Const(address), { op: "i32.load", align: 2, offset: 0 }];
 
-/** `(end) -> ()`: writes the bytes of the host area up to `end`; what the host refuses is lost, as in Node. */
-export function writeBytesBody(fdWrite: number): Body {
+/**
+ * `(end) -> (failed)`: writes the bytes of the host area up to `end`. A pipe that is full for now is waited for; whatever
+ * else the host refuses is lost.
+ */
+export function writeBytesBody(callees: { fdWrite: number; pollOneoff: number }): Body {
   const end = 0;
-  const { at, locals } = localSlotTable(1, { from: i32Local("from") });
+  const { at, locals } = localSlotTable(1, { from: i32Local("from"), error: i32Local("error") });
+  const failed: Instr[] = [i32Const(1), { op: "return" }];
   return {
     locals,
     body: [
@@ -50,17 +59,34 @@ export function writeBytesBody(fdWrite: number): Body {
         { op: "br_if", depth: 1 },
         ...store(HOST_AREA.vector, [localGet(at.from)]),
         ...store(HOST_AREA.vector + 4, [localGet(end), localGet(at.from), { op: "i32.sub" }]),
+        ...store(HOST_AREA.word, [i32Const(0)]),
         i32Const(STDOUT),
         i32Const(HOST_AREA.vector),
         i32Const(1),
         i32Const(HOST_AREA.word),
-        { op: "call", funcIdx: fdWrite },
-        { op: "br_if", depth: 1 },
-        localGet(at.from),
-        ...load(HOST_AREA.word),
-        { op: "i32.add" },
-        localSet(at.from),
+        { op: "call", funcIdx: callees.fdWrite },
+        localTee(at.error),
+        ifEmpty<Instr>(
+          [
+            ...equals(at.error, ERRNO_AGAIN),
+            { op: "i32.eqz" },
+            ifEmpty<Instr>(failed),
+            ...waitForWrite(STDOUT, callees.pollOneoff),
+            ifEmpty<Instr>(failed),
+          ],
+          [
+            ...load(HOST_AREA.word),
+            { op: "i32.eqz" },
+            // Taking nothing without an error, a host would do so forever.
+            ifEmpty<Instr>(failed),
+            localGet(at.from),
+            ...load(HOST_AREA.word),
+            { op: "i32.add" },
+            localSet(at.from),
+          ],
+        ),
       ]),
+      i32Const(0),
     ],
   };
 }
@@ -114,8 +140,9 @@ export function flushBody(callees: { prepare: number; char: number; writeBytes: 
     { op: "call", funcIdx: callees.char },
     localSet(into),
   ];
-  const writeChunk: Instr[] = [localGet(at.to), { op: "call", funcIdx: callees.writeBytes }];
   const start: Instr[] = [i32Const(HOST_AREA.bytes), localSet(at.to)];
+  /** Whether the host refused the chunk stays on the stack. */
+  const writeChunk: Instr[] = [localGet(at.to), { op: "call", funcIdx: callees.writeBytes }, ...start];
   // Past the end the program answers 0, which is no surrogate.
   const joinPair: Instr[] = [
     ...read(at.next),
@@ -158,11 +185,13 @@ export function flushBody(callees: { prepare: number; char: number; writeBytes: 
         ifEmpty<Instr>([i32Const(REPLACEMENT), localSet(at.point)]),
         ...encodePoint(at.point, at.to),
         localGet(at.to),
-        i32Const(HOST_AREA.bytesEnd - LONGEST),
+        i32Const(HOST_AREA.end - LONGEST),
         { op: "i32.gt_u" },
-        ifEmpty<Instr>([...writeChunk, ...start]),
+        // The rest would follow a gap.
+        ifEmpty<Instr>([...writeChunk, { op: "br_if", depth: 2 }]),
       ]),
       ...writeChunk,
+      { op: "drop" },
       localGet(at.length),
       { op: "global.set", index: flushed },
     ],

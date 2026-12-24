@@ -1,20 +1,29 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/**
- * (#8920) The memory a program shares with its WASI host: the words the calls pass and the bytes on their way out.
- * Linear memory keeps null and the block of a host call's region below it, and its objects behind it.
- */
-const START = 16;
-const WORDS_END = START + 16;
+/** (#8920) The memory a program shares with its WASI host. On linear memory its objects start behind it. */
+import { FIRST_ADDRESS } from "../../../shared/contracts/linear-memory-layout.js";
+
+const VECTOR_BYTES = 8;
+const WORD_BYTES = 8;
+const SUBSCRIPTION_BYTES = 48;
+const EVENT_BYTES = 32;
 /** A chunk of output: more in one call saves no measurable time, less costs calls. */
 const CHUNK_BYTES = 1 << 12;
 
+const vector = FIRST_ADDRESS;
+const word = vector + VECTOR_BYTES;
+const subscription = word + WORD_BYTES;
+const event = subscription + SUBSCRIPTION_BYTES;
+const bytes = event + EVENT_BYTES;
+
 export const HOST_AREA = {
-  start: START,
   /** The `iovec` of the one buffer a call writes: its address, then its length. */
-  vector: START,
+  vector,
   /** Where a call leaves its one answer, up to 8 bytes. */
-  word: START + 8,
-  bytes: WORDS_END,
-  bytesEnd: WORDS_END + CHUNK_BYTES,
-  end: WORDS_END + CHUNK_BYTES,
+  word,
+  /** What a wait is for, and what ended it. */
+  subscription,
+  event,
+  /** The text on its way out. */
+  bytes,
+  end: bytes + CHUNK_BYTES,
 } as const;

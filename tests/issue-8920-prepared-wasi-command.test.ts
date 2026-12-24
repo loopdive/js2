@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WASI } from "node:wasi";
 import { afterAll, describe, expect, it } from "vitest";
+import { compile as compileOrdinary } from "../src/index.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 
 const BACKENDS = {
@@ -17,14 +18,17 @@ const BACKENDS = {
 const folder = mkdtempSync(join(tmpdir(), "js2-wasi-"));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
-async function build(source: string, backend: keyof typeof BACKENDS, fileName = "program.ts") {
-  const result = await compile(source, {
+const compiled = (source: string, backend: keyof typeof BACKENDS, fileName = "program.ts") =>
+  compile(source, {
     fileName,
     allowJs: true,
     ...BACKENDS[backend],
     skipSemanticDiagnostics: true,
     wholeProgram: { kind: "prepared-program-required", version: 1 },
   });
+
+async function build(source: string, backend: keyof typeof BACKENDS, fileName?: string) {
+  const result = await compiled(source, backend, fileName);
   expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
   return new WebAssembly.Module(result.binary as BufferSource);
 }
@@ -47,6 +51,38 @@ async function run(module: WebAssembly.Module, after?: (exports: Record<string, 
   return { bytes: readFileSync(file), thrown };
 }
 
+/** Runs `_start` on a host whose `fd_write` answers from `errors` first, then takes `most` bytes; what it took. */
+async function runOnPipe(module: WebAssembly.Module, most: number, errors: number[] = []) {
+  let taken = "";
+  let polls = 0;
+  const wasi_snapshot_preview1 = {
+    fd_write(_fd: number, vector: number, _count: number, written: number): number {
+      const error = errors.shift();
+      if (error) return error;
+      const length = Math.min(most, memory.getUint32(vector + 4, true));
+      taken += Buffer.from(memory.buffer, memory.getUint32(vector, true), length).toString("latin1");
+      memory.setUint32(written, length, true);
+      return 0;
+    },
+    poll_oneoff(subscription: number, event: number): number {
+      polls++;
+      expect([memory.getUint8(subscription + 8), memory.getUint32(subscription + 16, true)]).toEqual([2, 1]);
+      memory.setUint16(event + 8, 0, true);
+      return 0;
+    },
+  };
+  const { exports } = await WebAssembly.instantiate(module, { wasi_snapshot_preview1 });
+  const memory = new DataView((exports.memory as WebAssembly.Memory).buffer);
+  (exports._start as Function)();
+  return { taken, polls };
+}
+
+it("refuses the environment in the ordinary pipeline", async () => {
+  const { success, errors } = await compileOrdinary("export const a = 1;", { target: "linear", environment: "wasi" });
+  expect(success).toBe(false);
+  expect(errors.at(-1)?.message).toContain('environment: "wasi" needs the IR pipeline');
+});
+
 describe.each(["wasmgc", "linear"] as const)("#8920 a WASI command on %s", (backend) => {
   it("prints text of every UTF-8 length, more than one chunk of it, and a surrogate that is alone", async () => {
     const source = `
@@ -55,8 +91,9 @@ describe.each(["wasmgc", "linear"] as const)("#8920 a WASI command on %s", (back
       for (let i = 0; i < 20; i++) console.log(i, row);
     `;
     const module = await build(source, backend);
-    expect(WebAssembly.Module.imports(module)).toEqual([
-      { module: "wasi_snapshot_preview1", name: "fd_write", kind: "function" },
+    expect(WebAssembly.Module.imports(module).map(({ module, name }) => `${module}.${name}`)).toEqual([
+      "wasi_snapshot_preview1.fd_write",
+      "wasi_snapshot_preview1.poll_oneoff",
     ]);
     const { bytes, thrown } = await run(module);
     expect(thrown).toBeUndefined();
@@ -105,5 +142,29 @@ describe.each(["wasmgc", "linear"] as const)("#8920 a WASI command on %s", (back
     const { bytes, thrown } = await run(module);
     expect(thrown).toBeUndefined();
     expect(bytes.toString()).toBe("true true\ntimed-out true\nearly\nlate k0,k1,k2 true\n");
+  });
+
+  it("waits for a pipe that is full, and stops where the host refuses the text", async () => {
+    const text = "abcdefghij".repeat(1000);
+    const module = await build(`console.log("abcdefghij".repeat(1000));`, backend);
+    const [AGAIN, PIPE] = [6, 64];
+    expect(await runOnPipe(module, 1000, [AGAIN, 0, AGAIN, AGAIN])).toEqual({ taken: `${text}\n`, polls: 3 });
+    const { taken } = await runOnPipe(module, 1000, [0, PIPE]);
+    expect(taken).toBe(text.slice(0, 1000));
+    expect(await runOnPipe(module, 0)).toEqual({ taken: "", polls: 0 });
+  });
+
+  it("names what it asks of the host in the import list", async () => {
+    const { hostImportInventory } = await compiled(`console.log(1);`, backend);
+    expect(hostImportInventory?.map(({ name, classification }) => [name, classification])).toEqual([
+      ["fd_write", "platform-capability"],
+      ["poll_oneoff", "platform-capability"],
+    ]);
+  });
+
+  it.each(["_start", "memory"])("refuses an export of the program named %s", async (name) => {
+    const { success, errors } = await compiled(`export function ${name}() { return 1; }`, backend);
+    expect(success).toBe(false);
+    expect(errors.map(({ message }) => message).join()).toContain(`exports its own \`${name}\``);
   });
 });

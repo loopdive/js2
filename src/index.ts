@@ -491,7 +491,7 @@ export {
  * surface, and output artifacts. Every field is optional; the default is a standalone WasmGC module.
  */
 export interface CompileOptions {
-  /** (#8920) Makes a Prepared program a WASI command (`TargetProfileInput`); `target: "wasi"` implies it. */
+  /** (#8920) Makes an IR program a WASI command, as `target: "wasi"` does. The ordinary pipeline refuses it. */
   environment?: "wasi";
   /** Train or consume a profile of guarded own data reads of a Prepared program. */
   propertyReadProfiling?: import("./backend/wasmgc/program/property-read-profile.js").PropertyReadProfiling;

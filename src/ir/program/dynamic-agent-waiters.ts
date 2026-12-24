@@ -11,7 +11,7 @@
  * never notified, stays pending.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { AGENT_WAIT } from "../../shared/contracts/host-time.js";
+import { AGENT_NOW, AGENT_WAIT } from "../../shared/contracts/host-time.js";
 import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import { INDEX, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -74,20 +74,34 @@ function agentHead(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId): Ir
   ];
 }
 
-/** The agent's time, last recorded in `head`, into `now`. */
-function readNow(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId, now: IrValueId): IrInstr[] {
+/** The time last recorded in `head`, into `recorded`; a program without waiters has no head and records none. */
+const recordedTime = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  head: IrValueId | undefined,
+  recorded: IrValueId,
+): IrInstr[] => (head === undefined ? [numberConst(0, recorded)] : numberElement(b, instr, head, HEAD.now, recorded));
+
+/** The agent's time into `now`. */
+function readNow(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId | undefined, now: IrValueId): IrInstr[] {
   const recorded = b.fresh();
-  return [...numberElement(b, instr, head, HEAD.now, recorded), realmCall(AGENT_WAIT, [recorded, recorded], now)];
+  return [...recordedTime(b, instr, head, recorded), realmCall(AGENT_NOW, [recorded], now)];
 }
 
 /** Lets the agent's time pass until `deadline`, and records it in `head`. */
-function waitUntil(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId, deadline: IrValueId): IrInstr[] {
-  const [recorded, now, boxed] = [b.fresh(), b.fresh(), b.fresh()];
+function waitUntil(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  head: IrValueId | undefined,
+  deadline: IrValueId,
+): IrInstr[] {
+  const [recorded, now, boxed] = Array.from({ length: 3 }, b.fresh);
   return [
-    ...numberElement(b, instr, head, HEAD.now, recorded),
-    realmCall(AGENT_WAIT, [recorded, deadline], now),
-    b.intrinsic(instr, "js.number.box", [now], boxed),
-    ...setElement(b, head, HEAD.now, boxed),
+    ...recordedTime(b, instr, head, recorded!),
+    realmCall(AGENT_WAIT, [recorded!, deadline], now!),
+    ...(head === undefined
+      ? []
+      : [b.intrinsic(instr, "js.number.box", [now!], boxed!), ...setElement(b, head, HEAD.now, boxed!)]),
   ];
 }
 
@@ -227,19 +241,13 @@ export const asyncResult = (
 
 /** Lets the agent's time pass by `timeout`, the finite one of a blocking wait nothing ended. */
 export function passTime(b: ObjectStaticBuilders, instr: IrInstr, timeout: IrValueId): IrInstr[] {
-  const [head, start, now, later] = Array.from({ length: 4 }, b.fresh);
-  if (!mayHoldWaiters(b.program))
-    return [
-      numberConst(0, start!),
-      realmCall(AGENT_WAIT, [start!, start!], now!),
-      sum(now!, timeout, later!),
-      realmCall(AGENT_WAIT, [now!, later!], b.fresh()),
-    ];
+  const [now, later] = Array.from({ length: 2 }, b.fresh);
+  const head = mayHoldWaiters(b.program) ? b.fresh() : undefined;
   return [
-    ...agentHead(b, instr, head!),
-    ...readNow(b, instr, head!, now!),
+    ...(head === undefined ? [] : agentHead(b, instr, head)),
+    ...readNow(b, instr, head, now!),
     sum(now!, timeout, later!),
-    ...waitUntil(b, instr, head!, later!),
+    ...waitUntil(b, instr, head, later!),
   ];
 }
 

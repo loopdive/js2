@@ -18092,6 +18092,11 @@
       "layer": "wasm-physical"
     },
     {
+      "path": "src/wasm/physical/live-function-shift.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
+    },
+    {
       "path": "src/wasm/physical/function-types.ts",
       "state": "clean",
       "layer": "wasm-physical"
@@ -21923,6 +21928,11 @@
     },
     {
       "path": "src/runtime/platform/wasi/host-time.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/wasi/host-wait.ts",
       "state": "clean",
       "layer": "standalone-platform"
     },

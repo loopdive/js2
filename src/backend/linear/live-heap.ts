@@ -3,12 +3,12 @@
 // (#9024) The objects a running program can still reach, copied out of its memory. Static data stays where it is, since
 // code holds its addresses. Behind it the other objects lie without gaps, in the order in which they are found.
 
+import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import { BLOCK_HEADER, JS_STRING_LENGTH_MASK, JS_TAG, jsValue } from "../../shared/contracts/quickjs-layout.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { withRoom } from "./memory-image.js";
 import { align, HEADER_TYPE, type Layouts } from "./record-layout.js";
-import { FIRST_ADDRESS } from "./static-image.js";
 
 /** Where a block holds a reference, and whether that is a whole `JSValue`. */
 interface Reference {

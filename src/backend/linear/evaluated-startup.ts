@@ -6,6 +6,7 @@
 //
 // Code that throws, traps or takes too long keeps its place at run time, where its failure belongs.
 
+import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
 import type { Instr } from "../../wasm/model/instructions.js";
 import { rewriteChildren, walkChildren, walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
@@ -13,7 +14,7 @@ import type { WasmExport, WasmFunction } from "../../wasm/model/module-records.j
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { call, get, I32, i32, op, trapIf } from "./emit.js";
 import { nonZeroSegments, pagesOf } from "./memory-image.js";
-import { constant, FIRST_ADDRESS } from "./static-image.js";
+import { constant } from "./static-image.js";
 
 /** Instantiates a module: its exports and its size in bytes, or nothing when it does not start. */
 export type StartModule = (

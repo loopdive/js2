@@ -50,6 +50,7 @@ import { runIrProgramDriver } from "./ir-program-driver.js";
 import type { IrProgramDriverResult } from "./ir-program-result.js";
 import type { PreparedWitExport, PreparedWitView } from "../wit-generator.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
+import { defersTopLevelInit } from "../target-profile.js";
 import { callableCarried, runtimeCensus, unjoinedSupport, type NativeSetupSlots } from "./prepared-provider-census.js";
 import {
   finalizationFailure,
@@ -352,7 +353,7 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       (backend.exceptionKindExport === true) ||
     (options.sharedExceptionTag === true) !== backend.sharedExceptionTag ||
     (options.utf8Storage === true) !== backend.utf8Storage ||
-    (options.deferTopLevelInit === true) !== input.deferTopLevelInit ||
+    defersTopLevelInit(options) !== input.deferTopLevelInit ||
     (values && input.exportCarrierProjection !== exportCarrierProjection(backend, options.wit))
   )
     gap(
