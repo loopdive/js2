@@ -326,7 +326,6 @@ export function declarationValueBindings(
   sourceId: IrSourceId,
   declarations: readonly ValueDeclaration[],
   firstOrdinal: number,
-  functionKind: "var" | "block-function" = "var",
   needsTdzSlot: (declaration: ts.ClassDeclaration | ts.SourceFile) => boolean = () => false,
 ): IrModuleInitBindingIntent[] {
   return declarations.map((declaration, index) => {
@@ -337,7 +336,7 @@ export function declarationValueBindings(
     return Object.freeze({
       declarationOrdinal: ordinal,
       names: Object.freeze([valueBindingName(declaration)]),
-      declarationKind: lexical ? ("const" as const) : functionKind,
+      declarationKind: lexical ? ("const" as const) : ("var" as const),
       mutable: !lexical,
       initialization: lexical ? ("tdz" as const) : ("undefined-at-instantiation" as const),
       globalBindingId: irModuleGlobalBindingId(sourceId, ordinal),

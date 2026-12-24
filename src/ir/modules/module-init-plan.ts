@@ -15,7 +15,7 @@ import {
   type ValueDeclaration,
 } from "../functions/function-declaration-values.js";
 import { blockFunctionBindings, blockFunctionFirstOrdinal } from "../functions/annexb-block-function-values.js";
-import { annexBBlockFunctions, type AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
+import type { AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
 import { importsName } from "./module-declares.js";
 import { moduleBindingDeclarations, type IrModuleBindingDeclaration } from "./module-bindings.js";
 import { bindingDeclarationList } from "../bindings/binding-pattern-plan.js";
@@ -113,7 +113,7 @@ export interface BuildIrModuleInitPlanInput {
   readonly importable?: boolean;
   /** (#7672, #8373) The `var` names a property the global object has before the Script runs, so it binds nothing. */
   readonly repeatsGlobal?: (declaration: ts.Node) => boolean;
-  /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
+  /** (#7372 2a) The script's Annex B block functions, whose new var bindings follow the function values' (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
 }
 
@@ -352,7 +352,6 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     sourceId,
     declarationValues,
     declarationOrder.length,
-    "var",
     input.needsTdzSlot,
   );
   const valueHomes = exportedValueHomes(input, valueBindings);
@@ -621,7 +620,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     ...(input.readsUnstoredGlobalKey ? { readsUnstoredGlobalKey: true as const } : {}),
     ...(input.globalNames ? { globalNames: input.globalNames } : {}),
   });
-  verifyIrModuleInitPlan(plan, sourceFile, (input.blockFunctions?.length ?? 0) > 0);
+  verifyIrModuleInitPlan(plan, sourceFile);
   return plan;
 }
 
@@ -683,28 +682,7 @@ function nestedVarBindings(
 }
 
 /** Fail closed on malformed or non-canonical plan data before any body uses it. */
-export function verifyIrModuleInitPlan(
-  plan: IrModuleInitPlan,
-  sourceFile: ts.SourceFile,
-  expectsBlockHomes = false,
-): void {
-  const homes = plan.bindings.filter((binding) => binding.declarationKind === "block-function");
-  if (expectsBlockHomes || homes.length > 0) {
-    const declarations = annexBBlockFunctions(sourceFile).map((entry) => entry.declaration);
-    if (
-      homes.length !== declarations.length ||
-      homes.some((home, index) => {
-        const fn = declarations[index]!;
-        return (
-          home.start !== fn.getStart(sourceFile) ||
-          home.end !== fn.end ||
-          home.names.length !== 1 ||
-          home.names[0] !== fn.name.text
-        );
-      })
-    )
-      throw new IrModuleInitPlanInvariantError("source-record-mismatch", "block function homes differ from source");
-  }
+export function verifyIrModuleInitPlan(plan: IrModuleInitPlan, sourceFile: ts.SourceFile): void {
   const bindingIds = new Set<IrBindingId>();
   for (const binding of plan.bindings) {
     if (binding.start < 0 || binding.end < binding.start || binding.end > sourceFile.end) {

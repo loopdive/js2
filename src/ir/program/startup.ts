@@ -16,7 +16,7 @@ export interface IrModuleInitInvocationPolicy {
 }
 
 /** A block-function home is initialized when its block starts. */
-export type IrModuleBindingDeclarationKind = "var" | "let" | "const" | "block-function";
+export type IrModuleBindingDeclarationKind = "var" | "let" | "const";
 
 export interface IrModuleInitBindingIntent {
   readonly declarationOrdinal: number;

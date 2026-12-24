@@ -321,8 +321,7 @@ export function checkSwitchLexicalLeak(ctx: EarlyErrorContext, stmts: ts.NodeArr
         const scope = enclosingVarScope(stmt);
         if (scope)
           for (const { scope: range, declaration, writesVar } of annexBBlockFunctions(scope)) {
-            if (range === stmt.caseBlock && writesVar && !declaration.asteriskToken && !hasAsyncModifier(declaration))
-              names.delete(declaration.name.text);
+            if (range === stmt.caseBlock && writesVar) names.delete(declaration.name.text);
           }
       }
       if (names.size > 0) switchPositions.push({ index: i, names });

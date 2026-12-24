@@ -43,6 +43,7 @@
  * (`*-skip-param`, `*-skip-early-err` without a suffix).
  */
 import { isStrictContext } from "./is-strict-function.js";
+import { isVarDeclarationList } from "./var-declaration-lists.js";
 import { opensVarScope } from "./var-scopes.js";
 import { ts } from "../ts-api.js";
 
@@ -83,7 +84,7 @@ function collectBoundNames(name: ts.BindingName, out: Set<string>): void {
 /** Does a statement list bind `name` at its own top level via let/const/class? */
 function listBindsLexically(stmts: readonly ts.Statement[], name: string): boolean {
   for (const s of stmts) {
-    if (ts.isVariableStatement(s) && (s.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0) {
+    if (ts.isVariableStatement(s) && !isVarDeclarationList(s.declarationList)) {
       const names = new Set<string>();
       for (const d of s.declarationList.declarations) collectBoundNames(d.name, names);
       if (names.has(name)) return true;
@@ -113,7 +114,7 @@ function loopHeadBindsLexically(node: ts.Node, name: string): boolean {
   else if (ts.isForInStatement(node) || ts.isForOfStatement(node)) init = node.initializer;
   else return false;
   if (!init || Array.isArray(init) || !ts.isVariableDeclarationList(init)) return false;
-  if ((init.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0) return false;
+  if (isVarDeclarationList(init)) return false;
   const names = new Set<string>();
   for (const d of init.declarations) collectBoundNames(d.name, names);
   return names.has(name);
@@ -230,7 +231,7 @@ function scopeDeclaresVarOrFunction(scope: ts.Node, name: string): boolean {
   const visit = (node: ts.Node): void => {
     if (found) return;
     if (node !== scope && isVarScopeBoundary(node)) return;
-    if (ts.isVariableStatement(node) && (node.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0) {
+    if (ts.isVariableStatement(node) && isVarDeclarationList(node.declarationList)) {
       const names = new Set<string>();
       for (const d of node.declarationList.declarations) collectBoundNames(d.name, names);
       if (names.has(name)) {
@@ -624,7 +625,7 @@ export interface AnnexBBlockFunction {
   /** The scope its block binding belongs to ({@link annexBDeclaringRange}): a Block, a CaseBlock, or the `if` clause. */
   readonly scope: ts.Node;
   /**
-   * Whether evaluating the declaration writes the var scope's binding of its name (§B.3.2.1 / §B.3.2.2): sloppy code,
+   * Whether evaluating the declaration writes the var scope's binding of its name (§B.3.2.1 / §B.3.2.2): a plain function in sloppy code,
    * `var F` in its place would raise no early error, and the name is not a parameter's.
    */
   readonly writesVar: boolean;
@@ -668,10 +669,25 @@ export function isScriptVarFunction(source: ts.SourceFile, declaration: ts.Funct
   return annexBDeclaringRange(declaration) === null || writesVar(declaration, source);
 }
 
+/** Whether a block around the one that declares `declaration` declares a function of its name too, lexically. */
+function outerBlockDeclaresFunction(declaration: ts.FunctionDeclaration, varScope: ts.Node): boolean {
+  const { text } = declaration.name!;
+  for (
+    let node = annexBDeclaringRange(declaration)!.parent;
+    node.parent && node.parent !== varScope;
+    node = node.parent
+  )
+    if (blockScopeStatements(node)?.some((s) => ts.isFunctionDeclaration(s) && s.name?.text === text)) return true;
+  return false;
+}
+
 function writesVar(declaration: ts.FunctionDeclaration, varScope: ts.Node): boolean {
   const name = declaration.name!.text;
   return (
     !isStrictContext(declaration.parent) &&
+    !declaration.asteriskToken &&
+    !(ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) &&
+    !outerBlockDeclaresFunction(declaration, varScope) &&
     !hasInterveningLexicalBinder(declaration.parent, name, varScope) &&
     !listBindsLexically(scopeStatements(varScope), name) &&
     !scopeBindsNameAsParameter(varScope, name)
@@ -817,7 +833,7 @@ function annexBSameNameVarOrFunctionInScope(name: string, declaringRange: ts.Nod
     // Do not descend into a nested function scope (its `var name` is a different
     // binding). The scanRoot boundary itself is allowed (we started inside it).
     if (node !== scanRoot && isVarScopeBoundary(node)) return;
-    if (ts.isVariableStatement(node) && (node.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0) {
+    if (ts.isVariableStatement(node) && isVarDeclarationList(node.declarationList)) {
       for (const d of node.declarationList.declarations) {
         if (ts.isIdentifier(d.name) && d.name.text === name) {
           found = true;
