@@ -664,9 +664,9 @@ export function lowerDynamicMemberCall(
     "optional/spread function-object member call is unsupported",
     cx,
   );
-  const receiver = createsFunctionObjects(cx)
-    ? functionObjectDynamicValue(lowerReceiver(), access.expression, cx)
-    : lowerReceiver();
+  const receiver = cx.builder.made(
+    createsFunctionObjects(cx) ? functionObjectDynamicValue(lowerReceiver(), access.expression, cx) : lowerReceiver(),
+  );
   const callee = dynamicMemberRead(access, receiver, cx);
   if (!createsFunctionObjects(cx))
     return applyDynamicCallee(callee, receiver, expr.arguments, notCallable("Value is not callable"), cx);
