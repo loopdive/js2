@@ -1,17 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Own properties as descriptor objects (FromPropertyDescriptor, §6.2.6.4) and what an algorithm asks of their fields. */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { namedKey, realmCall } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, booleanConst, type Arm } from "./dynamic-value-chains.js";
-import { unlessUnheldOwnKey } from "./own-property-guards.js";
+import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, type Arm } from "./dynamic-value-chains.js";
+import { ownPropertyOfKind, unlessUnheldOwnKey, type OwnPropertyQuery } from "./own-property-guards.js";
+import type { CarrierKind } from "./dynamic-value-kinds.js";
 
-/** `then` with the own property `key` of `target`, which is no proxy: its descriptor object, or `undefined`. */
+/** `then` with the own property `key` of the object `target`: its descriptor object, or `undefined`. */
 export const ownDescriptor =
   (b: ObjectStaticBuilders, instr: IrInstr, target: IrValueId, key: IrValueId, then: (descriptor: IrValueId) => Arm) =>
   (result: IrValueId): IrInstr[] => {
     const descriptor = b.fresh();
-    const read: Arm = (r) => [realmCall("js.object.own-descriptor", [target, key], descriptor), ...then(descriptor)(r)];
+    const read: Arm = (r) => [objectOperation(b, "own-descriptor", [target, key], descriptor), ...then(descriptor)(r)];
+    if (b.kinds.kindsOf(target).includes("proxy")) return read(result);
     return unlessUnheldOwnKey(b, instr, b.program, target, { key, known: undefined }, read)(result);
   };
 
@@ -113,3 +116,19 @@ export function whereSetFalse(
     ),
   ];
 }
+
+/** (#9082) `ownPropertyOfKind`, and for a proxy the descriptor its [[GetOwnProperty]] answers. */
+export const ownPropertyAnswer =
+  (b: ObjectStaticBuilders, instr: IrInstr, query: OwnPropertyQuery) =>
+  (kind: CarrierKind, result: IrValueId): IrInstr[] => {
+    if (kind !== "proxy") return ownPropertyOfKind(b, instr, b.program, query)(kind, result);
+    const [descriptor, absent] = [b.fresh(), b.fresh()];
+    const present: Arm = (r) =>
+      query.enumerable ? descriptorFlag(b, instr, descriptor, "enumerable", r) : [booleanConst(true, r)];
+    const owns: Arm = (r) => [b.branch(absent, (s) => [booleanConst(false, s)], present, r, BOOLEAN)];
+    return [
+      objectOperation(b, "own-descriptor", [query.object, query.key], descriptor),
+      ...b.kindTest(instr, "undefined", descriptor, absent),
+      ...boxedBoolean(b, instr, owns, result),
+    ];
+  };

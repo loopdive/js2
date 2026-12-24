@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8541) [[Get]], [[HasProperty]], [[Set]] and [[Delete]] of an object that may be a proxy. An ordinary object answers
- * them by its realm body; a proxy by its trap (`dynamic-proxy.ts`), whose steps are too many to write at every site. A
+ * (#8541) [[Get]], [[HasProperty]], [[Set]] and [[Delete]], and (#9082) the internal methods that read an object without
+ * its values, of an object that may be a proxy. An ordinary object answers them by its realm body; a proxy by its trap (`dynamic-proxy.ts`), whose steps are too many to write at every site. A
  * site calls the operation's helper symbol, and the program holds one function per operation its sites call, lifted
  * like the shared conversions (`src/ir/objects/shared-functions.ts`). Where the object is known to be no proxy, as
  * everywhere in a program that holds none, the site calls the realm body itself.
@@ -13,20 +13,28 @@ import { namedKey, realmCall, type NamedGet } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
 import { sharedCall, sharedFunctionFamily } from "./shared-function-family.js";
 
-/** The operands of each operation, by name. */
+/** The operands of each operation, by name; the operation is named like its realm body. */
 const PARAMETERS = {
   get: ["object", "key", "receiver"],
   has: ["object", "key"],
   set: ["object", "key", "value", "receiver"],
   delete: ["object", "key"],
+  "get-prototype-of": ["object"],
+  "is-extensible": ["object"],
+  "own-descriptor": ["object", "key"],
+  "own-keys": ["object"],
+  inherits: ["object", "prototype"],
 } as const;
 
 export type ObjectOperation = keyof typeof PARAMETERS;
 type ValuesOf<P extends readonly string[]> = { readonly [I in keyof P]: IrValueId };
 export type ObjectOperands<O extends ObjectOperation> = ValuesOf<(typeof PARAMETERS)[O]>;
 
-/** The type of the operation's answer: the property's value, or a Boolean. */
-export const objectOperationType = (operation: ObjectOperation): IrType => (operation === "get" ? CARRIER : BOOLEAN);
+/** The operations that answer a value; the others answer a Boolean. */
+const ANSWERS_VALUE: readonly ObjectOperation[] = ["get", "get-prototype-of", "own-descriptor", "own-keys"];
+
+export const objectOperationType = (operation: ObjectOperation): IrType =>
+  ANSWERS_VALUE.includes(operation) ? CARRIER : BOOLEAN;
 
 /** The operations' shared functions. */
 export const SHARED_OBJECT_OPERATION = sharedFunctionFamily("object", PARAMETERS, objectOperationType);

@@ -5,11 +5,14 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { OWN_KEY_LISTS, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
-import { appendAt, emptyArray } from "./dynamic-array-like.js";
-import { descriptorFlag } from "./dynamic-descriptor-objects.js";
+import { appendAt, createDataProperty, emptyArray } from "./dynamic-array-like.js";
+import { forEachEnumerableOwn } from "./dynamic-copy-properties.js";
+import { describedBy } from "./dynamic-define-property.js";
+import { descriptorFlag, toPropertyDescriptor } from "./dynamic-descriptor-objects.js";
 import { INDEX, writeSlot } from "./dynamic-index-loop.js";
 import type { ProxyArms } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { numberConst, statementIf } from "./dynamic-value-types.js";
 import { forEachKey, type DescribeKey } from "./own-key-loop.js";
@@ -65,4 +68,25 @@ export function proxyKeyList(
       }),
     ];
   };
+}
+
+/**
+ * (#9082) ObjectDefineProperties' steps 2-4 (§20.1.2.3.1) for a proxy of descriptors: `result`, a new object with the
+ * ToPropertyDescriptor of each of its own enumerable properties under that key.
+ */
+export function proxyDescriptors(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  proxy: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  b.kinds.learn(result, ["object"]);
+  return [
+    realmCall("js.object.create-null", [], result),
+    ...forEachEnumerableOwn(b, instr, proxy, "Object.defineProperties", (attributes, key) => {
+      const record = b.fresh();
+      const described = describedBy(b, instr, attributes, (r) => toPropertyDescriptor(b, attributes, r));
+      return [...described(record), ...createDataProperty(b, result, key, record)];
+    }),
+  ];
 }
