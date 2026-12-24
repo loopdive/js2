@@ -241,9 +241,11 @@ The test262 workflows:
     as above.** Since then `scripts/queue-test262-batch.mjs` lets the first two
     entries share one test262 run when both start together. That holds for any
     depth of 2 or more (#8819), so a third entry can be built without
-    switching the sharing off. When a shared run is red, the lost tests are
-    repeated on each entry's commit and `auto-park` holds the PR that lost them
-    (`scripts/test262-blame-queue-entry.mjs`, #8967). The passages below that call the depth 1 describe
+    switching the sharing off. An entry that starts while the one ahead is
+    already measuring waits for it to land and then shares with the next one
+    (#8956); if its own change cannot move test262, it then measures nothing.
+    The plan job `select IR standalone measurement scope` can therefore run for
+    up to 20 minutes. The passages below that call the depth 1 describe
     the queue before that change.
 
     These live in the repo ruleset, not in any workflow file. **Read them with
@@ -303,6 +305,10 @@ The test262 workflows:
     optimistic-batch/split-on-failure: re-enqueue the members singly to
     attribute. Cost is one wasted run, which is the `e`-weighted term in
     #3914's sizing.
+  - **A red test262 run that several entries share names the PR** (#8967): the
+    lost tests alone are repeated on each entry's commit
+    (`scripts/test262-blame-queue-entry.mjs`), `auto-park` holds the PR that lost
+    them, and the other entries go back through the queue.
   - **`min_entries_to_merge` was measured a NO-OP by #3914 Step 2 — but the
     revert never landed, and it is LIVE AT 2 as of 2026-09-03.** The analysis
     below stands; only its status line was wrong. Read together with the
