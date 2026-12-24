@@ -2,24 +2,9 @@
 /**
  * (#8886) Declares parameters the compiler proves to hold only numbers (`number-parameters.ts`), as if the source said
  * `: number`. A checker keeps the types it has answered, so the declared program gets a checker of its own.
+ * `shared/passed-as-number.ts` finds the arguments such parameters take.
  */
-import { outermostParenthesized } from "../shared/binding-writes.js";
 import { ts } from "../ts-api.js";
-import type { TypeOracle } from "./oracle.js";
-
-/**
- * `argument` is what a call passes for a parameter {@link withDeclaredNumbers} declared: the call applies ToNumber to
- * it, which the parameter cannot tell from the value itself. Such a parameter's type has no text.
- */
-export function isPassedAsNumber(value: ts.Expression, oracle: TypeOracle): boolean {
-  const argument = outermostParenthesized(value);
-  const call = argument.parent;
-  if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression)) return false;
-  const callee = oracle.aliasedValueDeclarationOf(call.expression);
-  if (!callee || !ts.isFunctionDeclaration(callee)) return false;
-  const type = callee.parameters[call.arguments.indexOf(argument)]?.type;
-  return type !== undefined && type.pos === type.end;
-}
 
 /** `program` with `parameters`, of its own files, declared as numbers. The files are the same objects. */
 export function withDeclaredNumbers(

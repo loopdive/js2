@@ -4,7 +4,6 @@
  * read that may find no element answers NaN: the same value once ToNumber is applied to it, a different one to
  * `=== undefined`, `typeof` or a copy.
  */
-import { isPassedAsNumber } from "../../checker/declared-numbers.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import {
   isPlainAssignmentTarget,
@@ -12,6 +11,7 @@ import {
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { isPassedAsNumber } from "../../shared/passed-as-number.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { isCondition } from "../analysis/i32-slots.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
