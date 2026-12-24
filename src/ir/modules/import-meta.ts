@@ -6,12 +6,33 @@
  * refused.
  */
 import { forEachChild, ts } from "../../ts-api.js";
-import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { isImportMeta } from "../../shared/new-target-reads.js";
+import { outermostTransparent } from "../../shared/transparent-expressions.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
+
+/** The statics that read the member of their first argument that their second names. */
+const NAMED_READS: ReadonlySet<string> = new Set([
+  "Object.getOwnPropertyDescriptor",
+  "Object.hasOwn",
+  "Reflect.get",
+  "Reflect.getOwnPropertyDescriptor",
+  "Reflect.has",
+]);
+
+/** The statics that read every member of an argument. */
+const LISTING_READS: ReadonlySet<string> = new Set([
+  "JSON.stringify",
+  "Object.assign",
+  "Object.entries",
+  "Object.getOwnPropertyDescriptors",
+  "Object.getOwnPropertyNames",
+  "Object.keys",
+  "Object.values",
+  "Reflect.ownKeys",
+]);
 
 const HOST_MEMBERS: ReadonlySet<string> = new Set(["url", "dirname", "filename", "resolve", "main"]);
 
@@ -26,11 +47,12 @@ export function importMetaDeclaration(module: ts.SourceFile): ts.MetaProperty | 
 type AskedKey = string | undefined;
 
 /**
- * What of `meta` its code asks for that Node's host may define, as a member access spells it: `.url`, or `[computed]`. The
- * forms that ask the object itself count; a value that holds it (`const meta = import.meta`) is not followed.
+ * What of `meta` its code asks for that Node's host may define, as a member access spells it: `.url`, or `[computed]`. A
+ * member access, a pattern, `in`, a spread, a `for-in` head and the statics below count. A value that may be
+ * the object (`const meta = import.meta`, an argument of the program's own function, `import.meta ?? {}`) is not followed.
  */
 export function hostImportMetaMember(meta: ts.MetaProperty): string | undefined {
-  const asked = askedKeys(outermostParenthesized(meta)).filter((key) => key === undefined || HOST_MEMBERS.has(key));
+  const asked = askedKeys(outermostTransparent(meta)).filter((key) => key === undefined || HOST_MEMBERS.has(key));
   return asked.length === 0 ? undefined : asked[0] === undefined ? "[computed]" : `.${asked[0]}`;
 }
 
@@ -47,9 +69,21 @@ function askedKeys(meta: ts.Expression): readonly AskedKey[] {
     return parent.initializer === meta && ts.isObjectBindingPattern(parent.name)
       ? parent.name.elements.map(patternKey)
       : [];
+  if (ts.isCallExpression(parent)) return keysOfCall(parent, meta);
   return ts.isSpreadAssignment(parent) || (ts.isForInStatement(parent) && parent.expression === meta)
     ? [undefined]
     : [];
+}
+
+/** The members of its argument `meta` that a call reads itself, if it is a call of one of the statics above. */
+function keysOfCall(
+  { expression: callee, arguments: args }: ts.CallExpression,
+  meta: ts.Expression,
+): readonly AskedKey[] {
+  if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return [];
+  const name = `${callee.expression.text}.${callee.name.text}`;
+  if (LISTING_READS.has(name)) return [undefined];
+  return NAMED_READS.has(name) && args[0] === meta && args[1] ? [staticKey(args[1])] : [];
 }
 
 /** The key an element of a destructuring pattern reads: none known for a rest element, which reads all. */

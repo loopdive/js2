@@ -25,8 +25,8 @@
  * - (#8162) A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`) whose object has no home, or that has an
  *   export with none, or whose exports the reader may read before the exporting module has run, as above. (#8894) So
  *   does an `import()` that may answer such an object.
- * - (#8990) An `import.meta` asked for a member that Node defines and a compiled module does not have, or in a module
- *   whose code may run before its prologue, which makes the object.
+ * - (#8990) An `import.meta` asked for a member that Node defines and a compiled module does not have, in a module
+ *   whose code may run before its prologue, which makes the object, or as a `new` expression's callee without parentheses.
  */
 import { ts } from "../../ts-api.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
@@ -286,6 +286,8 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     if (unlinked) refuse(input, node, unlinked);
     if (ts.isIdentifier(node)) visitIdentifier(node);
     else if (isImportMeta(node)) refuseImportMeta(input, node);
+    else if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "")
+      refuse(input, node, "`new import.meta…`: TypeScript reads no callee there; write `new (import.meta.X)()`");
     else if (isImportCall(node))
       imports.sitesOf
         .get(node.getSourceFile())
