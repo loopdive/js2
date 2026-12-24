@@ -147,6 +147,8 @@ classify_test262_path() {
     # (#7537) The completed-edition check on push and the timeout rule.
     scripts/test262-edition-ratchet.ts | scripts/test262-edition-ratchet-baseline.json | scripts/test262-edition-verdict.sh | scripts/build-test262-bundles.sh | scripts/test262-post-merge-alarm.mjs | scripts/lib/test262-timeout-watch.mjs | .github/actions/test262-runner-setup/action.yml) echo standalone ;;
     scripts/test262-worker.mjs) echo both ;;
+    # (#8908) The libraries the worker hands to the prepared IR path.
+    scripts/test262-realm-libraries.mjs | scripts/lib/temporal-library.mjs) echo standalone ;;
     tests/test262-chunk*.test.ts) echo both ;;
     tests/test262-runner.ts) echo both ;;
     tests/test262-categories.ts) echo both ;;

@@ -251,8 +251,8 @@ const POOL_SIZE = resolveTest262PoolSize(process.env);
 // back), queued tests blow this limit and vitest kills them WITHOUT a jsonl
 // row — the run silently under-reports its own denominator (measured: 202 of
 // 816 eval-code rows missing at 2 workers). Raise via env for slow-cluster
-// sweeps; the default stays 90s so CI behavior is unchanged.
-const IT_TIMEOUT_MS = parseInt(process.env.TEST262_IT_TIMEOUT_MS || "90000", 10);
+// sweeps. The IR path's default stands above its own compile ceiling (#8908).
+const IT_TIMEOUT_MS = parseInt(process.env.TEST262_IT_TIMEOUT_MS || (REQUIRED_PREPARED ? "300000" : "90000"), 10);
 
 let pool: CompilerPool | null = null;
 
@@ -260,16 +260,18 @@ let pool: CompilerPool | null = null;
 // CI fork-pool contention makes tests show `compile_timeout` (30 s, exec
 // 0 ms) when in isolation they pass in <300 ms. Per the #1589 investigation,
 // 95/100 baseline timeouts are this kind of flake. On a `compile_timeout`
-// result, we re-run the test serially with a tighter 10 s ceiling. If it
+// result, we re-run the test serially with a tighter ceiling. If it
 // passes, we record `pass` with `retried: true`. If it still times out or
 // fails, we record the (new) failure. A per-shard counter caps retries at
 // MAX_RETRIES_PER_SHARD so a systemically broken pool doesn't add
 // MAX_RETRIES * RETRY_TIMEOUT_MS of wall time.
 const MAX_RETRIES_PER_SHARD = 10;
-const RETRY_TIMEOUT_MS = 10_000;
-// #7537 — the per-compile ceiling. Only the single-worker re-check of a watched
-// compile_timeout raises it (scripts/test262-recheck.sh); shard runs keep 30 s.
-const COMPILE_TIMEOUT_MS = Number(process.env.TEST262_COMPILE_TIMEOUT_MS) || 30_000;
+// #8908 — the IR path compiles the Temporal library into every program that
+// names Temporal: 43 s at most beside three other workers, 22 s alone.
+const RETRY_TIMEOUT_MS = REQUIRED_PREPARED ? 40_000 : 10_000;
+// #7537 — the per-compile ceiling. The single-worker re-check of a watched
+// compile_timeout sets its own (scripts/test262-recheck.sh).
+const COMPILE_TIMEOUT_MS = Number(process.env.TEST262_COMPILE_TIMEOUT_MS) || (REQUIRED_PREPARED ? 120_000 : 30_000);
 let retriesUsed = 0;
 let poisonRetriesUsed = 0;
 // Mutex (serial Promise chain) — only one retry runs at a time so retries
@@ -1507,7 +1509,7 @@ export function runTest262Chunk(chunkIndex: number, totalChunks: number) {
               // #1589 — auto-retry compile_timeout in isolation. Most CI
               // timeouts are fork-pool contention flakes that pass in <300 ms
               // when not competing with siblings. Retry once with a tighter
-              // 10 s ceiling, serialized via a per-shard mutex. Capped at
+              // ceiling, serialized via a per-shard mutex. Capped at
               // MAX_RETRIES_PER_SHARD so a broken pool doesn't blow up the
               // shard's wall time.
               if (r.status === "compile_timeout" && retriesUsed < MAX_RETRIES_PER_SHARD) {

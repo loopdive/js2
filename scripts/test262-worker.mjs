@@ -6,6 +6,7 @@ import {
   observePreparedFrontendJobResult,
 } from "./test262-prepared-request.mjs";
 import { requireTest262CompilerPath } from "./test262-compiler-path.mjs";
+import { TEST262_REALM_LIBRARIES } from "./test262-realm-libraries.mjs";
 /**
  * Unified test262 worker — compiles AND executes a test in one process.
  * Uses child_process.fork for full memory isolation.
@@ -2166,7 +2167,11 @@ process.on("message", async (msg) => {
       temporal,
       linkedHarness,
       msg.scriptGoal === true,
-      preparedRequest && { ...preparedRequest, moduleGoal: msg.inferModuleStrictArguments === true },
+      preparedRequest && {
+        ...preparedRequest,
+        moduleGoal: msg.inferModuleStrictArguments === true,
+        realmLibraries: TEST262_REALM_LIBRARIES,
+      },
     );
     preparedResult = result;
     preparedCompilationSucceeded = !compileResultHasErrors(result);
