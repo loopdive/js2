@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8855) The sources whose initializer has work that no statement of theirs asks for: it makes the function objects of
- * the source's declarations that are read as values, or installs the realm's built-in caller. A source without
- * top-level code owns an initializer only for that work. The program's facts are read with an initializer in each such
+ * the source's declarations that are read as values, installs the realm's built-in caller, or (#9123) owns the homes of
+ * the source's template objects. A source without top-level code owns an initializer only for that work. The program's facts are read with an initializer in each such
  * source, because they say which of them has the work; the others then lose theirs.
  */
 import type { ts } from "../../ts-api.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
+import { repeatedTemplates } from "../arrays/template-object-homes.js";
 import { createsFunctionObjects, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 import type { BuildIrUnitInventoryOptions } from "../identity.js";
 import { sourceOwnsModuleInitUnit } from "../modules/module-init.js";
@@ -50,5 +51,6 @@ export function startupPrologues(
   const sources = new Set(contracts.declarationValues.map((declaration) => declaration.getSourceFile()));
   if (contracts.resolver.realmBuiltinCaller?.() === true)
     sources.add(startupSources.find((source) => runsCode(source, evaluatedClass)) ?? entry);
+  for (const source of initializedWithoutCode) if (repeatedTemplates(source).length > 0) sources.add(source);
   return { sources, idle: [...initializedWithoutCode].filter((source) => !sources.has(source)) };
 }

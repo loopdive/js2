@@ -12,7 +12,8 @@ import { irVal } from "../nodes.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitBindingIntent, IrModuleInitPlan } from "../program/startup.js";
 
-const HOME_NAME = "*template*";
+/** A home's adapter name. `#` cannot occur in a binding's name, so no source identifier collides with it. */
+const homeName = (index: number): string => `template#${index}`;
 
 /** Code that may run again: a function's, a loop's, or a field's, which each instance evaluates. */
 const mayRunAgain = (node: ts.Node): boolean =>
@@ -25,7 +26,7 @@ const isCalledText = (source: ts.SourceFile): boolean => source.fileName.startsW
 export const isRepeatedTemplate = (site: ts.TaggedTemplateExpression): boolean =>
   isCalledText(site.getSourceFile()) || ts.findAncestor(site.parent, mayRunAgain) !== undefined;
 
-/** The tagged templates of `source` that have a home, in source order: none of a called text, whose homes would last. */
+/** The tagged templates of `source` that need a home, in source order: none in a called text, where it would last. */
 export function repeatedTemplates(source: ts.SourceFile): readonly ts.TaggedTemplateExpression[] {
   if (isCalledText(source)) return [];
   const sites: ts.TaggedTemplateExpression[] = [];
@@ -48,7 +49,7 @@ export function templateObjectBindings(
   return sites.map((site, index) =>
     Object.freeze({
       declarationOrdinal: firstOrdinal + index,
-      names: Object.freeze([HOME_NAME]),
+      names: Object.freeze([homeName(index)]),
       declarationKind: "template-object",
       mutable: true,
       initialization: "undefined-at-instantiation",
@@ -60,7 +61,7 @@ export function templateObjectBindings(
   );
 }
 
-/** Each site's home, on the binding its source's plan holds for it: none in a source that runs no top-level code. */
+/** Each site's home, on the binding its source's plan holds for it. */
 export function templateObjectHomes(
   startup: readonly IrModuleInitPlan[],
   { sourceFileBySourceId }: Pick<IrPlanningIdentityContext, "sourceFileBySourceId">,
@@ -68,9 +69,9 @@ export function templateObjectHomes(
   return new Map(
     startup.flatMap(({ unitId, sourceId, bindings }) => {
       const homes = bindings.filter((binding) => binding.declarationKind === "template-object");
-      if (unitId === null || homes.length === 0) return [];
+      if (homes.length === 0) return [];
       return repeatedTemplates(sourceFileBySourceId.get(sourceId)!).map((site, index) => {
-        const home = moduleInitDynamicHome(unitId, sourceId, homes[index]!.globalBindingId!, HOME_NAME, {
+        const home = moduleInitDynamicHome(unitId!, sourceId, homes[index]!.globalBindingId!, homeName(index), {
           type: irVal({ kind: "externref" }),
           mutable: true,
         });

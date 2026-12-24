@@ -14,7 +14,7 @@ import {
   type CarrierExportProgram,
   type ValueDeclaration,
 } from "../functions/function-declaration-values.js";
-import { templateObjectBindings } from "../arrays/template-object-homes.js";
+import { repeatedTemplates, templateObjectBindings } from "../arrays/template-object-homes.js";
 import { blockFunctionBindings, blockFunctionFirstOrdinal } from "../functions/annexb-block-function-values.js";
 import { annexBBlockFunctions, type AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
 import { importsName } from "./module-declares.js";
@@ -118,8 +118,8 @@ export interface BuildIrModuleInitPlanInput {
   readonly repeatsGlobal?: (declaration: ts.Node) => boolean;
   /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
-  /** (#9123) The tagged templates whose template objects this source's last bindings hold. */
-  readonly templates?: readonly ts.TaggedTemplateExpression[];
+  /** (#9123) The source's last bindings hold the template objects of its `repeatedTemplates`. */
+  readonly templateObjects?: boolean;
 }
 
 export interface LegacyModuleInitStaticEntry {
@@ -633,7 +633,10 @@ function hiddenHomeBindings(
   sourceId: IrSourceId,
   declared: readonly IrModuleInitBindingIntent[],
 ): IrModuleInitBindingIntent[] {
-  const { sourceFile, scriptVarModel, declarationValues = [], blockFunctions = [], templates = [] } = input;
+  const { sourceFile, scriptVarModel, declarationValues = [], blockFunctions = [] } = input;
+  // The homes belong to the module-init, which a source without top-level code has none of.
+  const holdsTemplates = input.templateObjects && input.identityContext.moduleInitUnitIdBySourceFile.has(sourceFile);
+  const templates = holdsTemplates ? repeatedTemplates(sourceFile) : [];
   const ordinal = blockFunctionFirstOrdinal(sourceFile, declarationValues, scriptVarModel);
   const homes = blockFunctionBindings(sourceFile, sourceId, blockFunctions, ordinal, input.scriptVarProperty);
   return [...homes, ...templateObjectBindings(sourceFile, sourceId, templates, [...declared, ...homes])];

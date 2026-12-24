@@ -76,7 +76,6 @@ import {
   isFunctionDeclarationValue,
   type FunctionValueGlobal,
 } from "../functions/function-declaration-values.js";
-import { repeatedTemplates } from "../arrays/template-object-homes.js";
 import { makeIrPromiseDelayResolver } from "../async/promise-delay.js";
 import { prepareNativeAsyncSourceFamilies } from "./program-native-async-source.js";
 import {
@@ -1489,7 +1488,7 @@ function prepareInitializedSources(
           ...dynamicContracts.globalKeyPlan(sourceFile, ambientThisMayBeGlobal),
           prologue: prologues.sources.has(sourceFile),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
-          templates: createsFunctionObjects(input.policy) ? repeatedTemplates(sourceFile) : [],
+          templateObjects: nativeDynamicLane(input.policy),
         }),
       );
     }

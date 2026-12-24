@@ -52,7 +52,7 @@ export function callTemplateTag(
   prototypeMethod?: string,
 ): IrValueId {
   if (!home && isRepeatedTemplate(expr))
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: tagged template in a called text (${host.funcName})`);
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: tagged template in code run on demand (${host.funcName})`);
   const b = host.builder;
   const { template } = expr;
   const strings = home ? cachedTemplateObject(b, template, home) : templateObject(b, template);
@@ -82,7 +82,7 @@ function cachedTemplateObject(
   );
 }
 
-/** §13.2.8.4 GetTemplateObject, steps 5 to 15: the frozen array of cooked strings, with its frozen `raw` one, an externref. */
+/** §13.2.8.4 GetTemplateObject, steps 5 to 15: the frozen array of cooked strings and its frozen `raw`. */
 function templateObject(b: IrFunctionBuilder, template: ts.TemplateLiteral): IrValueId {
   const parts = ts.isTemplateExpression(template)
     ? [template.head, ...template.templateSpans.map((span) => span.literal)]

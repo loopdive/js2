@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The expression forms every Reference shares on the Prepared lane, lowered on the dynamic carrier: its read, an
- * assignment, a compound assignment or update, and a call or (#9123) a tagged template with its `this`. What the reference is made of, a name the
- * records of `with` bodies resolve (`object-environment.ts`), (#8385) a private name (`private-elements.ts`) or
- * (#8901) `super` (`super-references.ts`), is its module's.
+ * assignment, a compound assignment or update, and a call or (#9123) a tagged template with its `this`. What the
+ * reference is made of, a name the records of `with` bodies resolve (`object-environment.ts`), (#8385) a private name
+ * (`private-elements.ts`) or (#8901) `super` (`super-references.ts`), is its module's.
  */
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
