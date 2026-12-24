@@ -10,6 +10,9 @@
  * OrdinaryCreateFromConstructor the base of the chain would make; `super(…)` hands it and new.target to the parent's
  * construction (`__ir_super_construct`, `dynamic-class-heritage.ts`), whose answer is bound as the derived `this`.
  *
+ * (#8901) An arrow in the constructor captures what it uses of the frame (`superBindings`, `arrowInheritedBindings`), so
+ * `this` and `super(…)` mean the same there, also after the construction ended.
+ *
  * - Without a `constructor`, the class's own is `constructor(...args) { super(...args); }` (§15.7.14 step 14.a), run
  *   by the trampoline itself over every argument, without the array iterator.
  * - With one, its unit leads with the frame (`leadingDerivedFrame`): the heritage, the new object, new.target and the
@@ -49,7 +52,10 @@ const NUMBER = irVal({ kind: "f64" });
  */
 const HERITAGE = "super";
 const NEW_OBJECT = "super.object";
-const THIS_RECORD = "super.this";
+export const THIS_RECORD = "super.this";
+
+/** The scope entries an arrow captures for the `this` of the code around it. */
+export const THIS_BINDINGS = ["this", THIS_RECORD] as const;
 const THIS_SLOT = "this";
 
 /** The frame in order: each entry's scope name and its parameter's. */
@@ -59,6 +65,8 @@ const FRAME = [
   [NEW_TARGET, "__new_target"],
   [THIS_RECORD, "__this"],
 ] as const;
+
+export const DERIVED_FRAME_NAMES: readonly string[] = FRAME.map(([name]) => name);
 
 /** The part of a member unit's contract {@link isDerivedConstructor} decides: the frame, and a result always. */
 export function derivedConstructorContract(fn: ts.Node): { readonly leadingDerivedFrame?: true } {
@@ -115,7 +123,7 @@ export function derivedSuperCall(
   { builder, scope, resolver }: DerivedConstructorHost,
   lowerArgument: (argument: ts.Expression) => IrValueId,
 ): IrValueId | undefined {
-  const frame = FRAME.map(([name]) => scope.get(name)?.value);
+  const frame = DERIVED_FRAME_NAMES.map((name) => scope.get(name)?.value);
   if (frame.includes(undefined)) return undefined;
   const [heritage, object, newTarget, record] = frame as [IrValueId, IrValueId, IrValueId, IrValueId];
   const args = hasSpreadArgument(expr)
