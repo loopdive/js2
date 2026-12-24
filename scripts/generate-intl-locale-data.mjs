@@ -33,6 +33,10 @@ const PINNED_LICENSE = {
   bytes: 2033,
 };
 
+/**
+ * The files `unicode-*` hold the keys of the extension `u`, the files `transform*` those of the extension `t`. The other
+ * files of CLDR for `t` (hybrid, ime, keyboard, mt, private_use) name no alias and are left out.
+ */
 const PINNED_INPUTS = [
   {
     file: "aliases.json",
@@ -51,6 +55,18 @@ const PINNED_INPUTS = [
     sourcePath: "cldr-json/cldr-core/supplemental/likelySubtags.json",
     sha256: "38345946ad457213fb39e9645ab50f36b61681bf674b2eef2979a3b58d04afc8",
     bytes: 220093,
+  },
+  {
+    file: "transform-destination.json",
+    sourcePath: "cldr-json/cldr-bcp47/bcp47/transform-destination.json",
+    sha256: "7486e03deb1836f307b89911c683a7f5842050f65f224913d064325fbe60e2df",
+    bytes: 4551,
+  },
+  {
+    file: "transform.json",
+    sourcePath: "cldr-json/cldr-bcp47/bcp47/transform.json",
+    sha256: "a9774cdb983dcf2f2cefd65d8181b9ccc36e9c68036f0f9e97ce3cf7056bf472",
+    bytes: 4767,
   },
   {
     file: "unicode-calendar.json",
@@ -115,7 +131,7 @@ const TYPE_METADATA_FIELDS = new Set([
   "_since",
 ]);
 const LOCALE_TOKEN = /^[0-9A-Za-z]+(?:-[0-9A-Za-z]+)*$/;
-const UNICODE_KEY = /^[0-9a-z]{2}$/;
+const EXTENSION_KEY = /^[0-9a-z]{2}$/;
 const UNICODE_TYPE = /^[0-9a-z]+(?:-[0-9a-z]+)*$/;
 const UNICODE_TYPE_PLACEHOLDER = /^[A-Z][A-Z0-9_]*$/;
 
@@ -605,37 +621,37 @@ function normalizeUnicodeKey(source, label) {
   };
 }
 
-function extractUnicodeExtensionData(inputs) {
+/** The keys of the extension `letter`, from the pinned files whose names start with `prefix`. */
+function extractExtensionData(inputs, prefix, letter) {
   const keys = new Map();
   const keyAliases = new Map();
-  for (const spec of PINNED_INPUTS.filter((entry) => entry.file.startsWith("unicode-"))) {
+  for (const spec of PINNED_INPUTS.filter((entry) => entry.file.startsWith(prefix))) {
     const source = inputs.get(spec.file);
     assertExactKeys(source, ["keyword", "version"], `pinned-input/${spec.file}`);
     const version = assertRecord(source.version, `pinned-input/${spec.file}.version`);
     assertExactKeys(version, ["_number"], `pinned-input/${spec.file}.version`);
     assertEqual(version._number, "$Revision$", `pinned-input/${spec.file}.version._number`);
     const keyword = assertRecord(source.keyword, `pinned-input/${spec.file}.keyword`);
-    assertExactKeys(keyword, ["u"], `pinned-input/${spec.file}.keyword`);
-    const unicode = assertRecord(keyword.u, `pinned-input/${spec.file}.keyword.u`);
+    assertExactKeys(keyword, [letter], `pinned-input/${spec.file}.keyword`);
+    const label = `pinned-input/${spec.file}.keyword.${letter}`;
 
-    for (const [key, sourceKey] of sortedEntries(unicode)) {
-      assertMatches(key, UNICODE_KEY, `pinned-input/${spec.file}.keyword.u key`);
-      if (keys.has(key)) fail(`Unicode extension key ${JSON.stringify(key)} appears in more than one source file`);
-      if (keyAliases.has(key)) fail(`Unicode extension key ${JSON.stringify(key)} collides with an earlier key alias`);
-      const normalized = normalizeUnicodeKey(sourceKey, `pinned-input/${spec.file}.keyword.u.${key}`);
+    for (const [key, sourceKey] of sortedEntries(assertRecord(keyword[letter], label))) {
+      assertMatches(key, EXTENSION_KEY, `${label} key`);
+      if (keys.has(key)) fail(`${label} key ${JSON.stringify(key)} appears in more than one source file`);
+      if (keyAliases.has(key)) fail(`${label} key ${JSON.stringify(key)} collides with an earlier key alias`);
+      const normalized = normalizeUnicodeKey(sourceKey, `${label}.${key}`);
       for (const alias of normalized.aliases) {
-        if (keys.has(alias) && alias !== key)
-          fail(`Unicode extension key alias ${JSON.stringify(alias)} collides with a key`);
+        if (keys.has(alias) && alias !== key) fail(`${label} key alias ${JSON.stringify(alias)} collides with a key`);
         const previous = keyAliases.get(alias);
         if (previous !== undefined && previous !== key) {
-          fail(`Unicode extension key alias ${JSON.stringify(alias)} collides with ${JSON.stringify(previous)}`);
+          fail(`${label} key alias ${JSON.stringify(alias)} collides with ${JSON.stringify(previous)}`);
         }
         keyAliases.set(alias, key);
       }
       keys.set(key, normalized);
     }
   }
-  if (keys.size === 0) fail("Unicode extension data has no keys");
+  if (keys.size === 0) fail(`${prefix}* has no keys of the extension ${letter}`);
   return {
     keyAliases: sortedRecord(keyAliases.entries()),
     keys: sortedRecord(keys.entries()),
@@ -666,7 +682,8 @@ function buildLocaleData(inputs) {
   const localeAliases = extractLocaleAliases(inputs.get("aliases.json"));
   const likelySubtags = extractLikelySubtags(inputs.get("likelySubtags.json"));
   const availableLocales = extractAvailableLocales(inputs.get("availableLocales.json"));
-  const unicodeExtension = extractUnicodeExtensionData(inputs);
+  const unicodeExtension = extractExtensionData(inputs, "unicode-", "u");
+  const transformedExtension = extractExtensionData(inputs, "transform", "t");
   const unicodeTypeCount = Object.values(unicodeExtension.keys).reduce(
     (count, key) => count + Object.keys(key.types).length,
     0,
@@ -692,6 +709,7 @@ function buildLocaleData(inputs) {
     localeAliases,
     schemaVersion: 1,
     source: sourceMetadata(),
+    transformedExtension,
     unicodeExtension,
   };
 }
