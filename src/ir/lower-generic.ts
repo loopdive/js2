@@ -1349,7 +1349,7 @@ export function lowerIrFunctionBody<S, Slot>(
       // result has zero uses, the instruction (and its observable side
       // effect) gets silently dropped. For side-effecting kinds —
       // `class.call`, `extern.call`, `call`, `closure.call`, etc. (see
-      // dead-code.ts:isSideEffecting) — we eagerly emit the instruction
+      // analysis/effects.ts:isSideEffecting) — we eagerly emit the instruction
       // and follow with a Wasm `drop` so the produced value is removed
       // from the operand stack. The DCE pass already keeps these instrs
       // live in the IR; this is the matching emission contract.

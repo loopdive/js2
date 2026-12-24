@@ -171,8 +171,9 @@ function functionCodeStrict(
 }
 
 /**
- * A source function a function object is made of: a function, a method or an accessor, or (#7840) a class, whose
- * constructor it is (its `constructor` member's code, or none).
+ * A source function a function object is made of: a function, a method ((#9088) also `static constructor() {}`, a
+ * constructor declaration TypeScript parses with no name node) or an accessor, or (#7840) a class, whose constructor it
+ * is (its `constructor` member's code, or none).
  */
 export type FunctionObjectSource =
   | ts.FunctionDeclaration
@@ -180,6 +181,7 @@ export type FunctionObjectSource =
   | ts.ArrowFunction
   | ts.MethodDeclaration
   | ts.AccessorDeclaration
+  | ts.ConstructorDeclaration
   | ts.ClassLikeDeclaration;
 
 /**
@@ -207,7 +209,11 @@ function functionParameters(fn: FunctionObjectSource): readonly ts.ParameterDecl
  */
 function ownFunctionName(fn: FunctionObjectSource): string {
   const key =
-    ts.isMethodDeclaration(fn) || ts.isAccessor(fn) ? propertyKeyFunctionName(fn.name) : functionInstanceName(fn);
+    ts.isMethodDeclaration(fn) || ts.isAccessor(fn)
+      ? propertyKeyFunctionName(fn.name)
+      : ts.isConstructorDeclaration(fn)
+        ? "constructor"
+        : functionInstanceName(fn);
   if (key === undefined)
     throw new IrUnsupportedError(
       "type-resolution-unsupported",
