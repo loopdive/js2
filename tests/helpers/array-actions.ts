@@ -129,6 +129,8 @@ const UNUSUAL: Actions = {
   newArray: `result = m % 2 ? new Array(m % 5) : new Array(value(m), n);`,
   fillNew: `const b = new Array(m % 9); for (let i = 0; i < b.length; i++) b[i] = i; result = b;`,
   fillDown: `const b = []; for (let i = m % 9; i >= 0; i--) b[i] = i; result = b;`,
+  refillDown: `for (let i = m % 9; i >= n % 3; i--) a[i] = i % 5 === 4 ? value(m) : i;`,
+  fillAny: `for (let i = 0; i < n + 2; i++) a[(m + i * 5) % 11] = i;`,
   readKey: `result = a[key(m)];`,
   writeKey: `a[key(m)] = value(n);`,
   removeKey: `result = delete a[key(m)];`,

@@ -29,7 +29,7 @@ import {
 import type { CodeStrictness } from "../from-ast.js";
 import type { SourceGoalPlan, TopLevelThisPlan } from "../functions/this-binding.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
-import { usesLiteralHome } from "../objects/literal-super.js";
+import { usesSuperProperty } from "../objects/super-syntax.js";
 import { programObjects, type ProgramLane } from "../objects/source-plain-objects.js";
 import { callsBuiltinsThroughValues, type ProgramObjects } from "../program/dynamic-value-kinds.js";
 import { foldsBuiltinMember, mayWriteGlobalKey, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
@@ -119,7 +119,7 @@ export const boundCodeStrictness =
       functionCodeStrict !== undefined &&
       isReceiverBindingFunction(code) &&
       !receiverFree(code) &&
-      (readsAmbientThisGlobal(code) || usesLiteralHome(code))
+      (readsAmbientThisGlobal(code) || usesSuperProperty(code))
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
   };
