@@ -43,6 +43,7 @@ import {
   ARRAY_BUFFER_IS_VIEW,
   ERROR_IS_ERROR,
   ERROR_CAPTURE_STACK_TRACE,
+  ERROR_PREPARE_STACK_TRACE,
   ERROR_STACK,
   BUFFER_CONSTRUCTORS,
   BUFFER_CREATION,
@@ -218,12 +219,12 @@ export const REGEXP_TO_STRING_ID = realmMethodId("RegExp.prototype", "toString")
 /** (#8927) V8's keys of the Error constructor that a realm holds as V8 does, where the program names one of them. */
 export const HELD_V8_ERROR_KEYS: ReadonlySet<string> = stringKeys(unlistedProperties(ERROR_ID));
 /**
- * (#7354 G1) The keys V8 gives the Error constructor that the specification does not. An access that reaches one there
- * which the realm does not hold refuses by name or (#7692) aborts at run time: the realm answers the specification
- * (absent), the engine the test runs beside answers V8's, and neither answer may pass for the other. (#8827) Any other
- * object lacks them in both.
+ * (#7354 G1) The keys V8 knows on the Error constructor that the specification does not: the held ones, which (#7692) a
+ * computed key may reach in a realm without them, where it aborts at run time, since the realm answers the
+ * specification (absent) and V8 its own; and (#9105) its hook, absent in V8 too until a program sets it. (#8827) Any
+ * other object lacks them.
  */
-export const V8_ERROR_KEYS: ReadonlySet<string> = new Set([...HELD_V8_ERROR_KEYS, "prepareStackTrace"]);
+export const V8_ERROR_KEYS: ReadonlySet<string> = new Set([...HELD_V8_ERROR_KEYS, ERROR_PREPARE_STACK_TRACE]);
 /** (#7609) The catalog id of the global object. */
 export {
   BIGINT_ID,
@@ -907,6 +908,12 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["sharedBuffer", [BUFFER_RESIZE_METHODS.SharedArrayBuffer, ...NAMED_BUFFER_ACCESSORS.SharedArrayBuffer]],
   ...DISPOSABLE_STACK_FAMILIES.map((family) => [family, DISPOSABLE_STACKS[family].methods] as const),
 ];
+/** (#8686, #8927, #9105) The names whose functions the realm runs for an error's `stack`. */
+export const ERROR_FUNCTION_NAMES: ReadonlySet<string> = new Set([
+  ERROR_STACK,
+  ERROR_CAPTURE_STACK_TRACE,
+  ERROR_PREPARE_STACK_TRACE,
+]);
 /**
  * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain
  * object's method (`log` is the console's, and would be Math's too) is held only with its object, (#7933) a keyed
@@ -920,7 +927,7 @@ export const familiesOfMethodValue = (name: string): readonly RealmFamily[] =>
         ...REALM_OBJECT_ROWS.filter((row) => row.methods.includes(name)).map((row) => row.family),
         ...(collectionsOfMethod(name).length > 0 ? (["collection"] as const) : []),
         ...FAMILY_PROTOTYPE_METHODS.filter(([, methods]) => methods.includes(name)).map(([family]) => family),
-        ...(name === ERROR_STACK || name === ERROR_CAPTURE_STACK_TRACE ? (["error"] as const) : []),
+        ...(ERROR_FUNCTION_NAMES.has(name) ? (["error"] as const) : []),
       ];
 /** The names of the keyed collections' methods and statics. */
 export const COLLECTION_MEMBER_NAMES: ReadonlySet<string> = new Set(

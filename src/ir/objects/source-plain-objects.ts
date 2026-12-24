@@ -80,6 +80,7 @@ import {
   VALUE_CONSTRUCTORS,
   type RealmConstructor,
   realmObjectOf,
+  ERROR_FUNCTION_NAMES,
   familiesOfMethodValue,
   heldGlobalFunction,
   type HeritageConstructor,
@@ -90,7 +91,7 @@ import {
 } from "../program/builtin-prototype-keys.js";
 import { SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
 import { isSuperProperty } from "./super-syntax.js";
-import { ERROR_CAPTURE_STACK_TRACE, ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
+import { ERROR_PREPARE_STACK_TRACE, ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { wellKnownSymbolNamed, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import {
@@ -142,10 +143,10 @@ function retainSuperMethods(
 /**
  * (#8686) Whether `node` names a `stack` property: a read, a write or a query of an error's reaches Error.prototype's
  * accessor. A variable of that name (`var stack = new DisposableStack()`) does so only in a `with`. (#8927) Or names
- * `captureStackTrace`, called or read.
+ * `captureStackTrace` or `prepareStackTrace`, called, read or set.
  */
 const spellsErrorFunction = (node: ts.Identifier | ts.StringLiteralLike): boolean =>
-  (node.text === ERROR_STACK || node.text === ERROR_CAPTURE_STACK_TRACE) &&
+  ERROR_FUNCTION_NAMES.has(node.text) &&
   (ts.isStringLiteralLike(node) ||
     ts.isShorthandPropertyAssignment(node.parent) ||
     (ts.isBindingElement(node.parent) && node.parent.propertyName === node) ||
@@ -909,6 +910,8 @@ export function programObjects(
     methodValues.add("parse");
     present = true;
   }
+  // (#9105) The hook's second argument is an array the source has no literal of.
+  if (methods.reads(ERROR_PREPARE_STACK_TRACE)) realmFamilies.add("array");
   // (#8565) A stack's disposal calls each resource's method through the dispatcher, the realm's own included.
   functions ||= parsesJson || holdsDisposableStacks(realmFamilies);
   // (#8249) A with call resolves the callee as a value. Object.prototype.constructor

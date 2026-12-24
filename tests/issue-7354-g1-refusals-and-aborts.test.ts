@@ -2,14 +2,12 @@
 //
 // #7354 G1 — what the Error family does not answer on the Prepared path, and why each is sound: a refusal by name or
 // the run-time abort where JavaScript would answer, never a wrong value.
-// - V8's `prepareStackTrace` of Error refuses by name off a constructor: the realm answers the specification, the engine
-//   beside it V8. (#8927) `captureStackTrace` and `stackTraceLimit` answer as V8's do.
 // - A shadowed or written name is no longer the realm's constructor: the existing rules refuse it.
 // - The premise re-proof (`dynamic-error-constructors.ts`): a function's [[Prototype]] chain answers `false` to
 //   `instanceof` / `isPrototypeOf`, but `%Error%` (a NativeError constructor's [[Prototype]]) is the abort.
 // - Unproven global reads still refuse by name. A certified absent name throws at GetValue.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, gapText, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -18,11 +16,6 @@ const CALLS = "\nvar k = function(){ return 1; }; k();";
 
 describe("#7354 G1 — refusals by name", () => {
   it.each([
-    [
-      "Error.prepareStackTrace",
-      "var n = Error.prepareStackTrace;",
-      gapText("member read 'prepareStackTrace' of an Error constructor (V8's own property)"),
-    ],
     [
       "a script function named TypeError",
       "function TypeError(m){ this.m = m; } var o = new TypeError('q');",
@@ -34,10 +27,10 @@ describe("#7354 G1 — refusals by name", () => {
       'ir/from-ast: assignment to undeclared identifier "TypeError" in <module-init>',
     ],
     [
-      // The write itself has no lowering on this path; were it lowered, the name would not be pristine either.
+      // The write is lowered; the name it wrote is not pristine.
       "a write through the global object",
       "globalThis.TypeError = 1; var t = TypeError;",
-      'ir/from-ast: identifier "globalThis" is not in scope in <module-init>',
+      'ir/from-ast: identifier "TypeError" is not in scope in <module-init>',
     ],
     [
       "an unproven global read",
