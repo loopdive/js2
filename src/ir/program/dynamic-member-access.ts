@@ -749,9 +749,8 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string, 
   const access: Access = {
     operation: `member write '${name}'`,
     resultType: b.carrier,
-    // (#7354 F1, D4) Every key Object.prototype holds but its accessor is a writable data property, so OrdinarySet
-    // creates an own property on the receiver (§10.1.9.2 step 2), as for an absent key; (#9155) the accessor's setter
-    // runs, which the realm holds where the source names it. (#7489) A function's `caller` is the realm's: a sloppy
+    // (#7354 F1, D4) A data key of Object.prototype is writable, so OrdinarySet creates an own property on the receiver
+    // (§10.1.9.2 step 2), as for an absent key; its accessor's setter runs. (#7489) A function's `caller` is the realm's: a sloppy
     // function's own read-only one, else Function.prototype's %ThrowTypeError% setter.
     missing: () => undefined,
     nullish: (kind, r, throwTypeError) => throwTypeError({ access: "set", kind, name }, r),

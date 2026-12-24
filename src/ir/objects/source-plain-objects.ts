@@ -887,10 +887,6 @@ export function programObjects(
     if (deletesRootConversion(node) || takesConversion(node) || namesGlobalConversion(node))
       realmFamilies.add("object");
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
-    if (isNameOrText(node) && spellsProtoAccessor(node)) {
-      realmFamilies.add("object"); // A read may answer the root, and a primitive reads through it.
-      setsPrototypeOf = true;
-    }
     setsPrototypeOf ||= isNameOrText(node) && node.text === "setPrototypeOf";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     if (makesFunction(node)) madeFunctions.push(node);
@@ -946,6 +942,11 @@ export function programObjects(
       namesArrayIterationKind ||= isIterationKind(name);
       replacesWithFunction ||= takesReplacement(name);
     }
+  }
+  // (#9155) A read of `__proto__` may answer the root, and a primitive's goes through it.
+  if (methods.reads(PROTO_KEY)) {
+    realmFamilies.add("object");
+    setsPrototypeOf = true;
   }
   // With the root held, a conversion of an object without a prototype walks its chain and throws. (#8995) A `super(…)`
   // tests whether the parent is `Object`, which holds the root and the conversions that objects inherit from it.

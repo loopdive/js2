@@ -62,6 +62,12 @@ print(f(Error.prototype) === Object.prototype); print(f(Object.create(null)));
 var a = [1, 2]; a.__proto__ = { get first() { return this[0]; } }; print(a.first + a.length + String(Array.isArray(a)));
 try { for (var x of a) print(x); } catch (e) { print(e instanceof TypeError); }`,
   ],
+  [
+    "reaches a prototype that a literal's destructuring then reads",
+    `({}).__proto__.q = 1; var { q } = {}; print(q);
+({}).__proto__[0] = "h"; var [a] = [,]; print(a); function f() { const { r = 2, q } = { r: 3 }; return r + q; } print(f());
+var P = [].__proto__; P[Symbol.iterator] = function* () { yield "x"; }; var [z] = [3]; print(z);`,
+  ],
 ])("%s", (_label, source) => printsAsNode(source), 180_000);
 
 // The realm holds the functions only where the source names the key: a key it builds is an abort, never "absent".

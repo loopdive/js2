@@ -100,7 +100,11 @@ import {
   listsEveryOwnKey,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { lacksOwnKey } from "../../../runtime/contracts/realm-own-misses.js";
-import { PROGRAM_ACCESSOR_HALVES } from "../../../runtime/contracts/program-accessors.js";
+import {
+  PROGRAM_ACCESSOR_HALVES,
+  PROTO_GETTER_ID,
+  PROTO_SETTER_ID,
+} from "../../../runtime/contracts/program-accessors.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant, wrapperThisValue } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import { withOwnElement } from "../../../runtime/wasmgc/values/realm-typed-array-access.js";
@@ -964,20 +968,25 @@ export function fillNativeBuiltinFunctionResources(
     nativeBuiltinFunctionRequestDependencies(tx, pack.requests).strings.layout.anyStrTypeIdx,
   );
   const kinds = converting(wrappers.kinds);
-  // (#9155) A program that only lists the accessor's functions has no dispatchers: a call of one traps.
   const { accessorCalls } = owner.dependencies;
+  // (#9155) A program that reaches `__proto__` only by a listed or a computed key has no dispatchers: a call traps.
+  const programHalf = (id: string) => {
+    const half = PROGRAM_ACCESSOR_HALVES[id];
+    if (half && !accessorCalls && id !== PROTO_GETTER_ID && id !== PROTO_SETTER_ID)
+      fail("an accessor function the program runs without its dispatchers");
+    return half && accessorCalls && { half, method: accessorCalls[half].handle };
+  };
   pack.entries.forEach((entry, index) => {
     tx.fillGlobal(entry.singleton, [{ op: "object.null", type: entry.type.typeIndex }]);
-    const half = PROGRAM_ACCESSOR_HALVES[entry.id];
+    const program = programHalf(entry.id);
     const wrapper = kinds.find((row) => entry.id === realmMethodId(row.kind + ".prototype", "valueOf"));
     tx.fillFunction(
       entry.algorithm,
       wrapper
         ? { locals: [], body: wrapperThisValue(wrappers, wrapper, builtinFailure(d)) }
-        : half && accessorCalls
+        : program
           ? buildProgramAccessorDefinition(d, {
-              half,
-              method: accessorCalls[half].handle,
+              ...program,
               singleton: d.entries[index]!.singleton,
             })
           : buildBuiltinFunctionAlgorithmDefinition(d, d.entries[index]!),

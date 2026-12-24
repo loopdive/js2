@@ -80,7 +80,6 @@ import {
   NATIVE_OBJECT_PROTOTYPE_METHODS,
   NATIVE_REALM_CATALOG,
   OBJECT_PROTOTYPE_ID,
-  PROTO_KEY,
   REGEXP_ESCAPE_METHOD,
   REGEXP_PROTOTYPE_ID,
   REGEXP_EXEC_METHOD,
@@ -928,7 +927,6 @@ export const familiesOfMethodValue = (name: string): readonly RealmFamily[] =>
         ...REALM_OBJECT_ROWS.filter((row) => row.methods.includes(name)).map((row) => row.family),
         ...(collectionsOfMethod(name).length > 0 ? (["collection"] as const) : []),
         ...FAMILY_PROTOTYPE_METHODS.filter(([, methods]) => methods.includes(name)).map(([family]) => family),
-        ...(name === PROTO_KEY ? (["object"] as const) : []),
         ...(name === ERROR_STACK || name === ERROR_CAPTURE_STACK_TRACE ? (["error"] as const) : []),
       ];
 /** The names of the keyed collections' methods and statics. */

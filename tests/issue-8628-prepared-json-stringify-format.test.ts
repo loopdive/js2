@@ -80,16 +80,13 @@ note("trap", function () { var seen = []; JSON.stringify({}, new Proxy(["b"], { 
     await agrees(`
 note("inherited", function () { return JSON.stringify(new TypeError("m"), ["name", "message", "zz"]); });
 note("null", function () { var o = Object.create(null); o.a = 1; return JSON.stringify(o, ["a", "__proto__", "toString"]); });
+note("accessor", function () { return JSON.stringify({ a: 1 }, ["__proto__", "a"]); });
 note("own", function () { return JSON.stringify(JSON.parse('{"__proto__":3}'), ["__proto__"]); });
 `);
-    for (const call of [
-      'JSON.stringify({ a: 1 }, ["__proto__", "a"]);',
+    await abortsAtRunTime(
       'JSON.stringify(new Error("b"), ["st" + "ack"]);',
-    ])
-      await abortsAtRunTime(
-        call,
-        runnerOptions(),
-        "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold",
-      );
+      runnerOptions(),
+      "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold",
+    );
   });
 });

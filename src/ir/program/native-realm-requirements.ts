@@ -423,15 +423,10 @@ const OBJECT_PROTOTYPE: PinnedPrototype = {
 const WHOLE_KEY_QUERIES: ReadonlySet<string> = new Set([...WHOLE_KEY_LIST_CONTRACTS, "js.object.set-integrity"]);
 /** The keys whose values are the family's own objects, which `pinnedMembers` holds by its own rules, not methods. */
 const OBJECT_LINKS: readonly string[] = ["constructor", "prototype"];
-/**
- * The values only a source that names their key holds, no pin: (#8589) `SPELLED_SYMBOL_KEYED_VALUES`, and (#9155) the
- * functions of `__proto__`, whose rungs the built-in caller has only there.
- */
-const SPELLED_VALUES: ReadonlySet<string> = new Set([
-  ...[...SPELLED_SYMBOL_KEYED_VALUES.values()].flatMap((values) => [...values.values()]),
-  PROTO_GETTER_ID,
-  PROTO_SETTER_ID,
-]);
+/** (#8589) The values only the program's read of their key by name holds (`SPELLED_SYMBOL_KEYED_VALUES`), no pin. */
+const SPELLED_VALUES: ReadonlySet<string> = new Set(
+  [...SPELLED_SYMBOL_KEYED_VALUES.values()].flatMap((values) => [...values.values()]),
+);
 /** Which callable properties (#8150 and accessor functions) a named read, computed descriptor or whole-key query can observe. */
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
@@ -1134,7 +1129,8 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
 }
 /**
  * Whether the kernel seeds the accessors of `row` whose functions the realm holds (`familyProperties`): (#7739) a family
- * object's and the root's, (#8108) a family constructor's, and (#7489) %Function.prototype%'s only where the program can reach one.
+ * object's and the root's, (#8108) a family constructor's, and (#7489) %Function.prototype%'s only where the program can
+ * reach one.
  */
 export const seedsAccessors = (
   { callable, heldWith }: Pick<NativeRealmIntrinsic, "callable" | "heldWith">,
