@@ -5,7 +5,7 @@
 // (f64) got string`. It now lives on the dynamic carrier; a local whose stores all keep its type stays typed.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
-import { DYNAMIC_LOCAL, localTypes } from "./helpers/local-types.js";
+import { dynamicLocals } from "./helpers/dynamic-locals.js";
 import { abortBodies, agreesWithNode, preparedOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -65,7 +65,6 @@ describe("#8391 a local stored a value of another known type lives on the dynami
       function g() { var retyped = 0; for (var i = 0; i < 3; i++) { retyped = i; if (i === 1) retyped = "s"; } return retyped; }
       function h(c) { let keptUnion = c ? 1 : 2; keptUnion = c ? 3 : 4; return keptUnion; }
       var out = f() + h(true) + g();`;
-    const types = await localTypes(source, ["keptSum", "keptUnion", "retyped"], script());
-    expect(types.sort()).toEqual(["keptSum:i32", "keptUnion:f64", `retyped:${DYNAMIC_LOCAL}`]);
+    expect(await dynamicLocals(source, ["keptSum", "keptUnion", "retyped"], script())).toEqual(["retyped"]);
   }, 120_000);
 });

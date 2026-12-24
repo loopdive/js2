@@ -1407,10 +1407,9 @@ export class IrFunctionBuilder {
   /**
    * (#3144) Emit `class.instanceof` — `value instanceof <targetShape.className>`.
    * `value` must be an `IrType.class` SSA def (non-null class carrier).
-   * Result type: i32 (JS boolean; 0/1).
    */
   emitClassInstanceOf(value: IrValueId, targetShape: IrClassShape): IrValueId {
-    const resultType: IrType = { kind: "val", val: { kind: "i32" } };
+    const resultType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({
       kind: "class.instanceof",
@@ -1993,9 +1992,9 @@ export class IrFunctionBuilder {
     return result;
   }
 
-  /** Read `.done` off an iterator-result object. Returns i32 (bool). */
+  /** Read `.done` off an iterator-result object. */
   emitIterDone(resultObj: IrValueId): IrValueId {
-    const resultType: IrType = irVal({ kind: "i32" });
+    const resultType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "iter.done", resultObj, result, resultType });
     return result;
