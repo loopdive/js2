@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8541) [[Get]], [[HasProperty]], [[Set]] and [[Delete]], and (#9082) the internal methods that read an object without
- * its values, of an object that may be a proxy. An ordinary object answers them by its realm body; a proxy by its trap (`dynamic-proxy.ts`), whose steps are too many to write at every site. A
- * site calls the operation's helper symbol, and the program holds one function per operation its sites call, lifted
- * like the shared conversions (`src/ir/objects/shared-functions.ts`). Where the object is known to be no proxy, as
- * everywhere in a program that holds none, the site calls the realm body itself.
+ * its values, of an object that may be a proxy. An ordinary object answers them by its realm body; a proxy by its trap
+ * (`proxy-operations.ts`), whose steps are too many to write at every site. A site calls the operation's helper symbol,
+ * and the program holds one function per operation its sites call, lifted like the shared conversions
+ * (`src/ir/objects/shared-functions.ts`). Where the object is known to be no proxy, as everywhere in a program that
+ * holds none, the site calls the realm body itself.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";

@@ -43,6 +43,8 @@ implementation for proxies beside the shared one.
 
 ## Result
 
-Measured on 2026-12-24 (base `22b496fc5`, IR path, standalone): 19 of the 38 open files pass. Still aborts by name:
-ToPrimitive of a proxy (6 files read `"" + proxy`), `for`-`in` over a proxy (4), an array whose prototype is a proxy (4),
-a built-in constructor called through a chain of proxies, and a new element of an array whose `length` is not writable.
+Measured on 2026-12-24 (base `22b496fc5`, IR path, standalone): 19 of the 38 open files pass, and none of the 474 control
+files is lost. Still aborts by name: ToPrimitive of a proxy (6 files read `"" + proxy`), `for`-`in` over a proxy (4), an
+array whose prototype is a proxy (4), a built-in constructor called through a chain of proxies, a new property of an
+array whose `length` is not writable, `Object.defineProperties` on a proxy (a proxy as the map of descriptors works), and
+a descriptor that is a proxy itself.

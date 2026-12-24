@@ -3289,6 +3289,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/proxy-operations.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/settled-verdict.ts",
       "state": "clean",
       "layer": "ir-program"

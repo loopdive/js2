@@ -21,7 +21,7 @@
  * Premise re-proof. C2's `instanceof` and P1's `isPrototypeOf` answer `false` for a function's chain because it holds
  * only realm objects no program obtains. With the Error family held, `%Error%` is a value and a NativeError
  * constructor's [[Prototype]] (§20.5.6.2): so where a value may be an error, a function's chain answers `false` unless
- * the prototype sought is `%Error%`, which is the run-time abort (`functionChainAnswer`, `dynamic-function-operations.ts`); `%Error%` is the one
+ * the prototype sought is `%Error%`, which is the run-time abort (`functionChainAnswer`, `prototype-chain.ts`); `%Error%` is the one
  * value on a function's chain a program can hold (`F.prototype = Error; TypeError instanceof F`).
  */
 import { NON_ENUMERABLE_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";

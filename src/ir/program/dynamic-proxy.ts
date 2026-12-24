@@ -12,8 +12,8 @@
  * forward. Calls and constructions share this walk (dynamic-proxy-invocation.ts). (#8541) [[Get]], [[HasProperty]],
  * [[Set]] and [[Delete]] are one function each in the program (dynamic-object-operations.ts), which the built-ins call
  * too, and (#9082) so are the methods an invariant check reads the target by, which may be a proxy itself, as may a
- * handler. A [[Set]] without a trap is OrdinarySet with the proxy as its Receiver (dynamic-ordinary-set.ts). (#8254) Every
- * operation on a revoked proxy throws before its trap's lookup ({@link unlessRevoked}).
+ * handler. A [[Set]] without a trap is OrdinarySet with the proxy as its Receiver (dynamic-ordinary-set.ts). (#8254)
+ * Every operation on a revoked proxy throws before its trap's lookup ({@link unlessRevoked}).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -29,26 +29,18 @@ import {
   unlessDescriptorFlag,
   whereSetFalse,
 } from "./dynamic-descriptor-objects.js";
-import { ordinarySet, setOnOther } from "./dynamic-ordinary-set.js";
+import { allowsChange } from "./descriptor-compatibility.js";
+import { setOnOther } from "./dynamic-ordinary-set.js";
 import { ordinarySetPrototype, unsupportedChange } from "./dynamic-set-prototype.js";
 import { VALUE, readSlot, slotValue, writeSlot } from "./dynamic-index-loop.js";
 import { preventExtensionsOf } from "./dynamic-typed-array-resize.js";
 import {
   computedMemberAccess,
-  type MemberAccessBuilders,
   type ObjectTrapOperands,
   type MemberSite,
   type ThrowTypeError,
 } from "./dynamic-member-access.js";
-import {
-  getNamedOf,
-  objectOperation,
-  SHARED_OBJECT_OPERATION,
-  objectOperationType,
-  sharedObjectOperation,
-  type ObjectOperands,
-  type ObjectOperation,
-} from "./dynamic-object-operations.js";
+import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
 import {
   callbackCall,
   realmCall,
@@ -57,17 +49,8 @@ import {
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
-import { statementIf } from "./dynamic-value-types.js";
-import {
-  IS_OBJECT,
-  holdsFamily,
-  objectKinds,
-  type CarrierKind,
-  type LegalizationProgram,
-} from "./dynamic-value-kinds.js";
+import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { ownKeys } from "./dynamic-proxy-own-keys.js";
-import { ownKeyList } from "./own-property-guards.js";
-import { inheritsFrom, proxyInherits } from "./prototype-chain.js";
 import { invariant } from "./proxy-target-checks.js";
 
 /** The kinds of a trap that GetMethod reads as none. */
@@ -439,10 +422,11 @@ const reportedAbsent =
   (b: ObjectStaticBuilders, instr: IrInstr, target: IrValueId): Violation =>
   (descriptor, result) => {
     const configurable = b.fresh();
-    const [holds, violated]: Arm[] = [(s) => [booleanConst(false, s)], (s) => [booleanConst(true, s)]];
+    const holds: Arm = (s) => [booleanConst(false, s)];
+    const violated: Arm = (s) => [booleanConst(true, s)];
     return [
       ...descriptorFlag(b, instr, descriptor, "configurable", configurable),
-      b.branch(configurable, (s) => byExtensibility(b, target, holds!, violated!, s), violated!, result, BOOLEAN),
+      b.branch(configurable, (s) => byExtensibility(b, target, holds, violated, s), violated, result, BOOLEAN),
     ];
   };
 
@@ -465,7 +449,7 @@ function booleanTrapResult(
 }
 
 /** §10.5.7 [[HasProperty]](key) of `proxy`, a Boolean. */
-const proxyHas = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, key: IrValueId): Arm =>
+export const proxyHas = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, key: IrValueId): Arm =>
   internalMethod(b, instr, proxy, {
     trap: "has",
     resultType: BOOLEAN,
@@ -554,7 +538,7 @@ export const proxyGet = (
   });
 
 /** §10.5.9 [[Set]](key, value, receiver) of `proxy`, a Boolean. */
-const proxySet = (
+export const proxySet = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   proxy: IrValueId,
@@ -593,7 +577,7 @@ const proxySet = (
   });
 
 /** §10.5.10 [[Delete]](key) of `proxy`, a Boolean. */
-const proxyDelete = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, key: IrValueId): Arm =>
+export const proxyDelete = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, key: IrValueId): Arm =>
   internalMethod(b, instr, proxy, {
     trap: "deleteProperty",
     resultType: BOOLEAN,
@@ -633,7 +617,7 @@ function proxyAccess(
 }
 
 /** The member access `site` on its proxy receiver into `result`: [[Get]], [[Set]] or [[Delete]] of ToPropertyKey(key). */
-function proxyMemberAccess(
+export function proxyMemberAccess(
   b: ObjectStaticBuilders,
   site: MemberSite,
   result: IrValueId,
@@ -743,25 +727,33 @@ const preventExtensions: ObjectTrapMethods["preventExtensions"] = (b, instr) => 
 });
 
 /**
- * IsCompatiblePropertyDescriptor(`extensible`, `descriptor`, `current`) (§10.1.6.2), as the realm's
- * ValidateAndApplyPropertyDescriptor answers it: the define of `descriptor` on a new object that holds `current` (a
- * descriptor object, or `undefined` where `absent`) as its own property and is as extensible as the target was,
- * which throws the TypeError where the descriptor is not compatible.
+ * The TypeError of `trap` where IsCompatiblePropertyDescriptor(`extensible`, `descriptor`, `current`) (§10.1.6.2) is
+ * false: `current` is the target's own property as a descriptor object, or `undefined` where `absent`.
  */
 function compatible(
   b: ObjectStaticBuilders,
-  key: IrValueId,
-  current: IrValueId,
-  absent: IrValueId,
-  extensible: IrValueId,
+  instr: IrInstr,
+  trap: ObjectTrap,
+  { current, absent, extensible }: Readonly<Record<"current" | "absent" | "extensible", IrValueId>>,
   descriptor: IrValueId,
 ): IrInstr[] {
-  const probe = b.fresh();
+  const [allowed, violated] = [b.fresh(), b.fresh()];
+  const not = (rand: IrValueId, result: IrValueId): IrInstr => ({
+    kind: "unary",
+    op: "i32.eqz",
+    rand,
+    result,
+    resultType: BOOLEAN,
+  });
   return [
-    realmCall("js.object.create-null", [], probe),
-    statementIf(absent, [], [realmCall("js.object.descriptor-define", [probe, key, current])]),
-    statementIf(extensible, [], [realmCall("js.object.prevent-extensions", [probe], b.fresh())]),
-    realmCall("js.object.descriptor-define", [probe, key, descriptor]),
+    b.branch(
+      absent,
+      (r) => [not(extensible, r)],
+      (r) => [...allowsChange(b, instr, current, descriptor)(allowed), not(allowed, r)],
+      violated,
+      BOOLEAN,
+    ),
+    invariant(b, instr, trap, violated),
   ];
 }
 
@@ -792,7 +784,7 @@ function reportedDescriptor(
         realmCall("js.object.descriptor-define", [scratch, key, answer]),
         realmCall("js.object.own-descriptor", [scratch, key], completed),
         ...b.kindTest(instr, "undefined", current, absent),
-        ...compatible(b, key, current, absent, extensible, completed),
+        ...compatible(b, instr, "getOwnPropertyDescriptor", { current, absent, extensible }, completed),
         ...unlessDescriptorFlag(
           b,
           instr,
@@ -886,7 +878,7 @@ function definedOnTarget(
       return [
         objectOperation(b, "is-extensible", [target], extensible),
         ...b.kindTest(instr, "undefined", current, absent),
-        ...compatible(b, key, current, absent, extensible, record),
+        ...compatible(b, instr, "defineProperty", { current, absent, extensible }, record),
         ...whereSetFalse(
           b,
           instr,
@@ -967,7 +959,7 @@ const setPrototypeOf: ObjectTrapMethods["setPrototypeOf"] = (b, instr, [proto]) 
   },
 });
 
-const OBJECT_TRAP_METHODS: ObjectTrapMethods = {
+export const OBJECT_TRAP_METHODS: ObjectTrapMethods = {
   getPrototypeOf,
   setPrototypeOf,
   isExtensible,
@@ -976,110 +968,3 @@ const OBJECT_TRAP_METHODS: ObjectTrapMethods = {
   defineProperty,
   ownKeys,
 };
-
-/** The internal method of each operation, for its operands (the object first). */
-type InternalMethods = {
-  readonly [O in ObjectOperation]: (b: ObjectStaticBuilders, instr: IrInstr, ...operands: ObjectOperands<O>) => Arm;
-};
-
-/** The operation that runs an `Object` trap's internal method, where the operations have it. */
-const TRAP_OPERATIONS = {
-  getPrototypeOf: "get-prototype-of",
-  isExtensible: "is-extensible",
-  getOwnPropertyDescriptor: "own-descriptor",
-  ownKeys: "own-keys",
-} as const satisfies Partial<Record<ObjectTrap, ObjectOperation>>;
-type OperationTrap = keyof typeof TRAP_OPERATIONS;
-const isOperationTrap = (trap: ObjectTrap): trap is OperationTrap => trap in TRAP_OPERATIONS;
-
-const objectTrap =
-  <T extends OperationTrap>(trap: T) =>
-  (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, ...operands: ObjectTrapOperands[T]): Arm =>
-    internalMethod(b, instr, proxy, OBJECT_TRAP_METHODS[trap](b, instr, operands));
-
-const PROXY_OPERATIONS: InternalMethods = {
-  get: proxyGet,
-  has: proxyHas,
-  set: proxySet,
-  delete: proxyDelete,
-  "get-prototype-of": objectTrap("getPrototypeOf"),
-  "is-extensible": objectTrap("isExtensible"),
-  "own-descriptor": objectTrap("getOwnPropertyDescriptor"),
-  "own-keys": objectTrap("ownKeys"),
-  inherits: proxyInherits,
-};
-
-const realmBody =
-  <O extends ObjectOperation>(operation: O) =>
-  (_b: ObjectStaticBuilders, _instr: IrInstr, ...operands: ObjectOperands<O>): Arm =>
-  (r) => [realmCall(`js.object.${operation}`, operands, r)];
-
-/** An operation of an object that is no proxy: the realm's body, which answers a [[Set]] on its own Receiver alone. */
-const ORDINARY_OPERATIONS: InternalMethods = {
-  get: realmBody("get"),
-  has: realmBody("has"),
-  set: ordinarySet,
-  delete: realmBody("delete"),
-  "get-prototype-of": realmBody("get-prototype-of"),
-  "is-extensible": realmBody("is-extensible"),
-  "own-descriptor": (b, instr, object, key) =>
-    ownDescriptor(b, instr, object, key, (descriptor) => (r) => [carried(descriptor, r)]),
-  "own-keys": (b, instr, object) => ownKeyList(b, instr, b.program, object, "js.object.own-keys"),
-  inherits: inheritsFrom,
-};
-
-/**
- * (#8541) The bodies of the shared object operations (`dynamic-object-operations.ts`), by helper symbol: a proxy's
- * internal method, else the realm's.
- */
-export const OBJECT_OPERATION_ALGORITHMS = SHARED_OBJECT_OPERATION.members.map(
-  <O extends ObjectOperation>(operation: O) =>
-    [
-      SHARED_OBJECT_OPERATION.helperOf(operation),
-      (b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] => {
-        const [object, ...others] = instr.args as readonly IrValueId[];
-        const run =
-          (methods: InternalMethods) =>
-          (receiver: IrValueId): Arm =>
-            methods[operation](b, instr, ...([receiver, ...others] as readonly IrValueId[] as ObjectOperands<O>));
-        return byProxy(
-          b,
-          instr,
-          object!,
-          run(PROXY_OPERATIONS),
-          run(ORDINARY_OPERATIONS),
-          objectOperationType(operation),
-        )(instr.result!);
-      },
-    ] as const,
-);
-
-/**
- * (#8039) What a proxy answers (`MemberAccessBuilders.proxies`), where the program holds proxies. `tag`: `proxyTag`,
- * whose module reads by this one.
- */
-export const proxiesOf = (
-  program: LegalizationProgram,
-  statics: () => ObjectStaticBuilders,
-  tag: (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, result: IrValueId) => IrInstr[],
-): Pick<MemberAccessBuilders, "proxies"> =>
-  holdsFamily(program, "proxy")
-    ? {
-        proxies: {
-          access: (site, result, throwTypeError) => proxyMemberAccess(statics(), site, result, throwTypeError),
-          tag: (instr, proxy, result) => tag(statics(), instr, proxy, result),
-          has: (instr, proxy, operand, result) => {
-            const b = statics();
-            const key = b.fresh();
-            return [...toPropertyKey(b, instr, operand, key), objectOperation(b, "has", [proxy, key], result)];
-          },
-          internal: (instr, trap, proxy, operands, result) => {
-            const b = statics();
-            // The operands are the trap's (`ObjectTrapOperands`), which TypeScript cannot relate to a union of traps.
-            if (isOperationTrap(trap))
-              return [sharedObjectOperation(TRAP_OPERATIONS[trap], [proxy, ...operands] as never, result)];
-            return internalMethod(b, instr, proxy, OBJECT_TRAP_METHODS[trap](b, instr, operands))(result);
-          },
-        },
-      }
-    : {};
