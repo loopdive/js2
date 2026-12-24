@@ -20,9 +20,11 @@ import {
   fromPartial,
   listEquivalenceFiles,
   mergeSummaries,
+  shardFiles,
   summarizeReport,
   toPartial,
 } from "../scripts/equivalence-gate.mjs";
+import { balancedShards } from "../scripts/lib/balanced-shards.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const GATE_PATH = join(REPO_ROOT, "scripts", "equivalence-gate.mjs");
@@ -203,30 +205,27 @@ describe("#7565 forked shards — partition and per-file times", () => {
     return total;
   }
 
-  it.each([
-    ["CI", 0],
-    ["8", 8],
-  ] as const)(
-    "vitest's own --shard slicing puts every equivalence file in exactly one shard (%s)",
-    async (_label, fixed) => {
-      const count = fixed || ciShardCount();
-      const { BaseSequencer } = await import("vitest/node");
-      const files = listEquivalenceFiles()!;
-      expect(files.length).toBeGreaterThan(0);
-      const specs = files.map((f) => ({ moduleId: join(REPO_ROOT, f) }));
-      const owner = new Map<string, number[]>();
-      for (let index = 1; index <= count; index++) {
-        const sequencer = new BaseSequencer({ config: { root: REPO_ROOT, shard: { index, count } } } as never);
-        for (const spec of await sequencer.shard(specs as never)) {
-          const id = (spec as { moduleId: string }).moduleId;
-          owner.set(id, [...(owner.get(id) ?? []), index]);
-        }
-      }
-      const misplaced = specs.filter((s) => owner.get(s.moduleId)?.length !== 1).map((s) => s.moduleId);
-      expect(misplaced).toEqual([]);
-      expect(owner.size).toBe(files.length);
-    },
-  );
+  it("puts every equivalence file in exactly one shard", () => {
+    const count = ciShardCount();
+    const placed = Array.from({ length: count }, (_, i) => shardFiles(`${i + 1}/${count}`)).flat();
+    expect(placed.sort()).toEqual(listEquivalenceFiles()!.sort());
+  });
+
+  it("(#8912) gives each shard about the same recorded time, and a new file a place", () => {
+    const shards = balancedShards(["a", "b", "c", "d", "new"], 2, { a: 100, b: 60, c: 30, d: 15 });
+    expect(shards).toEqual([
+      ["a", "new"],
+      ["b", "c", "d"],
+    ]);
+  });
+
+  it("(#8912) records times only for equivalence files that exist", () => {
+    const recorded = Object.keys(
+      JSON.parse(readFileSync(join(REPO_ROOT, "scripts", "equivalence-times.json"), "utf8")),
+    );
+    const files = new Set(listEquivalenceFiles());
+    expect(recorded.filter((file) => !files.has(file))).toEqual([]);
+  });
 
   it("per-file wall time comes from the report's start/end, slowest first", () => {
     const timed = (name: string, startTime: number, endTime: number) => ({ ...file(name, {}), startTime, endTime });
