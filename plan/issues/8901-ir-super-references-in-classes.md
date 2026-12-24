@@ -1,10 +1,11 @@
 ---
 id: 8901
 title: "IR: `super` references in classes beyond a derived constructor's own `super(…)` call"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-24
 updated: 2026-12-24
+completed: 2026-12-24
 priority: high
 horizon: s
 complexity: M
@@ -68,8 +69,8 @@ Lists and IR runs of this lane (`measure-ir.sh`, standalone, interpreter for `ev
 
 | List | Before | After |
 |---|---|---|
-| gap, 48 files | 0 pass | GAP_AFTER pass |
-| guard, 120 files | 120 pass (CI at cbb0964c) | GUARD_AFTER |
+| gap, 48 files | 0 pass | 41 pass |
+| guard, 120 files | 120 pass (CI at cbb0964c) | 120 pass (27 timed out in the first run on the busy box; all of them passed when run again) |
 
 What is left of the gap needs other work:
 
