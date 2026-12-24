@@ -23,8 +23,8 @@ export interface NumberTests {
 
 /**
  * (#9048) Those of `candidates` that a number test, an unbox or an instruction that `isCopy` reads, and that every
- * other instruction reads only where such a test failed: there alone the number needs its box. It gets one per use, so a use in a
- * loop that the value is not computed in rules the value out.
+ * other instruction reads only where such a test failed: there alone the number needs its box. It gets one per use, so a
+ * use in a loop that the value is not computed in rules the value out.
  */
 export function testedAsNumbers(
   fn: IrFunction,

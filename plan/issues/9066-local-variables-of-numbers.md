@@ -32,7 +32,8 @@ mandreel) consists of such assignments.
 - A variable and an `if` with a boxed number in one arm (#9048) are the same thing, a value in parts. So
   `split-number-joins.ts` becomes `split-numbers.ts`, one class that keeps the parts of a value and rewrites its readers.
 - What it needs to know is analysis: `src/ir/analysis/tested-numbers.ts` (who reads a value only behind a number test, taken
-  out of the pass) and `src/ir/analysis/number-homes.ts` (the joins and variables with a number in them).
+  out of the pass) and `src/ir/analysis/number-homes.ts` (the joins and variables with a number in them). The instructions
+  that make and join the parts are `src/ir/passes/number-parts.ts`.
 - `isPlainCarrier` and `endsInLabeledExit` go from a pass to `src/ir/core/node-questions.ts`, where the analysis can ask too.
 
 Out: a variable that a closure, a generator frame or `arguments` holds is no slot, and one that another instruction names
@@ -54,3 +55,12 @@ Milliseconds per run, node 22 on a shared cloud machine, least of 12 runs, three
 
 Modules grow by up to 0.7 % (crypto). With the elements of typed arrays read as numbers at the site (#9058, not on main yet) a
 loop like those of mandreel goes from 60 to 33 ms.
+
+## Review
+
+An agent with fresh context found no wrong result in 135 random functions with 81 argument pairs each, on both backends.
+Fixed after it: an arm that did something besides, with the box made in front of the `if`, lost it (only reachable in IR
+written by hand); two loops made the pass quadratic (a chain of 4,000 copies took 10 s, now 25 ms); the slots that other
+instructions name come from `stateSlotsOf`; and most functions of the test held no variable that the pass splits. After the
+fixes another 420 random functions agree with node. A test262 sample of 500 files on the IR path: 468 pass, the other 32 fail
+on main too.

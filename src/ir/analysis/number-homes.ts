@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Values and local variables of unknown type that get a boxed number somewhere, for the pass `split-numbers.ts`. */
 import { endsInLabeledExit, forEachBodyInstruction, isPlainCarrier } from "../core/node-questions.js";
-import type { IrFunction, IrInstr, IrInstrIf, IrInstrSlotWrite, IrValueId } from "../core/nodes.js";
+import type { IrFunction, IrInstr, IrInstrIf, IrInstrIntrinsic, IrInstrSlotWrite, IrValueId } from "../core/nodes.js";
+import { stateSlotsOf } from "./effects.js";
+import { leastFixpoint } from "./least-fixpoint.js";
 import { testedAsNumbers } from "./tested-numbers.js";
 import { irValueTypes } from "./value-types.js";
 
@@ -13,12 +15,14 @@ export interface NumberJoin {
   readonly number: IrValueId;
 }
 
+export const isNumberBox = (instr: IrInstr): instr is IrInstrIntrinsic =>
+  instr.kind === "intrinsic" && instr.id === "js.number.box" && !instr.provider;
+
 /** The boxes of `fn` and the numbers in them. */
 export function numberBoxes(fn: IrFunction): Map<IrValueId, IrValueId> {
   const boxes = new Map<IrValueId, IrValueId>();
   forEachBodyInstruction(fn, (instr) => {
-    if (instr.kind === "intrinsic" && instr.id === "js.number.box" && !instr.provider)
-      boxes.set(instr.result!, instr.args[0]!);
+    if (isNumberBox(instr)) boxes.set(instr.result!, instr.args[0]!);
   });
   return boxes;
 }
@@ -38,41 +42,57 @@ export function numberJoins(fn: IrFunction, boxes: ReadonlyMap<IrValueId, IrValu
   return joins;
 }
 
-/** The slots that an instruction other than a slot read or write names, in a field called so. */
-function* namedSlots(fields: object): Generator<number> {
-  for (const [name, value] of Object.entries(fields)) {
-    if (typeof value === "number" && name.endsWith("Slot")) yield value;
-    else if (typeof value === "object" && value !== null && !Array.isArray(value)) yield* namedSlots(value);
-  }
-}
+/** A write of a value of unknown type to one of `slots`, which takes the parts of the value over. */
+export const copiesInto =
+  (slots: ReadonlySet<number>) =>
+  (instr: IrInstr): boolean =>
+    instr.kind === "slot.write" && slots.has(instr.slotIndex);
 
-/**
- * The local variables of unknown type that get a boxed number somewhere, themselves or from one another, and whose
- * every read is tested for a number.
- */
-export function numberSlots(fn: IrFunction, isNumeric: (value: IrValueId) => boolean): Set<number> {
-  const writes: IrInstrSlotWrite[] = [];
+/** What the instructions of `fn` do with the slots of unknown type that they only read and write. */
+function slotAccesses(fn: IrFunction) {
+  const slots = new Set((fn.slots ?? []).filter(({ type }) => type.kind === "externref").map(({ index }) => index));
   const reads = new Map<IrValueId, number>();
-  const others = new Set<number>();
+  const writes: IrInstrSlotWrite[] = [];
   forEachBodyInstruction(fn, (instr) => {
     if (instr.kind === "slot.read") reads.set(instr.result!, instr.slotIndex);
     else if (instr.kind === "slot.write") writes.push(instr);
-    else for (const slot of namedSlots(instr)) others.add(slot);
+    // Embedded Wasm can name any slot.
+    else if (instr.kind === "raw.wasm") slots.clear();
+    else for (const slot of stateSlotsOf(instr)) slots.delete(slot);
   });
-  const slots = new Set<number>();
-  for (let size = -1; size !== slots.size; ) {
-    size = slots.size;
-    for (const { value, slotIndex } of writes)
-      if (isNumeric(value) || slots.has(reads.get(value) ?? -1)) slots.add(slotIndex);
+  return { slots, reads, writes };
+}
+
+/** The entries of `rows` by what `keyOf` answers. */
+function grouped<K, T>(rows: Iterable<T>, keyOf: (row: T) => K): (key: K) => readonly T[] {
+  const groups = new Map<K, T[]>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
   }
-  for (const slot of slots) if (others.has(slot) || fn.slots![slot]!.type.kind !== "externref") slots.delete(slot);
-  const isCopy = (instr: IrInstr) => instr.kind === "slot.write" && slots.has(instr.slotIndex);
-  // A slot that is out takes those with it that are copied into it.
-  for (let size = -1; size !== slots.size; ) {
-    size = slots.size;
-    const candidates = new Set([...reads].filter(([, slot]) => slots.has(slot)).map(([value]) => value));
-    const tested = testedAsNumbers(fn, candidates, isCopy);
-    for (const value of candidates) if (!tested.passed.has(value)) slots.delete(reads.get(value)!);
-  }
-  return slots;
+  return (key) => groups.get(key) ?? [];
+}
+
+/**
+ * The local variables of unknown type that get a boxed number, themselves or from one another, and whose every read is
+ * tested for a number or copied to another one of them.
+ */
+export function numberSlots(fn: IrFunction, isNumeric: (value: IrValueId) => boolean): Set<number> {
+  const { slots, reads, writes } = slotAccesses(fn);
+  const writesTo = grouped(writes, ({ slotIndex }) => slotIndex);
+  const getsNumber = leastFixpoint((slot: number): boolean =>
+    writesTo(slot).some(({ value }) => isNumeric(value) || (reads.has(value) && getsNumber(reads.get(value)!))),
+  );
+  for (const slot of slots) if (!getsNumber(slot)) slots.delete(slot);
+  const candidates = new Set([...reads.keys()].filter((value) => slots.has(reads.get(value)!)));
+  const { passed } = testedAsNumbers(fn, candidates, copiesInto(slots));
+  const untested = new Set([...candidates].filter((value) => !passed.has(value)).map((value) => reads.get(value)));
+  const copiesOf = grouped(writes, ({ value }) => reads.get(value));
+  const staysWhole = leastFixpoint(
+    (slot: number): boolean =>
+      !slots.has(slot) || untested.has(slot) || copiesOf(slot).some(({ slotIndex }) => staysWhole(slotIndex)),
+  );
+  return new Set([...slots].filter((slot) => !staysWhole(slot)));
 }
