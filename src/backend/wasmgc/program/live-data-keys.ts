@@ -12,7 +12,8 @@ import { ANY_OBJECT, COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/
 import type { StructTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { closedScalarInterface, projectionRewriter } from "./closed-projection.js";
-import { canonicalTypes, preservesProjectedTypeIdentities } from "./canonical-gc-types.js";
+import { canonicalTypes } from "./canonical-gc-types.js";
+import { keepsTypeIdentities } from "./type-identities.js";
 
 const mask = flags.accessor | flags.tombstone;
 const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
@@ -125,7 +126,7 @@ export function liveDataKeys<M extends PhysicalModuleStorage<NeutralInstr>>(
 ): M {
   const boundary = closedScalarInterface(m);
   if (!boundary) return m;
-  const { publicTypes: exposed, functionType: signature, flat } = boundary;
+  const { publicTypes: exposed, flat } = boundary;
   const def = flat[entry]?.definition;
   const expected = createObjectPropertyEntryDeclaration();
   if (
@@ -144,8 +145,6 @@ export function liveDataKeys<M extends PhysicalModuleStorage<NeutralInstr>>(
   const live = def.fields.length;
   const types: TypeDef[] = [...m.types];
   types[flat[entry]!.recordIndex] = { ...def, fields: [...def.fields, { name: "liveKey", type: eq, mutable: true }] };
-  const addressTaken = new Set<number>();
-  for (const { funcIndices } of m.elements) for (const idx of funcIndices) addressTaken.add(signature(idx));
   const make = m.functions.length,
     update = make + 1;
   let hits = 0;
@@ -153,13 +152,11 @@ export function liveDataKeys<M extends PhysicalModuleStorage<NeutralInstr>>(
   for (const element of m.elements)
     walkInstructionDag(element.offset, (op) => {
       if (op.op === "record.new" && op.type === entry) unsafe = true;
-      if (op.op === "function.value") addressTaken.add(signature(op.function));
     });
   const rewrite = projectionRewriter((a, child) => {
     const out: NeutralInstr[] = [];
     for (let i = 0; i < a.length; i++) {
       const op = a[i]!;
-      if (op.op === "function.value") addressTaken.add(signature(op.function));
       if (op.op === "record.new" && op.type === entry) {
         out.push({ op: "call", funcIdx: make });
         continue;
@@ -189,7 +186,6 @@ export function liveDataKeys<M extends PhysicalModuleStorage<NeutralInstr>>(
     let creates = false;
     walkInstructionDag(a, (op) => {
       if (op.op === "record.new" && op.type === entry) creates = true;
-      if (op.op === "function.value") addressTaken.add(signature(op.function));
     });
     if (!creates) return g;
     const end = a.at(-1);
@@ -210,11 +206,7 @@ export function liveDataKeys<M extends PhysicalModuleStorage<NeutralInstr>>(
     return { ...g, init: [...a.slice(0, -1), nil, end] };
   });
   const ids = canonicalTypes(m.types, new Map(), { id: 0 });
-  if (
-    unsafe ||
-    ids.indexOf(ids[entry]!) !== ids.lastIndexOf(ids[entry]!) ||
-    !preservesProjectedTypeIdentities(m.types, types, exposed, addressTaken)
-  )
+  if (unsafe || ids.indexOf(ids[entry]!) !== ids.lastIndexOf(ids[entry]!) || !keepsTypeIdentities(m, types, exposed))
     return m;
 
   const helpers = fieldHelpers(entry, def, types, flat.length);

@@ -17,7 +17,7 @@ import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helpe
 import { irDynamic, irVal, type IrClosureSignature, type IrValueId } from "../nodes.js";
 import { IrInvariantError } from "../outcomes.js";
 import { emitDefineDataProperty } from "../objects/define-data-property.js";
-import { emitInitializedCheck } from "../realm/throw-reference-error.js";
+import { emitInitializedCheck, initializeModuleBinding } from "../realm/throw-reference-error.js";
 import { isResolvedBinding, type ModuleExports } from "./module-export-resolution.js";
 
 const DYNAMIC = irDynamic();
@@ -68,7 +68,7 @@ export function emitModuleNamespaceObject(
   const fixed = hasValue | writableSpecified | enumerableSpecified | configurableSpecified;
   emitDefineDataProperty(builder, object, tag, builder.emitCoerceToExternref(builder.emitStringConst("Module")), fixed);
   builder.emitCall(irIntrinsicFuncRef("js.object.prevent-extensions"), [object], irVal({ kind: "i32", boolean: true }));
-  builder.emitGlobalSet(namespace.home.globalRef, builder.emitBox(object, DYNAMIC));
+  initializeModuleBinding(builder, namespace.home, builder.emitBox(object, DYNAMIC));
 }
 
 /** The function that answers the export's current value, or throws while its binding is uninitialized. */

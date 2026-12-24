@@ -77,13 +77,13 @@ import {
   bufferInteger,
   isPresentBufferInteger,
   lowerBufferInteger,
+  lowerNumberBufferFill,
   lowerNumberBufferRead,
   lowerNumberBufferStore,
   lowerNumberBufferUpdate,
   type ElementKey,
   type NumberBufferLoweringHost,
 } from "./arrays/number-buffer-lowering.js";
-import { holdsIntegers } from "./core/number-buffers.js";
 import { vectorNumberForUser } from "./dynamic/vector-number-uses.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
@@ -98,7 +98,7 @@ import {
   type StringMethodResult,
 } from "./strings/string-method-surface.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
-import { lowerScopedBlock } from "./bindings/block-shadowing.js";
+import { hideShadowed } from "./bindings/block-shadowing.js";
 import { writtenInTopLevelFunction } from "./bindings/const-binding-writes.js";
 import { forInDeclaration, type ForInHead } from "./bindings/for-in-lexical.js";
 import { ts } from "../ts-api.js";
@@ -123,6 +123,7 @@ import {
   booleanReadAsNumber,
   compoundRhsReadsToNumber,
   laneReadsToNumber,
+  mayBeElementRead,
   compoundWriteAdmissible,
   incrementSlotAdmissible,
   isEqualityOperator,
@@ -219,7 +220,6 @@ import type { IrClassInstanceInitializer } from "./classes/class-instance-initia
 import { staticMemberBindingIsUnsound } from "./classes/class-overrides.js";
 import { countedStringAppendPlanIsCurrent } from "./analysis/counted-string-append.js";
 import { collectOwnedStringAppendSymbols, stringBuilderSlotPlan } from "./strings/string-builder-shape.js";
-// (#3741) native-i32 slot storage for provably-int32 mutable locals
 import {
   compoundBitwiseToken,
   counterStepAssignment,
@@ -230,6 +230,7 @@ import {
   i32SumTerms,
   isBitwiseToken,
   isCanonI32Lowerable,
+  isWrapI32Term,
   type IsPromotedI32,
   isDiscardedValue,
   JS_BITWISE_BINOPS,
@@ -281,6 +282,7 @@ import type {
 } from "../shared/contracts/ir-unit-inventory.js";
 import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./numeric/remainder-fast-path.js";
+import { lowerImportCall } from "./modules/import-call-lowering.js";
 import { makeUnitSynthetic } from "./modules/module-init.js";
 import { lowerModuleInitBody } from "./modules/module-init-chunk-lowering.js";
 import { hasTailCall, isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
@@ -523,8 +525,7 @@ import {
 } from "./bindings/binding-pattern-plan.js";
 import { lowerPatternPlan, readsNoSource, type PatternLoweringHost } from "./bindings/binding-pattern-lowering.js";
 import { literalLeafSource, patternLeafReadsElement, planLiteralPattern } from "./bindings/literal-pattern-plan.js";
-import { isGlobalConstantVar, listBindsModuleInitGlobals } from "./modules/module-init-vars.js";
-import { sharesFunctionBinding } from "./modules/script-function-bindings.js";
+import { listBindsModuleInitGlobals } from "./modules/module-init-vars.js";
 import {
   isInLoopOfOwnFunction,
   isModuleInitVarList,
@@ -2028,6 +2029,7 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
     else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
   }
   bindSharedParameters(parametersOf(body.parent as VarScope), cx);
+  hideShadowed(body, cx); // the function's own name, a local one: only `<module-init>` has module bindings
   bindEntryLexicals(body.statements, cx);
   assignFunctionValues(declarations, cx);
   return hoisting.alreadyHoistedStatements(body, declarations, names, parameters);
@@ -2071,9 +2073,11 @@ function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx):
 }
 
 /** The entry of a block or a case block: the bindings of function code, then a script's block functions. */
-function enterBlock(block: ts.Block | ts.CaseBlock, cx: LowerCtx): void {
-  hoistBlockFunctions(blockScopeStatements(block), cx);
-  annexB.instantiateBlockFunctions(block, annexBHost(cx));
+function enterBlock(block: ts.Block | ts.CaseBlock, cx: LowerCtx): LowerCtx {
+  const own = ts.isBlock(block) ? hideShadowed(block, cx) : cx;
+  hoistBlockFunctions(blockScopeStatements(block), own);
+  annexB.instantiateBlockFunctions(block, annexBHost(own));
+  return own;
 }
 
 function bindHoistedCell(
@@ -2461,8 +2465,7 @@ function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
   }
   if (ts.isBlock(stmt)) {
     // Fork scope — declarations inside the block stay local to this arm.
-    const childCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
-    enterBlock(stmt, childCx);
+    const childCx = enterBlock(stmt, { ...cx, scope: new Map(cx.scope) });
     lowerStatementList(stmt.statements, childCx);
     return;
   }
@@ -3221,8 +3224,7 @@ function isFusedI32Operand(e: ts.Expression, cx: LowerCtx): boolean {
   if (isI32Pure(e, cx)) return true;
   const promoted = promotedI32Probe(cx);
   return i32SumTerms(e).every(
-    ({ value }) =>
-      isCanonI32Lowerable(value, promoted) || isI32Pure(value, cx) || isPresentBufferInteger(value, cx.resolver),
+    ({ value }) => isWrapI32Term(value, promoted) || isI32Pure(value, cx) || isPresentBufferInteger(value, cx.resolver),
   );
 }
 
@@ -4015,11 +4017,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     if (d.initializer) lowerScriptPropertyAssignment(d.name, d.initializer, cx);
     return;
   }
-  if (
-    hoisting.matchingVarBinding(d, cx.scope) ||
-    // (#8232, #8300) A Script `var` of a function's name has no storage of its own: it stores into the function's.
-    (functionObjects.onPreparedDynamicLane(cx.resolver) && (sharesFunctionBinding(d) || isGlobalConstantVar(d)))
-  ) {
+  if (hoisting.writesExistingBinding(d, cx)) {
     if (d.initializer) lowerIdentifierAssignment(d.name, d.initializer, cx);
     return;
   }
@@ -4174,21 +4172,9 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
       );
     }
   }
-  // #2782 (hybrid Row 5) + #2790 (i32 arm) — no-box NUMBER-local proof gate.
-  // The bindings below keep an `f64` / `i32`-typed local UNBOXED (as a `local`
-  // SSA value or a numeric `slot`). Per the Hybrid Invariant that no-box
-  // specialization must be discharged by a proof on the TS *type*, never the
-  // lowered Wasm kind: `number` / `boolean` / `symbol` all collapse to `f64` /
-  // `i32`, so the kind alone cannot tell a genuine numeric local from an `any`
-  // / union one a scalar hint coerced opaquely. Prove the local's TS type is a
-  // pure number — or (i32 only, #2790) a pure `boolean`, the other sound
-  // tag-determinable i32 brand that boxes via `__box_boolean` (#2785) —
-  // (`proveUnboxedNumberLocal`, reusing #2781's `classifyPrimitiveProof`);
-  // anything unprovable — `any` / `unknown` / a MIXED `number | string` union —
-  // demotes to the SAFE boxed legacy lowering (which carries the dynamic tag).
-  // No checker → unchanged (#2780 / #2781's no-checker arm). `inferred` is the
-  // bound representation here (an `annotated` mismatch already threw above),
-  // and `d.name` is an Identifier (non-identifier decls threw earlier).
+  // #2782 / #2790 — an `f64` / `i32` local stays unboxed only where its TS type is provably a number or, for an `i32`,
+  // a boolean ({@link proveUnboxedNumberLocal}): the Wasm kind alone cannot tell those from an `any` that a scalar
+  // hint coerced. An `annotated` mismatch already threw above.
   const scalarVecValue =
     cx.resolver?.isVecValueExpression?.(d.initializer) === true ||
     cx.emptyArrayInference.isResolvedVectorExpression(d.initializer);
@@ -4200,19 +4186,8 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   // f64 local.
   const hostDateSnapshotCarrier =
     ts.isNewExpression(d.initializer) && cx.hostDateSnapshots?.has(d.initializer) === true;
-  if (!scalarVecValue && !hostDateSnapshotCarrier && !proveUnboxedNumberLocal(d, inferred, cx)) {
-    const boundKind = asVal(inferred)?.kind === "i32" ? "i32" : "f64";
-    // (#3784) Typed `unsupported`, never a plain `Error` — an untyped throw is
-    // classified `invariant` and hard-fails, defeating the demotion below.
-    throw new IrUnsupportedError(
-      "unboxed-number-local-unprovable",
-      "build",
-      `ir/from-ast: local '${name}' is bound as an unboxed ${boundKind} but its TS type is not ` +
-        `provably a pure number${boundKind === "i32" ? " or boolean" : ""} — keeping the no-box ` +
-        `number representation is unsound (the ${boundKind} Wasm kind conflates number / boolean / ` +
-        `any); demote to the SAFE boxed legacy lowering in ${cx.funcName} (#2782/#2790)`,
-    );
-  }
+  const unproven = !scalarVecValue && !hostDateSnapshotCarrier && !proveUnboxedNumberLocal(d, inferred, cx);
+  if (unproven) value = unprovenNumberLocal(value, d.initializer, name, cx);
   if (moduleBinding) {
     loweringTrace.typed(d, moduleBinding.type);
     storeModuleBinding(name, moduleBinding, value, cx, stringEncoding);
@@ -4230,7 +4205,29 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
       });
     return;
   }
-  bindLocalName(d, name, value, isConst, cx, { widenDynamic, promoteI32Slot, stringEncoding });
+  bindLocalName(d, name, value, isConst, cx, {
+    widenDynamic: widenDynamic || unproven,
+    promoteI32Slot,
+    stringEncoding,
+  });
+}
+
+/**
+ * An initializer that lowered to a number or boolean the checker does not type as one, so nothing says how to box a
+ * later read of it. (#8941) The Prepared lane boxes it here instead: `const t = b + 5` with a boolean `b`.
+ */
+function unprovenNumberLocal(value: IrValueId, initializer: ts.Expression, name: string, cx: LowerCtx): IrValueId {
+  const carried = functionObjects.onPreparedDynamicLane(cx.resolver)
+    ? carrierOperand(value, initializer, functionObjectLoweringHost(cx))
+    : null;
+  if (carried !== null) return carried;
+  // (#3784) Typed `unsupported`, never a plain `Error`: an untyped throw is classified `invariant` and hard-fails.
+  throw new IrUnsupportedError(
+    "unboxed-number-local-unprovable",
+    "build",
+    `ir/from-ast: local '${name}' is bound as an unboxed ${describeIrType(cx.builder.typeOf(value))} but its TS type ` +
+      `is not provably a number or boolean in ${cx.funcName} (#2782/#2790)`,
+  );
 }
 
 /**
@@ -6470,11 +6467,7 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== lhs) {
     return withMutationSourceSite(cx, lhs, () => lowerElementStore(lhs, rhs, cx));
   }
-  const intoBuffer = lowerNumberBufferStore(lhs, numberBufferHost(cx), (buffer) =>
-    holdsIntegers(buffer) && isDiscardedValue(lhs.parent)
-      ? lowerBitwiseOperand(rhs, null, cx)
-      : lowerExpr(rhs, cx, IR_F64),
-  );
+  const intoBuffer = lowerNumberBufferStore(lhs, rhs, numberBufferHost(cx));
   if (intoBuffer !== undefined) return intoBuffer;
   const fromSuper = literalSuper(cx, lhs, lowerDynamicStoreOperand, { rhs });
   if (fromSuper !== undefined) return fromSuper;
@@ -6727,6 +6720,8 @@ function numberBufferHost(cx: LowerCtx): NumberBufferLoweringHost {
     },
     lowerKey: (access) =>
       lowerElementKey(access, cx, (detail) => demoteToLegacy("element-access-unsupported", `ir/from-ast: ${detail}`)),
+    lowerValue: (value) => lowerExpr(value, cx, IR_F64),
+    lowerInteger: (value) => lowerBitwiseOperand(value, null, cx),
   };
 }
 
@@ -7293,6 +7288,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
     // call; the backend emits the mandated Wasm `drop` for its externref result.
     return result;
   }
+  const importModule = cx.resolver?.importCall?.(expr);
+  if (importModule) return lowerImportCall(expr, importModule, cx, lowerDynamicStoreOperand);
   const literalCode = lowerLiteralDynamicCodeSite(expr, cx, () => functionObjectLoweringHost(cx));
   if (literalCode !== undefined) return literalCode;
   if (globalEval && !resolvesToSourceBinding(globalEval.evalIdentifier))
@@ -8531,6 +8528,7 @@ function lowerStatementMethodCall(expr: ts.CallExpression, callee: ts.PropertyAc
   // (#8093) A namespace import's member the call graph planned (`ns.f();`) is a direct call.
   const direct = cx.directCalls?.get(expr);
   if (direct) return void lowerDirectCall(expr, direct, callee.name.text, cx, /* statementPosition */ true);
+  if (lowerNumberBufferFill(expr, numberBufferHost(cx))) return;
   if (tryLowerNativeBufferOperation(expr, cx) === undefined) {
     void lowerMethodCallWithSourcePlan(expr, cx, /* statementPosition */ true);
   }
@@ -11412,7 +11410,7 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   const scriptVarHead =
     cx.moduleBindings !== undefined && isModuleInitVarList(stmt.initializer, moduleInitScriptVarModel(cx));
   if (stmt.initializer && scriptVarHead) lowerForInitializer(stmt.initializer, { ...cx, pendingLoopLabel: undefined });
-  const innerCx: LowerCtx = { ...cx, scope: new Map(cx.scope), pendingLoopLabel: undefined };
+  const innerCx = hideShadowed<LowerCtx>(stmt, { ...cx, scope: new Map(cx.scope), pendingLoopLabel: undefined });
   if (stmt.initializer && !scriptVarHead) lowerForInitializer(stmt.initializer, innerCx);
 
   const loopCx: LowerCtx = { ...innerCx, scope: conservativeLoopStringEncodingScope(stmt, innerCx) };
@@ -12288,7 +12286,7 @@ const IN_PLACE_HOST: InPlaceHost<LowerCtx> = {
 
 /** The statements of `block` in its scope `cx`, entered first. */
 function lowerBlockStatements(block: ts.Block, cx: LowerCtx): void {
-  lowerScopedBlock(block.statements, cx, (_, blockCx) => enterBlock(block, blockCx), lowerBodyStatements);
+  lowerBodyStatements(block.statements, enterBlock(block, cx));
 }
 
 function lowerWithStatement(stmt: ts.WithStatement, cx: LowerCtx): void {
@@ -13091,7 +13089,13 @@ function lowerCompoundAssignment(
   const lhs = read();
   const rhsValue = lowerExpr(rhs, cx, logicalType);
   const rhsType = cx.builder.typeOf(rhsValue);
-  if (!compoundWriteAdmissible(compoundOp, slotFamily, irOperandFamily(rhsType, rhs), toNumber)) {
+  const rhsFamily = irOperandFamily(rhsType, rhs);
+  // (#8941) As for `+`: a missing element is `undefined`, which adds NaN, but as a boolean it would add 0.
+  const addsMissing =
+    compoundOp === ts.SyntaxKind.PlusEqualsToken &&
+    rhsFamily === "boolean" &&
+    mayBeElementRead(rhs, additiveLaneOf(cx).leafReadsElement);
+  if (addsMissing || !compoundWriteAdmissible(compoundOp, slotFamily, rhsFamily, toNumber)) {
     // (#3565) DESIGNED demote: an RHS with no numeric carrier (e.g. an
     // externref value yielded by a generator in `s += v`) is a typed refusal,
     // not a producer contradiction, so legacy compiles it.
@@ -13947,16 +13951,11 @@ function proveAdditiveOperand(node: ts.Expression, cx: LowerCtx): PrimitiveProof
   if (!checker) return "no-checker";
   const byChecker = classifyPrimitiveProof(checker.getTypeAtLocation(node));
   if (byChecker !== "unprovable") return byChecker;
-  // #4177 — the checker says `any` for an unannotated param / a call to an
-  // unannotated local function, but SELECTION may have claimed this function
-  // off the #1131 interprocedural fixpoint's lattice facts (an f64 param atom,
-  // an f64 callee return atom). The proof must consume the SAME facts, or the
-  // claim hard-fails after the legacy body was already skipped (the exact
-  // split-brain of #4177). Only already-proved facts are consulted — the
-  // per-declaration param map and the certified direct-call plan signatures —
-  // never fresh inference and never the lowered Wasm kind (the Row-7 trap:
-  // the lattice's bool atom is i32-branded and deliberately unmapped there).
-  // See src/ir/numeric/lattice-param-facts.ts for the full soundness argument.
+  // (#8941) `(a < b) as any`: the value is the expression's own, and the selector judges it by that.
+  const uncast = skipOuterExpressions(node);
+  if (uncast !== node) return proveAdditiveOperand(uncast, cx);
+  // #4177 — the checker says `any` for an unannotated param or a call of an unannotated function, where SELECTION may
+  // have claimed this one off the fixpoint's lattice facts. The proof has to consume the SAME facts (soundness: there).
   return latticeAdditiveFact(node, cx) ?? "unprovable";
 }
 
@@ -16521,7 +16520,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
     const finallyScope = new Map(joinedTryScope);
     const finallyCx: LowerCtx = { ...cx, scope: finallyScope };
     finallyBody = cx.builder.collectBodyInstrs(() => lowerBlockStatements(stmt.finallyBlock!, finallyCx));
-    continuationScope = finallyScope;
+    continuationScope = joinedStringEncodingScope(joinedTryScope, [finallyScope]);
   }
 
   cx.builder.emitTry({

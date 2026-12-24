@@ -141,7 +141,6 @@ import {
   mayReplaceSymbolMethod,
   holdsIteratorPrototype,
   reachesIteratorPrototype,
-  holdsRegExpExec,
   namesUnheldSymbol,
   readsSymbolKey,
   type LegalizationProgram,
@@ -181,13 +180,17 @@ import { disposableStackMethod } from "./dynamic-disposable-stacks.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
 import { iteratorConstructorRungs } from "./dynamic-iterator-constructor.js";
 import { OBJECT_ACCESSOR_ALGORITHMS } from "./dynamic-legacy-accessors.js";
-import { errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
+import { captureStackTrace, errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
 import {
+  ERROR_CAPTURE_STACK_TRACE,
+  ERROR_CAPTURE_STACK_TRACE_ID,
   ERROR_STACK,
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
 import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import { REGEXP_ESCAPE_ID, REGEXP_ESCAPE_METHOD } from "../../runtime/contracts/native-realm-catalog.js";
+import { regexpEscape } from "./regexp-escape.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -466,6 +469,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
                 identityRung(ERROR_STACK_SETTER_ID, errorStackSetter, {}),
               ]
             : []),
+          ...(objects.methodValues.has(ERROR_CAPTURE_STACK_TRACE)
+            ? [identityRung(ERROR_CAPTURE_STACK_TRACE_ID, captureStackTrace, { thisless: true })]
+            : []),
         ]
       : []),
     ...(holdsFamily(program, "buffer") ? bufferRungs(program) : []),
@@ -575,7 +581,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ),
           identityRung(REGEXP_COMPILE_ID, regexpCompile, { name: REGEXP_COMPILE_METHOD }),
           identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
-          ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
+          identityRung(REGEXP_ESCAPE_ID, regexpEscape, { name: REGEXP_ESCAPE_METHOD, thisless: true }),
+          identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD }),
         ]
       : []),
     ...(holdsFamily(program, "collection")

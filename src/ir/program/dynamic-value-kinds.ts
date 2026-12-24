@@ -290,6 +290,12 @@ export interface ProgramObjects {
   /** (#8547) The source may list every own key of an object: it reads `Reflect.ownKeys`, or Reflect as a value. */
   readonly listsOwnKeys?: true;
   /**
+   * (#8972) An operation of the program queries every own key of a value: it lists them (`listsOwnKeys`) or copies its
+   * properties (an object spread or rest, `Object.assign`, a keyed Promise combinator). The rows such a query can reach
+   * are complete (`reachCompleteRows`), Function.prototype's with its @@hasInstance.
+   */
+  readonly queriesOwnKeys?: true;
+  /**
    * (#8157) The source may read a property descriptor (`getOwnPropertyDescriptor` of `Object` or `Reflect`,
    * `Object.getOwnPropertyDescriptors`, called, read as a value or reached through an escaping `Object`): the read of
    * the realm's ones that answers an accessor's getter as a value. (#8651) `Object.getOwnPropertyDescriptors` lists
@@ -338,19 +344,9 @@ export interface ProgramObjects {
   readonly recompilesRegExp?: true;
   /** (#8692) The source may name an object's `maxByteLength`, the option that makes a buffer resizable (`dynamic-buffer.ts`). */
   readonly resizableBuffers?: true;
-  /** The source literals for which exec cannot yet materialize all requested match properties. */
-  readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
   /** (#8496) Every pattern the source gives `match` or `search` is a RegExp (`regexp-pattern-operands.ts`). */
   readonly onlyRegExpPatterns: boolean;
 }
-export type RegExpMatchPart = "indices";
-
-/**
- * (#7715) Whether the realm's `exec` answers in a program with these objects: it holds RegExp and builds every part
- * of its literals' matches. The `exec` rung and the Array family its result needs both follow it.
- */
-export const holdsRegExpExec = (objects: Pick<ProgramObjects, "realmFamilies" | "regexpUnbuiltMatchParts">): boolean =>
-  objects.realmFamilies.has("regexp") && !objects.regexpUnbuiltMatchParts.has("indices");
 
 /**
  * (#7693) Whether ToObject may box a primitive into `wrapper`'s objects in the program (`undefined`: an object, which
@@ -457,7 +453,6 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   deletes: false,
   createsFromPrototype: false,
   setsPrototypeOf: false,
-  regexpUnbuiltMatchParts: new Set<RegExpMatchPart>(),
 });
 
 /**

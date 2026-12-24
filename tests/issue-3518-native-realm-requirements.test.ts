@@ -135,6 +135,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.raw%",
       "%String.prototype.charAt%",
       "%String.prototype.charCodeAt%",
+      "%String.prototype.codePointAt%",
       "%String.prototype.concat%",
       "%String.prototype.endsWith%",
       "%String.prototype.includes%",
@@ -374,6 +375,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%PromiseThrowerFunctions%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
+      // (#8847) RegExp.escape
+      "%RegExp.escape%",
       "%RegExp.prototype.exec%",
       "%RegExp.prototype.test%",
       "%RegExp.prototype.compile%",
@@ -615,9 +618,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Atomics.load%",
       "%Atomics.notify%",
       "%Atomics.or%",
+      "%Atomics.pause%",
       "%Atomics.store%",
       "%Atomics.sub%",
       "%Atomics.wait%",
+      "%Atomics.waitAsync%",
       "%Atomics.xor%",
       // (#8570) the weak holders
       "%WeakRef%",

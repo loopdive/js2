@@ -40,7 +40,7 @@ import { isLibrarySource, perPart } from "../realm-library/program-parts.js";
 interface ProgramFacts {
   /**
    * What the program's realm and objects hold: a consumer takes its library's. `ProgramObjects` also says what the
-   * sources do that the realm cannot serve (`regexpUnbuiltMatchParts`, a `Symbol` it does not hold): there a consumer
+   * sources do that the realm cannot serve (a `Symbol` it does not hold): there a consumer
    * answers for itself.
    */
   readonly held: ProgramObjects;
@@ -112,14 +112,14 @@ export const boundCodeStrictness =
   (
     codeStrictness: ProgramLane["codeStrictness"],
     bindsThis: boolean,
-    receiverFree: LiteralDynamicCodeSites["isolatedEvalOwners"],
+    receiverFree: (code: ts.Node) => boolean,
   ): CodeStrictness =>
   (code) => {
     const functionCodeStrict = codeStrictness?.(code);
     return bindsThis &&
       functionCodeStrict !== undefined &&
       isReceiverBindingFunction(code) &&
-      !receiverFree?.has(code) &&
+      !receiverFree(code) &&
       (readsAmbientThisGlobal(code) || usesLiteralHome(code))
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
@@ -135,6 +135,8 @@ export interface ProgramFactsInput {
   readonly functionObjects: boolean;
   /** The program reads one of its functions as a value. */
   readonly holdsFunctionValues: boolean;
+  /** The function takes no receiver, though its code may read `this`. */
+  readonly receiverFree: (code: ts.Node) => boolean;
   readonly topLevelThis: TopLevelThisPlan;
   readonly resolvesScriptVar: ((node: ts.Identifier) => boolean) | undefined;
   readonly lane: ProgramLane;
@@ -147,6 +149,7 @@ export function programFacts({
   absent,
   functionObjects,
   holdsFunctionValues,
+  receiverFree,
   topLevelThis,
   resolvesScriptVar,
   lane,
@@ -171,7 +174,7 @@ export function programFacts({
   } = receiverBindings(
     checker,
     sourceFiles,
-    boundCodeStrictness(lane.codeStrictness, functionObjects && functions, literalCode.isolatedEvalOwners),
+    boundCodeStrictness(lane.codeStrictness, functionObjects && functions, receiverFree),
     literalCode,
   );
   return {
