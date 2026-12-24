@@ -53,7 +53,7 @@ function invalid(detail: string): never {
 function same(a: unknown, b: unknown, detail: string): void {
   if (preparedIrDataMismatch(a, b) !== undefined) invalid(detail);
 }
-function signatureKey(signature: IrClosureSignature): string {
+export function signatureKey(signature: IrClosureSignature): string {
   return preparedIrTypeKey({ kind: "closure", signature });
 }
 

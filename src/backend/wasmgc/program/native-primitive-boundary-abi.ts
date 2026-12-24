@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { rowsByKey } from "../../../shared/contracts/rows-by-key.js";
 import { irCallableBindingKey, irRuntimeFuncRef } from "../../../ir/core/callable-bindings.js";
 import { INTRINSIC_DEFINITIONS } from "../../../ir/core/intrinsics.js";
 import type { IrType } from "../../../ir/core/types.js";
@@ -11,6 +12,7 @@ import type {
   IntrinsicId,
 } from "../../../ir/core/intrinsic-vocabulary.js";
 import { preparedIrCallableSignature } from "../../../ir/program/abi-signatures.js";
+import { abiEntryIndex } from "../../../ir/program/abi-entry-index.js";
 import type { ProgramAbiMap, ProgramAbiPlanEntry } from "../../../ir/program/abi.js";
 import {
   preparedIrRuntimeAbiAnchor,
@@ -172,11 +174,9 @@ export function nativeIntrinsicAbiBindings(input: NativeStringValueReservationIn
       same(instruction.provider.target.binding, reference.binding, "attachment target differs");
       same(instruction.resultType, provider.signature.result, "attachment logical result differs");
     }
-    const matches = input.plan.declarations.filter((row) => preparedIrDataMismatch(row.role, role) === undefined);
-    if (matches.length !== 1) fail("nonunique actual " + feature + " declaration");
-    const index = input.plan.declarations.indexOf(matches[0]!);
-    const declaration = input.plan.declarations[index];
-    if (!declaration || declaration.space !== "function") fail("missing actual " + feature + " declaration");
+    const declaration = declarationForRole(input.plan, role);
+    const index = input.plan.declarations.indexOf(declaration);
+    if (declaration.space !== "function") fail("missing actual " + feature + " declaration");
     same(
       declaration.signature,
       {
@@ -196,7 +196,7 @@ export function nativeIntrinsicAbiBindings(input: NativeStringValueReservationIn
       slotSpace: "function",
       intent: { kind: "callable", origin: "runtime", signature },
     };
-    const previous = program.abi.entries.find((row) => row.plan.id === id);
+    const previous = abiEntryIndex(program.abi.entries).byId.get(id);
     if (previous) {
       same(
         previous.plan,
@@ -242,10 +242,21 @@ function nativeInvalid(detail: string): never {
 function nativeSame(actual: unknown, expected: unknown, detail: string): void {
   if (preparedIrDataMismatch(actual, expected) !== undefined) nativeInvalid(detail);
 }
-function declarationForRole(resources: NativeResourceRecipe, role: readonly string[]): NativeStringValueDeclaration {
-  const rows = resources.declarations.filter((row) => preparedIrDataMismatch(row.role, role) === undefined);
-  if (rows.length !== 1) nativeInvalid(`missing/duplicate declaration role ${JSON.stringify(role)}`);
-  return rows[0]!;
+type Declarations = readonly NativeStringValueDeclaration[];
+const byRole = new WeakMap<Declarations, ReadonlyMap<string, Declarations>>();
+/** The one declaration of `role`, by an index over the recipe's frozen list. */
+export function declarationForRole(
+  { declarations }: { readonly declarations: Declarations },
+  role: readonly string[],
+): NativeStringValueDeclaration {
+  let index = byRole.get(declarations);
+  if (!index) {
+    index = rowsByKey(declarations, (row) => JSON.stringify(row.role));
+    if (Object.isFrozen(declarations)) byRole.set(declarations, index);
+  }
+  const key = JSON.stringify(role);
+  const rows = index.get(key);
+  return rows?.length === 1 ? rows[0]! : nativeInvalid(`missing/duplicate declaration role ${key}`);
 }
 export function nativeNumberBinding(
   context: NativeAbiContext,
