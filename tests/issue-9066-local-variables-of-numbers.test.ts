@@ -33,10 +33,16 @@ function switched(a) { var v = a - 1; switch (v) { case 0.5: v = "half"; break; 
 function late(a) { var s = ""; for (var i = 0; i < 3; i++) { s = s + v + ","; var v = a - i; } return s + v; }
 function shared(a) { var v = a - 1, w = v; w = w + 1; return w - v > 0 ? v * 2 : w - 1; }
 function key(a) { var v = a - 1, o = { "0.5": "half", "2": "two", NaN: "none" }; o[v + 1] = v; return o[v] + "," + Object.keys(o).join(); }
+function id(v) { return v; }
+function returned(a) { var v = a - 1, w = v * 2; v = v + w; v = v - 0.25; return v; }
+function handed(a) { var v = a - 1; v = v + id(v); v = v * 2; if (v < 9) v = v - 1; return id(v) + typeof v + [v, v].length; }
+function looped(a) { var v = a - 1, s = ""; for (var i = 0; i < 3; i++) { v = v + 1; v = v * 1.5; s += id(v) + ","; } return s; }
+function put2(a) { var v = a - 1; v = v + 1; v = v - 1; try { if (v > 1) throw v; } catch (e) { v = e === v ? v + 1 : "x"; } return v; }
 for (var c of [true, false]) { put(unset(c)); for (var a of values) put(either(c, a)); }
 put(counted(12));
 for (var a of values) {
   put(summed(a, 4)); put(caught(a)); put(closed(a)); put(named(a)); put(stored(a)); put(switched(a)); put(late(a)); put(shared(a)); put(key(a));
+  put(returned(a)); put(handed(a)); put(looped(a)); put(put2(a));
   for (var b of values) { put(swapped(a, b)); put(strict(a, b)); }
   for (var i = 0; i < 9; i++) { list[i] = i * 9; put(registers(i, a)); }
   var g = steps(a), r; for (i = 0; i < 6; i++) { r = g.next(i == 2 ? "4" : i); put(r.value); put(r.done); }
@@ -125,7 +131,7 @@ describe("#9066 the slots of a variable", () => {
     expect(writes).toHaveLength(1);
   });
 
-  it("stay one where an operation takes any value from the variable or from its copy", () => {
+  it("stay one where more reads need the box than writes made one", () => {
     const fn = copied(true);
     expect(splitNumbers(fn)).toBe(fn);
   });

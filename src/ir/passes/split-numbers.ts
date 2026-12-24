@@ -3,6 +3,7 @@
 import { copiesInto, numberBoxes, numberJoins, numberSlots, type NumberJoin } from "../analysis/number-homes.js";
 import { isNumberReader, testedAsNumbers, type NumberTests } from "../analysis/tested-numbers.js";
 import {
+  collectTerminatorUses,
   directUses,
   mapNestedBuffers,
   type IrFunction,
@@ -56,7 +57,9 @@ class NumberSplitter {
   apply(fn: IrFunction): IrFunction {
     const blocks = fn.blocks.map((block) => {
       const instrs = this.#rewrite(block.instrs);
-      return { ...block, instrs, terminator: renameTerminatorOperands(block.terminator, this.#names) };
+      const boxed = this.#boxed(collectTerminatorUses(block), {}, instrs);
+      const terminator = renameTerminatorOperands(renameTerminatorOperands(block.terminator, boxed), this.#names);
+      return { ...block, instrs, terminator };
     });
     return { ...fn, blocks, valueCount: this.#code.valueCount, ...(this.#slots.length > 0 && { slots: this.#slots }) };
   }
@@ -211,7 +214,7 @@ export function splitNumbers(fn: IrFunction): IrFunction {
   const joins = numberJoins(fn, boxes);
   const slots = numberSlots(fn, (value) => boxes.has(value) || joins.has(value));
   const tests = testedAsNumbers(fn, new Set(joins.keys()), copiesInto(slots));
-  for (const value of joins.keys()) if (!tests.passed.has(value)) joins.delete(value);
+  for (const value of joins.keys()) if (!tests.tested.has(value) || tests.boxes.has(value)) joins.delete(value);
   if (joins.size === 0 && slots.size === 0) return fn;
   return new NumberSplitter(fn, { boxes, joins, slots, tests }).apply(fn);
 }

@@ -26,13 +26,15 @@ mandreel) consists of such assignments.
 
 ## Implementation Plan
 
-- An assignment that gets a boxed number and whose variable is only read by number tests, unboxes and uses where such a test
-  failed: the variable becomes three slots, a number, whether there is one, and any other value. A copy from one such
-  variable to another keeps the parts; a variable that is out takes those with it that it is copied from.
+- An assignment gets a boxed number, and a number test, an unbox or a copy reads the variable: it becomes three slots, a
+  number, whether there is one, and any other value. A copy from one such variable to another keeps the parts; a variable
+  that is out takes those with it that it is copied from.
+- An argument of a call or a `return` needs the box. The variable is split all the same if that makes fewer boxes than its
+  assignments make now, with a loop counted as eight passes. A use where a number test failed costs nothing.
 - A variable and an `if` with a boxed number in one arm (#9048) are the same thing, a value in parts. So
   `split-number-joins.ts` becomes `split-numbers.ts`, one class that keeps the parts of a value and rewrites its readers.
-- What it needs to know is analysis: `src/ir/analysis/tested-numbers.ts` (who reads a value only behind a number test, taken
-  out of the pass) and `src/ir/analysis/number-homes.ts` (the joins and variables with a number in them). The instructions
+- What it needs to know is analysis: `src/ir/analysis/tested-numbers.ts` (who reads a value only behind a number test and
+  what the other readers cost, taken out of the pass) and `src/ir/analysis/number-homes.ts` (the joins and variables with a number in them). The instructions
   that make and join the parts are `src/ir/passes/number-parts.ts`.
 - `isPlainCarrier` and `endsInLabeledExit` go from a pass to `src/ir/core/node-questions.ts`, where the analysis can ask too.
 
@@ -48,12 +50,14 @@ Milliseconds per run, node 22 on a shared cloud machine, least of 12 runs, three
 
 | Program | Before | After |
 | --- | ---: | ---: |
-| a loop with `t = r; r = t * 1.0001 + i` (2 million passes) | 27, 28, 27 | 15, 15, 15 |
-| navier-stokes | 56, 57, 55 | 52, 51, 51 |
-| raytrace | 63, 62, 62 | 62, 62, 62 |
+| a loop with `t = r; r = t * 1.0001 + i` (2 million passes) | 28, 28, 29 | 6, 6, 5 |
+| navier-stokes | 66, 59, 57 | 59, 54, 53 |
+| raytrace | 66, 65, 62 | 65, 62, 65 |
 
-crypto stays within the noise (191 to 207 against 197 to 246). Modules grow by up to 0.7 % (crypto). With the elements of typed arrays read as numbers at the site (#9058, not on main yet) a
-loop like those of mandreel goes from 60 to 33 ms.
+richards and deltablue stay the same. Splitting the variables that a call or `return` gets too was the second step, measured
+against the first on the same main: crypto 70 and 71 to 61 and 64 ms, the loop 15 to 5, the others the same, and mandreel
+(with the elements of typed arrays read as numbers at the site, #9058, not on main yet) 1,690 to 1,540 ms. Modules grow by up
+to 1.3 % in that step (crypto), mandreel's from 18.2 to 19.9 MB.
 
 ## Review
 

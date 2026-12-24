@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { isLoop } from "../core/node-questions.js";
 import {
   collectTerminatorUses,
   directUses,
@@ -15,16 +16,23 @@ export const isNumberReader = (instr: IrInstr): instr is IrInstrIntrinsic =>
   instr.kind === "intrinsic" && !instr.provider && ["js.value.is_number", "js.number.unbox"].includes(instr.id);
 
 export interface NumberTests {
-  /** The candidates that need no box but where a test failed. */
-  readonly passed: ReadonlySet<IrValueId>;
+  /** The candidates that a number test, an unbox or a copy reads. */
+  readonly tested: ReadonlySet<IrValueId>;
+  /** How often about each candidate would get a box, for a use where no test of it failed. */
+  readonly boxes: ReadonlyMap<IrValueId, number>;
+  /** How often about each copy runs. */
+  readonly copies: ReadonlyMap<IrInstr, number>;
   /** The values that a condition tests, itself or as part of a conjunction. */
   readonly of: ReadonlyMap<IrValueId, readonly IrValueId[]>;
 }
 
+/** A loop counts as this many passes. */
+const LOOP_WEIGHT = 8;
+
 /**
- * (#9048) Those of `candidates` that a number test, an unbox or an instruction that `isCopy` reads, and that every
- * other instruction reads only where such a test failed: there alone the number needs its box. It gets one per use, so a
- * use in a loop that the value is not computed in rules the value out.
+ * (#9048) Which of `candidates` a number test, an unbox or an instruction that `isCopy` reads, and what the other uses
+ * cost when a candidate has its number apart: one behind a failed test in the same region hardly ever makes a box, any
+ * other makes one each time it runs, which the loops around it tell (#9066).
  */
 export function testedAsNumbers(
   fn: IrFunction,
@@ -33,13 +41,17 @@ export function testedAsNumbers(
 ): NumberTests {
   const testsOf = new Map<IrValueId, readonly IrValueId[]>();
   const tested = new Set<IrValueId>();
-  const boxed = new Set<IrValueId>();
+  const boxes = new Map<IrValueId, number>();
+  const copies = new Map<IrInstr, number>();
   const failed: IrValueId[] = [];
   /** The block, loop or other region that arms alone lead up to, here and at each candidate. */
   let region: object = {};
+  let weight = 1;
   const homes = new Map<IrValueId, object>();
   const use = (value: IrValueId) => {
-    if (!failed.includes(value) || homes.get(value) !== region) boxed.add(value);
+    if (failed.includes(value) && homes.get(value) === region) return;
+    // The value of a nested region cannot get its box in front of the instruction that holds the region.
+    boxes.set(value, homes.has(value) ? (boxes.get(value) ?? 0) + weight : Infinity);
   };
   const visitRegion = (ops: readonly IrInstr[]): void => {
     const outer = region;
@@ -64,9 +76,14 @@ export function testedAsNumbers(
       if (instr.kind === "binary" && instr.op === "i32.and")
         testsOf.set(instr.result!, [...(testsOf.get(instr.lhs) ?? []), ...(testsOf.get(instr.rhs) ?? [])]);
       const uses = directUses(instr);
-      if (isCopy(instr)) uses.forEach((value) => candidates.has(value) && tested.add(value));
-      else uses.forEach(use);
+      if (isCopy(instr)) {
+        copies.set(instr, weight);
+        uses.forEach((value) => candidates.has(value) && tested.add(value));
+      } else uses.forEach(use);
+      const outside = weight;
+      if (isLoop(instr)) weight *= LOOP_WEIGHT;
       forEachNestedBuffer(instr, visitRegion);
+      weight = outside;
     }
     if (instr.result !== null && candidates.has(instr.result)) homes.set(instr.result, region);
   };
@@ -74,6 +91,5 @@ export function testedAsNumbers(
     visitRegion(block.instrs);
     collectTerminatorUses(block).forEach(use);
   }
-  for (const value of boxed) tested.delete(value);
-  return { passed: tested, of: testsOf };
+  return { tested, boxes, copies, of: testsOf };
 }

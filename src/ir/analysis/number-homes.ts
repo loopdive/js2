@@ -87,12 +87,18 @@ export function numberSlots(fn: IrFunction, isNumeric: (value: IrValueId) => boo
   );
   for (const slot of slots) if (!getsNumber(slot)) slots.delete(slot);
   const candidates = new Set([...reads.keys()].filter((value) => slots.has(reads.get(value)!)));
-  const { passed } = testedAsNumbers(fn, candidates, copiesInto(slots));
-  const untested = new Set([...candidates].filter((value) => !passed.has(value)).map((value) => reads.get(value)));
+  const { tested, boxes, copies } = testedAsNumbers(fn, candidates, copiesInto(slots));
+  const readsOf = grouped(candidates, (value) => reads.get(value)!);
+  const sum = (weights: number[]): number => weights.reduce((a, b) => a + b, 0);
+  /** Its reads would make more boxes than its writes do now, or none looks at the number. */
+  const costs = (slot: number): boolean =>
+    !readsOf(slot).some((value) => tested.has(value)) ||
+    sum(readsOf(slot).map((value) => boxes.get(value) ?? 0)) >
+      sum(writesTo(slot).map((write) => (isNumeric(write.value) ? copies.get(write)! : 0)));
   const copiesOf = grouped(writes, ({ value }) => reads.get(value));
   const staysWhole = leastFixpoint(
     (slot: number): boolean =>
-      !slots.has(slot) || untested.has(slot) || copiesOf(slot).some(({ slotIndex }) => staysWhole(slotIndex)),
+      !slots.has(slot) || costs(slot) || copiesOf(slot).some(({ slotIndex }) => staysWhole(slotIndex)),
   );
   return new Set([...slots].filter((slot) => !staysWhole(slot)));
 }
