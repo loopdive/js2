@@ -50,13 +50,14 @@ function constructsParameter(node: ts.Node): boolean {
 /**
  * (#8441, #8593) The realm constructors that make objects with another prototype. (#8976) The callee may be a binding or
  * a property that holds the built-in under its own name (Node: `const { Map } = primordials`), so its name counts where
- * the program reads that global anywhere. (#9040) Where a parameter is the callee, each built-in that the program reads
- * as a value may be it. Under another name still, the construction is the run-time abort.
+ * the program reads that global anywhere, or (#8983) reads it off the global object `byName`. (#9040) Where a parameter
+ * is the callee, each built-in that the program reads as a value may be it. Under another name still, the construction
+ * is the run-time abort.
  */
-export function newTargetSurvey() {
+export function newTargetSurvey(byName: readonly RealmConstructor[]) {
   const targets = new Set<HeritageConstructor>();
-  const read = new Set<RealmConstructor>();
-  const values = new Set<HeritageConstructor>();
+  const read = new Set(byName);
+  const values = new Set(byName.filter(isHeritageConstructor));
   let anyValue = false;
   return {
     /** `global` is the realm constructor that `node` reads, `asValue` whether its value goes anywhere. */

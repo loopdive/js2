@@ -359,6 +359,7 @@ import {
   captureParameterType,
   isCapturedByOrdinaryDescriptor,
   lowerClosureCaptureBindings,
+  onlyNamesakesWritten,
   sharedStorageOf,
   type NestedCapture,
 } from "./functions/closure-captures.js";
@@ -556,7 +557,7 @@ import {
   type ShortCircuitHost,
   type ShortCircuitOperator,
 } from "./control-flow/logical-select.js";
-import { lowerOptionalChain, type OptionalChainHost } from "./control-flow/optional-chain.js";
+import { isChainExpression, lowerOptionalChain, type OptionalChainHost } from "./control-flow/optional-chain.js";
 import type { CarrierReference, ReferenceFormHost } from "./lowering/reference-forms.js";
 import * as privateElements from "./classes/private-elements.js";
 import { isRepeatedVarBinding } from "./functions/function-local-var.js";
@@ -4896,12 +4897,9 @@ function bindLocalName(
   // (#8489) A local the functions inside share is bound as they need it, in a loop body once per iteration.
   if (bindSharedLocal(declaration, name, () => value, cx, stringEncoding)) return;
   if (bindOrdinaryDescriptorCapture(declaration, name, value, inferred, cx)) return;
-  // Slice 6 part 2 (#1181): mutable `let` bindings whose name is
-  // reassigned anywhere in the function body bind as a `slot`
-  // ScopeBinding instead of `local`. The slot is a Wasm-local that
-  // survives across for-of iterations, and reads/writes go through
-  // `slot.read` / `slot.write` instead of carrying the SSA value
-  // through the scope.
+  // Slice 6 part 2 (#1181): mutable `let` bindings whose name is reassigned anywhere in the function body bind as a
+  // `slot` ScopeBinding instead of `local`. The slot is a Wasm-local that survives across for-of iterations, and
+  // reads/writes go through `slot.read` / `slot.write` instead of carrying the SSA value through the scope.
   //
   // Logical string, dynamic, and vector values use resolver-selected
   // backend storage while identifier reads retain their logical IR type.
@@ -4932,11 +4930,13 @@ function bindLocalName(
     }
     // (#7014) No slot representation (`let a = { x: 1 }; a = { x: 2 }`): an
     // SSA `local` here made the later write an untyped invariant that failed
-    // the compile once #5163 (7e0180ea63) claimed mutating statements. Demote.
-    demoteToLegacy(
-      "body-shape-rejected",
-      `ir/from-ast: mutable binding '${name}' (${describeIrType(inferred)}) has no slot representation in ${cx.funcName}`,
-    );
+    // the compile once #5163 (7e0180ea63) claimed mutating statements. Demote,
+    // (#9113) unless the name's writes all reach namesakes: that is an SSA local.
+    if (!onlyNamesakesWritten(declaration.name, cx))
+      demoteToLegacy(
+        "body-shape-rejected",
+        `ir/from-ast: mutable binding '${name}' (${describeIrType(inferred)}) has no slot representation in ${cx.funcName}`,
+      );
   }
   cx.scope.set(name, { kind: "local", value, type: inferred, ...(stringEncoding ? { stringEncoding } : {}) });
 }
@@ -5319,10 +5319,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   if (resolvedReference !== undefined) return resolvedReference;
   const typeErasedOperand = unwrapTypeErasedExpression(expr);
   if (typeErasedOperand) return lowerExpr(typeErasedOperand, cx, hint);
-  const chain = lowerPreparedOptionalChain(expr, cx);
-  if (chain !== undefined) return chain;
-  const nativeBuffer = tryLowerNativeBufferOperation(expr, cx);
-  if (nativeBuffer !== undefined) return nativeBuffer;
+  const chainOrBuffer = lowerPreparedOptionalChain(expr, cx) ?? tryLowerNativeBufferOperation(expr, cx);
+  if (chainOrBuffer !== undefined) return chainOrBuffer;
   if (ts.isAwaitExpression(expr)) {
     return lowerAwaitExpression(expr, cx, hint);
   }
@@ -15605,11 +15603,12 @@ function lowerSkippableBody(cx: LowerCtx, lower: (branch: LowerCtx) => void): Ir
   return body;
 }
 
-/** (#8587) An optional chain on the Prepared lane, or `undefined` for any other expression. */
+/** (#8587) An optional chain on the Prepared lane, the call of a parenthesized one, or `undefined` for any other expression. */
 function lowerPreparedOptionalChain(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
-  if (!ts.isOptionalChain(expr) || !functionObjects.onPreparedDynamicLane(cx.resolver)) return undefined;
+  if (!isChainExpression(expr) || !functionObjects.onPreparedDynamicLane(cx.resolver)) return undefined;
   const host = (branch: LowerCtx): OptionalChainHost => ({
     ...functionObjectLoweringHost(branch),
+    scope: branch.scope,
     lowerSkippableBody: (lower) => lowerSkippableBody(branch, (inner) => lower(host(inner))),
     superReference: (callee) => superReference(callee, boundReferenceHost(branch)),
   });
