@@ -21,10 +21,10 @@ related: [8093, 8162, 8855, 8879]
 
 # Tests pin refusals that a module without top-level code no longer meets
 
-Since #8855 a module without top-level code makes its function values and its namespace object. Four test rows still
+Since #8855 a module without top-level code makes its function values and its namespace object. Five test rows still
 expect the refusal "the namespace object of a module that runs no top-level code" and are red on main: three in
-`tests/issue-8093-prepared-import-binding-in-function-body.test.ts`, one in `tests/issue-8162.test.ts`. A fifth, in
-`tests/issue-8879-prepared-namespace-member-calls.test.ts`, is checked with them.
+`tests/issue-8093-prepared-import-binding-in-function-body.test.ts`, one in `tests/issue-8162.test.ts` and one in
+`tests/issue-8879-prepared-namespace-member-calls.test.ts`.
 
 ## Implementation Plan
 
