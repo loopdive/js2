@@ -75,15 +75,16 @@ import {
   stringIndexWrite,
   STRING_OWN_KEYS,
   stringConstantRead,
+  onStringKey,
   stringKeyRead,
   stringKeyWrite,
   stringNumberRead,
 } from "./string-own-properties.js";
 import {
-  heldPrototype,
   objectRead,
   readOwnBeforeInherited,
   readsWithoutPrototype,
+  heldPrototype,
   primitiveBase,
   primitiveRead,
   type Abort,
@@ -117,7 +118,7 @@ export interface MemberAccessBuilders
   readonly objects: ProgramObjects;
   /** (#7579) The program's ToString, and the kinds a computed key's arm narrows. */
   readonly stringOf: Conversion;
-  /** (#7934) The ToString half of a computed key's ToPropertyKey (`conversionBuilders`). */
+  /** (#7934) A computed key's ToPropertyKey (`conversionBuilders`). */
   readonly propertyKeyOf: Conversion;
   readonly kinds: Pick<KnownKinds, "learn">;
   readonly concat: (lhs: IrValueId, rhs: IrValueId, result: IrValueId) => IrInstr;
@@ -759,10 +760,14 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string, 
       // (#7693) A string's own keys are read only and shadow String.prototype's: its `length`, and an index below it.
       const readOnlyOfString = refused(readOnly("string"));
       if (kind === "string" && name === "length") return readOnlyOfString(r);
-      if (primitiveBase(b, kind) === undefined) return absent(r);
+      const prototype = primitiveBase(b, kind);
+      if (prototype === undefined) return absent(r);
       // A primitive's own keys and its prototype's setter go by the text of an index.
       const { key, instrs } = "key" in property ? { key: property.key, instrs: [] } : namedKey(b, name);
-      const inherited: Arm = (s) => primitiveSet(b, site, kind, key, absent, s);
+      const inherited: Arm = (s) => {
+        const base = b.fresh();
+        return [...b.realmIntrinsic(prototype, base), ...primitiveSet(b, site, base, key, absent, s)];
+      };
       const write = isStringOwnKey(kind, name)
         ? stringIndexWrite(b, instr, instr.recv, key, readOnlyOfString, inherited, r)
         : inherited(r);
@@ -912,7 +917,7 @@ function accessProperty(
  * access is the run-time abort; this also where the chain holds the key further on (a property written to
  * Object.prototype must not stand in for the Array.prototype method the realm left out). Else a key the chain holds
  * is answered exactly and any other is absent (a read answers `undefined`, a write creates it, a delete answers
- * `true`). A primitive's string is never a member's name.
+ * `true`). The string of a primitive key other than a string is never a member's name.
  */
 function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
   const { instr, recv, mode } = site;
@@ -943,23 +948,12 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
       const absent = (t: IrValueId) => (mode.kind === "read" ? [unread(t)] : access({ key }, t));
       const readOrWrite = (t: IrValueId) => {
         if (kind !== "function") return access({ key }, t);
-        const [text, argumentsKey, same] = [b.fresh(), b.fresh(), b.fresh()];
         const ordinary = (u: IrValueId) => access({ key }, u);
-        return [
-          b.text("arguments", text),
-          carried(text, argumentsKey),
-          b.intrinsic(instr, "js.value.strict_eq", [key, argumentsKey], same),
-          b.branch(
-            same,
-            (u) =>
-              deleting
-                ? abort("member delete 'arguments' of a function needs its own arguments object", u)
-                : accessFunctionArguments(b, recv, "arguments", u, ordinary, abort, resultType),
-            ordinary,
-            t,
-            resultType,
-          ),
-        ];
+        const functionArguments = (u: IrValueId) =>
+          deleting
+            ? abort("member delete 'arguments' of a function needs its own arguments object", u)
+            : accessFunctionArguments(b, recv, "arguments", u, ordinary, abort, resultType);
+        return onStringKey(b, instr, key, "arguments", functionArguments, ordinary, t, resultType);
       };
       const held = (t: IrValueId) => [
         realmCall("js.object.has", [recv, key], found),
@@ -975,8 +969,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
       const isNamedKind = (kind: CarrierKind) =>
         kind === "string" || MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
       const key = b.fresh();
-      const converted = (t: IrValueId) =>
-        b.splitKinds(instr, key, isSymbolKind, bySymbol(key), () => (u) => named(key, u), t, resultType);
+      const converted = byConvertedKey(b, instr, key, bySymbol(key), (t) => named(key, t), resultType);
       return [
         ...b.propertyKeyOf(instr, site.key, key, kinds),
         ...b.splitKinds(instr, site.key, isNamedKind, converted, () => (t) => access({ key }, t), s, resultType, kinds),
@@ -1041,7 +1034,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
       if (mode.kind === "delete") return [...abort(b.fresh()), unread(r)];
       return mode.kind === "read"
         ? computedPrimitiveRead(b, site, kind, abort, r)
-        : computedPrimitiveWrite(b, { ...site, mode }, kind, throwTypeError, r);
+        : computedPrimitiveWrite(b, { ...site, mode }, kind, throwTypeError, abort, r);
     },
   };
 }
@@ -1053,25 +1046,22 @@ function narrowedTo(b: MemberAccessBuilders, value: IrValueId, kind: CarrierKind
   return [carried(value, narrowed), narrowed];
 }
 
-/** An access by the property key of `value`, which holds `held`: a Symbol, or a string. */
-const byPropertyKeyOf =
-  (
-    b: MemberAccessBuilders,
-    instr: IrInstr,
-    value: IrValueId,
-    held: readonly CarrierKind[],
-    bySymbol: (key: IrValueId) => Arm,
-    byString: (key: IrValueId) => Arm,
-  ): Arm =>
-  (r) => {
-    const key = b.fresh();
-    const access = b.splitKinds(instr, key, isSymbolKind, bySymbol(key), () => byString(key), r, b.carrier);
-    return [...b.propertyKeyOf(instr, value, key, held), ...access];
-  };
+/** The access by the converted `key`: `bySymbol` where it is a Symbol, else `byString`. */
+function byConvertedKey(
+  b: MemberAccessBuilders,
+  instr: IrInstr,
+  key: IrValueId,
+  bySymbol: Arm,
+  byString: Arm,
+  resultType: IrType,
+): Arm {
+  return (r) => b.splitKinds(instr, key, isSymbolKind, bySymbol, () => byString, r, resultType);
+}
 
 /**
  * The read of a computed key off a primitive of `kind`: (#7693, #7350 B3c) a string's own indices and `length`, else
- * [[Get]] on the primitive's prototype with the primitive as `this`, `abort` where the realm holds none.
+ * [[Get]] on the primitive's prototype with the primitive as `this`. `abort` where the program does not hold that
+ * prototype, which may have the key.
  */
 function computedPrimitiveRead(
   b: MemberAccessBuilders,
@@ -1081,35 +1071,24 @@ function computedPrimitiveRead(
   result: IrValueId,
 ): IrInstr[] {
   const { instr, recv } = site;
-  // A member the realm left out aborts.
-  const inherited =
-    (key: IrValueId): Arm =>
-    (r) =>
-      primitivePinnedGet(b, { instr, recv, key }, kind, UNPINNED_KEY, abort, r);
-  const byString =
-    (key: IrValueId): Arm =>
-    (r) =>
-      kind === "string" ? stringKeyRead(b, instr, recv, key, inherited(key), r) : inherited(key)(r);
+  const prototype = heldPrototype(b, kind);
+  const wellKnown = wellKnownKeyOf(b, site);
+  const key = wellKnown === undefined ? b.fresh() : site.key;
+  const inherited: Arm = (r) => primitivePinnedGet(b, { instr, recv, key }, kind, UNPINNED_KEY, abort, r);
+  const byString: Arm = (r) => {
+    if (kind === "string") return stringKeyRead(b, instr, recv, key, inherited, r);
+    return prototype === undefined ? abort(r) : inherited(r);
+  };
   // (#8129) A Symbol key: [[Get]] on the prototype's chain, as an object's Symbol key reads it.
-  const bySymbol =
-    (key: IrValueId): Arm =>
-    (r) => {
-      const prototype = primitiveBase(b, kind);
-      if (prototype === undefined) return abort(r);
-      const base = b.fresh();
-      const get: Arm = (s) => [realmCall("js.object.get", [base, key, recv], s)];
-      const access = accessSymbolKey(
-        b,
-        { ...site, recv: base, key },
-        wellKnownKeyOf(b, site),
-        r,
-        b.carrier,
-        get,
-        (reason, s) => b.abort(instr, reason, s),
-      );
-      return [...b.realmIntrinsic(prototype, base), ...access];
-    };
-  const byKey = (held: readonly CarrierKind[]) => byPropertyKeyOf(b, instr, site.key, held, bySymbol, byString);
+  const bySymbol: Arm = (r) => {
+    if (prototype === undefined) return abort(r);
+    const base = b.fresh();
+    const get: Arm = (s) => [realmCall("js.object.get", [base, key, recv], s)];
+    const aborted: Abort = (reason, s) => b.abort(instr, reason, s);
+    const access = { ...site, recv: base, key };
+    return [...b.realmIntrinsic(prototype, base), ...accessSymbolKey(b, access, wellKnown, r, b.carrier, get, aborted)];
+  };
+  if (wellKnown !== undefined) return bySymbol(result);
   // A Number's string names no built-in member, so the read needs no abort.
   const byNumber: Arm = (r) => {
     const [narrowed, number] = narrowedTo(b, site.key, "number");
@@ -1119,21 +1098,34 @@ function computedPrimitiveRead(
     const name = b.fresh();
     return [narrowed, ...b.propertyKeyOf(instr, number, name), ...read(name, r)];
   };
+  const byKey =
+    (held: readonly CarrierKind[]): Arm =>
+    (r) => [
+      ...b.propertyKeyOf(instr, site.key, key, held),
+      ...byConvertedKey(b, instr, key, bySymbol, byString, b.carrier)(r),
+    ];
   return b.splitKinds(instr, site.key, (held) => held === "number", byNumber, byKey, result, b.carrier);
 }
 
 /**
  * (#9136) The write of a computed key to a primitive of `kind` (§6.2.5.6): a setter on its prototype's chain runs with
- * the primitive as `this`; every other key is refused, a string's own ones as read only.
+ * the primitive as `this`; every other key is refused, a string's own ones as read only. A setter the realm left out
+ * (`__proto__`'s) is the abort. So is a key the root holds where the program does not hold the primitive's prototype:
+ * that may have a property that hides it.
  */
 function computedPrimitiveWrite(
   b: MemberAccessBuilders,
   site: SiteOf<"write">,
   kind: CarrierKind,
   throwTypeError: ThrowTypeError,
+  abort: Arm,
   result: IrValueId,
 ): IrInstr[] {
   const { instr, recv, mode } = site;
+  const prototype = primitiveBase(b, kind);
+  const wellKnown = wellKnownKeyOf(b, site);
+  const base = b.fresh();
+  const key = wellKnown === undefined ? b.fresh() : site.key;
   const refused =
     (access: "assign" | "create", name: IrValueId): Arm =>
     (r) =>
@@ -1141,38 +1133,53 @@ function computedPrimitiveWrite(
         ? throwTypeError({ access, kind, name }, r)
         : [b.intrinsic(instr, "js.value.undefined", [], r)];
   const inherited =
-    (key: IrValueId, name: IrValueId): Arm =>
-    (r) =>
-      primitiveSet(b, site, kind, key, refused("create", name), r);
-  const bySymbol =
-    (key: IrValueId): Arm =>
+    (name: IrValueId): Arm =>
     (r) => {
-      const [text, name] = [b.fresh(), b.fresh()];
-      return [...symbolDescriptiveString(b, instr, key, text), carried(text, name), ...inherited(key, name)(r)];
+      const absent = refused("create", name);
+      if (prototype === undefined) return absent(r);
+      if (prototype === heldPrototype(b, kind)) return primitiveSet(b, site, base, key, absent, r);
+      const hidden = b.fresh();
+      return [realmCall("js.object.has", [base, key], hidden), b.branch(hidden, abort, absent, r, b.carrier)];
     };
-  const byString =
-    (key: IrValueId): Arm =>
-    (r) =>
-      kind === "string"
-        ? stringKeyWrite(b, instr, recv, key, refused("assign", key), inherited(key, key), r)
-        : inherited(key, key)(r);
-  return byPropertyKeyOf(b, instr, site.key, b.kindsOf(site.key), bySymbol, byString)(result);
+  const bySymbol: Arm = (r) => {
+    const [text, name] = [b.fresh(), b.fresh()];
+    const set = inherited(name);
+    const aborted: Abort = (reason, s) => b.abort(instr, reason, s);
+    return [
+      ...symbolDescriptiveString(b, instr, key, text),
+      carried(text, name),
+      ...(prototype === undefined
+        ? set(r)
+        : accessSymbolKey(b, { ...site, recv: base, key }, wellKnown, r, b.carrier, set, aborted)),
+    ];
+  };
+  // Without a prototype in the program's reach, `__proto__`'s is the one setter of the realm.
+  const named: Arm = (r) =>
+    prototype === undefined
+      ? onStringKey(b, instr, key, "__proto__", abort, inherited(key), r, b.carrier)
+      : unlessUnpinned(b, base, key, "write", inherited(key), abort, r, b.carrier);
+  const byString: Arm = (r) =>
+    kind === "string" ? stringKeyWrite(b, instr, recv, key, refused("assign", key), named, r) : named(r);
+  const reached = prototype === undefined ? [] : b.realmIntrinsic(prototype, base);
+  if (wellKnown !== undefined) return [...reached, ...bySymbol(result)];
+  return [
+    ...reached,
+    ...b.propertyKeyOf(instr, site.key, key, b.kindsOf(site.key)),
+    ...byConvertedKey(b, instr, key, bySymbol, byString, b.carrier)(result),
+  ];
 }
 
-/** OrdinarySet of `key` on a primitive receiver of `kind`, whose prototype may hold a setter for it; else `absent`. */
+/** OrdinarySet of `key` on `base`, the object a primitive receiver writes through: a setter's call, else `absent`. */
 function primitiveSet(
   b: MemberAccessBuilders,
   { instr, recv, mode }: SiteOf<"write">,
-  kind: CarrierKind,
+  base: IrValueId,
   key: IrValueId,
   absent: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const prototype = primitiveBase(b, kind);
-  if (prototype === undefined) return absent(result);
-  const [base, called] = [b.fresh(), b.fresh()];
+  const called = b.fresh();
   return [
-    ...b.realmIntrinsic(prototype, base),
     realmCall("js.object.set-primitive", [base, key, mode.value, recv], called),
     b.branch(called, (r) => [b.intrinsic(instr, "js.value.undefined", [], r)], absent, result, b.carrier),
   ];

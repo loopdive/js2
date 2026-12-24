@@ -2,7 +2,7 @@
 //
 // (#9136) Property keys that an object answers as a Symbol, and members of primitives under a computed key.
 import { describe, it } from "vitest";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (_what: string, source: string) => agreesWithNode(source, true, runnerOptions());
 const ID = "var id = function (x) { return x; };";
@@ -52,6 +52,34 @@ describe("#9136 a member of a primitive under a computed key", () => {
        delete Number.prototype.ab; delete String.prototype[s];`,
     ],
   ])("%s", { timeout: 120_000 }, agrees);
+});
+
+describe("#9136 a member of a primitive that the program does not hold", () => {
+  it.each([
+    [
+      "a well-known Symbol",
+      `var out = [typeof "s"[Symbol.iterator], typeof (5)[Symbol.iterator]]; "s"[Symbol.iterator] = 1;
+       (function () { "use strict"; try { "s"[Symbol.iterator] = 1; } catch (e) { out.push(e.name); } })(); out = out.join();`,
+    ],
+    [
+      "a setter on the root",
+      `${ID} var out = "no"; String.prototype.zz = 1;
+       Object.defineProperty(Object.prototype, "ab", { set() { out = "ab"; }, configurable: true });
+       "abc"[id("ab")] = 1; delete Object.prototype.ab; delete String.prototype.zz;`,
+    ],
+  ])("%s", { timeout: 120_000 }, agrees);
+
+  it.each([
+    ["a method, read", `Object.prototype.zz = 1; var out = typeof (5)[id("toFixed")];`],
+    ["a method under a Symbol, read", `Object.prototype.zz = 1; var out = typeof "s"[id(Symbol.iterator)];`],
+    ["`__proto__`, written", `var out = ""; (function () { "use strict"; (5)[id("__pro" + "to__")] = 1; })();`],
+    [
+      "a method, written past the root's setter",
+      `var out = ""; Object.defineProperty(Object.prototype, "charAt", { set() { out = "ran"; } }); "abc"[id("charAt")] = 1;`,
+    ],
+  ])("is the run-time abort: %s", { timeout: 120_000 }, async (_what, source) => {
+    await abortsAtRunTime(`${ID} ${source}`, runnerOptions(), undefined, freshRealmOut);
+  });
 });
 
 describe("#9136 a species that is a built-in without [[Construct]]", () => {

@@ -94,7 +94,7 @@ export type ObjectStaticBuilders = ChainBuilders & {
   readonly iterations: Map<IrValueId, IterationSlots>;
   /** `held`: the kinds `value` may hold, where fewer than its own (one arm of a kind chain). */
   readonly stringOf: Conversion;
-  /** The ToString half of ToPropertyKey: an object whose primitive is a Symbol is the run-time abort. */
+  /** ToPropertyKey, a carrier: a Symbol, or a string. */
   readonly propertyKeyOf: Conversion;
   readonly primitivesOf: RealmConstructionBuilders["primitivesOf"];
   readonly toNumber: Conversion;

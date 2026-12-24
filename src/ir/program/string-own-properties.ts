@@ -138,22 +138,23 @@ export function stringObjectOwnsIndex(
   return [...instrs, b.branch(string, owns, (r) => [booleanConst(false, r)], result, BOOLEAN)];
 }
 
-/** `length` where the string `key` is `"length"`, a string's one own key that is no index; `other` otherwise. */
-function onLengthKey(
+/** `then` where the string `key` is `name`, else `other`. */
+export function onStringKey(
   b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic" | "branch">,
   instr: IrInstr,
   key: IrValueId,
-  length: Arm,
+  name: string,
+  then: Arm,
   other: Arm,
   result: IrValueId,
   resultType: IrType,
 ): IrInstr[] {
-  const [text, lengthKey, isLength] = [b.fresh(), b.fresh(), b.fresh()];
+  const [text, named, same] = [b.fresh(), b.fresh(), b.fresh()];
   return [
-    b.text("length", text),
-    carried(text, lengthKey),
-    b.intrinsic(instr, "js.value.strict_eq", [key, lengthKey], isLength),
-    b.branch(isLength, length, other, result, resultType),
+    b.text(name, text),
+    carried(text, named),
+    b.intrinsic(instr, "js.value.strict_eq", [key, named], same),
+    b.branch(same, then, other, result, resultType),
   ];
 }
 
@@ -171,7 +172,7 @@ export function stringKeyRead(
     return [...instrs, b.branch(missing, absent, (s) => [carried(unit, s)], r, b.carrier)];
   };
   const length = (r: IrValueId) => stringConstantRead(b, instr, recv, "length", absent, r);
-  return onLengthKey(b, instr, key, length, index, result, b.carrier);
+  return onStringKey(b, instr, key, "length", length, index, result, b.carrier);
 }
 
 /** The write under the string `key` to the string `recv`: `readOnly` where it owns the key, else `absent`. */
@@ -185,7 +186,7 @@ export function stringKeyWrite(
   result: IrValueId,
 ): IrInstr[] {
   const index: Arm = (r) => stringIndexWrite(b, instr, recv, key, readOnly, absent, r);
-  return onLengthKey(b, instr, key, readOnly, index, result, b.carrier);
+  return onStringKey(b, instr, key, "length", readOnly, index, result, b.carrier);
 }
 
 /**
@@ -206,5 +207,5 @@ export function stringOwnsKey(b: ChainBuilders, instr: IrInstr, query: OwnProper
     );
   if (enumerable) return index(r);
   const length: Arm = (s) => boxedBoolean(b, instr, (t) => [booleanConst(true, t)], s);
-  return onLengthKey(b, instr, key, length, index, r, CARRIER);
+  return onStringKey(b, instr, key, "length", length, index, r, CARRIER);
 }

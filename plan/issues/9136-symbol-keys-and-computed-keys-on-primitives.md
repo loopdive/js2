@@ -41,5 +41,11 @@ the open branches of #9082, #9103, #9111 and #9116):
 Acceptance criteria: the 13 files pass and none is lost; one ToPropertyKey for every caller; no second copy of the write
 through a primitive's prototype.
 
-Not covered: a string key read off a primitive whose prototype the program does not hold stays the run-time abort, since
-it may name a built-in member.
+Not covered: a computed key of a primitive whose prototype the program does not hold stays the run-time abort where it
+may name a built-in member (a read of a string or a Symbol, a write of `__proto__` or of a name with a setter on the root).
+
+## Result
+
+Measured on 2026-12-24 over the 491 files that name these operations (IR path, standalone), against CI's IR run of main
+570228524: 32 more pass (some through the branches this one is built on), none is lost. The 805 programs of
+`scripts/prepared-byte-identity.mts` are byte-identical to the branch below (#9116). The 13 files of the problem pass.
