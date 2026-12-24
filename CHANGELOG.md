@@ -2,8 +2,86 @@
 
 ## Unreleased
 
-Nothing yet. Add a `## vX.Y.Z - YYYY-MM-DD` section for the next release **before** running
-`node scripts/release.mjs X.Y.Z` — the script refuses to cut a version that has no entry here.
+Draft of the notes for v0.72.0. Turn this section into `## v0.72.0 - YYYY-MM-DD` **before** running
+`node scripts/release.mjs 0.72.0`: the script refuses to cut a version that has no entry here.
+
+**This release has breaking changes.** The compiler now only produces modules
+that run without a JavaScript host. If you compile for the browser or Node.js
+and call host APIs from the compiled code, stay on 0.71.0 or use the branch
+[`js-host-mode`](https://github.com/loopdive/js2/tree/js-host-mode).
+
+### Breaking changes
+
+- **The default target is `standalone`.** Before, the default module needed
+  `result.importObject`. Now you instantiate it with `{}`.
+- **Only numbers, booleans (returned as `0` and `1`) and BigInts pass between
+  JavaScript and an exported function.**
+  An export that takes a string throws a `TypeError`, and one that returns a
+  string, an array or an object gives an opaque handle that `wrapExports` cannot
+  read. With the default target of 0.71.0 all of them worked. The `standalone`
+  target of 0.71.0 had the same limit.
+- **The targets `gc`, `web`, `node` and `deno` are gone**, and so are the CLI
+  options `--allow-fs` and `--semantic-providers`. Naming one of these targets is
+  an error that says what to use instead. The targets are `standalone`, `wasi`
+  and `linear`.
+- **`nativeStrings: false` is an error** on the WasmGC backend. Strings are
+  always native.
+- **Code strings are denied by default.** The runtime helper's `dynamicCode`
+  policy is now `"deny"`: a string passed to `eval` or `new Function` at run time
+  throws `EvalError` instead of running in the host.
+- **An invalid module is a compile error.** `compile()` checks the binary with
+  the engine and returns `success: false`. Turn it off with `validate: false`.
+  `CompileError.code` can now be a string.
+
+### Fixed: wrong results
+
+- 0.71.0 computed a **wrong SHA-256** for a program that keeps its state in a
+  `Uint32Array`. This release computes the right one.
+- BigInt values beyond 64 bits are exact. `(2n ** 70n) % 1000n` was `0`, now `424`.
+- Date strings with a time zone name, such as `EST`, are no longer hours off.
+- `s?.toUpperCase()`, `a?.push(3)` and `m?.set(k, v)` on a value that exists call
+  the method. They returned `undefined`.
+- `Math.pow`, `**`, `Math.sin`, `Math.cos` and `Math.tan` follow V8's algorithms.
+
+### Test262
+
+| Standalone | v0.71.0 | now | Change |
+| --- | ---: | ---: | ---: |
+| Official tests | 33,687 / 48,232 (69.8 %) | **42,506 / 48,232 (88.1 %)** | **+8,819** |
+
+ES5 passes completely (8,987 of 8,987), ES2015 11,594 of 11,729 (98.8 %).
+
+Sources: v0.71.0 from its release notes (snapshot `35d7edf5`), the new figure from the
+full run of 2026-12-24 at `cbb0964c`
+(`benchmarks/results/test262-standalone-current.json`).
+
+### New
+
+- **`Temporal` works without a host**, for example
+  `Temporal.PlainDate.from("2026-12-24").add({ days: 1 })`.
+- **CLI:** `--skip-semantic-diagnostics` compiles plain JavaScript packages that
+  TypeScript would reject, and `--cache-dir` sets where compiled packages are
+  cached. The CLI starts faster because Node caches the compiled compiler.
+- **Smaller modules.** Optimized with `-O3`: a module with one `add` function went
+  from 22.6 KB to 11.4 KB, and five of six larger test programs shrank by 18 to
+  32 %. The sixth stayed the same size.
+
+### Known limits
+
+- **`--target wasi` prints `[object]`** when `console.log` gets a value whose
+  static type is not a plain string, number or boolean, for example
+  `console.log("caught: " + e.message)`. A few programs that printed correctly
+  with 0.71.0 are affected
+  ([issue 7172](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7172-wasi-console-log-join-object)).
+  Assigning the text to a `const` first avoids it in this example.
+- **`array.push(...other)` loses elements** of a number array: `[1, 2, 3]` with
+  `push(...[4, 5])` gives `1, 2, 3, NaN`. 0.71.0 does the same.
+- **`eval` and `new Function` with a string built at run time** need a provider
+  module that the package does not contain. Such a module does not instantiate
+  with `{}`.
+- `Intl` is limited to `Intl.ListFormat`. `setTimeout` still needs a host import.
+- `--target linear` supports a small part of the language. The faster linear
+  memory backend in the repository is not part of the package yet.
 
 ## Historical sprint tags
 
