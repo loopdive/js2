@@ -77,22 +77,26 @@ export interface SequenceScan {
 export const ANY_OBJECT = -18;
 export const COMPARABLE_OBJECT = -19;
 export const SMALL_INTEGER = -20;
-/** The type of no object: its `object.null` is the absent object of a field of any record or sequence type. */
+/** The type of no object: its `object.null` is the absent object of a field of any record or sequence type, or of any object. */
 export const NO_OBJECT = -15;
+
+export interface ElementAccess {
+  op: "sequence.get" | "sequence.get_unsigned" | "sequence.set";
+  type: TypeHandle;
+  /** The program has made sure that the index names an element, so a backend that would have to test it does not. */
+  inBounds?: true;
+}
 
 export type ObjectOperation =
   // A record has named fields; `field` is the position in its declaration.
   | { op: "record.new"; type: TypeHandle; sourceClosure?: { target: FuncHandle; method?: string } }
   | { op: "record.get"; type: TypeHandle; field: number }
   | { op: "record.set"; type: TypeHandle; field: number }
-  // A sequence has a fixed length and elements of one type. Every access outside it traps. `inBounds`: the program has
-  // made sure that the index names an element, so a backend that would have to test it does not.
+  // A sequence has a fixed length and elements of one type. Every access outside it traps.
   | { op: "sequence.new"; type: TypeHandle }
   | { op: "sequence.new_default"; type: TypeHandle }
   | { op: "sequence.new_fixed"; type: TypeHandle; length: number }
-  | { op: "sequence.get"; type: TypeHandle; inBounds?: true }
-  | { op: "sequence.get_unsigned"; type: TypeHandle }
-  | { op: "sequence.set"; type: TypeHandle; inBounds?: true }
+  | ElementAccess
   | { op: "sequence.length" }
   | { op: "sequence.copy"; to: TypeHandle; from: TypeHandle }
   | { op: "sequence.fill"; type: TypeHandle }

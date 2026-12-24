@@ -35,6 +35,7 @@ import {
   isStoreOnlyTarget,
   isStoreTarget,
   occurrenceIsWriteTarget,
+  isDeleteOperand,
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
@@ -61,6 +62,7 @@ import {
   BUILTIN_RUNG_NAMES,
   COLLECTION_DEFAULT_ITERATION,
   COLLECTION_ITERATOR_KINDS,
+  HELD_GLOBALS,
   HELD_OBJECT_STATICS,
   isLazyIteratorName,
   PROTOTYPE_METHOD_NAMES,
@@ -70,6 +72,7 @@ import {
   isHeritageConstructor,
   objectPrototypeConversion,
   isNativeStringStatic,
+  isTypedArrayFamily,
   realmConstructorId,
   VALUE_CONSTRUCTORS,
   type RealmConstructor,
@@ -263,7 +266,7 @@ const namedConstructor = (callee: ts.Expression): RealmConstructor | undefined =
 
 /** Whether `ctor` runs GetIterator on an argument. */
 const iteratesArgument = (ctor: RealmConstructor | undefined): boolean =>
-  ctor?.family === "collection" || ctor?.family === "typedArray" || ctor?.name === "AggregateError";
+  ctor?.family === "collection" || isTypedArrayFamily(ctor?.family) || ctor?.name === "AggregateError";
 
 /** (#8572) Whether `node` reads a global function the realm holds, other than to call it (planned without its value). */
 function readsGlobalFunction(node: ts.Node, isPristine: (identifier: ts.Identifier) => boolean): boolean {
@@ -328,6 +331,7 @@ const spreadsArguments = (node: ts.Node): boolean =>
 const ITERATING_STATICS: Partial<Record<RealmFamily, readonly string[]>> = {
   array: ["from"],
   typedArray: ["from"],
+  bigintArray: ["from"],
   object: ["fromEntries", "groupBy"],
 };
 
@@ -394,7 +398,7 @@ function readsConversion(
   mayReadRoot: ProgramLane["mayReadRoot"],
 ): boolean {
   if (objectPrototypeConversion(name.text) === undefined || isStoreOnlyTarget(access)) return false;
-  return ts.isDeleteExpression(outermostParenthesized(access).parent) || mayReadRoot?.(name) !== false;
+  return isDeleteOperand(access) || mayReadRoot?.(name) !== false;
 }
 
 /** (#8600) Whether `node` is an element of an object pattern that takes a conversion method off its value. */
@@ -444,6 +448,7 @@ export interface ProgramLane {
    */
   readonly inPlaceFunctions?: (holdsBigInts: boolean) => (fn: ts.Node) => boolean;
   readonly declaresMember?: (name: ts.Node) => boolean;
+  readonly globalNames?: boolean;
   readonly mayReadRoot?: (name: ts.MemberName | ts.StringLiteralLike) => boolean;
   readonly moduleNamespaces?: boolean;
   readonly onlyRegExpPatterns?: () => boolean;
@@ -539,6 +544,7 @@ const mayReadReflect = (
 
 /** The families whose objects an operation of another family reads or makes; a row may imply a later one. */
 const IMPLIED_FAMILIES: readonly (readonly [family: RealmFamily, ...implied: RealmFamily[]])[] = [
+  ["bigintArray", "typedArray", "bigint"], // its elements
   ["atomics", "typedArray"], // every function validates one
   ["sharedBuffer", "buffer"],
   ["typedArray", "buffer", "array"],
@@ -549,11 +555,12 @@ const IMPLIED_FAMILIES: readonly (readonly [family: RealmFamily, ...implied: Rea
  * The realm family whose value `node`'s syntax makes: (#7579) an array literal makes an array, as `Array(…)` does, and
  * (#8383) a rest parameter; (#8217) a tagged template hands its tag two; (#8334) an object spread or an object rest
  * element lists its source's own keys in one; (#8335) a BigInt literal makes a BigInt, as `BigInt(…)` does, and a
- * RegExp literal a RegExp.
+ * RegExp literal a RegExp; (#8591) a `using` declaration reads the method at `Symbol.dispose`.
  */
-function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | undefined {
+function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | "symbol" | undefined {
   if (ts.isBigIntLiteral(node)) return "bigint";
   if (ts.isRegularExpressionLiteral(node)) return "regexp";
+  if (disposes(node)) return "symbol";
   const makesArray =
     ts.isArrayLiteralExpression(node) ||
     ts.isTaggedTemplateExpression(node) ||
@@ -601,7 +608,9 @@ function reserveObjectFamilies(
  * object (the native lane's frames), so a sync generator holds its own family and the parent of its constructor,
  * %Function%. `lane.stringTyped`: (#8129) whether
  * the checker types a value as a string (a String object too), which a String iterator iterates. `lane.declaresMember`:
- * (#8588) whether the checker resolves a member name to a property only the program declares. `lane.mayReadRoot`:
+ * (#8588) whether the checker resolves a member name to a property only the program declares. `lane.globalNames`:
+ * (#8551) the program reads the global object by a key it does not spell (`globalThis[name]`), so it reads each built-in
+ * a global names as a value. `lane.mayReadRoot`:
  * (#8600) whether a member name may be Object.prototype's; without it every one may. `lane.mayReadIteratorMember`:
  * (#8361) whether one may read an iterator's. `lane.moduleNamespaces`:
  * (#8162) whether the program holds a module namespace object, which has no prototype and a well-known symbol key,
@@ -616,11 +625,11 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  lane: ProgramLane = {},
+  { globalNames = false, ...lane }: ProgramLane = {},
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
-  let namesSymbol = false;
+  let namesSymbol = globalNames;
   let iteratorKey = false;
   const symbolKeys = new Set<WellKnownSymbolName>();
   let delegatesYield = false;
@@ -637,25 +646,25 @@ export function programObjects(
   let setsPrototypeOf = false;
   const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
   const realmObjects = new Set<RealmObject>();
-  let parsesJson = false;
-  let argumentLists = false;
+  let parsesJson = globalNames;
+  let argumentLists = globalNames;
   let replacesWithFunction = false;
   let listsOwnKeys = false;
   // (#8162, #8582) A module namespace object and the groups of `Object.groupBy` have no prototype.
   let rootless = lane.moduleNamespaces === true;
-  let readsDescriptors = false;
-  let mathOwnProperties = false;
+  let readsDescriptors = globalNames;
+  let mathOwnProperties = globalNames;
   let foldsObjectStatic = false;
-  let readsObjectValue = false;
+  let readsObjectValue = globalNames;
   let withEnvironment = false;
   const memberNames = new Set<string>();
   const lazyIteratorNames = new Set<string>();
   let namesArrayIterationKind = false;
-  let namesIterableCollection = false;
+  let namesIterableCollection = globalNames;
   let iterates = false;
   let syncGenerators = false;
   let iteratesString = false;
-  let readsString = false;
+  let readsString = globalNames;
   let conversionPresenceKeys: Set<ts.Node> | undefined;
   let callsStringMethods = false;
   let readsNumberFormat = false;
@@ -701,10 +710,7 @@ export function programObjects(
       symbolKeys.add("unscopables");
     }
     iterates ||= iteratesValue(node);
-    if (disposes(node)) {
-      realmFamilies.add("symbol");
-      functions = true;
-    }
+    functions ||= disposes(node);
     iteratesString ||= iteratesStringAt(node, lane.stringTyped);
     const presenceKeys = conversionPresenceTest(node);
     if (presenceKeys !== undefined) {
@@ -810,6 +816,7 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
+  if (globalNames) reserveGlobalNames(realmFamilies, wrappers, methodValues);
   if (listsOwnKeys) {
     realmFamilies.add("array").add("symbol");
     // (#8805) A method the program may have copied under a name of its own is read as a value.
@@ -883,7 +890,7 @@ export function programObjects(
     [...heldStatics].some(isDescriptorRead) || LOOKUP_METHODS.some((m) => methodNames.ofPrototypes.has(m));
   return {
     ...whereTrue({ argumentsObjects, argumentLists, listsOwnKeys, iteratorKey, holdsIterators, delegatesYield }),
-    ...whereTrue({ resizableBuffers, derivedClasses, readsDescriptors }),
+    ...whereTrue({ resizableBuffers, derivedClasses, readsDescriptors, globalNames }),
     ...whereTrue({ rawJson: methodNames.rawJson(), recompilesRegExp: methodNames.recompilesRegExp() }),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),
@@ -1011,6 +1018,19 @@ function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet
   };
   sourceFiles.forEach(visit);
   return handedOn ? names : spelled;
+}
+
+/** (#8551) What a program holds that may read every built-in the global object names as a value. */
+function reserveGlobalNames(
+  realmFamilies: Set<RealmFamily>,
+  wrappers: Set<PrimitiveObjectConstructor>,
+  methodValues: Set<string>,
+): void {
+  for (const { family } of HELD_GLOBALS) realmFamilies.add(family);
+  for (const wrapper of Object.values(OBJECT_OF_PRIMITIVE)) {
+    wrappers.add(wrapper);
+    if (VALUE_CONSTRUCTORS.some(({ name }) => name === wrapper)) methodValues.add(wrapper);
+  }
 }
 
 /** Whether one of `names` makes a RegExp of its argument: a String method, not `exec`. */

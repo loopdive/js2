@@ -328,7 +328,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     if (
       shape.kind !== "struct" ||
       shape.superTypeIdx !== objects.typeIndex ||
-      shape.fields.length !== slot + COLLECTION_SLOT.size + 1
+      shape.fields.length !== slot + Object.keys(COLLECTION_SLOT).length
     )
       fail("a keyed collection is not an ordinary carrier with its private entry slots");
   }
@@ -745,6 +745,7 @@ function operands(
         object: tx.physicalIndex(pack.objects.find(({ id }) => id === GLOBAL_OBJECT_ID)!.global),
         keys: tx.physicalIndex(pack.globalKeys.table),
         keyState: pack.globalKeys.state.handle,
+        holdsNames: pack.requests.requirements.globalKeys!.holdsNames === true,
       },
     }),
     state: tx.physicalIndex(pack.globals.state),
@@ -908,9 +909,13 @@ function fillGlobalKeys(
 ): void {
   const { layout } = nativeBuiltinFunctionRequestDependencies(tx, requests).arguments;
   const { globalKeys, objects = [] } = requests.requirements;
-  const stored = new Set(objects.find(({ id }) => id === GLOBAL_OBJECT_ID)!.properties.map(({ key }) => key));
+  const { properties } = objects.find(({ id }) => id === GLOBAL_OBJECT_ID)!;
+  const stored = new Set(properties.map(({ key }) => key));
   const realm = globalKeys!.realm?.filter((name) => !stored.has(name));
-  tx.fillGlobal(table, globalKeyTable(layout, { declared: globalKeys!.declared, realm }, d.text));
+  const held = globalKeys!.holdsNames
+    ? properties.flatMap(({ key, writable }) => (writable && typeof key === "string" ? [key] : []))
+    : [];
+  tx.fillGlobal(table, globalKeyTable(layout, { ...globalKeys!, realm }, held, d.text));
   tx.fillFunction(state, buildGlobalKeyStateDefinition(d));
 }
 export function fillNativeBuiltinFunctionResources(

@@ -15,6 +15,7 @@
 
 import type { IrSourceMapOrigin } from "../../shared/contracts/ir-unit-inventory.js";
 import type { IrAsyncPlan } from "./async-plan.js";
+import type { IrNumberBuffer } from "./number-buffers.js";
 import { bufferFields, isBufferList, mapFields, operandFields } from "./instruction-fields.js";
 import type { BufferValue, OperandValue } from "./instruction-fields.js";
 // #3954 phase 2 — the ECMAScript-specific instruction kinds. This is the ONE
@@ -1144,6 +1145,24 @@ export interface IrInstrVecSet extends IrInstrBase, IrVecAccess {
   readonly newValue: IrValueId;
 }
 
+/**
+ * (#8886) Read element `index` (i32) of a number buffer, which has it: the caller compared the index with the buffer's
+ * length. The result is an i32 for a buffer of integers, with a packed one's upper bits zero, and an f64 for another.
+ */
+export interface IrInstrBufferGet extends IrInstrBase {
+  readonly kind: "buffer.get";
+  readonly buffer: IrNumberBuffer;
+  readonly index: IrValueId;
+}
+
+/** (#8886) Store an i32, of which a packed element keeps the low bits, or an f64 into element `index`, as `buffer.get`. */
+export interface IrInstrBufferSet extends IrInstrBase {
+  readonly kind: "buffer.set";
+  readonly buffer: IrNumberBuffer;
+  readonly index: IrValueId;
+  readonly newValue: IrValueId;
+}
+
 /** Update the logical length of an already-allocated vector. */
 export interface IrInstrVecSetLength extends IrInstrBase {
   readonly kind: "vec.set_length";
@@ -1792,6 +1811,8 @@ export type IrInstr =
   | IrInstrVecSet
   | IrInstrVecSetLength
   | IrInstrVecNewFixed
+  | IrInstrBufferGet
+  | IrInstrBufferSet
   | IrInstrForOfVec
   | IrInstrCoerceToExternref
   | IrInstrCoerceFromExternref

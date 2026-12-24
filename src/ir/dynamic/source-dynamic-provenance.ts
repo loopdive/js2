@@ -28,7 +28,7 @@ import {
 } from "../../frontend/builtins/prepare-ordinary-object-access.js";
 import { NUMERIC_OPERATORS } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { ts } from "../../ts-api.js";
-import { realmConstructorId } from "../program/builtin-prototype-keys.js";
+import { isTypedArrayFamily, realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { aliasedSymbolAt } from "../../shared/aliased-symbol.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
@@ -109,7 +109,7 @@ export interface SourceDynamicProvenance extends OrdinaryObjectAccess, StringMet
   readonly mayAnswerBigInt?: (left: ts.Expression, right: ts.Expression) => boolean;
   /** (#7354 L0b, #7687) The resolver's `localNeedsDynamicCarrier` (`source-dynamic-locals.ts`). */
   readonly localNeedsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean;
-  /** (#8369) The program's number vectors: the empty array literals the realm does not own. */
+  /** (#8369) The program's number vectors: the array literals the realm does not own. */
   readonly numberVectors: SourceNumberVectors;
   /** (#8369) The resolver's question about a number out of one (`vector-number-uses.ts`). */
   readonly vectorNumberStaysDynamic: (expression: ts.Expression) => boolean;
@@ -236,7 +236,7 @@ function provenanceWith(
     if (readsScriptVarProperty?.(node)) return true;
     // A pristine TypedArray constructor is a realm function value. Preserve its carrier through local aliases
     // and conditional choices so new receives its arguments through the dispatcher, even with lib overloads.
-    if (dynamicCarrier && realmConstructorId(node.text)?.family === "typedArray" && pristine(node)) return true;
+    if (dynamicCarrier && isTypedArrayFamily(realmConstructorId(node.text)?.family) && pristine(node)) return true;
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
     // A name without a declaration (`arguments`, an absent global) is the dynamic value, on both questions.
     if (declaration === undefined) return true;
@@ -399,6 +399,7 @@ function provenanceWith(
             carries: (expression) => valueCarries(expression, "may-carry"),
             otherWrites,
             isHoisted: (declaration) => isHoistedVar(declaration, checker),
+            isPristineGlobal: pristine,
           }
         : undefined,
     );

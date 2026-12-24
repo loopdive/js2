@@ -66,7 +66,7 @@ export function buildViewByteLengthDefinition(d: CarrierOperands): Definition {
       get(length),
       get(rest),
       get(rest),
-      ...elementSize([get(view), slotOf(d, "element")]),
+      ...elementSize(d, [get(view), slotOf(d, "element")]),
       { op: "i32.rem_u" },
       { op: "i32.sub" },
       get(length),

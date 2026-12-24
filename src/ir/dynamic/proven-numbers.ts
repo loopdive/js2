@@ -26,13 +26,12 @@ export interface NumberSources {
    */
   readonly otherWrites: (name: ts.Identifier) => readonly IdentifierWrite[] | undefined;
   readonly isInitializedLocal: (declaration: ts.VariableDeclaration) => declaration is InitializedLocal;
-  /** `vector` is one whose elements are numbers. */
-  readonly holdsNumbers: (vector: ts.Expression) => boolean;
-  /** (#8537) `call` is a method of such a vector, and what it answers is a number for its user. */
-  readonly isNumberCall: (call: ts.CallExpression) => boolean;
-  /** (#8537) `name` is a parameter such a method hands a number. */
-  readonly isNumberParameter: (name: ts.Identifier) => boolean;
-  /** The fixpoint `carries` and `holdsNumbers` are answered by. */
+  /**
+   * `read` answers a number out of an array of numbers: an element, the `length`, (#8537) what a method answers, or a
+   * parameter such a method hands one.
+   */
+  readonly readsNumber: (read: ts.Expression) => boolean;
+  /** The fixpoint `carries` and `readsNumber` are answered by. */
   readonly solved: FixpointQuestions;
 }
 
@@ -56,16 +55,15 @@ export const typedNumbers =
     isNumberFact(oracle.typeFactOf(value)) && !carries(value);
 
 export function provenNumbers(sources: NumberSources): ProvenNumbers {
-  const { oracle, carries, otherWrites, isInitializedLocal, holdsNumbers, solved } = sources;
+  const { oracle, carries, otherWrites, isInitializedLocal, readsNumber, solved } = sources;
   const isTypedNumber = typedNumbers(oracle, carries);
   // Settled per node: a value in a long sum is asked about once for every operand around it.
   const isNoNumber = solved((node: ts.Expression): boolean => !computesNumber(node));
   const isNumber = (value: ts.Expression): boolean => !isNoNumber(skipOuterExpressions(value));
   const computesNumber = (node: ts.Expression): boolean => {
     if (!isNumberFact(oracle.typeFactOf(node))) return false;
-    if (isMemberRead(node)) return holdsNumbers(node.expression);
-    if (ts.isCallExpression(node) && sources.isNumberCall(node)) return true;
-    if (ts.isIdentifier(node) && sources.isNumberParameter(node)) return true;
+    if (readsNumber(node)) return true;
+    if (isMemberRead(node)) return false;
     if (ts.isConditionalExpression(node)) return isNumber(node.whenTrue) && isNumber(node.whenFalse);
     if (yieldsRight(node)) return isNumber(node.right);
     if (yieldsOperandOrSum(node)) return isNumber(node.left) && isNumber(node.right);

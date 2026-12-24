@@ -11,6 +11,8 @@
 import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import {
+  GLOBAL_NAMES_SELECTOR,
+  GLOBAL_OBJECT_ID,
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
   MUTABLE_OBJECT_SELECTOR,
@@ -309,6 +311,10 @@ export const realmIntrinsicHelper = (id: string): string => INTRINSIC_HELPER_PRE
 /** The intrinsic id a helper symbol reads, if it is one. */
 export const realmIntrinsicOfHelper = (symbol: string): string | undefined =>
   symbol.startsWith(INTRINSIC_HELPER_PREFIX) ? symbol.slice(INTRINSIC_HELPER_PREFIX.length) : undefined;
+
+/** (#8551) The global object's selector: the second where the program reads it by a key it does not spell. */
+export const globalObjectSelector = ({ globalNames }: ProgramObjects): number =>
+  globalNames ? GLOBAL_NAMES_SELECTOR : realmIntrinsicSelector(GLOBAL_OBJECT_ID);
 
 /** Select the same singleton with the property access guarantees proved for this source program. */
 export function sourceRealmSelector(symbol: string, objects: ProgramObjects): number | undefined {

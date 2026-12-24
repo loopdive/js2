@@ -55,6 +55,8 @@ export function operandUses(instr: IrInstr): readonly OperandUse[] {
     case "string.char_code_at":
     case "string.repeat": // a distinct text
     case "tag.test":
+    case "buffer.get":
+    case "buffer.set":
     case "dyn.truthy":
     case "dyn.typeof":
     case "if.stmt":

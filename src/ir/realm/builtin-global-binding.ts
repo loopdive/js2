@@ -17,6 +17,7 @@ import { opensVarScope } from "../../shared/var-scopes.js";
 import { resolvesInFunctionVarEnvironment, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { ts } from "../../ts-api.js";
 import {
+  sourceComputedGlobalReads,
   sourceDirectEvalCallees,
   sourceMayWriteBindingUnseen,
   sourceMayWriteGlobalObject,
@@ -305,6 +306,8 @@ function bindingFacts(
     declared = new Set<string>();
     declarations.set(file, declared);
     visit(file);
+    // (#8551) A read by a computed name may answer any built-in.
+    if (sourceComputedGlobalReads(file).length) REALM_GLOBAL_NAMES.forEach((name) => escaped.add(name));
   }
   return { bindings, stores, declarations, escaped, written, writes, createCallees };
 }

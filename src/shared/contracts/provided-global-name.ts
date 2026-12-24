@@ -134,4 +134,6 @@ export interface GlobalObjectKeys {
    * look for a key that storage lacks.
    */
   readonly realm?: readonly string[];
+  /** (#8551) Code reads the object by a key the source does not spell: its storage holds every built-in the realm models. */
+  readonly holdsNames?: true;
 }

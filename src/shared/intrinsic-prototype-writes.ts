@@ -46,8 +46,15 @@
  */
 import { forEachChild, ts } from "../ts-api.js";
 import { isUndeclaredInFile, isUnshadowedGlobalConstant } from "./ambient-intrinsics.js";
-import { isBindingSiteName, isStoreTarget, isTypePosition, skipOuterExpressions } from "./binding-writes.js";
+import {
+  bindingIsUniqueAndNeverWritten,
+  isBindingSiteName,
+  isStoreTarget,
+  isTypePosition,
+  skipOuterExpressions,
+} from "./binding-writes.js";
 import { isDirectEvalCall } from "./body-references-own-this.js";
+import { isProvidedGlobalName } from "./contracts/provided-global-name.js";
 
 export type PatchableIntrinsic = "Array" | "Boolean" | "Function" | "Number" | "Object" | "RegExp" | "String";
 
@@ -68,6 +75,8 @@ interface PrototypeUse {
    * run.
    */
   readonly dynamicCodeReferences: ts.Expression[];
+  /** (#8551) The `globalThis` of each read by a key the source does not spell ({@link isComputedGlobalRead}). */
+  readonly computedGlobalReads: ts.Identifier[];
   /** A member may be installed under a name the source does not spell ({@link installsUnspelledMember}). */
   unspelledWrite: boolean;
   /** The key of each store `x[e] = v` whose `e` is no constant: the other way to install such a member. */
@@ -193,6 +202,11 @@ export function sourceLetsIntrinsicEscape(sourceFile: ts.SourceFile, intrinsic: 
   return prototypeUse(sourceFile).escapes.has(intrinsic);
 }
 
+/** (#8551) The `globalThis` of each read by a key the source does not spell. The caller checks it is the global. */
+export function sourceComputedGlobalReads(sourceFile: ts.SourceFile): readonly ts.Identifier[] {
+  return prototypeUse(sourceFile).computedGlobalReads;
+}
+
 /**
  * Whether a member may be installed under a name the source does not spell ({@link installsUnspelledMember}); a store
  * whose key `isNumber` installs an element.
@@ -297,6 +311,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       reflective: false,
       globalObjectEscapes: false,
       dynamicCodeReferences: [],
+      computedGlobalReads: [],
       unspelledWrite: false,
       computedStoreKeys: [],
       unspelledChange: false,
@@ -323,6 +338,13 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
           else callbacks.push({ intrinsic: "String", method });
         }
         if (GLOBAL_OBJECT_NAMES.has(name) && !isInertIntrinsicUse(reference)) found.globalObjectEscapes = true;
+        if (isComputedGlobalRead(reference)) {
+          found.computedGlobalReads.push(reference);
+          for (const intrinsic of PATCHABLE as ReadonlySet<PatchableIntrinsic>) {
+            found.escapes.add(intrinsic);
+            found.mayPatch.add(intrinsic);
+          }
+        }
         if (DYNAMIC_CODE_NAMES.has(name) && !isPrototypeReadOrOperand(reference))
           found.dynamicCodeReferences.push(reference);
       }
@@ -481,6 +503,49 @@ function isOperandUse(user: ts.Node): boolean {
   return (
     ts.isBinaryExpression(user) &&
     (user.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword || EQUALITY_OPERATORS.has(user.operatorToken.kind))
+  );
+}
+
+/** (#8551) The initializer of the module-level `const` `key` names, where the file binds the name only there. */
+function constInitializer(key: ts.Identifier): ts.Expression | undefined {
+  for (const statement of key.getSourceFile().statements) {
+    if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+    const declaration = statement.declarationList.declarations.find(
+      ({ name }) => ts.isIdentifier(name) && name.text === key.text,
+    );
+    if (declaration) return bindingIsUniqueAndNeverWritten(key, declaration) ? declaration.initializer : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * (#8551) `key` spells a name no provided global has, or a Symbol, directly or through a `const`: a program's own slot
+ * on the global object. A key this misjudges (a replaced `Symbol`) gives no wrong answer: the read of a global aborts.
+ */
+function spellsOwnGlobalKey(key: ts.Expression): boolean {
+  const named = skipOuterExpressions(key);
+  const value = (ts.isIdentifier(named) && constInitializer(named)) || named;
+  const k = skipOuterExpressions(value);
+  if (ts.isStringLiteralLike(k)) return !isProvidedGlobalName(k.text);
+  const symbol = ts.isCallExpression(k) ? k.expression : k;
+  const owner = ts.isPropertyAccessExpression(symbol) ? symbol.expression : symbol;
+  return isConstantKey(k) || (owner !== k && ts.isIdentifier(owner) && owner.text === "Symbol");
+}
+
+/**
+ * (#8551) `node` is the `globalThis` of a read by a key the source does not spell (`globalThis[name]`), which may answer
+ * any global: every built-in escapes there without being named. A compound assignment's target is no such read: it aborts.
+ */
+function isComputedGlobalRead(node: ts.Node): node is ts.Identifier {
+  if (!ts.isIdentifier(node) || node.text !== "globalThis") return false;
+  const use = outermost(node);
+  const access = use.parent;
+  return (
+    ts.isElementAccessExpression(access) &&
+    access.expression === use &&
+    !isConstantKey(access.argumentExpression) &&
+    !spellsOwnGlobalKey(access.argumentExpression) &&
+    !isOwnWriteTarget(access)
   );
 }
 

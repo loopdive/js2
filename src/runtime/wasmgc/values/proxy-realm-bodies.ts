@@ -13,19 +13,20 @@ import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
 
-/** `link`: null for a proxy. `elements`, in a program with private elements alone: the ordinary object that holds the proxy's own (#8385). */
-export const PROXY_FIELD = { target: 0, handler: 1, link: 2, elements: 3 } as const;
+/**
+ * `link`: null for a proxy. `holder`, only where ordinary objects have optional fields: the object that has the proxy's
+ * (`object-holder-bodies.ts`).
+ */
+export const PROXY_FIELD = { target: 0, handler: 1, link: 2, holder: 3 } as const;
 
-export const createProxyCarrierType = (holdsPrivateElements: boolean): StructTypeDef => ({
+export const createProxyCarrierType = (hasHolder: boolean): StructTypeDef => ({
   kind: "struct",
   name: "$Proxy",
   fields: [
     { name: "[[ProxyTarget]]", type: { kind: "externref" }, mutable: false },
     { name: "[[ProxyHandler]]", type: { kind: "externref" }, mutable: true },
     { name: "link", type: { kind: "externref" }, mutable: false },
-    ...(holdsPrivateElements
-      ? [{ name: "[[PrivateElements]]", type: { kind: "externref" as const }, mutable: false }]
-      : []),
+    ...(hasHolder ? [{ name: "holder", type: { kind: "externref" as const }, mutable: false }] : []),
   ],
 });
 
@@ -76,20 +77,20 @@ export const orProxyTest = (local: number, proxyTypeIdx: number | undefined): Ne
 
 /**
  * `(target, handler) -> externref`: §10.5.14 ProxyCreate's new proxy. `linked`: `(target, handler, link)`, a new object
- * with the own properties of `target` and the prototype `link`. Its private elements, where the carrier holds them, are
- * those of the new object `elements` pushes.
+ * with the own properties of `target` and the prototype `link`. Its holder, where the carrier
+ * has one, is the new object `holder` pushes.
  */
 export const buildProxyCreateDefinition = (
   proxyTypeIdx: number,
   linked: boolean,
-  elements: readonly NeutralInstr[],
+  holder: readonly NeutralInstr[],
 ): Definition => ({
   locals: [],
   body: [
     { op: "local.get", index: 0 },
     { op: "local.get", index: 1 },
     linked ? { op: "local.get", index: 2 } : { op: "value.null" },
-    ...elements,
+    ...holder,
     { op: "record.new", type: proxyTypeIdx },
     { op: "value.from_object" },
   ],
