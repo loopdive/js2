@@ -77,6 +77,9 @@ export interface PreparedIrProgramRuntimeProjection {
   readonly prepared: PreparedIrRuntimeManifest;
 }
 
+/** (#8710) Whether the module is a library, or is on top of one. */
+export type LibraryRole = "library" | "on-library";
+
 /**
  * The single source-to-backend handoff. The original terminal inventory is the
  * complete denominator; pass-created bodies join it through derivedUnits.

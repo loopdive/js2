@@ -31,6 +31,7 @@
 // claims, frozen in place and passed through A's complete validator. Only that
 // re-authenticated program is returned by `decodePreparedIrProgram`.
 
+import { bytesDigest } from "../../shared/contracts/text-digest.js";
 import { IR_CLASS_SHAPE_CELL } from "../nodes.js";
 import { freezePreparedIrRuntimeValue, freezePreparedIrValue, preparedIrDataMismatch } from "../program/data.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
@@ -460,13 +461,7 @@ export function decodePreparedIrProgram(text: string): PreparedIrProgram {
 
 /** Content fingerprint of canonical bytes (FNV-1a-64; identity aid, not a security hash). */
 export function digestEncodedPreparedIrProgram(text: string): string {
-  const bytes = new TextEncoder().encode(text);
-  let hash = 0xcbf29ce484222325n;
-  for (const byte of bytes) {
-    hash ^= BigInt(byte);
-    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
-  }
-  return `${PREPARED_IR_PROGRAM_CODEC}:${hash.toString(16).padStart(16, "0")}`;
+  return `${PREPARED_IR_PROGRAM_CODEC}:${bytesDigest(new TextEncoder().encode(text))}`;
 }
 
 // ---------------------------------------------------------------------------

@@ -18,8 +18,6 @@ import type { PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 export interface IrWholeProgramPreparationInput extends IrProgramSourceInput {
   /** Internal resolved projection requests; all consume the same semantic module. */
   readonly runtimePolicies?: readonly RuntimeManifestPolicy[];
-  /** `PreparedIrProgram.wholeRuntime`. */
-  readonly wholeRuntime?: true;
   readonly inlineProfile?: {
     readonly profile: CallTargetProfile;
     readonly hashesByFile: ReadonlyMap<string, string>;
@@ -117,7 +115,7 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
   try {
     result = prepareTypedIrProgram(
       typed,
-      { policy: input.policy, runtimePolicies: policies, controls, wholeRuntime: input.wholeRuntime },
+      { policy: input.policy, runtimePolicies: policies, controls, wholeRuntime: input.libraryRole && true },
       counters,
       inlineHeat,
     );

@@ -154,16 +154,19 @@ function supportPopulationJoins(
 /**
  * (#7354 O1) The callables the program's `js.object.*` call rows answer: each row's completed slot and bound key are
  * exactly one realm function serving a contract (none twice, none missing), which answers that contract's callable.
+ * (#8635) A realm that holds the whole runtime also serves contracts the program does not call.
  */
 function sourceObjectCallables(
+  program: PreparedIrProgram,
   emission: EmittedPreparedIrProgram,
   realm: EmittedNativeRealmSlots | undefined,
 ): ReturnType<typeof runtimeCallable>[] | undefined {
-  const served = realm?.sourceObjects ?? [];
   const bound = (emittedPhysicalSetupPlan(emission).nativeSourceObjects?.bindings ?? []).map((row) => [
     completedFunctionSlot(emission, row.entry.id)?.index ?? null,
     row.resourceKey,
   ]);
+  const called = new Set(bound.map(([, key]) => key));
+  const served = (realm?.sourceObjects ?? []).filter(({ key }) => !program.wholeRuntime || called.has(key));
   if (
     !samePopulation(
       bound,
@@ -537,7 +540,7 @@ export function runtimeCensus(
   const setup = plan.nativeStrings;
   const projection = program.runtime.find((row) => row.backend === backend.backend && row.target === backend.target);
   const realm = emittedNativeRealmSlots(emission);
-  const realmCallables = sourceObjectCallables(emission, realm);
+  const realmCallables = sourceObjectCallables(program, emission, realm);
   if (!realmCallables) return undefined;
   const native =
     setup && projection && ownsNativeStrings(backend)

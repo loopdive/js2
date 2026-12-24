@@ -12,7 +12,7 @@ import {
 import { freezePreparedIrValue, type PreparedIrBackendOptions } from "../ir/prepared-program/program.js";
 import { validatePreparedStage } from "../ir/program/prepared-validator.js";
 import { PreparedIrProgramInvariantError } from "../ir/program/errors.js";
-import type { LibraryLink } from "../ir/prepared-program/program-startup-adapter.js";
+import { libraryRole, type LibraryLink } from "../ir/prepared-program/program-startup-adapter.js";
 import type { PhysicalModulePrefix } from "../wasm/physical/module-prefix.js";
 import { assertPhysicalModule } from "../wasm/physical/validate-module.js";
 import {
@@ -44,7 +44,7 @@ export function compileIrLibrary(
   const inventoryOptions = { ...input.inventoryOptions, sourceKeyRoot: "@image" };
   const result = transact({ ...input, inventoryOptions }, options, "library");
   return result.kind === "emitted"
-    ? Object.freeze({ kind: "library", prefix: emittedModulePrefix(result.emission) })
+    ? Object.freeze({ kind: "library", prefix: emittedModulePrefix(result.emission), module: result.emission.module })
     : result;
 }
 
@@ -63,7 +63,7 @@ function transact(
     ...input,
     policy,
     runtimePolicies,
-    ...(link && { wholeRuntime: true }),
+    libraryRole: libraryRole(link),
   });
   if (prepared.kind === "invariant") throw new IrProgramDriverInvariantError(prepared);
   if (prepared.kind === "unsupported") {

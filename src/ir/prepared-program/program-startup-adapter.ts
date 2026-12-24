@@ -14,13 +14,14 @@ import type {
 } from "../../wasm/physical/module-reservations.js";
 import type { IrUnitId } from "../identity.js";
 import { emissionFailed } from "../program/errors.js";
+import type { LibraryRole } from "../program/prepared-contracts.js";
 import type { PhysicalSetupPlan } from "./program-physical-plan.js";
-
-/** (#8710) Whether the module is a library, or is on top of one. */
-export type LibraryRole = "library" | "on-library" | undefined;
 
 /** (#8710) What an emission is for: a library, or a program on top of the one given. */
 export type LibraryLink = "library" | PhysicalModulePrefix;
+
+export const libraryRole = (link: LibraryLink | undefined): LibraryRole | undefined =>
+  link && (link === "library" ? link : "on-library");
 
 export interface ProgramStart {
   /** The program's own startup units. */
@@ -33,12 +34,17 @@ export interface ProgramStart {
    */
   readonly library: readonly FunctionReservation[];
   readonly boundary: ModuleBoundary | undefined;
+  /** Those of the library and of the boundary. */
+  readonly functions: readonly FunctionReservation[];
 }
 
 type Declared = PhysicalSetupPlan["functions"][number];
 const SIGNATURE = { params: [], results: [] };
 
-function reserveLibraryStart(tx: PhysicalModuleReservations, role: LibraryRole): readonly FunctionReservation[] {
+function reserveLibraryStart(
+  tx: PhysicalModuleReservations,
+  role: LibraryRole | undefined,
+): readonly FunctionReservation[] {
   if (!role) return [];
   const init = tx.reserveFunction("physical:library-startup", "__library_init", SIGNATURE);
   if (role === "library") return [init];
@@ -55,16 +61,17 @@ export function reserveProgramStart(
   slots: ReadonlyMap<IrUnitId, FunctionReservation>,
   physicalSignature: (declared: Declared) => PhysicalFunctionSignature,
   tx: PhysicalModuleReservations,
-  role: LibraryRole,
+  role: LibraryRole | undefined,
 ): ProgramStart {
   const slot = (unitId: IrUnitId) => slots.get(unitId) ?? emissionFailed(`boundary unit ${unitId} has no slot`);
   const { adapter, guarded } = plan.startup;
   const units = plan.startup.units.map(slot);
   const library = reserveLibraryStart(tx, role);
-  if (role === "library") return { units, library, boundary: undefined };
+  const unbounded = { units, library, boundary: undefined, functions: library };
+  if (role === "library") return unbounded;
   if (adapter === "none") {
     if (units.length) emissionFailed("startup units have no invocation adapter");
-    if (!library.length) return { units, library, boundary: undefined };
+    if (!library.length) return unbounded;
   }
   const declared = new Map(plan.functions.map((fn) => [fn.bindingId, fn] as const));
   const exported = guarded
@@ -75,15 +82,16 @@ export function reserveProgramStart(
       })
     : undefined;
   const invocation = adapter === "none" ? "wasm-start" : adapter;
-  return {
-    units,
-    library,
-    boundary: reserveModuleBoundary(tx, { startup: [...library, ...units], invocation, exported }),
-  };
+  const boundary = reserveModuleBoundary(tx, { startup: [...library, ...units], invocation, exported });
+  return { units, library, boundary, functions: [...library, ...boundary.functions] };
 }
 
 /** After every other body, which may name a start value. */
-export function fillProgramStart(tx: PhysicalModuleReservations, start: ProgramStart, role: LibraryRole): void {
+export function fillProgramStart(
+  tx: PhysicalModuleReservations,
+  start: ProgramStart,
+  role: LibraryRole | undefined,
+): void {
   if (start.boundary) fillModuleBoundary(tx, start.boundary);
   if (!role) return;
   const body: LoweredInstr[] =

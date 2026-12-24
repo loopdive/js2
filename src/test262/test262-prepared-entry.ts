@@ -42,6 +42,7 @@ import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control
 import { type UnsupportedCode, UnsupportedThrows } from "../ir/control-flow/unsupported-throws.js";
 
 type DeadBindingElision = typeof elideDeadBindings;
+type Pipeline = typeof runPreparedIrPipelinePresentation;
 type UnlowerableBodies = "abort" | "refuse" | "throw";
 
 export interface RequiredPreparedRequest {
@@ -530,6 +531,7 @@ function present(
   singleSource = false,
   elide: DeadBindingElision = elideDeadBindings,
   unlowerableBodies: UnlowerableBodies = options.unsupportedCode ?? "abort",
+  pipeline: Pipeline = runPreparedIrPipelinePresentation,
 ): CompileResult {
   const importable = importableNames(options.importableModules);
   const exactFiles = sourceGraph({ ...files, ...options.importableModules }, entryFile);
@@ -611,7 +613,7 @@ function present(
       "prepared-reserved-dynamic-function-prefix",
       "identifier uses the reserved dynamic-function prefix",
     );
-  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval, importable };
+  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, isolatedEval, importable };
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
   if (singleSource && options.realmLibraries)
     libraries = demandedLibraries(options.realmLibraries, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
@@ -632,6 +634,7 @@ interface PresentRequest {
   readonly unlowerableBodies: UnlowerableBodies;
   /** The modules only an `import()` loads. */
   readonly importable: ReadonlySet<string>;
+  readonly pipeline: Pipeline;
   /** The discovery's `allowActivation`: pairing numbers the entry's sites by the same rules. */
   readonly isolatedEval: boolean;
 }
@@ -652,7 +655,7 @@ function withoutSloppyDuplicateParameters(ast: MultiTypedAST, rows: readonly Lit
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
-  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval, importable }: PresentRequest,
+  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, isolatedEval, importable }: PresentRequest,
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
@@ -691,7 +694,7 @@ function presentAnalyzed(
   // This entry measures how far the path reaches: a body it cannot lower aborts when run instead of refusing all.
   const throws = unlowerableBodies === "throw" ? new UnsupportedThrows() : undefined;
   const abortBodies = throws ?? (unlowerableBodies === "abort" ? new AbortBodies() : undefined);
-  const outcome = runPreparedIrPipelinePresentation(
+  const outcome = pipeline(
     {
     // The gates run under the entry's goal. The modules have passed them under their own (`linkedGraph`).
     userSourceFiles: ast.sourceFiles.filter((source) => !importableModules.includes(source)),
@@ -808,22 +811,23 @@ function presentAnalyzed(
 }
 
 /**
- * `elide` and `unlowerableBodies` are test seams only: a test passes the identity to compare the gate's verdict without
- * the elision, and "refuse" to compare the program's refusal without abort bodies. A program picks
- * `"throw"` with the option `unsupportedCode`.
+ * `elide`, `unlowerableBodies` and `pipeline` are test seams only: a test passes the identity to compare the gate's
+ * verdict without the elision, "refuse" to compare the program's refusal without abort bodies, and (#8635) a pipeline
+ * that compiles a library or a program on one. A program picks `"throw"` with the option `unsupportedCode`.
  */
 export async function compile(
   source: string,
   options?: Test262CompileOptions,
   elide: DeadBindingElision = elideDeadBindings,
   unlowerableBodies?: UnlowerableBodies,
+  pipeline: Pipeline = runPreparedIrPipelinePresentation,
 ): Promise<CompileResult> {
   if (!selected(options)) return legacy.compile(source, options);
   const captured = strictOptions(undefined, options);
   if (captured.fileName !== undefined && typeof captured.fileName !== "string")
     invalidRequest("fileName must be a string");
   const file = captured.fileName ?? "input.ts";
-  return present({ [file]: source }, file, captured, true, elide, unlowerableBodies);
+  return present({ [file]: source }, file, captured, true, elide, unlowerableBodies, pipeline);
 }
 export async function compileMulti(
   files: Record<string, string>,

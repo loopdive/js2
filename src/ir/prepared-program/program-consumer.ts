@@ -149,8 +149,9 @@ import {
 import {
   fillProgramStart,
   reserveProgramStart,
+  libraryRole,
   type LibraryLink,
-  type LibraryRole,
+  type ProgramStart,
 } from "./program-startup-adapter.js";
 import {
   locatedFailure,
@@ -162,7 +163,7 @@ import {
   type PreparedIrProgram,
   type PreparedIrProgramRuntimeProjection,
 } from "./program.js";
-import { createEmptyModule, type ValType, type WasmFunction } from "../types.js";
+import { createEmptyModule, type ValType, type WasmFunction, type WasmModule } from "../types.js";
 import type { LoweredInstr, NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 
 // ---------------------------------------------------------------------------
@@ -199,6 +200,7 @@ interface EmissionObservation {
   readonly functions: readonly FunctionReservation[];
   readonly support: readonly EmittedSupportFunctionReceipt[];
   readonly boundary?: ModuleBoundaryReceipt;
+  readonly libraryStart: readonly number[];
   readonly bindings: ReadonlyMap<IrBindingId, ProgramAbiFinalIndex>;
 }
 /** Private completed-emission evidence; reservation capabilities never escape. */
@@ -423,6 +425,11 @@ export function emittedModuleBoundary(emitted: EmittedPreparedIrProgram): Module
 /** Function index of the startup adapter this emission constructed, if any. */
 export function emittedStartupAdapterIndex(emitted: EmittedPreparedIrProgram): number | undefined {
   return emittedModuleBoundary(emitted)?.startup;
+}
+
+/** (#8635) What the startup adapter of a program on a library calls before the program's own units. */
+export function emittedLibraryStart(emitted: EmittedPreparedIrProgram): readonly number[] {
+  return startupAdapters.get(emitted)?.libraryStart ?? [];
 }
 
 /** Exact non-source helper bodies, authenticated against the completed module. */
@@ -688,9 +695,11 @@ function recordEmissionObservation(
   plan: PhysicalSetupPlan,
   abi: ProgramAbiMap,
   reservations: PhysicalModuleReservations,
-  boundary: ModuleBoundary | undefined,
+  { boundary, library, functions: startFunctions }: ProgramStart,
   sourceFunctions: readonly FunctionReservation[],
   supportFunctions: readonly FunctionReservation[],
+  /** Functions of the library that this program has no use for. */
+  unusedFunctions: readonly FunctionReservation[],
   realm: EmittedNativeRealmSlots | undefined,
   vectors: NativeVectorTypeReservations,
 ): EmittedPreparedIrProgram {
@@ -699,7 +708,7 @@ function recordEmissionObservation(
     const index = abi.resolveFinalIndex(entry.id);
     if (index) bindings.push(Object.freeze([entry.id, Object.freeze({ ...index })] as const));
   }
-  const functions = [...sourceFunctions, ...supportFunctions, ...(boundary?.functions ?? [])];
+  const functions = [...sourceFunctions, ...supportFunctions, ...unusedFunctions, ...startFunctions];
   if (
     new Set(functions.map((token) => token.object)).size !== functions.length ||
     functions.length !== result.module.functions.length
@@ -713,6 +722,7 @@ function recordEmissionObservation(
     result,
     Object.freeze({
       ...(boundary ? { boundary: moduleBoundaryReceipt(reservations, boundary) } : {}),
+      libraryStart: library.map((token) => reservations.physicalIndex(token)),
       bindings: new Map(bindings),
       physical: plan,
       vectorTypes: nativeVectorTypeIndices(reservations, vectors),
@@ -1159,6 +1169,26 @@ function publishProgram(
   if (nativePack) publishNativeStringValueOutput(context.reservations, nativePack);
 }
 
+/** The units whose bodies `module` holds, in the order the plan reserved them. Any other function is `isSupport`. */
+function emittedUnits(
+  plan: PhysicalSetupPlan,
+  module: WasmModule,
+  slotOwners: ReadonlyMap<WasmFunction, IrUnitId>,
+  isSupport: (fn: WasmFunction) => boolean,
+): readonly IrUnitId[] {
+  const emitted: IrUnitId[] = [];
+  for (const fn of module.functions) {
+    const unitId = slotOwners.get(fn);
+    if (unitId !== undefined) emitted.push(unitId);
+    else if (!isSupport(fn)) emissionFailed(`module carries an unowned function ${fn.name}`);
+  }
+  if (emitted.length !== plan.functions.length)
+    emissionFailed(`module holds ${emitted.length} owned bodies but the plan reserved ${plan.functions.length}`);
+  if (emitted.some((unitId, index) => unitId !== plan.functions[index]!.unitId))
+    emissionFailed("module function ownership order contradicts the reserved program projection");
+  return emitted;
+}
+
 function materializePhysicalProgram(
   accepted: AcceptedPreparedIrProgram,
   plan: PhysicalSetupPlan,
@@ -1169,7 +1199,7 @@ function materializePhysicalProgram(
   if ((link !== undefined) !== (program.wholeRuntime === true))
     emissionFailed("only a library and a program on one hold the whole runtime");
   const library = link === "library" ? undefined : link;
-  const role: LibraryRole = library ? "on-library" : link && "library";
+  const role = libraryRole(link);
   let abi = plannedAbi;
 
   // 1. Reserve every physical resource before any body is lowered.
@@ -1315,7 +1345,6 @@ function materializePhysicalProgram(
     ...(inspection?.functions ?? []),
   ]);
   reconcileNativeCallBindings(plan, invocationFunctions, realmInventory?.sourceObjects ?? [], reconciliation);
-  for (const token of reservations.libraryFunctions()) supportFunctions.set(token.object, token);
   const frames = reservePreparedFrames(plan.asyncFrames, slots, reconciliation, supportFunctions);
   const vectorHelpers = reserveNativeVectorHelpers(reservations, plan.vectors, vectorTypes, exceptionTag);
   for (const helper of vectorHelpers) {
@@ -1327,7 +1356,6 @@ function materializePhysicalProgram(
   const buffers = reserveNumberBuffers(reservations, runtime.prepared.functions);
   const start = reserveProgramStart(plan, slots, physicalSignature, reservations, role);
   const { boundary } = start;
-  for (const token of start.library) supportFunctions.set(token.object, token);
 
   // 2. Freeze the index space: nothing below may add an import or a slot.
   reservations.freezeReservations();
@@ -1425,36 +1453,27 @@ function materializePhysicalProgram(
   if (formatterPack) requireCompletedNativeNumberFormat(reservations, formatterPack);
 
   // 6. Receipts come from the module itself, never from the loop counter.
-  const emittedUnitIds: IrUnitId[] = [];
-  for (const fn of module.functions) {
-    const unitId = slotOwners.get(fn);
-    if (unitId === undefined) {
-      if (
-        !boundary?.functions.some((token) => token.object === fn) &&
-        fn !== formatterPack?.functions["radix-body"].object &&
-        !nativeFunctions.has(fn) &&
-        !supportFunctions.has(fn)
-      ) {
-        emissionFailed(`module carries an unowned function ${fn.name}`);
-      }
-      continue;
-    }
-    emittedUnitIds.push(unitId);
-  }
-  if (emittedUnitIds.length !== plan.functions.length) {
-    emissionFailed(`module holds ${emittedUnitIds.length} owned bodies but the plan reserved ${plan.functions.length}`);
-  }
-  if (emittedUnitIds.some((unitId, index) => unitId !== plan.functions[index]!.unitId)) {
-    emissionFailed("module function ownership order contradicts the reserved program projection");
-  }
+  const starts = new Set(start.functions.map(({ object }) => object));
+  const unusedFunctions = reservations
+    .libraryFunctions()
+    .filter(({ object }) => !supportFunctions.has(object) && !starts.has(object));
+  const unused = new Set(unusedFunctions.map(({ object }) => object));
+  const isSupport = (fn: WasmFunction): boolean =>
+    starts.has(fn) ||
+    fn === formatterPack?.functions["radix-body"].object ||
+    nativeFunctions.has(fn) ||
+    supportFunctions.has(fn) ||
+    unused.has(fn);
+  const emittedUnitIds = emittedUnits(plan, module, slotOwners, isSupport);
   return recordEmissionObservation(
     Object.freeze({ module, emittedUnitIds: Object.freeze(emittedUnitIds) }),
     plan,
     abi,
     reservations,
-    boundary,
+    start,
     [...slots.values()],
     [...supportFunctions.values()],
+    unusedFunctions,
     realmSlots,
     vectorTypes,
   );

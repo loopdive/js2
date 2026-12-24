@@ -254,7 +254,7 @@ import {
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand, projectedClosure, sourceEntryCandidate } from "./function-value-projection.js";
 import { IR_CLOSURE_ARGUMENT_LIST, closureMethodArity } from "../core/closure-invocation-callables.js";
-import { containsDynamic, inCarrierForm, inCarrierTypes, needsDynamicLegalization } from "./dynamic-carrier-types.js";
+import { containsDynamic, inCarrierForm, inCarrierTypes, mentionsDynamicDialect } from "./dynamic-carrier-types.js";
 
 export { DynamicValueGap } from "./dynamic-value-gap.js";
 
@@ -465,6 +465,18 @@ const carrierEntry =
         );
     }
   };
+
+/** (#8635) A program on a library may drain the job queue without a dynamic value of its own. */
+const needsDynamicLegalization = (fn: IrFunction): boolean =>
+  mentionsDynamicDialect(fn) ||
+  fn.blocks.some(({ instrs }) =>
+    instrs.some(
+      (instr) =>
+        instr.kind === "call" &&
+        instr.target.binding.kind === "runtime" &&
+        HELPER_ALGORITHMS.has(instr.target.binding.symbol),
+    ),
+  );
 
 /**
  * Rewrite one function. A function without a dynamic value is returned unchanged. `allocations` is the source's

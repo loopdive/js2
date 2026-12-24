@@ -72,6 +72,7 @@ function calculate({ program, projection, strings }: Source): NativeValueResourc
     fail("selected projection does not belong to the standalone target");
   if (strings !== "native-string" && strings !== "primitive-only")
     fail("missing explicit native string representation");
+  // Empty is complete only for a program without executable units (an empty script).
   if (!program.ir.functions.length && program.inventory.terminalUnits.length) fail("missing complete owner population");
   const owners = program.ir.functions.map((fn) => fn.unitId);
   if (

@@ -4,6 +4,7 @@
  * (#8606) What the compiler assumes about the whole program because it has read every source. A library compiled on its
  * own (#8374) cannot read its consumer, so the two must agree on these facts. The group a fact stands in says how.
  */
+import type { LibraryRole } from "../program/prepared-contracts.js";
 import { ts } from "../../ts-api.js";
 import { PRIMITIVE_OBJECT_CONSTRUCTORS } from "../../runtime/contracts/primitive-object-constructors.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
@@ -32,6 +33,7 @@ import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import { usesSuperProperty } from "../objects/super-syntax.js";
 import { programObjects, type ProgramLane } from "../objects/source-plain-objects.js";
 import { callsBuiltinsThroughValues, type ProgramObjects } from "../program/dynamic-value-kinds.js";
+import { WHOLE_RUNTIME_OBJECTS } from "../program/whole-runtime-objects.js";
 import { foldsBuiltinMember, mayWriteGlobalKey, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import { GLOBAL_ALIASES } from "../realm/name-writes.js";
 import type { RealmGlobals } from "../realm/realm-static-call.js";
@@ -72,6 +74,14 @@ interface ProgramCosts {
   readonly closuresReadArgumentsEntry: boolean;
 }
 
+const WHOLE_RUNTIME_COSTS: ProgramCosts = {
+  valueCallsReachBuiltins: true,
+  catches: true,
+  observesNewTarget: true,
+  closuresBindReceivers: true,
+  closuresReadArgumentsEntry: true,
+};
+
 interface ProgramAbsences {
   readonly globals: RealmGlobals;
   /** (#7773, #7713) The identifier is the primordial `Symbol` ({@link programIsolatesSymbol}). */
@@ -88,10 +98,13 @@ export function programAbsences(
   sourceGoal: SourceGoalPlan,
   functionObjects: boolean,
   repeatedGlobals: RepeatedGlobals,
+  libraryRole: LibraryRole | undefined,
 ): ProgramAbsences {
   const globals: RealmGlobals = {
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles, repeatedGlobals),
-    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles, repeatedGlobals),
+    // (#8635) The library may have replaced a member, so a program on it reads each one when it runs.
+    foldsBuiltinMember:
+      libraryRole === "on-library" ? () => false : foldsBuiltinMember(checker, sourceFiles, repeatedGlobals),
   };
   const symbolIsIsolated = perPart(sourceFiles, (part) => {
     let isolated: boolean | undefined;
@@ -140,6 +153,8 @@ export interface ProgramFactsInput {
   readonly topLevelThis: TopLevelThisPlan;
   readonly resolvesScriptVar: ((node: ts.Identifier) => boolean) | undefined;
   readonly lane: ProgramLane;
+  /** (#8635) The program is a library, or is on top of one: another text makes objects and calls functions too. */
+  readonly wholeRuntime: boolean;
 }
 
 export function programFacts({
@@ -153,6 +168,7 @@ export function programFacts({
   topLevelThis,
   resolvesScriptVar,
   lane,
+  wholeRuntime,
 }: ProgramFactsInput): ProgramFacts {
   const spelled = programObjects(
     sourceFiles,
@@ -163,6 +179,12 @@ export function programFacts({
     resolvesScriptVar,
     lane,
   );
+  if (wholeRuntime)
+    return {
+      held: { ...spelled, ...WHOLE_RUNTIME_OBJECTS },
+      costs: WHOLE_RUNTIME_COSTS,
+      absent: { ...absent, ambientThisMayBeGlobal: true },
+    };
   const valueCallsReachBuiltins = functionObjects && callsBuiltinsThroughValues(spelled);
   const functions = spelled.functions || valueCallsReachBuiltins;
   const {
