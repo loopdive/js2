@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8676) The own-key lists of a proxy (`OWN_KEY_LISTS`): what each built-in makes of its [[OwnPropertyKeys]]
- * (`dynamic-proxy-own-keys.ts`), by its internal methods alone (`ProxyArms`).
+ * (`dynamic-proxy-own-keys.ts`), by its internal methods alone (`ProxyArms`); (#9086) and whether it owns one key.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { OWN_KEY_LISTS, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
@@ -13,22 +13,41 @@ import { INDEX, writeSlot } from "./dynamic-index-loop.js";
 import type { ProxyArms } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import type { Arm } from "./dynamic-value-chains.js";
-import { numberConst, statementIf } from "./dynamic-value-types.js";
+import { boxedBoolean, type Arm } from "./dynamic-value-chains.js";
+import { BOOLEAN, booleanConst, numberConst, statementIf } from "./dynamic-value-types.js";
 import { forEachKey, type DescribeKey } from "./own-key-loop.js";
 
-/** The proxy's [[GetOwnProperty]] of each key, its trap included, which may answer that there is no such property. */
+/** The proxy's [[GetOwnProperty]] of `key`, its trap included, and the test whether it found no property. */
+function readDescriptor(b: ObjectStaticBuilders, instr: IrInstr, proxies: ProxyArms, proxy: IrValueId, key: IrValueId) {
+  const descriptor = b.fresh();
+  const absent = b.holds(instr, descriptor, ["undefined"]);
+  const read = proxies.internal(instr, "getOwnPropertyDescriptor", proxy, [key], descriptor);
+  return { instrs: [...read, ...absent.instrs], descriptor, absent: absent.cond };
+}
+
+/** The proxy's descriptor of each key it has. */
 export const proxyDescriptor =
   (b: ObjectStaticBuilders, instr: IrInstr, proxies: ProxyArms, proxy: IrValueId): DescribeKey =>
   (key, then) => {
-    const descriptor = b.fresh();
-    const absent = b.holds(instr, descriptor, ["undefined"]);
-    return [
-      ...proxies.internal(instr, "getOwnPropertyDescriptor", proxy, [key], descriptor),
-      ...absent.instrs,
-      statementIf(absent.cond, [], then(descriptor)),
-    ];
+    const { instrs, descriptor, absent } = readDescriptor(b, instr, proxies, proxy, key);
+    return [...instrs, statementIf(absent, [], then(descriptor))];
   };
+
+/** (#9086) Whether the proxy owns the property `key`, an enumerable one where `enumerable`, as a boxed Boolean. */
+export function proxyOwnsProperty(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  proxies: ProxyArms,
+  proxy: IrValueId,
+  key: IrValueId,
+  enumerable: boolean,
+): Arm {
+  const { instrs, descriptor, absent } = readDescriptor(b, instr, proxies, proxy, key);
+  const found: Arm = (r) =>
+    enumerable ? descriptorFlag(b, instr, descriptor, "enumerable", r) : [booleanConst(true, r)];
+  const answer: Arm = (r) => [b.branch(absent, (s) => [booleanConst(false, s)], found, r, BOOLEAN)];
+  return (result) => [...instrs, ...boxedBoolean(b, instr, answer, result)];
+}
 
 /**
  * The own-key list `contract` of a proxy, as a new realm array: its keys, of them the strings or the Symbols
