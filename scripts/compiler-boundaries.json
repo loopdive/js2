@@ -2391,6 +2391,14 @@
       "nextBoundary": "Source-shape predicate and ReferenceError lowering for a call in assignment-target position (#8346); takes its expression lowering from the host, so it splits with from-ast's lowering seams."
     },
     {
+      "path": "src/ir/functions/receiverless-calls.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8813",
+      "nextBoundary": "Source census of the calls that pass no receiver and of the functions they reach (#8813); moves with this-binding.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/functions/this-binding.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

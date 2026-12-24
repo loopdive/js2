@@ -13,7 +13,11 @@
  * parameter (`newTargetParameter`), and a direct call passes `undefined`. Every other function's `new.target` is
  * `undefined`.
  */
-import { functionLikeReferencesOwnThis, isReceiverBindingFunction } from "../../shared/body-references-own-this.js";
+import {
+  functionLikeReferencesOwnThis,
+  isReceiverBindingFunction,
+  ownThisBinder,
+} from "../../shared/body-references-own-this.js";
 import { isModuleSourceFile } from "../../shared/is-strict-function.js";
 import {
   isFunctionConstructor,
@@ -181,15 +185,20 @@ export function planSourceGoal(
   };
 }
 
-/** The goal of the source whose top-level `this` `node` is; undefined for any other node. */
-export function planTopLevelThis(sourceGoal: SourceGoalPlan = planSourceGoal()): TopLevelThisPlan {
+/**
+ * The goal of the source whose top-level `this` `node` is; undefined for any other node. (#8813) In a function whose
+ * receiver is always `undefined` (`undefinedReceiver`), `this` is what it is at a module's top level.
+ */
+export function planTopLevelThis(
+  sourceGoal: SourceGoalPlan = planSourceGoal(),
+  undefinedReceiver: (code: ts.Node) => boolean = () => false,
+): TopLevelThisPlan {
   return (node) => {
     if (node.kind !== ts.SyntaxKind.ThisKeyword) return undefined;
-    for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
-      if (ts.isSourceFile(parent)) return sourceGoal(parent);
-      if ((ts.isFunctionLike(parent) && !ts.isArrowFunction(parent)) || ts.isClassLike(parent)) return undefined;
-    }
-    return undefined;
+    const binder = ownThisBinder(node);
+    if (binder === undefined) return undefined;
+    if (ts.isSourceFile(binder)) return sourceGoal(binder);
+    return undefinedReceiver(binder) ? "module" : undefined;
   };
 }
 
