@@ -59,7 +59,8 @@ const COMPOUND: ReadonlyMap<ts.SyntaxKind, ts.SyntaxKind> = new Map([
 
 const ONE_SOME_NUMBER: KeyValues = new Set([SOME_NUMBER]);
 
-const ONE_ELEMENT: KeyValues = new Set([MAY_BE_MISSING]);
+/** What a typed array answers for a number: an element, or `undefined`. */
+export const ONE_ELEMENT: KeyValues = new Set([MAY_BE_MISSING]);
 
 const isText = (value: KeyValue): boolean => typeof value === "string" || value === LONG_STRING;
 
@@ -123,11 +124,13 @@ function unaryValues(node: ts.PrefixUnaryExpression, values: (operand: ts.Expres
     : ONE_SOME_NUMBER;
 }
 
+const isReference = (node: ts.Expression): boolean => ts.isIdentifier(node) || ts.isElementAccessExpression(node);
+
 /** The values of a binary `+`, an arithmetic operator or their compound assignment; any other operator is any value. */
 function binaryValues(node: ts.BinaryExpression, values: (operand: ts.Expression) => KeyValues): KeyValues {
   const compound = COMPOUND.get(node.operatorToken.kind);
   // A compound assignment stores into a reference: `1 += 1` is an early error, not 2.
-  if (compound !== undefined && !ts.isIdentifier(skipOuterExpressions(node.left))) return undefined;
+  if (compound !== undefined && !isReference(skipOuterExpressions(node.left))) return undefined;
   const operator = compound ?? node.operatorToken.kind;
   if (operator === ts.SyntaxKind.PlusToken) return product(values(node.left), values(node.right), plus);
   if (!ARITHMETIC.has(operator)) return undefined;
@@ -136,16 +139,38 @@ function binaryValues(node: ts.BinaryExpression, values: (operand: ts.Expression
   return product(left, right, (leftValue, rightValue) => arithmetic(operator, leftValue, rightValue));
 }
 
-/** What is known of the names in a key. */
-export interface NameKnowledge {
-  readonly values: (name: ts.Identifier) => KeyValues;
-  /** The name only ever holds typed arrays: an element of one is a number, or `undefined`. */
+/** What is known of the built-ins a key uses. */
+export interface BuiltinKnowledge {
+  /** The name only ever holds typed arrays. */
   readonly isTypedArray?: (name: ts.Identifier) => boolean;
+  /** The callee is a built-in `Math` method, which answers a number. */
+  readonly isMathMethod?: (callee: ts.Expression) => boolean;
+}
+
+/** What is known of the names in a key. */
+export interface NameKnowledge extends BuiltinKnowledge {
+  readonly values: (name: ts.Identifier) => KeyValues;
+  /** What a typed array answers for a key that may be a number and may be missing. */
+  readonly missingElement?: () => KeyValues;
+  /** What a call of the name answers. */
+  readonly results?: (callee: ts.Identifier) => KeyValues;
 }
 
 const NOTHING_KNOWN: NameKnowledge = { values: () => undefined };
 
-/** The values of `expression`. */
+/** The values of a conditional or a call, whose own evaluation the answer does not show. */
+function chosenValues(node: ts.Expression, names: NameKnowledge): KeyValues {
+  if (ts.isConditionalExpression(node)) return union(keyValues(node.whenTrue, names), keyValues(node.whenFalse, names));
+  if (!ts.isCallExpression(node) || node.questionDotToken) return undefined;
+  if (names.isMathMethod?.(node.expression)) return ONE_SOME_NUMBER;
+  const callee = skipOuterExpressions(node.expression);
+  return ts.isIdentifier(callee) ? names.results?.(callee) : undefined;
+}
+
+/**
+ * The values of `expression`. A caller that knows no names takes one exact key in place of the expression, so it is
+ * only told of operators that evaluate nothing else.
+ */
 export function keyValues(expression: ts.Expression, names: NameKnowledge = NOTHING_KNOWN): KeyValues {
   const node = skipOuterExpressions(expression);
   const values = (operand: ts.Expression): KeyValues => keyValues(operand, names);
@@ -156,9 +181,8 @@ export function keyValues(expression: ts.Expression, names: NameKnowledge = NOTH
     const array = skipOuterExpressions(node.expression);
     if (!ts.isIdentifier(array) || !names.isTypedArray?.(array)) return undefined;
     const key = values(node.argumentExpression);
-    return key && [...key].every((value) => typeof value === "number" || value === SOME_NUMBER)
-      ? ONE_ELEMENT
-      : undefined;
+    if (!key || [...key].some(isText)) return undefined;
+    return key.has(MAY_BE_MISSING) ? names.missingElement?.() : ONE_ELEMENT;
   }
   if (ts.isTemplateExpression(node)) {
     let text: KeyValues = new Set([node.head.text]);
@@ -168,7 +192,8 @@ export function keyValues(expression: ts.Expression, names: NameKnowledge = NOTH
   }
   if (ts.isPostfixUnaryExpression(node)) return ONE_SOME_NUMBER;
   if (ts.isPrefixUnaryExpression(node)) return unaryValues(node, values);
-  return ts.isBinaryExpression(node) ? binaryValues(node, values) : undefined;
+  if (ts.isBinaryExpression(node)) return binaryValues(node, values);
+  return names === NOTHING_KNOWN ? undefined : chosenValues(node, names);
 }
 
 /** The one exact value of `values` as a key, or `undefined`. */

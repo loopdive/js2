@@ -27,11 +27,13 @@ import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-dec
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import {
+  assignedValue,
   isNonReferenceName,
   occurrenceIsWriteTarget,
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { type CallsInSight, callsInSight, passedArguments } from "../functions/calls-in-sight.js";
 import { keyValues } from "../objects/key-values.js";
 import { isExactMathCallee } from "./math-method-table.js";
 import {
@@ -92,6 +94,7 @@ function targetNames(written: ts.Expression, into: Set<string>): void {
 
 const FRESH: NameBinding = { kind: "fresh" };
 const ANY: NameBinding = { kind: "any" };
+const NO_CALLS: CallsInSight = new Map();
 
 /**
  * The declarations whose `name` binds no value: a member key, a type, an export name, a meta property. Soundness rests
@@ -130,19 +133,20 @@ function isLoopHeadVariable(declaration: ts.VariableDeclaration): boolean {
 
 /**
  * The binding `name` declares, or `undefined` when it declares none. A function or class name is `fresh`, a variable
- * with an initializer outside a loop head stores it, and every other declaration (a parameter, a pattern element, a
- * `catch` variable, an import, an enum, a namespace, …) may hold any value.
+ * with an initializer outside a loop head stores it, (#8968) a parameter holds what `calls` pass where they are all in
+ * sight, and every other declaration (a pattern element, a `catch` variable, an import, an enum, a namespace, …) may
+ * hold any value.
  */
-function declaredBinding(name: ts.Identifier): NameBinding | undefined {
+function declaredBinding(name: ts.Identifier, calls: CallsInSight): NameBinding | undefined {
   const declaration = name.parent;
   if (!("name" in declaration) || declaration.name !== name || BINDS_NO_VALUE.has(declaration.kind)) return undefined;
-  if (
-    ts.isFunctionDeclaration(declaration) ||
-    ts.isFunctionExpression(declaration) ||
-    ts.isClassDeclaration(declaration) ||
-    ts.isClassExpression(declaration)
-  )
-    return FRESH;
+  if (ts.isFunctionDeclaration(declaration) || ts.isFunctionExpression(declaration))
+    return { kind: "fresh", fn: declaration };
+  if (ts.isClassDeclaration(declaration) || ts.isClassExpression(declaration)) return FRESH;
+  if (ts.isParameter(declaration)) {
+    const values = passedArguments(declaration, calls);
+    return values ? { kind: "values", values } : ANY;
+  }
   if (ts.isVariableDeclaration(declaration) && declaration.initializer && !isLoopHeadVariable(declaration))
     return { kind: "initializer", value: declaration.initializer };
   return ANY;
@@ -169,24 +173,6 @@ export function mayIntroduceGlobal(name: ts.Identifier): boolean {
     !(list.flags & ts.NodeFlags.BlockScoped) ||
     (ts.isVariableStatement(list.parent) && ts.isSourceFile(list.parent.parent))
   );
-}
-
-/** The value an assignment `x op= e` stores in `x`: `e` through a chain of `=`, `e` for a logical assignment. */
-function assignedValue(assignment: ts.BinaryExpression): ts.Expression {
-  switch (assignment.operatorToken.kind) {
-    case ts.SyntaxKind.EqualsToken: {
-      const right = skipOuterExpressions(assignment.right);
-      return ts.isBinaryExpression(right) && right.operatorToken.kind === ts.SyntaxKind.EqualsToken
-        ? assignedValue(right)
-        : assignment.right;
-    }
-    case ts.SyntaxKind.BarBarEqualsToken:
-    case ts.SyntaxKind.AmpersandAmpersandEqualsToken:
-    case ts.SyntaxKind.QuestionQuestionEqualsToken:
-      return assignment.right;
-    default:
-      return assignment;
-  }
 }
 
 /** Reading the same bare binding before PutValue cannot create it if it was absent. */
@@ -230,6 +216,7 @@ function writesMember(reference: ts.Identifier): boolean {
 function bindingFacts(
   sourceFiles: readonly ts.SourceFile[],
   repeated: RepeatedGlobals,
+  calls: CallsInSight,
 ): {
   readonly bindings: ReadonlyMap<string, readonly NameBinding[]>;
   readonly stores: ReadonlySet<string>;
@@ -272,7 +259,7 @@ function bindingFacts(
     // A type names no value; `extends X` is an expression and is visited.
     if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) return;
     if (ts.isIdentifier(node)) {
-      const binding = repeated.has(node.parent) ? undefined : declaredBinding(node);
+      const binding = repeated.has(node.parent) ? undefined : declaredBinding(node, calls);
       if (binding) bind(node.text, binding, mayIntroduceGlobal(node) ? declared : undefined);
       if (!isNonReferenceName(node)) {
         if (!keepsValue(node)) escaped.add(node.text);
@@ -320,7 +307,7 @@ function bindingFacts(
  */
 export function mayReadByKey(sourceFile: ts.SourceFile, names: ReadonlySet<string>): boolean {
   // A repeated global (#7672) as a key is a function's or a namespace's text, no member's name either way.
-  const { bindings, writes } = bindingFacts([sourceFile], NO_REPEATED);
+  const { bindings, writes } = bindingFacts([sourceFile], NO_REPEATED, NO_CALLS);
   const spelled = new Set(writes.flatMap((write) => ("key" in write && write.key !== undefined ? [write.key] : [])));
   const namesKnown = sourceMayWriteGlobalObject(sourceFile) ? undefined : nameKeyValues(bindings, spelled);
   return writes.some((write) => {
@@ -389,6 +376,7 @@ function builtinGlobalFacts(
   const { bindings, stores, declarations, written, writes, createCallees, ...found } = bindingFacts(
     sourceFiles,
     repeated,
+    callsInSight(checker, sourceFiles),
   );
   const stored = globalNamesByKey(sourceFiles);
   const live = new Set<string>();

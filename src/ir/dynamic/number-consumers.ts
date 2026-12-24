@@ -4,6 +4,7 @@
  * read that may find no element answers NaN: the same value once ToNumber is applied to it, a different one to
  * `=== undefined`, `typeof` or a copy.
  */
+import { isPassedAsNumber } from "../../checker/declared-numbers.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import {
   isPlainAssignmentTarget,
@@ -57,7 +58,8 @@ export function numberConsumers(program: NumberConsumption): NumberConsumers {
     if (answered !== undefined) return answered !== "number";
     if (isCondition(value)) return true;
     // A value stored into such an array: it reads it back as a number.
-    if (ts.isCallExpression(user)) return ["stored", "converted"].includes(argumentOf(value) as string);
+    if (ts.isCallExpression(user))
+      return ["stored", "converted"].includes(argumentOf(value) as string) || isPassedAsNumber(value, oracle);
     // Neither key names an element. A store would create the property `undefined` names.
     if (ts.isElementAccessExpression(user))
       return user.argumentExpression === value && !isStoreTarget(user) && holdsNumbers(user.expression);

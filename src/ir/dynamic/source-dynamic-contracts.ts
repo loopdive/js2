@@ -27,6 +27,7 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
+import { isPassedAsNumber } from "../../checker/declared-numbers.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
@@ -995,6 +996,7 @@ function refuseImplicitDynamicFlows(
     const value = skipOuterExpressions(node);
     return value !== node && (checker.getTypeAtLocation(value).flags & ts.TypeFlags.NumberLike) !== 0;
   };
+  const oracle = checkerOracleOf(checker);
   // (#8886) The store into a typed array applies ToNumber.
   const isStoredIntoBuffer = ({ parent }: ts.Expression): boolean =>
     ts.isBinaryExpression(parent) &&
@@ -1013,6 +1015,7 @@ function refuseImplicitDynamicFlows(
       realmBuiltinOperand(e, globals) ||
       ts.isSpreadAssignment(parent) ||
       isStoredIntoBuffer(e) ||
+      isPassedAsNumber(e, oracle) ||
       isAssignmentPatternPart(e) ||
       // (#8668) The plan of the read types the function a getter returns.
       (ts.isPropertyAccessExpression(e) && preparedOrdinaryPropertyRead(e)?.resultType.kind === "callable");

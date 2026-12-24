@@ -20466,6 +20466,14 @@
       "nextBoundary": "Checker-and-source answer who takes a missing element as NaN (#8886); moves with source-number-vectors.ts under frontend/ts."
     },
     {
+      "path": "src/ir/functions/calls-in-sight.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8968",
+      "nextBoundary": "Checker-and-source answer which functions have all their calls in sight (#8968); moves with number-parameters.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/functions/number-parameters.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
