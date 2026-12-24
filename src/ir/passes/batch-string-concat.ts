@@ -2,13 +2,11 @@
 
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { ALLOC_NAMESPACES, type AllocSiteRegistry } from "../alloc-registry.js";
-import { terminatorUses } from "../analysis/async-plan-graph.js";
 import { classifyLiteral } from "../analysis/encoding.js";
+import { useCountsOf } from "../analysis/function-uses.js";
 import {
-  collectUses,
   forEachInstrDeep,
   mapNestedBuffers,
-  type IrBlock,
   type IrFunction,
   type IrInstr,
   type IrInstrStringConcat,
@@ -21,33 +19,6 @@ function immutableConcat(instr: IrInstr | undefined): instr is IrInstrStringConc
   return (
     instr?.kind === "string.concat" && (instr.concatMode ?? "immutable") === "immutable" && instr.provider === undefined
   );
-}
-
-function recordTerminatorUses(block: IrBlock, add: (value: IrValueId) => void): void {
-  const term = block.terminator;
-  switch (term.kind) {
-    case "br":
-      for (const value of term.branch.args) add(value);
-      return;
-    case "br_if":
-      add(term.condition);
-      for (const value of term.ifTrue.args) add(value);
-      for (const value of term.ifFalse.args) add(value);
-      return;
-    case "return":
-      for (const value of term.values) add(value);
-      return;
-    case "unreachable":
-      return;
-  }
-}
-
-function recordAsyncPlanUses(fn: IrFunction, add: (value: IrValueId) => void): void {
-  for (const state of fn.asyncPlan?.states ?? []) {
-    for (const update of state.updates ?? []) add(update.value);
-    for (const value of terminatorUses(state.terminator)) add(value);
-    if (state.terminator.kind === "suspend") for (const value of state.terminator.live) add(value);
-  }
 }
 
 /**
@@ -65,11 +36,8 @@ export function batchStringConcat(
   maxArity = Number.POSITIVE_INFINITY,
 ): IrFunction {
   const defs = new Map<IrValueId, IrInstr>();
-  const uses = new Map<IrValueId, number>();
+  const uses = useCountsOf(fn);
   const consumedByConcat = new Set<IrValueId>();
-  const addUse = (value: IrValueId): void => {
-    uses.set(value, (uses.get(value) ?? 0) + 1);
-  };
 
   const instructionBuffers = [
     ...fn.blocks.map((block) => block.instrs),
@@ -79,7 +47,6 @@ export function batchStringConcat(
     for (const root of buffer) {
       forEachInstrDeep(root, (instr) => {
         if (instr.result !== null) defs.set(instr.result, instr);
-        for (const value of collectUses(instr)) addUse(value);
         if (instr.kind === "string.concat") {
           consumedByConcat.add(instr.lhs);
           consumedByConcat.add(instr.rhs);
@@ -87,8 +54,6 @@ export function batchStringConcat(
       });
     }
   }
-  for (const block of fn.blocks) recordTerminatorUses(block, addUse);
-  recordAsyncPlanUses(fn, addUse);
 
   const flatten = (value: IrValueId, out: IrValueId[]): void => {
     const producer = defs.get(value);

@@ -54,7 +54,7 @@ Two flags carry this route:
   returns an opaque WasmGC struct that inspects as `undefined` — every AST node
   would look empty.
 
-Outside this repo the helper's `import … from "js2wasm"` resolves to the
+Outside this repo the helper's `import … from "@loopdive/js2/runtime"` resolves to the
 published package. Running it against a source checkout means pointing that
 specifier at `src/index.ts` instead.
 
