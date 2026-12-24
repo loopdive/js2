@@ -1,12 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { walkChildren } from "../../../wasm/model/instruction-walk.js";
-import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { isScalar } from "../../../wasm/physical/numeric-signatures.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-
-const scalar = (t: ValType) => ["i32", "i64", "f32", "f64"].includes(t.kind);
 
 /** `WasmModule.javaScriptExports`, for the storage the projections work on. */
 export type JavaScriptReadModule = PhysicalModuleStorage<NeutralInstr> & {
@@ -21,12 +19,12 @@ export function closedScalarInterface(mod: JavaScriptReadModule) {
   const publicTypes = new Set<number>();
   for (const { name, desc } of mod.exports) {
     if (desc.kind === "memory" || mod.javaScriptExports?.has(name)) continue;
-    if (desc.kind === "global" && scalar(mod.globals[desc.index]!.type)) continue;
+    if (desc.kind === "global" && isScalar(mod.globals[desc.index]!.type)) continue;
     if (desc.kind !== "func") return;
     const type = mod.functions[physicalFunctionIndex(mod, desc.index)]!.typeIdx;
     const d = flat[type]!.definition;
     const signature = d.kind === "sub" ? d.type : d;
-    if (signature.kind !== "func" || !signature.params.every(scalar) || !signature.results.every(scalar)) return;
+    if (signature.kind !== "func" || !signature.params.every(isScalar) || !signature.results.every(isScalar)) return;
     publicTypes.add(type);
   }
 
