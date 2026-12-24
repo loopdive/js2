@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { collectPropertyReadProfile, compile, type CompileOptions, type CompileResult } from "../src/index.js";
+import { OPTION_RULES } from "../src/ir-option/options.js";
 import { wrapCompiledExports } from "../src/runtime.js";
 
 type Api = Record<string, (...args: any[]) => any>;
@@ -41,10 +42,7 @@ const REFUSED = {
   utf8Storage: true,
   sourceMap: true,
   experimentalIR: false,
-  directEval: "reified-host",
-  allowFs: true,
-  standalone: true,
-  wasi: true,
+  trackIrOutcomes: true,
   externNativeTypes: true,
   externImportModule: "c",
   importMemory: { module: "c" },
@@ -53,6 +51,28 @@ const REFUSED = {
   canonicalRuntimeTypes: true,
   sharedExceptionTag: true,
   exportsConsumedByWasm: true,
+};
+
+/** A value other than the default for every option that the table says has no effect. */
+const NO_EFFECT: CompileOptions = {
+  strictNoHostImports: true,
+  runtimeEvalProvider: false,
+  packageCacheDir: "cache",
+  allowedGlobals: ["document"],
+  allowedExternMembers: { Element: ["textContent"] },
+  entryDeclarations: "export function f(a: number): number;",
+  sourceMapUrl: "a.map",
+  moduleName: "other.ts",
+  disableIrFirst: true,
+  fast: true,
+  simd: true,
+  honestAnyBoxing: true,
+  unionAnyRep: false,
+  useUsageInfer: false,
+  oracleBackend: "inhouse",
+  tag5ValueEqClassifier: false,
+  fastStrictEq: false,
+  undefinedSingleton: false,
 };
 
 const DEFAULTS: CompileOptions = {
@@ -73,6 +93,7 @@ const DEFAULTS: CompileOptions = {
   scriptGoal: false,
   inferModuleStrictArguments: true,
   experimentalIR: true,
+  trackIrOutcomes: false,
   directEval: "legacy",
   semanticProviders: "native-first",
   nativeStrings: true,
@@ -171,8 +192,78 @@ describe("#9142 compile options on the IR path", () => {
     },
   );
 
-  it.each(["nativeStrings", "semanticProviders"])("leaves %s to the check of the ordinary path", async (name) => {
-    const options = { [name]: name === "nativeStrings" ? false : "host-assisted" } as CompileOptions;
+  it("has a sample of every refused option and of every one without effect", () => {
+    const names = (kind: (rule: unknown) => boolean) =>
+      Object.entries(OPTION_RULES).flatMap(([name, rule]) => (kind(rule) ? [name] : []));
+    expect(Object.keys(REFUSED).sort()).toEqual(names((rule) => typeof rule === "object").sort());
+    expect(Object.keys(NO_EFFECT).sort()).toEqual(names((rule) => rule === "no effect").sort());
+  });
+
+  describe("options without effect, on the ordinary path too", () => {
+    // A warning, an error that does not stop the compile, a use of Node's globals and top-level code.
+    const source = `const env = process.env.X; let seen: string[] = [];
+export function f(a: number): number { seen.push("a"); return a + seen.length + nope(); }
+export function g(o: any, s: string): string { return s + o.x + (o === s); }
+function nope(): number { switch (1 as 1 | 2) { case 3: return 1; } return 0; }`;
+    /** What a caller sees of a compile, but for the bytes and their WAT. */
+    const seen = async (options: CompileOptions) => {
+      const result = await compile(source, options);
+      expect(result.success).toBe(true);
+      const module = new WebAssembly.Module(result.binary as BufferSource);
+      return {
+        fields: Object.keys(result).filter((key) => key !== "importObject" && result[key as keyof CompileResult]),
+        messages: result.errors.map(({ file: _, ...rest }) => rest),
+        files: [...new Set(result.errors.map(({ file }) => file))],
+        exports: WebAssembly.Module.exports(module),
+        imports: WebAssembly.Module.imports(module),
+        dts: result.dts,
+      };
+    };
+
+    it.each(Object.entries(NO_EFFECT))(
+      "%s",
+      async (name, value) => {
+        const plain = await seen({});
+        expect(plain.messages.length).toBeGreaterThan(1);
+        // The two known differences: the file's name in messages, and the list of what `disableIrFirst` turns off.
+        const known: Record<string, object> = {
+          moduleName: { files: [value] },
+          disableIrFirst: { fields: plain.fields.filter((field) => field !== "irFirstSkipped") },
+        };
+        expect(await seen({ [name]: value })).toEqual({ ...plain, ...known[name] });
+      },
+      30_000,
+    );
+
+    it("gives the same module with all of them on the IR path", async () => {
+      const plain = await compile(source, { ir: true });
+      const all = await compile(source, { ...NO_EFFECT, ir: true });
+      expect(all.errors).toEqual(plain.errors);
+      expect(Object.keys(all)).toEqual(Object.keys(plain));
+      expect(Buffer.from(all.binary).equals(Buffer.from(plain.binary))).toBe(true);
+    }, 60_000);
+  });
+
+  it("honours emulateNode: the types of Node's globals", async () => {
+    const source = "const n: number = process.env.X; export function f() { return n; }";
+    for (const ir of [false, true]) {
+      expect((await compile(source, { ir })).success).toBe(true);
+      const { success, errors } = await compile(source, { ir, emulateNode: true });
+      expect(success).toBe(false);
+      expect(errors).toMatchObject([{ code: 2322, severity: "error" }]);
+    }
+  }, 60_000);
+
+  it.each<[string, unknown]>([
+    ["nativeStrings", false],
+    ["semanticProviders", "host-assisted"],
+    ["hostAccelerators", ["string"]],
+    ["directEval", "reified-host"],
+    ["allowFs", true],
+    ["standalone", true],
+    ["wasi", true],
+  ])("rejects the removed value of %s as the ordinary path does", async (name, value) => {
+    const options = { [name]: value } as CompileOptions;
     const message = await compile(SOURCE, options).then(undefined, (error: Error) => error.message);
     expect(message).toEqual(expect.any(String));
     await expect(compile(SOURCE, { ...options, ir: true })).rejects.toThrow(message as string);

@@ -14,19 +14,19 @@ interface Refusal {
 /**
  * - `read`: `compile.ts` or the module resolver in front of it reads the option.
  * - `forwarded`: the Prepared compile gets it, and checks it itself.
- * - `no effect`: a hint, a debugging aid or a switch inside the ordinary code generator. The program's answers, exports
- *   and errors are the same without it.
+ * - `removed`: no path has it any more; `rejectRemovedOptions` throws for the values that asked for it.
+ * - `no effect`: a hint, a debugging aid or a switch inside the ordinary code generator. On the ordinary path too, the
+ *   program's answers and exports and the compile's messages and result fields are the same without it.
  */
-type OptionRule = "read" | "forwarded" | "no effect" | Refusal;
+type OptionRule = "read" | "forwarded" | "removed" | "no effect" | Refusal;
 
 const refused = (instead: string, ...accepted: unknown[]): Refusal => ({ accepted, instead });
 
 const ORDINARY = "Leave out 'ir' (--ir) to use it.";
-const REMOVED = "Leave it out: the ordinary path refuses it too.";
 const INTERNAL = "Leave it out: it is for the compiler's own provider builds.";
-const SCRIPT = "Leave it out: this path compiles modules, which are strict.";
+const GOAL = "Leave it out: a file with an import or export is a module, any other a script.";
 
-const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = {
+export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = {
   ir: "read",
   target: "forwarded",
   fileName: "read",
@@ -71,29 +71,37 @@ const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = {
   allowedExternMembers: "no effect",
   hardened: refused(ORDINARY, false),
   tsconfig: refused("Leave it out: this path checks types with its own settings.", false),
-  scriptGoal: refused(SCRIPT, false),
-  entryScriptGoal: refused(SCRIPT, false),
-  inferModuleStrictArguments: refused(SCRIPT, true),
-  emulateNode: "no effect", // Types only: `process` stays a warning.
+  scriptGoal: refused(GOAL, false),
+  entryScriptGoal: refused(GOAL, false),
+  inferModuleStrictArguments: refused(GOAL, true),
+  emulateNode: "read",
   entryDeclarations: "no effect",
 
   // The output's form.
   optimize: "read",
   preserveDebugNames: "read",
   omitFunctionSource: "forwarded",
-  propertyReadProfiling: "forwarded",
   utf8Storage: refused(ORDINARY, false),
   sourceMap: refused(ORDINARY, false),
   sourceMapUrl: "no effect", // Only `sourceMap` reads it.
   emitWat: "forwarded",
   emitWatOnlyFunctions: "forwarded",
   validate: "forwarded",
-  moduleName: "no effect",
-  trackIrOutcomes: "no effect",
+  moduleName: "no effect", // The ordinary path names the file by it in messages, this one by `fileName` only.
+  trackIrOutcomes: refused(ORDINARY, false),
+
+  // Profiles and experiments of the Prepared compile.
+  propertyReadProfiling: "forwarded",
+  callTargetProfiling: "forwarded",
+  truthinessProfiling: "forwarded",
+  wasmBranchProfile: "read",
+  coldRegionProfile: "forwarded",
+  fieldOrderProfile: "forwarded",
+  experimentalCompactRecordParentCache: "forwarded",
 
   // How the ordinary path generates code.
   experimentalIR: refused("Leave out one of the two: it asks for the older path.", true),
-  disableIrFirst: "no effect",
+  disableIrFirst: "no effect", // Without it the ordinary path reports `irFirstSkipped`, this one never does.
   fast: "no effect",
   simd: "no effect",
   honestAnyBoxing: "no effect",
@@ -104,14 +112,14 @@ const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = {
   fastStrictEq: "no effect",
   undefinedSingleton: "no effect",
 
-  // The JS-host mode, which left main.
+  // What left main with the JS-host mode.
   nativeStrings: "forwarded",
   semanticProviders: "forwarded",
   hostAccelerators: "forwarded",
-  directEval: refused(REMOVED, "legacy"),
-  allowFs: refused(REMOVED, false),
-  standalone: refused(`Use target: "standalone".`),
-  wasi: refused(REMOVED),
+  directEval: "removed",
+  allowFs: "removed",
+  standalone: "removed",
+  wasi: "removed",
 
   // The compiler's provider builds and package linker.
   externNativeTypes: refused(INTERNAL, false),
@@ -129,13 +137,17 @@ const RULES = Object.entries(OPTION_RULES) as [keyof CompileOptions, OptionRule]
 /** An option that names nothing: left out, or an empty list. */
 const isEmpty = (value: unknown): boolean => value === undefined || (Array.isArray(value) && value.length === 0);
 
+/** The sentence for whatever this path refuses. */
+export const unsupported = (what: string, instead?: string): string =>
+  [`The IR path does not support ${what} yet.`, instead].filter(Boolean).join(" ");
+
 /** One message for each option that asks for something this path does not have. */
 export function refusedOptions(options: CompileOptions): string[] {
   return RULES.flatMap(([key, rule]) => {
     const value: unknown = options[key];
     if (typeof rule === "string" || isEmpty(value) || rule.accepted.includes(value)) return [];
     const asked = typeof value === "string" ? `'${key}' with the value "${value}"` : `'${key}'`;
-    return [`The IR path does not support the option ${asked} yet. ${rule.instead}`];
+    return [unsupported(`the option ${asked}`, rule.instead)];
   });
 }
 

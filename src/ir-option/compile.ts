@@ -10,7 +10,7 @@ import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
-import { requestedCompileTarget } from "../target-profile.js";
+import { rejectRemovedOptions, requestedCompileTarget } from "../target-profile.js";
 import { compileMulti, requiredPreparedUnsupportedCode } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
@@ -18,7 +18,7 @@ import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram } from "./javascript-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
-import { forwardedOptions, refusedOptions } from "./options.js";
+import { forwardedOptions, refusedOptions, unsupported } from "./options.js";
 
 export interface IrPathProgram {
   readonly files: Readonly<Record<string, string>>;
@@ -39,8 +39,9 @@ function requestErrors({ files, entry }: IrPathProgram, options: CompileOptions)
   if (Object.values(files).some((text) => text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
   }
-  const messages = reasons.map((reason) => `The IR path does not support ${reason} yet.`);
-  return [...refusedOptions(options), ...messages].map((message) => entryRow(entry, message, "error"));
+  return [...refusedOptions(options), ...reasons.map((reason) => unsupported(reason))].map((message) =>
+    entryRow(entry, message, "error"),
+  );
 }
 
 /** The checker's errors in the TypeScript sources, as the default path grades them. */
@@ -120,6 +121,7 @@ function isAsync(ast: MultiTypedAST, name: string): boolean {
 }
 
 export async function compileOnIrPath(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
+  rejectRemovedOptions(options);
   const refused = requestErrors(program, options);
   if (refused.length > 0) return failResult(refused);
   const { define } = options;
@@ -130,7 +132,12 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     files,
     program.entry,
     undefined,
-    { allowJs: true, skipSemanticDiagnostics: options.skipSemanticDiagnostics, platform: options.platform },
+    {
+      allowJs: true,
+      skipSemanticDiagnostics: options.skipSemanticDiagnostics,
+      platform: options.platform,
+      emulateNode: options.emulateNode,
+    },
     program.resolutions,
   );
   const errors = typeErrors(ast);

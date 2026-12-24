@@ -177,6 +177,8 @@ What it does not do yet:
 - It also refuses, by name, `--allocator` other than `bump`, `--package-linking`
   other than `off`, `--host-bridge always`, and in the API `abi: "c"`, the
   `linear*` options, `safe`, `hardened`, a named `tsconfig` and the script goal.
+- It checks types with fixed settings: of a `tsconfig.json` next to the files only
+  `paths` and `baseUrl` are read, to find imported files.
 - Exported values that are no functions are left out, with a warning.
 - The module can be larger and slower. TypeScript types do not speed it up: code
   with typed arrays took 9 times as long as on the default path in our test, and a

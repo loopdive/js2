@@ -19,6 +19,8 @@ related: [8980, 8896, 7793, 8853]
 loc-budget-allow:
   # 2026-12-24 (#9142): one line of --help under --ir.
   - src/cli.ts
+  # 2026-12-24 (#9142): `rejectRemovedOptions`, moved from src/compiler.ts, which shrinks.
+  - src/target-profile.ts
 ---
 
 # #9142 — `ir: true` refuses the compile options it cannot honour
@@ -47,15 +49,16 @@ the same bytes; the ordinary path is not touched. Code quality: no branch per op
 
 | Rule, same on `standalone` and `linear` | Options |
 |---|---|
-| Honoured before | `ir`, `target`, `platform`, `fileName`, `define`, `resolve`, `externals`, `skipSemanticDiagnostics`, `optimize`, `preserveDebugNames`, `hostBridge: "off"`; `allowJs` (JavaScript is always allowed) |
-| Honoured now, ignored before | `deferTopLevelInit`, `omitFunctionSource`, `propertyReadProfiling`, `enforceJsEarlyErrors`, `emitWat`, `emitWatOnlyFunctions`, `validate`; `nativeStrings`, `semanticProviders` and `hostAccelerators` get the ordinary path's check of removed values |
+| Honoured before | `ir`, `wasmBranchProfile`, `target`, `platform`, `fileName`, `define`, `resolve`, `externals`, `skipSemanticDiagnostics`, `optimize`, `preserveDebugNames`, `hostBridge: "off"`; `allowJs` (JavaScript is always allowed) |
+| Honoured now, ignored before | `deferTopLevelInit`, `omitFunctionSource`, `propertyReadProfiling`, `callTargetProfiling`, `truthinessProfiling`, `coldRegionProfile`, `fieldOrderProfile`, `experimentalCompactRecordParentCache`, `enforceJsEarlyErrors`, `emitWat`, `emitWatOnlyFunctions`, `validate`, `emulateNode` |
+| Removed values throw as on the ordinary path, ignored before | `nativeStrings: false`, `semanticProviders`, `hostAccelerators`, `directEval: "reified-host"`, `allowFs`, `standalone`, `wasi` |
 | Refused before | `sourceMap`, `wit`, `link`, `utf8Storage`, target `wasi` |
 | Refused now, ignored before: linear memory | `abi: "c"`, `allocator` other than `bump`, `linearHeapAllocator: "malloc-v1"`, `linearExternImports`, `linearImportMemory`, `linearLinkedHeap` |
 | … exports and linking | `hostBridge: "always"`, `exceptionKindExport`, `testRuntime`, `packageLinking: "separate"` and `"merge"`, `standaloneGlobalThisImport`, `standaloneScriptVarBindings`, `standaloneAllocationOwnerExport`, `standaloneMicrotaskNotifyImport` |
 | … checks and source goal | `safe`, `hardened`, `strictJsSyntax`, a named `tsconfig`, `scriptGoal`, `entryScriptGoal`, `inferModuleStrictArguments: false` |
-| … contradictions and removed options | `experimentalIR: false`, `directEval: "reified-host"`, `allowFs`, `standalone`, `wasi` |
+| … telemetry and the older path | `trackIrOutcomes`, `experimentalIR: false` |
 | … the compiler's own builds | `externNativeTypes`, `externImportModule`, `importMemory`, `linkedPackageBindings`, `runtimeProvider`, `canonicalRuntimeTypes`, `sharedExceptionTag`, `exportsConsumedByWasm` |
-| Left alone: hints and diagnostics | `moduleName`, `sourceMapUrl`, `trackIrOutcomes`, `entryDeclarations`, `emulateNode` (types only; the warning about `process` stays), `packageCacheDir`, `fast`, `simd` |
+| Left alone: hints and diagnostics | `moduleName` (the ordinary path names the file by it in messages, this one by `fileName` only), `sourceMapUrl`, `entryDeclarations`, `packageCacheDir`, `fast`, `simd` |
 | Left alone: nothing to act on | `strictNoHostImports` and `runtimeEvalProvider` (the module imports nothing), `allowedGlobals`, `allowedExternMembers` (only with `safe`) |
 | Left alone: switches inside the ordinary code generator | `disableIrFirst`, `honestAnyBoxing`, `unionAnyRep`, `useUsageInfer`, `oracleBackend`, `tag5ValueEqClassifier`, `fastStrictEq`, `undefinedSingleton` |
 
@@ -66,3 +69,20 @@ Found, not fixed: without `enforceJsEarlyErrors`, `ir: true` compiles a `.js` fi
 message; the ordinary path refuses it.
 
 `compileToObject` and `createIncrementalCompiler` still ignore `ir` itself, as `docs/cli.md` says.
+
+## Review
+
+A reviewer with fresh context found seven points, all fixed:
+
+- `emulateNode` was listed as without effect, but `const n: number = process.env.X` fails with it on the ordinary path. It
+  now reaches the type check.
+- `trackIrOutcomes: true` gave no `irOutcomes`; it is refused.
+- The message for the source goal said that every file is strict. A file without `import` and `export` is a script here.
+- `docs/cli.md` says what is read of a `tsconfig.json`.
+- `moduleName` names the file in the ordinary path's messages. The row says so; it is not honoured, because this path
+  chooses the grammar by the file's extension, which a module name need not have.
+- Removed options said "yet". `rejectRemovedOptions` (`src/target-profile.ts`) is the one check of both paths, and the
+  sentence "does not support" is built in one place.
+- The rows without effect are tested: on the ordinary path each leaves messages, result fields, exports, imports and
+  declarations as they are, on the IR path all together leave the bytes. Two known
+  differences: `moduleName`, and `disableIrFirst`, which drops the ordinary path's `irFirstSkipped` list.
