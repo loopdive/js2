@@ -588,6 +588,33 @@ function storingRootOf(target: ts.Expression): ts.Node | undefined {
   return side === (root as ts.ForInStatement | ts.ForOfStatement).initializer ? root : undefined;
 }
 
+/** The value an assignment `x op= e` stores in `x`: `e` through a chain of `=`, `e` for a logical assignment. */
+export function assignedValue(assignment: ts.BinaryExpression): ts.Expression {
+  switch (assignment.operatorToken.kind) {
+    case ts.SyntaxKind.EqualsToken: {
+      const right = skipOuterExpressions(assignment.right);
+      return ts.isBinaryExpression(right) && right.operatorToken.kind === ts.SyntaxKind.EqualsToken
+        ? assignedValue(right)
+        : assignment.right;
+    }
+    case ts.SyntaxKind.BarBarEqualsToken:
+    case ts.SyntaxKind.AmpersandAmpersandEqualsToken:
+    case ts.SyntaxKind.QuestionQuestionEqualsToken:
+      return assignment.right;
+    default:
+      return assignment;
+  }
+}
+
+/** The value an assignment, `++` or `--` stores in `target` itself, no part of a pattern. */
+export function storedValue(target: ts.Expression): ts.Expression | undefined {
+  const use = outermostParenthesized(target);
+  const store = use.parent;
+  if (ts.isBinaryExpression(store))
+    return store.left === use && isAssignmentOperator(store.operatorToken.kind) ? assignedValue(store) : undefined;
+  return ts.isPrefixUnaryExpression(store) || ts.isPostfixUnaryExpression(store) ? store : undefined;
+}
+
 /** True when `identifier` is a target {@link identifierWritesOf} reports — a `var` declarator's own name excluded. */
 export function isLexicalBindingWrite(identifier: ts.Identifier): boolean {
   const root = writeRootOf(identifier);

@@ -66943,6 +66943,44 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-24T13:10:42.237Z",
+      "sourceRevision": "65b90ccfef83a6c33cfb0d711a8c2d58a77346f8",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 232976.40693327453,
+            "dynamic": 0.16146424258192596
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.05852368344880391,
+            "dynamic": 0.07621648411123694
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.15352562283548293,
+            "dynamic": 0.16547730204813668
+          }
+        },
+        "moment": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.03914488497846592,
+            "dynamic": 0.031060209669516975
+          }
+        }
+      }
     }
   ]
 }
