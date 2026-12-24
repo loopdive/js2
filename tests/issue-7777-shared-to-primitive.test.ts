@@ -12,12 +12,10 @@ import { describe, expect, it } from "vitest";
 import {
   compile,
   requiredPreparedAbortBodies,
-  requiredPreparedAbortSites,
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
 import {
-  abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
   preparedOptions,
@@ -205,15 +203,11 @@ try { read(box); } catch (e) { out = String(e instanceof TypeError); }`;
   );
 
   it(
-    "`+` of a bound function without stored source aborts by its own reason, at the shared helper",
+    "`+` of a bound function reads the text of a built-in, at the shared helper",
     async () => {
       const source = "function f() {}\nvar out = f.bind(null) + 1;";
-      const reason = "+ of a function: its source text, which the closure does not carry";
-      await abortsAtRunTime(source, runnerOptions(), reason);
-      const sites = requiredPreparedAbortSites(await compile(source, runnerOptions()))!;
-      expect(sites.filter((site) => site.detail === reason).map((site) => site.name)).toEqual([
-        "__to_primitive_function_default",
-      ]);
+      expect((await emitted(source)).helpers).toContain("__to_primitive_function_default");
+      await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
     },
     SLOW,
   );
