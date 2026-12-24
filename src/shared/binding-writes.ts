@@ -768,6 +768,19 @@ export function isJsPropertyDeclarationTarget(candidate: ts.Declaration): boolea
   return isMemberWriteDeclaration(candidate);
 }
 
-/** Whether only JS property declarations made `symbol` (`x.k = v` of an undeclared `x`): nothing binds the name. */
+/**
+ * Whether only JS property declarations made `symbol`: nothing binds the name. The checker gives one to an undeclared
+ * `x` in `x.k = v`, and (#9033) to `k` where the program writes `globalThis.k = v` or defines the key there. A
+ * declaration file's `k` (`window`) binds nothing either.
+ */
 export const isExpandoSymbol = ({ declarations }: ts.Symbol): boolean =>
-  declarations?.length ? declarations.every(isJsPropertyDeclarationTarget) : false;
+  declarations?.length
+    ? declarations.every(
+        (declaration) =>
+          isJsPropertyDeclarationTarget(declaration) ||
+          ts.isPropertyAccessExpression(declaration) ||
+          ts.isElementAccessExpression(declaration) ||
+          ts.isCallExpression(declaration) ||
+          declaration.getSourceFile().isDeclarationFile,
+      )
+    : false;

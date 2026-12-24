@@ -12,7 +12,8 @@ import type { Backend } from "./neutral-programs.js";
 import { compileAfterRpc } from "./prepared-compile-after-rpc.js";
 import { runnerOptions } from "./prepared-node-agreement.js";
 
-const PRINT = "var print = function (value) { console.log(value); };\n";
+// Only text reaches the console: a program that may print an object holds the console library, most of a compile (#7172).
+const PRINT = "var print = function (value) { console.log(`${value}`); };\n";
 
 /** `body` with its `print`, after the directive that makes it strict code. */
 const printing = (body: string): string => body.replace(/^(\s*"use strict";)?/, `$1${PRINT}`);

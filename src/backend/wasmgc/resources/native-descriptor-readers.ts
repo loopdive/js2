@@ -147,7 +147,7 @@ export function guardedDataRows(
         if (!unheld) return { locals: [], body: [{ op: "value.null" }] };
         const literal = literalKey(tx, dependencies);
         const excluded = new Map<number, (readonly NeutralInstr[])[]>();
-        for (const name of unheld.anyReceiver) {
+        for (const name of unheld.error) {
           const keys = excluded.get(name.length) ?? [];
           keys.push(literal(name));
           excluded.set(name.length, keys);
