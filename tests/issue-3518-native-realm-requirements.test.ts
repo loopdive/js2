@@ -99,6 +99,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.prototype.toLocaleString%",
       "%Object.prototype.toString%",
       "%Object.prototype.valueOf%",
+      // (#9155) the functions of its accessor property
+      "%get Object.prototype.__proto__%",
+      "%set Object.prototype.__proto__%",
       // (#8725) its legacy accessor methods
       "%Object.prototype.__defineGetter__%",
       "%Object.prototype.__defineSetter__%",

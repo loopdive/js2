@@ -20,7 +20,6 @@ import {
   FUNCTION_INHERITED_ROOT_KEYS,
   FUNCTION_PROTOTYPE_METHODS,
   identityOnlyKeyRefusal,
-  OBJECT_PROTOTYPE_ACCESSOR_KEYS,
   OBJECT_PROTOTYPE_ID,
   nativeObjectPrototypeMethod,
   NATIVE_STRING_METHOD_NAMES,
@@ -443,10 +442,8 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     operation: `member read '${name}'`,
     resultType: b.carrier,
     missing: (kind) => {
-      // (#7354 C2) An object's data keys of Object.prototype are answered where the object's own or source-built chain
-      // holds them (the object arm); only the accessor would run code the realm lacks.
-      if (kind === "object")
-        return OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name) ? "Object.prototype's accessor" : undefined;
+      // (#7354 C2) An object's keys of Object.prototype are answered where the object's own or source-built chain, or
+      // the held root, holds them (the object arm).
       if (kind === "function")
         return BUILTIN_REACHABLE_KEYS.function.has(name) &&
           !functionPrototypeHolds(name, b.functionPrototype) &&
@@ -531,21 +528,17 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       get(base),
     ];
   }
-  // An own property shadows an inherited one the realm lacks: on a mixed site the absent root accessor, including for a
-  // getter, and on a function Function.prototype's: (#8812) `Array.valueOf = f`, (#9088) `static constructor() {}`.
-  const ownFirst = (kind: "object" | "function"): Access => {
-    const read = (r: IrValueId, abort: Abort) =>
-      readOwnBeforeInherited(b, instr.recv, instr.key, r, (s) => abort(refusal(access, [kind]), s));
-    return {
+  // A function's own property shadows the one of Function.prototype the realm lacks: (#8812) `Array.valueOf = f`, (#9088)
+  // `static constructor() {}`.
+  if (kinds.includes("function") && access.missing("function")) {
+    const ownFirst: Access = {
       ...access,
-      missing: (other) => (other === kind ? undefined : access.missing(other)),
-      ...(kind === "object" ? { object: read } : { function: (r, _throwTypeError, abort) => read(r, abort) }),
+      missing: (kind) => (kind === "function" ? undefined : access.missing(kind)),
+      function: (r, _throwTypeError, abort) =>
+        readOwnBeforeInherited(b, instr.recv, instr.key, r, (s) => abort(refusal(access, ["function"]), s)),
     };
-  };
-  if (OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name) && kinds.includes("object") && kinds.some((k) => !access.missing(k)))
-    return memberAccess(b, site, ownFirst("object"), result, kinds);
-  if (kinds.includes("function") && access.missing("function"))
-    return memberAccess(b, site, ownFirst("function"), result, kinds);
+    return memberAccess(b, site, ownFirst, result, kinds);
+  }
   return memberAccess(b, site, access, result, kinds);
 }
 
@@ -612,7 +605,7 @@ function primitivePinnedGet(
  * prototypes' other properties are data properties, read only or set on the receiver, which is no object. PutValue
  * ignores that failure in sloppy code and throws a TypeError in strict code. (#7354 M1, C6) An accessor key
  * (`__proto__`) calls its setter instead, which answers `undefined` for a primitive `this` in strict code too
- * (§10.1.9.2, §B.2.2.1.2), so the write is a named run-time abort at its site until the realm holds the accessor.
+ * (§10.1.9.2, §B.2.2.1.2).
  */
 export function dynamicMemberWrite(b: MemberAccessBuilders, member: MemberSet): IrInstr[] {
   const site = memberSite(member);
@@ -757,14 +750,10 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string, 
     operation: `member write '${name}'`,
     resultType: b.carrier,
     // (#7354 F1, D4) Every key Object.prototype holds but its accessor is a writable data property, so OrdinarySet
-    // creates an own property on the receiver (§10.1.9.2 step 2), as for an absent key; only an accessor's setter
-    // would run code the realm lacks: Object.prototype's. (#7489) A function's `caller` is the realm's: a sloppy
+    // creates an own property on the receiver (§10.1.9.2 step 2), as for an absent key; (#9155) the accessor's setter
+    // runs, which the realm holds where the source names it. (#7489) A function's `caller` is the realm's: a sloppy
     // function's own read-only one, else Function.prototype's %ThrowTypeError% setter.
-    missing: (kind) => {
-      return MEMBER_ACCESS_ARM[kind] !== "type-error" && OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name)
-        ? "Object.prototype's accessor"
-        : undefined;
-    },
+    missing: () => undefined,
     nullish: (kind, r, throwTypeError) => throwTypeError({ access: "set", kind, name }, r),
     unread,
     object: (r, _abort, throwTypeError) => put("object", r, throwTypeError),
@@ -801,8 +790,7 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string, 
     name === "arguments" ||
     kinds.length < 3 ||
     !kinds.includes("object") ||
-    kinds.includes("proxy") ||
-    kinds.some((kind) => access.missing(kind) !== undefined)
+    kinds.includes("proxy")
   )
     return memberAccess(b, site, access, result, kinds);
 

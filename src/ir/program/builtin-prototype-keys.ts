@@ -80,6 +80,7 @@ import {
   NATIVE_OBJECT_PROTOTYPE_METHODS,
   NATIVE_REALM_CATALOG,
   OBJECT_PROTOTYPE_ID,
+  PROTO_KEY,
   REGEXP_ESCAPE_METHOD,
   REGEXP_PROTOTYPE_ID,
   REGEXP_EXEC_METHOD,
@@ -837,9 +838,12 @@ const familyKeys = (
 
 /**
  * (#7574) The keys the realm's root holds where the program holds the Object family (`constructor`, the conversion
- * methods), seeded with the family (`familyObjects`).
+ * methods), seeded with the family (`familyObjects`), and (#9155) its accessor's, whose name in the source holds both.
  */
-export const OBJECT_FAMILY_ROOT_KEYS = familyKeys(OBJECT_PROTOTYPE_ID);
+export const OBJECT_FAMILY_ROOT_KEYS: ReadonlySet<string> = new Set([
+  ...familyKeys(OBJECT_PROTOTYPE_ID),
+  ...OBJECT_PROTOTYPE_ACCESSOR_KEYS,
+]);
 
 /** (#7557) The catalog ids of the prototype methods a realm holds by name (`NATIVE_PROTOTYPE_METHODS`), by name. */
 export const PROTOTYPE_METHOD_IDS: ReadonlyMap<string, string> = new Map(
@@ -924,6 +928,7 @@ export const familiesOfMethodValue = (name: string): readonly RealmFamily[] =>
         ...REALM_OBJECT_ROWS.filter((row) => row.methods.includes(name)).map((row) => row.family),
         ...(collectionsOfMethod(name).length > 0 ? (["collection"] as const) : []),
         ...FAMILY_PROTOTYPE_METHODS.filter(([, methods]) => methods.includes(name)).map(([family]) => family),
+        ...(name === PROTO_KEY ? (["object"] as const) : []),
         ...(name === ERROR_STACK || name === ERROR_CAPTURE_STACK_TRACE ? (["error"] as const) : []),
       ];
 /** The names of the keyed collections' methods and statics. */
@@ -974,8 +979,8 @@ const UNPOPULATED_OBJECT_PROTOTYPE_KEYS = new Set(
 );
 
 /**
- * (#7574) Object.prototype's keys the realm's root lacks even where the program holds the Object family (`__proto__`,
- * the Annex B helpers): an own-property query of the root with one of them is unknown, never absent.
+ * (#7574) Object.prototype's keys the realm's root lacks even where the program holds the Object family
+ * (the Annex B helpers): an own-property query of the root with one of them is unknown, never absent.
  */
 export const OBJECT_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
   [...UNPOPULATED_OBJECT_PROTOTYPE_KEYS].filter((key) => !OBJECT_FAMILY_ROOT_KEYS.has(key)),

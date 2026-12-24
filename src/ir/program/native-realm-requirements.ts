@@ -60,6 +60,8 @@ import {
   REGEXP_LEGACY_STATIC_IDS,
   BIGINT_ID,
   BIGINT_STATICS,
+  PROTO_GETTER_ID,
+  PROTO_SETTER_ID,
   SYMBOL_DESCRIPTION_GETTER_ID,
   SYMBOL_ID,
   GLOBAL_NAMES_SELECTOR,
@@ -261,12 +263,16 @@ const intrinsicOf = (use: Use): string | undefined => {
  * (#7354 P1, #7557) The prototype methods held by name (`NATIVE_PROTOTYPE_METHODS`) in the groups a realm holds
  * together, by name and catalog id: (#7560) each of `SINGLY_HELD_PROTOTYPE_METHODS` alone, a prototype's others as one.
  */
-const PROTOTYPE_METHODS = Object.entries(NATIVE_PROTOTYPE_METHODS).flatMap(([parent, names]) =>
-  [
-    names.filter((name) => !SINGLY_HELD_PROTOTYPE_METHODS.has(name)),
-    ...names.filter((name) => SINGLY_HELD_PROTOTYPE_METHODS.has(name)).map((name) => [name]),
-  ].map((group: readonly string[]) => ({ names: group, ids: group.map((name) => realmMethodId(parent, name)) })),
-);
+const PROTOTYPE_METHODS: readonly { readonly names: readonly string[]; readonly ids: readonly string[] }[] = [
+  ...Object.entries(NATIVE_PROTOTYPE_METHODS).flatMap(([parent, names]) =>
+    [
+      names.filter((name) => !SINGLY_HELD_PROTOTYPE_METHODS.has(name)),
+      ...names.filter((name) => SINGLY_HELD_PROTOTYPE_METHODS.has(name)).map((name) => [name]),
+    ].map((group: readonly string[]) => ({ names: group, ids: group.map((name) => realmMethodId(parent, name)) })),
+  ),
+  // (#9155) The built-in caller's rungs name both; a key the source builds finds no rung.
+  { names: [], ids: [PROTO_GETTER_ID, PROTO_SETTER_ID] },
+];
 /**
  * (#7354 P1, #7557) The prototype methods the realm holds: a group's all where some use names one of them, by a
  * constant key or as the method itself, since no other read can reach one.
@@ -417,10 +423,15 @@ const OBJECT_PROTOTYPE: PinnedPrototype = {
 const WHOLE_KEY_QUERIES: ReadonlySet<string> = new Set([...WHOLE_KEY_LIST_CONTRACTS, "js.object.set-integrity"]);
 /** The keys whose values are the family's own objects, which `pinnedMembers` holds by its own rules, not methods. */
 const OBJECT_LINKS: readonly string[] = ["constructor", "prototype"];
-/** (#8589) The values only the program's read of their key by name holds (`SPELLED_SYMBOL_KEYED_VALUES`), no pin. */
-const SPELLED_VALUES: ReadonlySet<string> = new Set(
-  [...SPELLED_SYMBOL_KEYED_VALUES.values()].flatMap((values) => [...values.values()]),
-);
+/**
+ * The values only a source that names their key holds, no pin: (#8589) `SPELLED_SYMBOL_KEYED_VALUES`, and (#9155) the
+ * functions of `__proto__`, whose rungs the built-in caller has only there.
+ */
+const SPELLED_VALUES: ReadonlySet<string> = new Set([
+  ...[...SPELLED_SYMBOL_KEYED_VALUES.values()].flatMap((values) => [...values.values()]),
+  PROTO_GETTER_ID,
+  PROTO_SETTER_ID,
+]);
 /** Which callable properties (#8150 and accessor functions) a named read, computed descriptor or whole-key query can observe. */
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
@@ -1123,12 +1134,12 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
 }
 /**
  * Whether the kernel seeds the accessors of `row` whose functions the realm holds (`familyProperties`): (#7739) a family
- * object's, (#8108) a family constructor's, and (#7489) %Function.prototype%'s only where the program can reach one.
+ * object's and the root's, (#8108) a family constructor's, and (#7489) %Function.prototype%'s only where the program can reach one.
  */
 export const seedsAccessors = (
   { callable, heldWith }: Pick<NativeRealmIntrinsic, "callable" | "heldWith">,
   description: NativeRealmDescription,
-): boolean => heldWith !== undefined || (callable !== undefined && description.restrictedFunctionAccessors);
+): boolean => callable === undefined || heldWith !== undefined || description.restrictedFunctionAccessors;
 /**
  * The literal texts of the held rows, once each: each callable's initial name, a partially materialized object's
  * complete initial string keys (#7816, which its own-miss guard compares), each property's string key and string

@@ -4,7 +4,6 @@
 // object whose iterator is the default array one (LengthOfArrayLike re-read each step, an ordinary [[Get]] per
 // element), throws GetIterator's TypeError for numbers, `undefined`, `null` and (#8083) an object without @@iterator, and ends
 // at the named run-time abort for anything else. (#8109) A program that may hold other iterators runs the protocol.
-import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   abortBodies,
@@ -138,24 +137,6 @@ it.each([
 ])(
   "iterates an array with %s in a fresh realm",
   (_, body) => agreesWithNode(`${N}\n${body}`, true, runnerOptions(), freshRealmOut),
-  SLOW,
-);
-
-it.each([
-  // A `__proto__` write aborts before the loop; `Object.setPrototypeOf` runs (tests/issue-8211-prototype-change.test.ts).
-  [
-    "an array given another prototype",
-    "var a = [1]; a.__proto__ = {}; try { n(a); } catch (e) {}",
-    "member write '__proto__' of an object needs Object.prototype's accessor",
-  ],
-])(
-  "the realm stops before iterating an array with %s",
-  async (_, body, reason) => {
-    // node runs each in a fresh realm: one writes Array.prototype, which must not reach this worker.
-    await abortsAtRunTime(`${N}\n${body}`, { ...preparedOptions(), ...runnerOptions() }, reason, (source) =>
-      runInNewContext(source, {}),
-    );
-  },
   SLOW,
 );
 
