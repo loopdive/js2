@@ -74,6 +74,7 @@ import {
   SYMBOL_PROTOTYPE_METHODS,
   BIGINT_STATICS,
   SYMBOL_STATICS,
+  GLOBAL_FUNCTION_IDS,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
@@ -693,8 +694,16 @@ const WHOLE_INTRINSICS: ReadonlySet<string> = new Set([
   ASYNC_ITERATOR_PROTOTYPE_ID,
   ASYNC_GENERATOR_PROTOTYPE_ID,
 ]);
+// (#8213) A named access of a global function's key seeds it on the global object, whose key table answers for one left
+// out. So the key is no reason to doubt a miss on another owner.
 const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
-  stringKeys(NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => keep(id)).flatMap(({ properties }) => properties));
+  stringKeys(
+    NATIVE_REALM_CATALOG.intrinsics
+      .filter(({ id }) => keep(id))
+      .flatMap(({ id, properties }) =>
+        id === GLOBAL_OBJECT_ID ? properties.filter((p) => !GLOBAL_FUNCTION_IDS.has(p.key.value)) : properties,
+      ),
+  );
 const ungatedCatalogKeys = catalogKeysWhere((id) => !GATED_INTRINSICS.has(id) && !WHOLE_INTRINSICS.has(id));
 const GATED_CATALOG_KEYS: readonly (readonly [readonly GatedFamily[], ReadonlySet<string>])[] = [
   ...GATED_INTRINSICS,
@@ -911,10 +920,14 @@ export const familiesOfMethodValue = (name: string): readonly RealmFamily[] =>
         ...FAMILY_PROTOTYPE_METHODS.filter(([, methods]) => methods.includes(name)).map(([family]) => family),
         ...(name === ERROR_STACK || name === ERROR_CAPTURE_STACK_TRACE ? (["error"] as const) : []),
       ];
+/** The names of the keyed collections' methods and statics. */
+export const COLLECTION_MEMBER_NAMES: ReadonlySet<string> = new Set(
+  KEYED_COLLECTIONS.flatMap((collection) => nativeCollectionMembers(collection).map(([name]) => name)),
+);
 export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
   ...UNGATED_VALUE_NAMES,
   ...REALM_OBJECT_ROWS.flatMap((object) => object.methods),
-  ...KEYED_COLLECTIONS.flatMap((collection) => nativeCollectionMembers(collection).map(([name]) => name)),
+  ...COLLECTION_MEMBER_NAMES,
   ...FAMILY_PROTOTYPE_METHODS.flatMap(([, methods]) => methods),
 ]);
 

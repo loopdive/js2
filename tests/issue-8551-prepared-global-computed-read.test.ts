@@ -28,7 +28,7 @@ const MODELLED = [
   ...["Map", "Set", "WeakMap", "WeakSet", "Promise", "ArrayBuffer", "DataView", "Int8Array", "Uint8Array"],
   ...["Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array"],
   ...["BigInt64Array", "BigUint64Array", "WeakRef", "FinalizationRegistry"],
-  ...["SharedArrayBuffer", "Math", "JSON", "Reflect", "Intl", "Atomics", "Iterator", "globalThis"],
+  ...["SharedArrayBuffer", "Math", "JSON", "Reflect", "Intl", "Atomics", "Iterator", "globalThis", "parseInt", "eval"],
 ];
 
 /**
@@ -69,7 +69,7 @@ describe("#8551 a computed read of the global object", () => {
     async () => {
       const misses = ["map", "Mapp", " Map", "", "0", "foo"];
       const inherited = ["constructor", "hasOwnProperty", "toString"];
-      const unmodelled = ["parseInt", "eval"];
+      const unmodelled = ["console"];
       // What a bare read of the name finds in a realm without a host, or of an earlier edition.
       const lacking = ["Temporal", "Float16Array", "queueMicrotask", "process", "window"];
       const names = [...MODELLED, ...misses, ...inherited, ...unmodelled, ...lacking];

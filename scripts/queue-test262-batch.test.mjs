@@ -67,7 +67,11 @@ test("a chain ends at the first entry the queue does not prove", () => {
     [1, (r) => (r.mergeQueue.entries.nodes[1].headCommit = null)],
     [1, (r) => (r.mergeQueue.entries.nodes[1].headCommit.parents.nodes[0].oid = main)],
     [1, (r) => (r.mergeQueue.entries.nodes[1].state = "UNMERGEABLE")],
-    [2, (r) => (r.mergeQueue.configuration.maximumEntriesToBuild = 2)],
+    [2, (r) => (r.mergeQueue.configuration.maximumEntriesToMerge = 2)],
+    // The first of three has finished its checks, so the queue built one more than two.
+    [3, (r) => (r.mergeQueue.configuration.maximumEntriesToBuild = 2)],
+    // An entry ahead has left the queue.
+    [3, (r) => r.mergeQueue.entries.nodes.forEach((e) => e.position++)],
     [0, (r) => (r.defaultBranchRef.target.oid = b)],
     [0, (r) => (r.mergeQueue.configuration = undefined)],
     [0, (r) => (r.mergeQueue.configuration.mergingStrategy = "ALLGREEN")],
@@ -350,7 +354,7 @@ test("one deferral, and one retry after the shared run failed", () => {
   assert.deepEqual(reruns, [["POST", "repos/example/repo/actions/runs/1/rerun"]]);
 });
 
-test("read-only PR fallback keeps exact positions and requires unambiguous active rules", () => {
+test("read-only PR fallback keeps the queue's order and requires unambiguous active rules", () => {
   function plan(position, rules) {
     const outputs = [];
     const api = (endpoint, ...args) => {
@@ -375,7 +379,9 @@ test("read-only PR fallback keeps exact positions and requires unambiguous activ
     return outputs;
   }
   assert.deepEqual(plan(2, [rule]), ["deferred=" + b + "\n"]);
-  assert.deepEqual(plan(5, [rule]), []);
+  // A gap where an entry has left; two entries on one position prove nothing.
+  assert.deepEqual(plan(5, [rule]), ["deferred=" + b + "\n"]);
+  assert.throws(() => plan(1, [rule]), /ambiguous queue position/);
   for (const rules of [
     [],
     [rule, rule],

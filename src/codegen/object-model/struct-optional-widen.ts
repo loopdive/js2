@@ -25,13 +25,39 @@
 
 import type { Instr, ValType } from "../../ir/types.js";
 import { ts } from "../../ts-api.js";
-import type { FunctionContext } from "../context/types.js";
+import type { CodegenContext, FunctionContext } from "../context/types.js";
 import { allocTempLocal, releaseTempLocal } from "../context/locals.js";
 import { popBody, pushBody } from "../context/bodies.js";
+import { emitIsUndefF64 } from "../value-tags.js";
 
 /** Record a declared-optional property (`k?: T`) on its struct field. */
 export function optionalFieldFlag(prop: ts.Symbol): { optional?: true } {
   return (prop.flags & ts.SymbolFlags.Optional) !== 0 ? { optional: true } : {};
+}
+
+/**
+ * (#8932) Does the object on the stack (its struct ref) own the declared-optional property at `fieldIdx`? A literal
+ * that leaves one out stores the slot's `undefined`: null for a typed ref, the sentinel for an f64. A slot of any
+ * other type cannot tell, and answers `undefined`: always present.
+ */
+export function optionalFieldPresentInstrs(
+  ctx: CodegenContext,
+  typeIdx: number,
+  fieldIdx: number,
+  field: { type: ValType; optional?: boolean },
+): Instr[] | undefined {
+  if (!field.optional) return undefined;
+  const absent: Instr[] = [{ op: "struct.get", typeIdx, fieldIdx }];
+  if (field.type.kind === "f64") {
+    emitIsUndefF64(absent);
+  } else if (field.type.kind === "ref_null") {
+    absent.push({ op: "ref.is_null" });
+  } else {
+    const isUndefinedIdx = ctx.funcMap.get("__extern_is_undefined");
+    if (field.type.kind !== "externref" || isUndefinedIdx === undefined) return undefined;
+    absent.push({ op: "call", funcIdx: isUndefinedIdx });
+  }
+  return [...absent, { op: "i32.eqz" }];
 }
 
 /**

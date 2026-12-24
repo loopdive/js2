@@ -631,9 +631,11 @@ export interface CompileOptions {
    *   them — and because exports are GC roots, `-O3` could strip none of it.
    *
    * `"auto"` (default) therefore resolves per target: `"always"` for js-host,
-   * `"off"` for standalone/WASI. A JS-side caller that DOES inspect a
-   * standalone module (the test262 runner, any tooling) must ask for
-   * `"always"` explicitly. Every consumer already guards each access with a
+   * `"off"` for standalone/WASI. For standalone it also adds what
+   * `wrapExports` needs to copy strings, arrays and objects through the
+   * exports whose signatures use them (#8932); `"off"` leaves that out.
+   * A JS-side caller that DOES inspect a standalone module (the test262
+   * runner, any tooling) must ask for `"always"` explicitly. Every consumer already guards each access with a
    * `typeof exports.__x === "function"` check, so absence is safe.
    */
   hostBridge?: "auto" | "always" | "off";

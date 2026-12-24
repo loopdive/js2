@@ -27,13 +27,35 @@ function locals(d: OrdinaryDescriptorResources): LocalDef[] {
     { name: "efl", type: { kind: "i32" } },
   ];
 }
+/** (#8902) Where the realm holds TypedArrays: their carrier, and `(object, key, value, word) -> defined` of an element. */
+export interface TypedArrayDefine {
+  readonly carrierTypeIdx: TypeHandle;
+  readonly defineIdx: FuncHandle;
+}
+/** A TypedArray's element key is defined on its buffer, never as an entry, which the walks over own keys would list too. */
+const elementDefine = ({ carrierTypeIdx, defineIdx }: TypedArrayDefine): NeutralInstr[] => [
+  { op: "local.get", index: 0 },
+  { op: "value.to_object" },
+  { op: "object.is", type: carrierTypeIdx },
+  {
+    op: "if",
+    blockType: { kind: "empty" },
+    then: [
+      ...[0, 1, 2, 3].map((index): NeutralInstr => ({ op: "local.get", index })),
+      { op: "call", funcIdx: defineIdx },
+      { op: "if", blockType: { kind: "empty" }, then: [{ op: "local.get", index: 0 }, { op: "return" }] },
+    ],
+  },
+];
 export function buildOrdinaryDataDescriptorDefinition(
   d: OrdinaryDescriptorResources,
   undefinedAnyValue: readonly NeutralInstr[],
+  typedArrays?: TypedArrayDefine,
 ) {
   return {
     locals: locals(d),
     body: [
+      ...(typedArrays ? elementDefine(typedArrays) : []),
       { op: "local.get", index: 0 },
       { op: "value.to_object" },
       { op: "local.set", index: 5 },

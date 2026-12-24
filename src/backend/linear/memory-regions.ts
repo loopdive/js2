@@ -69,7 +69,7 @@ export class MemoryRegions {
     this.#sink = sink;
     this.#types = types;
     this.#allocator = allocator;
-    this.#globals = globals.filter(({ type }) => this.isReference(type));
+    this.#globals = globals.filter(({ type }) => types.isReference(type));
   }
 
   #variable(name: Variable): number {
@@ -87,15 +87,9 @@ export class MemoryRegions {
     return { op: "global.set", index: this.#variable(variable) };
   }
 
-  /** Whether a value of `type` can be the address of an object. */
-  isReference(type: ValType): boolean {
-    if (type.kind !== "ref" && type.kind !== "ref_null") return this.#types.isValue(type);
-    if (type.typeIdx < 0) return true;
-    return this.#types.primitive(type.typeIdx) === undefined && this.#types.definition(type.typeIdx).kind !== "func";
-  }
   /** Whether an element of the sequence can be the address of an object. */
   holdsReferences(sequence: number): boolean {
-    return this.isReference(this.#types.sequence(sequence).element);
+    return this.#types.isReference(this.#types.sequence(sequence).element);
   }
   /** `[] -> [i32]`: the address `read` pushes as a reference of `type`, or zero for a value that is none. */
   #address({ type, read }: Root): Instr[] {
@@ -107,13 +101,13 @@ export class MemoryRegions {
 
   /** `[] -> []`: the value of `type` in the local `value` goes into the object whose address is in the local `target`. */
   written(target: number, value: number, type: ValType): Instr[] {
-    if (!this.isReference(type)) return [];
+    if (!this.#types.isReference(type)) return [];
     const note = when([...this.#address({ type, read: get(value) }), get(target), this.#noteWrite()]);
     return [get(target), this.#read("start"), op("i32.lt_u"), note];
   }
   /** `[] -> []`: a value of `type` went into the global that `read` reads. */
   wroteGlobal(global: Root): Instr[] {
-    if (!this.isReference(global.type)) return [];
+    if (!this.#types.isReference(global.type)) return [];
     const newest = this.#read("newestInGlobal");
     const body = (): Instr[] => [get(0), newest, op("i32.gt_u"), when([get(0), this.#write("newestInGlobal")])];
     return [...this.#address(global), call(this.#sink.helper("__note_global", [I32], [], [], body))];
@@ -326,7 +320,7 @@ export class MemoryRegions {
       top,
       ...word(region, "start"),
       op("i32.ne"),
-      when([get(region), ...this.#newest(held.filter(({ type }) => this.isReference(type))), this.#restart()]),
+      when([get(region), ...this.#newest(held.filter(({ type }) => this.#types.isReference(type))), this.#restart()]),
       ...held.map(({ read }) => read),
     ]);
   }

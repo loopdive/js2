@@ -129,14 +129,14 @@ export interface IrOnlyGateVerdict {
 
 export type CompileSeedEntry = (source: string, entry: string) => Promise<CompileResult>;
 
+/** The gate measures the program's own functions, not the value bridge (#8932) that `compile` adds to them. */
+const SEED_OPTIONS = { trackIrOutcomes: true, hostBridge: "off" } as const;
+
 const defaultCompileSeedEntry: CompileSeedEntry = (source, entry) =>
-  compile(source, {
-    fileName: entry,
-    trackIrOutcomes: true,
-  });
+  compile(source, { ...SEED_OPTIONS, fileName: entry });
 
 const standaloneCompileSeedEntry: CompileSeedEntry = (source, entry) =>
-  compile(source, { fileName: entry, trackIrOutcomes: true, target: "standalone" });
+  compile(source, { ...SEED_OPTIONS, fileName: entry, target: "standalone" });
 
 async function observeLane(
   name: string,

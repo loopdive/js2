@@ -155,7 +155,7 @@ async function helper(artifact: Pick<Artifact["artifacts"], "binary" | "importsH
   const dir = mkdtempSync(join(tmpdir(), "zero-suspension-helper-"));
   try {
     const runtime = pathToFileURL(join(import.meta.dirname, "../src/index.ts")).href;
-    const adapted = artifact.importsHelper.replace('from "js2wasm"', `from ${JSON.stringify(runtime)}`);
+    const adapted = artifact.importsHelper.replace('from "@loopdive/js2/runtime"', `from ${JSON.stringify(runtime)}`);
     expect(adapted).not.toBe(artifact.importsHelper);
     writeFileSync(join(dir, "module.imports.mjs"), adapted);
     writeFileSync(join(dir, "module.wasm"), artifact.binary);
