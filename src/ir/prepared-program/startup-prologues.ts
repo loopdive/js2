@@ -8,7 +8,14 @@
 import type { ts } from "../../ts-api.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import { createsFunctionObjects, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
+import type { BuildIrUnitInventoryOptions } from "../identity.js";
 import { sourceOwnsModuleInitUnit } from "../modules/module-init.js";
+
+type EvaluatedClass = BuildIrUnitInventoryOptions["evaluatedClass"];
+
+/** Whether `source` owns an initializer for code of its own: a statement, or a class that must be evaluated. */
+const runsCode = (source: ts.SourceFile, evaluatedClass: EvaluatedClass): boolean =>
+  sourceOwnsModuleInitUnit(source) || evaluatedClass?.(source) !== undefined;
 
 /**
  * The startup sources without top-level code, where the target can run a prologue: it has function objects, and the
@@ -17,24 +24,26 @@ import { sourceOwnsModuleInitUnit } from "../modules/module-init.js";
 export const sourcesWithoutCode = (
   policy: RuntimeManifestPolicy,
   startupSources: readonly ts.SourceFile[],
+  evaluatedClass: EvaluatedClass,
 ): ReadonlySet<ts.SourceFile> =>
   new Set(
     createsFunctionObjects(policy) && policy.externIsUndefined?.probe === "native"
-      ? startupSources.filter((source) => !sourceOwnsModuleInitUnit(source))
+      ? startupSources.filter((source) => !runsCode(source, evaluatedClass))
       : [],
   );
 
 /**
- * The startup sources, in evaluation order, whose initializer has a prologue. One initializer installs the built-in
- * caller for the program: the first one that runs code, else the entry's.
+ * The startup sources, in evaluation order, whose initializer has a prologue. Every initializer installs the program's
+ * built-in caller, so one must exist: the first that runs code, else the entry's.
  */
 export function sourcesWithPrologue(
   contracts: Pick<ProgramDynamicContracts, "declarationValues" | "resolver">,
   startupSources: readonly ts.SourceFile[],
   entry: ts.SourceFile,
+  evaluatedClass: EvaluatedClass,
 ): ReadonlySet<ts.SourceFile> {
   const sources = new Set(contracts.declarationValues.map((declaration) => declaration.getSourceFile()));
   if (contracts.resolver.realmBuiltinCaller?.() === true)
-    sources.add(startupSources.find(sourceOwnsModuleInitUnit) ?? entry);
+    sources.add(startupSources.find((source) => runsCode(source, evaluatedClass)) ?? entry);
   return sources;
 }

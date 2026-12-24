@@ -32,11 +32,7 @@ import type { PreparedIrProgramFailure } from "../program/prepared-contracts.js"
  */
 export function preparedSelectRefusal(
   inventory: IrUnitInventory,
-  program: ClassValueProgram & {
-    readonly scriptEntry?: ts.SourceFile;
-    /** The sources the per-source rules are asked of; absent: all. */
-    readonly asked?: ReadonlySet<ts.SourceFile>;
-  },
+  program: ClassValueProgram & { readonly scriptEntry?: ts.SourceFile },
 ): PreparedIrProgramFailure | undefined {
   const { identity } = program;
   const classFailure = (node: ts.ClassLikeDeclaration, refusal: ClassRefusal) => {
@@ -48,7 +44,6 @@ export function preparedSelectRefusal(
     if (unit.directFailure) return locatedFailure({ inventory, derivedUnits: [] }, unit.id, unit.directFailure);
   const moduleOf = programModuleOf(program.checker, [...identity.sourceFileBySourceId.values()]);
   for (const [sourceId, file] of identity.sourceFileBySourceId) {
-    if (program.asked?.has(file) === false) continue;
     // (#7499) GlobalDeclarationInstantiation precedes every evaluation of the Script, so this refusal comes first among
     // the per-source rules; the inventory's `directFailure` refusals above are reported before it.
     const restricted = restrictedGlobalLexicalName(file);

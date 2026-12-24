@@ -1305,6 +1305,7 @@ function sourceInventoryOptions(
   { sources, dependencies }: ReturnType<typeof programLiteralDynamicCode>,
   uninitialized: ReadonlySet<ts.SourceFile>,
 ): BuildIrUnitInventoryOptions & Required<Pick<BuildIrUnitInventoryOptions, "initializedWithoutCode">> {
+  const evaluatedClass = createsFunctionObjects(input.policy) ? classesEvaluatedAlone(input) : undefined;
   return {
     ...input.inventoryOptions,
     requestsModule: moduleRequests(input.checker),
@@ -1314,8 +1315,9 @@ function sourceInventoryOptions(
     initializedWithoutCode: sourcesWithoutCode(
       input.policy,
       input.sourceFiles.filter((file) => !sources.has(file) && !uninitialized.has(file)),
+      evaluatedClass,
     ),
-    evaluatedClass: createsFunctionObjects(input.policy) ? classesEvaluatedAlone(input) : undefined,
+    evaluatedClass,
     resolvedDependencies: librariesFirst(input.sourceFiles, [
       ...(input.inventoryOptions?.resolvedDependencies ?? []),
       ...dependencies,
@@ -1376,7 +1378,6 @@ function prepareInitializedSources(
     dynamicTexts: code.sources,
     carrierExports: input,
     scriptEntry: input.entrySourceGoal === "script" ? input.entrySource : undefined,
-    asked: uninitialized.size > 0 ? uninitialized : undefined, // the others were asked with the units they still have
   });
   if (refused) return refused;
   const sourceMapCatalog =
@@ -1422,7 +1423,12 @@ function prepareInitializedSources(
       moduleExports,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
-    const prologues = sourcesWithPrologue(dynamicContracts, startupSources, input.entrySource);
+    const prologues = sourcesWithPrologue(
+      dynamicContracts,
+      startupSources,
+      input.entrySource,
+      inventoryOptions.evaluatedClass,
+    );
     const idle = [...inventoryOptions.initializedWithoutCode].filter((source) => !prologues.has(source));
     if (idle.length > 0) return { kind: "idle-initializers", sources: idle };
     const moduleInitStatements = preparedModuleInitPopulations(identity, dynamicContracts.declarationValues);
