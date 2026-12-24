@@ -11,11 +11,13 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, irTypeIsBoolean, irVal, type IrClassShape, type IrType } from "../core/types.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { PROTOTYPE_SLOT, type ReferenceStorage, type SlotStorage } from "./sealed-shapes.js";
+import { F64, I32, PROTOTYPE_SLOT, type ReferenceStorage, type SlotStorage } from "./sealed-shapes.js";
 
-/** What a site's value is outside its slot: the slot's own type, or the dynamic value. */
-export const valueType = (storage: SlotStorage): IrType =>
-  storage.kind === "dynamic" || storage.kind === "reference" ? irDynamic() : storage.type;
+/** What a site's value is outside its slot: the slot's own type, a number for an int32, or the dynamic value. */
+export function valueType({ kind, type }: SlotStorage): IrType {
+  if (kind === "int32") return F64;
+  return kind === "dynamic" || kind === "reference" ? irDynamic() : type;
+}
 
 export const boxed = (builder: IrFunctionBuilder, value: IrValueId): IrValueId => {
   const type = builder.typeOf(value);
@@ -57,6 +59,7 @@ const agreeOnNull = (from: ReferenceStorage["absent"], to: ReferenceStorage["abs
 /** The site's value of a slot's content. */
 export function fromContent(builder: IrFunctionBuilder, content: IrValueId, storage: SlotStorage): IrValueId {
   if (storage.kind === "dynamic") return boxed(builder, content);
+  if (storage.kind === "int32") return builder.emitUnary("f64.convert_i32_s", content, F64);
   if (storage.kind !== "reference") return content;
   let known = references.get(builder);
   if (!known) references.set(builder, (known = new Map()));
@@ -83,6 +86,7 @@ export function intoContent(builder: IrFunctionBuilder, value: IrValueId, storag
     const dynamic = boxed(builder, value);
     return storage.type.kind === "dynamic" ? dynamic : builder.emitCoerceToExternref(dynamic);
   }
+  if (storage.kind === "int32") return builder.emitUnary("i32.trunc_sat_f64_s", unboxed(builder, value, F64), I32);
   if (storage.kind !== "reference") return unboxed(builder, value, storage.type);
   const { absent } = storage;
   const known = referenceOf(builder, value);
@@ -102,6 +106,8 @@ export function emptyContent(builder: IrFunctionBuilder, storage: SlotStorage): 
   switch (storage.kind) {
     case "f64":
       return builder.emitConst({ kind: "f64", value: 0 }, storage.type);
+    case "int32":
+      return builder.emitConst({ kind: "i32", value: 0 }, storage.type);
     case "boolean":
       return builder.emitConst({ kind: "bool", value: false }, storage.type);
     case "string":
@@ -136,8 +142,6 @@ function isUndefinedInstance(builder: IrFunctionBuilder, content: IrValueId, sto
   const instance = builder.emitFrameHeld(content, { kind: "class", shape });
   return builder.emitRefIsNull(builder.emitClassGet(instance, PROTOTYPE_SLOT, NO_PROTOTYPE));
 }
-
-const I32 = irVal({ kind: "i32" });
 
 /** Whether the value is null or undefined, where it is known as a reference. */
 export function knownNullish(builder: IrFunctionBuilder, value: IrValueId): IrValueId | undefined {

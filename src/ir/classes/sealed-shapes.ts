@@ -24,7 +24,8 @@ import type { SealedConstructor } from "./sealed-facts.js";
 export const PROTOTYPE_SLOT = "[[Prototype]]";
 export const slotOf = (key: string): string => `.${key}`;
 
-const F64 = irVal({ kind: "f64" });
+export const F64 = irVal({ kind: "f64" });
+export const I32 = irVal({ kind: "i32" });
 export const BOOLEAN = irVal({ kind: "i32", boolean: true });
 /** A dynamic value inside a struct: the carrier, because a struct's type outlives the legalization. */
 const CARRIER = irVal({ kind: "externref" });
@@ -44,7 +45,7 @@ export interface ReferenceStorage {
 
 /** How a slot, a parameter or a result holds its values. */
 export type SlotStorage =
-  | { readonly kind: "f64" | "boolean" | "string" | "dynamic"; readonly type: IrType }
+  | { readonly kind: "f64" | "int32" | "boolean" | "string" | "dynamic"; readonly type: IrType }
   | ReferenceStorage;
 
 export interface SealedSlot {
@@ -102,7 +103,8 @@ function storageOf(type: FieldType, targets: ReadonlyMap<SealedLayout, () => Sea
       };
   }
   if (type.nullable === "never") {
-    if (type.kind === "number" || type.kind === "int32") return { kind: "f64", type: F64 };
+    if (type.kind === "number") return { kind: "f64", type: F64 };
+    if (type.kind === "int32") return { kind: "int32", type: I32 };
     if (type.kind === "boolean") return { kind: "boolean", type: BOOLEAN };
     if (type.kind === "string") return { kind: "string", type: { kind: "string" } };
   }
