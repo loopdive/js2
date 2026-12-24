@@ -18,7 +18,7 @@ import { createIndexOrThrow, type ObjectStaticBuilders } from "./dynamic-object-
 import { constructAnyOr } from "./dynamic-proxy-invocation.js";
 import { callbackCall, namedKey, operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { sharesConverting } from "./dynamic-value-kinds.js";
+import { sharesConverting, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 import { ARRAY_FROM_HELPER } from "./to-primitive-variants.js";
 import { sharedCall } from "./shared-function-family.js";
@@ -137,9 +137,14 @@ export function iterableOrArrayLike(
   arrayLike: (items: IrValueId) => Arm,
 ): Arm {
   if (items === undefined) return (r) => typeErrorAnswer(b, instr, "undefined is not iterable", r);
+  // Each branch that finds no method builds an arm of its own, with its own values.
+  const object =
+    (kind: CarrierKind): Arm =>
+    (r) =>
+      arrayLikeItems(b, instr, items, kind, what)(r);
   const search: Search = (opened, lacking) =>
     byIterableKind(b, instr, items, what, (kind) =>
-      iteratorMethodOf(b, instr, items, kind, what, opened, lacking(arrayLikeItems(b, instr, items, kind, what))),
+      iteratorMethodOf(b, instr, items, kind, what, opened, lacking(object(kind))),
     );
   return overIterable(b, instr, what, items, search, consumer, arrayLike);
 }
