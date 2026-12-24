@@ -65,3 +65,10 @@ Measured on #8489's code against this change, 2026-12-22.
   body in its place. A loop without a closure is unchanged (75 ms, 79 ms before, same bytes).
 - With the pull request that lets a generator's frame hold a cell (#8348) merged in, nine generator programs that share a
   cell across a `yield` print as node does.
+
+## Merge with main (2026-12-24)
+
+A review found a wrong answer in generators and async functions: `for (let i = 0; i < 9; i++) { yield () => { i = 9; }; }`
+went on after the write. The cell is made in the body and read once more before the update, but the frame's planner
+counted readers in the body alone and moved the cell into the closure's helper. `suspending-state-graph.ts` now names the
+values the update reads when it walks the body. Test rows with `yield` and `await` guard it.

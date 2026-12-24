@@ -84,6 +84,17 @@ agrees(
   "try { throw { x: 1, y: [2] }; } catch ({ x, y: [z] }) { const g = () => x + ',' + z; x = 5; z = 6; return g(); }",
   "const fs = []; for (const v of [1, 2]) { try { throw v; } catch (e) { fs.push(() => e++); } } return fs[0]() + ',' + fs[0]() + ',' + fs[1]();",
   "try { throw 1; } catch (e) { let g; try { throw 2; } catch (e) { g = () => { e += 10; return e; }; } return g() + ',' + g() + ',' + e; }",
+  "try { throw 1; } catch (e) { var e = 2; const g = () => e; return g(); }",
+  "let r; try { throw 1; } catch (e) { var e = 2; r = (() => e)(); } return e + ',' + r;",
+  "try { throw 1; } catch (e) { for (var e in { p: 1 }); const g = () => e; return g(); }",
+);
+
+agrees(
+  "a callback put in place of its call captures nothing, a closure beside it does",
+  "const w = [1, 2, 3]; let n = 0; w.forEach((x) => { n += x; }); return n;",
+  "const w = [1, 2, 3]; let n = 0; const g = () => n; w.forEach((x) => { n += x; }); return g();",
+  "const w = [1, 2, 3]; var n = 0; const g = () => n++; w.forEach((x) => { n += x; }); g(); return n;",
+  "const w = [1, 2, 3]; const fs = []; for (let i = 0; i < 3; i++) { w.forEach((x) => { i += x; }); fs.push(() => i); } return fs.length + ',' + fs[0]();",
 );
 
 agrees(
