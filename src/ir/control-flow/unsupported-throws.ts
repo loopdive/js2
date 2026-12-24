@@ -30,8 +30,8 @@ export interface UnsupportedCode extends Partial<SourcePlace> {
   readonly reason: string;
 }
 
-/** The place in the user's source of one in the compiled text, where the two differ. */
-export type LocatePlace = (place: SourcePlace) => SourcePlace;
+/** The place in the user's source of one in the compiled text, where the two differ; `{}` where it has none. */
+export type LocatePlace = (place: SourcePlace) => Partial<SourcePlace>;
 
 /** Every message starts with this, so a program or a person can tell it from an error of the program's own. */
 export const UNSUPPORTED_PREFIX = "Not supported by js2: ";
@@ -86,7 +86,7 @@ export class UnsupportedThrows extends AbortBodies {
     super();
   }
 
-  private placeOf(node: ts.Node): SourcePlace {
+  private placeOf(node: ts.Node): Partial<SourcePlace> {
     return this.located(placeOf(node));
   }
 

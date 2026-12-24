@@ -107,7 +107,7 @@ describe("#8980 compile(source, { ir: true })", () => {
   });
 
   it.each(["standalone", "linear"] as const)(
-    "(#9021) unsupported code throws at its place in the TypeScript source: %s",
+    "(#9057) unsupported code throws at its place in the TypeScript source: %s",
     async (target) => {
       const source = `interface Options { fast: boolean }
 
@@ -128,6 +128,20 @@ export function caught(): string {
     },
     60_000,
   );
+
+  it("(#9057) names the IR path where a gap in its runtime still stops the program", async () => {
+    const source =
+      "export function gap(): string { const p: any = new Proxy({ a: 1 }, {}); return p.a + JSON.stringify(p); }";
+    const api = await load(await compile(source, { ir: true }));
+    expect(() => api.gap!()).toThrow("the IR path cannot compile yet");
+  });
+
+  it("(#9057) keeps the generated bridge out of the message", async () => {
+    const source =
+      "export function text(x: any): string { return String(x) + JSON.stringify(x); }\nexport const day = new Date(0);";
+    const api = await load(await compile(source, { ir: true }));
+    expect(() => api.text!(new Date(0))).toThrow(/^Not supported by js2: (?!.*__js2b)/);
+  });
 
   it("reports TypeScript errors at their place", async () => {
     const result = await compile('\nexport function f(): number { const x: number = "a"; return x; }', { ir: true });

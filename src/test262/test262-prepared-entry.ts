@@ -827,7 +827,7 @@ export async function compile(
   const file = captured.fileName ?? "input.ts";
   return present({ [file]: source }, file, captured, true, elide, unlowerableBodies);
 }
-/** `located`: the places in the user's source for the errors and the list of `unsupportedCode`; options are data only. */
+/** `located`: the user's places in what `unsupportedCode` throws and lists. No option, because options are data only. */
 export async function compileMulti(
   files: Record<string, string>,
   entryFile: string,

@@ -45,6 +45,7 @@ and call host APIs from the compiled code, stay on 0.71.0 or use the branch
   [`docs/cli.md`](docs/cli.md) lists what it does not do yet.
 - **Code that path cannot compile throws a clear error** with the reason and the
   place in your source when it is reached, and the compile lists it as a warning.
+  [`docs/cli.md`](docs/cli.md) names the cases where the message does not arrive.
 
 ### Fixed: wrong results
 

@@ -49,6 +49,17 @@ Measured 2026-12-24. Module size with the option `ir: true`, before and after:
 | `map` and `join` over strings | 158,308 | 167,078 | 122,892 → 130,893 |
 | a small class | 50,603 | 54,041 | 38,541 → 40,850 |
 
+An independent review found that the gaps that still trap had lost their message and that the generated bridge file
+appeared in one; both are fixed. The warning no longer has a `code`: the report has a reason, not a code.
+
+## Left out
+
+- An `Error`, also the program's own, that leaves an exported function of numbers only reaches JavaScript as a
+  `WebAssembly.Exception`: those exports are callable without the bridge, so nothing there reads the error. Before, the
+  refused code was a `RuntimeError` without a reason. The same holds for the top level of a module, and for a getter that
+  throws while a result is copied out.
+- The column is that of the rewritten line where `export default` gets a name or `define` replaces one.
+
 ## Tests
 
-`tests/issue-8980-ir-option.test.ts`: the rows marked #9021.
+`tests/issue-8980-ir-option.test.ts`: the rows marked #9057.
