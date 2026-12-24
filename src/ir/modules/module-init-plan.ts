@@ -105,6 +105,8 @@ export interface BuildIrModuleInitPlanInput {
   /** (#8718) `IrModuleInitPlan.globalKeys` and `readsUnstoredGlobalKey`; absent: none. */
   readonly globalKeys?: readonly DeclaredGlobalKey[];
   readonly readsUnstoredGlobalKey?: boolean;
+  /** (#8855) The initializer has a prologue (`IrModuleInitPlan.prologue`). */
+  readonly prologue?: boolean;
   /** (#8679) `IrModuleInitPlan.globalNames`; absent: none. */
   readonly globalNames?: IrModuleInitPlan["globalNames"];
   /** (#8862) `IrModuleInitPlan.storesUndefined`. */
@@ -595,6 +597,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     liveSeeds: Object.freeze(liveSeeds),
     evaluations: Object.freeze(evaluations),
     ...(restrictedGlobalConflict ? { restrictedGlobalConflict: true as const } : {}),
+    ...(input.prologue ? { prologue: true as const } : {}),
     ...(input.storesUndefined ? { storesUndefined: true as const } : {}),
     ...(input.importable ? { importable: true as const } : {}),
   };

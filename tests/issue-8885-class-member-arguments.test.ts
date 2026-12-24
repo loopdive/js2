@@ -3,7 +3,7 @@
 // #8885 — a class method or accessor passes its arguments object on, as a constructor does. Class code is strict, so
 // no index aliases a parameter (§10.4.4.6).
 import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -72,9 +72,15 @@ it.each([
     var r = new R(4, 5, 6, 7);
     var out = r.cut(1, 3).join() + r.max(2, 9, 3);`,
   ],
+  [
+    "an arrow function names its member's arguments",
+    `class R {
+      constructor(p) { this.c = (() => count(arguments) + first(arguments))(); }
+      m(p) { p = 9; return (() => count(arguments) + ":" + first(arguments))(); }
+      static s() { return () => () => arguments.length; }
+      set x(v) { this.k = [1].map(() => arguments[0])[0]; }
+    }
+    var r = new R(3, 4); r.x = 6;
+    var out = [r.c, r.m(1, 2), R.s(1, 2, 3)()(), r.k].join();`,
+  ],
 ])("%s", (_, program) => agreesWithNode(`${KEPT}\n${program}`, true, runnerOptions(), freshRealmOut), 120_000);
-
-it("refuses an arrow function that names its method's arguments", async () => {
-  const program = `${KEPT} class R { m() { return (() => count(arguments))(); } } var out = new R().m(1);`;
-  expect(await refusal(program, runnerOptions())).toContain("class R has an `arguments` use");
-});

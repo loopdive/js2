@@ -1,7 +1,8 @@
 ---
 id: 7351
 title: "Standalone: converting the string \"-\" or \"+\" to a number traps instead of giving NaN"
-status: ready
+status: done
+completed: 2026-12-24
 sprint: current
 created: 2026-11-15
 updated: 2026-12-24
@@ -55,3 +56,10 @@ right on main.
 2. No test262 verdict regresses in any edition.
 3. JS-environment output is byte-identical unless the same routine serves
    that lane; if it does, say so in the PR and show the verdicts.
+
+## Result (2026-12-24)
+
+The shared routine (`src/runtime/wasmgc/values/string-number-bodies.ts`) returns NaN when nothing follows the sign. The probes of
+the plan answer as Node on the Prepared path, on WasmGC and linear memory (`tests/issue-8934-converted-boolean-as-position.test.ts`). The ordinary
+pipeline uses the same routine: `Number("-")` is NaN there too. Every program that converts text to a number grows by this check; the
+805 programs of `scripts/prepared-byte-identity.mts` have no other difference from main by the fixes of #7351, #8933 and #8934.
