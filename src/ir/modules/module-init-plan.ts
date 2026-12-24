@@ -102,6 +102,8 @@ export interface BuildIrModuleInitPlanInput {
   /** (#8718) `IrModuleInitPlan.globalKeys` and `readsUnstoredGlobalKey`; absent: none. */
   readonly globalKeys?: readonly DeclaredGlobalKey[];
   readonly readsUnstoredGlobalKey?: boolean;
+  /** (#8679) `IrModuleInitPlan.globalNames`; absent: none. */
+  readonly globalNames?: IrModuleInitPlan["globalNames"];
   /** (#8862) `IrModuleInitPlan.storesUndefined`. */
   readonly storesUndefined?: boolean;
   /** (#7672, #8373) The `var` names a property the global object has before the Script runs, so it binds nothing. */
@@ -611,6 +613,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     gaps: Object.freeze(gaps),
     ...(input.globalKeys?.length ? { globalKeys: Object.freeze(input.globalKeys.map(frozen)) } : {}),
     ...(input.readsUnstoredGlobalKey ? { readsUnstoredGlobalKey: true as const } : {}),
+    ...(input.globalNames ? { globalNames: input.globalNames } : {}),
   });
   verifyIrModuleInitPlan(plan, sourceFile, (input.blockFunctions?.length ?? 0) > 0);
   return plan;

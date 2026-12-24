@@ -61,6 +61,8 @@ import {
   foldsBuiltinMember,
   mayReadComputedKey,
   pristineBuiltinGlobal,
+  programGlobalNames,
+  type GlobalNamesByKey,
   readsGlobalThisObject,
   scriptVarOfRealmGlobal,
   unchangedGlobalMember,
@@ -563,19 +565,32 @@ export interface DynamicSourceInput {
 }
 
 /**
- * (#8551) Whether a program reads the global object by a key it does not spell (`globalThis[name]`), and that object
- * holds each built-in under its name: every property a Script's declarations give it is known, and none is the realm's.
+ * The built-ins a read of the global object may answer: (#8551) all where the program reads it by a key it does not
+ * spell (`globalThis[name]`), and that object holds each built-in under its name: every property a Script's declarations
+ * give it is known, and none is the realm's; (#8679) else those it spells beside the object.
  */
-const readsGlobalNames = (
+const readableGlobalNames = (
   startupSources: readonly ts.SourceFile[],
   sourceFiles: readonly ts.SourceFile[],
   sourceGoal: SourceGoalPlan,
   vars: ReturnType<typeof scriptVarProperties> | undefined,
   { isPristineGlobal }: RealmGlobals,
-): boolean =>
+  { stored }: GlobalNamesByKey,
+): "all" | ReadonlySet<string> =>
   sourceFiles.some((file) => sourceComputedGlobalReads(file).some(isPristineGlobal)) &&
   (startupSources.every((file) => sourceGoal(file) === "module") ||
-    (vars !== undefined && sourceGoal(vars.source) === "script" && leavesRealmGlobals(vars.source)));
+    (vars !== undefined && sourceGoal(vars.source) === "script" && leavesRealmGlobals(vars.source)))
+    ? "all"
+    : stored;
+
+/** The global names the program's literal evals publish. */
+const publishedNames = ({ publishingEvalSources }: LiteralDynamicCodeSites): ReadonlySet<string> =>
+  new Set([...(publishingEvalSources?.values() ?? [])].flatMap((names) => [...names]));
+
+/** Whether literal dynamic code makes a function value: a `Function` site, or an eval publishing a declaration. */
+const makesLiteralCodeFunctions = ({ functionSites, publishingEvalSources }: LiteralDynamicCodeSites): boolean =>
+  functionSites.size > 0 ||
+  [...(publishingEvalSources?.keys() ?? [])].some((file) => file.statements.some(ts.isFunctionDeclaration));
 
 /**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
@@ -661,11 +676,10 @@ export function programDynamicContracts(
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
   const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
   const { globals, isolatedSymbolBinding } = absent;
+  const globalNames = programGlobalNames(checker, sourceFiles);
   const conversions = programConversions(checker, sourceFiles, globals.isPristineGlobal);
   const topLevelThis = planTopLevelThis(sourceGoal);
-  const evalGlobalNames = new Set(
-    [...(literalCode.publishingEvalSources?.values() ?? [])].flatMap((names) => [...names]),
-  );
+  const evalGlobalNames = publishedNames(literalCode);
   const propertyVars = ownsGlobalObject
     ? scriptVarProperties(
         checker,
@@ -710,18 +724,14 @@ export function programDynamicContracts(
     holdsFunctionValues:
       declarationValues.some((declaration) => !ts.isExportAssignment(declaration)) ||
       blockFunctions.length > 0 ||
-      (functionObjects &&
-        (literalCode.functionSites.size > 0 ||
-          [...(literalCode.publishingEvalSources?.keys() ?? [])].some((file) =>
-            file.statements.some(ts.isFunctionDeclaration),
-          ))),
+      (functionObjects && makesLiteralCodeFunctions(literalCode)),
     topLevelThis,
     resolvesScriptVar: propertyVars?.resolves,
     lane: {
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
-      globalNames: readsGlobalNames(startupSources, sourceFiles, sourceGoal, propertyVars, globals),
+      globalNames: readableGlobalNames(startupSources, sourceFiles, sourceGoal, propertyVars, globals, globalNames),
       inPlaceFunctions: (holdsBigInts) => provenanceOf(holdsBigInts).numberVectors.isInPlace,
       ...memberOwnersOf(checker),
       moduleNamespaces: declarationValues.some(ts.isSourceFile),
@@ -759,6 +769,7 @@ export function programDynamicContracts(
     own,
     repeatedGlobals,
     propertyVars ? [] : libraryGlobals(sourceFiles),
+    globalNames,
   );
   let program: LegalizationProgram | undefined;
   const legalizationProgram = (): LegalizationProgram =>
@@ -781,7 +792,12 @@ export function programDynamicContracts(
     evalGlobalNames,
     bindingHomes: { ...provenance.bindingHomes, repeatedGlobals },
     scriptVarProperties: propertyVars,
-    globalKeyPlan: globalKeyPlans(nativeDynamicLane(policy) ? startupSources : [], sourceGoal, propertyVars),
+    globalKeyPlan: globalKeyPlans(
+      nativeDynamicLane(policy) ? startupSources : [],
+      sourceGoal,
+      propertyVars,
+      globalNames,
+    ),
     repeatsGlobal: (node) => repeatedGlobals.has(node) || propertyVars?.libraryVars.has(node) === true,
     declaresGlobalProperty: (node) => propertyVars?.owns(node) === true || repeatedGlobals.has(node),
     declarationValues,
@@ -839,8 +855,7 @@ export function programDynamicContracts(
           mayAnswerBigInt: provenance.mayAnswerBigInt,
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
-          realmBuiltinCaller: () =>
-            builtinCaller && startupSources.some((file) => identity.moduleInitUnitIdBySourceFile.has(file)),
+          realmBuiltinCaller: () => builtinCaller,
           realmJobs: () => builtinCaller && objects.realmFamilies.has("promise"),
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
@@ -1128,7 +1143,8 @@ function landsInCarrier(
 /**
  * Refuses by the name of a script `var` that binds a global of the realm: (#7354 G1) a bare one the realm serves, which
  * the top level owns, or (#8718) the early read of any, which its function owns. (#8373) And a `var` of a name in
- * `unbacked`, the libraries' globals where no script variable is a property.
+ * `unbacked`, the libraries' globals where no script variable is a property, (#8679) or of a built-in the global object
+ * stores for a key: the `var`'s home and the property are one binding, unless the `var` leaves a value no code writes.
  */
 function varOfRealmGlobalRefusal(
   startupSources: readonly ts.SourceFile[],
@@ -1136,12 +1152,17 @@ function varOfRealmGlobalRefusal(
   sources: readonly ts.SourceFile[],
   repeated: RepeatedGlobals,
   unbacked: readonly string[],
+  { stored, live }: GlobalNamesByKey,
 ): (...unit: Parameters<ReturnType<typeof earlyGlobalVarReads>>) => void {
   const scripts = startupSources.filter((source) => goalOf(source) !== "module");
   const earlyRead = earlyGlobalVarReads(scripts, sources, repeated);
-  const libraryVar = scripts.flatMap(scriptVarEntries).find(({ name }) => unbacked.includes(name.text));
+  const bindsStored = ({ text, parent }: ts.Identifier): boolean =>
+    stored.has(text) && (live.has(text) || !repeated.has(parent));
+  const propertyVar = scripts
+    .flatMap(scriptVarEntries)
+    .find(({ name }) => unbacked.includes(name.text) || bindsStored(name));
   return (declaration, aborted) => {
-    const bare = declaration ? undefined : (scriptVarOfRealmGlobal(sources, repeated) ?? libraryVar)?.name;
+    const bare = declaration ? undefined : (scriptVarOfRealmGlobal(sources, repeated) ?? propertyVar)?.name;
     const name = bare ?? earlyRead(declaration, aborted);
     if (!name) return;
     const text = name.getText();

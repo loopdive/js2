@@ -43,7 +43,7 @@ export interface GlobalObjectOperands {
   readonly keys: number;
   /** {@link buildGlobalKeyStateDefinition}. */
   readonly keyState: FuncHandle;
-  /** (#8551) Whether its storage holds the built-ins by name (`GlobalObjectKeys.holdsNames`). */
+  /** (#8551, #8679) Whether its storage holds a built-in no write may replace. */
   readonly holdsNames: boolean;
 }
 type TableOperands = ArgumentVectorTypes & { readonly globalObject?: GlobalObjectOperands };
