@@ -4,6 +4,7 @@
 // that reach its names, properties, parameters and results. It starts from the types the compiler proves and trusts no
 // annotation, so a binding it gives `number | string` never holds anything else. The file counts as the whole program.
 import type ts from "typescript";
+import { identifierValueSymbol } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { Evaluation } from "./evaluation.js";
@@ -18,6 +19,8 @@ export interface KnownTypes {
   expression(node: ts.Expression): Known;
   /** What a name is bound to, or what a function returns. */
   declared(node: Solved): Known;
+  /** The initializer that gives the variable the only value it ever gets. A read before it finds undefined. */
+  onlyValue(name: ts.Identifier): ts.Expression | undefined;
 }
 
 export interface Assumptions {
@@ -104,6 +107,13 @@ export function knownTypesWhile(
         return isBinding(node) ? names.declared(node) : undefined;
       };
       return join(...flow.contexts.each(node, declared).map((known) => known ?? NONE));
+    },
+    onlyValue(name) {
+      const symbol = identifierValueSymbol(checker, name);
+      const declaration = symbol?.valueDeclaration;
+      return declaration && api.isVariableDeclaration(declaration) && names.isWrittenOnce(symbol)
+        ? declaration.initializer
+        : undefined;
     },
   };
 }

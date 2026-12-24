@@ -138,6 +138,23 @@ describe("#9099 values of sealed instances in their own types", { timeout: 120_0
     );
   });
 
+  it("reads a constant var as its number only where every read finds it", async () => {
+    await check(
+      `var A = 4, B = ~A, C = A | 2, Z = -0, F = 0.5, G = A * F - 1, S = 1 << 31, SELF = SELF | 1, T = "4", U = A + T;
+      if (A > 3) { var D = 7; } if (A > 5) { var E = 8; }
+      function f() { return LATE; } var early = f(); var LATE = 3;
+      var ONCE = 1; function P(v) { this.v = v; ONCE++; } P.prototype.get = function (A) { return [A, B, C, 1 / Z, F, G, S, SELF, T, U, D, E, early, f(), ONCE].join(); };
+      P.prototype.bits = function () { return [this.v & A, this.v | C, this.v ^ B, this.v < A, this.v == A, this.v % A, this.v / Z, A === 4, typeof A, "" + A, -A, !Z].join(); };
+      function test() { var p = new P(6); return p.get(9) + " " + p.bits() + " " + [this.A, this["B"]].join(); }`,
+      ["P"],
+    );
+    await check(
+      `var A = 4, B = 5; function P(v) { this.v = v; } P.prototype.get = function () { return this.v + A + B; };
+      function test() { var p = new P(6), s = p.get(); this.A = 10; s += "," + p.get(); B++; return s + "," + p.get(); }`,
+      ["P"],
+    );
+  });
+
   it("answers the same without structs", async () => {
     const source = `${LINK} function test() { var a = new L(1), b = new L(2.5); a.set(b); a.next = null; return a.sum() + b.sum(); }`;
     expect((await run(source, "none")).answer).toBe((await run(source)).answer);

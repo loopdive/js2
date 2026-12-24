@@ -2687,6 +2687,14 @@
       "nextBoundary": "The calls with one known function (#9045), from the object flow; moves with sealed-facts.ts."
     },
     {
+      "path": "src/ir/classes/constant-vars.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9099",
+      "nextBoundary": "The typed bodies and entries of sealed programs (#9099); moves with sealed-instances.ts."
+    },
+    {
       "path": "src/ir/classes/sealed-calls.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
