@@ -5,10 +5,8 @@
  */
 import type { NativeStringLayout } from "../../../runtime/wasmgc/values/string-layouts.js";
 import {
-  F64,
   I32,
   INT32,
-  libraryResults,
   TEXT_BUFFER,
   type LibraryCallee,
   type LibraryEntry,
@@ -38,18 +36,21 @@ export type LowerLibraryFunction = (
   textBuffer: () => number,
 ) => NeutralFunction;
 
-const strings = ({ kernel }: NativeSourceObjectDependencies, tx: PhysicalModuleReservations): NativeStringLayout =>
-  nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
+/** The layout of the module's strings. */
+export const stringsOf = (
+  { kernel }: NativeSourceObjectDependencies,
+  tx: PhysicalModuleReservations,
+): NativeStringLayout => nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
 
 const signatureOf =
   (fn: LibrarySignature) => (dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) => {
     const physical = (type: LibraryType): ValType => {
       if (type.kind === INT32.kind) return I32;
       return type.kind === TEXT_BUFFER.kind
-        ? { kind: "ref", typeIdx: strings(dependencies, tx).nativeStrDataTypeIdx }
+        ? { kind: "ref", typeIdx: stringsOf(dependencies, tx).nativeStrDataTypeIdx }
         : type;
     };
-    return { params: fn.params.map(physical), results: libraryResults(fn).map(physical) };
+    return { params: fn.params.map(physical), results: fn.result === null ? [] : [physical(fn.result)] };
   };
 
 /** What each operation does with its operands on the stack. */
@@ -86,10 +87,10 @@ const bodyOf =
       }
       // No function has a negative handle.
       const handle = -1 - fn.callees.indexOf(operation);
-      operations.set(handle, TEXT_OPERATIONS[operation.operation](strings(dependencies, tx)));
+      operations.set(handle, TEXT_OPERATIONS[operation.operation](stringsOf(dependencies, tx)));
       return handle;
     };
-    const { locals, body } = lower(fn, calleeHandle, () => strings(dependencies, tx).nativeStrDataTypeIdx);
+    const { locals, body } = lower(fn, calleeHandle, () => stringsOf(dependencies, tx).nativeStrDataTypeIdx);
     const inPlace = (instrs: readonly NeutralInstr[]): NeutralInstr[] =>
       instrs.flatMap(
         (instr) => (instr.op === "call" && operations.get(instr.funcIdx)) || rewriteChildren(instr, inPlace),
@@ -115,7 +116,7 @@ export function libraryHelper(fn: LibraryFunction): NativeSourceObjectOwnHelper 
 }
 
 export const libraryRow = (fn: LibraryEntry): NativeSourceObjectRow => ({
-  signature: { params: fn.params, results: [fn.result ?? F64] },
+  signature: { params: fn.params, results: [fn.result] },
   own: calledFunctions(fn).map(libraryHelper),
   body: (dependencies, tx, _helpers, own, lower) => bodyOf(fn)(dependencies, tx, own, lower),
 });

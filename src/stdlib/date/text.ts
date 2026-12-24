@@ -5,10 +5,9 @@
  */
 import { DATE_MONTH_ABBR, DATE_WEEKDAY_ABBR } from "../../shared/contracts/date-components.js";
 import { F64, INT32, TEXT, TEXT_BUFFER, type LibraryEntry, type LibraryFunction } from "../library-function.js";
-import { TEXT_DIGITS, TEXT_FOUR_DIGITS, TEXT_NEW, TEXT_OF, TEXT_SET } from "../text.js";
+import { code, TEXT_DIGITS, TEXT_FOUR_DIGITS, TEXT_NEW, TEXT_OF, TEXT_SET, TEXT_TWO_DIGITS } from "../text.js";
 import { CIVIL_DATE } from "./calendar.js";
 
-const code = (text: string): number => text.charCodeAt(0);
 /** Four ASCII characters as the int32 `Date_fourUnits` writes. */
 const four = (text: string): number => [...text].reduce((word, unit) => word * 128 + code(unit), 0);
 /** The source that sets `word` to the name `index` selects, `first` the first one, with the space that follows it. */
@@ -40,12 +39,10 @@ const PAIR: LibraryFunction = {
   name: "Date_pair",
   params: [TEXT_BUFFER, INT32, INT32, INT32],
   result: null,
-  callees: [TEXT_SET],
+  callees: [TEXT_SET, TEXT_TWO_DIGITS],
   source: `
 export function Date_pair(text: unknown, start: number, value: number, unit: number): void {
-  const tens = (value / 10) | 0;
-  Text_set(text, start, tens + ${code("0")});
-  Text_set(text, start + 1, value - tens * 10 + ${code("0")});
+  Text_twoDigits(text, start, value);
   Text_set(text, start + 2, unit);
 }
 `,
@@ -76,7 +73,7 @@ export const DATE_TEXT: LibraryFunction = {
   name: "Date_text",
   params: [F64],
   result: TEXT,
-  callees: [CIVIL_DATE, CLOCK, FOUR_UNITS, PAIR, TEXT_DIGITS, TEXT_FOUR_DIGITS, TEXT_NEW, TEXT_OF, TEXT_SET],
+  callees: [CIVIL_DATE, CLOCK, FOUR_UNITS, PAIR, TEXT_DIGITS, TEXT_NEW, TEXT_OF, TEXT_SET],
   source: `
 export function Date_text(time: number) {
   const text = Text_new(${LONGEST});
@@ -97,7 +94,7 @@ export function Date_text(time: number) {
   const size = Math.abs(year) | 0;
   let at = Text_digits(text, year < 0 ? 12 : 11, size, size < 10000 ? 4 : size < 100000 ? 5 : 6) | 0;
   Text_set(text, at, ${code(" ")});
-  Date_clock(text, at + 1, ((time - days * 86400000) | 0) / 1000, 0);
+  Date_clock(text, at + 1, (((time - days * 86400000) | 0) / 1000) | 0, 0);
   at = (at + 9) | 0;
 ${[...ZONE].map((unit, i) => `  Text_set(text, at + ${i}, ${code(unit)});`).join("\n")}
   return Text_of(at + ${ZONE.length}, 0, text);
@@ -107,17 +104,18 @@ ${[...ZONE].map((unit, i) => `  Text_set(text, at + ${i}, ${code(unit)});`).join
 
 const ISO_LONGEST = "+YYYYYY-MM-DDTHH:mm:ss.sssZ".length;
 
-/** `YYYY-MM-DDTHH:mm:ss.sssZ` of the fields in `Date.UTC`'s order, with a sign and six digits for a year outside 0 to 9999. */
+/** `YYYY-MM-DDTHH:mm:ss.sssZ`, with a sign and six digits for a year outside 0 to 9999. */
 export const DATE_ISO_TEXT: LibraryEntry = {
   name: "Date_isoText",
-  params: [F64, F64, F64, F64, F64, F64, F64],
+  params: [F64],
   result: TEXT,
-  callees: [CLOCK, PAIR, TEXT_DIGITS, TEXT_FOUR_DIGITS, TEXT_NEW, TEXT_OF, TEXT_SET],
+  callees: [CIVIL_DATE, CLOCK, PAIR, TEXT_DIGITS, TEXT_FOUR_DIGITS, TEXT_NEW, TEXT_OF, TEXT_SET],
   source: `
-export function Date_isoText(
-  year: number, month: number, date: number, hours: number, minutes: number, seconds: number, ms: number
-) {
+export function Date_isoText(time: number) {
   const text = Text_new(${ISO_LONGEST});
+  const days = Math.floor(time / 86400000);
+  const civil = Date_civilDate(days) | 0;
+  const year = civil >> 9;
   let at = 0;
   if (year >= 0 && year < 10000) at = Text_fourDigits(text, 0, year) | 0;
   else {
@@ -125,10 +123,12 @@ export function Date_isoText(
     at = Text_digits(text, 1, Math.abs(year), 6) | 0;
   }
   Text_set(text, at, ${code("-")});
-  Date_pair(text, at + 1, month + 1, ${code("-")});
-  Date_pair(text, at + 4, date, ${code("T")});
-  Date_clock(text, at + 7, (hours * 60 + minutes) * 60 + seconds, ${code(".")});
-  Text_digits(text, at + 16, ms, 3);
+  Date_pair(text, at + 1, (civil >> 5) & 15, ${code("-")});
+  Date_pair(text, at + 4, civil & 31, ${code("T")});
+  const ms = (time - days * 86400000) | 0;
+  const seconds = (ms / 1000) | 0;
+  Date_clock(text, at + 7, seconds, ${code(".")});
+  Text_digits(text, at + 16, ms - seconds * 1000, 3);
   Text_set(text, at + 19, ${code("Z")});
   return Text_of(at + 20, 0, text);
 }

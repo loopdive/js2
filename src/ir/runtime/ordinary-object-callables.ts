@@ -126,12 +126,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8297) ToDateString of a time value (Date.prototype.toString's string), and Date.parse's time value of a string.
   "js.object.date-to-string": declaration("js.object.date-to-string", [FLAGS], [EXTERNAL]),
   "js.object.date-parse": declaration("js.object.date-parse", [EXTERNAL], [FLAGS]),
-  // (#8713) The ISO text of a valid time's fields, in `Date.UTC`'s argument order.
-  "js.object.date-iso-string": declaration(
-    "js.object.date-iso-string",
-    DATE_UTC_DEFAULTS.map(() => FLAGS),
-    [EXTERNAL],
-  ),
+  // (#8713) The ISO text of a valid time value.
+  "js.object.date-iso-string": declaration("js.object.date-iso-string", [FLAGS], [EXTERNAL]),
   // (#7932) The buffer family. `to-index` is ToIndex of a Number (§7.1.22), the RangeError included. A view is created
   // to its buffer's end from a checked offset, then narrowed by `data-view-length`; `data-view-get` / `-set` take the
   // view, a checked index, (the value,) ToBoolean of littleEndian and the element type's position in

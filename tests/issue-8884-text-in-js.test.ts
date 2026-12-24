@@ -10,6 +10,7 @@ import { forwardInt32Words } from "../src/ir/passes/forward-int32-words.js";
 import { libraryWords } from "../src/ir/passes/library-words.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { lowerLibraryFunction } from "../src/ir/self-hosted-ir.js";
+import { F64 as NUMBER, INT32 } from "../src/stdlib/library-function.js";
 import { TEXT_DIGITS, TEXT_FOUR_DIGITS } from "../src/stdlib/text.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -68,7 +69,7 @@ var out = shown.join() + h;`),
 
 const ids = createTestIrFunctionIdentityFactory("library-words");
 const F64 = irVal({ kind: "f64" });
-const OR_ZERO_RESULT = { params: [true, true], result: true, callees: new Map() };
+const ALL_WORDS = { params: [true, true], result: true, callees: new Map() };
 
 /** The operations left of `(a, b) -> number`, whose operands and result are words, after `build`. */
 function operations(build: (b: IrFunctionBuilder, x: IrValueId, y: IrValueId) => IrValueId): string[] {
@@ -76,7 +77,7 @@ function operations(build: (b: IrFunctionBuilder, x: IrValueId, y: IrValueId) =>
   const [x, y] = [b.addParam("x", F64), b.addParam("y", F64)];
   b.openBlock();
   b.terminate({ kind: "return", values: [build(b, x, y)] });
-  const after = libraryWords(b.finish(), OR_ZERO_RESULT);
+  const after = libraryWords(b.finish(), ALL_WORDS);
   expect(verifyIrFunction(after)).toEqual([]);
   expect([after.params.map(({ type }) => type), after.resultTypes]).toEqual([
     [irVal({ kind: "i32" }), irVal({ kind: "i32" })],
@@ -102,6 +103,18 @@ it("computes the word of a sum of products in i32, and truncates any other numbe
     "f64.floor",
     "i32.trunc_sat_f64_s",
   ]);
+});
+
+it("refuses an operator whose result is no int32", () => {
+  expect(() => operations((b, x, y) => b.emitBinary("js.shr_u", x, y, F64))).toThrow(">>> answers no int32");
+});
+
+it("refuses one name for a function over numbers and one over words", () => {
+  const source = "export function Test_next(x: number): number { return x + 1; }";
+  const next = (type: typeof INT32 | typeof NUMBER) =>
+    lowerLibraryFunction({ name: "Test_next", source, params: [type], result: type, callees: [] }, () => 0);
+  next(NUMBER);
+  expect(() => next(INT32)).toThrow("Test_next");
 });
 
 it.each([TEXT_DIGITS, TEXT_FOUR_DIGITS])("writes the digits of $name without a number in f64", (fn) => {

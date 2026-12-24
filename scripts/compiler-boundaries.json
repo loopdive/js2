@@ -454,7 +454,13 @@
     {
       "id": "native-runtime",
       "status": "active",
-      "roots": ["src/runtime/wasmgc", "src/stdlib/date", "src/stdlib/library-function.ts"],
+      "roots": [
+        "src/runtime/wasmgc",
+        "src/stdlib/date",
+        "src/stdlib/library-function.ts",
+        "src/stdlib/number",
+        "src/stdlib/text.ts"
+      ],
       "required": true,
       "entries": [
         "src/runtime/wasmgc/async/microtask-queue-bodies.ts",

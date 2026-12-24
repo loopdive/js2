@@ -37,7 +37,8 @@ A library function could only take and answer f64 numbers. Writing a text needs 
   `INT32` keeps its bytes. `forwardInt32Words` (#8851) and `narrowCounters` remove what is left.
 
 Users: `src/stdlib/number/exact-decimal.ts` and `src/stdlib/date/text.ts`. The civil date of a day number
-(`src/stdlib/date/calendar.ts`) answers one packed word, for the getters and the text alike.
+(`src/stdlib/date/calendar.ts`) answers one packed word, for the getters and both texts alike; `toISOString` hands over
+the time value instead of seven fields it reads one by one.
 
 Removed: `src/runtime/wasmgc/values/number-exact-decimal-body.ts`, `buildDateToString`, `buildDateIsoString`. What is
 left of `date-format-body.ts` and `date-iso-body.ts` serves only the frozen direct compiler (`src/codegen/`).
@@ -61,15 +62,15 @@ shared machine, in ns per call:
 | `toPrecision(50)` of 1e-200 | 13,059 | 2,483 | 1,276 |
 | `toExponential(8)` | 325 | 211 | 64 |
 | `Date.prototype.toString` | 250 | 239 | 544 |
-| `toISOString` | 188 | 185 | 409 |
+| `toISOString` | 188 | 150 | 409 |
 
 `toString` alone varies by 10 % from run to run in both versions; over all runs of the day the two are equal within 4 %.
 
 | program | before | after |
 | --- | ---: | ---: |
-| `toFixed` | 54,462 B | 56,160 B |
-| `toString` of a date | 73,120 B | 67,123 B |
-| `toISOString` | 75,122 B | 68,610 B |
+| `toFixed` | 54,462 B | 56,204 B |
+| `toString` of a date | 73,120 B | 67,625 B |
+| `toISOString` | 75,122 B | 68,079 B |
 
 After `wasm-opt -O3` and gzip the sizes are within 2 % of each other.
 
@@ -79,3 +80,9 @@ whole time range against V8, no difference; `tests/issue-8884-text-in-js.test.ts
 
 Style of a library function that wants i32: no `: number` on a local, `| 0` on initial values and steps, and
 `(a * b + c) | 0` instead of `Math.imul`.
+
+Adversarial review (fresh context, 2026-12-23): no wrong text in 1.6 million probes. Fixed: the cache of compiled
+functions told int32 and f64 signatures not apart, the contract of `INT32` was not written down and `>>>` not refused,
+a fraction passed as int32, an unused callee, three copies of a helper, the seven fields of `toISOString`, a third
+writer of two digits. Not taken: remembering the word of a sum for a second user in the pass (no source has one, and a
+word defined in one branch must not serve another), and inlining what is left for one caller in the frozen compiler.

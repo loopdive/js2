@@ -4,7 +4,11 @@ import type { TextOperation } from "./text.js";
 
 export const F64: ValType = { kind: "f64" };
 export const I32: ValType = { kind: "i32" };
-/** A number within int32 range: the source of a function sees a number, and its callers pass an i32. */
+/**
+ * An integer within int32 range: the source of a function sees a number, and its callers pass an i32. A function that
+ * takes, answers or passes one promises the range for every operand of its bitwise operators, too: `| 0` drops a
+ * fraction there and does not wrap, and `>>>` is refused (`src/ir/passes/library-words.ts`).
+ */
 export const INT32 = { kind: "int32" } as const;
 /** A finished text: a primitive string as the realm's rows carry it. */
 export const TEXT: ValType = { kind: "externref" };
@@ -17,12 +21,9 @@ export type LibraryType = ValType | typeof INT32 | typeof TEXT_BUFFER;
 export interface LibrarySignature {
   readonly name: string;
   readonly params: readonly LibraryType[];
-  /** What it answers, nothing for `null`; a number where it does not say. */
-  readonly result?: LibraryType | null;
+  /** What it answers, `null` for nothing. */
+  readonly result: LibraryType | null;
 }
-
-export const libraryResults = ({ result = F64 }: LibrarySignature): readonly LibraryType[] =>
-  result === null ? [] : [result];
 
 /** What the compiler reads: a function written in the dialect of the Math library (`math/index.ts`). */
 export interface LibrarySource extends LibrarySignature {
@@ -39,7 +40,7 @@ export interface LibraryFunction extends LibrarySource {
 /** A function a realm row serves: its operands and its answer are values of the module. */
 export interface LibraryEntry extends LibraryFunction {
   readonly params: readonly ValType[];
-  readonly result?: ValType;
+  readonly result: ValType;
 }
 
 /** What a library function calls: another one, or an operation on a text that the backend writes. */

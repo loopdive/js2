@@ -17,9 +17,8 @@ import type { DateContract } from "../../../shared/contracts/date-components.js"
 import { DATE_COMPONENT, DATE_UTC } from "../../../stdlib/date/calendar.js";
 import { DATE_ISO_TEXT, DATE_TEXT } from "../../../stdlib/date/text.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
-import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { heldPrototype, nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
-import { libraryHelper, libraryRow } from "./native-library-rows.js";
+import { libraryHelper, libraryRow, stringsOf } from "./native-library-rows.js";
 import { firstSlot } from "./native-slot-carriers.js";
 import type {
   NativeSourceObjectDependencies,
@@ -36,8 +35,6 @@ function carrier({ date }: NativeSourceObjectDependencies, tx: PhysicalModuleRes
   if (!date) throw new Error("native realm dates: missing Date storage");
   return tx.physicalIndex(date);
 }
-const strings = ({ kernel }: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) =>
-  nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
 
 const DAYS_FROM_CIVIL: NativeSourceObjectOwnHelper = {
   name: "days-from-civil",
@@ -92,6 +89,6 @@ export const DATE_ROWS: Readonly<Record<DateContract, NativeSourceObjectRow>> = 
     signature: { params: [EXT], results: [F64] },
     own: [DAYS_FROM_CIVIL],
     body: (dependencies, tx, _helpers, [daysFromCivil]) =>
-      buildDateParse(strings(dependencies, tx), dependencies.flatten.flatten.handle, daysFromCivil!),
+      buildDateParse(stringsOf(dependencies, tx), dependencies.flatten.flatten.handle, daysFromCivil!),
   },
 };

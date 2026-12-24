@@ -10,7 +10,7 @@
  */
 import { NUMBER_FORMAT_MODE } from "../../runtime/contracts/native-realm-catalog.js";
 import { F64, INT32, TEXT, TEXT_BUFFER, type LibraryEntry, type LibraryFunction } from "../library-function.js";
-import { TEXT_COPY, TEXT_DIGITS, TEXT_FOUR_DIGITS, TEXT_GET, TEXT_NEW, TEXT_OF, TEXT_SET } from "../text.js";
+import { code, TEXT_COPY, TEXT_DIGITS, TEXT_FOUR_DIGITS, TEXT_GET, TEXT_NEW, TEXT_OF, TEXT_SET } from "../text.js";
 
 /** The groups of the largest double, and more than the 68 limbs of the smallest one's fraction. */
 const LIMBS = 78;
@@ -21,8 +21,6 @@ const WORK = DIGITS + 6 * 4 + 100 + 4;
 
 /** Where `Number_exactDecimal` finds the digit that decides the rounding: `digits` after the point or the first digit. */
 const ROUNDING_SLOT = "(((isFixed ? point : start) + places) | 0)";
-
-const code = (text: string): number => text.charCodeAt(0);
 
 /** The number of decimal digits of the integer `value`, 0 to 9999, at least 1. */
 const DIGIT_COUNT: LibraryFunction = {

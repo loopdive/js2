@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { LibraryWords, WordSignature } from "../../frontend/builtins/contracts.js";
 import {
   asValueId,
   forEachInstrDeep,
@@ -19,17 +20,6 @@ const F64 = irVal({ kind: "f64" });
 const I32 = irVal({ kind: "i32" });
 const isNumber = (type: IrType): boolean => asVal(type)?.kind === "f64";
 
-/** Which numbers of a function are int32 and passed as words, where its source sees f64. */
-export interface WordSignature {
-  readonly params: readonly boolean[];
-  readonly result: boolean;
-}
-
-/** The word signature of a library function and of each function it calls, by name. */
-export interface LibraryWords extends WordSignature {
-  readonly callees: ReadonlyMap<string, WordSignature>;
-}
-
 /** The operators that compute the word of their f64 result from the words of its operands, all within int32 range. */
 const WORD_ARITHMETIC: Partial<Record<IrBinop, IrBinop>> = {
   "f64.add": "i32.add",
@@ -38,10 +28,10 @@ const WORD_ARITHMETIC: Partial<Record<IrBinop, IrBinop>> = {
 };
 
 /**
- * What a library function (`src/stdlib/`) promises about its int32 numbers, which no program does: those `words` names
- * are, so they are passed as words, and so is every operand of a bitwise operator, so it becomes a word without
- * ToInt32: by i32 arithmetic where it is a sum, a difference or a product of such numbers, else by one truncation.
- * `forwardInt32Words` then drops the conversions that meet.
+ * The source of a library function (`src/stdlib/`) promises what no program does: the numbers `words` names and every
+ * operand of a bitwise operator are within int32 range. This pass therefore passes the former as i32, and takes the
+ * word of an operand without ToInt32: by i32 arithmetic where it is a sum, a difference or a product of integers, else
+ * by one truncation. `forwardInt32Words` then drops the conversions that meet.
  */
 export function libraryWords(fn: IrFunction, words: LibraryWords): IrFunction {
   const definitionOf = new Map<IrValueId, IrInstr>();
@@ -106,6 +96,7 @@ export function libraryWords(fn: IrFunction, words: LibraryWords): IrFunction {
   };
   const operatorOverWords = (operation: IrInstrBinary): IrInstr[] => {
     const { lhs, rhs, result, resultType, site } = operation;
+    if (operation.op === "js.shr_u") throw new Error(`library function ${fn.name}: >>> answers no int32`);
     if (operation.op === "js.bitor" && constantOf(rhs) === 0 && numbers.has(lhs)) {
       if (!isNumber(resultType!)) return define(lhs, result!, site);
       const word = fresh();

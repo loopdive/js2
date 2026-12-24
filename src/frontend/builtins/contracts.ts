@@ -1,6 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrType } from "../../ir/core/types.js";
-import type { LibraryWords } from "../../ir/passes/library-words.js";
+
+/** Which numbers of a function are int32 and passed as words, where its source sees f64. */
+export interface WordSignature {
+  readonly params: readonly boolean[];
+  readonly result: boolean;
+}
+
+/** The word signature of a library function and of each function it calls, by name. */
+export interface LibraryWords extends WordSignature {
+  readonly callees: ReadonlyMap<string, WordSignature>;
+}
 
 /**
  * #3161 — a self-hosted builtin with an explicit typed signature. The

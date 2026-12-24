@@ -19,6 +19,7 @@ const over = (x: string, n: number): string => `Math.floor((${x} + 0.5) * ${1 / 
 const DAYS_FROM_CIVIL: LibraryFunction = {
   name: "Date_daysFromCivil",
   params: [F64, F64],
+  result: F64,
   callees: [],
   source: `
 export function Date_daysFromCivil(year: number, month: number): number {
@@ -44,6 +45,7 @@ const SPAN_MONTHS = 12 * 2 ** 20;
 export const DATE_UTC: LibraryEntry = {
   name: "Date_utc",
   params: [F64, F64, F64, F64, F64, F64, F64, I32],
+  result: F64,
   callees: [DAYS_FROM_CIVIL],
   source: `
 export function Date_utc(
@@ -112,6 +114,7 @@ export function Date_civilDate(days: number): number {
 export const DATE_COMPONENT: LibraryEntry = {
   name: "Date_component",
   params: [F64, I32],
+  result: F64,
   callees: [CIVIL_DATE],
   source: `
 export function Date_component(time: number, component): number {

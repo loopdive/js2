@@ -6,16 +6,9 @@
  * uses it without loading codegen; `codegen/stdlib-selfhost.ts` holds the half that registers the result in one.
  */
 import { buildSelfHostedIrBody } from "../frontend/builtins/build-ir.js";
-import type { SelfHostedFuncDef } from "../frontend/builtins/contracts.js";
+import type { LibraryWords, SelfHostedFuncDef } from "../frontend/builtins/contracts.js";
 import { VEC_ELEM_SET_PREFIX } from "../shared/contracts/vector-store-helper.js";
-import {
-  INT32,
-  libraryResults,
-  TEXT_BUFFER,
-  type LibrarySignature,
-  type LibrarySource,
-  type LibraryType,
-} from "../stdlib/library-function.js";
+import type { LibrarySignature, LibrarySource, LibraryType } from "../stdlib/library-function.js";
 import type { MathSourceFunction } from "../stdlib/math/index.js";
 import type { NeutralFunction, NeutralInstr } from "../wasm/model/neutral-instructions.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
@@ -29,7 +22,7 @@ import { irVal, type IrFunction, type IrType } from "./nodes.js";
 import { IrInvariantError } from "./outcomes.js";
 import { deadCode } from "./passes/dead-code.js";
 import { forwardInt32Words } from "./passes/forward-int32-words.js";
-import { libraryWords, type LibraryWords } from "./passes/library-words.js";
+import { libraryWords } from "./passes/library-words.js";
 import { narrowCounters } from "./passes/narrow-counters.js";
 import {
   BOOLEAN_BOUNDARY_POLICY_DISABLED,
@@ -218,6 +211,7 @@ function selfHostedFingerprint(def: SelfHostedFuncDef): string {
     paramTypes: def.paramTypes,
     returnType: def.returnType,
     dialect: def.dialect ?? null,
+    words: def.words && { ...def.words, callees: [...def.words.callees] },
     callees: [...def.calleeTypes.entries()]
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([name, signature]) => ({ name, params: signature.params, returnType: signature.returnType })),
@@ -264,34 +258,30 @@ export function buildSelfHostedIr(def: SelfHostedFuncDef, unitId: IrUnitId, from
     resolver: fromAst ?? (def.dialect === "native-strings" ? NATIVE_STRINGS_FROMAST_RESOLVER : undefined),
   });
   // The passes of a program do not see a library function, so its int32 steps (the calendar's) get theirs here.
-  const template = selfHostedTemplate(
-    def.words === undefined ? deadCode(forwardInt32Words(ir)) : overInt32Words(ir, def.words),
-  );
+  const forwarded = deadCode(forwardInt32Words(def.words === undefined ? ir : libraryWords(ir, def.words)));
+  // The comparisons and steps that see only words are words, too.
+  const template = selfHostedTemplate(def.words === undefined ? forwarded : deadCode(narrowCounters(forwarded)));
   if (def.memoKey !== undefined) irCache.set(def.memoKey, { fingerprint: fingerprint!, template });
   return materializeSelfHostedIr(template, unitId);
 }
 
 /** The type a library function's source sees. */
 function libraryIrType(type: LibraryType): IrType {
-  if (type.kind === TEXT_BUFFER.kind) return LIBRARY_TEXT_BUFFER;
-  return type.kind === INT32.kind ? F64 : irVal(type);
+  if (type.kind === "text-buffer") return LIBRARY_TEXT_BUFFER;
+  return type.kind === "int32" ? F64 : irVal(type);
 }
-
-/** A library function whose int32 numbers are words, and the comparisons and steps that see only words, too. */
-const overInt32Words = (ir: IrFunction, words: LibraryWords): IrFunction =>
-  deadCode(narrowCounters(deadCode(forwardInt32Words(libraryWords(ir, words)))));
 
 /** The typed def of a library function. It carries no context-relative type, so its IR is memoized under its name. */
 function libraryDef(fn: LibrarySource): SelfHostedFuncDef {
   const { name, source, callees } = fn;
-  const signature = (of: LibrarySignature) => ({
-    params: of.params.map(libraryIrType),
-    returnType: libraryResults(of).map(libraryIrType)[0] ?? null,
+  const signature = ({ params, result }: LibrarySignature) => ({
+    params: params.map(libraryIrType),
+    returnType: result && libraryIrType(result),
   });
-  const isWord = ({ kind }: LibraryType): boolean => kind === INT32.kind;
-  const words = (of: LibrarySignature) => ({ params: of.params.map(isWord), result: libraryResults(of).some(isWord) });
+  const isWord = (type: LibraryType | null): boolean => type?.kind === "int32";
+  const words = ({ params, result }: LibrarySignature) => ({ params: params.map(isWord), result: isWord(result) });
   const { params: paramTypes, returnType } = signature(fn);
-  const passesWords = [fn, ...callees].some((of) => [...of.params, ...libraryResults(of)].some(isWord));
+  const passesWords = [fn, ...callees].some(({ params, result }) => [...params, result].some(isWord));
   return {
     name,
     source,
@@ -310,6 +300,7 @@ export function mathLibrarySource({ name, source, arity, callees }: MathSourceFu
   const signature = (of: { readonly name: string; readonly arity: number }): LibrarySignature => ({
     name: of.name,
     params: Array.from({ length: of.arity }, () => ({ kind: "f64" })),
+    result: { kind: "f64" },
   });
   return { ...signature({ name, arity }), source, callees: callees.map(signature) };
 }

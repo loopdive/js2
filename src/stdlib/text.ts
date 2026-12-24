@@ -5,6 +5,9 @@
  */
 import { INT32, TEXT, TEXT_BUFFER, type LibraryFunction, type LibrarySignature } from "./library-function.js";
 
+/** The unit of a text of one character, for a source to name. */
+export const code = (text: string): number => text.charCodeAt(0);
+
 /** An operation on a text buffer, which takes the place of its call. An index outside the buffer traps. */
 export interface TextOperation extends LibrarySignature {
   readonly operation: "new" | "get" | "set" | "copy" | "of";
@@ -63,11 +66,26 @@ export function Text_digits(buffer: unknown, start: number, value: number, count
   let rest = value | 0;
   while (left > 0) {
     const next = (rest / 10) | 0;
-    Text_set(buffer, (last + left) | 0, (48 + rest - next * 10) | 0);
+    Text_set(buffer, (last + left) | 0, (${code("0")} + rest - next * 10) | 0);
     rest = next;
     left = (left - 1) | 0;
   }
   return start + count;
+}
+`,
+};
+
+/** Stores the two digits of `value`, 0 to 99, at `start`. */
+export const TEXT_TWO_DIGITS: LibraryFunction = {
+  name: "Text_twoDigits",
+  params: [TEXT_BUFFER, INT32, INT32],
+  result: null,
+  callees: [TEXT_SET],
+  source: `
+export function Text_twoDigits(buffer: unknown, start: number, value: number): void {
+  const tens = (value / 10) | 0;
+  Text_set(buffer, start, tens + ${code("0")});
+  Text_set(buffer, start + 1, value - tens * 10 + ${code("0")});
 }
 `,
 };
@@ -77,17 +95,12 @@ export const TEXT_FOUR_DIGITS: LibraryFunction = {
   name: "Text_fourDigits",
   params: [TEXT_BUFFER, INT32, INT32],
   result: INT32,
-  callees: [TEXT_SET],
+  callees: [TEXT_TWO_DIGITS],
   source: `
 export function Text_fourDigits(buffer: unknown, start: number, value: number): number {
   const high = (value / 100) | 0;
-  const low = (value - high * 100) | 0;
-  const thousands = (high / 10) | 0;
-  const tens = (low / 10) | 0;
-  Text_set(buffer, start, thousands + 48);
-  Text_set(buffer, start + 1, high - thousands * 10 + 48);
-  Text_set(buffer, start + 2, tens + 48);
-  Text_set(buffer, start + 3, low - tens * 10 + 48);
+  Text_twoDigits(buffer, start, high);
+  Text_twoDigits(buffer, start + 2, value - high * 100);
   return start + 4;
 }
 `,
