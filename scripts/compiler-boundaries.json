@@ -14838,6 +14838,14 @@
       "nextBoundary": "AST-only tests for the nodes that open a function's scope or a scope for `var` (#8760), shared by the codegen front end, the Annex B rules and the IR's scope analyses; moves with the AST inventory to frontend/ts."
     },
     {
+      "path": "src/shared/inert-statement.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "AST-only test for the statements that run nothing (#9160), shared by the IR's statement lowering and its evaluation-order analysis; moves with identifier-positions.ts."
+    },
+    {
       "path": "src/shared/identifier-positions.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
