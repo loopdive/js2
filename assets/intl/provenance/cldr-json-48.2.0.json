@@ -38,6 +38,20 @@
       "bytes": 220093
     },
     {
+      "path": "pinned-input/transform-destination.json",
+      "sourcePath": "cldr-json/cldr-bcp47/bcp47/transform-destination.json",
+      "url": "https://raw.githubusercontent.com/unicode-org/cldr-json/bb334e8d6250c9363e957e131bf7e6d08ec72f91/cldr-json/cldr-bcp47/bcp47/transform-destination.json",
+      "sha256": "7486e03deb1836f307b89911c683a7f5842050f65f224913d064325fbe60e2df",
+      "bytes": 4551
+    },
+    {
+      "path": "pinned-input/transform.json",
+      "sourcePath": "cldr-json/cldr-bcp47/bcp47/transform.json",
+      "url": "https://raw.githubusercontent.com/unicode-org/cldr-json/bb334e8d6250c9363e957e131bf7e6d08ec72f91/cldr-json/cldr-bcp47/bcp47/transform.json",
+      "sha256": "a9774cdb983dcf2f2cefd65d8181b9ccc36e9c68036f0f9e97ce3cf7056bf472",
+      "bytes": 4767
+    },
+    {
       "path": "pinned-input/unicode-calendar.json",
       "sourcePath": "cldr-json/cldr-bcp47/bcp47/calendar.json",
       "url": "https://raw.githubusercontent.com/unicode-org/cldr-json/bb334e8d6250c9363e957e131bf7e6d08ec72f91/cldr-json/cldr-bcp47/bcp47/calendar.json",
