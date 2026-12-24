@@ -311,6 +311,9 @@ The test262 workflows:
     lost tests alone are repeated on each entry's commit
     (`scripts/test262-blame-queue-entry.mjs`), `auto-park` holds the PR that lost
     them, and the other entries go back through the queue.
+  - **An entry whose `CI` run is red leaves the queue at once if the `CI` run of
+    the entry it is built on is green** (#9112). Before, `auto-park` waited
+    until that entry had landed, and every entry behind the red one was red too.
   - **`min_entries_to_merge` was measured a NO-OP by #3914 Step 2 — but the
     revert never landed, and it is LIVE AT 2 as of 2026-09-03.** The analysis
     below stands; only its status line was wrong. Read together with the

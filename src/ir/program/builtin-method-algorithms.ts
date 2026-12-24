@@ -15,7 +15,7 @@ import { builtinMethodChain, conversionMethodTests, receiverKinds } from "./dyna
 import { arrayLikeObject } from "./dynamic-array-like.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
-import { forEachIterated } from "./dynamic-iterator-record.js";
+import { forEachIterated } from "./dynamic-iterated-values.js";
 import {
   TO_OBJECT,
   argumentCount,
@@ -26,14 +26,15 @@ import {
   realmCall,
   typeErrorAnswer,
 } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
+import { CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { inheritsFrom, ordinaryHasInstance } from "./dynamic-function-operations.js";
+import { ordinaryHasInstance } from "./dynamic-function-operations.js";
 import type { RadixArgument } from "./number-to-string-radix.js";
 import { ownPropertyOfKind } from "./own-property-guards.js";
+import { inheritsFrom } from "./prototype-chain.js";
 import { withProxies } from "./proxy-dispatch.js";
 import { proxyOwnsProperty } from "./proxy-key-lists.js";
 import { REALM_STRING_FUNCTIONS } from "./realm-string-function-contracts.js";
@@ -258,17 +259,16 @@ export function prototypeOf(b: ObjectStaticBuilders, call: BuiltinCall, result: 
   const { instr, receiver } = call;
   const argument = call.args[0];
   if (argument === undefined) return boxedBoolean(b, instr, constant(false), result);
-  const objects = b.kinds.kindsOf(argument).filter((kind) => IS_OBJECT[kind]);
-  const inherits = inheritsFrom(b.functionOperations, instr, argument, receiver, objects);
   const onObject: Arm = (r) =>
-    b.answeringProxies.kindChain(
+    b.answeringProxies.splitKinds(
       instr,
       receiver,
+      isUncoercible,
+      (s) => typeErrorAnswer(b, instr, TO_OBJECT, s),
+      () => (s) => boxedBoolean(b, instr, inheritsFrom(b, instr, argument, receiver), s),
       r,
-      (thisKind, s) =>
-        isUncoercible(thisKind) ? typeErrorAnswer(b, instr, TO_OBJECT, s) : boxedBoolean(b, instr, inherits, s),
-      receiverKinds(b, call.receiver, call.detached),
       CARRIER,
+      receiverKinds(b, receiver, call.detached),
     );
   return b.answeringProxies.splitKinds(
     instr,

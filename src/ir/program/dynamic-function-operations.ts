@@ -32,21 +32,12 @@ import { BOOLEAN, CARRIER, I32, booleanConst, carried, type Arm, type ChainBuild
 import {
   IS_OBJECT,
   article,
-  holdsFamily,
   isOrdinaryObject,
   readsSymbolKey,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import {
-  ERROR_ID,
-  FUNCTION_PROTOTYPE_ID,
-  FUNCTION_KINDS,
-  HAS_INSTANCE_ID,
-  OBJECT_PROTOTYPE_ID,
-  heldFunctionConstructors,
-  isCatalogConstructor,
-} from "./builtin-prototype-keys.js";
+import { HAS_INSTANCE_ID, isCatalogConstructor } from "./builtin-prototype-keys.js";
 import {
   bindsFunctions,
   boundFunctionTest,
@@ -54,11 +45,11 @@ import {
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
-
 import { getNamedOf } from "./dynamic-object-operations.js";
 import { getMethod } from "./dynamic-symbol.js";
 import type { ProxyArms } from "./dynamic-member-access.js";
-import { linkedObject, linksByProxy, proxyInherits } from "./prototype-chain-links.js";
+import { linkedObject, linksByProxy } from "./prototype-chain-links.js";
+import { inheritsFrom } from "./prototype-chain.js";
 
 /** A `new` of a dynamic callee; (#7978, #8142) a constructor reached through a value is tested before it. */
 export type Construct = Extract<IrInstr, { kind: "dyn.construct" }>;
@@ -554,7 +545,7 @@ export const ordinaryHasInstance = (
  * (#8589) a bound function's InstanceofOperator over its target, where `unwrapsBound` (a target that is itself bound
  * is the run-time abort, which ends the program before the arm's own unread answer); a non-object `value` is not an
  * instance (before `prototype` is read); `target`'s `prototype` must be an object, else a TypeError; and `value`'s chain
- * is walked ({@link inheritsFrom}).
+ * is walked for it (`inheritsFrom`).
  */
 function hasInstanceSteps(
   b: Builders,
@@ -565,7 +556,6 @@ function hasInstanceSteps(
   unwrapsBound: boolean,
 ): Arm {
   const instance = (r: IrValueId): IrInstr[] => {
-    const valueObjects = b.kinds.kindsOf(value).filter((kind) => IS_OBJECT[kind]);
     const prototype = b.fresh();
     const read = getNamedOf(b, target, "prototype", prototype);
     const objectValue = b.holds(instr, value, b.objects);
@@ -576,7 +566,7 @@ function hasInstanceSteps(
       ...prototypeObject.instrs,
       b.branch(
         prototypeObject.cond,
-        inheritsFrom(b, instr, value, prototype, valueObjects),
+        inheritsFrom(b, instr, value, prototype),
         throwing(b, "Function has non-object prototype in instanceof check", unread),
         s,
         BOOLEAN,
@@ -599,108 +589,4 @@ function hasInstanceSteps(
       b.branch(callable.cond, builtinMethodChain(b, bound, instance, BOOLEAN), notCallable, r, BOOLEAN),
     ];
   };
-}
-
-/**
- * Whether `prototype` is on the [[Prototype]] chain of `value`, an object or null of the kinds `held`: none where it is
- * known to be a primitive (`1 instanceof F`). An ordinary object links ordinary ones alone, (#7354 G1) an error's
- * included; a function's chain is `functionChainAnswer`'s, and a proxy's `proxyInherits`'.
- */
-export function inheritsFrom(
-  b: Builders,
-  instr: IrInstr,
-  value: IrValueId,
-  prototype: IrValueId,
-  held: readonly CarrierKind[],
-): Arm {
-  if (held.length === 0) return notInstance;
-  return (r) =>
-    b.answeringProxies.kindChain(
-      instr,
-      value,
-      r,
-      (kind, s) => {
-        if (isOrdinaryObject(kind)) return [realmCall("js.object.inherits", [value, prototype], s)];
-        if (kind === "function")
-          return functionChainAnswer(b, instr, b.program, value, prototype, notInstance, s, BOOLEAN);
-        if (kind === "null") return notInstance(s);
-        const rest = (object: IrValueId) => inheritsFrom(b, instr, object, prototype, b.kinds.kindsOf(object));
-        return proxyInherits(b, instr, b.proxies!, value, prototype, rest)(s);
-      },
-      held,
-      BOOLEAN,
-    );
-}
-
-/** (#7486) The reason of the walk's run-time abort. */
-const ERROR_WALK = "a function's [[Prototype]] walk for %Error%";
-
-/**
- * (#8167) Where the program defines derived classes, a function's chain may pass through program functions (the
- * heritages its constructor links to), which the walk does not model: `prototype` being a function is the run-time
- * abort. No program object but a function is on a function's chain.
- */
-function heritageWalkTest(b: ChainBuilders, instr: IrInstr, prototype: IrValueId, no: Arm): BuiltinMethodTest {
-  const isFunction = b.callable(instr, prototype);
-  return {
-    ...isFunction,
-    answer: (s) => [...b.abort(instr, "a function's [[Prototype]] walk through a class heritage", b.fresh()), ...no(s)],
-  };
-}
-
-/**
- * The answer of a walk over the function `fn`'s [[Prototype]] chain for `prototype` (OrdinaryHasInstance's step 6,
- * isPrototypeOf's step 3): `no` (false), but (#7574) `true` where the program holds the Object family and `prototype`
- * is the realm's root, which ends every function's chain, (#7557) where it holds the Function family and `prototype`
- * is %Function.prototype%, on every function's chain but its own, (#8130, #8386) where it holds a generator family and
- * `prototype` is the [[Prototype]] of its functions, whether that is `fn`'s, (#8138)
- * where it holds both and `prototype` is %Function%, whether that is `fn`'s (%GeneratorFunction%'s), and where
- * the program holds the Error family and `prototype` is `%Error%` the run-time abort, which ends the program before the
- * arm's own (unread) answer (`dynamic-error-constructors.ts`), as (#8167) where `prototype` is a function in a program
- * that defines derived classes ({@link heritageWalkTest}).
- */
-function functionChainAnswer(
-  b: ChainBuilders,
-  instr: IrInstr,
-  program: LegalizationProgram,
-  fn: IrValueId,
-  prototype: IrValueId,
-  no: (r: IrValueId) => IrInstr[],
-  r: IrValueId,
-  resultType: IrType,
-): IrInstr[] {
-  const yes = (s: IrValueId): IrInstr[] => [booleanConst(true, s)];
-  // Function.prototype's own [[Prototype]] is the root.
-  const functionPrototype = (s: IrValueId): IrInstr[] => {
-    const own = identityTest(b, instr, FUNCTION_PROTOTYPE_ID, fn, no);
-    return [...own.instrs, b.branch(own.cond, own.answer, yes, s, resultType)];
-  };
-  // `prototype` is the realm's `id`, on `fn`'s chain only as its [[Prototype]]: only the immediate one is read. That is
-  // exact while no function's chain reaches one of `FUNCTION_KINDS`' prototypes or %Function% further up: (#8167) a class
-  // whose heritage is a generator function throws (no constructor), one that names `Function` as its heritage is
-  // refused at select (its `extends` clause), one of a held %GeneratorFunction% has that as its immediate one, and
-  // Object.setPrototypeOf of a function aborts
-  // (tests/issue-8138-ir-generator-function-constructor.test.ts).
-  const parentTest = (id: string) => () =>
-    identityTest(b, instr, id, prototype, (s) => {
-      const [parent, expected] = [b.fresh(), b.fresh()];
-      return [
-        realmCall("js.object.get-prototype-of", [fn], parent),
-        ...b.realmIntrinsic(id, expected),
-        b.intrinsic(instr, "js.value.strict_eq", [parent, expected], s),
-      ];
-    });
-  const tests = [
-    ...(holdsFamily(program, "object") ? [() => identityTest(b, instr, OBJECT_PROTOTYPE_ID, prototype, yes)] : []),
-    ...FUNCTION_KINDS.filter(({ family }) => holdsFamily(program, family)).map(({ prototype: id }) => parentTest(id)),
-    ...(heldFunctionConstructors((family) => holdsFamily(program, family)).length ? [parentTest("%Function%")] : []),
-    ...(holdsFamily(program, "function")
-      ? [() => identityTest(b, instr, FUNCTION_PROTOTYPE_ID, prototype, functionPrototype)]
-      : []),
-    ...(holdsFamily(program, "error")
-      ? [() => identityTest(b, instr, ERROR_ID, prototype, (s) => [...b.abort(instr, ERROR_WALK, b.fresh()), ...no(s)])]
-      : []),
-    ...(program.objects.derivedClasses ? [() => heritageWalkTest(b, instr, prototype, no)] : []),
-  ];
-  return builtinMethodChain(b, tests, no, resultType)(r);
 }

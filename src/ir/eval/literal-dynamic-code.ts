@@ -107,7 +107,7 @@ export interface LiteralDynamicCodeReceipt {
   readonly syntaxErrorEvalSites: ReadonlySet<ts.CallExpression>;
   /** Each `Function` site whose literal texts CreateDynamicFunction rejects: the site throws a SyntaxError. */
   readonly syntaxErrorFunctionSites: ReadonlySet<ts.CallExpression | ts.NewExpression>;
-  /** The literal `Function` sites that read the global when they run: a receiver may have replaced it by then. */
+  /** The literal `Function` sites that read the global when they run: code may have replaced it by then. */
   readonly guardedSites?: Set<ts.CallExpression | ts.NewExpression>;
   readonly functionSites: ReadonlyMap<ts.CallExpression | ts.NewExpression, ts.SourceFile>;
   /** (#8907) The `Function` sites that compare their arguments with candidate texts. Disjoint from `functionSites`. */
@@ -438,8 +438,9 @@ const NOT_PRISTINE: Readonly<Record<"eval" | "function", string>> = {
 
 /**
  * (#7363 A4; #7487) Admission of the related sites, before any unit lowers: the select-time refusal of the program
- * when the global a site names, `eval` or `Function`, may not be the realm's built-in there. Otherwise undefined, and
- * lowering emits each site as the call of its text or a fresh function object. The label keeps the text the lowering
+ * when the global a site names, `eval` or `Function`, may not be the realm's built-in there and the site cannot ask it
+ * when it runs (`guardedSites`). Otherwise undefined, and lowering emits each site as the call of its text or a fresh
+ * function object. The label keeps the text the lowering
  * gave it, so census rows compare across the move.
  */
 export function literalDynamicCodeSiteRefusal(
@@ -492,20 +493,20 @@ export function literalDynamicCodeSiteRefusal(
         receiverMayWrite &&
         !firstEvaluation(site, name) &&
         (!local || !checker || mayWriteGlobalKey(checker, sources, "eval", literalDynamicCodeCallees(code)));
+      const pristine = ts.isIdentifier(name) && contracts.resolver.isPristineBuiltinGlobal?.(name) === true;
       if (
-        written &&
         kind === "function" &&
         code.guardedSites &&
         code.functionSites.has(site) &&
         ts.isIdentifier(name) &&
-        contracts.resolver.isPristineBuiltinGlobal?.(name) === true &&
+        // (#8762) The global object holds a built-in the program replaces, so the guard asks it too.
+        (pristine ? written : contracts.resolver.unboundGlobalName?.(name) === "global-object") &&
         site.arguments?.every((arg) => constantStringValue(arg) !== undefined)
       ) {
         code.guardedSites.add(site);
         continue;
       }
-      if (written || !ts.isIdentifier(name) || contracts.resolver.isPristineBuiltinGlobal?.(name) !== true)
-        return siteRefusal(NOT_PRISTINE[kind]);
+      if (written || !pristine) return siteRefusal(NOT_PRISTINE[kind]);
     }
   if (
     code.publishingEvalSources?.size &&

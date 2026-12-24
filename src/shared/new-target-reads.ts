@@ -22,6 +22,11 @@ export function isNewTargetMeta(node: ts.Node): boolean {
   return ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.NewKeyword && node.name.text === "target";
 }
 
+/** An `import.meta` meta property. */
+export function isImportMeta(node: ts.Node): node is ts.MetaProperty {
+  return ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword && node.name.text === "meta";
+}
+
 const ownNewTargetCache = new WeakMap<ts.Node, boolean>();
 
 /**
