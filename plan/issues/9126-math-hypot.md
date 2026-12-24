@@ -35,3 +35,8 @@ related: [8359, 8402]
 
 Acceptance criteria: the seven files pass and none is lost; results equal Node's; one body answers every form of call; no
 new runtime helper, and no copy of one `src/ir/program` already has; `from-ast.ts` does not change.
+
+## Result
+
+The seven files pass; of 81 files about `Math` functions with several arguments none is lost. The 805 programs of
+`scripts/prepared-byte-identity.mts` keep their bytes.
