@@ -1657,6 +1657,13 @@ jobs:
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
           echo "exit=$code" >> "$GITHUB_OUTPUT"
           cat ir-measurement/edition-report.md >> "$GITHUB_STEP_SUMMARY" || true
+          # (#8967) A queue run can cover several entries: name the PR that lost the tests.
+          # Before the job fails, because the queue rebuilds and cancels after that. Best effort.
+          if [ "$verdict" = regression ] && [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            timeout 20m node scripts/test262-blame-queue-entry.mjs --report ir-measurement/edition-report.json \
+              --from "$(node -p "require('./ir-baseline/baseline-ref.json').sha")" ||
+              echo "::warning::the search for the queue entry behind the regression did not finish"
+          fi
       - name: Build requested IR report including compiler failures
         if: env.SCOPE == 'full'
         env:

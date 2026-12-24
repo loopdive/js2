@@ -241,7 +241,9 @@ The test262 workflows:
     as above.** Since then `scripts/queue-test262-batch.mjs` lets the first two
     entries share one test262 run when both start together. That holds for any
     depth of 2 or more (#8819), so a third entry can be built without
-    switching the sharing off. The passages below that call the depth 1 describe
+    switching the sharing off. When a shared run is red, the lost tests are
+    repeated on each entry's commit and `auto-park` holds the PR that lost them
+    (`scripts/test262-blame-queue-entry.mjs`, #8967). The passages below that call the depth 1 describe
     the queue before that change.
 
     These live in the repo ruleset, not in any workflow file. **Read them with
