@@ -9,8 +9,8 @@ import { createContext, runInContext, runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { builtInUses } from "./helpers/built-in-trace.js";
 import { ANSWERS_SCRIPT, EXPECTED, namedAnswers } from "./helpers/temporal-answer-table.js";
-import { RULED_MODULES, builtInPlaces } from "./helpers/temporal-built-in-scan.js";
-import { linkedTemporalLibrary } from "./helpers/temporal-library.js";
+import { builtInPlaces, ruledFiles } from "./helpers/temporal-built-in-scan.js";
+import { TEMPORAL_MODULES, linkedTemporalLibrary } from "./helpers/temporal-library.js";
 
 /** A caller in another realm. Only `Date` is the library's: `toTemporalInstant` is a method of it. */
 function askTable(Temporal: unknown, library: typeof globalThis): void {
@@ -58,7 +58,7 @@ describe("the running library", () => {
 
 describe("the source of the library", () => {
   it("names a built-in only in intrinsics.ts", () => {
-    expect(builtInPlaces(RULED_MODULES)).toEqual([]);
+    expect(builtInPlaces(ruledFiles(TEMPORAL_MODULES))).toEqual([]);
   }, 60_000);
 
   it.each([

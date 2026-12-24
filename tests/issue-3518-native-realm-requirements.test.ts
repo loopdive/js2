@@ -135,7 +135,6 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.raw%",
       "%String.prototype.charAt%",
       "%String.prototype.charCodeAt%",
-      // (#8859)
       "%String.prototype.codePointAt%",
       "%String.prototype.concat%",
       "%String.prototype.endsWith%",
@@ -619,9 +618,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Atomics.load%",
       "%Atomics.notify%",
       "%Atomics.or%",
+      "%Atomics.pause%",
       "%Atomics.store%",
       "%Atomics.sub%",
       "%Atomics.wait%",
+      "%Atomics.waitAsync%",
       "%Atomics.xor%",
       // (#8570) the weak holders
       "%WeakRef%",

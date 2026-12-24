@@ -12,9 +12,11 @@ export const ATOMICS_METHODS = {
   load: { length: 2, requires: ["ValidateIntegerTypedArray", "ValidateAtomicAccess"] },
   notify: { length: 3, requires: ["ValidateIntegerTypedArray", "ValidateAtomicAccess", "ToIntegerOrInfinity"] },
   or: { length: 3, requires: ["AtomicReadModifyWrite"] },
+  pause: { length: 0, requires: [] },
   store: { length: 3, requires: ["ValidateIntegerTypedArray", "ValidateAtomicAccess", "ToIntegerOrInfinity"] },
   sub: { length: 3, requires: ["AtomicReadModifyWrite"] },
   wait: { length: 4, requires: ["DoWait"] },
+  waitAsync: { length: 4, requires: ["DoWait"] },
   xor: { length: 3, requires: ["AtomicReadModifyWrite"] },
 } as const;
 export type AtomicsMethod = keyof typeof ATOMICS_METHODS;
@@ -25,6 +27,4 @@ export const ATOMICS_OBJECT = Object.freeze({
     ([name, { length, requires }]): readonly [string, number, readonly string[]] => [name, length, requires],
   ),
   tagged: true,
-  // `waitAsync` (ES2024) and `pause` (a proposal) are keys the realm does not model: a read of one is the abort.
-  initialStringKeys: [...Object.keys(ATOMICS_METHODS), "waitAsync", "pause"],
 } as const);
