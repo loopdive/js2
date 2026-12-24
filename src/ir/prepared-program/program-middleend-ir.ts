@@ -14,7 +14,7 @@ import { scalarizeRecords } from "../passes/scalar-records.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js";
 import { deadCode } from "../passes/dead-code.js";
 import { simplifyCFG } from "../passes/simplify-cfg.js";
-import { inlineSmall } from "../passes/inline-small.js";
+import { inlineSmall, recursiveUnits } from "../passes/inline-small.js";
 import { joinsInSlots } from "../passes/joins-in-slots.js";
 import { joinReturns } from "../passes/join-returns.js";
 import { monomorphize } from "../passes/monomorphize.js";
@@ -96,7 +96,10 @@ export function optimizePreparedIrProgramIr(
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
   const withoutBoxes = (fn: IrFunction) => (nativeNumbers ? forwardBoxedNumbers(splitNumbers(joinsInSlots(fn))) : fn);
-  const hygienic = input.ir.functions.map(joinReturns).map((fn) => {
+  const recursive = recursiveUnits(input.ir);
+  const hygienic = input.ir.functions.map((source) => {
+    // A recursive function stays a call, and an `if` around it makes its frame larger.
+    const fn = recursive.has(source.unitId) ? source : joinReturns(source);
     const forwarded = nativeNumbers ? forwardBoxedNumbers(splitNumbers(projectConversion(fn, "js.number.unbox"))) : fn;
     const clean = hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean") : forwarded);
     return validate(clean);

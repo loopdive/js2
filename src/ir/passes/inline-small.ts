@@ -13,15 +13,14 @@
 // A callee is inlinable iff ALL of:
 //
 //   - `callee.blocks.length === 1` — several blocks would have to be spliced
-//     into the caller's control flow. Two-return shapes like
-//       if (x < 0) return -x;
-//       return x;
-//     fall out here.
+//     into the caller's control flow. On the Prepared path `join-returns.ts`
+//     has made one block of `if (x < 0) return -x; return x;`.
 //   - Sole block's terminator is `return <value>` (exactly one value).
 //   - Callee is non-recursive (not part of any SCC, including self-loops).
 //   - Callee body ≤ N instructions, both arms of structured branches included
-//     and constants not: a constant becomes an operand (N = 10 by default).
-//     The size budget below does count them.
+//     and constants not: a constant, boxed or not, becomes an operand (N = 10 by
+//     default). (#9114) Nor is the call for any other value counted where a
+//     number test failed. The size budget below does count them.
 //   - Callee body contains no `raw.wasm` — its `ops` may reference
 //     function-local Wasm indices (local.get, etc.) which would be invalid
 //     in a different caller's local frame. Plain SSA ops (const, binary,
@@ -359,7 +358,13 @@ function inlineBodySize(
         constants.add(nested.result!);
         free++;
       } else if (nested.kind === "intrinsic" && nested.id === "js.value.is_number") numberTests.add(nested.result!);
-      else if (nested.kind === "if" && numberTests.has(nested.cond) && nested.else.length === 1) free++;
+      else if (
+        nested.kind === "if" &&
+        numberTests.has(nested.cond) &&
+        nested.else.length === 1 &&
+        nested.else[0]!.kind === "call"
+      )
+        free++;
     });
     if (!supported || size - free > MAX_CALLEE_INSTRS) return;
   }
@@ -389,6 +394,10 @@ function inlineInstructionSupported(instr: IrInstr): boolean {
       return !instr.kind.startsWith("gen.");
   }
 }
+
+/** The functions of `mod` that may call themselves, directly or through others. */
+export const recursiveUnits = (mod: IrModule): ReadonlySet<IrUnitId> =>
+  computeRecursiveSet(collectLocalUnitCalls(mod, new Map(mod.functions.map((fn) => [fn.unitId, fn]))).edges);
 
 /** The call graph and fan-out count use the same local unit bindings, at every depth. */
 function collectLocalUnitCalls(mod: IrModule, byUnitId: ReadonlyMap<IrUnitId, IrFunction>) {

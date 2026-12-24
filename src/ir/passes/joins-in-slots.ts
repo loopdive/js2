@@ -13,9 +13,15 @@ import {
 } from "../core/nodes.js";
 
 /**
+ * V8 compiles a function with thousands of locals and branches in time and memory that grow with their product. A
+ * function with more such `if`s than this keeps the rest.
+ */
+const MAX_JOINS = 32;
+
+/**
  * (#9114) `x >= 0 ? x : x + 1` hands a local variable on, whose number `split-numbers.ts` keeps apart, or the value of
  * another such `if`. As a value of its own it needs a box. As a variable that both arms assign it is one that the pass
- * can split. Only an `if` whose variable it splits becomes one.
+ * can split. Only an `if` whose variable it would split becomes one.
  */
 export function joinsInSlots(fn: IrFunction): IrFunction {
   if (suspendsFunction(fn)) return fn;
@@ -44,6 +50,7 @@ function handingOn(fn: IrFunction): Set<IrValueId> {
   });
   const candidates = new Set<IrValueId>();
   for (const join of joins) {
+    if (candidates.size === MAX_JOINS) break;
     const { result, thenValue, elseValue, alloc } = join;
     if (alloc !== undefined || endsInLabeledExit(join) || !read.has(result!)) continue;
     if (![result!, thenValue, elseValue].every((value) => isPlainCarrier(types.get(value)))) continue;

@@ -27,6 +27,7 @@ export function joinReturns(fn: IrFunction): IrFunction {
   const [resultType] = fn.resultTypes;
   const types = irValueTypes(fn);
   const predecessors = rawPredecessorCounts(fn);
+  const entry = fn.blocks[0]!;
   let valueCount = fn.valueCount;
   /** The instructions from the start of `block` to its return and what it returns; `undefined` for any other shape. */
   const returning = (block: IrBlock): { instrs: readonly IrInstr[]; value: IrValueId } | undefined => {
@@ -38,7 +39,9 @@ export function joinReturns(fn: IrFunction): IrFunction {
     }
     if (terminator.kind !== "br_if") return;
     const [then, other] = [terminator.ifTrue, terminator.ifFalse].map((branch: IrBranch) =>
-      branch.args.length === 0 && predecessors[branch.target] === 1 ? returning(fn.blocks[branch.target]!) : undefined,
+      branch.args.length === 0 && branch.target !== entry.id && predecessors[branch.target] === 1
+        ? returning(fn.blocks[branch.target]!)
+        : undefined,
     );
     if (!then || !other) return;
     const joined: IrInstrIf = {
@@ -53,7 +56,6 @@ export function joinReturns(fn: IrFunction): IrFunction {
     };
     return { instrs: [...instrs, joined], value: joined.result! };
   };
-  const entry = fn.blocks[0]!;
   const whole = returning(entry);
   if (!whole) return fn;
   const terminator = { kind: "return" as const, values: [whole.value] };
