@@ -7,6 +7,7 @@
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import type { ts } from "../../ts-api.js";
 import { bodyReferencesOwnThis } from "../../shared/body-references-own-this.js";
+import { findConstructorImplementation, isTopLevelClass } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
 import { isInside } from "../analysis/loop-shape.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
@@ -16,7 +17,13 @@ import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import type { SealedCall } from "./sealed-invocations.js";
 
-export type SealedFunction = ts.FunctionExpression & { readonly body: ts.Block };
+/** (#9150) A constructor or method of a class too: `codeOf` a class is its constructor. */
+export type SealedFunction = (ts.FunctionExpression | ClassCode) & { readonly body: ts.Block };
+type ClassCode = ts.MethodDeclaration | ts.ConstructorDeclaration;
+
+/** The code that a call or `new` of the function or class runs, or undefined for a class without a constructor. */
+export const codeOf = (maker: ts.Node): ts.Node | undefined =>
+  api.isClassLike(maker) ? findConstructorImplementation(maker) : maker;
 
 /** What a function gets and gives, over all its calls. */
 export interface SealedCallable {
@@ -25,7 +32,8 @@ export interface SealedCallable {
   readonly context: Context | undefined;
   /**
    * Whether only direct calls run the body, and the function object keeps one of its own: other functions have the same
-   * text, or it hands on more arguments than it names, which the function object has to look for.
+   * text, or it hands on more arguments than it names, which the function object has to look for. (#9150) So for a
+   * class's code, whose unit has the dynamic contract.
    */
   readonly isApart: boolean;
   /** Its `this`, where its code reads it: an object in every call. */
@@ -67,7 +75,7 @@ export function sealedCallables(
     if (readsThis(fn) && !receivesObject(fn)) return undefined;
     const passed = handedOn(fn);
     if (!passed) return undefined;
-    const isApart = context !== undefined || passed.length > fn.parameters.length;
+    const isApart = isOneOfSeveral(fn, context) || passed.length > fn.parameters.length;
     if (isApart && makesFunctions(fn)) return undefined;
     const self = (): Known => join(...contexts.each(fn, () => functions.activation(fn).self));
     const result = known.declared(fn);
@@ -87,8 +95,8 @@ export function sealedCallables(
     if (found.has(made)) return found.get(made);
     found.set(made, undefined); // for a function that hands its arguments on to itself
     const { context } = made.origin;
-    const fn = made.origin.at as ts.Node;
-    if (isTypable(fn, known))
+    const fn = codeOf(made.origin.at as ts.Node);
+    if (fn && isTypable(fn, known))
       found.set(
         made,
         contexts.within(context, () => describe(fn, context)),
@@ -104,11 +112,15 @@ export function hasPlainBody(
   receivesObject: (fn: ts.Node) => boolean,
 ): boolean {
   const { context } = made.origin;
-  const fn = made.origin.at as ts.Node;
-  if (!isTypable(fn, known) || ownNodesOf(fn.body, isArguments).length > 0) return false;
+  const fn = codeOf(made.origin.at as ts.Node);
+  if (!fn || !isTypable(fn, known) || ownNodesOf(fn.body, isArguments).length > 0) return false;
   const isBound = (): boolean => !readsThis(fn) || receivesObject(fn);
-  return !(context && makesFunctions(fn)) && known.flow.contexts.within(context, isBound);
+  return !(isOneOfSeveral(fn, context) && makesFunctions(fn)) && known.flow.contexts.within(context, isBound);
 }
+
+/** Whether the body for direct calls is never the function object's. */
+const isOneOfSeveral = (fn: SealedFunction, context: Context | undefined): boolean =>
+  context !== undefined || !api.isFunctionExpression(fn);
 
 const readsThis = ({ body }: SealedFunction): boolean => bodyReferencesOwnThis(body);
 
@@ -124,17 +136,23 @@ const isArguments = (node: ts.Node): boolean => api.isIdentifier(node) && node.t
  */
 function isTypable(fn: ts.Node, known: KnownTypes): fn is SealedFunction {
   return (
-    api.isFunctionExpression(fn) &&
-    !fn.name &&
+    ((api.isFunctionExpression(fn) && !fn.name) || isClassCode(fn)) &&
     !fn.asteriskToken &&
     !fn.modifiers?.length &&
     fn.parameters.every(
-      ({ name, initializer, dotDotDotToken }) => api.isIdentifier(name) && !initializer && !dotDotDotToken,
+      ({ name, initializer, dotDotDotToken, modifiers }) =>
+        api.isIdentifier(name) && !initializer && !dotDotDotToken && !modifiers?.length,
     ) &&
     ownNodesOf(fn.body, looksAtItsCall).length === 0 &&
     nodesOf(fn.body, (node) => api.isIdentifier(node) && isFromAround(node, fn, known)).length === 0
   );
 }
+
+const isClassCode = (fn: ts.Node): fn is ClassCode & { readonly body: ts.Block } =>
+  (api.isMethodDeclaration(fn) || api.isConstructorDeclaration(fn)) &&
+  fn.body !== undefined &&
+  isTopLevelClass(fn.parent) &&
+  nodesOf(fn.body, (node) => api.isPrivateIdentifier(node) || node.kind === api.SyntaxKind.SuperKeyword).length === 0;
 
 /** Whether the name is bound outside the function by code that can run more than once, or only for a part of the file. */
 function isFromAround(name: ts.Identifier, fn: ts.Node, known: KnownTypes): boolean {

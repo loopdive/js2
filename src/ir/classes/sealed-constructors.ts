@@ -4,12 +4,14 @@
  * and not its text: a helper such as `function () { return function () { … }; }` makes one with each call.
  */
 import type { ts } from "../../ts-api.js";
+import { classHeritage, runsInitializer } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, type Known, only } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { SealedLayout, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
+import { hasPlainBody } from "./sealed-callables.js";
 
 /** A constructor function whose instances are structs. */
 export interface SealedConstructor {
@@ -32,12 +34,14 @@ export class SealedConstructors {
   constructor(
     private readonly known: KnownTypes,
     layouts: Pick<SealedLayouts, "ofInstance">,
+    receivesObject: (fn: ts.Node) => boolean,
     canBeStruct: (instance: AbstractObject) => boolean,
   ) {
     const { flow } = known;
     const ordinals = new Map<unknown, number>();
     for (const [instance, layout] of layouts.ofInstance) {
-      if (!("fields" in layout) || !canBeStruct(instance) || !isPlainConstructor(instance, known)) continue;
+      if (!("fields" in layout) || !canBeStruct(instance) || !isPlainConstructor(instance, known, receivesObject))
+        continue;
       const ordinal = ordinals.get(layout.declaration) ?? 0;
       ordinals.set(layout.declaration, ordinal + 1);
       const { context } = flow.madeWith(instance, "function")!.origin;
@@ -75,11 +79,19 @@ export const valueWhenBorn = (instance: AbstractObject, key: string, { flow }: K
 export const isOnly = ({ types, open }: Known, object: AbstractObject | undefined): boolean =>
   !open && object !== undefined && types.has(object) && [...types].every((type) => type === object || isNullish(type));
 
-/** A function, not a class, that only `new` runs as a constructor, and whose prototypes hold data. */
-function isPlainConstructor(instance: AbstractObject, { flow }: KnownTypes): boolean {
+/** A function or a class that only `new` runs as a constructor, and whose prototypes hold data. */
+function isPlainConstructor(
+  instance: AbstractObject,
+  known: KnownTypes,
+  receivesObject: (fn: ts.Node) => boolean,
+): boolean {
+  const { flow } = known;
   const { at } = instance.origin;
-  if (typeof at === "string" || !(api.isFunctionDeclaration(at) || api.isFunctionExpression(at))) return false;
-  const maker = flow.madeWith(instance, "function")!;
+  const maker = flow.madeWith(instance, "function");
+  if (typeof at === "string" || !maker) return false;
+  // (#9150) A class has no [[Call]] to fall back on, so its constructor needs a body for direct calls.
+  if (api.isClassLike(at) ? !isPlainClass(at) || !hasPlainBody(maker, known, receivesObject) : !isFunction(at))
+    return false;
   // `Reflect.construct` and others that get the function can make objects with it.
   if (maker.listed) return false;
   const given = flow.read(only(maker), "prototype", at);
@@ -91,6 +103,12 @@ function isPlainConstructor(instance: AbstractObject, { flow }: KnownTypes): boo
     });
   return isObject && ![...instance.chain()].some(runsCode);
 }
+
+const isFunction = (at: ts.Node): boolean => api.isFunctionDeclaration(at) || api.isFunctionExpression(at);
+
+/** Whether `new` of the class only makes the object and runs the constructor on it. */
+const isPlainClass = (node: ts.ClassLikeDeclaration): boolean =>
+  classHeritage(node) === undefined && !runsInitializer(node, "instance");
 
 /** Whether every object of the constructor inherits from the same one. */
 function hasOnePrototype(instance: AbstractObject, { flow }: KnownTypes): boolean {

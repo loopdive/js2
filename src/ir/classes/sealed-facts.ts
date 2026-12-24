@@ -15,7 +15,7 @@ import { steadyObject } from "../analysis/object-flow/steady.js";
 import { constantVars } from "./constant-vars.js";
 import { generalUses, spelledKey } from "./general-uses.js";
 import { hasDirectText } from "./sealed-addends.js";
-import { type SealedCallable, sealedCallables } from "./sealed-callables.js";
+import { codeOf, type SealedCallable, sealedCallables } from "./sealed-callables.js";
 import { isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
 import { type Access, type Places, placesIn } from "./sealed-places.js";
@@ -71,6 +71,10 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
   const layouts = sealedLayouts(known);
   const places = placesIn(source);
 
+  /** Whether nothing but the constructor's own form keeps `new` from running its body with these arguments. */
+  const runsDirectly = (node: ts.NewExpression): boolean =>
+    !node.arguments?.some(api.isSpreadElement) && known.expression(node.expression).types.size === 1;
+
   /** What `node` makes, where it is always an instance of the one function that it calls. */
   const instanceAt = (node: ts.NewExpression): AbstractObject | undefined => {
     const made = known.expression(node);
@@ -78,7 +82,8 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     const isDirect =
       instance &&
       isOnly(made, instance) &&
-      isOnly(known.expression(node.expression), flow.madeWith(instance, "function"));
+      isOnly(known.expression(node.expression), flow.madeWith(instance, "function")) &&
+      (!api.isClassLike(instance.origin.at as ts.Node) || runsDirectly(node));
     return isDirect ? instance : undefined;
   };
   const madeOtherwise = new Set(
@@ -92,6 +97,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
   const constructors = new SealedConstructors(
     known,
     layouts,
+    receivesObject,
     (instance) =>
       !madeOtherwise.has(instance) &&
       !uses.has(instance) &&
@@ -132,9 +138,8 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     if (!maker) return undefined;
     const fn = flow.madeWith(instance, "function")!;
     const { context, at } = fn.origin;
-    const isListed = !node.arguments?.some(api.isSpreadElement);
-    const callable = isListed && known.expression(node.expression).types.size === 1 ? callableOf(fn) : undefined;
-    const result = contexts.within(context, () => known.declared(at as SealedCallable["fn"]));
+    const callable = runsDirectly(node) ? callableOf(fn) : undefined;
+    const result = contexts.within(context, () => known.declared(codeOf(at as ts.Node) as SealedCallable["fn"]));
     return {
       maker,
       callable,

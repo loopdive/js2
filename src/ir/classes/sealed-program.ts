@@ -24,7 +24,7 @@ import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js"
 import { isImportCall } from "../modules/dynamic-imports.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
-import type { SealedCallable } from "./sealed-callables.js";
+import { codeOf, type SealedCallable } from "./sealed-callables.js";
 import { type SealedBody, sealedBodies } from "./sealed-calls.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
@@ -103,7 +103,8 @@ export function prepareSealedProgram(
   { codeStrictness }: Pick<ProgramDynamicContracts, "codeStrictness">,
 ): SealedProgram {
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
-  const unitOf = ({ layout }: SealedConstructor): IrUnitId => identity.unitIdByDeclaration.get(layout.declaration)!;
+  const unitOf = ({ layout }: SealedConstructor): IrUnitId =>
+    identity.unitIdByDeclaration.get(codeOf(layout.declaration)!)!;
   const homes = new Map<SealedConstructor, ReadonlyMap<string, IrGlobalRef>>();
   if (!storage.sourceMapRequest)
     for (const maker of facts.constructors) {
