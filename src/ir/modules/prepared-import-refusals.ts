@@ -4,8 +4,8 @@
  * namespace import, and each `export default <expression>`, that the lowering does not take, refused by name before
  * any body is lowered, so no unit is claimed and then withdrawn (an abort body).
  *
- * - An `export default <expression>` the module-init leaves out (it has no `*default*` home) and whose evaluation
- *   could be observed: leaving it out would drop its effects (`export default (c = 5)`) or its throw.
+ * - An `export default <expression>` whose evaluation could be observed (`inert-default-export.ts`), in a module whose
+ *   `*default*` can have no home (`declarationsReadAsValues`): one on an import cycle, or imported from one.
  * - An import or a re-export of a name its module does not export, or that two `export *` provide (§16.2.1.7.3.1
  *   InitializeEnvironment: a SyntaxError at link time).
  * - A read of a default import or of `ns.name` for `ns` a namespace import (§10.4.6.8 [[Get]]) whose binding has no
@@ -34,6 +34,7 @@ import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { isResolvedBinding, type ExportResolution, type ModuleExports } from "./module-export-resolution.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { type DynamicImports, isImportCall } from "./dynamic-imports.js";
+import { isInertDefaultExport } from "./inert-default-export.js";
 import { nodeLocation, type IrPlanningDiagnosticOwner, type IrPlanningIdentityContext } from "../planning-identity.js";
 
 /** The slice of the Prepared lowering plan (`SourceUnitLowering`) the refusals read. */
@@ -85,12 +86,7 @@ export function refuse({ identity, diagnostic }: RefusalContext, node: ts.Node, 
   throw new IrUnsupportedError("type-resolution-unsupported", "build", detail);
 }
 
-/**
- * Refuse an `export default <expression>` that is not one of `moduleInitStatements` and is not observably inert: a
- * literal, a function or arrow expression, an array or object literal of inert values, or a name initialized by then
- * (a `var`, a function, a declaration of its module before the statement, a namespace import, or an import of a
- * function declaration).
- */
+/** Refuse an `export default <expression>` that is not one of `moduleInitStatements` and could be observed. */
 function refuseDroppedDefaultExport(input: RefusalContext): void {
   for (const [sourceFile, statements] of input.moduleInitStatements) {
     const evaluated = new Set(statements);
@@ -99,9 +95,13 @@ function refuseDroppedDefaultExport(input: RefusalContext): void {
         ts.isExportAssignment(statement) &&
         !statement.isExportEquals &&
         !evaluated.has(statement) &&
-        !inertExpression(input, statement.expression, statement)
+        !isInertDefaultExport(input.input.checker, input.moduleExports, statement)
       )
-        refuse(input, statement, "`export default <expression>` is evaluated only for an importer's read of its home");
+        refuse(
+          input,
+          statement,
+          "`export default <expression>` has no home in a module on or reached from an import cycle",
+        );
   }
 }
 
@@ -116,53 +116,6 @@ function refuseAwaitedModule(input: RefusalContext): void {
     const awaiting = statements.find(suspendsAtAwait);
     if (awaiting) refuse(input, awaiting, entry ? "a Script awaits" : "a module that another module imports awaits");
   }
-}
-
-function inertExpression(input: RefusalContext, expression: ts.Expression, statement: ts.Statement): boolean {
-  const inert = (node: ts.Expression): boolean => inertExpression(input, node, statement);
-  if (ts.isParenthesizedExpression(expression)) return inert(expression.expression);
-  if (ts.isPrefixUnaryExpression(expression)) return ts.isLiteralExpression(expression.operand);
-  if (ts.isArrayLiteralExpression(expression))
-    return expression.elements.every((element) => ts.isOmittedExpression(element) || inert(element));
-  if (ts.isObjectLiteralExpression(expression))
-    return expression.properties.every(
-      (property) =>
-        (ts.isShorthandPropertyAssignment(property) && inert(property.name)) ||
-        (ts.isPropertyAssignment(property) && !ts.isComputedPropertyName(property.name) && inert(property.initializer)),
-    );
-  if (
-    ts.isLiteralExpression(expression) ||
-    ts.isFunctionExpression(expression) ||
-    ts.isArrowFunction(expression) ||
-    expression.kind === ts.SyntaxKind.TrueKeyword ||
-    expression.kind === ts.SyntaxKind.FalseKeyword ||
-    expression.kind === ts.SyntaxKind.NullKeyword
-  )
-    return true;
-  return ts.isIdentifier(expression) && initializedName(input, expression, statement);
-}
-
-/** Whether reading `name` at `statement` cannot throw: its binding is initialized by then. */
-function initializedName(input: RefusalContext, name: ts.Identifier, statement: ts.Statement): boolean {
-  const symbol = identifierValueSymbol(input.input.checker, name);
-  const declaration = symbol?.declarations?.[0];
-  if (!declaration) return false;
-  if (ts.isNamespaceImport(declaration)) return true;
-  if (ts.isImportClause(declaration) || ts.isImportSpecifier(declaration)) {
-    const imported = input.moduleExports.importBinding(declaration);
-    if (imported === undefined || !isResolvedBinding(imported)) return false;
-    // (#8825) A class is initialized once its module has run, which a module off every import cycle can rely on.
-    return (
-      ts.isFunctionDeclaration(imported) ||
-      (ts.isClassDeclaration(imported) && !input.moduleExports.mayRunBeforeItsImports(statement.getSourceFile()))
-    );
-  }
-  return (
-    declaration.getSourceFile() === statement.getSourceFile() &&
-    (ts.isFunctionDeclaration(declaration) ||
-      (ts.isVariableDeclaration(declaration) && (declaration.parent.flags & ts.NodeFlags.BlockScoped) === 0) ||
-      declaration.getEnd() <= statement.getStart())
-  );
 }
 
 /** Whether a statement between `declared` and `exported`, of one module, may run code that reads the default export. */
@@ -256,7 +209,9 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
         `${node.text} may be read after \`${exported.name}\` is defined and before its default export`,
       );
     const writes = exported ? bindingWrites(checker, sourceFiles, exported) : [];
-    if (writes.some(({ target }) => !ts.isVariableDeclaration(target.parent) || target.parent.name !== target))
+    const initializes = ({ target }: { readonly target: ts.Node }): boolean =>
+      ts.isVariableDeclaration(target.parent) && target.parent.name === target && target.end <= resolution.pos;
+    if (!writes.every(initializes))
       refuse(
         input,
         node,

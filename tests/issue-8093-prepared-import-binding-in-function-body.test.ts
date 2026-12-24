@@ -21,7 +21,7 @@ export function bump() { counter += 1; }
 export default { words, kebabCase };
 `;
 
-const DROPPED_DEFAULT = /`export default <expression>` is evaluated only for an importer's read/;
+const DROPPED_DEFAULT = /`export default <expression>` has no home in a module on or reached from an import cycle/;
 const PKG_K = `export const k = 4;\n`;
 
 const nodeDir = mkdtempSync(join(tmpdir(), "issue-8093-"));
@@ -295,14 +295,7 @@ log = log * 10 + 3;
       );
     });
 
-    it("an unread `export default` whose evaluation is observable: effects, a TDZ throw, a closure call", async () => {
-      const driver = `import { get } from "./pkg.mjs";\nexport function run(n) { return get() + n; }`;
-      for (const dflt of ["(c = 5)", "(() => { c = 5; return 1; })()"])
-        await expectRefusal(
-          driver,
-          { "pkg.mjs": `let c = 0;\nexport function get() { return c; }\nexport default ${dflt};\n` },
-          DROPPED_DEFAULT,
-        );
+    it("an unread `export default` on an import cycle that throws", async () => {
       const tdz = {
         "a.mjs": `import "./b.mjs";\nexport let y = 1;\n`,
         "b.mjs": `import { y } from "./a.mjs";\nexport default y;\n`,

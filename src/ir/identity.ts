@@ -755,6 +755,11 @@ class SourceInventoryBuilder {
         continue;
       }
       if (ts.isExportAssignment(statement)) {
+        // (#8974) The Prepared module-init evaluates the statement and owns the functions and classes in it.
+        if (this.options.classValues && !statement.isExportEquals) {
+          deferredModuleInitScans.push((owner) => this.scanNode(statement.expression, owner, owner));
+          continue;
+        }
         const unit = this.addSupportUnit("export-assignment", null, null, statement, "<export-assignment>");
         this.scanNode(statement.expression, unit.id, null);
       }

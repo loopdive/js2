@@ -22,8 +22,7 @@ import { readsAmbientThisGlobal } from "../../shared/body-references-own-this.js
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
-import { suspendsAtAwait } from "../async/generator-selection.js";
-import { isModuleInitDefaultExport } from "../modules/module-init.js";
+import { isInertDefaultExport } from "../modules/inert-default-export.js";
 import { withBodyReferenceSymbol } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { IR_DYN_CALL_BOX_FN } from "../../shared/contracts/dynamic-call-helpers.js";
@@ -123,8 +122,8 @@ export function exportsAsValue(
 
 /**
  * (#7840) A top-level declaration whose binding holds its value in a home: a function declaration read as a value, or
- * a class declaration, or (#8093) an `export default <expression>` another module reads, whose binding is `*default*`,
- * or (#8162) a module whose namespace is read as an object (`module-namespace-objects.ts`).
+ * a class declaration, or (#8093) an `export default <expression>` that another module reads or that is not inert, whose
+ * binding is `*default*`, or (#8162) a module whose namespace is read as an object (`module-namespace-objects.ts`).
  */
 export type ValueDeclaration = ts.FunctionDeclaration | ts.ClassDeclaration | ts.ExportAssignment | ts.SourceFile;
 
@@ -174,9 +173,10 @@ export interface DeclarationValueFacts {
  * dispatcher binds `this` for that call (OrdinaryCallBindThis), which a direct call does not (`bindsReceiver`). (#8038)
  * So does a generator: each of its calls reads its function object's `prototype` (`ownFunctionObject` in from-ast), and
  * (#8151) so may one whose entry builds its arguments object, whose `callee` it is. (#8093) In a Module graph, so does an
- * `export default <expression>` that an importer reads or (#8722) that awaits. (#8162) So does a module whose namespace
- * is read as an object, which reads every binding it exports. (#8300) A Script's name reads its live declaration (the
- * last of the name). A call that reads its binding (`callReadsBinding`) reads the home: it has no direct call.
+ * `export default <expression>` that an importer reads or (#8974) whose evaluation can be observed. (#8162) So does a
+ * module whose namespace is read as an object, which reads every binding it exports. (#8300) A Script's name reads its
+ * live declaration (the last of the name). A call that reads its binding (`callReadsBinding`) reads the home: it has no
+ * direct call.
  * (#8894) So is the namespace of each module of `namespaces`, which an `import()` answers.
  */
 export function declarationsReadAsValues(
@@ -284,7 +284,12 @@ export function declarationsReadAsValues(
         (isClassValueDeclaration(statement) &&
           (read.has(statement) || called.has(statement) || exported.has(statement))) ||
         (runsFirst &&
-          ((modules && isModuleInitDefaultExport(statement) && (read.has(statement) || suspendsAtAwait(statement))) ||
+          ((modules &&
+            ts.isExportAssignment(statement) &&
+            !statement.isExportEquals &&
+            (read.has(statement) ||
+              called.has(statement) ||
+              !isInertDefaultExport(checker, moduleExports, statement))) ||
             (ts.isFunctionDeclaration(statement) &&
               liveFunctionDeclaration(statement) === statement &&
               (hasOwnHome(statement) || (bindsReceivers && bindsReceiver(statement)))))),

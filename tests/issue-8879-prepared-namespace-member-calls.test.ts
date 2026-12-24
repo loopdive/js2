@@ -71,8 +71,5 @@ describe("#8879 calls of a namespace import's member", { timeout: 240_000 }, () 
     expect(await modulesRefusal({ "lib.mjs": `export function f() { return this; }`, "entry.mjs": entry })).toMatch(
       /namespace object of a module that runs no top-level code/,
     );
-    expect(
-      await modulesRefusal({ "lib.mjs": `export const f = (x) => x; export default (x) => x;`, "entry.mjs": entry }),
-    ).toMatch(/no Prepared home/);
   });
 });

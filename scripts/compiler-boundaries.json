@@ -15326,6 +15326,14 @@
       "nextBoundary": "Context-free half of codegen/stdlib-selfhost.ts (#8176): builds and lowers self-hosted library IR; still reaches the TypeScript frontend through frontend/builtins/build-ir.ts (#7809)."
     },
     {
+      "path": "src/ir/modules/inert-default-export.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8974",
+      "nextBoundary": "Frontend source-shape predicate that finds the default exports nobody can observe (#8974); moves with prepared-import-refusals.ts when the frontend inventory is split from ir-core."
+    },
+    {
       "path": "src/ir/modules/module-binding-string.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

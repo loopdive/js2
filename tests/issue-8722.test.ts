@@ -86,14 +86,12 @@ describe("#8722 top-level await", { timeout: 240_000 }, () => {
     });
   });
 
-  it("refuses a module that another one waits for, and a default export that awaits and defines a function", async () => {
+  it("refuses a module that another one waits for", async () => {
     const waits = await modulesRefusal({
       "leaf.mjs": "export var x = await 1;",
       "entry.mjs": `import { x } from "./leaf.mjs"; var out = x;`,
     });
     expect(waits).toContain("leaf.mjs: a module that another module imports awaits");
-    const defines = await modulesRefusal({ "entry.mjs": "var out = 1; export default await (() => 1)();" });
-    expect(defines).toContain("`export default <expression>` is evaluated only for an importer's read of its home");
   });
 
   it("runs the queued jobs before the error of a module that throws goes on", async () => {
