@@ -8,21 +8,18 @@ import {
   typedArrayElements,
   arrayLikeElements,
   arrayLikeObject,
-  indexKey,
   lengthOfArrayLike,
   type Elements,
   type ElementsOf,
 } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { indexLoop, readSlot } from "./dynamic-index-loop.js";
 import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, namedKey, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { holdsFamily, IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
-import {
-  ARRAY_TO_LOCALE_STRING_HELPER,
-  ARRAY_TO_STRING_HELPER,
-  sharedConversionCall,
-} from "./to-primitive-variants.js";
+import { ARRAY_TO_LOCALE_STRING_HELPER, ARRAY_TO_STRING_HELPER } from "./to-primitive-variants.js";
+import { sharedCall } from "./shared-function-family.js";
 import { BOOLEAN, CARRIER, numberConst, statementIf } from "./dynamic-value-types.js";
 
 import { appendText, emptyText } from "./slot-instrs.js";
@@ -45,7 +42,7 @@ export const arrayJoin =
 /** Each present element is the receiver of its own toLocaleString, even when GetV needs a wrapper. */
 export function arrayToLocaleString(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   if (b.program.sharedToPrimitive)
-    return [sharedConversionCall(call.instr, ARRAY_TO_LOCALE_STRING_HELPER, [call.receiver], result, CARRIER)];
+    return [sharedCall(call.instr, ARRAY_TO_LOCALE_STRING_HELPER, [call.receiver], result, CARRIER)];
   return elementsToLocaleString(arrayLikeElements)(b, call, result);
 }
 
@@ -88,7 +85,7 @@ function elementToLocaleString(b: ObjectStaticBuilders, instr: Call, receiver: I
         ? [
             () =>
               identityTest(b, instr, realmMethodId("Array.prototype", "toLocaleString"), callee, (r) => [
-                sharedConversionCall(instr, ARRAY_TO_LOCALE_STRING_HELPER, [receiver], r, CARRIER),
+                sharedCall(instr, ARRAY_TO_LOCALE_STRING_HELPER, [receiver], r, CARRIER),
               ]),
           ]
         : []),
@@ -135,13 +132,12 @@ function joinElements(
     ];
   };
   const visit = (index: IrValueId): IrInstr[] => {
-    const [nonfirst, key, element, elementText] = Array.from({ length: 4 }, b.fresh);
+    const [nonfirst, element, elementText] = Array.from({ length: 3 }, b.fresh);
     const absent = b.holds(instr, element, ["undefined", "null"]);
     return [
       { kind: "binary", op: "f64.gt", lhs: index, rhs: zero, result: nonfirst, resultType: BOOLEAN },
       statementIf(nonfirst, append(separatorText)),
-      ...indexKey(b, index, key),
-      objectOperation(b, "get", [object, key, object], element),
+      ...getIndex(b, object, index, element),
       ...absent.instrs,
       statementIf(absent.cond, [], [...convert(element, elementText), ...append(elementText)]),
     ];
@@ -177,7 +173,7 @@ export function arrayToString(
   return [
     ...arrayLikeObject(b, instr, receiver, kinds, "Array.prototype.toString receiver", undefined, object),
     ...(b.program.sharedToPrimitive
-      ? [sharedConversionCall(instr, ARRAY_TO_STRING_HELPER, [object], result, CARRIER)]
+      ? [sharedCall(instr, ARRAY_TO_STRING_HELPER, [object], result, CARRIER)]
       : joinOrTag(b, instr, object, objects, result)),
   ];
 }

@@ -53,6 +53,8 @@ import {
   functionDisplayName,
   objectMemberDisplayName,
 } from "./classes/class-method-names.js";
+import { moduleEvaluationOrder } from "./modules/module-evaluation-order.js";
+import type { RequestsModule } from "./modules/module-requests.js";
 export { privateMemberMangledName } from "./classes/class-method-names.js";
 import { classDefinitionExpressions, directFunctionKey } from "./classes/class-definition-expressions.js";
 import { isLibrarySource } from "./realm-library/program-parts.js";
@@ -165,6 +167,8 @@ export interface BuildIrUnitInventoryOptions {
   readonly compilerOriginAt?: (sourceFile: ts.SourceFile, offset: number) => CompilerSourceOrigin | undefined;
   /** Exact dependency edges when a compiler driver already resolved the graph. */
   readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
+  /** (#8828) Order the sources as startup evaluates them (`moduleEvaluationOrder`) by these requests, not by name. */
+  readonly requestsModule?: RequestsModule;
   /** Optional checker used to resolve module edges before the syntactic fallback. */
   readonly checker?: ts.TypeChecker;
   /**
@@ -175,6 +179,8 @@ export interface BuildIrUnitInventoryOptions {
    * closures as its members are. The initializer of an erased field (`isErasedField`) runs nowhere and has no unit.
    */
   readonly classValues?: boolean;
+  /** (#8825) The class declaration that gives a source a module initializer where no other statement does. */
+  readonly evaluatedClass?: (sourceFile: ts.SourceFile) => ts.ClassDeclaration | undefined;
   /** Pre-transform ordinal anchors for same-span retained source units. */
   readonly canonicalUnitOrdinalAt?: (
     sourceFile: ts.SourceFile,
@@ -381,7 +387,7 @@ function sourceDependencies<T extends { sourceFile: ts.SourceFile; sourceKey: st
       const dependency = bySourceFile.get(dependencyFile);
       if (dependency && dependency !== source) dependencies.add(dependency);
     }
-    return [...dependencies].sort((a, b) => compareCanonicalText(a.sourceKey, b.sourceKey));
+    return [...dependencies];
   }
 
   const resolve = (moduleSpecifier: ts.StringLiteral): void => {
@@ -422,6 +428,7 @@ function sourceDependencies<T extends { sourceFile: ts.SourceFile; sourceKey: st
     }
   };
   for (const statement of source.sourceFile.statements) {
+    if (options.requestsModule?.(statement) === false) continue;
     if (
       (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) &&
       statement.moduleSpecifier &&
@@ -437,10 +444,10 @@ function sourceDependencies<T extends { sourceFile: ts.SourceFile; sourceKey: st
       resolve(statement.moduleReference.expression);
     }
   }
-  return [...dependencies].sort((a, b) => compareCanonicalText(a.sourceKey, b.sourceKey));
+  return [...dependencies];
 }
 
-/** Dependency-first SCC order; canonical source-key order breaks every tie. */
+/** Dependency-first SCC order; canonical source-key order breaks every tie, unless the caller gives `requestsModule`. */
 function orderSourceKeys<T extends { sourceFile: ts.SourceFile; sourceKey: string; kind: IrSourceKind }>(
   keyed: readonly T[],
   options: BuildIrUnitInventoryOptions,
@@ -450,7 +457,9 @@ function orderSourceKeys<T extends { sourceFile: ts.SourceFile; sourceKey: strin
   const lexical = [...keyed].sort(compareSource);
   const byKey = new Map(lexical.map((source) => [source.sourceKey, source]));
   const bySourceFile = new Map(lexical.map((source) => [source.sourceFile, source]));
-  const edges = new Map(lexical.map((source) => [source, sourceDependencies(source, byKey, bySourceFile, options)]));
+  const requested = (source: T): readonly T[] => sourceDependencies(source, byKey, bySourceFile, options);
+  if (options.requestsModule) return moduleEvaluationOrder(lexical, requested);
+  const edges = new Map(lexical.map((source) => [source, [...requested(source)].sort(compareSource)]));
   const indices = new Map<T, number>();
   const lowLinks = new Map<T, number>();
   const stack: T[] = [];
@@ -681,6 +690,7 @@ class SourceInventoryBuilder {
 
   build(): void {
     const modulePopulation = collectModuleInitPopulation(this.sourceFile);
+    const startup = modulePopulation[0] ?? this.options.evaluatedClass?.(this.sourceFile);
     let firstStaticInitialization: ts.Node | undefined;
     const deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[] = [];
 
@@ -734,7 +744,7 @@ class SourceInventoryBuilder {
           null,
           true,
           this.compilerOrigin(statement),
-          modulePopulation.length > 0,
+          startup !== undefined,
         );
         if (result.firstStaticInitialization && firstStaticInitialization === undefined) {
           firstStaticInitialization = result.firstStaticInitialization;
@@ -748,7 +758,7 @@ class SourceInventoryBuilder {
       }
     }
 
-    const anchor = modulePopulation[0] ?? firstStaticInitialization ?? moduleInitExportAssignment(this.sourceFile);
+    const anchor = startup ?? firstStaticInitialization ?? moduleInitExportAssignment(this.sourceFile);
     if (anchor) {
       const terminal = this.addTerminalUnit(
         "module-init",
@@ -995,7 +1005,8 @@ class SourceInventoryBuilder {
     firstStaticInitialization?: ts.Node;
     deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[];
   } {
-    const isAnonymousTopLevel = topLevelDeclaration && !node.name;
+    // Where classes are values, an anonymous one's identity is its declaration's, as a named one's.
+    const isAnonymousTopLevel = topLevelDeclaration && !node.name && !this.options.classValues;
     const displayName =
       node.name?.text ??
       (topLevelDeclaration ? `<anonymous-default-class:${this.anonymousDefaultClass++}>` : "<anonymous-class>");

@@ -49,16 +49,16 @@ export const ELEMENT_SIZE = Object.freeze({
   BigInt64: 8,
   BigUint64: 8,
 } as const);
-/** (#8653) The TypedArray element types of [[ContentType]] BigInt (ES2020). */
-export const BIGINT_ARRAY_ELEMENTS = Object.freeze(["BigInt64", "BigUint64"] as const);
-export type BigIntArrayElement = (typeof BIGINT_ARRAY_ELEMENTS)[number];
+/** (#8734) The element types whose values are BigInts, each of 64 bits, signed first. */
+export const BIGINT_ELEMENTS = Object.freeze(["BigInt64", "BigUint64"] as const);
+export type BigIntElement = (typeof BIGINT_ELEMENTS)[number];
 /** The element types of Numbers. */
-export type ViewElement = Exclude<keyof typeof ELEMENT_SIZE, BigIntArrayElement>;
+export type ViewElement = Exclude<keyof typeof ELEMENT_SIZE, BigIntElement>;
 const numberElementsBut = <T extends ViewElement>(other: T) =>
   Object.freeze(
     (Object.keys(ELEMENT_SIZE) as (keyof typeof ELEMENT_SIZE)[]).filter(
       (element): element is Exclude<ViewElement, T> =>
-        element !== other && !BIGINT_ARRAY_ELEMENTS.some((bigint) => bigint === element),
+        element !== other && !BIGINT_ELEMENTS.some((bigint) => bigint === element),
     ),
   );
 export const TYPED_ARRAY_ELEMENTS = numberElementsBut("Float16");
@@ -67,31 +67,65 @@ export type TypedArrayElement = (typeof TYPED_ARRAY_ELEMENTS)[number];
  * The element types of a realm's TypedArrays, by position the selector its bodies and the IR read: (#8653) the BigInt
  * types last, where it holds them, so a selector past the Number types is a BigInt type's.
  */
-export const realmArrayElements = (bigints: boolean): readonly (TypedArrayElement | BigIntArrayElement)[] =>
-  bigints ? [...TYPED_ARRAY_ELEMENTS, ...BIGINT_ARRAY_ELEMENTS] : TYPED_ARRAY_ELEMENTS;
+export const realmArrayElements = (bigints: boolean): readonly (TypedArrayElement | BigIntElement)[] =>
+  bigints ? [...TYPED_ARRAY_ELEMENTS, ...BIGINT_ELEMENTS] : TYPED_ARRAY_ELEMENTS;
 export const DATA_VIEW_ELEMENTS = numberElementsBut("Uint8Clamped");
 export type DataViewElement = (typeof DATA_VIEW_ELEMENTS)[number];
 
 /** A DataView accessor is `get` or `set` of one element type. */
-export type DataViewMethod = `${"get" | "set"}${DataViewElement}`;
-/** What each accessor does: its element type's selector, and whether it stores. */
+export type DataViewMethod = `${"get" | "set"}${DataViewElement | BigIntElement}`;
+/**
+ * What each accessor does: whether its values are BigInts, its element type's position in {@link BIGINT_ELEMENTS} or
+ * {@link DATA_VIEW_ELEMENTS}, whether it stores, and the realm contract that reads or writes the bytes.
+ */
+export interface DataViewAccess {
+  readonly bigint: boolean;
+  readonly contract: `js.object.data-view-${"get" | "set"}${"" | "-bigint"}`;
+  readonly selector: number;
+  readonly stores: boolean;
+}
+const accessesOf = (elements: readonly string[], bigint: boolean): readonly (readonly [string, DataViewAccess])[] => {
+  const values = bigint ? "-bigint" : "";
+  return elements.flatMap((element, selector) => [
+    [`get${element}`, { bigint, contract: `js.object.data-view-get${values}`, selector, stores: false }],
+    [`set${element}`, { bigint, contract: `js.object.data-view-set${values}`, selector, stores: true }],
+  ]);
+};
 export const DATA_VIEW_ACCESSES = Object.freeze(
-  Object.fromEntries(
-    DATA_VIEW_ELEMENTS.flatMap((element, selector) => [
-      [`get${element}`, { selector, stores: false }],
-      [`set${element}`, { selector, stores: true }],
-    ]),
-  ),
-) as Readonly<Record<DataViewMethod, { readonly selector: number; readonly stores: boolean }>>;
+  Object.fromEntries([...accessesOf(DATA_VIEW_ELEMENTS, false), ...accessesOf(BIGINT_ELEMENTS, true)]),
+) as Readonly<Record<DataViewMethod, DataViewAccess>>;
+/** Whether `name` is a DataView accessor of a BigInt element. */
+export const accessesBigIntElement = (name: string): boolean =>
+  Object.hasOwn(DATA_VIEW_ACCESSES, name) && DATA_VIEW_ACCESSES[name as DataViewMethod].bigint;
 export const DATA_VIEW_METHODS = Object.freeze(Object.keys(DATA_VIEW_ACCESSES) as DataViewMethod[]);
 export const DATA_VIEW_METHOD_ROWS: readonly RealmMethod[] = DATA_VIEW_METHODS.map((name) => [
   name,
   name.startsWith("set") ? 2 : 1,
-  ["ToIndex", "ToNumber", "ToBoolean", name.startsWith("set") ? "SetViewValue" : "GetViewValue"],
+  [
+    "ToIndex",
+    DATA_VIEW_ACCESSES[name].bigint ? "ToBigInt" : "ToNumber",
+    "ToBoolean",
+    name.startsWith("set") ? "SetViewValue" : "GetViewValue",
+  ],
 ]);
 
 /** (#8168) §25.1.5.1: ArrayBuffer.isView reads only its argument's internal slots. */
 export const ARRAY_BUFFER_STATICS: readonly RealmMethod[] = [[ARRAY_BUFFER_IS_VIEW, 1, []]];
+
+/**
+ * (#8571) §25.1.6.7-8: the methods that move an ArrayBuffer's bytes into a new one and detach it, and their contract,
+ * which only a realm holding one of them serves.
+ */
+export const BUFFER_TRANSFER_METHODS = Object.freeze(["transfer", "transferToFixedLength"] as const);
+export type BufferTransferMethod = (typeof BUFFER_TRANSFER_METHODS)[number];
+export const BUFFER_TRANSFER_IDS: readonly string[] = BUFFER_TRANSFER_METHODS.map(
+  (name) => `%ArrayBuffer.prototype.${name}%`,
+);
+/** (#8692) §25.1.6.5: a realm holds it only where the program names it. */
+export const BUFFER_RESIZE_METHOD = "resize";
+export const BUFFER_RESIZE_ID = `%ArrayBuffer.prototype.${BUFFER_RESIZE_METHOD}%`;
+export const BUFFER_TRANSFER_CONTRACTS = Object.freeze(["js.object.transfer-array-buffer"] as const);
+export type BufferTransferContract = (typeof BUFFER_TRANSFER_CONTRACTS)[number];
 
 /** The realm contracts the buffers' functions serve. Kept here for the IR and the backend, as the RegExp list is. */
 export const BUFFER_CONTRACTS = Object.freeze([
@@ -105,6 +139,12 @@ export const BUFFER_CONTRACTS = Object.freeze([
   "js.object.detach-array-buffer",
 ] as const);
 export type BufferContract = (typeof BUFFER_CONTRACTS)[number];
+/** (#8734) The contracts whose values are BigInts, which only a program that reads or writes one reserves. */
+export const BUFFER_BIGINT_CONTRACTS = Object.freeze([
+  "js.object.data-view-get-bigint",
+  "js.object.data-view-set-bigint",
+] as const);
+export type BufferBigIntContract = (typeof BUFFER_BIGINT_CONTRACTS)[number];
 /** (#8365) The contract only a realm holding the shared buffers serves; the others take either buffer. */
 export const SHARED_BUFFER_CONTRACTS = Object.freeze(Object.values(SHARED_BUFFER_CREATION));
 export type SharedBufferContract = (typeof SHARED_BUFFER_CONTRACTS)[number];
@@ -121,9 +161,9 @@ export const TYPED_ARRAY_CONSTRUCTORS = Object.freeze(
   TYPED_ARRAY_ELEMENTS.map((element): TypedArrayConstructor => `${element}Array`),
 );
 /** (#8653) The TypedArray constructors of BigInt elements, a family beside the TypedArrays: only a program that names one holds it. */
-export type BigIntArrayConstructor = `${BigIntArrayElement}Array`;
+export type BigIntArrayConstructor = `${BigIntElement}Array`;
 export const BIGINT_ARRAY_CONSTRUCTORS = Object.freeze(
-  BIGINT_ARRAY_ELEMENTS.map((element): BigIntArrayConstructor => `${element}Array`),
+  BIGINT_ELEMENTS.map((element): BigIntArrayConstructor => `${element}Array`),
 );
 /**
  * The TypedArray constructor of a later edition the realm does not hold (Float16, ES2025): the realm's global object
@@ -174,11 +214,31 @@ export type TypedArrayContract = (typeof TYPED_ARRAY_CONTRACTS)[number];
  * whose value the caller converted by the TypedArray's.
  */
 export const BIGINT_ARRAY_CONTRACTS = Object.freeze(["js.object.typed-array-set-converted"] as const);
+/**
+ * (#8692) The contracts of a buffer whose length varies: AllocateArrayBuffer under a maximum length (NaN: a fixed
+ * length), the TypeError of an operation on a buffer of a fixed length, the resize, whether a view follows its
+ * buffer's length, and IsTypedArrayFixedLength. A realm serves those its program calls; the first gives every view of
+ * the realm its live window.
+ */
+export const RESIZABLE_BUFFER_CONTRACT = "js.object.create-resizable-array-buffer";
+/** The option that asks for such a buffer (§25.1.3.7), and the getter of its maximum. */
+export const MAX_BYTE_LENGTH_KEY = "maxByteLength";
+export const BUFFER_RESIZE_CONTRACTS = Object.freeze([
+  RESIZABLE_BUFFER_CONTRACT,
+  "js.object.require-resizable-array-buffer",
+  "js.object.resize-array-buffer",
+  "js.object.view-tracks-length",
+  "js.object.view-fixed-length",
+] as const);
+export type BufferResizeContract = (typeof BUFFER_RESIZE_CONTRACTS)[number];
 export const BUFFER_FAMILY_CONTRACTS = Object.freeze([
   ...BUFFER_CONTRACTS,
+  ...BUFFER_BIGINT_CONTRACTS,
   ...TYPED_ARRAY_CONTRACTS,
   ...BIGINT_ARRAY_CONTRACTS,
   ...SHARED_BUFFER_CONTRACTS,
+  ...BUFFER_TRANSFER_CONTRACTS,
+  ...BUFFER_RESIZE_CONTRACTS,
 ]);
 export type BufferFamilyContract = (typeof BUFFER_FAMILY_CONTRACTS)[number];
 
@@ -193,16 +253,27 @@ export const BUFFER_ACCESSORS = Object.freeze({
   TypedArray: Object.freeze(["buffer", "byteLength", "byteOffset", "length", "Symbol.toStringTag"] as const),
 });
 export type BufferAccessorOwner = keyof typeof BUFFER_ACCESSORS;
+/**
+ * (#8571) The getters beside {@link BUFFER_ACCESSORS} a realm holds only where the program names them, as it holds the
+ * methods (§25.1.6.2-4).
+ */
+export const NAMED_BUFFER_ACCESSORS = Object.freeze({
+  ArrayBuffer: Object.freeze(["detached", "maxByteLength", "resizable"] as const),
+  SharedArrayBuffer: Object.freeze([] as const),
+  DataView: Object.freeze([] as const),
+  TypedArray: Object.freeze([] as const),
+});
+export type NamedBufferAccessor = (typeof NAMED_BUFFER_ACCESSORS)[BufferAccessorOwner][number];
 export const bufferGetterId = (owner: BufferAccessorOwner, name: string) => `%get ${owner}.prototype.${name}%`;
 /**
- * The members of each buffer prototype beyond the modelled ones: catalog data a realm holds no value of. (#7978)
- * `resize` is not among ArrayBuffer's: no buffer of the realm is resizable, so the property is absent, as the
- * feature test `ArrayBuffer.prototype.resize` reads it; (#8365) `grow` is not among SharedArrayBuffer's alike.
+ * The members of each buffer prototype beyond the modelled ones: catalog data a realm holds no value of. (#8365)
+ * `grow` is not among SharedArrayBuffer's: no shared buffer of the realm is growable, so the property is absent, as
+ * the feature test `SharedArrayBuffer.prototype.grow` reads it.
  */
 export const BUFFER_UNMODELLED: Readonly<Record<BufferAccessorOwner, readonly string[]>> = {
   SharedArrayBuffer: ["growable", "maxByteLength"],
-  ArrayBuffer: ["transfer", "transferToFixedLength", "detached", "maxByteLength", "resizable"],
-  DataView: ["getBigInt64", "getBigUint64", "setBigInt64", "setBigUint64"],
+  ArrayBuffer: [],
+  DataView: [],
   TypedArray: [],
 };
 /**
@@ -236,9 +307,13 @@ export const UINT8_ARRAY_METHOD_LENGTHS = Object.freeze({
 } as const);
 export type Uint8ArrayMethod = keyof typeof UINT8_ARRAY_METHOD_LENGTHS;
 export const UINT8_ARRAY_METHODS = Object.freeze(Object.keys(UINT8_ARRAY_METHOD_LENGTHS) as Uint8ArrayMethod[]);
-export const bufferGetterIds = (owners: readonly BufferAccessorOwner[]): readonly string[] =>
-  owners.flatMap((owner) => BUFFER_ACCESSORS[owner].map((name) => bufferGetterId(owner, name)));
+/** The ids of `owners`' getters in `accessors`: those a realm always holds, or {@link NAMED_BUFFER_ACCESSORS}. */
+export const bufferGetterIds = (
+  owners: readonly BufferAccessorOwner[],
+  accessors: Readonly<Record<BufferAccessorOwner, readonly string[]>> = BUFFER_ACCESSORS,
+): readonly string[] => owners.flatMap((owner) => accessors[owner].map((name) => bufferGetterId(owner, name)));
 export const BUFFER_GETTER_IDS = bufferGetterIds(BUFFER_CONSTRUCTORS);
+export const NAMED_BUFFER_GETTER_IDS = bufferGetterIds(BUFFER_CONSTRUCTORS, NAMED_BUFFER_ACCESSORS);
 export const SHARED_BUFFER_GETTER_IDS = bufferGetterIds(SHARED_BUFFER_CONSTRUCTORS);
 /** %TypedArray.prototype%'s getters (§23.2.3): `buffer`, `byteLength`, `byteOffset`, `length`. */
 export const TYPED_ARRAY_GETTER_IDS = bufferGetterIds(["TypedArray"]);

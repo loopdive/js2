@@ -45,6 +45,31 @@ it(
   SLOW,
 );
 
+it(
+  "`from` a string, in a program that iterates no other",
+  () => agrees(`var s = "12"; var out = BigInt64Array.from("123").join() + "|" + BigInt64Array.from(s).join();`),
+  SLOW,
+);
+
+it(
+  "a BigInt array on a resizable buffer (#8692), by index and by key",
+  () =>
+    agrees(
+      program({
+        "follows the buffer's length": `var b = new ArrayBuffer(16, { maxByteLength: 32 }), a = new BigInt64Array(b);
+          var key = 1, seen = [];
+          a[0] = B(-1); a[key] = B(2);
+          [32, 12, 8, 0, 24].forEach(function (n) { b.resize(n); seen.push(a.length + ":" + text(a)); });
+          return seen.join("|") + put(a, 0, 1) + put(a, key, 1) + put(a, 0, "6") + text(a);`,
+        "a fixed window past the end": `var b = new ArrayBuffer(16, { maxByteLength: 32 }), a = new BigUint64Array(b, 8, 1);
+          a[0] = B(-1); b.resize(8);
+          var cut = a.length + String(a[0]) + put(a, 0, B(1));
+          b.resize(16); return cut + text(a) + thrown(function () { a.set([1]); });`,
+      }),
+    ),
+  SLOW,
+);
+
 const ELEMENTS = {
   "wraps modulo 2^64, read signed": `var a = I(8);
     ["18446744073709551615", "9223372036854775808", "-9223372036854775809", "-36893488147419103233",

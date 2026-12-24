@@ -15,6 +15,7 @@
 
 import type { IrSourceMapOrigin } from "../../shared/contracts/ir-unit-inventory.js";
 import type { IrAsyncPlan } from "./async-plan.js";
+import type { IrNumberBuffer } from "./number-buffers.js";
 import { bufferFields, isBufferList, mapFields, operandFields } from "./instruction-fields.js";
 import type { BufferValue, OperandValue } from "./instruction-fields.js";
 // #3954 phase 2 — the ECMAScript-specific instruction kinds. This is the ONE
@@ -1103,6 +1104,18 @@ export interface IrInstrVecLen extends IrInstrBase {
   readonly vec: IrValueId;
   readonly integer?: true; // Certified internal counted-loop length stays physical i32.
 }
+/** What the maker of a `vec.get` or `vec.set` says about its index. */
+export interface IrVecAccess {
+  /**
+   * (#8665) The index surely names an element here: a test around the instruction, or a proof, says so. A backend may
+   * leave out its own test, and then reads or overwrites foreign memory if this is wrong. Without it an access outside
+   * the data traps. The tests and proofs compare with `length`, so they need a vector whose data is never shorter than
+   * that: a number vector (#8369), but not an array of the ordinary pipeline, where `a.length = 100` only sets `length`.
+   */
+  readonly inBounds?: true;
+}
+export const IN_BOUNDS: IrVecAccess = Object.freeze({ inBounds: true });
+
 /**
  * Index into a vec struct's data array. `index` must be an SSA value of
  * IrType `irVal({ kind: "i32" })` (f64-to-i32 conversion happens at the
@@ -1113,7 +1126,7 @@ export interface IrInstrVecLen extends IrInstrBase {
  *
  * Lowering: `<emit vec>; struct.get $vec data; <emit index>; array.get $arr`.
  */
-export interface IrInstrVecGet extends IrInstrBase {
+export interface IrInstrVecGet extends IrInstrBase, IrVecAccess {
   readonly kind: "vec.get";
   readonly vec: IrValueId;
   readonly index: IrValueId;
@@ -1123,11 +1136,29 @@ export interface IrInstrVecGet extends IrInstrBase {
  * Mutate one already-allocated dense-vector element. The index is i32 and the
  * value must match the vector element type. Bounds/growth policy stays
  * explicit in surrounding IR; this terminal instruction performs one planned
- * in-bounds store.
+ * store.
  */
-export interface IrInstrVecSet extends IrInstrBase {
+export interface IrInstrVecSet extends IrInstrBase, IrVecAccess {
   readonly kind: "vec.set";
   readonly vec: IrValueId;
+  readonly index: IrValueId;
+  readonly newValue: IrValueId;
+}
+
+/**
+ * (#8886) Read element `index` (i32) of a number buffer, which has it: the caller compared the index with the buffer's
+ * length. The result is an i32 for a buffer of integers, with a packed one's upper bits zero, and an f64 for another.
+ */
+export interface IrInstrBufferGet extends IrInstrBase {
+  readonly kind: "buffer.get";
+  readonly buffer: IrNumberBuffer;
+  readonly index: IrValueId;
+}
+
+/** (#8886) Store an i32, of which a packed element keeps the low bits, or an f64 into element `index`, as `buffer.get`. */
+export interface IrInstrBufferSet extends IrInstrBase {
+  readonly kind: "buffer.set";
+  readonly buffer: IrNumberBuffer;
   readonly index: IrValueId;
   readonly newValue: IrValueId;
 }
@@ -1780,6 +1811,8 @@ export type IrInstr =
   | IrInstrVecSet
   | IrInstrVecSetLength
   | IrInstrVecNewFixed
+  | IrInstrBufferGet
+  | IrInstrBufferSet
   | IrInstrForOfVec
   | IrInstrCoerceToExternref
   | IrInstrCoerceFromExternref
@@ -2094,6 +2127,12 @@ export function forEachInstrDeep(instr: IrInstr, visit: (i: IrInstr) => void): v
 export function mapArray<T>(values: readonly T[], map: (value: T) => T): readonly T[] {
   const mapped = values.map((value) => map(value));
   return mapped.every((value, index) => value === values[index]) ? values : mapped;
+}
+
+/** {@link mapArray} for a `map` that may answer several values. */
+export function flatMapArray<T>(values: readonly T[], map: (value: T) => T | readonly T[]): readonly T[] {
+  const mapped = values.flatMap(map);
+  return mapped.length === values.length && mapped.every((value, index) => value === values[index]) ? values : mapped;
 }
 
 /**

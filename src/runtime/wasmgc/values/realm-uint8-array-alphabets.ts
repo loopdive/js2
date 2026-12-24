@@ -14,7 +14,7 @@ import { C_LC_A, hexDigitCodeUnit, hexDigitValue } from "./string-number-grammar
 /** What these bodies read: the buffer carrier, its bytes and the realm's strings. */
 export type Uint8ArrayTextOperands = Pick<
   TypedArrayKeyOperands,
-  "bufferTypeIdx" | "firstSlot" | "elementSizes" | "bytesTypeIdx" | "strings"
+  "bufferTypeIdx" | "firstSlot" | "elementSizes" | "viewByteLength" | "bytesTypeIdx" | "strings"
 >;
 
 export const code = (char: string): number => char.charCodeAt(0);

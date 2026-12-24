@@ -128,11 +128,16 @@ const callSetter =
   };
 
 /**
- * §10.1.9.2 OrdinarySetWithOwnDescriptor where the Receiver is not the object: without an own property the parent's
- * [[Set]], or (without a parent) as for a writable data property.
+ * §10.1.9.2 OrdinarySetWithOwnDescriptor where the Receiver is not the object: without an own property the [[Set]] of
+ * `parentOf` the object, or (without a parent) as for a writable data property.
  */
-const setOnOther =
-  (b: ObjectStaticBuilders, instr: IrInstr, operands: OrdinarySetOperands): Arm =>
+export const setOnOther =
+  (
+    b: ObjectStaticBuilders,
+    instr: IrInstr,
+    operands: OrdinarySetOperands,
+    parentOf: Arm = (r) => [realmCall("js.object.get-prototype-of", [operands[0]], r)],
+  ): Arm =>
   (result) => {
     const [object, key, value, receiver] = operands;
     const [own, absent, takes, parent, last] = Array.from({ length: 5 }, b.fresh);
@@ -142,13 +147,7 @@ const setOnOther =
     return [
       realmCall("js.object.own-descriptor", [object, key], own),
       ...takesValue(b, instr, own, absent, takes),
-      b.branch(
-        absent,
-        (r) => [realmCall("js.object.get-prototype-of", [object], r)],
-        (r) => [b.intrinsic(instr, "js.value.undefined", [], r)],
-        parent,
-        CARRIER,
-      ),
+      b.branch(absent, parentOf, (r) => [b.intrinsic(instr, "js.value.undefined", [], r)], parent, CARRIER),
       ...b.anyKind(instr, ["undefined", "null"], parent, last),
       b.branch(
         last,
@@ -172,7 +171,7 @@ export const ordinarySet =
       b.intrinsic(instr, "js.value.strict_eq", [object, receiver], same),
       b.branch(
         same,
-        typedArrayWrite ? (r) => typedArrayWrite(instr, [object, key, value], onItself, r) : onItself,
+        typedArrayWrite ? (r) => typedArrayWrite(instr, object, { key }, value, onItself, r) : onItself,
         unlessTypedArray(
           b,
           instr,

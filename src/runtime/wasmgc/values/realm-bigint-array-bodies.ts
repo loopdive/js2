@@ -7,12 +7,11 @@
  */
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { BIGINT_ARRAY_ELEMENTS, ELEMENT_SIZE, TYPED_ARRAY_ELEMENTS } from "../../contracts/realm-buffer-family.js";
+import { TYPED_ARRAY_ELEMENTS } from "../../contracts/realm-buffer-family.js";
 import type { BigIntCarrierTypes } from "./bigint-carrier-body.js";
-import { boxBigIntInstrs, boxUnsignedBigIntInstrs } from "./bigint-primitive-bodies.js";
+import { BIGINT_ELEMENT_SIZE, carrierOfBits } from "./bigint-element-bodies.js";
 import { i32Const as i32, i32If, ifEmpty, localGet as get, localSet as set } from "./emit-idioms.js";
 import {
-  bySelector,
   carrierLocal,
   carrierOf,
   readBits,
@@ -32,7 +31,6 @@ export interface RealmBigIntArrayOperands extends RealmTypedArrayOperands {
   readonly numberSet: FuncHandle;
 }
 
-const SIZE = ELEMENT_SIZE.BigInt64;
 const LITTLE_ENDIAN = [i32(1)];
 
 /** Whether (an i32) the [[ContentType]] of the TypedArray carrier `view` pushes is BigInt. */
@@ -74,7 +72,7 @@ function atBigIntElement(
       ...isValidIndex(d, [get(view)], index),
       { op: "i32.eqz" },
       ifEmpty([...invalid, { op: "return" }]),
-      ...elementStart(d, [get(view)], index, SIZE),
+      ...elementStart(d, [get(view)], index, BIGINT_ELEMENT_SIZE),
       set(start),
       ...then,
       { op: "return" },
@@ -102,15 +100,14 @@ export function buildElementGetDefinition(d: RealmBigIntArrayOperands, numberGet
     locals: [...numberGet.locals, ...access.locals],
     body: [
       ...atBigIntElement(d, access, d.undefinedValue, [
-        ...readBits(d, view, start, SIZE, LITTLE_ENDIAN),
+        ...readBits(d, view, start, BIGINT_ELEMENT_SIZE, LITTLE_ENDIAN),
         set(bits),
-        ...bySelector(
-          [get(view), slotOf(d, "element"), i32(TYPED_ARRAY_ELEMENTS.length), { op: "i32.sub" }],
-          { kind: "val", type: { kind: "externref" } },
-          BIGINT_ARRAY_ELEMENTS,
-          (element) =>
-            element === "BigInt64" ? boxBigIntInstrs(d.bigints.narrow, bits) : boxUnsignedBigIntInstrs(d.bigints, bits),
-        ),
+        ...carrierOfBits(d.bigints, bits, [
+          get(view),
+          slotOf(d, "element"),
+          i32(TYPED_ARRAY_ELEMENTS.length),
+          { op: "i32.sub" },
+        ]),
       ]),
       ...numberGet.body,
     ],
@@ -136,7 +133,7 @@ export function buildConvertedElementSetDefinition(d: RealmBigIntArrayOperands):
           get(value),
           { op: "call", funcIdx: d.lowBits },
           set(bits),
-          ...writeBits(d, view, start, SIZE, bits, LITTLE_ENDIAN),
+          ...writeBits(d, view, start, BIGINT_ELEMENT_SIZE, bits, LITTLE_ENDIAN),
         ],
       ),
       get(0),

@@ -166,3 +166,10 @@ A second one (2026-12-23, about 110 programs, after the move to #8718's table) f
 aborted (`globalThis[k]` of `window`, `process` or `Temporal`, read or written), and programs with a slot of their own on
 the global object that grew from 66 to 457 kB. Both are fixed: the state for such names is gone, and `spellsOwnGlobalKey`
 leaves the slots out. It found no wrong answer.
+
+## Merge of main 4fab5242a3 (2026-12-23)
+
+Main brought resizable buffers (#8692), DataView's BigInt accessors (#8734), index operations (#8552) and
+DisposableStack (#8565). The BigInt arrays now use main's list of BigInt element types and its boxing of 64 bits; the
+copies here are gone. A computed read answers `DisposableStack` too. All 805 proving programs are byte-identical to
+main.
