@@ -34,7 +34,8 @@ it("keeps this an argument beside a function of one more argument, and answers a
   const result = await compile(checked, { ...runnerOptions(), emitWat: true }, undefined, "refuse");
   expect(result.errors.filter((e) => e.severity !== "warning")).toEqual([]);
   // The helper that answers a call's `this` takes it as an argument, where it would read the global variable.
-  expect(result.wat).toMatch(/\(func \$__closure_receiver \(param anyref\)/);
+  const [, type] = /\(func \$__closure_receiver \(type (\d+)\)/.exec(result.wat!)!;
+  expect(result.wat).toContain(`(type $type${type} (func (param eqref) (result eqref)))`);
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary));
   expect(() => (exports.__module_init as () => void)()).not.toThrow();
 }, 120_000);

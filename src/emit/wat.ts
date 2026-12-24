@@ -464,6 +464,8 @@ function formatInstr(instr: Instr, _depth: number): string {
       return `br ${instr.depth}`;
     case "br_if":
       return `br_if ${instr.depth}`;
+    case "br_on_non_null":
+      return `br_on_non_null ${instr.depth}`;
     case "br_table":
       return `br_table ${[...instr.targets, instr.defaultDepth].join(" ")}`;
     case "call":
@@ -513,6 +515,8 @@ function formatInstr(instr: Instr, _depth: number): string {
       return "any.convert_extern";
     case "extern.convert_any":
       return "extern.convert_any";
+    case "ref.test_null.eq":
+      return "ref.test (ref null eq)";
     case "ref.test":
       return `ref.test (ref ${instr.typeIdx})`;
     case "ref.func":

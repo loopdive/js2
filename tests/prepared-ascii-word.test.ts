@@ -2,7 +2,7 @@
 
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
-import { planAsciiPrefix, planAsciiWordEnd } from "../src/ir/analysis/ascii-prefix-loop.js";
+import { planAsciiPrefix, planAsciiWordEnd, planAsciiWordEntry } from "../src/ir/analysis/ascii-prefix-loop.js";
 import {
   compileMulti,
   requiredPreparedAbortBodies,
@@ -67,6 +67,19 @@ function witness(row) {
       return function(a, b) { return "accessor"; };
     },
   });
+  if (row === 22) {
+    var alias = String.prototype;
+    alias.charCodeAt = function() { scan.trace += 3; return 63; };
+  }
+  if (row === 23) {
+    delete String.prototype.slice;
+    Object.defineProperty(Object.prototype, "slice", {
+      get: function() {
+        scan.trace += typeof this === "string" ? 7 : 99;
+        return function() { return "inherited"; };
+      },
+    });
+  }
   var result = "";
   try { result = scan.word(); }
   catch (error) { return error instanceof TypeError ? -7 : -8; }
@@ -76,7 +89,48 @@ function witness(row) {
 }
 `;
 
-function plans(sourceText: string): number {
+const entrySource = source
+  .replace('this.seed = "";', 'this.seed = ""; this.escaped = true;')
+  .replace("  var word = this.seed,", '  this.escaped = false;\n  var word = "",')
+  .replace("      word += this.input.slice", "      this.escaped = true;\n      word += this.input.slice")
+  .replace(
+    '  var result = "";',
+    `
+  if (row === 16) {
+    var escaped = true;
+    Object.defineProperty(scan, "escaped", {
+      get: function() { return escaped; },
+      set: function(value) { scan.trace = scan.trace * 10 + 3; escaped = value; scan.pos = 1; },
+    });
+  }
+  if (row === 17) Object.defineProperty(scan, "escaped", { writable: false });
+  if (row === 18) {
+    var versionObject = {};
+    Object.defineProperty(versionObject, "valueOf", {
+      value: function() { scan.trace += scan.escaped ? 5 : 6; scan.pos = 1; return 6; },
+    });
+    scan.opts.v = versionObject;
+  }
+  if (row === 19) {
+    scan.opts = scan;
+    scan.v = 6;
+  }
+  if (row === 20) Object.defineProperty(scan.opts, "v", {
+    get: function() { scan.trace += scan.escaped ? 7 : 8; scan.input = "z;"; return 6; },
+  });
+  if (row === 21) {
+    delete scan.escaped;
+    Object.defineProperty(Scanner.prototype, "escaped", {
+      get: function() { return true; },
+      set: function(value) { this.trace += value ? 13 : 11; this.pos = 1; },
+    });
+  }
+  var result = "";
+  `,
+  )
+  .replace("return x + scan.pos", "return x + (scan.escaped ? 99999 : 0) + scan.pos");
+
+function plans(sourceText: string, entry = false): number {
   const file = ts.createSourceFile(
     "word.mjs",
     sourceText + "\nexport {};",
@@ -86,7 +140,8 @@ function plans(sourceText: string): number {
   );
   let count = 0;
   function visit(node: ts.Node) {
-    if (ts.isWhileStatement(node)) {
+    if (entry && ts.isBlock(node) && planAsciiWordEntry(node)) count++;
+    if (!entry && ts.isWhileStatement(node)) {
       const prefix = planAsciiPrefix(node);
       if (prefix && planAsciiWordEnd(node, prefix)) count++;
     }
@@ -115,10 +170,12 @@ it("proves only a terminal ASCII exit with the original slice range", () => {
   expect(plans(source.replace("return word + this.input.slice", "return externalWord + this.input.slice"))).toBe(0);
 });
 
-it("preserves the slice, cursor, original replacements, escapes, Unicode and errors", async () => {
-  const rows = Array.from({ length: 16 }, (_, i) => "row" + i);
+async function runRows(source: string, length: number, feature: string, additional: readonly number[] = []) {
+  const variants = [...Array.from({ length }, (_, i) => i), ...additional];
+  const rows = variants.map((i) => "row" + i);
   const subject =
-    source + rows.map((name, i) => "export function " + name + "() { return +witness(" + i + "); }").join("\n");
+    source +
+    rows.map((name, i) => "export function " + name + "() { return +witness(" + variants[i] + "); }").join("\n");
   const driver =
     "import { " +
     rows.join(", ") +
@@ -137,13 +194,35 @@ it("preserves the slice, cursor, original replacements, escapes, Unicode and err
   if (!result.success) throw new Error(JSON.stringify(result.errors));
   expect(requiredPreparedEmission(result)?.target).toBe("standalone");
   expect(requiredPreparedAbortBodies(result)).toEqual([]);
-  expect(Buffer.from(result.binary).includes("js.object.scan-ascii-word")).toBe(true);
+  expect(Buffer.from(result.binary).includes(feature)).toBe(true);
   const module = new WebAssembly.Module(result.binary as BufferSource);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
   for (const [i] of rows.entries()) {
-    const expected = runInNewContext('"use strict";\n' + source + "\nwitness(" + i + ");");
+    const expected = runInNewContext('"use strict";\n' + source + "\nwitness(" + variants[i] + ");");
     const { exports } = new WebAssembly.Instance(module);
     (exports.__module_init as () => void)();
     expect((exports["count" + i] as () => number)(), "variant " + i).toBe(expected);
   }
+}
+
+it("preserves the slice, cursor, original replacements, escapes, Unicode and errors", async () => {
+  await runRows(source, 16, "js.object.scan-ascii-word", [22, 23]);
+}, 60_000);
+
+it("proves the complete word entry only for independent local bindings and data keys", () => {
+  expect(plans(entrySource, true)).toBe(1);
+  expect(plans(source, true)).toBe(0);
+  expect(plans(entrySource.replace("this.escaped = false;", "this.pos = false;"), true)).toBe(0);
+  expect(
+    plans(
+      entrySource
+        .replace("var version = this.opts.v", "var chunkStart = this.opts.v")
+        .replace("if (wordCode(unit, version))", "if (wordCode(unit, chunkStart))"),
+      true,
+    ),
+  ).toBe(0);
+});
+
+it("commits an ASCII word once and preserves observable flag, option and cursor fallbacks", async () => {
+  await runRows(entrySource, 24, "js.object.try-ascii-word-entry");
 }, 60_000);

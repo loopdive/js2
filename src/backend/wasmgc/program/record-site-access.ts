@@ -4,14 +4,14 @@
  * module give its key: one key comparison proves the property and its place. Then it asks its cache (`record-site-cache`).
  * Every other receiver takes the original call, with the original operands.
  */
-import { ifEmpty, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { ifEmpty, localGet as get, nullableRef as nullable } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { Children } from "./compact-record-sites.js";
-import { loadValue, nullable, shapeKey, storeValue, type RecordLayout } from "./compact-record-storage.js";
+import { loadValue, shapeKey, storeValue, type RecordLayout } from "./compact-record-storage.js";
 import { globalLocals } from "./global-locals.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import {

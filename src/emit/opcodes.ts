@@ -142,6 +142,7 @@ export const OP = {
   ref_is_null: 0xd1,
   ref_eq: 0xd3,
   ref_as_non_null: 0xd4,
+  br_on_non_null: 0xd6,
   ref_func: 0xd2,
   call_ref: 0x14,
   return_call_ref: 0x15,
