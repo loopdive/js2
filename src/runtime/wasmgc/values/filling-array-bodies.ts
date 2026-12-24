@@ -27,8 +27,8 @@ import {
   localTee as tee,
 } from "./emit-idioms.js";
 
-/** A longer array is not filled: one element of a sparse one would take the room of all, 2 KB at most. V8 asks from 500. */
-const LONGEST_FILLING = 512;
+/** A longer array is not filled: one element of a sparse one would take the room of all, 512 bytes at most. */
+const LONGEST_FILLING = 128;
 
 const isNull: NeutralInstr = { op: "object.is_null" };
 const answer = (value: number): NeutralInstr[] => [i32Const(value), { op: "return" }];

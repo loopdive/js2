@@ -115,7 +115,7 @@ Object.setPrototypeOf(child, parent);
 say(child[2], child[3], child[1]); put(child, 2, "own"); say(child[2], parent[2], Object.keys(child).join());
 class Watched extends Array { get 1() { return "watched"; } set 1(v) { this.seen = v; } }
 const w = new Watched(); for (let i = 3; i >= 0; i--) put(w, i, i); say(w.length, w[1], w.seen, Object.keys(w).join());
-for (const n of [510, 511, 512, 513]) for (const c of [[], new Array(n)]) {
+for (const n of [126, 127, 128, 129]) for (const c of [[], new Array(n)]) {
   for (let i = n - 1; i >= 0; i--) put(c, i, i);
   c.push("end"); say(c.length, c[0], c[n - 1], c[n], Object.keys(c).length);
 }
