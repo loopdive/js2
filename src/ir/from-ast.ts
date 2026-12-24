@@ -6906,7 +6906,10 @@ function lowerElementIndex(
   cx: LowerCtx,
   rejectKey: (detail: string) => never,
 ): ElementSlot {
-  const { key, integral, proven, staticIndex } = lowerElementKey(access, cx, rejectKey);
+  const { key, integral, proven, staticIndex } = lowerElementKey(access, cx);
+  const keyType = cx.builder.typeOf(key);
+  const scalar = asVal(keyType)?.kind;
+  if (scalar !== "f64" && scalar !== "i32") rejectKey(`index must be number or bool (got ${describeIrType(keyType)})`);
   return { index: emitVecIndex(key, integral, cx), proven, staticIndex };
 }
 
@@ -6914,7 +6917,6 @@ function lowerElementIndex(
 function lowerElementKey(
   access: ts.ElementAccessExpression,
   cx: LowerCtx,
-  rejectKey: (detail: string) => never,
 ): ElementKey & Pick<ElementSlot, "staticIndex"> {
   const proven = isProvenInBoundsIr(access, cx) || cx.resolver?.elementExists?.(access) === true;
   const range = int32ExactRange(staticRangeContextOf(cx), access.argumentExpression);
@@ -6923,9 +6925,6 @@ function lowerElementKey(
     return { key, integral: true, proven, staticIndex: range.min >= 0 };
   }
   const key = lowerExpr(access.argumentExpression, cx, IR_F64);
-  const keyType = cx.builder.typeOf(key);
-  const scalar = asVal(keyType)?.kind;
-  if (scalar !== "f64" && scalar !== "i32") rejectKey(`index must be number or bool (got ${describeIrType(keyType)})`);
   const oracle = cx.oracle;
   const staticIndex = isStaticArrayIndex(
     staticElementKey(
@@ -7268,8 +7267,7 @@ function numberBufferHost(cx: LowerCtx): NumberBufferLoweringHost {
       const binding = cx.resolver?.resolveModuleBinding?.(name);
       if (binding) lowerResolvedModuleBindingTdzCheck(name.text, binding, cx);
     },
-    lowerKey: (access) =>
-      lowerElementKey(access, cx, (detail) => demoteToLegacy("element-access-unsupported", `ir/from-ast: ${detail}`)),
+    lowerKey: (access) => lowerElementKey(access, cx),
     lowerValue: (value) => lowerExpr(value, cx, IR_F64),
     lowerInteger: (value) => lowerBitwiseOperand(value, null, cx),
   };

@@ -2,8 +2,8 @@
 /**
  * (#8993) What the NaN in a number out of memory of numbers may be: the `undefined` of a missing element, or NaN itself.
  * As a key the two differ. `X[NaN]` is no element and no property of a typed array, and `X[undefined]` is the property
- * "undefined", which a store creates and a read finds. So a key that may be missing has to be one that is NaN for no
- * other reason.
+ * "undefined", which a store creates and a read finds. So a key that may be missing is a number only if it is NaN for no
+ * other reason; if it may be both it stays the dynamic value (#9148).
  */
 import type { TypeOracle } from "../../checker/oracle.js";
 import { type IdentifierWrite, skipOuterExpressions, storedValue } from "../../shared/binding-writes.js";

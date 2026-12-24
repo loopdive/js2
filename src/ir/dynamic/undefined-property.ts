@@ -36,8 +36,10 @@ export function undefinedProperties(program: UndefinedPropertyProgram): Undefine
     storesOf(array).some(({ argumentExpression }) => mayBeMissing(argumentExpression)),
   );
   return {
-    isNamedBy: ({ expression, argumentExpression }) =>
-      mayBeMissing(argumentExpression) && isStored(declarationOf(expression)!),
+    isNamedBy: ({ expression, argumentExpression }) => {
+      const array = declarationOf(expression);
+      return array !== undefined && mayBeMissing(argumentExpression) && isStored(array);
+    },
     mayBeNaN: solved((array: ts.VariableDeclaration): boolean =>
       storesOf(array).some((store) => {
         const value = storedValue(store);
@@ -47,11 +49,14 @@ export function undefinedProperties(program: UndefinedPropertyProgram): Undefine
   };
 }
 
-/** Holds the property of `buffer`: NaN stands for `undefined`, and so for no such property. */
+/** Where the buffer of a property holds the number, NaN for `undefined`, and whether it is `undefined` (1 or 0). */
+export const PROPERTY_PLACES = { number: 0, isUndefined: 1 } as const;
+
+/** Holds the property of `buffer`, which reads `undefined` until a store creates it. */
 export const propertyBuffer = ({ id, name }: IrNumberBuffer): IrNumberBuffer => ({
   id: `${id}:undefined`,
   name: `${name}.undefined`,
   element: "float64",
-  length: 1,
-  contents: [NaN],
+  length: 2,
+  contents: [NaN, 1],
 });
