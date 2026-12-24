@@ -36,6 +36,7 @@ import {
   isStoreTarget,
   occurrenceIsWriteTarget,
   isDeleteOperand,
+  isTypePosition,
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
@@ -681,13 +682,13 @@ export function programObjects(
   const wrappers = new Set<PrimitiveObjectConstructor>();
   // (#7354 G1) The realm constructor or (#7709) plain object `node` reads as the unchanged global (`identifier-read.ts`
   // reads it the same way, through `realmIntrinsicRead`), and (#7580) the member it reads off it: a member name, a
-  // label or a binding of the same spelling is no such read, nor a receiver the front end folds (`realmReceiverRead`),
+  // label, a type or a binding of the same spelling is no such read, nor a receiver the front end folds (`realmReceiverRead`),
   // which reaches no object.
   const realmRead = (node: ts.Identifier) => {
     const ctor = realmConstructorId(node.text);
     const object = realmObjectOf(node.text);
-    if ((ctor === undefined && object === undefined) || isNonReferenceName(node) || !globals.isPristineGlobal(node))
-      return undefined;
+    if (ctor === undefined && object === undefined) return undefined;
+    if (isNonReferenceName(node) || isTypePosition(node) || !globals.isPristineGlobal(node)) return undefined;
     // (#7934) The proven `Symbol.iterator` key and `typeof Symbol` are folded: they reach no object.
     if (isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node)) return undefined;
     const { folded, member } = realmReceiverRead(node, globals);
@@ -827,7 +828,8 @@ export function programObjects(
   reserveGlobalNames(readsGlobal, realmFamilies, wrappers, methodValues);
   if (listsOwnKeys) realmFamilies.add("array").add("symbol");
   // (#8805) A method the program may have copied under a name of its own is read as a value.
-  for (const name of listsOwnKeys ? renamedBuiltinNames(sourceFiles) : []) {
+  const copiedNames = listsOwnKeys ? renamedBuiltinNames(sourceFiles) : [];
+  for (const name of copiedNames) {
     methodNames.note(name);
     memberNames.add(name);
     methods.noteRenamed(name);

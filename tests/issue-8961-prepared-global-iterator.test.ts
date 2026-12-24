@@ -2,7 +2,8 @@
 //
 // #8961 — the global name `Iterator` (§19.3.18) on the Prepared path: read bare, off `globalThis` and by a name known
 // at run time. The lib types it as an interface only, so the checker has no symbol for its value.
-import { afterEach, describe, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { compile } from "../src/test262/test262-prepared-entry.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -60,4 +61,20 @@ describe("#8961: the global Iterator", () => {
       var out = Iterator() + typeof Iterator;`,
     ],
   ])("%s", agrees, 180_000);
+
+  it.each(["Iterator<number>", "Map<string, number>"])(
+    "a type position naming %s holds no realm family",
+    async (type) => {
+      const size = async (member: string) => {
+        const source = `class A { ${member} v = 3 } export function run(): number { return new A().v; }`;
+        const result = await compile(source, {
+          target: "standalone",
+          wholeProgram: { kind: "prepared-program-required", version: 1 },
+        });
+        expect(result.errors.filter((e) => e.severity === "error")).toEqual([]);
+        return result.binary.length;
+      };
+      expect(await size(`m?: ${type};`)).toBeLessThan((await size("m?: object;")) + 1_000);
+    },
+  );
 });

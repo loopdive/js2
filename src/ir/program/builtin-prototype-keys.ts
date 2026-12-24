@@ -730,7 +730,7 @@ export const realmGlobalMayHold = (name: string): boolean =>
 /**
  * (#8045) The provided and realm globals a standalone realm's global object has. (#8136) `Intl`, a provided global
  * before the realm held it, keeps its provided place, so the literals of a program that does not name it stay put;
- * (#8365) the shared buffers, (#8540) `Atomics` and (#8570) the weak holders alike.
+ * (#8365) the shared buffers, (#8540) `Atomics`, (#8570) the weak holders and (#8961) `Iterator` alike.
  */
 const PROVIDED_BEFORE_HELD: ReadonlySet<string> = new Set([
   INTL_NAMESPACE,

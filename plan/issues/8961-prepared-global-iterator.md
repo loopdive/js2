@@ -39,10 +39,12 @@ runner declares an `Iterator` of its own (#8738).
 - `builtin-global-binding.ts`: the lib types `Iterator` as an interface only. A read without a symbol outside a `with`
   body, whose name no source binds, is the built-in. The lib is left alone: it is shared with the ordinary pipeline.
 
-Two gaps that Node's file then reaches:
+Gaps that the change or Node's file reaches:
 
 - A list of own keys that leads to %GeneratorFunction% (`Reflect.ownKeys(%IteratorPrototype%)`) threw out of the compile
   where the program held no %Function%, its [[Prototype]].
+- A type position (`implements Iterator<number>`) counted as a read of the global and made the program hold its realm
+  family, for `Map` too. It no longer does.
 - A lazy helper copied under a name of the program's own (`primordials.IteratorPrototypeDrop`) was not held; #8805 did
   that for the other methods.
 
@@ -50,5 +52,12 @@ Two gaps that Node's file then reaches:
 does not name it keeps its bytes. **Quality:** no second %Iterator% case, no test of the name `Iterator` outside the
 tables but the one the missing symbol needs.
 
-Not here: `Iterator` in a `with` body, `Iterator = …` and `delete globalThis.Iterator` stay refused; the runner's own
+Not here, all as on main for `%IteratorPrototype%` or for `Map`: `Object.getOwnPropertyNames(Iterator.prototype)`, a strict
+write to `Iterator.prototype.constructor`, `toArray().join()` in a program without an array literal, and
+`globalThis.Iterator` in a module abort; `Iterator` in a `with` body, `Iterator = …` and `delete globalThis.Iterator` stay refused; the runner's own
 declaration (#8738).
+
+## Result
+
+232 test262 files (Iterator, Reflect.ownKeys, the global object), Prepared path: every verdict equal to main plus #8957.
+A fresh-context review of about 105 programs found no wrong answer; its findings are fixed or listed above.

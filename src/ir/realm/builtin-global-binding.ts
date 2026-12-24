@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7354 O1) Whether an identifier reads the global built-in its name names, unchanged: the checker's symbol is
- * declared in lib files only (#7350: or by an expando statement on it; (#7608) for `globalThis`, the checker's own
- * symbol, which no file declares), no source declares a binding of that name that may be the global one (the checker
- * resolves a script's top-level `function Object(){}` reference to the lib's symbol, so the declaration is looked for
- * by name; (#8806) a local or a module's own binding stands for itself alone), and no source assigns the global:
+ * declared in lib files only (#7350: or by an expando statement on it; (#8961) or missing, for `Iterator`; (#7608) for
+ * `globalThis`, the checker's own symbol, which no file declares), no source declares a binding of that name that may
+ * be the global one (the checker resolves a script's top-level `function Object(){}` reference to the lib's symbol, so
+ * the declaration is looked for by name; (#8806) a local or a module's own binding stands for itself alone), and no source assigns the global:
  * `Object = …`, a compound assignment, `++` / `--`, `delete`, a destructuring target, or a write through a
  * global-object alias (`globalThis.Object = …`).
  * The one answer for "this is the global `Object`" of the native statics' call form and of the flow rule beside it.
