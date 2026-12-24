@@ -21,7 +21,7 @@ import { INDEX, callArguments, readSlot, successor, writeSlot } from "./dynamic-
 import { sharedCall } from "./shared-function-family.js";
 import { APPEND_ITERATED_HELPER } from "./to-primitive-variants.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { forEachIterated } from "./dynamic-iterator-record.js";
+import { forEachIterated } from "./dynamic-iterated-values.js";
 import { namedKey, realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
 import { CARRIER, F64, numberConst } from "./dynamic-value-types.js";
 import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
