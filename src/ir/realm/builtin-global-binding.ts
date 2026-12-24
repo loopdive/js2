@@ -322,10 +322,10 @@ export function mayReadByKey(sourceFile: ts.SourceFile, names: ReadonlySet<strin
   // A repeated global (#7672) as a key is a function's or a namespace's text, no member's name either way.
   const { bindings, writes } = bindingFacts([sourceFile], NO_REPEATED);
   const spelled = new Set(writes.flatMap((write) => ("key" in write && write.key !== undefined ? [write.key] : [])));
-  const nameValues = sourceMayWriteGlobalObject(sourceFile) ? undefined : nameKeyValues(bindings, spelled);
+  const namesKnown = sourceMayWriteGlobalObject(sourceFile) ? undefined : nameKeyValues(bindings, spelled);
   return writes.some((write) => {
     if (!("computedKey" in write)) return false;
-    const values = keyValues(write.computedKey, nameValues);
+    const values = keyValues(write.computedKey, namesKnown);
     return values === undefined || [...values].some((value) => typeof value === "string" && names.has(value));
   });
 }
@@ -405,7 +405,11 @@ function builtinGlobalFacts(
     (libOnly(identifier) || (undeclaredByLib(identifier) && noUser(identifier)));
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
   const createIsBuiltin = !escaped.has("Object") && !written.has("Object") && createCallees.every(pristine);
-  const { writtenKeys, ambiguousGlobalReads, unspelledReadKeys } = realmMemberFacts(writes, bindings, createIsBuiltin);
+  const { writtenKeys, writesArraysByKey, ambiguousGlobalReads, unspelledReadKeys } = realmMemberFacts(
+    writes,
+    bindings,
+    createIsBuiltin,
+  );
   const mayWriteKey = (name: string, closedSites: ReadonlySet<ts.Node>): boolean =>
     ambiguousGlobalReads ||
     writtenKeys?.has(name) !== false ||
@@ -477,7 +481,7 @@ function builtinGlobalFacts(
         member.expression === identifier &&
         writtenKeys?.has(member.name.text) === false &&
         !escaped.has(identifier.text) &&
-        (!written.has(identifier.text) || isExactMathCallee(member)) &&
+        (!(written.has(identifier.text) || writesArraysByKey) || isExactMathCallee(member)) &&
         pristine(identifier)
       );
     },
@@ -586,11 +590,12 @@ export function pristineBuiltinGlobal(
 /**
  * (#7350) The member rule, for the program of `sourceFiles`: `identifier`, the object of a member access `X.k`, is
  * pristine, no reference of `X` lets its value escape ({@link keepsValue}), and no write in the sources may store or
- * define the key `k` on a realm object (`realm-member-writes.ts`). (#8832) Where the program writes another member of `X`
- * by a dot, only a call whose direct form covers every argument list folds ({@link isExactMathCallee}); any other
- * (`Math.hypot(…)`, `JSON.stringify(v)`, whose direct form answers no `undefined`) goes through the realm, which runs
- * calls the direct forms refuse. The writes counted, by key unless their receiver is a fresh value (a literal, a
- * function or class expression, an `Object.create(…)` result while `create` folds) or a name only ever bound to one:
+ * define the key `k` on a realm object (`realm-member-writes.ts`). (#8832) Where the program writes another member of
+ * `X` by a dot, or (#8890) an array that a constructor made by a key it does not spell, only a call whose direct form
+ * covers every argument list folds ({@link isExactMathCallee}); any other (`Math.hypot(…)`, `JSON.stringify(v)`, whose
+ * direct form answers no `undefined`) goes through the realm, which runs calls the direct forms refuse. The writes
+ * counted, by key unless their receiver is a fresh value (a literal, a function or class expression, what
+ * `Object.create(…)` or an array's constructor answers) or a name only ever bound to one:
  * - a store target `o.k` / `o["k"]` (assignment, compound, `++` / `--`, `delete`, destructuring, for-in / for-of);
  * - a call of `defineProperty`, `defineProperties`, `assign`, `__defineGetter__` or `__defineSetter__` as a member, by
  *   its literal key operands (a computed one is every key);

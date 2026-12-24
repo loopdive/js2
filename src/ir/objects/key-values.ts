@@ -10,9 +10,11 @@ import { skipOuterExpressions } from "../../shared/binding-writes.js";
 
 /** Any Number or BigInt. */
 const SOME_NUMBER = Symbol("some number");
+/** The same, or `undefined`, whose arithmetic is NaN. As a key it is a name of its own. */
+const MAY_BE_MISSING = Symbol("some number or undefined");
 /** Any string longer than the longest name asked for: concatenation only grows it, so it never becomes one. */
 const LONG_STRING = Symbol("long string");
-export type KeyValue = string | number | typeof SOME_NUMBER | typeof LONG_STRING;
+export type KeyValue = string | number | typeof SOME_NUMBER | typeof MAY_BE_MISSING | typeof LONG_STRING;
 /** The values, or `undefined` for any value. */
 export type KeyValues = ReadonlySet<KeyValue> | undefined;
 
@@ -57,13 +59,15 @@ const COMPOUND: ReadonlyMap<ts.SyntaxKind, ts.SyntaxKind> = new Map([
 
 const ONE_SOME_NUMBER: KeyValues = new Set([SOME_NUMBER]);
 
-const isNumber = (value: KeyValue): boolean => typeof value === "number" || value === SOME_NUMBER;
+const ONE_ELEMENT: KeyValues = new Set([MAY_BE_MISSING]);
 
-/** `+` of one pair; `undefined` when a string meets `SOME_NUMBER` (its text is not known). */
+const isText = (value: KeyValue): boolean => typeof value === "string" || value === LONG_STRING;
+
+/** `+` of one pair; `undefined` when a string meets a number whose text is not known. */
 function plus(left: KeyValue, right: KeyValue): KeyValue | undefined {
   if (typeof left === "number" && typeof right === "number") return left + right;
-  if (isNumber(left) && isNumber(right)) return SOME_NUMBER;
-  if (left === SOME_NUMBER || right === SOME_NUMBER) return undefined;
+  if (!isText(left) && !isText(right)) return SOME_NUMBER;
+  if ([left, right].some((value) => value === SOME_NUMBER || value === MAY_BE_MISSING)) return undefined;
   if (left === LONG_STRING || right === LONG_STRING) return LONG_STRING;
   return String(left) + String(right);
 }
@@ -132,16 +136,30 @@ function binaryValues(node: ts.BinaryExpression, values: (operand: ts.Expression
   return product(left, right, (leftValue, rightValue) => arithmetic(operator, leftValue, rightValue));
 }
 
-/** The values of `expression`; `nameValues` answers a name (by default: any value). */
-export function keyValues(
-  expression: ts.Expression,
-  nameValues: (name: ts.Identifier) => KeyValues = () => undefined,
-): KeyValues {
+/** What is known of the names in a key. */
+export interface NameKnowledge {
+  readonly values: (name: ts.Identifier) => KeyValues;
+  /** The name only ever holds typed arrays: an element of one is a number, or `undefined`. */
+  readonly isTypedArray?: (name: ts.Identifier) => boolean;
+}
+
+const NOTHING_KNOWN: NameKnowledge = { values: () => undefined };
+
+/** The values of `expression`. */
+export function keyValues(expression: ts.Expression, names: NameKnowledge = NOTHING_KNOWN): KeyValues {
   const node = skipOuterExpressions(expression);
-  const values = (operand: ts.Expression): KeyValues => keyValues(operand, nameValues);
+  const values = (operand: ts.Expression): KeyValues => keyValues(operand, names);
   if (ts.isStringLiteralLike(node)) return new Set([node.text]);
   if (ts.isNumericLiteral(node)) return new Set([Number(node.text)]);
-  if (ts.isIdentifier(node)) return nameValues(node);
+  if (ts.isIdentifier(node)) return names.values(node);
+  if (ts.isElementAccessExpression(node)) {
+    const array = skipOuterExpressions(node.expression);
+    if (!ts.isIdentifier(array) || !names.isTypedArray?.(array)) return undefined;
+    const key = values(node.argumentExpression);
+    return key && [...key].every((value) => typeof value === "number" || value === SOME_NUMBER)
+      ? ONE_ELEMENT
+      : undefined;
+  }
   if (ts.isTemplateExpression(node)) {
     let text: KeyValues = new Set([node.head.text]);
     for (const span of node.templateSpans)
