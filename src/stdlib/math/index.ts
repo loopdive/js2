@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The Math library: every `Math.*` member that needs a function body, and the
- * helpers those bodies call.
+ * helpers those bodies call. Each member agrees with node on every input.
  *
  * A body is either dialect source — ordinary TypeScript in the subset the IR
  * front end claims, compiled by the compiler's own pipeline
  * (`src/codegen/stdlib-selfhost.ts`) — or a physical Wasm leaf for what the
- * dialect cannot spell. Both have a pure f64 signature.
+ * dialect cannot spell. Both have a pure f64 signature; a leaf may address the
+ * one piece of module state the library has (`scratch.ts`).
  *
  * Dialect rules for a source body:
  *   - every param and local is annotated `: number`;
@@ -18,18 +19,23 @@
  *     in `callees`.
  */
 import type { WasmFunction } from "../../wasm/model/module-records.js";
-import { LEGACY_CORE_FUNCTIONS, LEGACY_DERIVED_FUNCTIONS } from "../math.js";
+import type { NeutralFunction } from "../../wasm/model/neutral-instructions.js";
+import type { TrigStorage } from "../../wasm/physical/trig-storage.js";
+import { MATH_CBRT } from "./cbrt.js";
+import { MATH_EXPM1, MATH_LOG10, MATH_LOG1P, MATH_LOG2 } from "./exp-log-es2015.js";
 import { MATH_EXP, MATH_LOG } from "./exp-log.js";
+import { HYPERBOLIC_FUNCTIONS } from "./hyperbolic.js";
 import { INVERSE_TRIG_FUNCTIONS } from "./inverse-trig.js";
 import { MATH_POW } from "./pow.js";
 import { MATH_ROUND, MATH_SIGN } from "./rounding.js";
-import { F64_FROM_WORDS, F64_HIGH_PART, F64_HIGH_WORD, F64_SCALE, F64_SIGNIFICAND } from "./words.js";
+import { TRIG_FUNCTIONS } from "./trig.js";
+import { F64_FROM_WORDS, F64_HIGH_PART, F64_HIGH_WORD, F64_OUTWARD_23, F64_SCALE, F64_SIGNIFICAND } from "./words.js";
 
 interface MathLibrarySignature {
   /** Module function name; a `Math.<member>` body is named `Math_<member>`. */
   readonly name: string;
   /** Number of f64 parameters; the result is always one f64. */
-  readonly arity: 1 | 2;
+  readonly arity: 0 | 1 | 2 | 3;
   readonly callees: readonly MathLibraryFunction[];
 }
 
@@ -43,12 +49,16 @@ interface MathWasmFunction extends MathLibrarySignature {
   readonly build: () => Pick<WasmFunction, "locals" | "body">;
 }
 
-export type MathLibraryFunction = MathSourceFunction | MathWasmFunction;
+interface MathStorageFunction extends MathLibrarySignature {
+  /** As `build`, over the trig storage the emitting module holds (`scratch.ts`). */
+  readonly buildOver: (storage: TrigStorage) => NeutralFunction;
+}
+
+export type MathLibraryFunction = MathSourceFunction | MathWasmFunction | MathStorageFunction;
 
 /**
- * Every library function, callees before callers. A module emits its functions
- * in this order, so the position of a function that is not yet ported keeps
- * modules that use only such functions byte-identical.
+ * Every library function, callees before callers; a module emits its functions
+ * in this order.
  */
 export const MATH_LIBRARY: readonly MathLibraryFunction[] = [
   F64_HIGH_WORD,
@@ -56,14 +66,20 @@ export const MATH_LIBRARY: readonly MathLibraryFunction[] = [
   F64_HIGH_PART,
   F64_SIGNIFICAND,
   F64_SCALE,
+  F64_OUTWARD_23,
   MATH_EXP,
   MATH_LOG,
   MATH_POW,
   ...INVERSE_TRIG_FUNCTIONS,
-  ...LEGACY_CORE_FUNCTIONS,
+  ...TRIG_FUNCTIONS,
+  MATH_LOG2,
+  MATH_LOG10,
+  MATH_CBRT,
   MATH_ROUND,
   MATH_SIGN,
-  ...LEGACY_DERIVED_FUNCTIONS,
+  MATH_EXPM1,
+  MATH_LOG1P,
+  ...HYPERBOLIC_FUNCTIONS,
 ];
 
 const MEMBER_PREFIX = "Math_";
@@ -72,6 +88,8 @@ const MEMBER_PREFIX = "Math_";
 export function mathLibraryMember(fn: MathLibraryFunction): string | undefined {
   return fn.name.startsWith(MEMBER_PREFIX) ? fn.name.slice(MEMBER_PREFIX.length) : undefined;
 }
+
+export { TRIG_STORAGE_CONTENTS } from "./scratch.js";
 
 /** `roots` and everything they call. */
 export function withMathCallees(roots: readonly MathLibraryFunction[]): ReadonlySet<MathLibraryFunction> {
@@ -91,16 +109,3 @@ export function mathLibraryClosure(members: Iterable<string>): readonly MathLibr
   const reached = withMathCallees(MATH_LIBRARY.filter((fn) => wanted.has(mathLibraryMember(fn))));
   return MATH_LIBRARY.filter((fn) => reached.has(fn));
 }
-
-const LEGACY_FUNCTIONS: ReadonlySet<MathLibraryFunction> = new Set([
-  ...LEGACY_CORE_FUNCTIONS,
-  ...LEGACY_DERIVED_FUNCTIONS,
-]);
-
-/**
- * The functions that agree with node on every input: written from the reference
- * algorithms, and calling nothing that is still on a legacy formula.
- */
-export const EXACT_MATH_LIBRARY: readonly MathLibraryFunction[] = MATH_LIBRARY.filter((fn) =>
-  [...withMathCallees([fn])].every((reached) => !LEGACY_FUNCTIONS.has(reached)),
-);

@@ -7,7 +7,7 @@
 //   pr-set --from <sha> --to <sha> --out <json>
 //       the PRs the first-parent commits from..to merged (a queue push or a
 //       merge group carries 2–5), as a JSON array
-//   alarm --report <edition-report.json> --lane legacy|ir --prs <json> --run-url <url>
+//   alarm --report <edition-report.json> --lane legacy|ir|protected --prs <json> --run-url <url>
 //         --measured-on main|merge-group [--repeats-only] [--group-history <dir> --group-base <sha>]
 //       label and comment on the PRs the report charges, once, and post one
 //       incident comment on the coordination PR; `--repeats-only` (the daily
@@ -21,8 +21,8 @@
 // checking that the run is this workflow's and measured a commit of main.
 //
 // Who is charged:
-//   - a new confirmed completed-edition failure (legacy lane, push): the PRs of
-//     this push — `post-merge-regression` when there is one, all of them
+//   - a new confirmed failure of a completed edition (legacy lane, push) or of a
+//     protected test (#8864, after the merge): the PRs since the last measurement — `post-merge-regression` when there is one, all of them
 //     `post-merge-regression-unattributed` when there are several (no bisect in
 //     phase 1);
 //   - a confirmed repeated timeout (either lane): the PRs where the timeout
@@ -37,24 +37,30 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { prNumbersFromCommitSubjects } from "./auto-park-merge-group-failure.mjs";
+import { COORDINATION_PR } from "./lib/coordination-pr.mjs";
 import { COMPLETED_RULE_SHA, readWatch } from "./lib/test262-timeout-watch.mjs";
 
 // Same default as auto-park; CI sets GH_REPO.
 const REPO = process.env.GH_REPO || "loopdive/js2wasm";
-const COORDINATION_PR = 7526;
 export const LABEL = "post-merge-regression";
 export const UNATTRIBUTED_LABEL = "post-merge-regression-unattributed";
 const REVERT_WINDOW_HOURS = 24;
 const LIST_LIMIT = 50;
 /** How far back the checked-out main is searched for a PR's merge commit. */
 const MAIN_LOG_DEPTH = 200;
-const WORKFLOW_PATH = ".github/workflows/test262-sharded.yml";
+const WORKFLOW_PATHS = [".github/workflows/test262-sharded.yml", ".github/workflows/test262-protected.yml"];
 /** The artifacts a baseline can come from (fetch-baseline's names). */
 const BASELINE_ARTIFACTS = [
   "test262-ir-standalone-edition-measurement",
   "test262-ir-standalone-measurement",
   "test262-legacy-completed-measurement",
+  "test262-ir-standalone-protected-measurement",
 ];
+/**
+ * What each lane's new failures are. `ir` has none: the merge queue gates them,
+ * so that lane raises confirmed repeats only.
+ */
+const FAILURES = { legacy: "completed-edition", ir: undefined, protected: "protected" };
 
 const FILE_SHAPE = /^test\/[\w./+-]+\.js$/;
 const SHA_SHAPE = /^[0-9a-f]{40}$/;
@@ -135,7 +141,7 @@ export function incidents(report, lane, currentPrs, { repeatsOnly = false } = {}
   // that commit range instead. Only its confirmed repeats have a known origin.
   // With no earlier measurement (the first push, an expired artifact, an engine
   // switch) the failures may predate every PR in range: noted, never charged.
-  if (lane === "legacy" && !repeatsOnly && regressions.length > 0)
+  if (FAILURES[lane] && !repeatsOnly && regressions.length > 0)
     out.push(
       report.baseline?.sha === COMPLETED_RULE_SHA
         ? { kind: "noBaseline", prs: [], suspects: [], rows: regressions }
@@ -181,8 +187,8 @@ const MEASURED_ON = {
 export function renderIncident({ incident, lane, sha, runUrl, now, measuredOn }) {
   if (incident.kind === "noBaseline")
     return [
-      `**test262: no earlier measurement: ${incident.rows.length} completed-edition rows fail; not attributed** (legacy lane, main at \`${sha}\`).`,
-      "They were compared with the completed rule only, so they may predate every PR of this push; no PR is labelled.",
+      `**test262: no earlier measurement: ${incident.rows.length} ${FAILURES[lane]} rows fail; not attributed** (${lane} lane, main at \`${sha}\`).`,
+      "They were compared with a rule only (these tests must pass), so they may predate every PR of this push; no PR is labelled.",
       "",
       ...listRows(incident.rows),
       "",
@@ -191,7 +197,7 @@ export function renderIncident({ incident, lane, sha, runUrl, now, measuredOn })
   const deadline = new Date(now.getTime() + REVERT_WINDOW_HOURS * 3_600_000).toISOString().replace(/\.\d+Z$/, "Z");
   const what =
     incident.kind === "regression"
-      ? `**test262: ${incident.rows.length} completed-edition test(s) stopped passing after this merge** (legacy lane, push to main at \`${sha}\`).`
+      ? `**test262: ${incident.rows.length} ${FAILURES[lane]} test(s) stopped passing after this merge** (${lane} lane, push to main at \`${sha}\`).`
       : `**test262: ${incident.rows.length} test(s) timed out again** (${lane} lane, measured at \`${sha}\`). Their compile first timed out where these PR(s) merged.`;
   const charged =
     incident.prs.length === 1
@@ -264,7 +270,8 @@ function trustedWatch(runId) {
   };
   if (!Number.isInteger(runId)) return refuse("the report names no baseline run");
   const run = JSON.parse(gh(["api", `repos/${REPO}/actions/runs/${runId}`]));
-  if (!String(run.path).startsWith(WORKFLOW_PATH)) return refuse(`run ${runId} is not ${WORKFLOW_PATH}`);
+  if (!WORKFLOW_PATHS.some((path) => String(run.path).startsWith(path)))
+    return refuse(`run ${runId} is not a test262 measurement`);
   if (!gitLog(".", ["-n", String(MAIN_LOG_DEPTH)], "%H").includes(run.head_sha))
     return refuse(`run ${runId} measured ${run.head_sha}, not a commit of main`);
   const names = gh(["api", `repos/${REPO}/actions/runs/${runId}/artifacts`, "--jq", ".artifacts[].name"]).split("\n");
@@ -279,6 +286,7 @@ function trustedWatch(runId) {
 function cmdAlarm(args) {
   const raw = JSON.parse(readFileSync(arg(args, "--report"), "utf8"));
   const lane = arg(args, "--lane");
+  if (!(lane in FAILURES)) throw new Error(`--lane must be one of ${Object.keys(FAILURES).join(", ")}, not ${lane}`);
   const runUrl = arg(args, "--run-url");
   const measuredOn = arg(args, "--measured-on");
   if (!(measuredOn in MEASURED_ON)) throw new Error(`--measured-on must be main or merge-group, not ${measuredOn}`);

@@ -1,11 +1,13 @@
 import {
   capturePreparedJobRequest,
+  preparedJobOptions,
   compileResultHasErrors,
   refusePreparedArtifactPaths,
   observePreparedExecutionJobResult,
   observePreparedFrontendJobResult,
 } from "./test262-prepared-request.mjs";
 import { requireTest262CompilerPath } from "./test262-compiler-path.mjs";
+import { TEST262_REALM_LIBRARIES } from "./test262-realm-libraries.mjs";
 /**
  * Unified test262 worker — compiles AND executes a test in one process.
  * Uses child_process.fork for full memory isolation.
@@ -2033,17 +2035,18 @@ process.on("message", async (msg) => {
     if (preparedRequest && (msg.temporal === true || msg.linkedHarness === true || msg.nativeHarness === true))
       throw new Error("PREPARED_TRANSPORT_INVALID: actual linked/Temporal/native-harness producer is unavailable");
     if (preparedRequest) {
-      compilerBundle.setPreparedValidation(msg.preparedSelfChecks);
       for (const capability of [
         "instantiatePreparedArtifact",
         "preparedRuntimeExecutionJobObservation",
         "requiredPreparedEmission",
         "requiredPreparedFrontendFailure",
         "requiredPreparedAbortBodies",
+        "setPreparedValidation",
       ]) {
         if (typeof compilerBundle[capability] !== "function")
           throw new Error(`PREPARED_TRANSPORT_INVALID: compiler bundle lacks strict capability ${capability}`);
       }
+      compilerBundle.setPreparedValidation(msg.preparedSelfChecks);
     }
   } catch (error) {
     sendResult({ id: msg.id, status: "compile_error", compileMs: 0,
@@ -2165,7 +2168,11 @@ process.on("message", async (msg) => {
       temporal,
       linkedHarness,
       msg.scriptGoal === true,
-      preparedRequest,
+      preparedRequest && {
+        ...preparedRequest,
+        ...preparedJobOptions(msg, fixtureGraph),
+        realmLibraries: TEST262_REALM_LIBRARIES,
+      },
     );
     preparedResult = result;
     preparedCompilationSucceeded = !compileResultHasErrors(result);

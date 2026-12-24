@@ -1,4 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { ts } from "../../ts-api.js";
+import { emitCopyDataProperties } from "./copy-data-properties.js";
+import { ordinaryElementKey, setLiteralPrototype } from "./element-key.js";
+import { usesSuperProperty } from "./super-syntax.js";
+import type { OrdinaryObjectClosureDeclaration } from "./ordinary-object-closure-signatures.js";
 import { DESCRIPTOR_WORD, FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
@@ -15,7 +20,7 @@ export function createLiteralObject(builder: IrFunctionBuilder): IrValueId {
   return object;
 }
 
-export function defineLiteralAccessor(
+function defineLiteralAccessor(
   builder: IrFunctionBuilder,
   object: IrValueId,
   key: IrValueId,
@@ -44,7 +49,7 @@ export function defineLiteralAccessor(
   );
 }
 
-export function defineLiteralData(
+function defineLiteralData(
   builder: IrFunctionBuilder,
   object: IrValueId,
   key: IrValueId,
@@ -61,4 +66,41 @@ export function defineLiteralData(
     demoteToLegacy("body-shape-rejected", "ordinary descriptor value has no exact boxing contract");
   value = builder.emitCoerceToExternref(value);
   emitDefineDataProperty(builder, object, key, value, FULL_DATA_DESCRIPTOR);
+}
+
+interface LiteralHost {
+  builder: IrFunctionBuilder;
+  prepared: boolean;
+  lowerDynamic(e: ts.Expression): IrValueId;
+  /** The value of `e`; an anonymous class or function takes the `name` its computed key gave. */
+  lowerNamed(e: ts.Expression, name?: IrValueId): IrValueId;
+  lowerClosure(e: OrdinaryObjectClosureDeclaration, name?: IrValueId, home?: IrValueId): IrValueId;
+  box(value: IrValueId): IrValueId | null;
+}
+
+/** Evaluate keys before creating methods, sharing one home object across the literal. */
+export function emitOrdinaryLiteral(expr: ts.ObjectLiteralExpression, cx: LiteralHost): IrValueId {
+  const object = createLiteralObject(cx.builder);
+  const { prepared } = cx;
+  for (const property of expr.properties) {
+    if (ts.isSpreadAssignment(property)) {
+      emitCopyDataProperties(cx.builder, object, cx.lowerDynamic(property.expression));
+      continue;
+    }
+    if (prepared && setLiteralPrototype(property, object, cx)) continue;
+    const { value: key, functionName: runtimeName } = ordinaryElementKey(property, cx, prepared);
+    const home = prepared && usesSuperProperty(property) ? object : undefined;
+    if (ts.isGetAccessorDeclaration(property) || ts.isSetAccessorDeclaration(property)) {
+      const closure = cx.lowerClosure(property, runtimeName, home);
+      defineLiteralAccessor(cx.builder, object, key, closure, ts.isGetAccessorDeclaration(property));
+      continue;
+    }
+    let value: IrValueId;
+    if (ts.isMethodDeclaration(property)) value = cx.lowerClosure(property, runtimeName, home);
+    else if (ts.isPropertyAssignment(property)) value = cx.lowerNamed(property.initializer, runtimeName);
+    else if (ts.isShorthandPropertyAssignment(property)) value = cx.lowerNamed(property.name);
+    else demoteToLegacy("body-shape-rejected", "unsupported ordinary descriptor member");
+    defineLiteralData(cx.builder, object, key, value, cx.box(value));
+  }
+  return object;
 }

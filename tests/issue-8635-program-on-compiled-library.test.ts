@@ -145,11 +145,12 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
     await expect(
       moduleOf(`var held = [function (${parameters}) { return p16 }]; held[0](1);`, library),
     ).rejects.toThrow(/image (lacks|holds another body of) native-source-closures:invocation/);
-    // (#8718) The realm's functions hold the names a script gives the global object.
-    for (const source of ["var x = 1; for (var k in this) k;", "created;"])
-      await expect(moduleOf(source, library), source).rejects.toThrow(
-        /image holds another body of native-realm:builtins/,
-      );
+  });
+
+  it("gives the global object the names the program declares", async () => {
+    const names = 'var x = 1; var names = ""; for (var key in this) names += key; if (names !== "xnameskey") throw 1;';
+    for (const source of [names, "created = 1; if (this.created !== 1) throw 1;"])
+      expect(await outcome(source, library), source).toBe("passes");
   });
 
   it("refuses a prefix that is no library's, to defer the start, and to print the module", async () => {

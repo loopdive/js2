@@ -99,11 +99,13 @@ export type {
   IrInstrVecSet,
   IrInstrVecSetLength,
   IrInstrVecNewFixed,
+  IrVecAccess,
   IrInstrForOfVec,
   IrInstrCoerceFromExternref,
   IrInstrCoerceToExternref,
   IrInstrThrow,
   IrInstrEarlyReturn,
+  IrInstrLoopParam,
   IrInstrWhileLoop,
   IrInstrForLoop,
   IrInstrTry,
@@ -168,18 +170,24 @@ export type {
   IrInstrForOfString,
 } from "./core/nodes.js";
 export {
+  IN_BOUNDS,
   asValueId,
   asLabelId,
   asAllocSiteId,
   asBlockId,
   forEachNestedBuffer,
   forEachInstrDeep,
+  flatMapArray,
+  mapArray,
   mapNestedBuffers,
   directUses,
+  entryUses,
+  regionResults,
   collectUses,
   collectTerminatorUses,
   IrValueIdAllocator,
 } from "./core/nodes.js";
+export { mapDirectUses } from "./core/instruction-fields.js";
 export type { PreparedIrFunction as IrFunction, PreparedIrModule as IrModule } from "./async-plan.js";
 
 /** (#7339) The two `Object.prototype` own-property tests `dyn.own_property` answers. */

@@ -42,7 +42,9 @@ permissions:
 concurrency:
   # Unrelated CI requests must not displace a pending sweep.
   group: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.event != 'merge_group' && github.run_id || 'merge-group-sweeper' }}
-  cancel-in-progress: true # only the newest sweep matters
+  # (#9069) A sweep reads the state when it starts, so an earlier one is as good. Cancelling it would
+  # give up its place in the line for a runner, behind the very shards it has to cancel.
+  cancel-in-progress: false
 
 jobs:
   sweep:
@@ -56,7 +58,9 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
-          sparse-checkout: scripts/queue-test262-batch.mjs
+          sparse-checkout: |
+            scripts/queue-test262-batch.mjs
+            scripts/lib/queue-share.mjs
           sparse-checkout-cone-mode: false
       - name: Recover deferred Test262 prefixes
         env:

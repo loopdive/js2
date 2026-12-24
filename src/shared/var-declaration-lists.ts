@@ -12,11 +12,53 @@
 // script-level for-in or for-of head (`ScriptVarModel`).
 
 import { ts } from "../ts-api.js";
+import { ARRAY_UNSCOPABLES } from "./contracts/array-unscopables.js";
+import { opensVarScope } from "./var-scopes.js";
 
 /** A `var` list: not `let`, `const`, `using` or `await using`. */
 export function isVarDeclarationList(list: ts.VariableDeclarationList): boolean {
   return (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const | ts.NodeFlags.Using | ts.NodeFlags.AwaitUsing)) === 0;
 }
+
+/** An `await using` list, whose resources the end of its scope disposes of and awaits. */
+export function isAwaitUsingDeclarationList(list: ts.VariableDeclarationList): boolean {
+  return (list.flags & ts.NodeFlags.AwaitUsing) === ts.NodeFlags.AwaitUsing;
+}
+
+/** A resource list, `using` or `await using`, whose resources the end of its scope disposes of. */
+export function isResourceDeclarationList(list: ts.VariableDeclarationList): boolean {
+  return (list.flags & ts.NodeFlags.Using) !== 0;
+}
+
+/** A list whose bindings are immutable: `const`, `using` or `await using`. */
+export function isConstantDeclarationList(list: ts.VariableDeclarationList): boolean {
+  return (list.flags & (ts.NodeFlags.Const | ts.NodeFlags.Using)) !== 0;
+}
+
+/**
+ * `node` is the `X` of a `var X` without an initializer in its file's global scope. A `for (var X in o)` or `of` head
+ * is one too, though its loop writes `X`. Only a function, a static block (§15.7.11) and a namespace have a `var`
+ * scope of their own; a class body needs no test of its own, for its `var`s are in one of its functions or static blocks.
+ */
+export function isValuelessGlobalVar(
+  node: ts.Node,
+): node is ts.VariableDeclaration & { readonly name: ts.Identifier; readonly parent: ts.VariableDeclarationList } {
+  return (
+    ts.isVariableDeclaration(node) &&
+    ts.isIdentifier(node.name) &&
+    node.initializer === undefined &&
+    ts.isVariableDeclarationList(node.parent) &&
+    isVarDeclarationList(node.parent) &&
+    (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Ambient) === 0 &&
+    !ts.findAncestor(
+      node.parent,
+      (scope) => ts.isFunctionLike(scope) || ts.isClassStaticBlockDeclaration(scope) || ts.isModuleDeclaration(scope),
+    )
+  );
+}
+
+/** (#7672) The `var`s that repeat a global of the realm and bind nothing, with their names (`valuelessGlobalVars`). */
+export type RepeatedGlobals = ReadonlyMap<ts.Node, string>;
 
 /** A `let` or `const` list: neither a `var` list nor a resource (`using`, `await using`) list. */
 export function isLetOrConstDeclarationList(list: ts.VariableDeclarationList): boolean {
@@ -42,31 +84,13 @@ export function isLetOrConstDeclarationList(list: ts.VariableDeclarationList): b
  */
 export type ScriptVarModel = "statement-and-for-heads" | "with-for-in-of-heads";
 
-// The Prepared source realm cannot supply symbols as keys yet. The intrinsic
-// Array.prototype @@unscopables is the one built-in exception to a plain
-// HasProperty lookup. Refuse names it could mask until that property is modeled.
-const ARRAY_UNSCOPABLES = new Set([
-  "at",
-  "copyWithin",
-  "entries",
-  "fill",
-  "find",
-  "findIndex",
-  "findLast",
-  "findLastIndex",
-  "flat",
-  "flatMap",
-  "includes",
-  "keys",
-  "toReversed",
-  "toSorted",
-  "toSpliced",
-  "values",
-]);
+// Array.prototype @@unscopables is the one built-in exception to a plain HasProperty lookup: refuse the names it
+// can mask.
+const UNSCOPABLE_NAMES: ReadonlySet<string> = new Set(ARRAY_UNSCOPABLES);
 
 /** Names for which a native object-environment lookup can use HasProperty alone. */
 export function preparedWithBindingName(name: string): boolean {
-  return !ARRAY_UNSCOPABLES.has(name);
+  return !UNSCOPABLE_NAMES.has(name);
 }
 
 /**
@@ -159,7 +183,7 @@ export function isTopLevelStatementDeclaration(declaration: ts.Node): boolean {
  * `var x;` there is reached again after `x` was written, and must not reset it.
  */
 export function isInLoopOfOwnFunction(node: ts.Node): boolean {
-  for (let cur = node.parent; cur && !ts.isFunctionLike(cur); cur = cur.parent)
+  for (let cur = node.parent; cur && !opensVarScope(cur); cur = cur.parent)
     if (ts.isIterationStatement(cur, false)) return true;
   return false;
 }
@@ -251,7 +275,7 @@ function catchRedeclarationWritesParameter(clause: ts.CatchClause, list: ts.Vari
 export function namesSimpleCatchParameter(name: ts.Identifier): boolean {
   for (
     let child: ts.Node = name, parent = name.parent;
-    parent && !ts.isFunctionLike(parent) && !ts.isClassStaticBlockDeclaration(parent);
+    parent && !opensVarScope(parent);
     child = parent, parent = child.parent
   ) {
     if (ts.isCatchClause(parent) && parent.block === child && simpleCatchParameter(parent)?.text === name.text)
@@ -260,20 +284,19 @@ export function namesSimpleCatchParameter(name: ts.Identifier): boolean {
   return false;
 }
 
-/** A modelled `var` list (`isModuleInitVarList`) has persistent globals; any other `var` still needs hoisting support. */
+/**
+ * A modelled `var` list (`isModuleInitVarList`) has persistent globals; any other `var` still needs hoisting support.
+ * (#8591) So does a resource list outside the Prepared producer, whose lowering disposes one.
+ */
 export function moduleInitContainsNestedVar(statements: readonly ts.Statement[], model: ScriptVarModel): boolean {
   const findVarDecl = (node: ts.Node): boolean => {
-    if (
-      isModuleInitVarList(node, model) ||
-      ts.isFunctionDeclaration(node) ||
-      ts.isFunctionExpression(node) ||
-      ts.isArrowFunction(node) ||
-      ts.isMethodDeclaration(node)
-    ) {
+    if (isModuleInitVarList(node, model) || opensVarScope(node)) {
       return false;
     }
-    if (ts.isVariableDeclarationList(node) && !isLetOrConstDeclarationList(node)) {
-      return true;
+    if (ts.isVariableDeclarationList(node)) {
+      const lexical =
+        model === "with-for-in-of-heads" ? !isVarDeclarationList(node) : isLetOrConstDeclarationList(node);
+      if (!lexical) return true;
     }
     return ts.forEachChild(node, findVarDecl) === true;
   };

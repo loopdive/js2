@@ -5,25 +5,26 @@
  * `dynamic-typed-array-species.ts`), whose elements are written by Set, the ToNumber of each value first.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { getIndex, lengthOfArrayLike } from "./dynamic-array-like.js";
-import { iterableOrArrayLike, mapperOf, type Mapping } from "./dynamic-array-from.js";
-import type { ValueLoop } from "./dynamic-for-of.js";
+import type { BuiltinCall, InPlaceCall } from "./builtin-method-algorithms.js";
+import { lengthOfArrayLike } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
+import { iterableOrArrayLike, mapperOf, sharedFrom, sharedFromBody, type Mapping } from "./dynamic-array-from.js";
 import { whereConstructor } from "./dynamic-function-operations.js";
 import { callArguments, indexLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { listOf } from "./dynamic-typed-array.js";
+import { itself, listOf } from "./dynamic-iterable-list.js";
 import { setTypedArrayElement } from "./dynamic-typed-array-elements.js";
 import { typedArrayCreate } from "./dynamic-typed-array-species.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { carried, numberConst } from "./dynamic-value-types.js";
+import { TYPED_ARRAY_FROM_HELPER } from "./to-primitive-variants.js";
 
 const FROM = "%TypedArray%.from";
 const OF = "%TypedArray%.of";
 
 /** `then` where the `this` of `call` is a constructor, else IsConstructor's TypeError (step 2), before any read. */
-function constructorThis(b: ObjectStaticBuilders, call: BuiltinCall, method: string, then: Arm): Arm {
+function constructorThis(b: ObjectStaticBuilders, call: InPlaceCall, method: string, then: Arm): Arm {
   const notConstructor: Arm = (r) => typeErrorAnswer(b, call.instr, `${method}: \`this\` is not a constructor`, r);
   return whereConstructor(b.functionOperations, call.instr, call.receiver, then, notConstructor);
 }
@@ -33,8 +34,7 @@ function constructorThis(b: ObjectStaticBuilders, call: BuiltinCall, method: str
  * by `map`, and Set on the new TypedArray (§23.2.2.1 steps 6.c-f and 8-12; an iterated source is its list).
  */
 const filled =
-  (b: ObjectStaticBuilders, call: BuiltinCall, map: Mapping) =>
-  (items: IrValueId): Arm =>
+  (b: ObjectStaticBuilders, call: InPlaceCall, map: Mapping, items: IrValueId): Arm =>
   (r) => {
     const [length, target, zero] = [b.fresh(), b.fresh(), b.fresh()];
     return [
@@ -57,18 +57,19 @@ const filled =
  * %TypedArray%.from(source, mapfn, thisArg) (§23.2.2.1): IsConstructor of `this`, the mapper (`mapperOf`), then an
  * iterated source listed whole before the result is created (IterableToList), any other read as an array-like.
  */
-export function typedArrayFrom(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const fromSource = (map: Mapping) => {
-    const listed =
-      (values: ValueLoop): Arm =>
-      (r) => {
-        const list = b.fresh();
-        return [...listOf(b, values, list), ...filled(b, call, map)(list)(r)];
-      };
-    return iterableOrArrayLike(b, call.instr, call.args[0], FROM, listed, filled(b, call, map));
-  };
-  return constructorThis(b, call, FROM, mapperOf(b, call, FROM, fromSource))(result);
+function from(b: ObjectStaticBuilders, call: InPlaceCall): Arm {
+  const source = iterableOrArrayLike(b, call.instr, call.args[0], FROM, listOf(b), itself);
+  const fromSource =
+    (map: Mapping): Arm =>
+    (r) => {
+      const items = b.fresh();
+      return [...source(items), ...filled(b, call, map, items)(r)];
+    };
+  return constructorThis(b, call, FROM, mapperOf(b, call, FROM, fromSource));
 }
+export const typedArrayFrom = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] =>
+  sharedFrom(b, call, TYPED_ARRAY_FROM_HELPER, (at) => from(b, at))(result);
+export const sharedTypedArrayFrom = sharedFromBody(from);
 
 /** %TypedArray%.of(...items) (§23.2.2.2): IsConstructor of `this`, TypedArrayCreate of the count, each item Set. */
 export function typedArrayOf(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {

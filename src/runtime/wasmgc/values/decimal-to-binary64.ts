@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 
 // A midpoint between two binary64 magnitudes is an integer times 2^-1075 at
 // worst. Its normalized decimal expansion has at most 768 significant digits
@@ -14,19 +15,19 @@ const limbCapacity = 1 + Math.ceil(((retainedDigits + 324) * Math.log2(10) + 2) 
 
 const i32: ValType = { kind: "i32" };
 const i64: ValType = { kind: "i64" };
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const tee = (index: number): Instr => ({ op: "local.tee", index });
-const c = (value: number): Instr => ({ op: "i32.const", value });
-const wide = (value: bigint): Instr => ({ op: "i64.const", value });
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const iff = (then: Instr[], otherwise?: Instr[]): Instr => ({
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const tee = (index: number): PlainInstr => ({ op: "local.tee", index });
+const c = (value: number): PlainInstr => ({ op: "i32.const", value });
+const wide = (value: bigint): PlainInstr => ({ op: "i64.const", value });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const iff = (then: NeutralInstr[], otherwise?: NeutralInstr[]): NeutralInstr => ({
   op: "if",
   blockType: { kind: "empty" },
   then,
   ...(otherwise && { else: otherwise }),
 });
-const repeatWhile = (condition: Instr[], action: Instr[]): Instr => ({
+const repeatWhile = (condition: NeutralInstr[], action: NeutralInstr[]): NeutralInstr => ({
   op: "block",
   blockType: { kind: "empty" },
   body: [
@@ -37,11 +38,16 @@ const repeatWhile = (condition: Instr[], action: Instr[]): Instr => ({
     },
   ],
 });
-const adjust = (index: number, amount: number): Instr[] => [get(index), c(amount), { op: "i32.add" }, set(index)];
+const adjust = (index: number, amount: number): NeutralInstr[] => [
+  get(index),
+  c(amount),
+  { op: "i32.add" },
+  set(index),
+];
 const names = (type: ValType, labels: string[]): LocalDef[] => labels.map((name) => ({ name, type }));
 interface Body {
   locals: LocalDef[];
-  body: Instr[];
+  body: NeutralInstr[];
 }
 export interface DecimalBinary64Bindings {
   readonly limbs: number;
@@ -55,12 +61,12 @@ export interface DecimalBinary64Bindings {
 // Buffers contain the used length at index 0 and little-endian base-2^24
 // limbs at indices 1 through length. Zero has length zero.
 function limbAccess(t: number) {
-  const read = (a: number, index: Instr): Instr[] => [get(a), index, { op: "array.get", typeIdx: t }];
-  const write = (a: number, index: Instr, val: Instr[]): Instr[] => [
+  const read = (a: number, index: NeutralInstr): NeutralInstr[] => [get(a), index, { op: "sequence.get", type: t }];
+  const write = (a: number, index: NeutralInstr, val: NeutralInstr[]): NeutralInstr[] => [
     get(a),
     index,
     ...val,
-    { op: "array.set", typeIdx: t },
+    { op: "sequence.set", type: t },
   ];
   return { read, write, len: (a: number) => read(a, c(0)) };
 }
@@ -179,7 +185,7 @@ export function decimalSubtract(t: number): Body {
   };
 }
 
-function bitLength(t: number, a: number): Instr[] {
+function bitLength(t: number, a: number): NeutralInstr[] {
   const { len } = limbAccess(t);
   return [
     ...len(a),
@@ -190,7 +196,7 @@ function bitLength(t: number, a: number): Instr[] {
     c(32),
     get(a),
     ...len(a),
-    { op: "array.get", typeIdx: t },
+    { op: "sequence.get", type: t },
     { op: "i32.clz" },
     { op: "i32.sub" },
     { op: "i32.add" },
@@ -210,8 +216,8 @@ export function decimalRounded(d: DecimalBinary64Bindings): Body {
     cmp = 7,
     shifted = 8,
     q = 9;
-  const scale = (a: number, factor: Instr[]): Instr[] => [get(a), ...factor, c(0), call(d.mulAdd)];
-  const compare: Instr[] = [get(n), get(den), call(d.compare)];
+  const scale = (a: number, factor: NeutralInstr[]): NeutralInstr[] => [get(a), ...factor, c(0), call(d.mulAdd)];
+  const compare: NeutralInstr[] = [get(n), get(den), call(d.compare)];
   return {
     locals: [
       ...names(i32, ["exponent", "shifts", "chunk", "bitCount", "comparison"]),
@@ -348,11 +354,16 @@ export function decimalFromSpan(d: DecimalBinary64Bindings): Body {
     den = 15,
     scaled = 16;
   const limbs: ValType = { kind: "ref", typeIdx: d.limbs };
-  const peek: Instr[] = [get(data), get(pos), { op: "array.get_u", typeIdx: d.chars }];
-  const sign: Instr[] = [get(negative), { op: "i64.extend_i32_u" }, wide(63n), { op: "i64.shl" }];
-  const result = (bits: Instr[]): Instr[] => [...bits, ...sign, { op: "i64.or" }, { op: "f64.reinterpret_i64" }];
-  const beforeEnd: Instr[] = [get(pos), get(end), { op: "i32.lt_u" }];
-  const fresh = (a: number): Instr[] => [c(limbCapacity), { op: "array.new_default", typeIdx: d.limbs }, set(a)];
+  const peek: NeutralInstr[] = [get(data), get(pos), { op: "sequence.get_unsigned", type: d.chars }];
+  const sign: NeutralInstr[] = [get(negative), { op: "i64.extend_i32_u" }, wide(63n), { op: "i64.shl" }];
+  const result = (bits: NeutralInstr[]): NeutralInstr[] => [
+    ...bits,
+    ...sign,
+    { op: "i64.or" },
+    { op: "f64.reinterpret_i64" },
+  ];
+  const beforeEnd: NeutralInstr[] = [get(pos), get(end), { op: "i32.lt_u" }];
+  const fresh = (a: number): NeutralInstr[] => [c(limbCapacity), { op: "sequence.new_default", type: d.limbs }, set(a)];
   const { write } = limbAccess(d.limbs);
   return {
     locals: [
@@ -421,16 +432,20 @@ export function decimalFromSpan(d: DecimalBinary64Bindings): Body {
       ...beforeEnd,
       iff([
         ...adjust(pos, 1),
-        ...peek,
-        tee(char),
-        c(45),
-        { op: "i32.eq" },
-        tee(expNeg),
-        get(char),
-        c(43),
-        { op: "i32.eq" },
-        { op: "i32.or" },
-        iff(adjust(pos, 1)),
+        // parseFloat's prefix may end after the `e` (`1e`).
+        ...beforeEnd,
+        iff([
+          ...peek,
+          tee(char),
+          c(45),
+          { op: "i32.eq" },
+          tee(expNeg),
+          get(char),
+          c(43),
+          { op: "i32.eq" },
+          { op: "i32.or" },
+          iff(adjust(pos, 1)),
+        ]),
         repeatWhile(beforeEnd, [
           get(exponent),
           wide(1n << 32n),

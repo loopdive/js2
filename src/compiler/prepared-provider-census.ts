@@ -6,7 +6,7 @@
  * join an authenticated row; anything that joins nothing refuses.
  */
 
-import type { IrUnitId } from "../shared/contracts/ir-identity.js";
+import { rowsByKey } from "../shared/contracts/rows-by-key.js";
 import type {
   EmittedPreparedIrProgram,
   PreparedIrBackendOptions,
@@ -37,13 +37,7 @@ import { createIrBindingId } from "../shared/contracts/identity-values.js";
 import { canonicalProvider, isDeeplyFrozenPreparedIrValue, preparedIrDataMismatch } from "../ir/program/data.js";
 import type { PreparedIrProgramRuntimeProjection } from "../ir/program/prepared-contracts.js";
 import { collectNativeStringValueDemands, ownsNativeStrings } from "../ir/program/native-string-value-demands.js";
-import {
-  irStringConcatDemand,
-  irStringConstDemand,
-  irStringEqDemand,
-  irStringLenDemand,
-  irStdoutAppendDemand,
-} from "../ir/program/runtime-demands.js";
+import { irNativeStringDemands } from "../ir/program/runtime-demands.js";
 import type { IrFunction } from "../ir/core/nodes.js";
 import type { IrType } from "../ir/core/types.js";
 import type { RuntimeFeature } from "../ir/runtime/contracts/manifest.js";
@@ -59,6 +53,7 @@ import { RUNTIME_PROVIDERS } from "../ir/runtime/manifest.js";
 import { selectNativeLiteralDemand } from "../backend/wasmgc/program/native-string-values.js";
 import type { NativeStringLiteralSelection } from "../runtime/wasmgc/values/string-literal-bodies.js";
 import { irCallableBindingKey } from "../ir/core/callable-bindings.js";
+import { irVectorCallableDeclaration } from "../ir/runtime/vector-callables.js";
 import { f64LeafClosure, f64LeafSymbol } from "../ir/prepared-program/f64-leaf-callables.js";
 import { preparedIrRuntimeCallableBindingId } from "../ir/program-runtime-abi.js";
 import type { ValType } from "../ir/types.js";
@@ -70,10 +65,11 @@ import type {
 import type { IrBindingId } from "../shared/contracts/ir-identity.js";
 import { completedFunctionSlot } from "./prepared-physical-signature.js";
 import { generatorFrameCensus } from "./prepared-generator-frame-census.js";
+import { vectorCensus } from "./prepared-vector-census.js";
 import { numberToStringIntegerBeforeScratch } from "../runtime/wasmgc/values/number-format-bodies.js";
 
 /**
- * (#7354) The runtime policy a Prepared presentation selects. On wasmgc standalone the number boundary is the
+ * (#7354) The runtime policy a Prepared presentation selects. On standalone the number boundary is the
  * native value runtime (`__box_number` / `__unbox_number`), which the census below authenticates; every other
  * family and target keeps its default (unsupported). Each further native family the presentation admits is
  * chosen here, beside the census that authenticates it: (#7354 D1) the dynamic value also boxes booleans
@@ -84,16 +80,7 @@ export function preparedPresentationPolicy(
   backend: PreparedIrBackendOptions["backend"],
   target: PreparedIrBackendOptions["target"],
 ): RuntimeManifestPolicy {
-  // (#8381) Linear memory has the string operations whose runtime bodies are neutral.
-  if (backend === "linear")
-    return {
-      backend,
-      target,
-      stringConst: { storage: "native" },
-      stringEq: { eq: "native" },
-      stringLen: { len: "native" },
-    };
-  return backend === "wasmgc" && target === "standalone"
+  return target === "standalone"
     ? {
         backend,
         target,
@@ -110,14 +97,13 @@ export function preparedPresentationPolicy(
 
 /**
  * (#7354 Str2) The number formatter's physical policy, which the backend requires once the program formats a
- * number (the support batch exists only on wasmgc standalone): the ordinary pipeline's reading, so both pipelines
+ * number (the support batch exists only on standalone): the ordinary pipeline's reading, so both pipelines
  * fill the same `number_toString` body.
  */
 export function preparedNumberFormatOptions(
-  backend: PreparedIrBackendOptions["backend"],
   target: PreparedIrBackendOptions["target"],
 ): Pick<PreparedIrBackendOptions, "numberFormat"> {
-  return backend === "wasmgc" && target === "standalone"
+  return target === "standalone"
     ? { numberFormat: { integerBeforeScratch: numberToStringIntegerBeforeScratch() } }
     : {};
 }
@@ -259,12 +245,13 @@ function nativeSlots(
   canonical: boolean,
 ): NativeSlot[] | undefined {
   const { declarations } = setup.resources;
-  if (!setup.bindings.every((binding) => declarations.filter((row) => row.key === binding.resourceKey).length === 1))
-    return undefined;
+  const declared = rowsByKey(declarations, (row) => row.key);
+  if (!setup.bindings.every((binding) => declared.get(binding.resourceKey)?.length === 1)) return undefined;
+  const bound = rowsByKey(setup.bindings, (row) => row.resourceKey);
   const anchor = preparedIrRuntimeAbiAnchor(program.inventory).id;
   const slots: NativeSlot[] = [];
   for (const declaration of declarations) {
-    const bindings = setup.bindings.filter((row) => row.resourceKey === declaration.key);
+    const bindings = bound.get(declaration.key) ?? [];
     const owned = createIrBindingId({
       ownerId: anchor,
       domain: SETUP_BINDING_DOMAINS[declaration.space],
@@ -311,29 +298,23 @@ const STRING_SETUP_FEATURES: ReadonlySet<string> = new Set([
   NATIVE_STDOUT_APPEND_FEATURE,
 ]);
 /**
- * The string features the executable projection demands, by the manifest's own demand scanners. (The scan-to-feature
- * table `demandFeatures` is private to `src/ir/program/runtime-manifest.ts`, whose bytes the #3518 validator
- * relocation receipts pin; these rows copy its string rows, written with the family constants.)
+ * The string and (#7709) stdout features the executable projection demands, by the manifest's own demand readers. (The
+ * scan-to-feature table `demandFeatures` is private to `src/ir/program/runtime-manifest.ts`, whose bytes the #3518
+ * validator relocation receipts pin; these rows copy its string rows, written with the family constants.)
  */
 function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeature[] {
-  const constant = irStringConstDemand(functions);
-  const concat = irStringConcatDemand(functions);
+  const { constant, eq, len, concat, stdoutAppend } = irNativeStringDemands(functions);
   const demanded: [boolean, RuntimeFeature][] = [
     [constant.literal, STRING_CONST_RUNTIME_FEATURES[0]],
     [constant.utf16, STRING_CONST_RUNTIME_FEATURES[1]],
-    [irStringEqDemand(functions), STRING_EQ_RUNTIME_FEATURES[0]],
-    [irStringLenDemand(functions), STRING_LEN_RUNTIME_FEATURES[0]],
+    [eq, STRING_EQ_RUNTIME_FEATURES[0]],
+    [len, STRING_LEN_RUNTIME_FEATURES[0]],
     [concat.immutable, STRING_CONCAT_RUNTIME_FEATURES[0]],
     [concat.owned, STRING_CONCAT_RUNTIME_FEATURES[1]],
+    [stdoutAppend, NATIVE_STDOUT_APPEND_FEATURE],
   ];
   return demanded.flatMap(([present, feature]) => (present ? [feature] : []));
 }
-/**
- * (#7709) The output the executable projection demands: the stdout sink, which the manifest selects by the callable
- * declaration of a call of it, the call `irStdoutAppendDemand` scans for.
- */
-const demandedOutputFeatures = (functions: readonly IrFunction[]): RuntimeFeature[] =>
-  irStdoutAppendDemand(functions) ? [NATIVE_STDOUT_APPEND_FEATURE] : [];
 /** The setup function that implements a string provider the IR reaches through its own instruction, by role. */
 const STRING_PROVIDER_ROLES: Readonly<Record<string, readonly string[]>> = {
   "js.string.eq": ["string-equality", "equals"],
@@ -439,10 +420,7 @@ function stringProvidersJoin(
   providers: readonly RuntimeProviderDefinition[],
   utf8Storage: boolean,
 ): boolean {
-  const demanded = [
-    ...demandedStringFeatures(projection.prepared.functions),
-    ...demandedOutputFeatures(projection.prepared.functions),
-  ];
+  const demanded = demandedStringFeatures(projection.prepared.functions);
   if (
     !samePopulation(
       providers.map((row) => row.feature),
@@ -554,8 +532,9 @@ export function runtimeCensus(
   const inline = providers.filter(inlineBackendProvider);
   const nonInline = providers.filter((row) => !isLeaf(row) && !inline.includes(row));
   const frames = generatorFrameCensus(emission, nonInline);
-  if (!frames) return undefined;
-  const natives = nonInline.filter((row) => !frames.providers.includes(row));
+  const vectors = vectorCensus(emission, nonInline);
+  if (!frames || !vectors) return undefined;
+  const natives = nonInline.filter((row) => !frames.providers.includes(row) && !vectors.providers.includes(row));
   const leaves = f64LeafRows(program, emission, providers.filter(isLeaf));
   const plan = emittedPhysicalSetupPlan(emission);
   const setup = plan.nativeStrings;
@@ -569,14 +548,19 @@ export function runtimeCensus(
       : undefined;
   if (!leaves || !inline.every((row) => canonicalProvider(RUNTIME_PROVIDERS, row)) || (!native && natives.length))
     return undefined;
-  if (!supportPopulationJoins(emission, [...leaves, ...(native?.rows ?? []), ...frames.rows], realm)) return undefined;
-  if (!native) return {};
+  if (!supportPopulationJoins(emission, [...leaves, ...(native?.rows ?? []), ...frames.rows, ...vectors.rows], realm))
+    return undefined;
+  // (#8369) A program whose only references are its vectors has no other setup; its batches still need one to join.
+  if (!native)
+    return vectors.types.size > 0 && !program.runtimeSupport?.batches.length
+      ? { native: { types: vectors.types, globals: new Set() } }
+      : {};
   // (#7354 O1) The realm's types and globals are native setup slots too: its completion check authenticated them.
   const union = (owned: ReadonlySet<number>, borrowed: ReadonlySet<number> | undefined) =>
     new Set([...owned, ...(borrowed ?? [])]);
   return {
     native: {
-      types: union(union(native.slots.types, realm?.types), frames.types),
+      types: union(union(union(native.slots.types, realm?.types), frames.types), vectors.types),
       globals: union(native.slots.globals, realm?.globals),
     },
   };
@@ -593,18 +577,18 @@ type CallableContract = Extract<PreparedIrProgram["abi"]["entries"][number]["con
 /**
  * Whether every parameter and result of a callable ABI contract is a value the presentation carries (`carried`), or
  * (#7354 Str2-c) the formatter scratch on a canonical kernel (`formatterKernelScratch`), whose slot the census joins.
- * (#7354 Fa) On the native lane (`closureUnit`, the contract's source unit) a lifted closure body also takes its own closure as its
- * first parameter (`__self`), whose type the function-value setup owns; a closure anywhere else in a contract still
- * needs a boundary producer.
+ * (#7354 Fa) On the native lane a lifted closure body (`closureBody`) also takes its own closure as its first parameter
+ * (`__self`), whose type the function-value setup owns; a closure anywhere else in a contract still needs a boundary
+ * producer. (#8369) A vector helper's contract is its canonical declaration, and only bodies call it.
  */
 export function callableCarried(
   program: PreparedIrProgram,
   contract: CallableContract,
   carried: (type: IrType) => boolean,
-  closureUnit?: IrUnitId,
+  closureBody: boolean,
 ): boolean {
-  const self = program.ir.functions.some((fn) => fn.unitId === closureUnit && fn.closureSubtype !== undefined);
-  return [...(self ? contract.params.slice(1) : contract.params), ...contract.results].every(
+  if (irVectorCallableDeclaration(contract.ref)) return true;
+  return [...(closureBody ? contract.params.slice(1) : contract.params), ...contract.results].every(
     (type) => carried(type) || formatterKernelScratch(program, contract.ref, type),
   );
 }

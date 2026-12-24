@@ -3,41 +3,49 @@
  * The select-stage refusals of a class on the Prepared whole-program path: what its value path (`class-values.ts`)
  * does not take yet, refused by name before any body is lowered, so no unit is claimed and then withdrawn.
  *
- * - (#7488) A definition that runs code the value path does not (an `extends` clause, a decorator, a field's computed
- *   key; (#8159) a method's or an accessor's it evaluates) or (#7500) an exported class.
+ * - (#7488) A definition that runs code the value path does not (a decorator) or (#7500) an entry's exported class where
+ *   the program's exports present no value.
  * - (#7840) A class takes part in the value path when it has members with code, a read of its binding, or is an
- *   expression. Such a class is refused outside a program's only source (#7842), off the standalone native lane, or
- *   for a member the path does not make yet: a field, a static block, a private name, an async method, or a static
- *   method named `constructor`. (#8329) It may be anywhere: in a block, a function or another class. A read of its
- *   binding must follow the class statement, and one of its name must not be one its definition evaluates (their
- *   TDZ, #7842); nothing may write the binding.
+ *   expression, or where its program has another source, which may read it. Such a class is refused in a program with
+ *   dynamic code, whose text may read it (#7842), off the standalone native lane, or for a member the path does not
+ *   make yet: (#8336) a field `fieldRefusal` names, a static block `memberRefusal` names, or a static method named
+ *   `constructor`. (#8329) It may be anywhere: in a block, a function or another class. A read inside a
+ *   nested class of its name must not be one its definition evaluates (its TDZ, #7842); any other read tests the
+ *   binding, (#8825) a top-level declaration's or (#8925) its block's. Nothing may write the binding.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
- *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that uses `super` (the
- *   home object, with the extends work), (#7961) has a parameter its entry does not bind (`entryBindingRefusal`), reads
- *   `arguments`, or calls `eval` directly.
+ *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that (#7961) has a
+ *   parameter its entry does not bind (`entryBindingRefusal`), reads `arguments`, or calls `eval` directly.
  */
+import { partOf } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
-import { isNonReferenceName, isTypePosition, outermostParenthesized } from "../../shared/binding-writes.js";
-import { ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
+import { outermostParenthesized } from "../../shared/binding-writes.js";
+import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
-import { isMetaPropertyName, isNewTargetMeta } from "../../shared/new-target-reads.js";
 import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
-import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
-import { evaluatedKey, isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
-import { isClassDefinition } from "../../shared/class-syntax.js";
+import { classDefinitionExpressions, directFunctionKey } from "./class-definition-expressions.js";
+import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
+import {
+  classHeritage,
+  evaluatedKey,
+  isClassDefinition,
+  isErasedField,
+  isStaticElement,
+} from "../../shared/class-syntax.js";
+import { rejectsLiteralEvalText } from "../eval/literal-dynamic-code.js";
 import type { IrClassId } from "../identity.js";
 import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
+import { exportsClass, readsAfterDefinition, symbolReads } from "./class-binding-reads.js";
+import { type DynamicImports, importingParts } from "../modules/dynamic-imports.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
+import {
+  exportLeavesProgram,
+  exportsCarriers,
+  type CarrierExportProgram,
+} from "../functions/function-declaration-values.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
-import { classHeritage, isDerivedConstructor } from "./derived-constructors.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
-
-const EVALUATED = {
-  decorator: "a decorator",
-  "computed-key": "a computed key",
-} as const;
 
 export interface ClassRefusal {
   readonly code: IrUnsupportedCode;
@@ -50,44 +58,17 @@ export interface LocatedClassRefusal {
   readonly refusal: ClassRefusal;
 }
 
-type EvaluatingExpression = ClassDefinitionExpression & { readonly kind: keyof typeof EVALUATED };
-
-/**
- * An expression the definition runs that no lowering takes: (#8159) the class's value evaluates the computed key of a
- * method or an accessor (`class-values.ts`), not one of a field, and (#8167) its heritage, which `heritageRefusal`
- * rules on.
- */
-function runsCode(entry: ClassDefinitionExpression): entry is EvaluatingExpression {
-  if (entry.kind === "implements" || entry.kind === "extends") return false;
-  if (entry.kind !== "computed-key") return true;
-  return evaluatedKey(entry.name) !== undefined && !isClassMemberDeclaration(entry.member);
-}
-
 const className = (node: ts.ClassLikeDeclaration) =>
   node.name?.text ?? (ts.isClassDeclaration(node) ? "<anonymous default class>" : "<anonymous class>");
 
-/** (#7500) An exported class: its export is its value, which #7842 plans. */
-const exported = (name: string): ClassRefusal => ({
-  code: "class-export-unsupported",
-  detail: `class ${name} is exported, and the Prepared path has no class value to export`,
-});
-
-/** (#7488, #7500) A class whose definition runs code, or an exported class declaration. */
+/** (#7488) A class with a decorator, which its definition would run. */
 export function classDefinitionRefusal(node: ts.ClassLikeDeclaration): ClassRefusal | undefined {
   const name = className(node);
-  const entry = classDefinitionExpressions(node).find(runsCode);
-  if (entry)
+  if (classDefinitionExpressions(node).some(({ kind }) => kind === "decorator"))
     return {
       code: "class-definition-evaluation",
-      detail: `class ${name} evaluates ${EVALUATED[entry.kind]} at its definition, which no Prepared body lowers`,
+      detail: `class ${name} evaluates a decorator at its definition, which no Prepared body lowers`,
     };
-  // `export class C` aliases the export to the class's constructor callable, which no Prepared producer plans.
-  if (
-    ts.isClassDeclaration(node) &&
-    node.name &&
-    ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
-  )
-    return exported(name);
   return undefined;
 }
 
@@ -106,6 +87,12 @@ export interface ClassValueProgram {
   readonly identity: IrPlanningIdentityContext;
   /** Closures are function objects: the standalone native lane (`source-dynamic-contracts.ts`). */
   readonly functionObjects: boolean;
+  /** The sources that are a literal eval's or `Function` site's text: what they read, no rule here sees. */
+  readonly dynamicTexts: ReadonlySet<ts.SourceFile>;
+  /** (#8894) What the program's `import()` calls load. */
+  readonly imports: DynamicImports;
+  /** (#8825) The program whose entry's exports may present a class value (`exportsCarriers`). */
+  readonly carrierExports: CarrierExportProgram;
 }
 
 /** (#7840) The first class of `file`, in source order, whose value the path does not make yet. */
@@ -116,12 +103,14 @@ export function classValueRefusal(program: ClassValueProgram, file: ts.SourceFil
     ts.forEachChild(node, collect);
   };
   collect(file);
-  // Another source (a literal eval's or `Function` site's text included) may read any class, which no rule here sees.
-  const alone = program.identity.sourceFileBySourceId.size === 1;
+  // (#8373) A realm library is a program of its own. An importer may read a class its own source only exports.
+  const sources = partOf([...program.identity.sourceFileBySourceId.values()], file);
+  const alone = sources.length === 1;
   for (const node of classes) {
-    const reads = bindingReads(program.checker, node);
-    if (reads === undefined && alone) continue;
-    const refusal = classRefusal(program, file, node, reads ?? { reads: [], written: false }, alone);
+    const reads = bindingReads(program, node);
+    const exported = exportsClass(program.checker, node);
+    if (reads === undefined && alone && !exported) continue;
+    const refusal = classRefusal(program, sources, node, reads ?? { reads: [], written: false }, exported);
     if (refusal) return { node, refusal };
   }
   return undefined;
@@ -129,10 +118,10 @@ export function classValueRefusal(program: ClassValueProgram, file: ts.SourceFil
 
 function classRefusal(
   program: ClassValueProgram,
-  file: ts.SourceFile,
+  sources: readonly ts.SourceFile[],
   node: ts.ClassLikeDeclaration,
   reads: ClassBindingReads,
-  alone: boolean,
+  exported: boolean,
 ): ClassRefusal | undefined {
   const name = className(node);
   const unsupported = (detail: string): ClassRefusal => ({
@@ -142,36 +131,52 @@ function classRefusal(
   const definition = classDefinitionRefusal(node);
   if (definition) return definition;
   if (!program.functionObjects) return unsupported("is a value only where functions are objects (standalone)");
-  if (!alone) return unsupported("is in a program of more than one source, where another source may read it (#7842)");
   const topLevel = ts.isSourceFile(node.parent);
-  if (topLevel && reads.reads.length > 0 && !program.identity.moduleInitUnitIdBySourceFile.has(file))
-    return unsupported("is read in a script that runs no top-level code, which makes no class value");
+  // Any text may name a top-level declaration. A nested one is in the scope of direct evals alone, whose own
+  // admission refuses the class as a binding it cannot read.
+  if (topLevel && sources.some((source) => program.dynamicTexts.has(source)))
+    return unsupported("is in a program with dynamic code, whose text may read it (#7842)");
+  // Only a sole Script or a module graph gives a declaration a home (`declarationsReadAsValues`).
+  const startup = sources.filter((source) => !program.imports.deferred.has(source));
+  const sharing = importingParts(startup, program.imports).find((part) => part.includes(node.getSourceFile()))!;
+  if (topLevel && sharing.length > 1 && !sharing.every(ts.isExternalModule))
+    return unsupported("is a Script's in a program of more than one source (#7842)");
   const member = node.members.map(memberRefusal).find(Boolean);
   if (member) return unsupported(`has ${member}, which the Prepared path does not define yet`);
-  const heritage = heritageRefusal(program.checker, file, node);
+  const heritage = heritageRefusal(program.checker, node);
   if (heritage) return unsupported(heritage);
   if (reads.written) return unsupported("has a binding the program writes (#7842)");
-  const named = ts.isClassDeclaration(node)
-    ? reads.reads
-    : node.name && symbolReads(program.checker, program.checker.getSymbolAtLocation(node.name), node, node.name);
-  const early = named?.find((read) => !readsAfterDefinition(read, node));
+  // A read outside a declaration tests its binding: (#8825) the home of a top-level one has a TDZ slot
+  // (`readBeforeDefinition`), (#8925) the entry of its block makes any other's (`entry-lexicals.ts`).
+  const named =
+    topLevel || !node.name
+      ? []
+      : symbolReads(program.checker, program.checker.getSymbolAtLocation(node.name), node, node.name);
+  const early = named.find((read) => !readsAfterDefinition(read, node));
   if (early)
     return unsupported(`is read before its definition may have run (\`${early.parent.getText()}\`, its TDZ: #7842)`);
-  // `export default C` exports the class value, the export #7842 plans (`export { C }` refuses at its specifier).
-  return reads.reads.some((read) => ts.isExportAssignment(read.parent)) ? exported(name) : undefined;
+  return exported && exportLeavesProgram(node, program.carrierExports) && !exportsCarriers(node, program.carrierExports)
+    ? {
+        code: "class-export-unsupported",
+        detail: `class ${name} is exported, and the program's exports present no class value`,
+      }
+    : undefined;
 }
 
 /**
  * The reads of a class's value: a declaration's binding's, or the binding a class expression initializes, or the
  * expression itself in any other position. Undefined: the class takes no part in the value path (an unread
- * top-level declaration without member units, which evaluates nothing observable; (#8329) a nested one is a value).
+ * top-level declaration without units, which evaluates nothing observable; (#8329) a nested one is a value).
  */
 interface ClassBindingReads {
   readonly reads: readonly ts.Node[];
   readonly written: boolean;
 }
 
-function bindingReads(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): ClassBindingReads | undefined {
+function bindingReads(
+  { checker, identity }: ClassValueProgram,
+  node: ts.ClassLikeDeclaration,
+): ClassBindingReads | undefined {
   const site = ts.isClassExpression(node) ? outermostParenthesized(node) : undefined;
   const name = ts.isClassDeclaration(node)
     ? node.name
@@ -181,55 +186,86 @@ function bindingReads(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): C
         ts.isIdentifier(site.parent.name)
       ? site.parent.name
       : undefined;
-  if (!name) return site ? { reads: [site], written: false } : membersOnly(node);
+  if (!name) return site ? { reads: [site], written: false } : unitsOnly(identity, node);
   const reads = symbolReads(checker, checker.getSymbolAtLocation(name), name.getSourceFile(), name);
-  if (ts.isClassDeclaration(node) && reads.length === 0) return membersOnly(node);
+  if (ts.isClassDeclaration(node) && reads.length === 0) return unitsOnly(identity, node);
   return { reads, written: preparedBindingRewritten(checker, name) };
 }
 
-const membersOnly = (node: ts.ClassLikeDeclaration): ClassBindingReads | undefined =>
-  node.members.some(isClassMemberDeclaration) || classHeritage(node) || !ts.isSourceFile(node.parent)
+/** A class nothing reads takes part where its units are lowered or (#8329) it is nested, whose definition makes a value. */
+const unitsOnly = (
+  identity: IrPlanningIdentityContext,
+  node: ts.ClassLikeDeclaration,
+): ClassBindingReads | undefined =>
+  node.members.some(isClassMemberDeclaration) ||
+  identity.classInitializersByDeclaration.has(node) ||
+  classHeritage(node) ||
+  !ts.isSourceFile(node.parent)
     ? { reads: [], written: false }
     : undefined;
 
-/** A member the value path does not define yet; a TypeScript signature or index signature defines nothing. */
+/** A member the value path does not define yet; a TypeScript signature, index signature or erased field defines nothing. */
 function memberRefusal(member: ts.ClassElement): string | undefined {
   if (ts.isSemicolonClassElement(member) || ts.isIndexSignatureDeclaration(member)) return undefined;
-  if (ts.isPropertyDeclaration(member)) return "a field";
-  if (ts.isClassStaticBlockDeclaration(member)) return "a static block";
+  if (ts.isPropertyDeclaration(member)) return isErasedField(member) ? undefined : fieldRefusal(member);
+  if (ts.isClassStaticBlockDeclaration(member)) return initializerRefusal(member.body, "a static block");
   if (!ts.isMethodDeclaration(member) && !ts.isAccessor(member) && !ts.isConstructorDeclaration(member))
     return `a ${ts.SyntaxKind[member.kind]}`;
   if (!member.body) return undefined;
   if (ts.isConstructorDeclaration(member)) {
     // `static constructor() {}` is a static method whose key is "constructor", which has no name node to define by.
-    if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) return "a static method named `constructor`";
+    if (isStaticElement(member)) return "a static method named `constructor`";
     const isParameterProperty = (parameter: ts.ParameterDeclaration) =>
       ts.getCombinedModifierFlags(parameter) & ts.ModifierFlags.ParameterPropertyModifier;
     if (member.parameters.some(isParameterProperty)) return "a parameter property";
   } else {
-    if (ts.isPrivateIdentifier(member.name)) return "a private name";
-    if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Async) return "an async method";
-    // (#8159) The inventory owns a function made in a computed key by the class, which is no unit to lift it in.
-    if (evaluatedKey(member.name) && holds(member.name, ts.isFunctionLike))
-      return "a computed key that makes a function";
+    const key = keyRefusal(member.name);
+    if (key) return key;
   }
   return bodyRefusal(member);
 }
 
+/** What an element's computed key has no lowering for. */
+function keyRefusal(name: ts.PropertyName): string | undefined {
+  const key = evaluatedKey(name);
+  if (!key) return undefined;
+  // (#8159) The inventory owns a function made inside a key's expression by the class, which is no unit to lift it in.
+  return holds(name, ts.isFunctionLike) && !directFunctionKey(key) ? "a computed key that makes a function" : undefined;
+}
+
+/**
+ * (#8336) A field the value path does not define (`class-initializers.ts`): an auto-accessor (its own step), a key
+ * {@link keyRefusal} refuses, or what {@link initializerRefusal} names.
+ */
+function fieldRefusal(field: ts.PropertyDeclaration): string | undefined {
+  if (ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Accessor) return "an auto-accessor";
+  return keyRefusal(field.name) ?? (field.initializer && initializerRefusal(field.initializer, "a field initializer"));
+}
+
+/** A direct `eval` that may run its text. (#8949) One whose text PerformEval rejects throws the SyntaxError anywhere. */
+const runsEvalText = (node: ts.Node): boolean => isDirectEvalCall(node) && !rejectsLiteralEvalText(node);
+
+/** What the code of an initializer (`where`) has no lowering for: {@link runsEvalText}. */
+function initializerRefusal(code: ts.Node, where: string): string | undefined {
+  return anyNode(code, runsEvalText) ? `a direct \`eval\` call in ${where}` : undefined;
+}
+
 /**
  * (#7844) What a member unit's body lowering (`lowerFunctionAstToIr`) refuses, refused here first so the unit is never
- * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), a `super` reference (its
- * [[HomeObject]] comes with the extends work, #7488), an `arguments` use outside a sync generator method with a supported entry frame, and a direct `eval` (a program with a literal
- * eval site is refused above, so any other has no eval provider).
+ * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), an `arguments` use outside a
+ * constructor's, an accessor's, an ordinary method's or a sync generator method's entry frame (`arguments-object.ts`),
+ * and a direct `eval` that may run its text ({@link runsEvalText}).
  */
 function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   const parameter = entryBindingRefusal(member.parameters, member.body!);
   if (parameter) return parameter;
-  const derived = derivedConstructorRefusal(member);
-  if (derived) return derived;
-  if (ownArgumentsObjectUse(member) !== "none" && !readsOwnArgumentsEntry(member)) return "an `arguments` use";
-  if (holds(member, isDirectEvalCall)) return "a direct `eval` call";
-  return undefined;
+  if (
+    ownArgumentsObjectUse(member) !== "none" &&
+    !readsOwnArgumentsEntry(member) &&
+    !materializesStableArguments(member, true)
+  )
+    return "an `arguments` use";
+  return holds(member, runsEvalText) ? "a direct `eval` call" : undefined;
 }
 
 /** Whether the member's code, nested functions and arrows included (a nested class's not), holds a node `test` accepts. */
@@ -240,85 +276,11 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
 }
 
 /**
- * A read of a class's name that runs after its definition. Inside the class's own body, every read does (its code runs
- * only once the class exists) except (#8159) one in a computed key or (#8167) the heritage, which the definition
- * itself evaluates. Outside the body (a declaration's binding), a read does when it is in a later statement of the
- * declaration's own statement list (#8329: a block's or a function's as a script's) and not inside a function
- * declaration, which hoisting may call earlier.
- */
-function readsAfterDefinition(read: ts.Node, definition: ts.ClassLikeDeclaration): boolean {
-  if (ts.findAncestor(read, (ancestor) => ancestor === definition))
-    return ![...definition.members.map((member) => member.name), ...(definition.heritageClauses ?? [])].some(
-      (evaluated) =>
-        evaluated &&
-        (ts.isComputedPropertyName(evaluated) || ts.isHeritageClause(evaluated)) &&
-        ts.findAncestor(read, (ancestor) => ancestor === evaluated),
-    );
-  const hoisted = ts.findAncestor(
-    read,
-    (ancestor) => ancestor === definition.parent || ts.isFunctionDeclaration(ancestor),
-  );
-  return hoisted === definition.parent && read.pos >= definition.end;
-}
-
-/**
- * The reads of `symbol` under `root` but `exclude` (its declaring name). The `target` of a `new.target` is no read of the
- * class, though the checker resolves it to the enclosing one.
- */
-function symbolReads(
-  checker: ts.TypeChecker,
-  symbol: ts.Symbol | undefined,
-  root: ts.Node,
-  exclude: ts.Identifier,
-): ts.Identifier[] {
-  const reads: ts.Identifier[] = [];
-  const visit = (child: ts.Node): void => {
-    if (
-      ts.isIdentifier(child) &&
-      child !== exclude &&
-      !isTypePosition(child) &&
-      !isNonReferenceName(child) &&
-      !isMetaPropertyName(child) &&
-      checker.getSymbolAtLocation(child) === symbol
-    )
-      reads.push(child);
-    ts.forEachChild(child, visit);
-  };
-  visit(root);
-  return reads;
-}
-
-/**
- * (#8167) The `super` and `this` uses a member's lowering takes: a derived constructor's own `super(…)` call and its
- * own `this`, read through its record (`derived-constructors.ts`). A spread argument of that call, a `super`
- * property (the home object), a `super` or `this` inside a nested function or arrow of a derived constructor (its
- * record is no capture), and any other `super` are refused.
- */
-function derivedConstructorRefusal(member: ClassMemberDeclaration): string | undefined {
-  const derived = isDerivedConstructor(member);
-  const ownCall = (node: ts.Node) => ts.isCallExpression(node.parent) && node.parent.expression === node;
-  const nested = (node: ts.Node) => ts.findAncestor(node.parent, ts.isFunctionLike) !== member;
-  if (holds(member, (node) => node.kind === ts.SyntaxKind.SuperKeyword && (!derived || !ownCall(node) || nested(node))))
-    return "a `super` reference other than a derived constructor's own `super(…)` call (#8167)";
-  const spread = (node: ts.Node) =>
-    node.kind === ts.SyntaxKind.SuperKeyword && (node.parent as ts.CallExpression).arguments.some(ts.isSpreadElement);
-  if (holds(member, spread)) return "a spread argument in `super(…)` (#8167)";
-  if (derived && holds(member, (node) => node.kind === ts.SyntaxKind.ThisKeyword && nested(node)))
-    return "a closure over a derived constructor's `this` (#8167)";
-  return undefined;
-}
-
-/**
  * (#8167) A heritage the class value does not take: one that makes a function (the inventory owns it by the class),
- * (#8441) a realm global whose object `super(…)` does not make, and a program that reads `new.target`,
- * which a parent's [[Construct]] would answer as itself (the construct record names the callee alone). `undefined`
- * and any other non-constructor is ClassDefinitionEvaluation's TypeError at run time.
+ * and (#8441) a realm global whose object `super(…)` does not make. `undefined` and any other non-constructor is
+ * ClassDefinitionEvaluation's TypeError at run time.
  */
-function heritageRefusal(
-  checker: ts.TypeChecker,
-  file: ts.SourceFile,
-  node: ts.ClassLikeDeclaration,
-): string | undefined {
+function heritageRefusal(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): string | undefined {
   const heritage = classHeritage(node);
   if (!heritage) return undefined;
   if (anyNode(heritage, (child) => ts.isFunctionLike(child) || ts.isClassLike(child)))
@@ -330,8 +292,6 @@ function heritageRefusal(
     if (declarations.length > 0 && declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile))
       return `extends the realm global \`${heritage.text}\`, whose instances the Prepared path does not make (#8167)`;
   }
-  if (anyNode(file, isNewTargetMeta))
-    return "is in a program that reads `new.target`, which `super(…)` does not pass on yet (#8167)";
   return undefined;
 }
 

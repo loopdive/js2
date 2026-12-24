@@ -38,6 +38,7 @@ import {
   IrUnop,
   IrValueId,
   IrValueIdAllocator,
+  IrVecAccess,
   irFnctor,
   irTypeEquals,
 } from "./nodes.js";
@@ -47,16 +48,21 @@ import { freezePreparedIrRuntimeValue } from "./program/data.js";
 import type { IrSourceMapOrigin } from "../shared/contracts/ir-unit-inventory.js";
 import type { Instr, ValType } from "./types.js";
 import type { IrCountedStringAppendSiteId } from "./strings/counted-string-append-provenance.js";
+import { irBool } from "./numeric/boolean-brand.js";
 // #3954 phase 1 — the builder's payload-shape question ("does this partition
 // have a payload, and of what shape?") is a `TagDomain` question.
 // #3954 phase 3 (W5) — the builder now HOLDS its domain (constructor arg,
 // defaulting to `producer.ts`'s) instead of reaching for the global inside
 // `emitUnbox`, and `emitUnbox`/`emitTagTest` take a neutral `TagId`. `js-tag.ts`
 // is no longer imported: the builder names no ECMAScript partition.
+import { loweringTrace } from "./lowering/lowering-trace.js";
 import { defaultTagDomain } from "./producer.js";
 import type { TagDomain, TagId } from "./tag-domain.js";
 import type { IrStringConcatMode, IrStringEncoding } from "./string-runtime.js";
 import { INTRINSIC_DEFINITIONS, type IntrinsicId } from "./intrinsics.js";
+import { BUFFER_LAYOUTS, type IrNumberBuffer } from "./core/number-buffers.js";
+import { readsCallFrame } from "./core/closure-invocation-callables.js";
+import { IrInvariantError } from "./outcomes.js";
 
 type CapturedBuilderSite = Extract<IrSiteId, { readonly origin: IrSourceMapOrigin }>;
 
@@ -93,6 +99,9 @@ export class IrFunctionBuilder {
   // before the first block is opened. Default is `"regular"` (no special
   // treatment in lowering).
   private funcKind: "regular" | "generator" | "async" = "regular";
+  private properTail = false;
+  /** (#8731) A call that enters source code without the dispatcher is emitted ({@link requireEntryFrame}). */
+  private calledSource = false;
   // #2952 slice 2 — per-function loop-label allocator (see IrLabelId in
   // nodes.ts). Labels identify loop frames for `br.label`; unlabeled
   // break/continue resolve to the innermost loop's synthesised label.
@@ -103,7 +112,7 @@ export class IrFunctionBuilder {
   };
 
   constructor(
-    private readonly id: Pick<IrFunction, "unitId" | "name">,
+    readonly id: Pick<IrFunction, "unitId" | "name">,
     private readonly resultTypes: readonly IrType[],
     private readonly exported = false,
     // #1586: module-global allocation-site registry. Optional so test builders
@@ -259,7 +268,7 @@ export class IrFunctionBuilder {
       blockArgs: cur.blockArgs,
       blockArgTypes: cur.blockArgTypes,
       instrs: cur.instrs,
-      terminator,
+      terminator: loweringTrace.placed(terminator),
     });
     this.current = null;
   }
@@ -286,6 +295,9 @@ export class IrFunctionBuilder {
     resultType: IrType | null,
     prototypeMethod?: string,
   ): IrValueId | null {
+    const { binding } = target;
+    if (binding.kind === "unit") this.calledSource = true;
+    else if (binding.kind === "intrinsic" && readsCallFrame(binding.symbol)) this.requireEntryFrame(binding.symbol);
     const result = this.freshResult(resultType);
     // #1588 Phase 2: a call that produces a string is a string allocation site.
     // Minting the id is inert at lowering (the encoding analysis reads it; the
@@ -388,7 +400,7 @@ export class IrFunctionBuilder {
    * Wasm validator together reject other operand shapes.
    */
   emitRefIsNull(val: IrValueId): IrValueId {
-    return this.emitUnary("ref.is_null", val, irVal({ kind: "i32" }));
+    return this.emitUnary("ref.is_null", val, irBool());
   }
 
   /**
@@ -491,9 +503,8 @@ export class IrFunctionBuilder {
   }
 
   emitStringEq(lhs: IrValueId, rhs: IrValueId, negate: boolean): IrValueId {
-    const resultType: IrType = { kind: "val", val: { kind: "i32" } };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "string.eq", lhs, rhs, negate, result, resultType });
+    const result = this.freshValue(irBool());
+    this.pushInstr({ kind: "string.eq", lhs, rhs, negate, result, resultType: irBool() });
     return result;
   }
 
@@ -626,9 +637,8 @@ export class IrFunctionBuilder {
    * numeric-class test in both backends (slice-3 note 3 in the #2949 issue).
    */
   emitTagTest(value: IrValueId, tagId: TagId): IrValueId {
-    const resultType = irVal({ kind: "i32" });
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "tag.test", value, tagId, result, resultType });
+    const result = this.freshValue(irBool());
+    this.pushInstr({ kind: "tag.test", value, tagId, result, resultType: irBool() });
     return result;
   }
 
@@ -694,16 +704,15 @@ export class IrFunctionBuilder {
 
   /**
    * Emit `dyn.json_stringify{value}` — one-argument `JSON.stringify` over the
-   * boxed-any carrier (#7106 S1b); result is `string`. Routes to the native
-   * codec root via `IrDynamicLowering.emitJsonStringify`.
+   * boxed-any carrier (#7106 S1b); the result is `string`, or (#8632) dynamic
+   * on the Prepared path.
    */
-  emitDynJsonStringify(value: IrValueId): IrValueId {
+  emitDynJsonStringify(value: IrValueId, resultType: IrType): IrValueId {
     if (this.typeOf(value).kind !== "dynamic") {
       throw new Error(
         `IrFunctionBuilder: emitDynJsonStringify operand ${value} is not dynamic (#7106 S1b) (func ${this.id.name})`,
       );
     }
-    const resultType: IrType = { kind: "string" };
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.json_stringify", value, result, resultType });
     return result;
@@ -737,7 +746,7 @@ export class IrFunctionBuilder {
         );
       }
     }
-    const resultType: IrType = irVal({ kind: "i32", boolean: true });
+    const resultType: IrType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.own_property", receiver, key, test, result, resultType });
     return result;
@@ -760,6 +769,7 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynArgumentsLength formals must be a non-negative integer, got ${formals} (#7106 S1e) (func ${this.id.name})`,
       );
     }
+    this.requireEntryFrame("arguments.length");
     const resultType: IrType = irVal({ kind: "f64" });
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.arguments_length", formals, result, resultType });
@@ -768,6 +778,7 @@ export class IrFunctionBuilder {
 
   /** #7106 S3c — the ordinary function invocation's `this` binding; result dynamic. */
   emitDynCurrentThis(strict: boolean): IrValueId {
+    this.requireEntryFrame("this");
     const resultType = irDynamic();
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.current_this", strict, result, resultType });
@@ -794,9 +805,8 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynInstanceOfFunction target ${target.name} is not a source unit (#7106 S3c) (func ${this.id.name})`,
       );
     }
-    const resultType: IrType = irVal({ kind: "i32" });
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.instanceof_fn", value, target, result, resultType });
+    const result = this.freshValue(irBool());
+    this.pushInstr({ kind: "dyn.instanceof_fn", value, target, result, resultType: irBool() });
     return result;
   }
 
@@ -809,7 +819,7 @@ export class IrFunctionBuilder {
         );
       }
     }
-    const resultType: IrType = irVal({ kind: "i32", boolean: true });
+    const resultType: IrType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.instanceof", value, target, result, resultType });
     return result;
@@ -849,9 +859,8 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynTruthy operand ${value} is not dynamic — general truthiness applies only to the boxed-any carrier (#2949 S5.1) (func ${this.id.name})`,
       );
     }
-    const resultType = irVal({ kind: "i32" });
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.truthy", value, result, resultType });
+    const result = this.freshValue(irBool());
+    this.pushInstr({ kind: "dyn.truthy", value, result, resultType: irBool() });
     return result;
   }
 
@@ -909,7 +918,7 @@ export class IrFunctionBuilder {
         );
       }
     }
-    const resultType: IrType = irVal({ kind: "i32", boolean: true });
+    const resultType: IrType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.eq", lhs, rhs, loose: opts.loose, negate: opts.negate, result, resultType });
     return result;
@@ -1146,7 +1155,7 @@ export class IrFunctionBuilder {
       resultType,
       alloc,
     });
-    return this.frameHeld(result);
+    return result;
   }
 
   /**
@@ -1171,6 +1180,7 @@ export class IrFunctionBuilder {
    * for the SSA def, or null for a void call in statement position.
    */
   emitClosureCall(callee: IrValueId, args: readonly IrValueId[], resultType: IrType | null): IrValueId | null {
+    this.calledSource = true;
     const result = this.freshResult(resultType);
     this.pushInstr({
       kind: "closure.call",
@@ -1199,19 +1209,12 @@ export class IrFunctionBuilder {
       resultType,
       alloc,
     });
-    return this.frameHeld(result);
-  }
-
-  /** (#8348) A generator's native frame holds scalars only: its body keeps a cell or a closure in frame-held form. */
-  private frameHeld(value: IrValueId): IrValueId {
-    return this.funcKind === "generator"
-      ? this.emitFrameHeld(this.emitCoerceToExternref(value, true), this.typeOf(value))
-      : value;
+    return result;
   }
 
   /**
-   * (#8348) The cell or closure of `type` whose `externref` view is `view`, in a body whose native frame holds the
-   * view: the frame producer derives the reference again in every helper that reads it (`async-linear-prepare.ts`).
+   * (#8348) The value of `type` whose `externref` view is `view`, a parameter of a body whose native frame holds the
+   * view: the frame producer derives the value again in every helper that reads it (`async-linear-prepare.ts`).
    */
   emitFrameHeld(view: IrValueId, type: IrType): IrValueId {
     const result = this.freshValue(type);
@@ -1583,6 +1586,7 @@ export class IrFunctionBuilder {
       ...(closureSubtype ? { closureSubtype } : {}),
       ...(this.slotDefs.length > 0 ? { slots: [...this.slotDefs] } : {}),
       ...(this.funcKind !== "regular" ? { funcKind: this.funcKind } : {}),
+      ...(this.properTail ? { properTail: true as const } : {}),
     };
   }
 
@@ -1598,6 +1602,26 @@ export class IrFunctionBuilder {
       throw new Error(`IrFunctionBuilder: setFuncKind conflict in ${this.id.name} (was ${this.funcKind}, now ${kind})`);
     }
     this.funcKind = kind;
+  }
+
+  /** (#8731) The function is strict code with a call in tail position (`hasTailCall`). */
+  setProperTail(): void {
+    this.properTail = true;
+  }
+
+  /**
+   * (#8731) The call frame's shared state (`this`, the argument count, the extra arguments, new.target) is this call's
+   * at entry only: a source function called without the dispatcher can tail call through it, which leaves its callee's
+   * state. So a read stands before every such call, and in no buffer, which a loop could run again.
+   */
+  private requireEntryFrame(what: string): void {
+    // invariant (producer-promise): each entry binds its frame's values first (`enterClosure`, `takeEntry`).
+    if (this.calledSource || this.bodyBuffer !== null)
+      throw new IrInvariantError(
+        "selection-preparation-mismatch",
+        "build",
+        `IrFunctionBuilder: ${what} is read after the function's entry (func ${this.id.name})`,
+      );
   }
 
   /**
@@ -1633,14 +1657,14 @@ export class IrFunctionBuilder {
   }
 
   /**
-   * (#7850) Emit `gen.yield operand`; the result is the value the resuming `next` sends. (#8139) With `delegation`, the
-   * yield of a `yield*`, which writes how it was resumed to the delegation's slots instead.
+   * (#7850) Emit `gen.yield operand`; the result is the value the resuming `next` sends, or (#8139) with `delegation`,
+   * that of a `yield*`, is written to its slots.
    */
-  emitGenYield(operand: IrValueId, delegation?: IrInstrGenYield["delegation"]): IrValueId {
+  emitGenYield(operand: IrValueId, how: Pick<IrInstrGenYield, "delegation" | "mark"> = {}): IrValueId {
     return this.emitGenSuspend((result, resultType) => ({
       kind: "gen.yield",
       operand,
-      ...(delegation ? { delegation } : {}),
+      ...how,
       result,
       resultType,
     }));
@@ -1683,11 +1707,8 @@ export class IrFunctionBuilder {
    * the surrounding block's instr list.
    */
   private pushInstr(instr: IrInstr): void {
-    if (this.bodyBuffer !== null) {
-      this.bodyBuffer.push(instr);
-      return;
-    }
-    this.requireBlock().instrs.push(instr);
+    const buffer = this.bodyBuffer ?? this.requireBlock().instrs;
+    buffer.push(loweringTrace.placed(instr));
   }
 
   // --- slot allocation (slice 6 — #1169e) ---------------------------------
@@ -1762,22 +1783,36 @@ export class IrFunctionBuilder {
    * Index into a vec's data array. `indexI32` MUST be an i32-typed SSA value
    * (not f64). `elemType` is the element's IrType, and the result carries it.
    */
-  emitVecGet(vec: IrValueId, indexI32: IrValueId, elemType: IrType): IrValueId {
+  emitVecGet(vec: IrValueId, indexI32: IrValueId, elemType: IrType, access: IrVecAccess = {}): IrValueId {
     const result = this.freshValue(elemType);
-    this.pushInstr({ kind: "vec.get", vec, index: indexI32, result, resultType: elemType });
+    this.pushInstr({ kind: "vec.get", vec, index: indexI32, ...access, result, resultType: elemType });
     return result;
   }
 
   /** Store one value into a planned dense-vector element. */
-  emitVecSet(vec: IrValueId, indexI32: IrValueId, newValue: IrValueId): void {
+  emitVecSet(vec: IrValueId, indexI32: IrValueId, newValue: IrValueId, access: IrVecAccess = {}): void {
     this.pushInstr({
       kind: "vec.set",
       vec,
       index: indexI32,
       newValue,
+      ...access,
       result: null,
       resultType: null,
     });
+  }
+
+  /** Read an element the number buffer has. */
+  emitBufferGet(buffer: IrNumberBuffer, index: IrValueId): IrValueId {
+    const resultType = irVal({ kind: BUFFER_LAYOUTS[buffer.element].value });
+    const result = this.freshValue(resultType);
+    this.pushInstr({ kind: "buffer.get", buffer, index, result, resultType });
+    return result;
+  }
+
+  /** Store into an element the number buffer has. */
+  emitBufferSet(buffer: IrNumberBuffer, index: IrValueId, newValue: IrValueId): void {
+    this.pushInstr({ kind: "buffer.set", buffer, index, newValue, result: null, resultType: null });
   }
 
   /** Update the logical i32 length of an already-allocated vector. */

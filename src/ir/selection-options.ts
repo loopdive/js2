@@ -95,7 +95,7 @@ export interface IrSelectionOptions extends IrAsyncSelectionOptions, IrGenerator
    * binding written across domains)? The override map gives the IR function
    * that result whatever the selector resolved from the lattice.
    */
-  readonly resultWidensToDynamic?: (fn: ts.FunctionDeclaration) => boolean;
+  readonly resultWidensToDynamic?: (fn: ts.FunctionLikeDeclaration) => boolean;
   /** (#7448) `jsDocParamLowersAsExternref`'s question for the function's result. */
   readonly legacyResultIsExternref?: (fn: ts.FunctionDeclaration) => boolean;
   /**
@@ -228,7 +228,7 @@ export interface IrSelectionOptions extends IrAsyncSelectionOptions, IrGenerator
   readonly isRegExpExpression?: (expr: ts.Expression) => boolean;
   /** (#7525) An operand whose static type has a BigInt member (`bigIntOperandOption`). */
   readonly isBigIntOperand?: (expr: ts.Expression) => boolean;
-  /** (#7106 lever R) Legacy's static RegExp compiler builds this pair (`staticRegExpPairCompiles`). */
+  /** (#7106 lever R) Legacy's static RegExp compiler builds this pair (`numberedRegExpPairCompiles`). */
   readonly nativeRegExpCompiles?: (pattern: string, flags: string) => boolean;
   /**
    * Checker-only ambient identity proof used by Math call selection when a

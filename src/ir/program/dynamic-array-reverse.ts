@@ -4,16 +4,14 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   arrayLikeElements,
   deleteOrThrow,
-  indexKey,
   presentElement,
   setOrThrow,
-  stringMutation,
+  unlessStringWrite,
   type ElementsOf,
 } from "./dynamic-array-like.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { isStringObject } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, F64, carried, numberConst } from "./dynamic-value-types.js";
 import type { Arm } from "./dynamic-value-chains.js";
 
 const METHOD = "reverse";
@@ -33,26 +31,21 @@ export const reverseOf =
     const elements = elementsOf(b, call, METHOD);
     /** Steps 7.c–l for the pair at `lower` and `last − lower`, in the spec's order of HasProperty and Get. */
     const swap = (object: IrValueId, last: IrValueId) => (lower: IrValueId) => {
-      const [upper, lowerKey, upperKey] = [b.fresh(), b.fresh(), b.fresh()];
-      const set = (key: IrValueId, value: IrValueId) => setOrThrow(b, METHOD, object, key, value);
-      const remove = (key: IrValueId) => deleteOrThrow(b, METHOD, object, key);
+      const upper = b.fresh();
+      const set = (index: IrValueId, value: IrValueId) => setOrThrow(b, METHOD, object, index, value);
+      const remove = (index: IrValueId) => deleteOrThrow(b, METHOD, object, index);
       return [
         { kind: "binary", op: "f64.sub", lhs: last, rhs: lower, result: upper, resultType: F64 },
-        ...indexKey(b, lower, lowerKey),
-        ...indexKey(b, upper, upperKey),
         ...presentElement(
           b,
           object,
-          lowerKey,
+          lower,
           (lowerValue) =>
-            presentElement(
-              b,
-              object,
-              upperKey,
-              (upperValue) => [...set(lowerKey, upperValue), ...set(upperKey, lowerValue)],
-              [...remove(lowerKey), ...set(upperKey, lowerValue)],
-            ),
-          presentElement(b, object, upperKey, (upperValue) => [...set(lowerKey, upperValue), ...remove(upperKey)]),
+            presentElement(b, object, upper, (upperValue) => [...set(lower, upperValue), ...set(upper, lowerValue)], [
+              ...remove(lower),
+              ...set(upper, lowerValue),
+            ]),
+          presentElement(b, object, upper, (upperValue) => [...set(lower, upperValue), ...remove(upper)]),
         ),
       ] satisfies IrInstr[];
     };
@@ -78,21 +71,17 @@ export const reverseOf =
 
 /**
  * `swapped` of `object`, except a String object of `length` at least 2: its first Set (step 7.h) fails on a
- * non-writable character, the TypeError ({@link stringMutation}); a shorter one has no pair to swap.
+ * non-writable character, the TypeError ({@link unlessStringWrite}); a shorter one has no pair to swap.
  */
 const unlessLongString: Unswappable = (b, instr, object, length, swapped) => {
-  if (!b.program.objects.mayHoldStringObjects) return swapped;
-  return (r) => {
-    const [two, pairs, long] = [b.fresh(), b.fresh(), b.fresh()];
-    const stringObject = isStringObject(b, instr, object);
+  const pairs = (some: IrValueId): IrInstr[] => {
+    const two = b.fresh();
     return [
-      ...stringObject.instrs,
       numberConst(2, two),
-      { kind: "binary", op: "f64.ge", lhs: length, rhs: two, result: pairs, resultType: BOOLEAN },
-      { kind: "binary", op: "i32.and", lhs: stringObject.string, rhs: pairs, result: long, resultType: BOOLEAN },
-      b.branch(long, stringMutation(b, instr, METHOD), swapped, r, CARRIER),
+      { kind: "binary", op: "f64.ge", lhs: length, rhs: two, result: some, resultType: BOOLEAN },
     ];
   };
+  return unlessStringWrite(b, instr, METHOD, object, pairs, swapped);
 };
 
 /** Array.prototype.reverse over any array-like: a String object's characters cannot be swapped. */

@@ -63,7 +63,7 @@ interface NumberFormat {
   readonly lower: number;
   readonly extra: number;
   readonly finiteFirst: boolean;
-  /** `zero`: ToIntegerOrInfinity(undefined) is 0. `decimal`: ToString's text. `shortest`: ToString's shortest digits, which the exact formatter does not produce. */
+  /** `zero`: ToIntegerOrInfinity(undefined) is 0. `decimal`: ToString's text. `shortest`: ToString's digits in exponential notation. */
   readonly absent: "zero" | "decimal" | "shortest";
 }
 
@@ -79,13 +79,13 @@ function formatDigits(
   b: ObjectStaticBuilders,
   { instr, args }: BuiltinCall,
   method: NativeNumberDecimalFormatMethod | "toLocaleString",
-  number: IrValueId,
+  value: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
   const decimal: Arm = (r) => {
     const text = b.fresh();
     return [
-      { kind: "call", target: PREPARED_NUMBER_TO_STRING, args: [number], result: text, resultType: STRING },
+      { kind: "call", target: PREPARED_NUMBER_TO_STRING, args: [value], result: text, resultType: STRING },
       carried(text, r),
     ];
   };
@@ -98,7 +98,7 @@ function formatDigits(
     (s) => {
       const [abs, limit, below] = Array.from({ length: 3 }, b.fresh);
       return [
-        { kind: "unary", op: "f64.abs", rand: number, result: abs, resultType: F64 },
+        { kind: "unary", op: "f64.abs", rand: value, result: abs, resultType: F64 },
         f64Constant(finiteFirst ? Infinity : 1e21, limit),
         { kind: "binary", op: "f64.lt", lhs: abs, rhs: limit, result: below, resultType: BOOLEAN },
         b.branch(below, exact, decimal, s, CARRIER),
@@ -106,12 +106,13 @@ function formatDigits(
     };
 
   const withArgument: Arm = (r) => {
-    const [input, digits, past, counted, mode] = Array.from({ length: 5 }, b.fresh);
+    const [input, digits, number, past, counted, mode] = Array.from({ length: 6 }, b.fresh);
     const render: Arm = (s) => [
-      { kind: "const", value: { kind: "i32", value: extra }, result: past, resultType: I32 },
-      { kind: "binary", op: "i32.add", lhs: digits, rhs: past, result: counted, resultType: I32 },
-      { kind: "const", value: { kind: "i32", value: NUMBER_FORMAT_MODE[method] }, result: mode, resultType: I32 },
-      realmCall("js.object.number-format-exact", [number, counted, mode], s),
+      { kind: "unary", op: "f64.convert_i32_s", rand: digits, result: number, resultType: F64 },
+      f64Constant(extra, past),
+      { kind: "binary", op: "f64.add", lhs: number, rhs: past, result: counted, resultType: F64 },
+      f64Constant(NUMBER_FORMAT_MODE[method], mode),
+      realmCall("js.object.number-format-exact", [value, counted, mode], s),
     ];
     const rangeChecked =
       (valid: Arm): Arm =>
@@ -140,10 +141,11 @@ function formatDigits(
     ];
   };
   if (absent === "zero") return withArgument(result);
-  const withoutArgument: Arm =
-    absent === "decimal"
-      ? decimal
-      : exactOrDecimal((r) => b.abort(instr, `Number.prototype.${method} without fractionDigits`, r));
+  const shortest: Arm = (r) => {
+    const text = b.fresh();
+    return [...decimal(text), realmCall("js.object.number-exponential-shortest", [text], r)];
+  };
+  const withoutArgument = absent === "decimal" ? decimal : exactOrDecimal(shortest);
   if (argument === undefined) return withoutArgument(result);
   const missing = b.holds(instr, argument, ["undefined"]);
   if (missing.known === true) return withoutArgument(result);

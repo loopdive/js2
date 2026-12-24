@@ -3,8 +3,9 @@ import type { NativeBigIntReservations } from "../resources/native-bigint.js";
 import type { AllocSiteId } from "../../../ir/core/nodes.js";
 import type { IrStringEncoding } from "../../../ir/core/string-types.js";
 import type { IrFuncRef, IrGlobalRef } from "../../../ir/core/value-references.js";
-import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
+import type { IrBindingId, IrUnitId } from "../../../shared/contracts/ir-identity.js";
 import type { NativeNumberFormatStringLayoutPlan } from "./native-number-format.js";
+import { declareNativeDecimalResources } from "../resources/native-decimal-binary64.js";
 import { preparedStringLenProvider } from "../../../ir/runtime/intrinsic-preparation.js";
 import type { NativeInvocationRequirements } from "../../../ir/program/native-invocation-requirements.js";
 import type { NativeRealmRequirements } from "../../../ir/program/native-realm-requirements.js";
@@ -28,8 +29,7 @@ import {
 } from "../../../ir/program/native-value-resources.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { PreparedIrProgramInvariantError } from "../../../ir/program/errors.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
-import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { LoweredInstr, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   NativeStringValueDeclaration,
   NativeStringValueReservationStep,
@@ -312,7 +312,7 @@ export function planNativeStringValuePhysical(
     Object.freeze({ emptyIdentity: options.stringConcatEmptyIdentity ?? true }),
   );
   if ("kind" in outputRequirements) return outputRequirements;
-  const { numbers, booleans, dynamicValues, equality, calls, generatorFrames, regexpPrograms } =
+  const { numbers, booleans, dynamicValues, equality, lengths, calls, generatorFrames, regexpPrograms } =
     selectNativeValueResources(
       demands,
       boolean.selection,
@@ -322,7 +322,7 @@ export function planNativeStringValuePhysical(
   const literals: { value: string; encoding?: IrStringEncoding }[] = [];
   const uses: { demandIndex: number; cacheKey: string }[] = [];
   const literalIndex = new Map<IrUnitId, Map<string, number[]>>();
-  const references: { reference: IrGlobalRef | IrFuncRef; key: string }[] = [];
+  const referenceKeys = new Map<IrBindingId, string>();
   for (const [index, demand] of demands.literals.entries()) {
     if (!isProjected(demands, demand.occurrence)) continue;
     if (demand.kind === "extern.regex")
@@ -341,14 +341,10 @@ export function planNativeStringValuePhysical(
     if (ref) {
       if (ref.binding.kind !== "support")
         return located(demands, demand.occurrence, "existing literal reference is not native support storage");
-      if (
-        references.some(
-          (row) =>
-            preparedIrDataMismatch(row.reference.binding, ref.binding) === undefined && row.key !== selection.key,
-        )
-      )
+      const { bindingId } = ref.binding;
+      if ((referenceKeys.get(bindingId) ?? selection.key) !== selection.key)
         return located(demands, demand.occurrence, "existing literal reference has contradictory selections");
-      references.push({ reference: ref, key: selection.key });
+      referenceKeys.set(bindingId, selection.key);
     }
     const literal = demandTuple(demands, index);
     let ownerLiterals = literalIndex.get(literal.ownerUnitId);
@@ -366,7 +362,9 @@ export function planNativeStringValuePhysical(
     matches.push(uses.length);
     uses.push({ demandIndex: index, cacheKey: selection.key });
   }
-  if (!numbers && !realmLiterals && !uses.length && !outputRequirements.binaryConcat) return { kind: "none" };
+  // What `preparedNativeStringResolver` lowers onto the plan's resources.
+  const usesStrings = uses.length > 0 || outputRequirements.binaryConcat || equality || lengths;
+  if (!numbers && !realmLiterals && !usesStrings) return { kind: "none" };
   const key = "native-string-values:v1";
   const output = outputRequirements.binaryConcat
     ? planNativeStringOutputResources(outputRequirements, {
@@ -415,7 +413,7 @@ export function planNativeStringValuePhysical(
       ? [declareNativeStringFlattenResources(key + ":flatten", key, options.utf8Storage)]
       : []),
     ...(equality ? [declareNativeStringEqualityResources(key + ":equality", key)] : []),
-    ...(values ? [declareNativeStringNumberResources(), values] : []),
+    ...(values ? [declareNativeStringNumberResources(), declareNativeDecimalResources(key), values] : []),
     ...(booleans && booleanType ? [declareNativeBooleanResources(key + ":booleans", booleanType.key, booleans)] : []),
     ...(dynamicValues ? [declareNativeDynamicValueResources(key + ":dynamic", dynamicValues, key)] : []),
     ...(output ? [output] : []),
@@ -633,7 +631,7 @@ export function reserveNativeStringValueResources(
     type(regexp.words);
     type(regexp.literals.carrier);
     fn(regexp.literals.matcher);
-    regexp.literals.globals.forEach(global);
+    regexp.literals.slots.forEach((token) => (token.kind === "global" ? global(token) : fn(token)));
   }
 
   if (flatten) {
@@ -646,8 +644,10 @@ export function reserveNativeStringValueResources(
   if (equality) fn(equality.equals);
   if (number) {
     fn(number.scanner.toNumber);
-    type(number.scanner.powerArray);
-    global(number.scanner.powerGlobal);
+    const { types, powers, functions } = number.scanner.decimal;
+    Object.values(types).forEach(type);
+    global(powers);
+    Object.values(functions).forEach(fn);
     type(number.values.types.anyValue);
     global(number.values.globals.undefined);
     type(number.values.types.boxedNumber);
@@ -762,7 +762,7 @@ export function requireCompletedNativeStringValues(
   requireCompletedNativeStringLiterals(tx, pack.strings);
   if (pack.regexp) {
     tx.assertCompletedReservation(pack.regexp.literals.matcher);
-    pack.regexp.literals.globals.forEach((token) => tx.assertCompletedReservation(token));
+    pack.regexp.literals.slots.forEach((token) => tx.assertCompletedReservation(token));
   }
 
   if (pack.flatten) requireCompletedNativeStringFlatten(tx, pack.flatten, pack.strings);
@@ -803,7 +803,7 @@ export function emitPreparedNativeStringLiteral(
   alloc?: AllocSiteId,
   storage?: IrGlobalRef,
   materializer?: IrFuncRef,
-): readonly Instr[] {
+): readonly NeutralInstr[] {
   const owner = ownerFor(pack);
   const requested = tuple(ownerUnitId, value, alloc, storage, materializer);
   const { demands, plan } = owner.input;
@@ -842,9 +842,9 @@ export function preparedNativeStringResolver(
     alloc?: AllocSiteId,
     storage?: IrGlobalRef,
     materializer?: IrFuncRef,
-  ) => readonly Instr[];
-  readonly emitStringConcat?: () => readonly Instr[];
-  readonly emitStringEquals: () => readonly Instr[];
+  ) => readonly NeutralInstr[];
+  readonly emitStringConcat?: () => readonly NeutralInstr[];
+  readonly emitStringEquals: () => readonly NeutralInstr[];
   readonly emitStringLen: () => readonly LoweredInstr[];
 } {
   const { output, equality } = pack;

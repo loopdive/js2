@@ -5,27 +5,35 @@
 
 import type { BlockType, Instr, LocalDef, TryTableCatch, ValType } from "../../wasm/model/instructions.js";
 import type { FuncTypeDef } from "../../wasm/model/module-records.js";
-import type { NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
+import type { Loop, NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
 import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
-import { call, get, I32, i64, set } from "./emit.js";
+import type { AllocatingCode } from "./allocating-code.js";
+import { isNeverNull } from "./declared-types.js";
+import { call, get, I32, i64, op, set, when } from "./emit.js";
+import { liveAtLoops } from "./live-variables.js";
+import { LocalFacts, outcomeOf, type State } from "./local-facts.js";
+import type { PassLocals } from "./memory-regions.js";
 import {
   type CoreKind,
+  type FunctionLocals,
   ObjectLowering,
   type ObjectModule,
-  type ScratchLocals,
   type StoredObjectOperation,
 } from "./object-lowering.js";
-import { OperandStack } from "./operand-stack.js";
+import { OperandStack, type Proof } from "./operand-stack.js";
+import { canonicalNan, hostNumber } from "./value-code.js";
 
 export interface LoweredGlobal {
   readonly type: ValType;
+  readonly mutable: boolean;
   /** Reads the global; an immutable one is its value. */
   readonly read: Instr;
   readonly index: number;
 }
 /** What one module's functions share. */
 export interface FunctionModule extends ObjectModule {
+  readonly allocating: AllocatingCode;
   global(index: number): LoweredGlobal;
   /** The index a call names, and the declared signature of its function. */
   callee(handle: number): { readonly index: number; readonly signature: FuncTypeDef };
@@ -38,10 +46,18 @@ export interface NeutralBody {
   readonly signature: FuncTypeDef;
   readonly locals: readonly LocalDef[];
   readonly body: readonly NeutralInstr[];
+  /** A host can call it. */
+  readonly exported: boolean;
 }
 
-/** The declared types a branch to a label carries. */
-type Label = readonly ValType[];
+interface Label {
+  /** The declared types a branch to the label carries. */
+  readonly types: readonly ValType[];
+  /** The facts of every branch to it. */
+  readonly states: State[];
+  /** (#8531) For a loop whose passes give back what they allocate. */
+  readonly region?: PassLocals;
+}
 export const isObjectOperation = (instr: NeutralInstr): instr is StoredObjectOperation =>
   /^(?:record|sequence|object|value|integer)\.|^function\.(?:null|value)$/.test(instr.op);
 const isNested = (instr: NeutralInstr): instr is NestedInstr => /^(?:block|loop|if|try_table)$/.test(instr.op);
@@ -50,21 +66,25 @@ export function lowerFunction(module: FunctionModule, fn: NeutralBody): { locals
   return new FunctionLowering(module, fn).lower();
 }
 
-class FunctionLowering implements ScratchLocals {
+class FunctionLowering implements FunctionLocals {
   readonly #module: FunctionModule;
   readonly #fn: NeutralBody;
   /** The declared type of every parameter and local. */
   readonly #locals: ValType[];
   readonly #scratches = new Map<string, number>();
+  readonly facts = new LocalFacts();
   readonly #objects: ObjectLowering;
   /** The innermost label last. */
   readonly #labels: Label[];
+  #live: ReturnType<typeof liveAtLoops> | undefined;
 
   constructor(module: FunctionModule, fn: NeutralBody) {
+    if (fn.locals.some(({ type }) => isNeverNull(type)))
+      throw new Error("linear backend: a variable starts as null, which its type excludes");
     this.#module = module;
     this.#fn = fn;
     this.#locals = [...fn.signature.params, ...fn.locals.map((local) => local.type)];
-    this.#labels = [fn.signature.results];
+    this.#labels = [{ types: fn.signature.results, states: [] }];
     this.#objects = new ObjectLowering(module, this);
   }
 
@@ -80,23 +100,30 @@ class FunctionLowering implements ScratchLocals {
 
   lower(): { locals: ValType[]; body: Instr[] } {
     const { types } = this.#module;
-    const { signature, locals } = this.#fn;
+    const { signature, locals, exported } = this.#fn;
     const parameters = signature.params.length;
     const body = this.#sequence(this.#fn.body, signature.results);
-    // A nullable reference starts as null, and the null `JSValue` is not zero.
+    // A variable starts as null, and the null `JSValue` is not zero.
     const nulls = locals.flatMap(({ type }, index) =>
-      types.isValue(type) && type.kind !== "ref" ? [i64(JS_NULL), set(parameters + index)] : [],
+      types.isValue(type) ? [i64(JS_NULL), set(parameters + index)] : [],
+    );
+    const numbers = signature.params.flatMap(({ kind }, index) =>
+      exported && kind === "f64" ? hostNumber(index) : [],
     );
     return {
       locals: this.#locals.slice(parameters).map((type) => types.carrier(type)),
-      body: [...nulls, ...body],
+      body: [...numbers, ...nulls, ...body],
     };
   }
 
   /** Lower a sequence that leaves `results`. What follows an instruction that never completes is unreachable. */
-  #sequence(body: readonly NeutralInstr[], results: Label): Instr[] {
+  #sequence(body: readonly NeutralInstr[], results: readonly ValType[]): Instr[] {
     const stack = new OperandStack();
-    for (const instr of body) if (!this.#instruction(instr, stack)) return stack.finish();
+    for (const instr of body)
+      if (!this.#instruction(instr, stack)) {
+        this.facts.resume(undefined);
+        return stack.finish();
+      }
     this.#popAll(stack, results);
     return stack.finish();
   }
@@ -108,43 +135,89 @@ class FunctionLowering implements ScratchLocals {
   #instruction(instr: NeutralInstr, stack: OperandStack): boolean {
     if (isObjectOperation(instr)) this.#objects.lower(instr, stack);
     else if (isNested(instr)) this.#nested(instr, stack);
-    else if (instr.op === "function.call") this.#callValue(instr.type, stack);
-    else return this.#plain(instr, stack);
+    else if (instr.op === "function.call")
+      this.#pushResults(this.#callValue("call_indirect", instr.type, stack).results, stack);
+    else if (instr.op === "function.tail_call") {
+      this.#callValue("return_call_indirect", instr.type, stack);
+      return false;
+    } else return this.#plain(instr, stack);
     return true;
   }
 
   #nested(instr: NestedInstr, stack: OperandStack): void {
     const { results, blockType } = this.#blockType(instr.blockType);
-    if (instr.op === "if") {
-      this.#objects.popAs(stack, I32);
-      const then = this.#labelled(instr.then, results, results);
-      stack.emit([
-        { op: "if", blockType, then, ...(instr.else && { else: this.#labelled(instr.else, results, results) }) },
-      ]);
+    const states: State[] = [];
+    if (instr.op === "loop") {
+      this.facts.forgetAssigned(instr.body);
+      const allocates = instr.ofProgram && this.#module.allocating.has(instr.body);
+      stack.emit(allocates ? this.#region(instr, blockType, results) : [this.#loop(instr, blockType, results)]);
+    } else if (instr.op === "if") {
+      const { whenTrue, whenFalse } = this.#objects.popAs(stack, I32).outcome;
+      const before = this.facts.snapshot();
+      this.facts.learn(whenFalse);
+      const otherwise = this.facts.snapshot();
+      this.facts.resume(before);
+      const arm = (body: readonly NeutralInstr[] = []): Instr[] =>
+        this.#labelled(body, results, { types: results, states });
+      this.facts.learn(whenTrue);
+      const then = arm(instr.then);
+      states.push(this.facts.snapshot());
+      this.facts.resume(otherwise);
+      stack.emit([{ op: "if", blockType, then, ...(instr.else && { else: arm(instr.else) }) }]);
     } else {
-      // A branch to a loop repeats it and carries nothing; to a block it leaves it with the results.
-      const body = this.#labelled(instr.body, results, instr.op === "loop" ? [] : results);
-      if (instr.op === "try_table") for (const clause of instr.catches) this.#checkCatch(clause);
+      if (instr.op === "try_table") for (const clause of instr.catches) this.#catch(clause, instr.body);
+      const body = this.#labelled(instr.body, results, { types: results, states });
       stack.emit([instr.op === "try_table" ? { ...instr, blockType, body } : { op: instr.op, blockType, body }]);
     }
+    if (states.length) this.facts.join([...states, this.facts.snapshot()]);
     for (const type of results) stack.push(type);
   }
-  /** What a catch delivers goes straight to its label: no code can convert it on the way. */
-  #checkCatch({ kind, tagIdx, depth }: TryTableCatch): void {
+  /** A branch to a loop repeats it and carries nothing. `head` runs before each pass. */
+  #loop(
+    loop: Loop<NeutralInstr>,
+    blockType: BlockType,
+    results: readonly ValType[],
+    region?: PassLocals,
+    head: Instr[] = [],
+  ): Instr {
+    const body = this.#labelled(loop.body, results, { types: [], states: [], region });
+    return { op: "loop", blockType, body: [...head, ...body] };
+  }
+  /** (#8531) Each pass gives back what it allocated. */
+  #region(loop: Loop<NeutralInstr>, blockType: BlockType, results: readonly ValType[]): Instr[] {
+    const { regions, types } = this.#module;
+    const region = { region: this.fresh("i32"), mark: this.fresh("i32") };
+    const references = this.#locals.flatMap((type, local) => (types.isReference(type) ? [local] : []));
+    this.#live ??= liveAtLoops(this.#fn.body, new Set(references));
+    const live = [...this.#live.get(loop)!].map((local) => ({ type: this.#locals[local]!, read: get(local) }));
+    const passes = this.#loop(loop, blockType, results, region, regions.pass(region, live));
+    return [...regions.beforePasses(region), passes, ...regions.afterPasses(region)];
+  }
+  /** What a branch out of the innermost `labels` does first: it ends the region of the outermost loop it leaves. */
+  #leave(labels: number): Instr[] {
+    const left = this.#labels.slice(this.#labels.length - labels).find(({ region }) => region !== undefined);
+    return left ? this.#module.regions.afterPasses(left.region!) : [];
+  }
+  /** What a catch delivers goes straight to its label: no code can convert it on the way. It may come from anywhere. */
+  #catch({ kind, tagIdx, depth }: TryTableCatch, body: readonly NeutralInstr[]): void {
     const { types } = this.#module;
     const payload = tagIdx === undefined ? [] : this.#module.payload(tagIdx);
-    const label = this.#label(depth);
+    const { types: label, states } = this.#label(depth);
     const fits = (type: ValType, index: number): boolean =>
       types.carrier(type).kind === types.carrier(label[index]!).kind;
     if (kind.endsWith("_ref") || payload.length !== label.length || !payload.every(fits))
       throw new Error(`linear backend: a ${kind} does not deliver what its label takes`);
+    const before = this.facts.snapshot();
+    this.facts.forgetAssigned(body);
+    states.push(this.facts.snapshot());
+    this.facts.resume(before);
   }
-  #blockType(type: BlockType): { results: Label; blockType: BlockType } {
+  #blockType(type: BlockType): { results: readonly ValType[]; blockType: BlockType } {
     if (type.kind === "type") throw new Error("linear backend: a block has parameters");
     if (type.kind === "empty") return { results: [], blockType: type };
     return { results: [type.type], blockType: { kind: "val", type: this.#module.types.carrier(type.type) } };
   }
-  #labelled(body: readonly NeutralInstr[], results: Label, label: Label): Instr[] {
+  #labelled(body: readonly NeutralInstr[], results: readonly ValType[], label: Label): Instr[] {
     this.#labels.push(label);
     const lowered = this.#sequence(body, results);
     this.#labels.pop();
@@ -154,12 +227,19 @@ class FunctionLowering implements ScratchLocals {
     return this.#labels[this.#labels.length - 1 - depth]!;
   }
 
+  /** The two instructions that can yield any NaN yield one that no `JSValue` is. */
+  #numeric(instr: PlainInstr): Instr[] {
+    if (instr.op === "f64.reinterpret_i64") return [...canonicalNan(this.scratch("i64")), instr];
+    if (instr.op !== "f64.promote_f32") return [instr];
+    return [instr, op("i64.reinterpret_f64"), ...canonicalNan(this.scratch("i64")), op("f64.reinterpret_i64")];
+  }
+
   #plain(instr: PlainInstr, stack: OperandStack): boolean {
     const numeric = numericSignature(instr.op);
     if (numeric) {
-      this.#popAll(stack, numeric.params);
-      stack.emit([instr]);
-      stack.push(numeric.result);
+      const outcomes = [...numeric.params].reverse().map((type) => this.#objects.popAs(stack, type).outcome);
+      stack.emit(this.#numeric(instr));
+      stack.push(numeric.result, { outcome: outcomeOf(instr.op, outcomes) });
       return true;
     }
     switch (instr.op) {
@@ -172,14 +252,15 @@ class FunctionLowering implements ScratchLocals {
         return true;
       case "local.get":
         stack.emit([instr]);
-        stack.push(this.#locals[instr.index]!);
+        stack.push(this.#locals[instr.index]!, this.#proof(instr.index));
         return true;
       case "local.set":
       case "local.tee": {
         const type = this.#locals[instr.index]!;
-        this.#objects.popAs(stack, type);
+        const value = this.#objects.popAs(stack, type);
+        this.facts.assign(instr.index, this.#objects.known(value));
         stack.emit([instr]);
-        if (instr.op === "local.tee") stack.push(type);
+        if (instr.op === "local.tee") stack.push(type, this.#proof(instr.index));
         return true;
       }
       case "global.get": {
@@ -189,11 +270,13 @@ class FunctionLowering implements ScratchLocals {
         return true;
       }
       case "global.set": {
-        const { index, type } = this.#module.global(instr.index);
-        this.#objects.popAs(stack, type);
-        stack.emit([{ op: "global.set", index }]);
+        const global = this.#module.global(instr.index);
+        this.#objects.popAs(stack, global.type);
+        stack.emit([{ op: "global.set", index: global.index }, ...this.#module.regions.wroteGlobal(global)]);
         return true;
       }
+      case "nop":
+        return true;
       case "drop":
         stack.pop();
         stack.emit([instr]);
@@ -218,16 +301,20 @@ class FunctionLowering implements ScratchLocals {
     }
   }
 
+  #proof(local: number): Required<Pick<Proof, "of" | "known">> {
+    return { of: this.facts.read(local), known: this.facts.known(local) };
+  }
+
   /** The function's type is checked at the call, as the cast that produced the value has already done. */
-  #callValue(type: number, stack: OperandStack): void {
+  #callValue(op: "call_indirect" | "return_call_indirect", type: number, stack: OperandStack): FuncTypeDef {
     const signature = this.#module.types.signature(type);
     stack.pop();
     this.#popAll(stack, signature.params);
-    stack.emit([{ op: "call_indirect", typeIdx: this.#module.signature(signature), tableIdx: 0 }]);
-    this.#pushResults(signature.results, stack);
+    stack.emit([{ op, typeIdx: this.#module.signature(signature), tableIdx: 0 }]);
+    return signature;
   }
   /** Several results go through locals, because only the last of them has its producer directly before it. */
-  #pushResults(results: Label, stack: OperandStack): void {
+  #pushResults(results: readonly ValType[], stack: OperandStack): void {
     if (results.length === 1) {
       stack.push(results[0]!);
       return;
@@ -240,26 +327,40 @@ class FunctionLowering implements ScratchLocals {
     });
   }
 
+  #branch(depth: number): void {
+    this.#label(depth).states.push(this.facts.snapshot());
+  }
   /** A branch, a return, a throw or a trap. Only a conditional branch goes on. */
   #exit(instr: PlainInstr, stack: OperandStack): boolean {
     switch (instr.op) {
       case "br_if": {
-        this.#objects.popAs(stack, I32);
-        const label = this.#label(instr.depth);
-        if (label.length === 1) this.#objects.convert(stack.peek(), label[0]!);
-        stack.emit([instr]);
+        const { whenTrue, whenFalse } = this.#objects.popAs(stack, I32).outcome;
+        const { types } = this.#label(instr.depth);
+        if (types.length === 1) this.#objects.convert(stack.peek(), types[0]!);
+        const before = this.facts.snapshot();
+        this.facts.learn(whenTrue);
+        this.#branch(instr.depth);
+        this.facts.resume(before);
+        this.facts.learn(whenFalse);
+        const left = types.length ? [] : this.#leave(instr.depth);
+        stack.emit(left.length ? [when([...left, { op: "br", depth: instr.depth + 1 }])] : [instr]);
         return true;
       }
       case "br":
-        this.#popAll(stack, this.#label(instr.depth));
+        this.#popAll(stack, this.#label(instr.depth).types);
+        this.#branch(instr.depth);
+        stack.emit(this.#leave(instr.depth));
         break;
       case "br_table":
         this.#objects.popAs(stack, I32);
         // One value cannot get the carrier of each label it may go to.
-        if (this.#label(instr.defaultDepth).length) throw new Error("linear backend: a branch table carries a value");
+        if (this.#label(instr.defaultDepth).types.length)
+          throw new Error("linear backend: a branch table carries a value");
+        for (const depth of new Set([...instr.targets, instr.defaultDepth])) this.#branch(depth);
         break;
       case "return":
         this.#popAll(stack, this.#fn.signature.results);
+        stack.emit(this.#leave(this.#labels.length));
         break;
       case "return_call": {
         const { index, signature } = this.#module.callee(instr.funcIdx);

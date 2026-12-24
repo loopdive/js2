@@ -216,6 +216,8 @@ import { createCodegenContext } from "./context/create-context.js";
 import {
   expressionHasWidenedStaticType,
   functionReturnsWidenedValue,
+  primitiveResultIsRetyped,
+  resultIsWidened,
   markIndexedPropertyStale,
 } from "./strict-eq-stale-type.js";
 import { bindingHoldsStandaloneClassProto } from "./class-proto-object.js"; // (#7053)
@@ -612,7 +614,7 @@ import {
 import { emitNativeParseNumber, fillParseNumberToStringArms } from "./parse-number-native.js";
 import { nullableNativeStringElemBindingType } from "./nullable-native-string-elem-binding.js"; // (#6603)
 import { inferStandaloneRegExpMatchResultType, STANDALONE_REGEXP_REFLECTION_PROPS } from "./regexp-standalone.js";
-import { staticRegExpPairCompiles } from "../regexp-compiler/static-pair.js";
+import { numberedRegExpPairCompiles } from "../regexp-compiler/static-pair.js";
 import { ensureVecElemSet, ensureVecNewSized } from "./vec-elem-set.js";
 import { REGEXP_MATCH_VEC_STRUCT } from "./native-regex.js";
 
@@ -2021,7 +2023,7 @@ function buildIrClassShapes(
       if (sig) {
         const retTs = ctx.checker.getReturnTypeOfSignature(sig);
         if (!isVoidType(retTs)) {
-          const ir = tsTypeToClassReturnIr(ctx, retTs, lookup);
+          const ir = primitiveResultIsRetyped(ctx, member) ? irDynamic() : tsTypeToClassReturnIr(ctx, retTs, lookup);
           if (!ir) {
             if (maySkip) continue; // unlabelled: biome noUselessLabel (same loop as instanceMethods)
             methodsOk = false;
@@ -2146,7 +2148,7 @@ function buildIrClassShapes(
         if (sig) {
           const retTs = ctx.checker.getReturnTypeOfSignature(sig);
           if (!isVoidType(retTs)) {
-            const ir = tsTypeToClassReturnIr(ctx, retTs, lookup);
+            const ir = primitiveResultIsRetyped(ctx, member) ? irDynamic() : tsTypeToClassReturnIr(ctx, retTs, lookup);
             if (!ir) continue;
             returnType = ir;
           }
@@ -3275,7 +3277,7 @@ function planIrOverlay(
       refusesGeneratorFunctions: true, // (#7857)
       jsonParseFoldsAtCompileTime: (call) => jsonParseTextFoldsAtCompileTime(ctx, call), // (#7267)
       classifyArrayElementFamily,
-      nativeRegExpCompiles: staticRegExpPairCompiles, // (#7106 lever R)
+      nativeRegExpCompiles: numberedRegExpPairCompiles, // (#7106 lever R)
       isHoleyArrayConstructor: (expr) => ctx.holeyArrayConstructorNodes.has(expr),
       ambientNamespaceConstant: irAmbientNamespaceConstant, // (#7106 module-init lever A)
       preparedNumberCall: numberConversion.preparedNumberCall, // (#7106 module-init lever B)
@@ -3294,7 +3296,7 @@ function planIrOverlay(
       implicitParamUsesNumericVecAbi,
       dynamicCarrierDivergesFromLegacy: makeIrDynamicCarrierDivergenceProbe(ctx),
       ...legacyExternrefSlotProbes(ctx),
-      resultWidensToDynamic: (fn) => functionReturnsWidenedValue(ctx, fn),
+      resultWidensToDynamic: (fn) => resultIsWidened(ctx, fn),
       resolveFnctorAdmission,
       ...(fnctorArgumentProjections.length > 0
         ? {

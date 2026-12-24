@@ -43,6 +43,8 @@
  * (`*-skip-param`, `*-skip-early-err` without a suffix).
  */
 import { isStrictContext } from "./is-strict-function.js";
+import { isFunctionConstructor } from "./new-target-reads.js";
+import { opensVarScope } from "./var-scopes.js";
 import { ts } from "../ts-api.js";
 
 export interface AnnexBCancelSite {
@@ -63,20 +65,9 @@ interface AnnexBFunctionScopeSite {
   outerScopeStart: number;
 }
 
-/** Is `node` a var-scope boundary (function-like or the source file)? */
-function isVarScopeBoundary(node: ts.Node): boolean {
-  return (
-    ts.isFunctionDeclaration(node) ||
-    ts.isFunctionExpression(node) ||
-    ts.isArrowFunction(node) ||
-    ts.isMethodDeclaration(node) ||
-    ts.isConstructorDeclaration(node) ||
-    ts.isGetAccessorDeclaration(node) ||
-    ts.isSetAccessorDeclaration(node) ||
-    ts.isSourceFile(node) ||
-    ts.isModuleBlock(node)
-  );
-}
+/** Is `node` a var-scope boundary (a function, a static block or the source file)? */
+const isVarScopeBoundary = (node: ts.Node): boolean =>
+  opensVarScope(node) || ts.isSourceFile(node) || ts.isModuleBlock(node);
 
 /** Collect the identifier names bound by a binding name (identifier or pattern). */
 function collectBoundNames(name: ts.BindingName, out: Set<string>): void {
@@ -634,8 +625,8 @@ export interface AnnexBBlockFunction {
   /** The scope its block binding belongs to ({@link annexBDeclaringRange}): a Block, a CaseBlock, or the `if` clause. */
   readonly scope: ts.Node;
   /**
-   * Whether evaluating the declaration writes the var scope's binding of its name (§B.3.2.1 / §B.3.2.2): sloppy code,
-   * `var F` in its place would raise no early error, and the name is not a parameter's.
+   * Whether evaluating the declaration writes the var scope's binding of its name (§B.3.2.1 / §B.3.2.2): sloppy code, a
+   * plain function (a generator's or an async one's name is lexical only), `var F` in its place would raise no early error, and the name is not a parameter's.
    */
   readonly writesVar: boolean;
   /** Whether the var scope already declares the name (a `var`, or a function at its top level): no new var binding. */
@@ -681,6 +672,7 @@ export function isScriptVarFunction(source: ts.SourceFile, declaration: ts.Funct
 function writesVar(declaration: ts.FunctionDeclaration, varScope: ts.Node): boolean {
   const name = declaration.name!.text;
   return (
+    isFunctionConstructor(declaration) &&
     !isStrictContext(declaration) &&
     !hasInterveningLexicalBinder(declaration.parent, name, varScope) &&
     !listBindsLexically(scopeStatements(varScope), name) &&

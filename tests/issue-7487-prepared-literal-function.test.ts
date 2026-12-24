@@ -3,9 +3,9 @@
 // #7487 — a call or `new` of the global `Function` whose arguments are all string literals becomes a `function` row
 // of the literal dynamic-code relation (`src/ir/eval/literal-dynamic-code.ts`): the script `<function:N>.js` holding one
 // declaration `__js2wasm_dynamic_function_<N>`, built by `functionSourceText`. The site evaluates to a fresh function
-// object of that declaration named "anonymous" (`literal-dynamic-code-lowering.ts`), while the global `Function` is
-// pristine (#7363 A4's proof); otherwise it refuses at select by name. A site after `break` is never lowered, so its
-// program compiles and shows the sources.
+// object of that declaration named "anonymous" (`literal-dynamic-code-lowering.ts`) where the global `Function` is
+// pristine (#7363 A4's proof). (#8762) A Script's site asks the global object when it runs; any other refuses at select
+// by name. A site after `break` is never lowered, so its program compiles and shows the sources.
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import {
@@ -21,7 +21,7 @@ import {
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
-import { agreesWithNode } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const options = {
   wholeProgram: Object.freeze({ kind: "prepared-program-required" as const, version: 1 as const }),
@@ -270,12 +270,23 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
     ["an assignment", "Function = function () {};"],
     ["a compound assignment", 'Function += "";'],
     ["a destructuring target", "[Function] = [0];"],
-    ["`delete`", "delete Function;"],
-    ["a write through globalThis", "globalThis.Function = function () {};"],
-    ["a write through script `this`", "this.Function = 1;"],
   ])("refuses by name when the program has %s", async (_label, rest) => {
     const source = `Function("return 1");\n${rest}`;
     expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NOT_PRISTINE]);
+  });
+
+  // (#8762) The global object holds the built-in, so a Script's site asks it when it runs.
+  it.each([
+    ["`delete`", "delete Function;", "typeof Function"],
+    [
+      "a write through globalThis",
+      "globalThis.Function = function () { return function () { return 7; }; };",
+      'Function("return 1")() + new Function("return 1")()',
+    ],
+    ["a write through script `this`", "this.Function = String;", 'Function("return 1")'],
+  ])("a site makes its function before %s, as in node", async (_label, write, after) => {
+    const source = `var f = Function("a", "return a + 1"); ${write} var out = f(1) + " " + (${after});`;
+    await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
   });
 
   it.each([
@@ -336,23 +347,23 @@ describe("#7487 — claimed only when the source's unit lowered (#7363 A4's admi
 
   // RV-PR7556 finding 5: a failing Function text must not take the eval texts with it.
   it.each(SETTINGS)("keeps the eval texts when a Function text fails (%s)", async (_setting, settings) => {
-    // The dynamic import is a valid Function body whose IR unit cannot lower.
-    const source = 'eval("1;");\ndo { break; Function("specifier", "return import(specifier)"); } while (false);';
+    // The tagged template is a valid Function body whose IR unit cannot lower.
+    const source = 'eval("1;");\ndo { break; Function("tag", "return tag`x`"); } while (false);';
     expect(await sourcesOf(source, settings)).toEqual(["test.js", "<eval:0>.js"]);
   });
 
   it("compiles a never-run site whose body does not lower exactly as without the site", async () => {
     // The parenthesized parameter string prevents the comparison source from becoming a literal site.
-    const site = await binary(deadSites('Function("specifier", "return import(specifier)");'));
-    const none = await binary(deadSites('Function(("specifier"), "return import(specifier)");'));
+    const site = await binary(deadSites('Function("tag", "return tag`x`");'));
+    const none = await binary(deadSites('Function(("tag"), "return tag`x`");'));
     expect(site).toBeDefined();
     expect(site).toEqual(none);
   });
 
   it("answers a reached site whose body does not lower with the body's own refusal", async () => {
-    expect(
-      errorsOf(await compile('Function("specifier", "return import(specifier)")();', options, undefined, "refuse")),
-    ).toEqual(["ir/from-ast: unsupported expression kind ImportKeyword in __js2wasm_dynamic_function_0"]);
+    expect(errorsOf(await compile('Function("tag", "return tag`x`")();', options, undefined, "refuse"))).toEqual([
+      "ir/from-ast: unsupported expression kind TaggedTemplateExpression in __js2wasm_dynamic_function_0",
+    ]);
   });
 });
 
@@ -362,9 +373,11 @@ describe("#7487 — gaps left by name", () => {
     await agreesWithNode('var o = new (Function("this.a = 1"))();\nvar out = String(o.a) + typeof o;', true, options);
   });
 
-  // Not a named refusal yet: `Function.prototype.toString` does not exist on this path, and a function object made
-  // from a declaration traps at run time on it, as an F1b declaration value does (`function k(){} var g = k;`).
-  it("traps on toString(), as every declaration's function object does", async () => {
-    expect(await runs('var f = Function("return 1");\nf.toString();')).toBe("threw");
-  });
+  // (#8338) §20.2.1.1.1 step 28: the text of a dynamic function is the assembled one, under the name `anonymous`.
+  it.each(['Function("return 1")', 'new Function("a", "b", "return a + b")'])(
+    "keeps the text CreateDynamicFunction assembles for %s",
+    async (site) => {
+      await agreesWithNode(`var f = ${site};\nvar out = f.toString() + String(f);`, true, options);
+    },
+  );
 });

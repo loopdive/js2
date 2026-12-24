@@ -1,0 +1,578 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8536) The realm's arrays: a subtype of the ordinary object whose elements lie in a sequence as long as the array is
+ * *dense*. A dense array is extensible, its own index properties are exactly 0 to `size - 1`, each a writable,
+ * enumerable and configurable data property that is in the sequence and not in the table, and its `length` is writable
+ * and a small integer, at least `size`. An index from `size` to `length - 1` is a hole.
+ *
+ * Whatever does not fit makes the array an ordinary one for good: {@link buildDenseArrayExpose} moves the elements into
+ * the table and leaves no sequence behind. The search for an own entry does so on its own when it is asked for an element
+ * ({@link buildDenseArrayFind}), so code that knows only the table never misses one. The same holds for an array that is
+ * being filled from its end (`filling-array-bodies.ts`).
+ */
+import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
+import { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
+import type { FuncHandle, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
+import {
+  blockLoop,
+  counterLoopInstrs,
+  f64Const,
+  i32Const,
+  ifEmpty,
+  localGet as get,
+  localSet as set,
+  localTee as tee,
+} from "./emit-idioms.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
+import { asOrdinaryObject, ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import { emptyOptionalFields } from "./ordinary-object-storage-bodies.js";
+
+/** The array's own fields, counted from {@link DenseArrayTypes.firstSlot}. */
+const DENSE_ARRAY_SLOT = Object.freeze({ elements: 0, size: 1, lengthEntry: 2, filling: 3, holes: 4 } as const);
+
+/** The length is a small integer, one more than the last index. */
+export const LARGEST_DENSE_LENGTH = 2 ** 30 - 1;
+
+export interface DenseArrayTypes {
+  readonly arrayTypeIdx: TypeHandle;
+  /** The sequence of the elements, each an externref. */
+  readonly elementsTypeIdx: TypeHandle;
+  readonly entryTypeIdx: TypeHandle;
+  /** How many fields the program's ordinary object has: one more where the program has private elements. */
+  readonly firstSlot: number;
+}
+export interface DenseArrayOperations extends DenseArrayTypes {
+  /** {@link buildDenseArrayAppend}, `buildFillArray` and {@link buildIndexFreeChain}. */
+  readonly append: FuncHandle;
+  readonly fill: FuncHandle;
+  readonly indexFreeChain: FuncHandle;
+}
+export type Definition = { locals: LocalDef[]; body: NeutralInstr[] };
+
+const I32: ValType = { kind: "i32" };
+export const nullable = (typeIdx: TypeHandle): ValType => ({ kind: "ref_null", typeIdx });
+const call = (funcIdx: FuncHandle): NeutralInstr => ({ op: "call", funcIdx });
+const leave: NeutralInstr = { op: "br_if", depth: 0 };
+
+/** The array's own fields, behind those of the ordinary object. */
+export const denseArraySlots = ({
+  elementsTypeIdx,
+  entryTypeIdx,
+}: Pick<DenseArrayTypes, "elementsTypeIdx" | "entryTypeIdx">) => [
+  { name: "[[Elements]]", type: nullable(elementsTypeIdx), mutable: true },
+  { name: "[[Size]]", type: I32, mutable: true },
+  { name: "[[LengthEntry]]", type: { kind: "ref" as const, typeIdx: entryTypeIdx }, mutable: false },
+  { name: "[[Filling]]", type: nullable(elementsTypeIdx), mutable: true },
+  { name: "[[Holes]]", type: I32, mutable: true },
+];
+
+/** `[array] -> [field]`: one of the array's own fields. */
+export const denseArrayField = (d: DenseArrayTypes, field: keyof typeof DENSE_ARRAY_SLOT): NeutralInstr => ({
+  op: "record.get",
+  type: d.arrayTypeIdx,
+  field: d.firstSlot + DENSE_ARRAY_SLOT[field],
+});
+/** `[array, field] -> []`: writes it. */
+export const writeDenseArrayField = (
+  d: DenseArrayTypes,
+  field: Exclude<keyof typeof DENSE_ARRAY_SLOT, "lengthEntry">,
+): NeutralInstr => ({
+  op: "record.set",
+  type: d.arrayTypeIdx,
+  field: d.firstSlot + DENSE_ARRAY_SLOT[field],
+});
+
+/** `[array] -> [i32]`: the length of a dense array. */
+export const denseLength = (d: DenseArrayTypes): NeutralInstr[] => [
+  denseArrayField(d, "lengthEntry"),
+  { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.value },
+  { op: "object.as", type: SMALL_INTEGER },
+  { op: "integer.unbox" },
+];
+/** Writes the i32 `length` pushes as the length of the dense array in the local `array`. */
+export const writeDenseLength = (
+  d: DenseArrayTypes,
+  array: number,
+  length: readonly NeutralInstr[],
+): NeutralInstr[] => [
+  get(array),
+  denseArrayField(d, "lengthEntry"),
+  ...length,
+  { op: "integer.box" },
+  { op: "record.set", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.value },
+];
+
+/**
+ * Leaves the enclosing block unless the object that `object` pushes is a dense array, which goes to the local `array`
+ * and its elements to the local `elements`.
+ */
+export const requireDense = (
+  d: DenseArrayTypes,
+  object: readonly NeutralInstr[],
+  { array, elements }: { readonly array: number; readonly elements: number },
+): NeutralInstr[] => [
+  ...object,
+  { op: "object.is", type: d.arrayTypeIdx },
+  { op: "i32.eqz" },
+  leave,
+  ...object,
+  { op: "object.as", type: d.arrayTypeIdx },
+  tee(array),
+  denseArrayField(d, "elements"),
+  tee(elements),
+  { op: "object.is_null" },
+  leave,
+];
+/** The locals {@link requireDense} writes, from `first` on. */
+export const denseLocals = (d: DenseArrayTypes, first: number) => ({
+  at: { array: first, elements: first + 1 },
+  locals: [
+    { name: "array", type: nullable(d.arrayTypeIdx) },
+    { name: "elements", type: nullable(d.elementsTypeIdx) },
+  ] satisfies LocalDef[],
+});
+
+/**
+ * `otherwise`, which leaves, unless the sequence of a filling array in the local `filling` holds an element at the index in
+ * the local `index`. A null `filling` is that of any other array.
+ */
+export const requireFillingElement = (
+  d: DenseArrayTypes,
+  { filling, index }: { readonly filling: number; readonly index: number },
+  otherwise: NeutralInstr[],
+): NeutralInstr[] => [
+  get(filling),
+  { op: "object.is_null" },
+  ifEmpty(otherwise),
+  get(index),
+  get(filling),
+  { op: "sequence.length" },
+  { op: "i32.ge_u" },
+  ifEmpty(otherwise),
+  get(filling),
+  get(index),
+  { op: "sequence.get", type: d.elementsTypeIdx },
+  { op: "object.is_null" },
+  ifEmpty(otherwise),
+];
+
+/** `(object: ref, key) -> entry`: the answer of the search for an own entry that found none in the table of an array. */
+export function buildDenseArrayFind(
+  d: DenseArrayTypes & {
+    /** The index of an array index key `(key) -> i64`, -1 for any other key. */
+    readonly arrayIndex: FuncHandle;
+    readonly expose: FuncHandle;
+    readonly findOwn: FuncHandle;
+  },
+): Definition {
+  const at = { index: 2, filling: 3 };
+  const array: NeutralInstr[] = [get(0), { op: "object.as", type: d.arrayTypeIdx }];
+  return {
+    locals: [
+      { name: "index", type: I32 },
+      { name: "filling", type: nullable(d.elementsTypeIdx) },
+    ],
+    body: [
+      get(1),
+      call(d.arrayIndex),
+      { op: "i32.wrap_i64" },
+      tee(at.index), // That of no index, -1, is above every size.
+      ...array,
+      denseArrayField(d, "size"),
+      { op: "i32.ge_u" },
+      ifEmpty([
+        ...array,
+        denseArrayField(d, "filling"),
+        set(at.filling),
+        ...requireFillingElement(d, at, [{ op: "object.null", type: d.entryTypeIdx }, { op: "return" }]),
+      ]),
+      get(0),
+      call(d.expose),
+      get(0),
+      get(1),
+      call(d.findOwn),
+    ],
+  };
+}
+
+/** `(object: ref) -> ()`: the elements of a dense or filling array go into its table. Nothing for any other object. */
+export function buildDenseArrayExpose(
+  d: DenseArrayTypes & { readonly indexKey: FuncHandle; readonly defineData: FuncHandle },
+): Definition {
+  const { at, locals } = denseLocals(d, 1);
+  const [size, index, filling] = [3, 4, 5];
+  const element: NeutralInstr[] = [get(at.elements), get(index), { op: "sequence.get", type: d.elementsTypeIdx }];
+  const forget = (field: "elements" | "filling"): NeutralInstr[] => [
+    get(at.array),
+    { op: "object.null", type: d.elementsTypeIdx },
+    writeDenseArrayField(d, field),
+  ];
+  return {
+    locals: [...locals, { name: "size", type: I32 }, { name: "index", type: I32 }, { name: "filling", type: I32 }],
+    body: [
+      get(0),
+      { op: "object.is", type: d.arrayTypeIdx },
+      { op: "i32.eqz" },
+      ifEmpty([{ op: "return" }]),
+      get(0),
+      { op: "object.as", type: d.arrayTypeIdx },
+      tee(at.array),
+      denseArrayField(d, "size"),
+      set(size),
+      get(at.array),
+      denseArrayField(d, "elements"),
+      tee(at.elements),
+      { op: "object.is_null" },
+      tee(filling),
+      ifEmpty([
+        get(at.array),
+        denseArrayField(d, "filling"),
+        tee(at.elements),
+        { op: "object.is_null" },
+        ifEmpty([{ op: "return" }]),
+        get(at.elements),
+        { op: "sequence.length" },
+        set(size),
+      ]),
+      // From here on the table alone counts, also for the defines below.
+      ...forget("elements"),
+      ...forget("filling"),
+      get(at.array),
+      i32Const(0),
+      writeDenseArrayField(d, "size"),
+      ...counterLoopInstrs<NeutralInstr>({
+        i: index,
+        bound: [get(size)],
+        body: [
+          // A null is a hole in a filling array alone.
+          get(filling),
+          ...element,
+          { op: "object.is_null" },
+          { op: "i32.and" },
+          { op: "i32.eqz" },
+          ifEmpty([
+            get(0),
+            { op: "value.from_object" },
+            get(index),
+            call(d.indexKey),
+            ...element,
+            f64Const(FULL_DATA_DESCRIPTOR),
+            call(d.defineData),
+            { op: "drop" },
+          ]),
+        ],
+      }),
+    ],
+  };
+}
+
+/** `(array: ref, value) -> ()`: the element behind the last one, which no property of the array may hold yet. */
+export function buildDenseArrayAppend(d: DenseArrayTypes): Definition {
+  const [size, elements, larger, room, length] = [2, 3, 4, 5, 6];
+  const next: NeutralInstr[] = [get(size), i32Const(1), { op: "i32.add" }];
+  return {
+    locals: [
+      { name: "size", type: I32 },
+      { name: "elements", type: nullable(d.elementsTypeIdx) },
+      { name: "larger", type: nullable(d.elementsTypeIdx) },
+      { name: "room", type: I32 },
+      { name: "length", type: I32 },
+    ],
+    body: [
+      get(0),
+      denseArrayField(d, "size"),
+      set(size),
+      get(0),
+      denseArrayField(d, "elements"),
+      tee(elements),
+      { op: "sequence.length" },
+      get(size),
+      { op: "i32.eq" },
+      ifEmpty<NeutralInstr>([
+        // An array longer than its elements is being filled: eight times the room, but not more than its length.
+        get(size),
+        i32Const(3),
+        { op: "i32.shl" },
+        tee(room),
+        get(0),
+        ...denseLength(d),
+        tee(length),
+        get(room),
+        get(length),
+        { op: "i32.lt_u" },
+        { op: "select" },
+        set(room),
+        get(size),
+        i32Const(1),
+        { op: "i32.shl" },
+        i32Const(4),
+        { op: "i32.add" },
+        tee(length),
+        get(room),
+        get(length),
+        get(room),
+        { op: "i32.gt_u" },
+        { op: "select" },
+        { op: "sequence.new_default", type: d.elementsTypeIdx },
+        tee(larger),
+        i32Const(0),
+        get(elements),
+        i32Const(0),
+        get(size),
+        { op: "sequence.copy", to: d.elementsTypeIdx, from: d.elementsTypeIdx },
+        get(0),
+        get(larger),
+        tee(elements),
+        writeDenseArrayField(d, "elements"),
+      ]),
+      get(elements),
+      get(size),
+      get(1),
+      { op: "sequence.set", type: d.elementsTypeIdx },
+      get(0),
+      ...next,
+      writeDenseArrayField(d, "size"),
+      get(0),
+      ...denseLength(d),
+      get(size),
+      { op: "i32.eq" },
+      ifEmpty(writeDenseLength(d, 0, next)),
+    ],
+  };
+}
+
+/** What {@link appendToFreshArray} takes from the {@link DenseArrayOperations}. */
+export type FreshArrayAppend = Pick<DenseArrayOperations, "arrayTypeIdx" | "append">;
+
+/**
+ * Appends `value` to the array that `array` pushes as an externref. The caller has just made it, so no code but the
+ * caller's has seen it: it is dense and nothing can hold a property behind its last element.
+ */
+export const appendToFreshArray = (
+  d: FreshArrayAppend,
+  array: readonly NeutralInstr[],
+  value: readonly NeutralInstr[],
+): NeutralInstr[] => [
+  ...array,
+  { op: "value.to_object" },
+  { op: "object.as", type: d.arrayTypeIdx },
+  ...value,
+  call(d.append),
+];
+
+/** The element at the index in the local `index`, the last one, goes. The length stays, so its place becomes a hole. */
+export const dropLastElement = (
+  d: DenseArrayTypes,
+  { array, elements }: { readonly array: number; readonly elements: number },
+  index: number,
+): NeutralInstr[] => [
+  get(elements),
+  get(index),
+  { op: "value.null" },
+  { op: "sequence.set", type: d.elementsTypeIdx },
+  get(array),
+  get(index),
+  writeDenseArrayField(d, "size"),
+];
+
+/** The dense array in `array` gets the length that `length` pushes, at most {@link LARGEST_DENSE_LENGTH}. Its elements from there on go. */
+export const setDenseLength = (
+  d: DenseArrayTypes,
+  { array, elements }: { readonly array: number; readonly elements: number },
+  length: readonly NeutralInstr[],
+): NeutralInstr[] => [
+  ...length,
+  get(array),
+  denseArrayField(d, "size"),
+  { op: "i32.lt_u" },
+  ifEmpty([
+    get(elements),
+    ...length,
+    { op: "value.null" },
+    get(array),
+    denseArrayField(d, "size"),
+    ...length,
+    { op: "i32.sub" },
+    { op: "sequence.fill", type: d.elementsTypeIdx },
+    get(array),
+    ...length,
+    writeDenseArrayField(d, "size"),
+  ]),
+  ...writeDenseLength(d, array, length),
+];
+
+/**
+ * `(array: ref) -> i32`: no object the array inherits from holds an index property, so a hole reads as undefined and an
+ * append meets no setter. The prototypes have to be the realm's own. A table that got no new key since the last answer
+ * still holds none, and `nextSeq` counts the keys a table ever got.
+ */
+export function buildIndexFreeChain(d: {
+  readonly objectTypeIdx: TypeHandle;
+  readonly entryTypeIdx: TypeHandle;
+  readonly mapTypeIdx: TypeHandle;
+  readonly arrayPrototype: number;
+  readonly objectPrototype: number;
+  readonly arrayIndex: FuncHandle;
+  /** Keys both tables had got when they last held no index. */
+  readonly checked: number;
+}): Definition {
+  const [prototype, keys, map, index, entry] = [1, 2, 3, 4, 5];
+  const field = (fieldIdx: number): NeutralInstr => ({ op: "record.get", type: d.objectTypeIdx, field: fieldIdx });
+  const no: NeutralInstr[] = [i32Const(0), { op: "return" }];
+  /** The object in the local `from` inherits from the realm's own one, which goes to `prototype`. */
+  const step = (from: number, global: number): NeutralInstr[] => [
+    get(from),
+    field(OBJECT_FIELD.proto),
+    tee(prototype),
+    { op: "global.get", index: global },
+    ...asOrdinaryObject(d.objectTypeIdx),
+    { op: "object.same" },
+    { op: "i32.eqz" },
+    ifEmpty(no),
+    get(prototype),
+    field(OBJECT_FIELD.nextSeq),
+    get(keys),
+    { op: "i32.add" },
+    set(keys),
+  ];
+  const holdsIndex: NeutralInstr[] = [
+    get(map),
+    get(index),
+    { op: "sequence.get", type: d.mapTypeIdx },
+    tee(entry),
+    { op: "object.is_null" },
+    { op: "i32.eqz" },
+    ifEmpty([
+      get(entry),
+      { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.flags },
+      i32Const(flags.tombstone),
+      { op: "i32.and" },
+      { op: "i32.eqz" },
+      get(entry),
+      { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.key },
+      { op: "value.from_object" },
+      call(d.arrayIndex),
+      { op: "i64.const", value: 0n },
+      { op: "i64.ge_s" },
+      { op: "i32.and" },
+      ifEmpty(no),
+    ]),
+  ];
+  return {
+    locals: [
+      { name: "prototype", type: nullable(d.objectTypeIdx) },
+      { name: "keys", type: I32 },
+      { name: "map", type: nullable(d.mapTypeIdx) },
+      { name: "index", type: I32 },
+      { name: "entry", type: nullable(d.entryTypeIdx) },
+    ],
+    body: [
+      ...step(0, d.arrayPrototype),
+      ...step(prototype, d.objectPrototype), // Its own [[Prototype]] is null for good.
+      get(keys),
+      { op: "global.get", index: d.checked },
+      { op: "i32.eq" },
+      ifEmpty([i32Const(1), { op: "return" }]),
+      get(0),
+      field(OBJECT_FIELD.proto),
+      set(prototype),
+      blockLoop<NeutralInstr>([
+        get(prototype),
+        { op: "object.is_null" },
+        { op: "br_if", depth: 1 },
+        get(prototype),
+        field(OBJECT_FIELD.props),
+        set(map),
+        i32Const(0),
+        set(index),
+        ...counterLoopInstrs<NeutralInstr>({
+          i: index,
+          bound: [get(map), { op: "sequence.length" }],
+          body: holdsIndex,
+        }),
+        get(prototype),
+        field(OBJECT_FIELD.proto),
+        set(prototype),
+        { op: "br", depth: 0 },
+      ]),
+      get(keys),
+      { op: "global.set", index: d.checked },
+      i32Const(1),
+    ],
+  };
+}
+
+/** A new sequence has room for at most this many elements: many a `new Array(1000)` never holds that many. */
+const LARGEST_FIRST_SEQUENCE = 16;
+/** The table of a new array holds `length` alone and one free place. */
+const FIRST_TABLE = 2;
+
+/**
+ * A new array of the realm on the [[Prototype]] whose externref `prototype` pushes, with the f64 `length`, an array
+ * length, in a local. Its `length` is writable, not enumerable and not configurable.
+ */
+export function newArray(
+  d: DenseArrayTypes & { readonly objectTypeIdx: TypeHandle; readonly mapTypeIdx: TypeHandle },
+  operands: {
+    readonly prototype: readonly NeutralInstr[];
+    readonly lengthKey: readonly NeutralInstr[];
+    readonly boxNumber: FuncHandle;
+    readonly length: number;
+    readonly entry: number;
+  },
+): NeutralInstr[] {
+  const { length, entry } = operands;
+  return [
+    ...operands.lengthKey,
+    { op: "value.to_object" },
+    { op: "object.as", type: COMPARABLE_OBJECT },
+    get(length),
+    call(operands.boxNumber),
+    { op: "value.to_object" },
+    i32Const(flags.writable),
+    i32Const(0),
+    { op: "object.null", type: flags.noneHeap },
+    { op: "object.null", type: flags.noneHeap },
+    { op: "record.new", type: d.entryTypeIdx },
+    set(entry),
+    ...operands.prototype,
+    ...asOrdinaryObject(d.objectTypeIdx),
+    // No `sequence.set`: the passes on property layouts let only the functions they know write a table.
+    ...Array.from(
+      { length: FIRST_TABLE },
+      (_, place): NeutralInstr =>
+        place === (nativeStringLiteralHash("length") & (FIRST_TABLE - 1))
+          ? get(entry)
+          : { op: "object.null", type: d.entryTypeIdx },
+    ),
+    { op: "sequence.new_fixed", type: d.mapTypeIdx, length: FIRST_TABLE },
+    i32Const(1), // count
+    i32Const(0), // tombstones
+    i32Const(flags.arrayExotic),
+    i32Const(1), // nextSeq
+    ...emptyOptionalFields(d.firstSlot),
+    get(length),
+    f64Const(LARGEST_DENSE_LENGTH),
+    { op: "f64.le" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: nullable(d.elementsTypeIdx) },
+      then: [
+        get(length),
+        f64Const(LARGEST_FIRST_SEQUENCE),
+        { op: "f64.min" },
+        { op: "i32.trunc_f64_u" },
+        { op: "sequence.new_default", type: d.elementsTypeIdx },
+      ],
+      else: [{ op: "object.null", type: d.elementsTypeIdx }],
+    },
+    i32Const(0), // size
+    get(entry),
+    { op: "object.non_null" },
+    { op: "object.null", type: d.elementsTypeIdx }, // filling
+    i32Const(0), // holes
+    { op: "record.new", type: d.arrayTypeIdx },
+    { op: "value.from_object" },
+  ];
+}

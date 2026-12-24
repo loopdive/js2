@@ -2,7 +2,7 @@
 //
 // #8121 — %IteratorPrototype% and %GeneratorPrototype% list every own key on the Prepared path: a for-in, a key query
 // or a property descriptor over a generator object or an array iterator walks them exactly, and a key whose value the
-// realm does not hold (an iterator helper's call, %IteratorPrototype%'s accessors) ends at the run-time abort instead
+// realm does not hold (a lazy iterator helper's call, %IteratorPrototype%'s setters) ends at the run-time abort instead
 // of missing. (#8130) %GeneratorPrototype%'s `constructor`, %GeneratorFunction.prototype%, is held.
 import { describe, it } from "vitest";
 
@@ -87,16 +87,13 @@ var out = [t.call(it), t.call(GP), t.call(g.prototype), t.call([].values())].joi
     SLOW,
   );
 
-  const IP_TAG = "Object.prototype.toString reaching %IteratorPrototype%'s @@toStringTag getter";
-  it.each([
-    ["the tag of %IteratorPrototype%", "Object.prototype.toString.call(IP)", IP_TAG],
-    ["the tag of an heir of %IteratorPrototype%", "Object.prototype.toString.call(Object.create(IP))", IP_TAG],
-    ["an array iterator's constructor", "typeof [].values().constructor", undefined],
-    ["a call of an iterator helper", "it.toArray()", undefined],
-  ])(
-    "ends at the run-time abort for %s",
-    async (_, read, reason) => {
-      await abortsAtRunTime(`var O = Object;\n${generators}var out = String(${read});`, runnerOptions(), reason);
+  it(
+    "ends at the run-time abort for a write of an accessor through an heir",
+    async () => {
+      await abortsAtRunTime(
+        `var O = Object;\n${generators}var out = String(Object.create(IP).constructor = 1);`,
+        runnerOptions(),
+      );
     },
     SLOW,
   );

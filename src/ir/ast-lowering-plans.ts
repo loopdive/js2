@@ -92,9 +92,15 @@ export interface IrDirectCallSignature extends IrClosureSignature {
   readonly leadingFunctionObject?: true;
   /**
    * (#8167) A derived class's constructor takes its frame as leading parameters before `params`: the heritage, the
-   * object `new` made and the record of its `this` binding (`derived-constructors.ts`). Only its trampoline calls it.
+   * object `new` made, its `new.target` and the record of its `this` binding (`derived-constructors.ts`). Only its
+   * trampoline calls it.
    */
   readonly leadingDerivedFrame?: true;
+  /**
+   * (#8385) A class member whose code refers to a private name, or a derived constructor that runs an initializer unit,
+   * takes its class's record as a leading parameter before `params` (`class-record.ts`). Only its trampoline calls it.
+   */
+  readonly leadingClassRecord?: true;
 }
 
 /** Exact direct-call plan for one certified AST call site. */

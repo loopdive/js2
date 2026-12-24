@@ -1,39 +1,45 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { CREATE_DATA_PROPERTY as DATA } from "./source-object-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, ifArrayBrand } from "./ordinary-object-descriptor-common.js";
 import { kernelGetInto } from "./kernel-get-body.js";
 import { abortOnProxy, type ProxyOperand } from "./proxy-realm-bodies.js";
+import { OWN_ELEMENT } from "./realm-typed-array-access.js";
 import type { BuiltinFunctionPrototypeOperands as Runtime } from "./builtin-function-prototype-bodies.js";
 
 const ext: ValType = { kind: "externref" },
   i32: ValType = { kind: "i32" };
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const c = (value: number): Instr => ({ op: "i32.const", value });
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const iff = (then: Instr[], otherwise?: Instr[]): Instr => ({
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const c = (value: number): PlainInstr => ({ op: "i32.const", value });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const iff = (then: NeutralInstr[], otherwise?: NeutralInstr[]): NeutralInstr => ({
   op: "if",
   blockType: { kind: "empty" },
   then,
   ...(otherwise && { else: otherwise }),
 });
-const drop: Instr = { op: "drop" },
-  toAny: Instr = { op: "any.convert_extern" },
-  toExtern: Instr = { op: "extern.convert_any" },
-  absent: Instr = { op: "ref.null.extern" };
-const num = (value: number): Instr => ({ op: "f64.const", value });
+const drop: NeutralInstr = { op: "drop" },
+  toAny: NeutralInstr = { op: "value.to_object" },
+  toExtern: NeutralInstr = { op: "value.from_object" },
+  absent: NeutralInstr = { op: "value.null" };
+const num = (value: number): PlainInstr => ({ op: "f64.const", value });
 const loc = (name: string, type: ValType = ext): LocalDef => ({ name, type });
-type Body = { locals: LocalDef[]; body: Instr[] };
+type Body = { locals: LocalDef[]; body: NeutralInstr[] };
 
-const field = (record: number, local: number, index: number): Instr[] => [
+const field = (record: number, local: number, index: number): NeutralInstr[] => [
   get(local),
   toAny,
-  { op: "ref.cast", typeIdx: record },
-  { op: "struct.get", typeIdx: record, fieldIdx: index },
+  { op: "object.as", type: record },
+  { op: "record.get", type: record, field: index },
 ];
-const isRecord = (record: number, local: number): Instr[] => [get(local), toAny, { op: "ref.test", typeIdx: record }];
-const define = (k: Runtime, object: Instr[], key: Instr[], value: Instr[]): Instr[] => [
+const isRecord = (record: number, local: number): NeutralInstr[] => [
+  get(local),
+  toAny,
+  { op: "object.is", type: record },
+];
+const define = (k: Runtime, object: NeutralInstr[], key: NeutralInstr[], value: NeutralInstr[]): NeutralInstr[] => [
   ...object,
   ...key,
   ...value,
@@ -42,14 +48,14 @@ const define = (k: Runtime, object: Instr[], key: Instr[], value: Instr[]): Inst
   drop,
 ];
 
-export function createJsonContainer(create: Instr[], record: number, k: Runtime): Body {
+export function createJsonContainer(create: NeutralInstr[], record: number, k: Runtime): Body {
   return {
     locals: [loc("value")],
     body: [
       ...create,
       set(1),
       get(0),
-      iff([get(1), call(k.createNull), absent, { op: "struct.new", typeIdx: record }, toExtern, { op: "return" }]),
+      iff([get(1), call(k.createNull), absent, { op: "record.new", type: record }, toExtern, { op: "return" }]),
       get(1),
     ],
   };
@@ -57,7 +63,13 @@ export function createJsonContainer(create: Instr[], record: number, k: Runtime)
 
 /** Unwrap a captured parent and child into their actual values, retaining the child's complete parse record.
  * The key is stable, including repeated object keys and "__proto__". */
-export function unwrapJsonMember(record: number, k: Runtime, parent: number, child: number, key: Instr[]): Instr[] {
+export function unwrapJsonMember(
+  record: number,
+  k: Runtime,
+  parent: number,
+  child: number,
+  key: NeutralInstr[],
+): NeutralInstr[] {
   return [
     ...isRecord(record, parent),
     iff([
@@ -85,22 +97,32 @@ export interface ReviverBodies extends ProxyOperand {
   readonly deleteOwn: number;
   readonly ownDescriptor: number;
   readonly isExtensible: number;
+  /** (#8902) Where the realm holds TypedArrays: [[GetOwnProperty]] of an element (`buildOwnElementDefinition`). */
+  readonly ownElement?: number;
 }
-const isObject = (b: ReviverBodies, local: number): Instr[] => [
+const isObject = (b: ReviverBodies, local: number): NeutralInstr[] => [
   get(local),
   toAny,
-  { op: "ref.test", typeIdx: b.k.objectTypeIdx },
+  { op: "object.is", type: b.k.objectTypeIdx },
   get(local),
   toAny,
-  { op: "ref.test", typeIdx: b.k.rootTypeIdx },
+  { op: "object.is", type: b.k.rootTypeIdx },
   { op: "i32.or" },
 ];
-const arrayTest = (b: ReviverBodies, local: number, yes: Instr[], no: Instr[]): Instr[] => [
+const arrayTest = (b: ReviverBodies, local: number, yes: NeutralInstr[], no: NeutralInstr[]): NeutralInstr[] => [
   get(local),
   toAny,
-  { op: "ref.test", typeIdx: b.k.objectTypeIdx },
+  { op: "object.is", type: b.k.objectTypeIdx },
   iff(ifArrayBrand(b.k.objectTypeIdx, [get(local)], { kind: "empty" }, yes, no), no),
 ];
+
+/** Get(holder, key) into `value`, the holder no proxy. */
+function readMember(b: ReviverBodies, holder: number, key: number, value: number): NeutralInstr[] {
+  const ordinary = kernelGetInto(b.read, [get(holder), get(key), get(holder)], value);
+  if (b.ownElement === undefined) return ordinary;
+  const isOrdinary: NeutralInstr[] = [c(OWN_ELEMENT.ordinary), { op: "i32.eq" }];
+  return [get(holder), get(key), call(b.ownElement), set(value), ...isOrdinary, iff(ordinary)];
+}
 
 /** CreateDataProperty returns false for nonconfigurable slots or a nonextensible
  * receiver. Internalize ignores that Boolean, while accessors' abrupt completions propagate. */
@@ -127,7 +149,24 @@ function applyRevived(b: ReviverBodies): Body {
       set(word),
       iff(
         [get(word), c(flags.configurable), { op: "i32.and" }, { op: "i32.eqz" }, iff([{ op: "return" }])],
-        [get(owner), call(b.isExtensible), { op: "i32.eqz" }, iff([{ op: "return" }])],
+        [
+          get(owner),
+          call(b.isExtensible),
+          { op: "i32.eqz" },
+          iff([{ op: "return" }]),
+          // An element that a callback's detach took away stays absent.
+          ...(b.ownElement === undefined
+            ? []
+            : [
+                get(owner),
+                get(key),
+                call(b.ownElement),
+                drop,
+                c(OWN_ELEMENT.absent),
+                { op: "i32.eq" } as const,
+                iff([{ op: "return" }]),
+              ]),
+        ],
       ),
       ...arrayTest(
         b,
@@ -152,10 +191,10 @@ function internalize(b: ReviverBodies): Body {
     childRecord = 9,
     index = 10,
     length = 11;
-  const arrayList = (): Instr[] => [get(value), set(keys)];
-  const objectList = (): Instr[] => [get(value), call(b.names), set(keys)];
+  const arrayList = (): NeutralInstr[] => [get(value), set(keys)];
+  const objectList = (): NeutralInstr[] => [get(value), call(b.names), set(keys)];
   // Arrays visit every initial index (including holes). Objects snapshot their enumerable own names before any callback.
-  const walkChildren: Instr[] = [
+  const walkChildren: NeutralInstr[] = [
     ...arrayTest(b, value, arrayList(), objectList()),
     ...kernelGetInto(b.read, [get(keys), ...b.k.lengthKey, get(keys)], childKey),
     get(childKey),
@@ -185,7 +224,7 @@ function internalize(b: ReviverBodies): Body {
             absent,
             set(childRecord),
             get(children),
-            { op: "ref.is_null" },
+            { op: "object.is_null" },
             { op: "i32.eqz" },
             iff(kernelGetInto(b.read, [get(children), get(childKey), get(children)], childRecord)),
             get(value),
@@ -218,7 +257,7 @@ function internalize(b: ReviverBodies): Body {
       loc("length", i32),
     ],
     body: [
-      ...kernelGetInto(b.read, [get(holder), get(key), get(holder)], value),
+      ...readMember(b, holder, key, value),
       c(0),
       call(b.create),
       set(context),
@@ -231,7 +270,7 @@ function internalize(b: ReviverBodies): Body {
           ...field(b.record, node, 1),
           set(children),
           get(children),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           iff(define(b.k, [get(context)], b.k.text("source"), field(b.record, node, 2))),
         ]),
       ]),
@@ -254,7 +293,7 @@ export function buildJsonReviverBodies(b: ReviverBodies, text: number, stringTyp
     locals: [],
     body: [
       get(0),
-      { op: "ref.test", typeIdx: r },
+      { op: "object.is", type: r },
       iff([get(0), { op: "return" }]),
       get(0),
       toExtern,
@@ -264,9 +303,9 @@ export function buildJsonReviverBodies(b: ReviverBodies, text: number, stringTyp
       { op: "i32.sub" },
       get(2),
       get(1),
-      { op: "struct.new", typeIdx: stringType },
+      { op: "record.new", type: stringType },
       toExtern,
-      { op: "struct.new", typeIdx: r },
+      { op: "record.new", type: r },
     ],
   };
   const parse: Body = {
@@ -274,8 +313,8 @@ export function buildJsonReviverBodies(b: ReviverBodies, text: number, stringTyp
     body: [
       get(0),
       get(1),
-      toAny,
-      { op: "ref.test", typeIdx: k.rootTypeIdx },
+      { op: "object.is_null" },
+      { op: "i32.eqz" },
       call(text),
       toExtern,
       set(2),

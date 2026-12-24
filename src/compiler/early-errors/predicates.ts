@@ -6,6 +6,7 @@
 // pure functions of the AST.
 import { ts, forEachChild } from "../../ts-api.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
+import { isResourceDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 
 export const STRICT_RESERVED_WORDS = new Set([
   "implements",
@@ -298,8 +299,7 @@ export function hasOptionalChain(node: ts.Expression): boolean {
 }
 
 export function isUsingDeclarationStatement(node: ts.Node): node is ts.VariableStatement {
-  if (!ts.isVariableStatement(node)) return false;
-  return (node.declarationList.flags & ts.NodeFlags.Using) !== 0;
+  return ts.isVariableStatement(node) && isResourceDeclarationList(node.declarationList);
 }
 
 // Each of the three predicates below is a pure function of a node's ancestor
@@ -313,6 +313,27 @@ export function isUsingDeclarationStatement(node: ts.Node): node is ts.VariableS
 const insideClassStaticBlockCache = new WeakMap<ts.Node, boolean>();
 const insideAsyncFunctionCache = new WeakMap<ts.Node, boolean>();
 const insideGeneratorFunctionCache = new WeakMap<ts.Node, boolean>();
+
+/** Whether `node` is a function, whose parameters and body are code of its own. */
+const hasFunctionCode = (node: ts.Node): boolean =>
+  ts.isFunctionDeclaration(node) ||
+  ts.isFunctionExpression(node) ||
+  ts.isArrowFunction(node) ||
+  ts.isMethodDeclaration(node) ||
+  ts.isConstructorDeclaration(node) ||
+  ts.isGetAccessorDeclaration(node) ||
+  ts.isSetAccessorDeclaration(node);
+
+/**
+ * (#9062) `node`, or the outermost class or object element whose computed name evaluates it: the name is code of what
+ * holds the element, not of the element's function (§15.4), so an enclosing function is looked for from here.
+ */
+export function outsideElementNames(node: ts.Node): ts.Node {
+  let site = node;
+  for (let current = node.parent; current && !hasFunctionCode(current); current = current.parent)
+    if (ts.isComputedPropertyName(current)) site = current = current.parent;
+  return site;
+}
 
 /** Check if a node is inside a class static initializer block. */
 export function isInsideClassStaticBlock(node: ts.Node): boolean {
@@ -333,15 +354,7 @@ export function isInsideClassStaticBlock(node: ts.Node): boolean {
     // ALL function boundaries stop the search, including arrow functions.
     // ES spec: ContainsAwait returns false for ArrowFunction, meaning
     // `await` as an identifier inside an arrow within a static block is valid.
-    if (
-      ts.isFunctionDeclaration(current) ||
-      ts.isFunctionExpression(current) ||
-      ts.isArrowFunction(current) ||
-      ts.isMethodDeclaration(current) ||
-      ts.isConstructorDeclaration(current) ||
-      ts.isGetAccessorDeclaration(current) ||
-      ts.isSetAccessorDeclaration(current)
-    ) {
+    if (hasFunctionCode(current)) {
       result = false;
       break;
     }
@@ -352,19 +365,11 @@ export function isInsideClassStaticBlock(node: ts.Node): boolean {
   return final;
 }
 
-/** Check if a node is inside any function (for return statement validation). */
+/** Check if a node is inside any function, async or not. */
 export function isInsideFunction(node: ts.Node): boolean {
   let current: ts.Node | undefined = node.parent;
   while (current) {
-    if (
-      ts.isFunctionDeclaration(current) ||
-      ts.isFunctionExpression(current) ||
-      ts.isArrowFunction(current) ||
-      ts.isMethodDeclaration(current) ||
-      ts.isConstructorDeclaration(current) ||
-      ts.isGetAccessorDeclaration(current) ||
-      ts.isSetAccessorDeclaration(current)
-    ) {
+    if (hasFunctionCode(current)) {
       return true;
     }
     current = current.parent;
@@ -425,33 +430,10 @@ export function hasNewTargetEnvironment(node: ts.Node): boolean {
 }
 
 /**
- * Check if a node is inside any function (sync or async, including arrow, method, etc.)
- * Used to detect AwaitExpression in non-async function (a SyntaxError in module context).
- */
-export function isInsideAnyFunction(node: ts.Node): boolean {
-  let current: ts.Node | undefined = node.parent;
-  while (current) {
-    if (
-      ts.isFunctionDeclaration(current) ||
-      ts.isFunctionExpression(current) ||
-      ts.isArrowFunction(current) ||
-      ts.isMethodDeclaration(current) ||
-      ts.isConstructorDeclaration(current) ||
-      ts.isGetAccessorDeclaration(current) ||
-      ts.isSetAccessorDeclaration(current)
-    ) {
-      return true;
-    }
-    current = current.parent;
-  }
-  return false;
-}
-
-/**
  * Returns true if the node is inside a function that is itself inside another function
  * (i.e., the function depth is >= 2 from SourceFile).
  *
- * Used instead of isInsideAnyFunction for the await-in-non-async-function check because
+ * Used instead of isInsideFunction for the await-in-non-async-function check because
  * the test262 runner wraps all module code in `export function test() { ... }`.
  * Top-level-await tests have `await` directly inside test() (depth 1) — these should
  * not be flagged. Negative tests like `function fn() { await 0; }` have `await` inside
@@ -461,60 +443,13 @@ export function isInsideNestedFunction(node: ts.Node): boolean {
   let current: ts.Node | undefined = node.parent;
   let depth = 0;
   while (current) {
-    if (
-      ts.isFunctionDeclaration(current) ||
-      ts.isFunctionExpression(current) ||
-      ts.isArrowFunction(current) ||
-      ts.isMethodDeclaration(current) ||
-      ts.isConstructorDeclaration(current) ||
-      ts.isGetAccessorDeclaration(current) ||
-      ts.isSetAccessorDeclaration(current)
-    ) {
+    if (hasFunctionCode(current)) {
       depth++;
       if (depth >= 2) return true;
     }
     current = current.parent;
   }
   return false;
-}
-
-/**
- * Check if an expression tree contains `arguments` identifier reference.
- * Used for ES spec ContainsArguments check in class field initializers.
- * Does NOT cross function boundaries (arguments is valid inside nested functions).
- */
-export function containsArguments(node: ts.Node): boolean {
-  if (ts.isIdentifier(node) && node.text === "arguments") {
-    // Check it's not a property name
-    const parent = node.parent;
-    if (
-      parent &&
-      ((ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-        (ts.isPropertyAssignment(parent) && parent.name === node))
-    ) {
-      return false;
-    }
-    return true;
-  }
-  // Don't cross function boundaries — arguments IS valid inside nested functions
-  if (
-    ts.isFunctionDeclaration(node) ||
-    ts.isFunctionExpression(node) ||
-    ts.isMethodDeclaration(node) ||
-    ts.isConstructorDeclaration(node) ||
-    ts.isGetAccessorDeclaration(node) ||
-    ts.isSetAccessorDeclaration(node)
-  ) {
-    return false;
-  }
-  // Arrow functions don't bind arguments — keep searching
-  let found = false;
-  forEachChild(node, (child) => {
-    if (!found && containsArguments(child)) {
-      found = true;
-    }
-  });
-  return found;
 }
 
 /** Get the computed name of a class member, if it's a simple string. */
@@ -566,12 +501,9 @@ export function isInsideMethod(node: ts.Node): boolean {
     ) {
       return true;
     }
-    // Class property declarations (field initializers) inherit super context
+    // A field initializer and a static block have the class's home object,
     // e.g. class C extends B { func = () => { super.prop; } }
-    if (ts.isPropertyDeclaration(current) && ts.isClassDeclaration(current.parent)) {
-      return true;
-    }
-    if (ts.isPropertyDeclaration(current) && ts.isClassExpression(current.parent)) {
+    if (ts.isPropertyDeclaration(current) || ts.isClassStaticBlockDeclaration(current)) {
       return true;
     }
     // Arrow functions inherit super property context — don't stop
@@ -674,8 +606,7 @@ export function collectSwitchClauseLexicalNames(caseBlock: ts.CaseBlock): Set<st
   for (const clause of caseBlock.clauses) {
     for (const stmt of clause.statements) {
       if (ts.isVariableStatement(stmt)) {
-        const flags = stmt.declarationList.flags;
-        if ((flags & ts.NodeFlags.Let) !== 0 || (flags & ts.NodeFlags.Const) !== 0) {
+        if (!isVarDeclarationList(stmt.declarationList)) {
           for (const decl of stmt.declarationList.declarations) {
             if (ts.isIdentifier(decl.name)) names.add(decl.name.text);
           }
@@ -956,7 +887,7 @@ export function isStatementPosition(parent: ts.Node, child: ts.Node): boolean {
 }
 
 /** Check if a node has the 'async' modifier. */
-export function hasAsyncModifier(node: ts.FunctionDeclaration): boolean {
+export function hasAsyncModifier(node: ts.FunctionDeclaration | ts.AccessorDeclaration): boolean {
   return node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false;
 }
 

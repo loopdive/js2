@@ -232,14 +232,13 @@ export function planNativeSourceClosureRequirements(
   const demands = collectNativeStringValueDemands(program, projection);
   const data = calculate(demands);
   if (!data.signatures.length && !data.refCells.length && !data.refCellAllocations.length) {
-    const needsArgumentCount = demands.occurrences.some(({ bufferIndex, instruction }) => {
+    // (#8591) A program without a closure of its own may still call through the dispatcher, which throws its TypeError.
+    const invokes = demands.occurrences.some(({ bufferIndex, instruction }) => {
       if (demands.buffers[bufferIndex]!.view !== "projection" || instruction.kind !== "call") return false;
       const binding = instruction.target.binding;
-      if (binding.kind !== "intrinsic") return false;
-      const kind = closureInvocationKind(binding.symbol);
-      return kind === "arguments-length" || kind === "publish-argc" || kind === "publish-extras";
+      return binding.kind === "intrinsic" && closureInvocationKind(binding.symbol) !== undefined;
     });
-    if (!needsArgumentCount) return undefined;
+    if (!invokes) return undefined;
   }
   return Object.freeze({ ...freezePreparedIrRuntimeValue(data), demands });
 }

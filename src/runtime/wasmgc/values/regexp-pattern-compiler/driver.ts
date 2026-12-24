@@ -6,11 +6,20 @@
  * wraps the bytecode in an ordinary `$NativeRegExp`.
  *
  * Outcomes: a runnable regexp; `throwSyntax` for a definitely invalid pattern;
- * `null` for a pattern outside what the run-time compiler models (`v` mode and
- * every `ERR_UNSUPPORTED` bail), which the caller turns into its own refusal.
+ * `null` for a pattern outside what the run-time compiler models (every
+ * `ERR_UNSUPPORTED` bail), which the caller turns into its own refusal.
  */
-import { ReOp, RE_FLAG_I, RE_FLAG_M, RE_FLAG_S, RE_FLAG_U, RE_FLAG_V } from "../../../contracts/regexp-bytecode.js";
-import type { FuncHandle, Instr, TypeHandle } from "../../../../wasm/model/instructions.js";
+import {
+  ReOp,
+  RE_FLAG_D,
+  RE_FLAG_I,
+  RE_FLAG_M,
+  RE_FLAG_S,
+  RE_FLAG_U,
+  RE_FLAG_V,
+} from "../../../contracts/regexp-bytecode.js";
+import type { FuncHandle, TypeHandle } from "../../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../../wasm/model/neutral-instructions.js";
 import type { RegExpVmBody } from "../regexp-vm-bodies.js";
 import { indexPlainWordAlternatives } from "./indexed-alternatives.js";
 import { defineCoreHelpers } from "./core.js";
@@ -71,6 +80,12 @@ import {
   F_SRC,
   F_UMODE,
   STATE_FIELD_COUNT,
+  F_NPOOL,
+  NAME_LENGTH,
+  NAME_PLACE,
+  NAME_START,
+  NAME_TARGET,
+  NAME_WIDTH,
   type RxEnv,
   type RxFnName,
 } from "./env.js";
@@ -86,9 +101,9 @@ export interface RegExpPatternCompilerDriverOperands {
   /** Flattens the pattern string (param 0) into `flatStringTypeIdx`. */
   flattenFuncIdx: FuncHandle;
   /** Constructs and throws `SyntaxError("Invalid regular expression")`. */
-  throwSyntax: Instr[];
+  throwSyntax: NeutralInstr[];
   /** Applied to the new carrier on the stack, leaving it there (the JS host's #6978 registration, or nothing). */
-  afterCreate: Instr[];
+  afterCreate: NeutralInstr[];
 }
 
 /** Hand every helper the driver calls to `E.define`, in the order both linking modules register them. */
@@ -111,28 +126,29 @@ export function buildRegExpPatternCompilerDriverBody(
   const ROOT = L.add("root");
   const PROG = L.add("prog", { kind: "ref", typeIdx: E.arr });
   const CTAB = L.add("ctab", { kind: "ref", typeIdx: E.arr });
-  const field = (index: number): X => [...get(STATE), { op: "struct.get", typeIdx: E.st, fieldIdx: index }];
+  const field = (index: number): X => [...get(STATE), { op: "record.get", type: E.st, field: index }];
   const setField = (index: number, value: X): X => [
     ...get(STATE),
     ...value,
-    { op: "struct.set", typeIdx: E.st, fieldIdx: index },
+    { op: "record.set", type: E.st, field: index },
   ];
   const helper = (name: RxFnName, ...args: X[]): X => call(E.fn[name], get(STATE), ...args);
-  const newArr = (len: number): X => [...c(len), { op: "array.new_default", typeIdx: E.arr }];
+  const newArr = (len: number): X => [...c(len), { op: "sequence.new_default", type: E.arr }];
   const flag = (bit: number): X => ne(and(get(FBITS), c(bit)), c(0));
   const flat = (index: number): X => [
     ...get(FLAT),
-    { op: "struct.get", typeIdx: operands.flatStringTypeIdx, fieldIdx: index },
+    { op: "record.get", type: operands.flatStringTypeIdx, field: index },
   ];
   const init: X[] = Array.from({ length: STATE_FIELD_COUNT }, () => c(0));
   init[F_SRC] = flat(2);
   init[F_SOFF] = flat(1);
   init[F_SLEN] = flat(0);
   init[F_FLAGS] = get(FBITS);
-  init[F_UMODE] = flag(RE_FLAG_U);
+  init[F_UMODE] = flag(RE_FLAG_U | RE_FLAG_V);
   init[F_NODES] = newArr(96);
   init[F_RP] = newArr(32);
   init[F_NAMES] = newArr(2);
+  init[F_NPOOL] = newArr(2);
   init[F_PROG] = newArr(96);
   init[F_CTAB] = newArr(16);
   init[F_CI] = flag(RE_FLAG_I);
@@ -143,22 +159,22 @@ export function buildRegExpPatternCompilerDriverBody(
   init[F_PDOTALL] = flag(RE_FLAG_S);
   init[F_PROPS] = c(E.propertySpans !== null ? 1 : 0);
   const trimmed = (target: number, source: number, len: X): X => [
-    ...set(target, [...len, { op: "array.new_default", typeIdx: E.arr }]),
+    ...set(target, [...len, { op: "sequence.new_default", type: E.arr }]),
     ...get(target),
     ...c(0),
     ...field(source),
     ...c(0),
     ...len,
-    { op: "array.copy", dstTypeIdx: E.arr, srcTypeIdx: E.arr },
+    { op: "sequence.copy", to: E.arr, from: E.arr },
   ];
-  const nullResult: X = [{ op: "ref.null", typeIdx: operands.regexpTypeIdx }];
+  const nullResult: X = [{ op: "object.null", type: operands.regexpTypeIdx }];
   const compile: X = [
     ...helper("scanGroups"),
     ...set(ROOT, helper("parseAlt")),
     // Input left over after a complete Disjunction can only be a stray `)`.
     ...if_(lt(field(F_POS), field(F_SLEN)), [
       ...setField(F_ERR, c(ERR_SYNTAX)),
-      { op: "ref.null.extern" },
+      { op: "value.null" },
       { op: "throw", tagIdx: E.tag },
     ]),
     // Scratch (PROGRESS) slots live after the 2 * nGroups capture slots.
@@ -170,11 +186,9 @@ export function buildRegExpPatternCompilerDriverBody(
     ...helper("drain"),
   ];
   const body: X = [
-    // `v` mode (set notation, strings) is out of scope.
-    ...if_(flag(RE_FLAG_V), ret(nullResult)),
     ...set(FLAT, call(operands.flattenFuncIdx, get(PATTERN))),
     ...init.flat(),
-    { op: "struct.new", typeIdx: E.st },
+    { op: "record.new", type: E.st },
     { op: "local.set", index: STATE },
     // Every bail throws out of the helper stack; nothing else can throw here
     // (no user code runs), so a catch-all is exactly "compile failed". Standard
@@ -201,18 +215,21 @@ export function buildRegExpPatternCompilerDriverBody(
     ...get(PATTERN),
     ...field(F_NSCR),
     { op: "f64.const", value: 0 },
-    { op: "ref.null.extern" },
+    { op: "value.null" },
     ...c(0),
     ...c(0),
-    ...(operands.preparedFields ? [...replacementNameTable(E, L, field), ...get(PATTERN)] : []),
-    { op: "struct.new", typeIdx: operands.regexpTypeIdx },
+    ...(operands.preparedFields ? [...replacementNameTable(E, L, field, get(STATE)), ...get(PATTERN)] : []),
+    { op: "record.new", type: operands.regexpTypeIdx },
     ...operands.afterCreate,
   ];
   return { locals: L.defs, body: resolveLabels(body) };
 }
 
-/** Encode the parser's source spans in GetSubstitution's [count, (group, length, chars...)*] layout. */
-function replacementNameTable(E: RxEnv, locals: Locals, field: (index: number) => X): X {
+/**
+ * Encode the parser's names in the layout of `literal-table.ts`: `[count, (group, length, chars…)*]`, and (#8847) under
+ * `d` the place of each group's name.
+ */
+function replacementNameTable(E: RxEnv, locals: Locals, field: (index: number) => X, state: X): X {
   const table = locals.add("replacementNames", { kind: "ref", typeIdx: E.arr });
   const count = locals.add("replacementNameCount");
   const group = locals.add("replacementGroup");
@@ -220,38 +237,54 @@ function replacementNameTable(E: RxEnv, locals: Locals, field: (index: number) =
   const length = locals.add("replacementNameLength");
   const offset = locals.add("replacementNameOffset");
   const char = locals.add("replacementNameIndex");
-  const span = (index: X) => ag(E, field(F_NAMES), index);
+  const nameAt = (word: number) => add(mul(get(group), c(NAME_WIDTH)), c(word));
+  const nameOf = (word: number) => ag(E, field(F_NAMES), nameAt(word));
   const write = (value: X) => [...as(E, get(table), get(pos), value), ...inc(pos)];
   const capacity: X = [
     ...field(F_HASNAMES),
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
-      then: add(c(1), add(mul(field(F_TCAP), c(2)), field(F_SLEN))),
+      then: add(c(1), add(mul(field(F_TCAP), c(3)), field(F_SLEN))),
       else: c(1),
     },
   ];
   return [
-    ...set(table, [...capacity, { op: "array.new_default", typeIdx: E.arr }]),
+    ...set(table, [...capacity, { op: "sequence.new_default", type: E.arr }]),
     ...if_(field(F_HASNAMES), [
       ...set(pos, c(1)),
       ...set(group, c(1)),
       ...whileLoop("replacementGroups", le(get(group), field(F_TCAP)), [
-        ...set(length, span(add(mul(get(group), c(2)), c(1)))),
-        ...if_(get(length), [
+        ...if_(nameOf(NAME_TARGET), [
           ...inc(count),
-          ...write(get(group)),
+          ...as(E, field(F_NAMES), nameAt(NAME_PLACE), get(pos)),
+          ...write(nameOf(NAME_TARGET)),
+          ...set(length, nameOf(NAME_LENGTH)),
           ...write(get(length)),
-          ...set(offset, add(field(F_SOFF), span(mul(get(group), c(2))))),
+          ...set(offset, nameOf(NAME_START)),
           ...set(char, c(0)),
           ...whileLoop("replacementNameChars", lt(get(char), get(length)), [
-            ...write([...field(F_SRC), ...add(get(offset), get(char)), { op: "array.get_u", typeIdx: E.sdata }]),
+            ...write(ag(E, field(F_NPOOL), add(get(offset), get(char)))),
             ...inc(char),
           ]),
         ]),
         ...inc(group),
       ]),
       ...as(E, get(table), c(0), get(count)),
+      ...if_(and(field(F_FLAGS), c(RE_FLAG_D)), [
+        ...set(count, c(1)),
+        ...whileLoop("namePlaces", le(get(count), field(F_TCAP)), [
+          ...set(group, get(count)),
+          ...set(length, nameOf(NAME_LENGTH)),
+          // The place stands in the row of the first group of the name.
+          ...if_(
+            get(length),
+            set(group, call(E.fn.nameIndex, state, nameOf(NAME_START), get(length), get(count), c(0))),
+          ),
+          ...write(nameOf(NAME_PLACE)),
+          ...inc(count),
+        ]),
+      ]),
     ]),
     ...get(table),
   ];

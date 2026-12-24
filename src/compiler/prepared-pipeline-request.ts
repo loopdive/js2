@@ -2,18 +2,24 @@
 //
 // What the compiler's options and checked sources ask of the prepared driver, and which fields of its output a caller sees.
 
+import type ts from "typescript";
 import type { PipelineInput } from "../compiler.js";
 import type { CompileResult } from "../index.js";
 import type { AbortBodies } from "../ir/control-flow/abort-bodies.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import type { PreparedIrBackendOptions } from "../ir/prepared-program/program.js";
+import { isLibrarySource } from "../ir/realm-library/program-parts.js";
 import { preparedBackendTarget, type resolveCompileTargetProfile } from "../target-profile.js";
 import type { IrProgramPresentationRequest, PreparedIrPipelinePresentationResult } from "./ir-program-presentation.js";
 import { buildLinearOptions } from "./linear-options.js";
 import { preparedSourceOptions } from "./prepared-code-strictness.js";
 import { preparedNumberFormatOptions, preparedPresentationPolicy } from "./prepared-provider-census.js";
 
-export type PreparedPipelineInput = PipelineInput & Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources">;
+export type PreparedPipelineInput = PipelineInput &
+  Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources"> & {
+    /** (#8894) The modules an `import()` of a single-source program may load. */
+    readonly importableModules?: readonly ts.SourceFile[];
+  };
 
 export function preparedPresentationRequest(
   input: PreparedPipelineInput,
@@ -32,21 +38,24 @@ export function preparedPresentationRequest(
     utf8Storage: options.utf8Storage === true,
     sourceMap: options.sourceMap === true,
     moduleName: options.moduleName ?? "module",
-    ...preparedNumberFormatOptions(targetProfile.backend, target),
+    ...preparedNumberFormatOptions(target),
     ...(targetProfile.backend === "linear" ? { linear: buildLinearOptions(options, undefined) } : {}),
   };
   return {
     preparation: {
-      // (#7363, #7487) A single-source program is its entry and the sources of its literal dynamic-code sites.
+      // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names, the modules it may
+      // import and the sources of its literal dynamic-code sites.
       sourceFiles: multiAst?.sourceFiles ?? [
         entryAst.sourceFile,
+        ...input.userSourceFiles.filter(isLibrarySource),
+        ...(input.importableModules ?? []),
         ...(literalDynamicCodeSources ?? []).map((row) => row.source),
       ],
       entrySource: entryAst.sourceFile,
       checker: entryAst.checker,
       policy: preparedPresentationPolicy(backendOptions.backend, target),
       deferTopLevelInit: options.deferTopLevelInit === true,
-      ...preparedSourceOptions(options, backendOptions),
+      ...preparedSourceOptions(options, backendOptions, entryAst.sourceFile),
       unlowerableBodies,
       literalDynamicCodeSources,
     },

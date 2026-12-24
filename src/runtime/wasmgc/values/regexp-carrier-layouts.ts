@@ -6,7 +6,8 @@
  * constant arrays a carrier holds are built by {@link regExpI32ArrayInstrs}.
  */
 import { REGEXP_I32_ARRAY_CHUNK } from "../../contracts/regexp-bytecode.js";
-import type { Instr, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { ArrayTypeDef, StructTypeDef } from "../../../wasm/model/module-records.js";
 
 export const NATIVE_REGEXP_STRUCT_NAME = "__StandaloneRegExp";
@@ -113,10 +114,10 @@ export function emitNativeRegExpCreation(
   typeIdx: TypeHandle,
   compiled: { readonly flags: number; readonly nGroups: number; readonly nScratch: number },
   output: {
-    emit(...instructions: Instr[]): void;
+    emit(...instructions: NeutralInstr[]): void;
     words(field: "prog" | "class_table"): void;
     source(): boolean;
-    preparedFields?(): readonly Instr[];
+    preparedFields?(): readonly NeutralInstr[];
   },
 ): boolean {
   output.emit({ op: "i32.const", value: compiled.flags }, { op: "i32.const", value: compiled.nGroups });
@@ -126,11 +127,11 @@ export function emitNativeRegExpCreation(
   output.emit(
     { op: "i32.const", value: compiled.nScratch },
     { op: "f64.const", value: 0 },
-    { op: "ref.null.extern" },
+    { op: "value.null" },
     { op: "i32.const", value: 0 },
     { op: "i32.const", value: 0 },
     ...(output.preparedFields?.() ?? []),
-    { op: "struct.new", typeIdx },
+    { op: "record.new", type: typeIdx },
   );
   return true;
 }
@@ -185,30 +186,28 @@ export const NATIVE_REGEXP_WORD_ARRAY = Object.freeze({
  * chunks; the local is requested only then. Without one, the array is always
  * a single `array.new_fixed`.
  *
- * The callers without a local keep the single-`array.new_fixed` behaviour of
- * the `i32ArrayLiteralInstrs` this replaced (#7369 R1a is byte-identical).
- * dyn-ops' `/_/g` program is a constant, far below the limit. A names table
- * holds 1 + Σ(2 + name length) values, so only group names totalling about
- * 8,000 code units pass it; giving that caller a local is the i32-array
- * follow-up in #7369's plan.
+ * The callers without a local hold short arrays only: dyn-ops' `/_/g` program is
+ * a constant, and a global's initializer, a constant expression, is written for
+ * at most one chunk (`native-regexp-literals.ts`). The direct-AST path's names
+ * table is the exception: group names of about 8,000 code units pass the limit.
  */
 export function regExpI32ArrayInstrs(
   i32ArrayTypeIdx: TypeHandle,
   values: readonly number[],
   scratchLocal?: () => number,
-): Instr[] {
+): NeutralInstr[] {
   // `array.new_fixed` needs at least one operand.
   if (values.length === 0)
     return [
       { op: "i32.const", value: 0 },
-      { op: "array.new_default", typeIdx: i32ArrayTypeIdx },
+      { op: "sequence.new_default", type: i32ArrayTypeIdx },
     ];
   if (values.length <= REGEXP_I32_ARRAY_CHUNK || scratchLocal === undefined)
     return fixedI32Array(i32ArrayTypeIdx, values);
   const local = scratchLocal();
-  const instrs: Instr[] = [
+  const instrs: NeutralInstr[] = [
     { op: "i32.const", value: values.length },
-    { op: "array.new_default", typeIdx: i32ArrayTypeIdx },
+    { op: "sequence.new_default", type: i32ArrayTypeIdx },
     { op: "local.set", index: local },
   ];
   for (let offset = 0; offset < values.length; offset += REGEXP_I32_ARRAY_CHUNK) {
@@ -219,15 +218,15 @@ export function regExpI32ArrayInstrs(
       ...fixedI32Array(i32ArrayTypeIdx, chunk),
       { op: "i32.const", value: 0 },
       { op: "i32.const", value: chunk.length },
-      { op: "array.copy", dstTypeIdx: i32ArrayTypeIdx, srcTypeIdx: i32ArrayTypeIdx },
+      { op: "sequence.copy", to: i32ArrayTypeIdx, from: i32ArrayTypeIdx },
     );
   }
   instrs.push({ op: "local.get", index: local });
   return instrs;
 }
 
-function fixedI32Array(i32ArrayTypeIdx: TypeHandle, values: readonly number[]): Instr[] {
-  const instrs: Instr[] = values.map((value) => ({ op: "i32.const", value: value | 0 }));
-  instrs.push({ op: "array.new_fixed", typeIdx: i32ArrayTypeIdx, length: values.length });
+function fixedI32Array(i32ArrayTypeIdx: TypeHandle, values: readonly number[]): NeutralInstr[] {
+  const instrs: NeutralInstr[] = values.map((value) => ({ op: "i32.const", value: value | 0 }));
+  instrs.push({ op: "sequence.new_fixed", type: i32ArrayTypeIdx, length: values.length });
   return instrs;
 }

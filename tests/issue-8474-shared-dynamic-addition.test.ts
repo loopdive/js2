@@ -3,10 +3,8 @@
 // #8474 — a dynamic `+` whose operands do not decide what it does adds two Numbers in place and calls the program's one
 // shared function for anything else. The answers are node's, in a fresh realm; the sharing is read from the module.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BIGINT_ABORT } from "../src/ir/program/dynamic-bigint.js";
-import { compile, requiredPreparedAbortSites } from "../src/test262/test262-prepared-entry.js";
+import { compile } from "../src/test262/test262-prepared-entry.js";
 import {
-  abortBodies,
   abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
@@ -180,16 +178,25 @@ describe("#8474 — the dynamic `+`", { timeout: 180_000 }, () => {
     );
   });
 
-  it("a BigInt sum still aborts by the name of the first addition", async () => {
-    const source = `${ADD}var one = BigInt("1");\ntry { add(one, 2); } catch (e) {}`;
-    const sites = requiredPreparedAbortSites(await compile(source, runnerOptions()))!;
-    expect(sites.filter(({ detail }) => detail === BIGINT_ABORT.sum).map(({ name }) => name)).toEqual(["add"]);
-    await abortsAtRunTime(source, runnerOptions(), BIGINT_ABORT.sum);
+  it("(#8349) adds BigInts through the shared function, and rejects a BigInt with another primitive", async () => {
+    await agreesWithNode(
+      `${ADD}var one = BigInt("1"), wide = BigInt("18446744073709551615"), out = "";\n` +
+        `var holder = { valueOf: function () { return one; } };\n` +
+        `[[one, wide], [wide, wide], [one, "s"], ["s", wide], [holder, one], [one, 2], [true, one], [one, null], [1, 2]]` +
+        `.forEach(function (p) { try { var v = add(p[0], p[1]); out += typeof v + v; } catch (e) { out += e.name; } });\n` +
+        `var twice = add(add(one, one), one) === BigInt("3"); out += twice;`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
   });
 
-  it("a program with a `Symbol` of its own refuses in the converting function", async () => {
-    expect(await abortBodies(`var Symbol = 3;\n${ADD}if (Symbol !== 3) throw 1;`, runnerOptions())).toEqual([
-      expect.stringMatching(/^add: .*ToPrimitive of an object in a program that names 'Symbol'/),
-    ]);
+  it("converts objects in a program with a `Symbol` of its own (#8880)", async () => {
+    await agreesWithNode(
+      `${ADD}var out = (function (Symbol) { return add({}, Symbol) + add(Symbol, [1]); })(3);`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
   });
 });

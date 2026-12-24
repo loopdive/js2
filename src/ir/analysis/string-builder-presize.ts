@@ -3,10 +3,10 @@
  * #1761 / (#7291) The presize analysis of a `let s = ""; for (…) s += …`
  * builder, shared by legacy's #1210 rewrite and the IR builder lowering.
  */
-import { directlyWrittenIdentifier } from "../../shared/binding-writes.js";
+import { directlyWrittenIdentifier, incrementedByOne } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { readEnv } from "../../env.js";
-import { isFunctionScopeBoundary } from "./ast-scope.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /**
  * #1761 — presize info for a string-builder whose final length is provably a
@@ -31,8 +31,8 @@ export interface StringBuilderPresizeInfo {
  *
  * Preconditions (all required; any failure → no presize, keep doubling buffer):
  *   1. The loop is `for (let i = INIT; i < BOUND; i++)` with INIT a constant
- *      and the step a `i++` / `i += 1` over the same counter. (`<=` is
- *      rejected here for simplicity — it changes the trip count by one.)
+ *      and a step of one over the same counter. (`<=` is rejected here for
+ *      simplicity — it changes the trip count by one.)
  *   2. INIT === 0. (A non-zero start would make the count `BOUND - INIT`; we
  *      keep the common case and bail otherwise.)
  *   3. Nothing but the loop's own `i++` writes the counter, and BOUND is
@@ -81,8 +81,9 @@ export function planStringBuilderPresize(
   if (checker.getSymbolAtLocation(loop.condition.left) !== counterSym) return null;
   const boundExpr = loop.condition.right;
 
-  // (1) incrementor `i++` / `++i` / `i += 1`.
-  if (!isUnitIncrementOf(checker, loop.incrementor, counterSym)) return null;
+  // (1) the step is one.
+  const counted = incrementedByOne(loop.incrementor);
+  if (!counted || checker.getSymbolAtLocation(counted) !== counterSym) return null;
 
   // (3) the counter and BOUND are invariant.
   if (hasUnmodelledWriter(loop) || isWrittenDuringLoop(checker, counterSym, loop, loop.statement)) return null;
@@ -101,21 +102,6 @@ export function planStringBuilderPresize(
 function writes(checker: ts.TypeChecker, node: ts.Node, symbol: ts.Symbol): boolean {
   const target = directlyWrittenIdentifier(node);
   return target !== undefined && checker.getSymbolAtLocation(target) === symbol;
-}
-
-/** True if `incr` is `i++`, `++i`, or `i += 1` for the counter symbol. */
-function isUnitIncrementOf(checker: ts.TypeChecker, incr: ts.Expression, counterSym: ts.Symbol): boolean {
-  if (ts.isPostfixUnaryExpression(incr) || ts.isPrefixUnaryExpression(incr)) {
-    if (incr.operator !== ts.SyntaxKind.PlusPlusToken) return false;
-    if (!ts.isIdentifier(incr.operand)) return false;
-    return checker.getSymbolAtLocation(incr.operand) === counterSym;
-  }
-  if (ts.isBinaryExpression(incr) && incr.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken) {
-    if (!ts.isIdentifier(incr.left)) return false;
-    if (checker.getSymbolAtLocation(incr.left) !== counterSym) return false;
-    return ts.isNumericLiteral(incr.right) && Number(incr.right.text) === 1;
-  }
-  return false;
 }
 
 /**

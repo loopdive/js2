@@ -63,15 +63,18 @@ const RAW_BASE = (repo) => `https://raw.githubusercontent.com/${repo}/main`;
 // before a second missed promotion (~72 h). A breach means no green full run
 // promoted for two days: the landing-page numbers and the legacy baseline are
 // that old, and the lead dispatches `full_run=true` after fixing what failed.
-// The relevant-commit count is still reported, but no longer decides.
+// The relevant-commit count is reported; it decides only when it is zero (floorAge).
 export const DEFAULT_MAX_FLOOR_AGE_HOURS = 48;
 
-/** Age of a floor and whether it breaches; null when its timestamp is unusable (never a false breach). */
-export function floorAge(generatedAt, nowMs, maxAgeHours) {
+/**
+ * Age of a floor and whether it breaches; null when its timestamp is unusable (never a false breach).
+ * With no test262-relevant commit behind it no age breaches: the daily run skips itself then (#9060).
+ */
+export function floorAge(generatedAt, nowMs, maxAgeHours, relevantBehind) {
   const t = typeof generatedAt === "string" ? Date.parse(generatedAt) : NaN;
   if (!Number.isFinite(t)) return null;
   const ageHours = (nowMs - t) / 3_600_000;
-  return { ageHours, breach: ageHours > maxAgeHours };
+  return { ageHours, breach: ageHours > maxAgeHours && relevantBehind > 0 };
 }
 
 function parseArgs(argv) {
@@ -217,6 +220,7 @@ export function countRelevantDrift(floorSha, ref, maxBehind, target = "any") {
 // set through BOTH implementations for every target).
 const EXACT_TEST262_PATHS = new Set([
   ".github/actions/setup-node-pnpm/action.yml",
+  ".github/workflows/test262-legacy-shards.yml",
   ".github/workflows/test262-sharded.yml",
   "package.json",
   "pnpm-lock.yaml",
@@ -326,7 +330,7 @@ async function main() {
       );
       continue;
     }
-    const age = floorAge(floor.generatedAt, nowMs, args.maxAgeHours);
+    const age = floorAge(floor.generatedAt, nowMs, args.maxAgeHours, drift.relevant);
     const isBreach = age?.breach === true;
     if (isBreach) breach = true;
     results.push({

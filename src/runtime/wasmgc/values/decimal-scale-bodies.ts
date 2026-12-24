@@ -1,7 +1,34 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { ArrayTypeDef } from "../../../wasm/model/module-records.js";
+
+/** The locals of a scanned decimal, `sign · mant · 10^(expSign·exp + intDrop − fracCount)`, with its text's span. */
+export interface ScannedDecimalLocals {
+  readonly data: number;
+  /** Where the digits start, after the sign; `end` is after the last character the scan took. */
+  readonly start: number;
+  readonly end: number;
+  readonly sign: number;
+  readonly mant: number;
+  readonly fracCount: number;
+  readonly intDrop: number;
+  readonly exp: number;
+  readonly expSign: number;
+  /** Scratch: i32, f64, and the f64 that receives the number. */
+  readonly texp: number;
+  readonly pow: number;
+  readonly result: number;
+}
+/** Leaves the number of a scanned decimal in its `result` local. */
+export type DecimalScale = (locals: ScannedDecimalLocals) => NeutralInstr[];
+
+/** The legacy backend's scale: one rounding of the mantissa and one with a rounded power, so not always correct. */
+export const scaleByPowerTable =
+  (resources: DecimalPowerResources): DecimalScale =>
+  (l) =>
+    buildApplyDecimalExp(resources, l.sign, l.mant, l.fracCount, l.intDrop, l.exp, l.expSign, l.texp, l.pow, l.result);
+
 export interface DecimalPowerResources {
   readonly arrayTypeIndex: number;
   readonly globalIndex: number;
@@ -12,13 +39,15 @@ export interface DecimalPowerResources {
  * table stops here and anything beyond is reached by the staged loop below.
  */
 export const POW10_TABLE_MAX = 308;
+/** (#8959) Steps past 10^±308 after which every mantissa below 2^63 is Infinity or zero. */
+const RESIDUE_STEPS = 64;
 export function buildDecimalPowerArrayType(): ArrayTypeDef {
   return { kind: "array", name: "Pow10TableF64", element: { kind: "f64" }, mutable: false };
 }
-export function buildDecimalPowerArrayInitializer(arrTypeIdx: number): Instr[] {
-  const init: Instr[] = [];
+export function buildDecimalPowerArrayInitializer(arrTypeIdx: number): NeutralInstr[] {
+  const init: NeutralInstr[] = [];
   for (let k = 0; k <= POW10_TABLE_MAX; k++) init.push({ op: "f64.const", value: Number(`1e${k}`) });
-  init.push({ op: "array.new_fixed", typeIdx: arrTypeIdx, length: POW10_TABLE_MAX + 1 });
+  init.push({ op: "sequence.new_fixed", type: arrTypeIdx, length: POW10_TABLE_MAX + 1 });
   return init;
 }
 /**
@@ -68,18 +97,18 @@ export function buildApplyDecimalExp(
   L_TEXP: number,
   L_POW: number,
   L_RESULT: number,
-): Instr[] {
+): NeutralInstr[] {
   const pow10GlobalIdx = powerResources.globalIndex;
   const pow10ArrTypeIdx = powerResources.arrayTypeIndex;
   /** `L_POW = 10^idxInstrs` — one table read, no arithmetic. */
-  const loadPow = (idxInstrs: Instr[]): Instr[] => [
+  const loadPow = (idxInstrs: NeutralInstr[]): NeutralInstr[] => [
     { op: "global.get", index: pow10GlobalIdx },
     ...idxInstrs,
-    { op: "array.get", typeIdx: pow10ArrTypeIdx },
+    { op: "sequence.get", type: pow10ArrTypeIdx },
     { op: "local.set", index: L_POW },
   ];
   /** `L_RESULT = (totalExp < 0) ? result / pow : result * pow` — ONE rounding. */
-  const applyPow: Instr[] = [
+  const applyPow: NeutralInstr[] = [
     { op: "local.get", index: L_TEXP },
     { op: "i32.const", value: 0 },
     { op: "i32.lt_s" },
@@ -173,6 +202,12 @@ export function buildApplyDecimalExp(
         { op: "local.get", index: L_EXP },
         { op: "i32.const", value: POW10_TABLE_MAX },
         { op: "i32.sub" },
+        { op: "local.tee", index: L_EXP },
+        { op: "i32.const", value: RESIDUE_STEPS },
+        { op: "local.get", index: L_EXP },
+        { op: "i32.const", value: RESIDUE_STEPS },
+        { op: "i32.lt_s" },
+        { op: "select" },
         { op: "local.set", index: L_EXP },
         ...emitApplyExpResult(L_TEXP, L_EXP, L_RESULT),
       ],
@@ -188,7 +223,7 @@ export function buildApplyDecimalExp(
  * territory. Stepping there is deliberate: it reaches subnormals and saturates
  * to ±Infinity gracefully, which a single overflowing power cannot.
  */
-function emitApplyExpResult(L_TEXP: number, L_COUNT: number, L_RESULT: number): Instr[] {
+function emitApplyExpResult(L_TEXP: number, L_COUNT: number, L_RESULT: number): NeutralInstr[] {
   return [
     {
       op: "block",

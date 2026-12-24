@@ -5,7 +5,7 @@ import { applyDefineSubstitutionsWithMap } from "../src/compiler/define-substitu
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
 import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
-import { ownTypedIrProgramInput } from "../src/ir/program/input.js";
+import { admitTypedIrProgramInput } from "../src/ir/program/input.js";
 import * as validation from "../src/ir/program/validation.js";
 import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { copyIrPreparationData } from "../src/ir/analysis/alloc-registry.js";
@@ -301,21 +301,17 @@ describe("requested source-map data/projection/codec contract", () => {
   });
   it("validates exact ordered catalog and every genuine nested instruction/terminator data site", () => {
     const f = fixture();
-    expect(f.catalog.sources.map((s) => s.mapName)).toEqual(["empty.ts", "entry.ts"]);
+    expect(f.catalog.sources.map((s) => s.mapName)).toEqual(["entry.ts", "empty.ts"]);
     expect(f.sites.length).toBeGreaterThan(4);
     expect(f.input.ir.functions[0]!.blocks[0]!.instrs.some((i) => i.kind === "if")).toBe(true);
     check(f.input);
-    const owned = ownTypedIrProgramInput(f.input).input;
-    expect(Reflect.get(owned, "sourceMap")).toEqual(f.catalog);
-    expect(owned).not.toBe(f.input);
+    expect(() => admitTypedIrProgramInput(f.input)).not.toThrow();
   });
-  it("copies an explicitly attached data catalog through typed ownership, prepare and codec", () => {
+  it("copies an explicitly attached data catalog through prepare and codec", () => {
     const f = fixture();
-    const owned = ownTypedIrProgramInput(f.input).input;
-    expect(Reflect.get(owned, "sourceMap")).toEqual(f.catalog);
-    expect(Reflect.get(owned, "sourceMap")).not.toBe(f.catalog);
     const program = prepare(f.input);
     expect(Reflect.get(program, "sourceMap")).toEqual(f.catalog);
+    expect(Reflect.get(program, "sourceMap")).not.toBe(f.catalog);
     const encoded = encodePreparedIrProgram(program);
     const decoded = decodePreparedIrProgram(encoded);
     expect(encodePreparedIrProgram(decoded)).toBe(encoded);
@@ -331,12 +327,12 @@ describe("requested source-map data/projection/codec contract", () => {
       if (fault === "undefined") Object.defineProperty(f.input, "sourceMap", { value: undefined });
       else if (fault === "schema") f.catalog.schema = "v9";
       else if (fault === "order") f.catalog.sources.reverse();
-      else if (fault === "duplicate") f.catalog.sources.push(f.catalog.sources[0]!);
-      else if (fault === "mapName") f.catalog.sources[1]!.mapName = "./entry.ts";
-      else if (fault === "sourceKey") f.catalog.sources[1]!.sourceKey = "other.ts";
-      else if (fault === "text") f.catalog.sources[1]!.projection.analyzedText += "x";
+      else if (fault === "duplicate") f.catalog.sources.push(f.catalog.sources[1]!);
+      else if (fault === "mapName") f.catalog.sources[0]!.mapName = "./entry.ts";
+      else if (fault === "sourceKey") f.catalog.sources[0]!.sourceKey = "other.ts";
+      else if (fault === "text") f.catalog.sources[0]!.projection.analyzedText += "x";
       else
-        f.catalog.sources[1]!.projection.stages.push({
+        f.catalog.sources[0]!.projection.stages.push({
           producer: "define",
           inputText: "x",
           outputText: "y",
@@ -380,7 +376,7 @@ describe("requested source-map data/projection/codec contract", () => {
   );
   it("projects exact points through a genuine literal deletion stage (explicit data fixture)", () => {
     const f = fixture();
-    const row = f.catalog.sources[1]!;
+    const row = f.catalog.sources[0]!;
     const analyzed = row.projection.analyzedText;
     row.projection.originalText = "ab" + analyzed;
     row.projection.stages.push({
@@ -506,7 +502,7 @@ describe("requested source-map data foreign-array contracts", () => {
     const proto = Object.create(Array.prototype);
     if (fault === "catalogForeignArray") Object.setPrototypeOf(f.catalog.sources, proto);
     else if (fault === "catalogEntries" || fault === "catalogEntriesGetter") {
-      f.catalog.sources[0]!.mapName = "malformed-hidden-map-name";
+      f.catalog.sources[1]!.mapName = "malformed-hidden-map-name";
       if (fault === "catalogEntriesGetter")
         Object.defineProperty(proto, "entries", {
           get() {
@@ -517,20 +513,20 @@ describe("requested source-map data foreign-array contracts", () => {
       else Object.defineProperty(proto, "entries", { value: empty });
       Object.setPrototypeOf(f.catalog.sources, proto);
     } else if (fault === "stagesIterator") {
-      f.catalog.sources[1]!.projection.stages.push({
+      f.catalog.sources[0]!.projection.stages.push({
         producer: "foreign",
         inputText: "unrelated",
         outputText: "unrelated",
         edits: [],
       });
       Object.defineProperty(proto, Symbol.iterator, { value: empty });
-      Object.setPrototypeOf(f.catalog.sources[1]!.projection.stages, proto);
+      Object.setPrototypeOf(f.catalog.sources[0]!.projection.stages, proto);
     } else if (fault === "editsIterator") {
-      const text = f.catalog.sources[1]!.projection.analyzedText;
+      const text = f.catalog.sources[0]!.projection.analyzedText;
       const edits = [{ input: { start: 0, end: 1 }, removed: "wrong", inserted: "wrong", kind: "replacement" }];
       Object.defineProperty(proto, Symbol.iterator, { value: empty });
       Object.setPrototypeOf(edits, proto);
-      f.catalog.sources[1]!.projection.stages.push({ producer: "define", inputText: text, outputText: text, edits });
+      f.catalog.sources[0]!.projection.stages.push({ producer: "define", inputText: text, outputText: text, edits });
     } else {
       const site = dataSite(f.sites[0]!);
       const points = [copyIrPreparationData(site.origin.point)];

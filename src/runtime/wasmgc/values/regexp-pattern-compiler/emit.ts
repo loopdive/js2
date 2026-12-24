@@ -93,9 +93,10 @@ import { isAsciiLetter, unsafeForFold } from "./core.js";
 
 const emit = (E: RxEnv, op: number, a: X = c(0), b: X = c(0)): X => call(E.fn.emit, ST, c(op), a, b);
 const emitV = (E: RxEnv, op: number, a: X = c(0), b: X = c(0)): X => drop(emit(E, op, a, b));
-const progSlot = (pc: X, slot: number): X => add(mul(pc, c(3)), c(slot));
-const patch = (E: RxEnv, pc: X, slot: number, value: X): X => as(E, sg(E, F_PROG), progSlot(pc, slot), value);
-const progGet = (E: RxEnv, pc: X, slot: number): X => ag(E, sg(E, F_PROG), progSlot(pc, slot));
+const progOperand = (pc: X, slot: X): X => add(mul(pc, c(3)), slot);
+const patchAt = (E: RxEnv, pc: X, slot: X, value: X): X => as(E, sg(E, F_PROG), progOperand(pc, slot), value);
+const patch = (E: RxEnv, pc: X, slot: number, value: X): X => patchAt(E, pc, c(slot), value);
+const progGet = (E: RxEnv, pc: X, slot: number): X => ag(E, sg(E, F_PROG), progOperand(pc, c(slot)));
 /** Snapshot of the emitter's i/s/m/reversed state as one i32. */
 const snapshot = (E: RxEnv): X =>
   or(or(sg(E, F_CI), shl(sg(E, F_DOTALL), c(1))), or(shl(sg(E, F_MULTI), c(2)), shl(sg(E, F_REV), c(3))));
@@ -126,6 +127,10 @@ function defineEmitNode(E: RxEnv): void {
     const SAVED = L.add("saved");
     const CHILD = nf(E, get(N), N_CHILD);
     const on = (kind: number, body: X): X => if_(eq(get(K), c(kind)), [...body, ...ret()]);
+    const save = (end: X): X => [
+      ...emitV(E, ReOp.SAVE, add(mul(get(A), c(2)), end)),
+      ...if_(nf(E, get(N), N_B), emitV(E, ReOp.SAVE, add(mul(nf(E, get(N), N_B), c(2)), end))),
+    ];
     return [
       ...set(K, nf(E, get(N), 0)),
       ...set(A, nf(E, get(N), N_A)),
@@ -152,11 +157,8 @@ function defineEmitNode(E: RxEnv): void {
       ]),
       ...on(K_BOL, emitV(E, ReOp.BOL, sg(E, F_MULTI))),
       ...on(K_EOL, emitV(E, ReOp.EOL, sg(E, F_MULTI))),
-      // u+i word characters and backreference folding need Canonicalize.
-      ...on(K_WB, [
-        ...if_(allOf(sg(E, F_UMODE), sg(E, F_CI)), bail(E, ERR_UNSUPPORTED)),
-        ...emitV(E, ReOp.WBOUND, get(A)),
-      ]),
+      ...on(K_WB, if_(lt(CHILD, c(0)), emitV(E, ReOp.WBOUND, get(A)), call(fn.emitNode, ST, CHILD))),
+      // Backreference folding under u+i needs Canonicalize.
       ...on(K_BACKREF, [
         ...if_(allOf(sg(E, F_UMODE), sg(E, F_CI)), bail(E, ERR_UNSUPPORTED)),
         ...emitV(E, ReOp.BACKREF, get(A), sg(E, F_CI)),
@@ -187,14 +189,15 @@ function defineEmitNode(E: RxEnv): void {
       ...on(K_ALT, call(fn.emitAlt, ST, get(N))),
       ...on(K_STAR, call(fn.emitStar, ST, CHILD, get(A))),
       ...on(K_PLUS, call(fn.emitPlus, ST, CHILD, get(A))),
-      ...on(K_OPT, call(fn.emitOpt, ST, CHILD, get(A))),
+      ...on(K_OPT, call(fn.emitOpt, ST, CHILD, get(A), c(1), c(0))),
       ...on(K_REP, call(fn.emitRep, ST, get(N))),
       ...on(K_GROUP, [
         // Reversed (lookbehind) bodies record the END slot first so capture
         // spans stay [left, right] while matching right-to-left.
-        ...emitV(E, ReOp.SAVE, add(mul(get(A), c(2)), sg(E, F_REV))),
+        // (#8847) A group of a repeated name writes the name's alias beside its own capture.
+        ...save(sg(E, F_REV)),
         ...call(fn.emitNode, ST, CHILD),
-        ...emitV(E, ReOp.SAVE, add(mul(get(A), c(2)), eqz(sg(E, F_REV)))),
+        ...save(eqz(sg(E, F_REV))),
       ]),
     ];
   });
@@ -308,18 +311,41 @@ function defineLoops(E: RxEnv): void {
     ];
   });
 
-  // SPLIT body,exit ; body ; exit   (lazy swaps the targets)
-  defineRxFn(E, "emitOpt", [I32, I32], [], (L) => {
+  // emitOpt(st, body, greedy, count, follows): `count` optional iterations, as compile.ts's `compileOptional`: each
+  // SAVE? g ; SPLIT body,end ; CLEAR? ; body ; PROGRESS? g (lazy swaps the targets). The SPLITs' exits are chained
+  // through their operand until the end is known.
+  defineRxFn(E, "emitOpt", [I32, I32, I32, I32], [], (L) => {
+    const [CHILD, GREEDY, COUNT, FOLLOWS] = [1, 2, 3, 4];
+    const NULLABLE = L.add("nullable");
+    const GUARD = L.add("guard");
     const SPLIT = L.add("split");
-    const BODY = L.add("body");
+    const SPLITS = L.add("splits");
     const EXIT = L.add("exit");
     return [
-      ...set(SPLIT, emit(E, ReOp.SPLIT)),
-      ...set(BODY, sg(E, F_PC)),
-      ...call(fn.emitNode, ST, get(1)),
-      ...set(EXIT, sg(E, F_PC)),
-      ...patch(E, get(SPLIT), 1, sel(I32, get(2), get(BODY), get(EXIT))),
-      ...patch(E, get(SPLIT), 2, sel(I32, get(2), get(EXIT), get(BODY))),
+      ...set(NULLABLE, call(fn.canEmpty, ST, get(CHILD))),
+      ...set(SPLITS, c(-1)),
+      // The operand of a SPLIT that holds its exit.
+      ...set(EXIT, sel(I32, get(GREEDY), c(2), c(1))),
+      ...whileLoop("iterations", get(COUNT), [
+        ...if_(get(NULLABLE), [
+          ...set(GUARD, add(sg(E, F_SBASE), sg(E, F_NSCR))),
+          ...ss(E, F_NSCR, add(sg(E, F_NSCR), c(1))),
+          ...emitV(E, ReOp.SAVE, get(GUARD)),
+        ]),
+        ...set(SPLIT, emit(E, ReOp.SPLIT, get(SPLITS), get(SPLITS))),
+        ...patchAt(E, get(SPLIT), sub(c(3), get(EXIT)), sg(E, F_PC)),
+        ...set(SPLITS, get(SPLIT)),
+        ...if_(get(FOLLOWS), call(fn.emitClear, ST, get(CHILD))),
+        ...call(fn.emitNode, ST, get(CHILD)),
+        ...if_(get(NULLABLE), emitV(E, ReOp.PROGRESS, get(GUARD))),
+        ...set(FOLLOWS, c(1)),
+        ...inc(COUNT, -1),
+      ]),
+      ...whileLoop("patch", ge(get(SPLITS), c(0)), [
+        ...set(SPLIT, ag(E, sg(E, F_PROG), progOperand(get(SPLITS), get(EXIT)))),
+        ...patchAt(E, get(SPLITS), get(EXIT), sg(E, F_PC)),
+        ...set(SPLITS, get(SPLIT)),
+      ]),
     ];
   });
 
@@ -336,13 +362,18 @@ function defineLoops(E: RxEnv): void {
       ...set(MAX, nf(E, get(1), N_B)),
       ...set(GREEDY, nf(E, get(1), N_C)),
       ...set(CHILD, nf(E, get(1), N_CHILD)),
-      ...whileLoop("mandatory", lt(get(I), get(MIN)), [...call(fn.emitNode, ST, get(CHILD)), ...inc(I)]),
+      // (#8847) Every iteration after the first starts with the body's captures cleared.
+      ...whileLoop("mandatory", lt(get(I), get(MIN)), [
+        ...if_(get(I), call(fn.emitClear, ST, get(CHILD))),
+        ...call(fn.emitNode, ST, get(CHILD)),
+        ...inc(I),
+      ]),
       ...if_(lt(get(MAX), c(0)), [...call(fn.emitStar, ST, get(CHILD), get(GREEDY)), ...ret()]),
-      ...whileLoop("optional", lt(get(I), get(MAX)), [...call(fn.emitOpt, ST, get(CHILD), get(GREEDY)), ...inc(I)]),
+      ...call(fn.emitOpt, ST, get(CHILD), get(GREEDY), sub(get(MAX), get(MIN)), get(MIN)),
     ];
   });
 
-  // emitClear(st, body): CLEAR over the body's capture-group slot span.
+  // emitClear(st, body): CLEAR over the body's capture-group slot span, after capVisit cleared its names' aliases.
   defineRxFn(E, "emitClear", [I32], [], () => [
     ...ss(E, F_T0, c(0x7fffffff)),
     ...ss(E, F_T1, c(-1)),
@@ -392,7 +423,8 @@ function defineAnalyses(E: RxEnv): void {
   });
 
   // capVisit(st, node): fold the node's capture indices into T0 (min) / T1
-  // (max). Lookaround bodies are separate sub-programs — not descended.
+  // (max), and CLEAR the alias of each group that has one (#8847). What a
+  // lookaround captured stays set after it, so its groups count too.
   defineRxFn(E, "capVisit", [I32], [], (L) => {
     const K = L.add("k");
     const N = L.add("n");
@@ -403,6 +435,8 @@ function defineAnalyses(E: RxEnv): void {
         ...set(A, nf(E, get(1), N_A)),
         ...if_(lt(get(A), sg(E, F_T0)), ss(E, F_T0, get(A))),
         ...if_(gt(get(A), sg(E, F_T1)), ss(E, F_T1, get(A))),
+        ...set(A, mul(nf(E, get(1), N_B), c(2))),
+        ...if_(get(A), emitV(E, ReOp.CLEAR, get(A), add(get(A), c(1)))),
       ]),
       ...if_(or(eq(get(K), c(K_CAT)), eq(get(K), c(K_ALT))), [
         ...set(N, nf(E, get(1), N_CHILD)),
@@ -417,6 +451,7 @@ function defineAnalyses(E: RxEnv): void {
           eq(get(K), c(K_OPT)),
           eq(get(K), c(K_MOD)),
           eq(get(K), c(K_REP)),
+          eq(get(K), c(K_LOOK)),
         ),
         call(fn.capVisit, ST, nf(E, get(1), N_CHILD)),
       ),

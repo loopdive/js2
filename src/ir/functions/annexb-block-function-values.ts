@@ -18,12 +18,12 @@
  *
  * Refused by name here: a function the dynamic closure route does not take (typed, defaulted or rest parameters), a
  * built-in global's name (the global object already has the property, whose value a read before the block sees), a
- * name whose existing script binding has no dynamic home, duplicate declarations in strict code, a generator or
- * async function, a re-entered block whose binding is observable across entries, and a checker-bound read the var
- * binding does not cover.
+ * name whose existing script binding has no dynamic home, duplicate declarations in strict code, a re-entered
+ * block whose binding is observable across entries, and a checker-bound read the var binding does not cover.
  */
 import { ts } from "../../ts-api.js";
 import { isStrictContext } from "../../shared/is-strict-function.js";
+import { opensVarScope } from "../../shared/var-scopes.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { irModuleGlobalBindingId } from "../abi-bindings.js";
@@ -107,8 +107,6 @@ function refuseUnmodelled(
   for (const entry of functions) {
     const { declaration, scope } = entry;
     const name = declaration.name.text;
-    if (declaration.asteriskToken || ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async)
-      refuse(name, "is a generator or async function");
     if (
       ts.findAncestor(declaration.parent, (node) => ts.isIterationStatement(node, false)) &&
       needsPerEntryBlockHome(entry)
@@ -291,7 +289,7 @@ function blockHomeName(name: string, index: number): string {
 function boundInEnclosingFunction(node: ts.Identifier): boolean {
   for (let scope = node.parent; !ts.isSourceFile(scope); scope = scope.parent) {
     if (
-      ts.isFunctionLike(scope) &&
+      opensVarScope(scope) &&
       (scopeBindsName(scope, node.text) ||
         annexBBlockFunctions(scope).some((entry) => entry.declaration.name.text === node.text))
     )
@@ -301,7 +299,7 @@ function boundInEnclosingFunction(node: ts.Identifier): boolean {
 }
 
 /**
- * The homes of the program's block functions, when it has any (its only source is a script), after refusing the
+ * The homes of the program's block functions, when it has any (its only own source is a script), after refusing the
  * unmodelled ones. The caller owns the refusals' diagnostics (the script's module-init).
  */
 export function scriptBlockFunctionHomes(
@@ -317,17 +315,18 @@ export function scriptBlockFunctionHomes(
   globals: ReadonlyMap<ts.Declaration, FunctionValueGlobal>,
 ): BlockFunctionHomes | undefined {
   const { blockFunctions } = contracts;
+  const source = sourceFiles[0]!;
   // A script binding's home by its name: a script `var`'s, or F1b's for a top-level function.
   const existing = (name: string) =>
     [...globals].find(
       ([declaration]) =>
+        declaration.getSourceFile() === source &&
         (ts.isVariableDeclaration(declaration) || ts.isFunctionDeclaration(declaration)) &&
         declaration.name !== undefined &&
         ts.isIdentifier(declaration.name) &&
         declaration.name.text === name,
     )?.[1];
   if (blockFunctions.length === 0) return undefined;
-  const source = sourceFiles[0]!;
   refuseUnmodelled(
     checker,
     source,
@@ -342,7 +341,11 @@ export function scriptBlockFunctionHomes(
     blockFunctions,
     identity.sourceIdBySourceFile.get(source)!,
     identity.moduleInitUnitIdBySourceFile.get(source)!,
-    blockFunctionFirstOrdinal(source, contracts.declarationValues, "with-for-in-of-heads"),
+    blockFunctionFirstOrdinal(
+      source,
+      contracts.declarationValues.filter((value) => value.getSourceFile() === source),
+      "with-for-in-of-heads",
+    ),
     existing,
     (declaration) => contracts.scriptVarProperties?.owns(declaration) === true,
   );

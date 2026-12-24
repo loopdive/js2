@@ -172,7 +172,6 @@ describe("explicit standalone source-preparation forwarding", () => {
     const capturedFunction = captured.ir.functions.find((candidate) => candidate.unitId === fn.unitId)!;
     requireNumberBoundary(capturedFunction);
     expect(captured.ir).toEqual(source.ir);
-    expect(captured.ir).not.toBe(source.ir);
     expect(captured.inventory).toEqual(source.inventory);
     expect(Object.hasOwn(captured, "nativeStringValueProjection")).toBe(false);
     expect(Object.hasOwn(captured, "stringNumericCoercion")).toBe(false);
@@ -209,7 +208,7 @@ describe("explicit standalone source-preparation forwarding", () => {
     { backend: "wasmgc", target: "host" },
     { backend: "wasmgc", target: "wasi" },
     { backend: "wasmgc", target: "strict-no-host" },
-    { backend: "linear", target: "standalone" },
+    { backend: "linear", target: "host" },
   ];
   it.each(incompatiblePolicies)("rejects source policy $backend:$target before source planning", (policy) => {
     let reads = 0;
@@ -246,7 +245,7 @@ describe("explicit standalone source-preparation forwarding", () => {
               throw new Error("lowering must not start for any conflicting runtime projection");
             },
           }),
-        "cannot request a runtime projection outside wasmgc:standalone",
+        "cannot request a runtime projection outside the standalone target",
       );
       expect(reads).toBe(0);
     }

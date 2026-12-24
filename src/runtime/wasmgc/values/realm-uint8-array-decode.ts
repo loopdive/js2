@@ -9,7 +9,8 @@
  * A decoding keeps the specification's order, which a maximum length and an error both observe: bytes are written
  * chunk by chunk, so those before an error stay written, and [[Read]] moves only past a whole chunk.
  */
-import type { Instr } from "../../../wasm/model/instructions.js";
+
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { LAST_CHUNK_HANDLINGS, type LastChunkHandling } from "../../../shared/contracts/uint8-array-text.js";
 import {
   f64Const as f64,
@@ -24,7 +25,7 @@ import {
   shifted,
   whileLoopInstrs,
 } from "./emit-idioms.js";
-import { carrierLocal, carrierOf, slotOf, type Definition } from "./realm-buffer-bodies.js";
+import { carrierLocal, carrierOf, slotOf, viewLength, type Definition } from "./realm-buffer-bodies.js";
 import {
   ALPHABET,
   PAD,
@@ -60,28 +61,31 @@ type DecodingLocals = ReturnType<typeof decodingLocals>["at"];
 interface Decoding {
   readonly L: DecodingLocals;
   /** The maximum length (an i32), read once. */
-  readonly limit: Instr[];
+  readonly limit: NeutralInstr[];
   /** The store of the byte `byte` pushes at the index `written`. */
-  readonly store: (byte: Instr[]) => Instr[];
+  readonly store: (byte: NeutralInstr[]) => NeutralInstr[];
   /** The answers of a decoding that ends without an error, and with the SyntaxError: each returns. */
-  readonly ended: Instr[];
-  readonly failed: Instr[];
+  readonly ended: NeutralInstr[];
+  readonly failed: NeutralInstr[];
 }
 
 /** The code unit at the i32 `index` pushes. */
-const unitAt = (d: Uint8ArrayTextOperands, L: DecodingLocals, index: Instr[]): Instr[] => [
+const unitAt = (d: Uint8ArrayTextOperands, L: DecodingLocals, index: NeutralInstr[]): NeutralInstr[] => [
   get(L.flat),
-  { op: "struct.get", typeIdx: d.strings.nativeStrTypeIdx, fieldIdx: 2 },
+  { op: "record.get", type: d.strings.nativeStrTypeIdx, field: 2 },
   get(L.flat),
-  { op: "struct.get", typeIdx: d.strings.nativeStrTypeIdx, fieldIdx: 1 },
+  { op: "record.get", type: d.strings.nativeStrTypeIdx, field: 1 },
   ...index,
   { op: "i32.add" },
-  { op: "array.get_u", typeIdx: d.strings.nativeStrDataTypeIdx },
+  { op: "sequence.get_unsigned", type: d.strings.nativeStrDataTypeIdx },
 ];
-const emit = ({ L, store }: Decoding, byte: Instr[]): Instr[] => [...store(byte), ...increment(L.written)];
+const emit = ({ L, store }: Decoding, byte: NeutralInstr[]): NeutralInstr[] => [
+  ...store(byte),
+  ...increment(L.written),
+];
 
 /** FromHex (§23.3.6) from step 4: an odd length is the error before any byte, then two digits a byte. */
-function hexDecoding(d: Uint8ArrayTextOperands, decoding: Decoding): Instr[] {
+function hexDecoding(d: Uint8ArrayTextOperands, decoding: Decoding): NeutralInstr[] {
   const { L, ended, failed } = decoding;
   return [
     get(L.length),
@@ -118,7 +122,7 @@ function hexDecoding(d: Uint8ArrayTextOperands, decoding: Decoding): Instr[] {
 }
 
 /** SkipAsciiWhitespace (§23.3.4.2) of `index`: past each TAB, LF, FF, CR and SPACE. */
-const skipWhitespace = (d: Uint8ArrayTextOperands, L: DecodingLocals): Instr[] =>
+const skipWhitespace = (d: Uint8ArrayTextOperands, L: DecodingLocals): NeutralInstr[] =>
   whileLoopInstrs([
     get(L.index),
     get(L.length),
@@ -144,9 +148,9 @@ const skipWhitespace = (d: Uint8ArrayTextOperands, L: DecodingLocals): Instr[] =
  * DecodeBase64Chunk (§23.3.4.1) of a chunk of two or three characters: one or two bytes, the chunk's bits above its
  * last character's unused ones, which `strict` requires to be zero.
  */
-function partialChunk(decoding: Decoding, strict: boolean): Instr[] {
+function partialChunk(decoding: Decoding, strict: boolean): NeutralInstr[] {
   const { L, failed } = decoding;
-  const bytes = (unused: number, count: number): Instr[] => [
+  const bytes = (unused: number, count: number): NeutralInstr[] => [
     ...(strict ? [...shifted(L.chunk, 0, (1 << unused) - 1), ifEmpty(failed)] : []),
     ...Array.from({ length: count }, (_, at) =>
       emit(decoding, shifted(L.chunk, unused + 8 * (count - 1 - at), 255)),
@@ -156,12 +160,12 @@ function partialChunk(decoding: Decoding, strict: boolean): Instr[] {
 }
 
 /** FromBase64 (§23.3.4) from step 3. */
-function base64Decoding(d: Uint8ArrayTextOperands, decoding: Decoding): Instr[] {
+function base64Decoding(d: Uint8ArrayTextOperands, decoding: Decoding): NeutralInstr[] {
   const { L, ended, failed } = decoding;
-  const is = (name: LastChunkHandling): Instr[] => equals(LAST_CHUNK, handling(name));
-  const atEnd: Instr[] = [get(L.index), get(L.length), { op: "i32.eq" }];
-  const wholeRead: Instr[] = [get(L.length), set(L.read), ...ended];
-  const remainingIs = (bytes: number, chunkLength: number): Instr[] => [
+  const is = (name: LastChunkHandling): NeutralInstr[] => equals(LAST_CHUNK, handling(name));
+  const atEnd: NeutralInstr[] = [get(L.index), get(L.length), { op: "i32.eq" }];
+  const wholeRead: NeutralInstr[] = [get(L.length), set(L.read), ...ended];
+  const remainingIs = (bytes: number, chunkLength: number): NeutralInstr[] => [
     get(L.limit),
     get(L.written),
     { op: "i32.sub" },
@@ -171,7 +175,7 @@ function base64Decoding(d: Uint8ArrayTextOperands, decoding: Decoding): Instr[] 
     { op: "i32.and" },
   ];
   /** Step 10.b: the string ends inside a chunk, which only `loose` decodes, or after a whole one. */
-  const end: Instr[] = [
+  const end: NeutralInstr[] = [
     get(L.chunkLength),
     ifEmpty([
       ...is("stop-before-partial"),
@@ -185,7 +189,7 @@ function base64Decoding(d: Uint8ArrayTextOperands, decoding: Decoding): Instr[] 
     ...wholeRead,
   ];
   /** Step 10.e: padding ends the string, after a chunk of two or three characters and nothing but whitespace. */
-  const padding: Instr[] = [
+  const padding: NeutralInstr[] = [
     get(L.chunkLength),
     i32(2),
     { op: "i32.lt_u" },
@@ -261,19 +265,19 @@ function decodingBody(
   d: Uint8ArrayTextOperands,
   table: ReturnType<typeof decodingLocals>,
   decoding: Decoding,
-  before: Instr[] = [],
+  before: NeutralInstr[] = [],
 ): Definition {
   const L = table.at;
   return {
     locals: table.locals,
     body: [
       get(TEXT),
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: d.strings.anyStrTypeIdx },
+      { op: "value.to_object" },
+      { op: "object.as", type: d.strings.anyStrTypeIdx },
       { op: "call", funcIdx: d.strings.flatten },
       set(L.flat),
       get(L.flat),
-      { op: "struct.get", typeIdx: d.strings.nativeStrTypeIdx, fieldIdx: 0 },
+      { op: "record.get", type: d.strings.nativeStrTypeIdx, field: 0 },
       set(L.length),
       ...before,
       ...decoding.limit,
@@ -309,13 +313,13 @@ export function buildUint8ArrayDecodedLengthDefinition(d: Uint8ArrayTextOperands
 export function buildUint8ArrayDecodeDefinition(d: Uint8ArrayTextOperands): Definition {
   const table = decodingLocals(d);
   const L = table.at;
-  const read: Instr[] = [get(L.read), { op: "f64.convert_i32_u" }, { op: "return" }];
+  const read: NeutralInstr[] = [get(L.read), { op: "f64.convert_i32_u" }, { op: "return" }];
   return decodingBody(
     d,
     table,
     {
       L,
-      limit: [get(L.view), slotOf(d, "byteLength")],
+      limit: viewLength(d, [get(L.view)]),
       store: (byte) => [
         get(L.view),
         slotOf(d, "data"),
@@ -324,7 +328,7 @@ export function buildUint8ArrayDecodeDefinition(d: Uint8ArrayTextOperands): Defi
         get(L.written),
         { op: "i32.add" },
         ...byte,
-        { op: "array.set", typeIdx: d.bytesTypeIdx },
+        { op: "sequence.set", type: d.bytesTypeIdx },
       ],
       ended: read,
       failed: read,

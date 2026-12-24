@@ -11,16 +11,19 @@ import {
   OBJECT_FAMILY_ROOT_KEYS,
   OBJECT_PROTOTYPE_ID,
   objectPrototypeMethodId,
-  WRAPPER_OF_PRIMITIVE,
-  FAMILY_PRIMITIVES,
+  OBJECT_OF_PRIMITIVE,
   isFamilyPrimitive,
   primitivePrototypeMethod,
   realmStringKeys,
 } from "./builtin-prototype-keys.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
-import { realmCall } from "./dynamic-realm-calls.js";
+import { objectOperation } from "./dynamic-object-operations.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { realmCall, TO_OBJECT, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { symbolDescription } from "./dynamic-symbol.js";
-import { article, type CarrierKind } from "./dynamic-value-kinds.js";
+import { holdsObject } from "./dynamic-value-chains.js";
+import { article, MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
+import { CARRIER } from "./dynamic-value-types.js";
 
 /** The run-time abort with its (#7486) reason, the access's unread answer into `result`. */
 export type Abort = (reason: string, result: IrValueId) => IrInstr[];
@@ -30,11 +33,8 @@ type PrimitiveBases = Pick<MemberAccessBuilders, "objects" | "root">;
 
 /** (#7561) The wrapper prototype a primitive of `kind` reads through, where the program can obtain it. */
 export function heldPrototype(b: Pick<PrimitiveBases, "objects">, kind: CarrierKind): string | undefined {
-  const wrapper = WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE];
-  if (wrapper !== undefined) return b.objects.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
-  return isFamilyPrimitive(kind) && b.objects.familyPrototypes.has(kind)
-    ? FAMILY_PRIMITIVES[kind].prototype
-    : undefined;
+  const wrapper = OBJECT_OF_PRIMITIVE[kind as keyof typeof OBJECT_OF_PRIMITIVE];
+  return b.objects.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
 }
 
 /**
@@ -72,8 +72,11 @@ interface PropertyGet {
   readonly prototype?: string;
 }
 
-/** An own property shadows a root accessor. Only [[Get]] invokes a user-defined getter. */
-export function readOwnBeforeAccessor(
+/**
+ * A [[Get]] of `key` for `recv`'s own property, which shadows an inherited one the realm lacks (`Object.prototype`'s
+ * accessor, (#8812) `Function.prototype`'s `valueOf`); `missing` without one. [[Get]] invokes a user-defined getter.
+ */
+export function readOwnBeforeInherited(
   b: MemberAccessBuilders,
   recv: IrValueId,
   key: IrValueId,
@@ -128,5 +131,34 @@ export function primitiveRead(b: MemberAccessBuilders, instr: IrInstr, access: P
   return [
     ...b.realmIntrinsic(prototype, base),
     ...objectRead(b, { ...access, base, prototype }, r, (why, s) => b.abort(instr, why, s)),
+  ];
+}
+
+/**
+ * GetV (§7.3.2) of the property `name`, whose key is `key`, on `value`: an object, or one of the kinds `primitives`,
+ * which reads through its realm object ({@link primitiveRead}); `undefined` and `null` are a TypeError.
+ */
+export function getV(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  { key, name }: { readonly key: IrValueId; readonly name: string },
+  primitives: readonly CarrierKind[],
+  result: IrValueId,
+): IrInstr[] {
+  const object = holdsObject(b, instr, value);
+  const primitive = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
+    MEMBER_ACCESS_ARM[kind] === "type-error"
+      ? typeErrorAnswer(b, instr, TO_OBJECT, r)
+      : primitiveRead(b.memberAccess, instr, { recv: value, key, kind, name }, r);
+  return [
+    ...object.instrs,
+    b.branch(
+      object.cond,
+      (r) => [objectOperation(b, "get", [value, key, value], r)],
+      (r) => b.kindChain(instr, value, r, primitive, primitives, CARRIER),
+      result,
+      CARRIER,
+    ),
   ];
 }

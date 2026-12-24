@@ -4,15 +4,18 @@
 // descriptor, as Deno's and Node's primordials read them. Members the engine beside the test may lack are left out on
 // both sides (`NEWER`); the catalog check compares the rows themselves.
 import { afterEach, expect, it, vi } from "vitest";
-import { completeRow } from "../src/runtime/contracts/native-realm-catalog.js";
+import { NATIVE_REALM_CATALOG, completeRow } from "../src/runtime/contracts/native-realm-catalog.js";
 import { COMPLETE_ROW_IDS } from "../src/runtime/contracts/realm-unlisted-members.js";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { runInNewContext } from "node:vm";
 
 afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 600_000;
-/** Members of ECMA-262 2026 (and Temporal's `toTemporalInstant`) that a supported Node may not have. */
+/** Members of ECMA-262 2026 (and `toTemporalInstant` of Temporal, `allKeyed` of await-dictionary) that a supported Node may not have. */
 const NEWER = [
+  // (#9039) %IteratorPrototype%'s, of the proposals on searching, joining and chunking an iterator.
+  ...["chunks", "includes", "join", "windows"],
   ...["escape", "f16round", "fromBase64", "fromHex", "getFloat16", "getOrInsert", "getOrInsertComputed", "setFloat16"],
   ...[
     "setFromBase64",
@@ -24,22 +27,39 @@ const NEWER = [
     "try",
     "isRawJSON",
     "rawJSON",
+    "isError",
+    "Symbol.dispose",
+    "dispose",
+    "asyncDispose",
+    "allKeyed",
+    "allSettledKeyed",
+    "pause",
   ],
 ];
 
-const intrinsicOf = (id: string): object | undefined => {
-  const [name, member] = id.slice(1, -1).split(".") as [string, string?];
-  const owner = name === "TypedArray" ? Object.getPrototypeOf(Uint8Array) : Reflect.get(globalThis, name);
-  return member === undefined ? owner : owner.prototype;
-};
+/** The intrinsic `id` of a fresh realm: the host adds keys to its own (Node's `Error.prepareStackTrace`). */
+const intrinsicOf = (id: string): object | undefined =>
+  runInNewContext(`
+const { getPrototypeOf } = Reflect;
+const [TypedArray, GeneratorFunction] = [getPrototypeOf(Uint8Array), getPrototypeOf(function* () {}).constructor];
+const GeneratorPrototype = GeneratorFunction.prototype.prototype;
+const [ArrayIteratorPrototype, MapIteratorPrototype, SetIteratorPrototype, StringIteratorPrototype] =
+  [[], new Map(), new Set(), ""].map((iterable) => getPrototypeOf(iterable[Symbol.iterator]()));
+const IteratorPrototype = getPrototypeOf(GeneratorPrototype);
+const RegExpStringIteratorPrototype = getPrototypeOf("".matchAll(/x/g));
+const IteratorHelperPrototype = getPrototypeOf([].values().map(String));
+const WrapForValidIteratorPrototype = getPrototypeOf(Iterator.from({ next() {} }));
+${id.slice(1, -1)};`);
 
 it("the complete rows list the own keys of the engine, and beyond them only newer members", () => {
   const differences = [...COMPLETE_ROW_IDS].flatMap((id) => {
     const row = completeRow(id);
     if (!row) return [`${id}: no row`];
-    const listed = new Set(row.properties.map(({ key }) => key.value));
+    const keys = row.properties.map(({ key }) => key.value);
+    const listed = new Set(keys);
     const own = Reflect.ownKeys(intrinsicOf(id)!).map((key) => (typeof key === "symbol" ? key.description! : key));
     return [
+      ...keys.filter((key, index) => keys.indexOf(key) !== index).map((key) => `${id} lists ${key} twice`),
       ...own.filter((key) => !listed.has(key)).map((key) => `${id} lacks ${key}`),
       ...[...listed].filter((key) => !own.includes(key) && !NEWER.includes(key)).map((key) => `${id} adds ${key}`),
     ];
@@ -69,6 +89,10 @@ it.each([
   ["arrays and buffers", listed(["Array", "Array.prototype", "ArrayBuffer.prototype", "DataView.prototype"])],
   ["wrappers", listed(["Number", "String", "String.prototype", "Boolean", "BigInt", "Symbol", "Symbol.prototype"])],
   ["namespaces", listed(["Math", "JSON", "Reflect"])],
+  [
+    "weak references",
+    listed(["WeakRef", "WeakRef.prototype", "FinalizationRegistry", "FinalizationRegistry.prototype"]),
+  ],
   ["the roots", listed(["Object", "Object.prototype", "Function", "Function.prototype"])],
   ["Date, RegExp and Promise", listed(["Date", "Date.prototype", "RegExp.prototype", "Promise.prototype"])],
 ])("own keys and descriptors: %s", async (_name, source) => agreesWithNode(source, false, runnerOptions()), SLOW);
@@ -126,3 +150,8 @@ var group = d.value; var out = String(group([1], function () { return 1; }).size
     ),
   SLOW,
 );
+
+it("(#8571) no id stands twice in the catalog: a member with an algorithm leaves the unlisted ones", () => {
+  const ids = NATIVE_REALM_CATALOG.intrinsics.map(({ id }) => id);
+  expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([]);
+});

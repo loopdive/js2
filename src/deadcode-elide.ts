@@ -161,6 +161,8 @@ function mayInspectScriptVars(node: ts.Node): ReceiverUse {
   // e.g. globalThis.valueOf() returns the global object. Its own globalThis property also aliases the receiver.
   if (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) {
     if (parent.expression !== receiver) return true;
+    // (#8949) The global object has a private name only where a class was given it by another use, which counts itself.
+    if (ts.isPropertyAccessExpression(parent) && ts.isPrivateIdentifier(parent.name)) return false;
     const key = ts.isPropertyAccessExpression(parent)
       ? parent.name.text
       : ts.isStringLiteralLike(parent.argumentExpression)
@@ -321,7 +323,7 @@ function mayRecoverUnspelledCapability(node: ts.Node): boolean {
 }
 
 /**
- * The compiles that run this pass, shared by the ordinary compile and the Prepared front door. Host-free
+ * The ordinary compiles that run this pass; the Prepared front door runs it on every target. Host-free
  * targets elide so unreachable bodies do not register host imports (#3418). (#6898) The native regime in a
  * JS environment elides too: which bindings are dead is a question of the implementation, not of the
  * embedder; without it the unused test262 `$262.evalScript` shim kept a live direct `eval` and put every

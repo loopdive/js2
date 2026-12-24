@@ -13,11 +13,11 @@ Conformance is measured on the standalone path and auto-updates on every merge t
 
 <!-- AUTO:conformance-standalone-start -->
 
-**standalone (host-free) test262 conformance**: 42,488 / 48,232 (88.1 %)
+**standalone (host-free) test262 conformance**: 42,560 / 48,232 (88.2 %)
 
 <!-- AUTO:conformance-standalone-end -->
 
-The line above is the **standalone path** (`--target standalone`/`wasi`): pure WasmGC with no JS host, measured host-free. Every target compiles with this same native semantic core (#6708). The JavaScript-host mode (the `gc` target for `web`/`node`/`deno`, with its value adapter and `--host-accelerator` opt-ins) left main with #8057; it lives on branch [`js-host-mode`](https://github.com/loopdive/js2/tree/js-host-mode), and naming it on main is a compile error. The separate JS-host test262 lane was retired on 2026-10-12 (#6979); its frozen history stays on the [Test262 report](https://js2wasm.loopdive.com/benchmarks/report.html) trend graph as a background series.
+The line above is the **standalone path** (`--target standalone`/`wasi`): pure WasmGC with no JS host. It is the only WasmGC mode on `main`. The former JavaScript-host mode (`web`, `node`, `deno`, `gc`) lives on branch [`js-host-mode`](https://github.com/loopdive/js2/tree/js-host-mode); naming one of its targets on `main` is a compile error. Its last results, from 2026-10-12, stay on the [Test262 report](https://js2wasm.loopdive.com/benchmarks/report.html) as history. The report's edition scores add up every edition up to the one selected, so "ES2026" there includes ES5 to ES2025.
 
 <!-- AUTO:conformance-scope-start -->
 
@@ -37,7 +37,7 @@ Most JavaScript-on-Wasm systems work by putting a JavaScript engine inside a Was
 
 This matters for infrastructure workloads where artifact size, cold start, density, and host integration are first-order constraints — edge and serverless runtimes, Wasm-first platforms, plugin and extension systems, embedders that want JavaScript semantics without shipping an interpreter, and desktop applications that want a lighter, safer alternative to Electron-style runtime bundling (e.g. shipping compiler output as executable Wasm artifacts under a host like Tauri instead of bundling a full browser-plus-JS-engine).
 
-It may also matter for security boundaries — supply-chain defense, plugin systems, multi-tenant execution — but compiling to Wasm is not one by itself. A compiled module in a JavaScript host reaches the outside world only through its import object, so the host decides what it can touch; the default JS-host import object exposes the host's global object. Runtime `eval` / `new Function` strings are governed by the `dynamicCode` policy: only the default, `"deny"`, keeps them from running outside the module; `"evaluator"` runs them in a realm or Worker you supply (separate globals, not a security boundary); `"hostEval"` and `"native"` run them with the host's globals. See [Isolated JS-host eval](docs/js-host-eval-isolation.md).
+It may also matter for security boundaries — supply-chain defense, plugin systems, multi-tenant execution — but compiling to Wasm is not one by itself. A compiled module reaches the outside world only through its imports. A standalone module has none, and a WASI module has the WASI functions its runtime grants. Runtime `eval` / `new Function` strings are the exception: they add an import of a separate evaluator module, which you choose to supply or not (see [the eval design](docs/architecture/runtime-eval-interpreter.md)).
 
 The open question the project is testing is whether direct AOT compilation can become a viable alternative to bundling a runtime for these workloads. That is not settled — it is what the conformance and benchmark work is investigating.
 
@@ -67,22 +67,23 @@ What exists today:
 
 ## Quick start
 
-Install dependencies:
+Install the compiler, and optionally `binaryen` for smaller output:
 
 ```bash
-pnpm install
+npm install -g @loopdive/js2 binaryen
 ```
 
 Compile a file:
 
 ```bash
-npx js2wasm input.ts          # writes input.wasm (+ .wat, .d.ts) into your current directory
-npx js2wasm input.ts -o dist  # -o is an existing output DIRECTORY, not a file
+js2wasm input.ts --target standalone          # writes input.wasm (+ .wat, .d.ts, .imports.js) into the current directory
+js2wasm input.ts --target standalone -o dist  # -o is an existing output DIRECTORY, not a file
 ```
 
-The compiler derives the output name from the input basename; `-o <dir>` chooses
-the directory to write into (it must already exist). The default (JavaScript-environment) build
-also emits an `input.imports.js` helper — see [Compile modes and imports](#compile-modes-and-imports).
+`standalone` is the default on `main`. Release 0.71.0 still defaults to the former
+JavaScript-host mode, so name the target there. The
+[getting-started guide](docs/getting-started.md) goes from the install to a running
+program in Node.js, the browser and Wasmtime.
 
 Programmatic API:
 
@@ -105,13 +106,13 @@ const result = await compile(
 );
 
 if (result.success) {
-  // standalone modules have no host imports, so {} is sufficient
+  // a standalone module imports nothing, so {} is sufficient
   const { instance } = await WebAssembly.instantiate(result.binary, {});
   console.log((instance.exports as any).add(2, 3)); // → 5
 }
 ```
 
-Standalone CLI bundle:
+Standalone CLI bundle, built from a clone of this repository after `pnpm install`:
 
 ```bash
 pnpm run build:standalone-cli -- --minify
@@ -139,11 +140,15 @@ dependencies.
 
 The imports a module needs depend on the compile target:
 
-- **Standalone mode** (the default: no `target`, or `target: "standalone"`; also `target: "wasi"`) emits a
-  pure WasmGC module with Wasm-native intrinsics and **no host imports**, so it
-  instantiates with `WebAssembly.instantiate(binary, {})` and runs anywhere
-  WasmGC is available. Prefer this for portable, host-independent output — it is
-  what the snippet above uses.
+- **`--target standalone`** (the default) emits pure WasmGC with no imports,
+  unless the program evaluates strings at run time. It
+  instantiates with `WebAssembly.instantiate(binary, {})` wherever WasmGC is
+  available. A plain call to an export carries numbers (a boolean arrives as 0 or 1).
+  Strings, arrays and objects cross through the generated `.imports.js` loader, or
+  through `wrapCompiledExports` from `@loopdive/js2/runtime` when you compile from JavaScript.
+- **`--target wasi`** emits WasmGC that reads and writes through WASI Preview 1,
+  for runtimes such as Wasmtime.
+- **`--target linear`** emits a linear-memory module without WasmGC.
 
 Useful local commands:
 
@@ -193,11 +198,9 @@ use `--help` for output and target options.
 ## Running compiled output
 
 `js2wasm` emits WasmGC modules that use several post-MVP WebAssembly proposals.
-Most are on by default in current engines, but **WasmGC and typed function
-references are not enabled by default in stable Wasmtime**, so a bare
-`wasmtime out.wasm` fails with a validation error until they are turned on.
-
-Enable exactly the proposals the compiler emits:
+Current engines have them on by default. Wasmtime does since version 47, so
+`wasmtime out.wasm` works. For older versions, enable exactly the proposals the
+compiler emits:
 
 ```bash
 wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y out.wasm
@@ -228,12 +231,11 @@ opcodes). Stick to the targeted flag set above.
 **Recommended version:** Wasmtime **46+** — earlier releases either reject the
 GC types or carry WasmGC bugs that can cause memory leaks or poor performance.
 
-Other standalone runtimes: WasmGC support in WAMR and WasmEdge is still
-maturing, so compiled output is not guaranteed to run there yet. Browser hosts
-(Chrome 119+, Firefox 120+) and Node.js 22+ run the `gc` target without extra
-flags. `Promise.try` (Node 23+) is polyfilled by the js2wasm JS runtime on older
-engines, so the declared `engines: node >=20` floor holds without a
-`Promise.try` gap (#6440).
+What was tried on Wasmtime, Cloudflare's `workerd`, Deno, Bun and others, and
+what is missing, is in
+[docs/running-outside-node.md](./docs/running-outside-node.md). Browsers
+(Chrome 119+, Firefox 120+) and Node.js 22+ run standalone modules without extra
+flags.
 
 For reading STDIN and writing STDOUT/STDERR from standalone (`--target wasi`)
 output, see [docs/standalone-io.md](./docs/standalone-io.md).
@@ -271,9 +273,7 @@ high pass rate is necessary but not sufficient for "runs real JavaScript."
 of each area is in the generated table in [STATUS.md](./STATUS.md)):
 
 - runtime `eval` and dynamic `Function` construction — constant strings are
-  compiled away; runtime strings go through a `dynamicCode` policy (an isolated
-  evaluator in a JS host; an interpreter-backed provider standalone). See
-  [Isolated JS-host eval](docs/js-host-eval-isolation.md) and
+  compiled away; runtime strings run in an interpreter that is a separate module. See
   [the eval design](docs/architecture/runtime-eval-interpreter.md)
 - `Proxy` / `Reflect`, `Temporal`, `SharedArrayBuffer` / `Atomics`, `WeakRef` /
   `FinalizationRegistry` — present, with the gaps shown in that table

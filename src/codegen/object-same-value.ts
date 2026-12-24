@@ -4,6 +4,7 @@ import type { CodegenContext } from "./context/types.js";
 import type { ObjectEnumerationHelperState } from "./object-runtime-enumeration.js";
 import { ensureBigIntCarrierEq } from "./bigint-wide.js";
 import { addUnionImportsViaRegistry } from "./shared.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /** Register SameValue at its original final enumeration step, using captured string bindings. */
 export function registerObjectSameValueHelper(
@@ -48,16 +49,18 @@ export function registerObjectSameValueHelper(
       { name: "aa", type: { kind: "anyref" } },
       { name: "ba", type: { kind: "anyref" } },
     ],
-    buildObjectSameValueBody({
-      typeofNumIdx,
-      typeofBoolIdx,
-      typeofBigIdx,
-      unboxNumIdx,
-      unboxBoolIdx,
-      bigint: { kind: "carrier", equalIdx: bigintEqualityIdx },
-      anyStrTypeIdx,
-      strFlattenIdx,
-      strEqualsIdx,
-    }),
+    neutralToGc(
+      buildObjectSameValueBody({
+        typeofNumIdx,
+        typeofBoolIdx,
+        typeofBigIdx,
+        unboxNumIdx,
+        unboxBoolIdx,
+        bigint: { kind: "carrier", equalIdx: bigintEqualityIdx },
+        anyStrTypeIdx,
+        strFlattenIdx,
+        strEqualsIdx,
+      }),
+    ),
   );
 }

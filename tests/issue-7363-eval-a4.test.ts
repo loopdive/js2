@@ -75,13 +75,12 @@ function node(source: string): "returned" | "threw" {
 
 describe("#7363 A4 — a write of the global eval anywhere refuses the site by name", () => {
   // A top-level `var eval` or `function eval(){}` binds the call's `eval` in the source, so it is no site at all
-  // (slice 1's rows); nested, the binding is still "a binding named eval at any level".
+  // (slice 1's rows).
   it.each([
     ["an assignment", "eval = f;"],
     ["a compound assignment", 'eval += "";'],
     ["a destructuring target", "[eval] = [f];"],
-    ["a var", "function g() { var eval; }"],
-    ["a function declaration", "function g() { function eval() {} }"],
+    ["an assignment in a function beside another's own eval", "function g() { eval = f; }\nfunction h(eval) {}"],
     ["a member write through globalThis", "globalThis.eval = f;"],
     ["a member write through this", "this.eval = f;"],
     ["delete", "delete eval;"],
@@ -89,8 +88,13 @@ describe("#7363 A4 — a write of the global eval anywhere refuses the site by n
     expect(await gaps(`var f = 0;\neval("1");\n${write}`)).toEqual([NOT_PRISTINE]);
   });
 
-  it("lowers the site when nothing writes eval", async () => {
-    expect(run(await compiled('var f = 0;\neval("1");'))).toBe("returned");
+  // (#8806) A function's own `eval` is not the global one, written or not.
+  it.each([
+    ["nothing binds or writes eval", ""],
+    ["a function has a var of that name", "function g() { var eval = 1; eval = 2; }"],
+    ["a function has a function of that name", "function g() { function eval() {} }"],
+  ])("lowers the site when %s", async (_label, local) => {
+    expect(run(await compiled(`var f = 0;\neval("1");\n${local}`))).toBe("returned");
   });
 
   // RV7502 (second round): a site whose value is used makes no source, so it refuses as on main.
@@ -290,12 +294,13 @@ describe("#7363 A4 — the proof's boundary (#7503)", () => {
 });
 
 describe("#7363 A4 — a failure with the texts falls back to the compile without them", () => {
-  // The two-argument spelling is no site: its program is the compile without texts.
+  // The two-argument spelling is no site: its program is the compile without texts. A class static block refuses a
+  // whole program; an unknown constructor only stops its own body.
   it.each([
-    ["a text that does not lower, never run", 'var x = 1;\ndo { break; eval("new WeakRef(x)"); } while (false);'],
+    ["a text that does not lower, never run", `var x = 1;\ndo { break; eval("import('a' + x)"); } while (false);`],
     [
-      "a text with an unsupported constructor and an outer lexical binding",
-      'let y = 1;\ndo { break; eval("new WeakRef(y)"); } while (false);\nif (y !== 1) throw 1;',
+      "a text with an unsupported import and an outer lexical binding",
+      `let y = 1;\ndo { break; eval("import('a' + y)"); } while (false);\nif (y !== 1) throw 1;`,
     ],
   ])("%s", async (_label, source) => {
     presentations.count = 0;

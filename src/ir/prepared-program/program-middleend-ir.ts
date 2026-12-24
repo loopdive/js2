@@ -5,28 +5,33 @@ import { analyzeOwnership } from "../analysis/ownership.js";
 import { analyzeEscape } from "../analysis/escape.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
 import type { IrFunction, IrModule } from "../nodes.js";
+import { branchOnOperands } from "../passes/branch-on-operands.js";
 import { constantFold } from "../passes/constant-fold.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { projectTruth } from "../passes/project-truth.js";
+import { scalarizeRecords } from "../passes/scalar-records.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js";
 import { deadCode } from "../passes/dead-code.js";
+import { slotsToValues } from "../passes/slots-to-values.js";
 import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { monomorphize } from "../passes/monomorphize.js";
-import { narrowCounters } from "../passes/narrow-counters.js";
-import { narrowBitwiseResults } from "../passes/narrow-bitwise-results.js";
+import { narrowIntegers } from "../passes/narrow-integers.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
+import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
 import { stringConcatManyArityCap } from "../runtime/manifest.js";
 import { verifyIrFunction } from "../verify.js";
 import { assertFinalAllocProvenance } from "../verify-alloc.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
 import {
-  preparedIrProgramOwner,
+  preparedIrProgramOwners,
   PreparedIrProgramInvariantError,
+  type PreparedIrProgramOwner,
   type PreparedIrProgramProducerInput,
 } from "./program.js";
 import type { ProgramAbiDerivedUnitRecord } from "./program-abi.js";
+import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrPreparationControls } from "../program/controls.js";
 export type { IrPreparationControls } from "../program/controls.js";
 
@@ -35,19 +40,23 @@ export interface IrProgramOptimizationResult {
   readonly derivedUnits: readonly ProgramAbiDerivedUnitRecord[];
 }
 
-/** The existing hygiene round with explicit transaction-owned controls. */
+/**
+ * The existing hygiene round with explicit transaction-owned controls. `finished` collects the functions no pass changes
+ * any more, so a later round returns them at once. One that ran out of iterations is not among them.
+ */
 export function runHygienePassesIr(
   fn: IrFunction,
   registry: AllocSiteRegistry | undefined,
   mode: IrGvnMode,
   counters: GvnCounters,
+  finished: Set<IrFunction> = new Set(),
 ): IrFunction {
   let current = fn;
-  for (let iteration = 0; iteration < 10; iteration++) {
-    const folded = constantFold(current, registry);
+  for (let iteration = 0; iteration < 10 && !finished.has(current); iteration++) {
+    const folded = constantFold(current, registry, "take-arm");
     const numbered = mode === "off" ? folded : gvnCore(folded, { poison: mode === "poison" }, counters);
     const next = simplifyCFG(deadCode(numbered, registry));
-    if (next === current) return current;
+    if (next === current) finished.add(current);
     current = next;
   }
   return current;
@@ -71,16 +80,22 @@ export function optimizePreparedIrProgramIr(
     if (controls.verifyIntermediateAllocations) assertFinalAllocProvenance(fn, allocations);
     return fn;
   };
-  const hygiene = (fn: IrFunction): IrFunction => runHygienePassesIr(fn, allocations, controls.gvnMode, counters);
+  const finished = new Set<IrFunction>();
+  const hygiene = (fn: IrFunction): IrFunction =>
+    runHygienePassesIr(fn, allocations, controls.gvnMode, counters, finished);
   const { backend, target, numberBoundary } = input.policy;
   // All projections share one optimized IR. Typed options require a unique backend/target pair per policy.
-  const standalone = runtimePolicies.length === 1 && backend === "wasmgc" && target === "standalone";
+  const standalone = runtimePolicies.length === 1 && target === "standalone";
   const nativeNumbers = standalone && numberBoundary?.box === "native" && numberBoundary.unbox === "native";
+  // A number stored into a field of a record that is gone needs no box.
+  const withoutLocalRecords = (fn: IrFunction): IrFunction => {
+    const scalar = scalarizeRecords(fn);
+    return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
+  };
   const hygienic = input.ir.functions.map((fn) => {
     const forwarded = nativeNumbers ? forwardBoxedNumbers(fn) : fn;
     const clean = hygiene(standalone ? projectTruth(forwarded) : forwarded);
-    const narrowed = narrowCounters(clean);
-    return validate(narrowed === clean ? clean : hygiene(narrowed));
+    return validate(clean);
   });
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
   const inlined = { ...input.ir, ...inlineSmall({ ...input.ir, functions: hygienic }, allocations) };
@@ -88,23 +103,29 @@ export function optimizePreparedIrProgramIr(
   const mono = monomorphize(
     {
       ...inlined,
-      functions: inlined.functions.map((fn) => validate(hygiene(fn))),
+      functions: inlined.functions.map((fn, index) => {
+        const next = hygiene(withoutLocalRecords(fn));
+        return next === hygienic[index] ? next : validate(next);
+      }),
     },
     allocations,
   );
   const derivedUnits = [...input.derivedUnits];
+  const ownerOf = preparedIrProgramOwners(input);
+  const cloneOwners = new Map<IrUnitId, PreparedIrProgramOwner>();
   for (const [unitId, record] of mono.cloneUnitProvenance) {
     if (record.id !== unitId || mono.cloneOrigins.get(unitId) !== record.parentId || !mono.cloneSignatures.has(unitId))
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",
         `monomorphization clone ${unitId} has contradictory provenance`,
       );
-    const owner = preparedIrProgramOwner({ inventory: input.inventory, derivedUnits }, record.parentId);
+    const owner = cloneOwners.get(record.parentId) ?? ownerOf(record.parentId);
     if (!owner)
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",
         `monomorphization clone ${unitId} has no original owner`,
       );
+    cloneOwners.set(unitId, owner);
     derivedUnits.push({ ...record, sourceId: owner.location.sourceId, terminalOwnerId: owner.unitId });
   }
   const tagged = runTaggedUnions({ ...inlined, ...mono.module });
@@ -117,13 +138,13 @@ export function optimizePreparedIrProgramIr(
   const ir = {
     ...inlined,
     ...tagged.module,
-    functions: tagged.module.functions.map((fn) => {
-      const optimized = hygiene(nativeNumbers ? narrowBitwiseResults(fn) : fn);
-      return validate(
+    functions: narrowIntegers(tagged.module.functions).map((fn) => {
+      const optimized = hygiene(unrollAndJam(hygiene(fn)));
+      const batched =
         batch === "off"
           ? optimized
-          : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch))),
-      );
+          : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
+      return validate(branchOnOperands(hygiene(slotsToValues(batched))));
     }),
   };
   assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });

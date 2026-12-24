@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Semantic dependencies, not authenticated native-provider grants.
  * Unary predicates return i32; ToObject/ToPropertyKey return externref.
@@ -24,7 +25,7 @@ export interface ObjectPrototypeMethodBindings {
   readonly isCallable: FuncHandle;
   readonly call0: FuncHandle;
   readonly throwTypeError: FuncHandle;
-  readonly toStringKey: readonly Instr[];
+  readonly toStringKey: readonly NeutralInstr[];
 }
 export type ObjectPrototypeMethod =
   | "hasOwnProperty"
@@ -32,9 +33,9 @@ export type ObjectPrototypeMethod =
   | "isPrototypeOf"
   | "toLocaleString"
   | "valueOf";
-type Definition = { locals: LocalDef[]; body: Instr[] };
-const local = (index: number): Instr => ({ op: "local.get", index });
-const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
+type Definition = { locals: LocalDef[]; body: NeutralInstr[] };
+const local = (index: number): PlainInstr => ({ op: "local.get", index });
+const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
 const extLocal = (name: string): LocalDef => ({ name, type: { kind: "externref" } });
 
 function requireBindings(d: ObjectPrototypeMethodBindings): void {
@@ -59,7 +60,7 @@ function requireBindings(d: ObjectPrototypeMethodBindings): void {
   if (!Array.isArray(d.toStringKey) || !d.toStringKey.length)
     throw new Error("object prototype methods: unresolved toString key");
 }
-function booleanReturn(value: number, d: ObjectPrototypeMethodBindings): Instr[] {
+function booleanReturn(value: number, d: ObjectPrototypeMethodBindings): NeutralInstr[] {
   return [{ op: "i32.const", value }, call(d.booleanValue), { op: "return" }];
 }
 

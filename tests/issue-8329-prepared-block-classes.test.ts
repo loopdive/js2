@@ -4,8 +4,7 @@
 // of the code that evaluates the definition, so they read and write the bindings around the class, and each
 // evaluation of the definition makes a class of its own. The class's name is a binding its members capture
 // (§15.7.14 steps 2–4), a class expression's inner name included. A top-level class declaration keeps member units.
-// Spread arguments (`super(...args)`, `new C(...args)`) stay refused: #8337. Each compile takes seconds, so the
-// sub-checks are batched.
+// Each compile takes seconds, so the sub-checks are batched.
 import { expect, it } from "vitest";
 import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -181,16 +180,6 @@ var out = r.join();`,
 
 it.each([
   [
-    "a read before a nested class declaration",
-    "function f() { var c = C; class C {} return c; }\nf();",
-    "is read before its definition may have run",
-  ],
-  [
-    "a read of a nested class from a hoisted function",
-    "function f() { function g() { return C; } class C {} return g(); }\nf();",
-    "is read before its definition may have run",
-  ],
-  [
     "a read of a class expression's name in its heritage",
     "var f = function () { return class C extends (C, Object) {}; };\nf();",
     "is read before its definition may have run",
@@ -200,13 +189,6 @@ it.each([
     "function f() { class C {} C = 1; }\nf();",
     "has a binding the program writes",
   ],
-  [
-    "a spread argument of super in a nested class",
-    "function f(P, args) { class C extends P { constructor() { super(...args); } } return new C(); }\nf(Object, []);",
-    "a spread argument in `super(…)`",
-  ],
-  ["a field in a nested class", "function f() { class C { x = 1; } return new C(); }\nf();", "has a field"],
-  ["a field in a nested class nothing reads", "function f() { class C { static x = 1; } }\nf();", "has a field"],
 ])(
   "refuses %s at select",
   async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),

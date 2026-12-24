@@ -25,6 +25,7 @@ describe("#8631 — the source text of a built-in function", () => {
       "a message a function appends to",
       `function add(m) { m += " "; return m; } var out = frame(add(Error)) + add("a");`,
     ],
+    ["a wrapper constructor", `var out = frame(String(Number)) + frame(String(Array));`],
     ["a number conversion", `var out = String(+Error);`],
     [
       "a toString of its own",
@@ -39,6 +40,13 @@ describe("#8631 — the source text of a built-in function", () => {
       `Object.getPrototypeOf(Math.max).toString = function () { return "all"; }; Object.prototype.a = 1;
        var out = "" + Math.max;`,
     ],
+    // (#8338) The realm holds Function.prototype.toString, so it can tell whether a program deleted it.
+    ["a program that deletes another property", `var o = { a: 1 }; delete o.a; var out = frame("" + Error);`],
+    ["a program that names Reflect", `var r = Reflect; var out = frame("" + Error);`],
+    [
+      "a deleted Function.prototype.toString",
+      `delete Function.prototype.toString; Object.prototype.a = 1; var out = "" + Error + String(frame);`,
+    ],
   ])("answers as node for %s", async (_name, body) => {
     await agreesWithNode(FRAME + body, true, runnerOptions(), freshRealmOut);
   });
@@ -48,15 +56,10 @@ describe("#8631 — the source text of a built-in function", () => {
     expect(await runPrepared(source, runnerOptions())).toBe("returned");
   });
 
-  it.each([
-    ["of a source function", `var f = function () {}; var out = "" + f;`],
-    [
-      "where the program may delete Function.prototype's toString",
-      `var o = { a: 1 }; delete o.a; var out = "" + Error;`,
-    ],
-    ["where it names Reflect", `var r = Reflect; var out = "" + Error;`],
-  ])("keeps the abort %s", async (_name, source) => {
-    await abortsAtRunTime(source, runnerOptions(), UNKNOWN_TEXT, freshRealmOut);
+  // (#8327, #8950) Every function of a JavaScript source and a bound one keep a text; TypeScript's types are erased.
+  it("keeps the abort of a function of a TypeScript source", async () => {
+    const options = { ...runnerOptions(), fileName: "test.ts" };
+    await abortsAtRunTime(`var f = function () {}; var out = "" + f;`, options, UNKNOWN_TEXT);
   });
 
   it("names the abort of a constructor whose own properties the realm does not all know", async () => {

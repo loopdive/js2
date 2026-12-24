@@ -1,5 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** Parameter counts and lowering plans of the numeric Math intrinsics. */
+/**
+ * Parameter counts and lowering plans of the numeric Math intrinsics. A method without a backend plan (`op`,
+ * `sequence`, `composite`) is a library body (`src/stdlib/math`), written from the reference algorithm so that it
+ * agrees with node on every input (#7566): the Prepared path never answers a wrong value (#7564).
+ */
 export const NUMERIC_MATH_METHODS = {
   abs: { arity: 1, intrinsic: "math.abs", op: "f64.abs" },
   sqrt: { arity: 1, intrinsic: "math.sqrt", op: "f64.sqrt" },
@@ -36,17 +40,43 @@ export const NUMERIC_MATH_METHODS = {
   atan2: { arity: 2, intrinsic: "math.atan2" },
 } as const;
 
+export type NumericMathMethod = keyof typeof NUMERIC_MATH_METHODS;
+
+/** (#8402) `Math.random` (§21.3.2.27): no numeric intrinsic, the realm's generator. */
+export const MATH_RANDOM = "random";
+
+/**
+ * (#8402) The Math members whose call through the function value the realm answers natively: the numeric methods
+ * and `random`.
+ */
+export type RealmMathAlgorithm = NumericMathMethod | typeof MATH_RANDOM;
+export const REALM_MATH_ALGORITHMS: readonly RealmMathAlgorithm[] = [
+  ...(Object.keys(NUMERIC_MATH_METHODS) as NumericMathMethod[]),
+  MATH_RANDOM,
+];
+
 /** (#8359) §21.3.2.34: the one Math function whose argument is an iterable, not Numbers. */
 export const MATH_SUM_PRECISE = "sumPrecise";
+
+/** The Math functions a call through their function value runs. */
+export const MATH_METHODS_CALLED_AS_VALUES = [...REALM_MATH_ALGORITHMS, MATH_SUM_PRECISE] as const;
 
 /** ECMAScript Math function lengths (§21.3.2), including methods without a numeric intrinsic. */
 export const MATH_METHOD_LENGTHS: Readonly<Record<string, number>> = Object.freeze({
   ...Object.fromEntries(Object.entries(NUMERIC_MATH_METHODS).map(([name, plan]) => [name, plan.arity])),
   f16round: 1,
   hypot: 2,
-  random: 0,
+  [MATH_RANDOM]: 0,
   [MATH_SUM_PRECISE]: 1,
 });
+
+/**
+ * A call's argument values as its method's parameters (§21.3.2): a missing one is `undefined`, read as `nan()`; an
+ * extra one is dropped once evaluated.
+ */
+export function mathParameters<T>(plan: { readonly arity: number }, values: readonly T[], nan: () => T): T[] {
+  return Array.from({ length: plan.arity }, (_, i) => values[i] ?? nan());
+}
 
 /**
  * The Math functions whose direct call the Prepared front end does not refuse when the realm's numeric plan gives no

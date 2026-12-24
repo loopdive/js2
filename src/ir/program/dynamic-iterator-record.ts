@@ -15,12 +15,15 @@
  *   the inner result object.
  *
  * A program's iterator runs by the protocol (`dynamic-iterator-protocol.ts`); a default array or TypedArray iterator
- * is not built: its walk reads the indices of the object it iterates, as `iteratorMethodOf` walks them. A step that
+ * is not built: its walk reads the indices of the object it iterates, as `indexedValues` (`dynamic-iterated-values.ts`) walks them. A step that
  * completes abruptly leaves [[Done]] set (§7.4.10), so the front end's close of that completion does nothing.
+ *
+ * A built-in that consumes an iterable holds its whole loop (`overIterable`, `dynamic-iterated-values.ts`), over the same record.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
-import { elementAt, iteratedLength, type IndexedFamily } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
+import { iteratedLength, type IndexedFamily } from "./dynamic-array-like.js";
 import { getIterator, type Iterated, type IteratedFamily } from "./dynamic-for-of.js";
 import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
 import {
@@ -28,43 +31,69 @@ import {
   closeIterator,
   delegateDefaultStep,
   delegateStep,
-  iteratorStep,
+  iteratorStepValue,
   type CloseCompletion,
   type ProtocolMethod,
+  type RecordRead,
 } from "./dynamic-iterator-protocol.js";
 import { iterResult } from "./dynamic-generators.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { getNamed } from "./dynamic-realm-calls.js";
-import { I32, i32Const } from "./dynamic-value-chains.js";
+import { I32, byCode, i32Const, type Arm, type CodeTest } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 
-/** The slots of one iteration's record: the iterator's family, the iterator (or the object a walk reads), `next`, the
- * index of a walk, [[Done]], and the value of the last step. */
-export interface IterationSlots {
+/** The slots GetIterator's record is written to: the iterator's family, the iterator (or the object a walk reads) and
+ * `next`. */
+export interface RecordSlots {
   readonly family: number;
   readonly iterator: number;
   readonly next: number;
+}
+
+/** The slots of one iteration: its record, the index of a walk, [[Done]], and the value of the last step. */
+export interface IterationSlots extends RecordSlots {
   readonly index: number;
   readonly done: number;
   readonly value: number;
 }
 
-/** The family slot's code of each family. */
-const FAMILY_CODES: Readonly<Record<IteratedFamily, number>> = { iterator: 0, array: 1, typedArray: 2 };
+/**
+ * The family slot's code of each family, (#8401) of an async iterator and (#8415) of a value without an iterator, which
+ * is no iteration (`dynamic-async-iterator-record.ts`).
+ */
+export const FAMILY_CODES = {
+  iterator: 0,
+  array: 1,
+  typedArray: 2,
+  async: 3,
+  arrayLike: 4,
+} as const satisfies Readonly<Record<IteratedFamily | "async" | "arrayLike", number>>;
 
-const WHAT = "iteration";
+export const WHAT = "iteration";
+
+export const recordSlots = (b: ObjectStaticBuilders, what: string): RecordSlots => ({
+  family: b.slot(`${what} iterator family`, { kind: "i32" }),
+  iterator: b.slot(`${what} iterator`, { kind: "externref" }),
+  next: b.slot(`${what} iterator next`, { kind: "externref" }),
+});
+
+/** The program iterator's record the slots hold. */
+export function readRecord(b: ObjectStaticBuilders, slots: RecordSlots): RecordRead {
+  const record = { iterator: b.fresh(), next: b.fresh() };
+  return {
+    record,
+    instrs: [readSlot(slots.iterator, record.iterator, CARRIER), readSlot(slots.next, record.next, CARRIER)],
+  };
+}
 
 /** The record slots of the iteration `iteration` names, allocated where it is first asked. */
-function slotsOf(b: ObjectStaticBuilders, iteration: IrValueId): IterationSlots {
+export function slotsOf(b: ObjectStaticBuilders, iteration: IrValueId): IterationSlots {
   const known = b.iterations.get(iteration);
   if (known !== undefined) return known;
   const slots = {
-    family: b.slot(`${WHAT} iterator family`, { kind: "i32" }),
-    iterator: b.slot(`${WHAT} iterator`, { kind: "externref" }),
-    next: b.slot(`${WHAT} iterator next`, { kind: "externref" }),
+    ...recordSlots(b, WHAT),
     index: b.slot(`${WHAT} index`, { kind: "f64" }),
     done: b.slot(`${WHAT} iterator done`, { kind: "i32" }),
     value: b.slot(`${WHAT} iterator value`, { kind: "externref" }),
@@ -74,13 +103,13 @@ function slotsOf(b: ObjectStaticBuilders, iteration: IrValueId): IterationSlots 
 }
 
 /** The constant `make` builds, written to `slot`. */
-function writeConst(b: ObjectStaticBuilders, slot: number, make: (result: IrValueId) => IrInstr): IrInstr[] {
+export function writeConst(b: ObjectStaticBuilders, slot: number, make: (result: IrValueId) => IrInstr): IrInstr[] {
   const constant = b.fresh();
   return [make(constant), writeSlot(slot, constant)];
 }
 
 /** [[Done]] set to `done`. */
-const writeDone = (b: ObjectStaticBuilders, slots: IterationSlots, done: boolean): IrInstr[] =>
+export const writeDone = (b: ObjectStaticBuilders, slots: IterationSlots, done: boolean): IrInstr[] =>
   writeConst(b, slots.done, (r) => booleanConst(done, r));
 
 /**
@@ -88,25 +117,38 @@ const writeDone = (b: ObjectStaticBuilders, slots: IterationSlots, done: boolean
  * written for every family, so that a family whose walk GetIterator does not take still holds it where its step reads
  * it (a generator's state graph).
  */
-export function dynamicIteratorOpen(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+export const dynamicIteratorOpen = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  openIteration(b, instr, (iterable, opened) => getIterator(b, instr, iterable, WHAT, opened, instr.result!));
+
+/** The iteration `open` begins with `opened`, which leaves the record of a sync iterator in the iteration's slots. */
+export function openIteration(
+  b: ObjectStaticBuilders,
+  instr: Call,
+  open: (iterable: IrValueId, opened: Iterated) => IrInstr[],
+): IrInstr[] {
   const iterable = instr.args[0]!;
   const slots = slotsOf(b, instr.result!);
-  const opened: Iterated = (_, family, record) => (r) => {
+  return [
+    ...writeDone(b, slots, false),
+    ...writeConst(b, slots.index, (r) => numberConst(0, r)),
+    ...open(iterable, writeRecord(b, slots, iterable)),
+  ];
+}
+
+/** The arm of GetIterator that writes its record of `iterable` to `slots`, also of an async iterator. */
+export const writeRecord =
+  (b: ObjectStaticBuilders, slots: RecordSlots, iterable: IrValueId) =>
+  (family: IteratedFamily | "async", record?: () => RecordRead): Arm =>
+  (r) => {
     const read = record?.();
     return [
-      ...writeConst(b, slots.family, (r) => i32Const(FAMILY_CODES[family], r)),
+      ...writeConst(b, slots.family, (code) => i32Const(FAMILY_CODES[family], code)),
       ...(read
         ? [...read.instrs, writeSlot(slots.iterator, read.record.iterator), writeSlot(slots.next, read.record.next)]
         : [writeSlot(slots.iterator, iterable)]),
       carried(iterable, r),
     ];
   };
-  return [
-    ...writeDone(b, slots, false),
-    ...writeConst(b, slots.index, (r) => numberConst(0, r)),
-    ...getIterator(b, instr, iterable, WHAT, opened, instr.result!),
-  ];
-}
 
 /** The families an iteration of this program may hold: a program's iterator, and the default iterators it holds. */
 const familiesOf = (b: ObjectStaticBuilders): readonly IteratedFamily[] =>
@@ -114,47 +156,39 @@ const familiesOf = (b: ObjectStaticBuilders): readonly IteratedFamily[] =>
     (family) => family === "iterator" || holdsFamily(b.program, family),
   );
 
-/** The instructions that test a value for an `i32` code, and the Boolean they answer. */
-type CodeTest = (code: number) => { readonly instrs: IrInstr[]; readonly is: IrValueId };
-
-/** `arm` of the case whose code `test` holds, each case's arm guarded by its code; the last one unguarded. */
-function byCode<K>(cases: readonly (readonly [K, number])[], test: CodeTest, arm: (key: K) => IrInstr[]): IrInstr[] {
-  const [last, ...rest] = [...cases].reverse();
-  return rest.reduce<IrInstr[]>((otherwise, [key, code]) => {
-    const { instrs, is } = test(code);
-    return [...instrs, statementIf(is, arm(key), otherwise)];
-  }, arm(last![0]));
-}
-
-/** `arm` of the family the slot holds. */
-function byFamily(
-  b: ObjectStaticBuilders,
-  slots: IterationSlots,
-  arm: (family: IteratedFamily) => IrInstr[],
-): IrInstr[] {
-  const test: CodeTest = (value) => {
+/** Whether the family slot holds a code. */
+export const familyTest =
+  (b: ObjectStaticBuilders, { family }: RecordSlots): CodeTest =>
+  (value) => {
     const [current, code, is] = [b.fresh(), b.fresh(), b.fresh()];
     return {
-      instrs: [readSlot(slots.family, current, I32), i32Const(value, code), booleanOf("i32.eq", current, code, is)],
+      instrs: [readSlot(family, current, I32), i32Const(value, code), booleanOf("i32.eq", current, code, is)],
       is,
     };
   };
-  return byCode(
-    familiesOf(b).map((family) => [family, FAMILY_CODES[family]] as const),
-    test,
+
+/** `arm` of the family the slot holds, one of `families`. */
+export const byFamily = (
+  b: ObjectStaticBuilders,
+  slots: RecordSlots,
+  arm: (family: IteratedFamily) => IrInstr[],
+  families = familiesOf(b),
+): IrInstr[] =>
+  byCode(
+    families.map((family) => [family, FAMILY_CODES[family]] as const),
+    familyTest(b, slots),
     arm,
   );
-}
 
 /** One step of a program iterator: IteratorStep, then Get(answer, "value") into the value slot where it proceeds. */
 function protocolStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationSlots): IrInstr[] {
-  const [iterator, next, answer, proceed, value] = Array.from({ length: 5 }, b.fresh);
-  const read = getNamed(b, answer, "value", value);
+  const { record, instrs } = readRecord(b, slots);
   return [
-    readSlot(slots.iterator, iterator, CARRIER),
-    readSlot(slots.next, next, CARRIER),
-    ...iteratorStep(b, instr, WHAT, { iterator, next }, answer, proceed),
-    statementIf(proceed, [...read.instrs, read.get, writeSlot(slots.value, value), ...writeDone(b, slots, false)]),
+    ...instrs,
+    ...iteratorStepValue(b, instr, WHAT, record, (value) => [
+      writeSlot(slots.value, value),
+      ...writeDone(b, slots, false),
+    ]),
   ];
 }
 
@@ -167,7 +201,7 @@ function indexedStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationSl
     ...iteratedLength(b, instr, family)(object, end),
     booleanOf("f64.lt", index, end, below),
     statementIf(below, [
-      ...elementAt(b, object, index, value),
+      ...getIndex(b, object, index, value),
       writeSlot(slots.value, value),
       ...successor(b, index, following),
       writeSlot(slots.index, following),
@@ -221,12 +255,16 @@ export const dynamicIteratorClose = (b: ObjectStaticBuilders, instr: Call): IrIn
 export const dynamicIteratorCloseThrow = (b: ObjectStaticBuilders, instr: Call): IrInstr[] => close(b, instr, "throw");
 
 /** `arm` of the resume mode `mode` holds (`RESUME_MODE`). */
-function byMode(b: ObjectStaticBuilders, mode: IrValueId, arm: (name: ProtocolMethod) => IrInstr[]): IrInstr[] {
+export function byMode(b: ObjectStaticBuilders, mode: IrValueId, arm: (name: ProtocolMethod) => IrInstr[]): IrInstr[] {
   const test: CodeTest = (value) => {
     const [code, is] = [b.fresh(), b.fresh()];
     return { instrs: [i32Const(value, code), booleanOf("i32.eq", mode, code, is)], is };
   };
-  return byCode(Object.entries(RESUME_MODE) as [ProtocolMethod, number][], test, arm);
+  const known = b.definitions.get(mode);
+  const modes = (Object.entries(RESUME_MODE) as [ProtocolMethod, number][]).filter(
+    ([, code]) => known?.kind !== "const" || known.value.kind !== "i32" || known.value.value === code,
+  );
+  return byCode(modes, test, arm);
 }
 
 /** A `yield*`'s `next` over a default iterator's walk: the result of its step's value, or the done result. */
@@ -256,22 +294,35 @@ function indexedDelegateNext(b: ObjectStaticBuilders, instr: IrInstr, slots: Ite
 export function dynamicIteratorDelegate(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [iteration, mode, received] = instr.args as [IrValueId, IrValueId, IrValueId];
   const slots = slotsOf(b, iteration);
-  const step = (family: IteratedFamily, name: ProtocolMethod): IrInstr[] => {
-    if (family !== "iterator") {
-      if (name === "next") return indexedDelegateNext(b, instr, slots, family);
-      const answer = b.fresh();
-      return [...delegateDefaultStep(b, instr, WHAT, name, received, answer), writeSlot(slots.value, answer)];
-    }
-    const [iterator, next, answer] = [b.fresh(), b.fresh(), b.fresh()];
-    return [
-      readSlot(slots.iterator, iterator, CARRIER),
-      readSlot(slots.next, next, CARRIER),
-      ...delegateStep(b, instr, WHAT, name, { iterator, next }, received, answer),
-      writeSlot(slots.value, answer),
-    ];
-  };
   return [
-    ...byFamily(b, slots, (family) => byMode(b, mode, (name) => step(family, name))),
+    ...byFamily(b, slots, (family) => byMode(b, mode, (name) => syncStep(b, instr, slots, family, name, received))),
     readSlot(slots.value, instr.result!, CARRIER),
+  ];
+}
+
+/**
+ * The step of a sync iterator of `family` by its method `name`, called with `received` where there is one; its result
+ * object goes to the value slot. `lacking` runs where the iterator has no such method.
+ */
+export function syncStep(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  slots: IterationSlots,
+  family: IteratedFamily,
+  name: ProtocolMethod,
+  received: IrValueId | undefined,
+  lacking: IrInstr[] = [],
+): IrInstr[] {
+  if (family !== "iterator") {
+    if (name === "next") return indexedDelegateNext(b, instr, slots, family);
+    const answer = b.fresh();
+    return [...lacking, ...delegateDefaultStep(b, instr, WHAT, name, received, answer), writeSlot(slots.value, answer)];
+  }
+  const { record, instrs } = readRecord(b, slots);
+  const answer = b.fresh();
+  return [
+    ...instrs,
+    ...delegateStep(b, instr, WHAT, name, record, received, answer, lacking),
+    writeSlot(slots.value, answer),
   ];
 }

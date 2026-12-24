@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 export function needsExternToAnyForClosureParam(paramType: ValType): boolean {
   switch (paramType.kind) {
@@ -15,20 +16,24 @@ export function needsExternToAnyForClosureParam(paramType: ValType): boolean {
   }
 }
 
-export function buildClosureReferenceArgument(paramType: ValType, materializer?: FuncHandle): Instr[] {
+export function buildClosureReferenceArgument(paramType: ValType, materializer?: FuncHandle): NeutralInstr[] {
   if ((paramType.kind === "ref" || paramType.kind === "ref_null") && materializer !== undefined) {
-    const ops: Instr[] = [{ op: "call", funcIdx: materializer }];
-    if (paramType.kind === "ref") ops.push({ op: "ref.as_non_null" });
+    const ops: NeutralInstr[] = [{ op: "call", funcIdx: materializer }];
+    if (paramType.kind === "ref") ops.push({ op: "object.non_null" });
     return ops;
   }
-  const ops: Instr[] = [{ op: "any.convert_extern" }];
-  if (paramType.kind === "ref") ops.push({ op: "ref.cast", typeIdx: paramType.typeIdx });
-  else if (paramType.kind === "ref_null") ops.push({ op: "ref.cast_null", typeIdx: paramType.typeIdx });
+  const ops: NeutralInstr[] = [{ op: "value.to_object" }];
+  if (paramType.kind === "ref") ops.push({ op: "object.as", type: paramType.typeIdx });
+  else if (paramType.kind === "ref_null") ops.push({ op: "object.as", type: paramType.typeIdx, nullable: true });
   return ops;
 }
 
-export function buildClosureF64Argument(argLocalIdx: number, unboxIdx: number, isUndefinedIdx?: number): Instr[] {
-  const unbox: Instr[] = [
+export function buildClosureF64Argument(
+  argLocalIdx: number,
+  unboxIdx: number,
+  isUndefinedIdx?: number,
+): NeutralInstr[] {
+  const unbox: NeutralInstr[] = [
     { op: "local.get", index: argLocalIdx },
     { op: "call", funcIdx: unboxIdx },
   ];
@@ -49,7 +54,7 @@ export function buildClosureI64Argument(
   argLocalIdx: number,
   toBigInt: FuncHandle | undefined,
   unboxNumber: FuncHandle | undefined,
-): Instr[] {
+): NeutralInstr[] {
   if (toBigInt !== undefined)
     return [
       { op: "local.get", index: argLocalIdx },
@@ -78,8 +83,8 @@ export function buildClosureMethodArgument(
   paramType: ValType | undefined,
   argcGlobalIdx: number,
   bindings: ClosureArgumentConversion,
-): Instr[] {
-  let ops: Instr[] = [{ op: "local.get", index: argLocalIdx }];
+): NeutralInstr[] {
+  let ops: NeutralInstr[] = [{ op: "local.get", index: argLocalIdx }];
   if (paramType) {
     if (paramType.kind === "f64" && bindings.unboxNumber !== undefined)
       return buildClosureF64Argument(argLocalIdx, bindings.unboxNumber, bindings.isUndefined);
@@ -88,7 +93,7 @@ export function buildClosureMethodArgument(
     else if (paramType.kind === "i64")
       return buildClosureI64Argument(argLocalIdx, bindings.toBigInt, bindings.unboxNumber);
     else if (needsExternToAnyForClosureParam(paramType)) {
-      const convert = (): Instr[] => [
+      const convert = (): NeutralInstr[] => [
         { op: "local.get", index: argLocalIdx },
         ...buildClosureReferenceArgument(paramType, bindings.materializer),
       ];
@@ -100,7 +105,7 @@ export function buildClosureMethodArgument(
               {
                 op: "if",
                 blockType: { kind: "val", type: paramType },
-                then: [{ op: "ref.null", typeIdx: paramType.typeIdx }],
+                then: [{ op: "object.null", type: paramType.typeIdx }],
                 else: convert(),
               },
             ]
@@ -116,7 +121,7 @@ export function buildClosureMethodArgument(
       op: "if",
       blockType: { kind: "val", type: paramType },
       then: ops,
-      else: [{ op: "ref.null", typeIdx: paramType.typeIdx }],
+      else: [{ op: "object.null", type: paramType.typeIdx }],
     },
   ];
 }

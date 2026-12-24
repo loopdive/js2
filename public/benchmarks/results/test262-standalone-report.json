@@ -4,17 +4,17 @@
   "executionCompilerPath": "unknown",
   "configuredCompilerPath": "hybrid",
   "measurementState": "measured",
-  "attemptedCases": 57697,
+  "attemptedCases": 57705,
   "completedCases": 48735,
   "skippedCases": 114,
-  "compileErrorCases": 1356,
-  "compileTimeoutCases": 19,
+  "compileErrorCases": 1265,
+  "compileTimeoutCases": 22,
   "verifiedExecutionCases": 0,
   "verifiedFrontendCases": 0,
   "unverifiedExecutionCases": 48621,
-  "timestamp": "2026-12-22T04:04:35.056Z",
-  "baseline_generated_at": "2026-12-22T04:04:35.056Z",
-  "baseline_sha": "adee3f6b5826d7791246bb0c3dfa09a8252dfb2a",
+  "timestamp": "2026-12-24T18:34:40.043Z",
+  "baseline_generated_at": "2026-12-24T18:34:40.044Z",
+  "baseline_sha": "d554daa4409f325f403c0246821ca065ee466daa",
   "oracle_version": 18,
   "mode": {
     "target": "standalone",
@@ -24,29 +24,29 @@
   },
   "summary": {
     "total": 48232,
-    "pass": 42487,
-    "fail": 4507,
-    "compile_error": 1201,
-    "compile_timeout": 19,
+    "pass": 42560,
+    "fail": 4522,
+    "compile_error": 1110,
+    "compile_timeout": 22,
     "skip": 18,
-    "compilable": 46994,
-    "host_free_pass": 42487,
-    "ir_only_pass": 2527,
-    "ir_measured": 38970,
+    "compilable": 47082,
+    "host_free_pass": 42560,
+    "ir_only_pass": 2528,
+    "ir_measured": 38961,
     "ir_only_pass_pct": 5.2,
     "stale": 0,
     "by_category": {
       "standard": {
         "total": 47146,
-        "pass": 41444,
-        "fail": 4478,
-        "compile_error": 1187,
-        "compile_timeout": 19,
+        "pass": 41517,
+        "fail": 4493,
+        "compile_error": 1096,
+        "compile_timeout": 22,
         "skip": 18,
-        "compilable": 45922,
-        "host_free_pass": 41444,
-        "ir_only_pass": 2503,
-        "ir_measured": 37891,
+        "compilable": 46010,
+        "host_free_pass": 41517,
+        "ir_only_pass": 2504,
+        "ir_measured": 37882,
         "ir_only_pass_pct": 5.3,
         "stale": 0,
         "label": "ECMAScript current standard"
@@ -83,30 +83,30 @@
       },
       "official": {
         "total": 48232,
-        "pass": 42487,
-        "fail": 4507,
-        "compile_error": 1201,
-        "compile_timeout": 19,
+        "pass": 42560,
+        "fail": 4522,
+        "compile_error": 1110,
+        "compile_timeout": 22,
         "skip": 18,
-        "compilable": 46994,
-        "host_free_pass": 42487,
-        "ir_only_pass": 2527,
-        "ir_measured": 38970,
+        "compilable": 47082,
+        "host_free_pass": 42560,
+        "ir_only_pass": 2528,
+        "ir_measured": 38961,
         "ir_only_pass_pct": 5.2,
         "stale": 0,
         "label": "standard + annex_b (default)"
       },
       "full": {
         "total": 48735,
-        "pass": 42723,
-        "fail": 4523,
-        "compile_error": 1356,
-        "compile_timeout": 19,
+        "pass": 42796,
+        "fail": 4538,
+        "compile_error": 1265,
+        "compile_timeout": 22,
         "skip": 114,
-        "compilable": 47246,
-        "host_free_pass": 42723,
-        "ir_only_pass": 2527,
-        "ir_measured": 38979,
+        "compilable": 47334,
+        "host_free_pass": 42796,
+        "ir_only_pass": 2528,
+        "ir_measured": 38970,
         "ir_only_pass_pct": 5.2,
         "stale": 0,
         "label": "standard + annex_b + proposals"
@@ -115,82 +115,82 @@
   },
   "official_summary": {
     "total": 48232,
-    "pass": 42487,
-    "fail": 4507,
-    "compile_error": 1201,
-    "compile_timeout": 19,
+    "pass": 42560,
+    "fail": 4522,
+    "compile_error": 1110,
+    "compile_timeout": 22,
     "skip": 18,
-    "compilable": 46994,
-    "host_free_pass": 42487,
-    "ir_only_pass": 2527,
-    "ir_measured": 38970,
+    "compilable": 47082,
+    "host_free_pass": 42560,
+    "ir_only_pass": 2528,
+    "ir_measured": 38961,
     "ir_only_pass_pct": 5.2,
     "stale": 0
   },
   "full_summary": {
     "total": 48735,
-    "pass": 42723,
-    "fail": 4523,
-    "compile_error": 1356,
-    "compile_timeout": 19,
+    "pass": 42796,
+    "fail": 4538,
+    "compile_error": 1265,
+    "compile_timeout": 22,
     "skip": 114,
-    "compilable": 47246,
-    "host_free_pass": 42723,
-    "ir_only_pass": 2527,
-    "ir_measured": 38979,
+    "compilable": 47334,
+    "host_free_pass": 42796,
+    "ir_only_pass": 2528,
+    "ir_measured": 38970,
     "ir_only_pass_pct": 5.2,
     "stale": 0
   },
   "strict_summary": {
     "total": 45721,
-    "pass": 40115,
-    "fail": 4415,
-    "compile_error": 1154,
-    "compile_timeout": 19,
+    "pass": 40188,
+    "fail": 4430,
+    "compile_error": 1063,
+    "compile_timeout": 22,
     "skip": 18,
-    "compilable": 44530,
-    "host_free_pass": 40115,
-    "ir_only_pass": 2505,
-    "ir_measured": 36555,
+    "compilable": 44618,
+    "host_free_pass": 40188,
+    "ir_only_pass": 2506,
+    "ir_measured": 36546,
     "ir_only_pass_pct": 5.5,
     "stale": 0
   },
   "ir_fallback_codes": [
     {
       "code": "unsupported:select:body-shape-rejected",
-      "tests": 32024,
-      "units": 53440,
-      "passing_tests": 26916
+      "tests": 32003,
+      "units": 53416,
+      "passing_tests": 26953
     },
     {
       "code": "unsupported:select:param-type-not-resolvable",
-      "tests": 12482,
-      "units": 30037,
-      "passing_tests": 9504
+      "tests": 12475,
+      "units": 30030,
+      "passing_tests": 9507
     },
     {
       "code": "unsupported:select:logical-value-unsupported",
-      "tests": 6576,
-      "units": 10191,
-      "passing_tests": 5333
+      "tests": 6573,
+      "units": 10185,
+      "passing_tests": 5337
     },
     {
       "code": "unsupported:select:operand-coercion-unsupported",
-      "tests": 4598,
-      "units": 4604,
-      "passing_tests": 3721
+      "tests": 4593,
+      "units": 4599,
+      "passing_tests": 3723
     },
     {
       "code": "unsupported:select:class-member-unsupported",
       "tests": 4406,
       "units": 8051,
-      "passing_tests": 3630
+      "passing_tests": 3632
     },
     {
       "code": "unsupported:select:call-graph-closure",
       "tests": 3333,
       "units": 4157,
-      "passing_tests": 2959
+      "passing_tests": 2960
     },
     {
       "code": "unsupported:select:array-method-unsupported",
@@ -206,9 +206,9 @@
     },
     {
       "code": "unsupported:select:constructor-resolution-unsupported",
-      "tests": 1590,
-      "units": 2047,
-      "passing_tests": 1419
+      "tests": 1591,
+      "units": 2048,
+      "passing_tests": 1427
     },
     {
       "code": "unsupported:select:deferred-feature",
@@ -256,7 +256,7 @@
       "code": "unsupported:select:regexp-constructor-unsupported",
       "tests": 439,
       "units": 439,
-      "passing_tests": 409
+      "passing_tests": 411
     },
     {
       "code": "unsupported:select:host-surface-unavailable",
@@ -268,49 +268,49 @@
       "code": "unsupported:select:param-shape-rejected",
       "tests": 278,
       "units": 582,
-      "passing_tests": 156
+      "passing_tests": 180
     },
     {
       "code": "unsupported:select:error-constructor-unsupported",
       "tests": 257,
       "units": 523,
-      "passing_tests": 102
+      "passing_tests": 126
     },
     {
       "code": "unsupported:resolve:late-preparation-unsupported",
       "tests": 249,
       "units": 1035,
-      "passing_tests": 221
+      "passing_tests": 225
     },
     {
       "code": "unsupported:select:call-resolution-unsupported",
       "tests": 142,
       "units": 149,
-      "passing_tests": 137
+      "passing_tests": 141
     },
     {
       "code": "unsupported:select:class-projection-unsupported",
       "tests": 139,
       "units": 168,
-      "passing_tests": 94
+      "passing_tests": 96
     },
     {
       "code": "unsupported:select:string-method-unsupported",
       "tests": 129,
       "units": 129,
-      "passing_tests": 118
+      "passing_tests": 120
+    },
+    {
+      "code": "unsupported:select:static-class-initialization",
+      "tests": 116,
+      "units": 116,
+      "passing_tests": 81
     },
     {
       "code": "unsupported:select:closure-signature-mismatch",
       "tests": 112,
       "units": 112,
       "passing_tests": 0
-    },
-    {
-      "code": "unsupported:select:static-class-initialization",
-      "tests": 105,
-      "units": 105,
-      "passing_tests": 71
     },
     {
       "code": "unsupported:select:destructuring-param-complex",
@@ -362,9 +362,9 @@
     },
     {
       "code": "unsupported:build:operand-coercion-unsupported",
-      "tests": 12,
-      "units": 12,
-      "passing_tests": 12
+      "tests": 14,
+      "units": 14,
+      "passing_tests": 14
     },
     {
       "code": "unsupported:build:property-write-unsupported",
@@ -375,7 +375,7 @@
     {
       "code": "unsupported:resolve:abi-signature-parity",
       "tests": 11,
-      "units": 13,
+      "units": 11,
       "passing_tests": 11
     },
     {
@@ -494,15 +494,15 @@
     },
     "standard": {
       "total": 47146,
-      "pass": 41444,
-      "fail": 4478,
-      "compile_error": 1187,
-      "compile_timeout": 19,
+      "pass": 41517,
+      "fail": 4493,
+      "compile_error": 1096,
+      "compile_timeout": 22,
       "skip": 18,
-      "compilable": 45922,
-      "host_free_pass": 41444,
-      "ir_only_pass": 2503,
-      "ir_measured": 37891,
+      "compilable": 46010,
+      "host_free_pass": 41517,
+      "ir_only_pass": 2504,
+      "ir_measured": 37882,
       "ir_only_pass_pct": 5.3,
       "stale": 0
     }
@@ -732,13 +732,13 @@
     {
       "name": "built-ins/Date",
       "path": "built-ins/Date",
-      "pass": 552,
-      "fail": 42,
+      "pass": 555,
+      "fail": 39,
       "compile_error": 0,
       "compile_timeout": 0,
       "skip": 0,
       "total": 594,
-      "host_free_pass": 552,
+      "host_free_pass": 555,
       "ir_only_pass": 0,
       "ir_measured": 586
     },
@@ -823,13 +823,13 @@
     {
       "name": "built-ins/eval",
       "path": "built-ins/eval",
-      "pass": 8,
-      "fail": 2,
+      "pass": 9,
+      "fail": 1,
       "compile_error": 0,
       "compile_timeout": 0,
       "skip": 0,
       "total": 10,
-      "host_free_pass": 8,
+      "host_free_pass": 9,
       "ir_only_pass": 0,
       "ir_measured": 10
     },
@@ -940,13 +940,13 @@
     {
       "name": "built-ins/Iterator",
       "path": "built-ins/Iterator",
-      "pass": 269,
-      "fail": 306,
-      "compile_error": 79,
+      "pass": 293,
+      "fail": 361,
+      "compile_error": 0,
       "compile_timeout": 0,
       "skip": 0,
       "total": 654,
-      "host_free_pass": 269,
+      "host_free_pass": 293,
       "ir_only_pass": 0,
       "ir_measured": 654
     },
@@ -1122,13 +1122,13 @@
     {
       "name": "built-ins/RegExp",
       "path": "built-ins/RegExp",
-      "pass": 1816,
-      "fail": 46,
-      "compile_error": 17,
+      "pass": 1820,
+      "fail": 44,
+      "compile_error": 15,
       "compile_timeout": 0,
       "skip": 0,
       "total": 1879,
-      "host_free_pass": 1816,
+      "host_free_pass": 1820,
       "ir_only_pass": 289,
       "ir_measured": 1687
     },
@@ -1252,13 +1252,13 @@
     {
       "name": "built-ins/Temporal",
       "path": "built-ins/Temporal",
-      "pass": 4487,
+      "pass": 4484,
       "fail": 101,
       "compile_error": 0,
-      "compile_timeout": 15,
+      "compile_timeout": 18,
       "skip": 0,
       "total": 4603,
-      "host_free_pass": 4487,
+      "host_free_pass": 4484,
       "ir_only_pass": 0,
       "ir_measured": 0
     },
@@ -1499,13 +1499,13 @@
     {
       "name": "language/expressions",
       "path": "language/expressions",
-      "pass": 9602,
-      "fail": 1127,
-      "compile_error": 355,
+      "pass": 9610,
+      "fail": 1121,
+      "compile_error": 353,
       "compile_timeout": 0,
       "skip": 18,
       "total": 11102,
-      "host_free_pass": 9602,
+      "host_free_pass": 9610,
       "ir_only_pass": 550,
       "ir_measured": 8898
     },
@@ -1577,15 +1577,15 @@
     {
       "name": "language/import",
       "path": "language/import",
-      "pass": 2,
-      "fail": 24,
-      "compile_error": 7,
+      "pass": 13,
+      "fail": 11,
+      "compile_error": 9,
       "compile_timeout": 0,
       "skip": 96,
       "total": 129,
-      "host_free_pass": 2,
+      "host_free_pass": 13,
       "ir_only_pass": 0,
-      "ir_measured": 22
+      "ir_measured": 7
     },
     {
       "name": "language/keywords",
@@ -1629,15 +1629,15 @@
     {
       "name": "language/module-code",
       "path": "language/module-code",
-      "pass": 439,
-      "fail": 90,
+      "pass": 441,
+      "fail": 88,
       "compile_error": 70,
       "compile_timeout": 0,
       "skip": 0,
       "total": 599,
-      "host_free_pass": 439,
+      "host_free_pass": 441,
       "ir_only_pass": 17,
-      "ir_measured": 251
+      "ir_measured": 247
     },
     {
       "name": "language/punctuators",
@@ -1707,15 +1707,15 @@
     {
       "name": "language/statements",
       "path": "language/statements",
-      "pass": 8246,
-      "fail": 766,
-      "compile_error": 335,
+      "pass": 8269,
+      "fail": 753,
+      "compile_error": 325,
       "compile_timeout": 0,
       "skip": 0,
       "total": 9347,
-      "host_free_pass": 8246,
+      "host_free_pass": 8269,
       "ir_only_pass": 203,
-      "ir_measured": 7815
+      "ir_measured": 7825
     },
     {
       "name": "language/types",
@@ -1727,7 +1727,7 @@
       "skip": 0,
       "total": 113,
       "host_free_pass": 111,
-      "ir_only_pass": 36,
+      "ir_only_pass": 37,
       "ir_measured": 102
     },
     {
@@ -1745,21 +1745,21 @@
     }
   ],
   "error_categories": {
-    "assertion_fail": 2656,
+    "assertion_fail": 2672,
     "host_import_leak": 330,
     "illegal_cast": 211,
     "missing_builtin": 50,
-    "negative_test_fail": 15,
-    "null_deref": 3,
-    "oob": 7,
-    "other": 1447,
+    "negative_test_fail": 13,
+    "null_deref": 4,
+    "oob": 5,
+    "other": 1431,
     "promise_error": 60,
-    "range_error": 29,
-    "runtime_error": 335,
+    "range_error": 30,
+    "runtime_error": 341,
     "syntax_error": 14,
     "type_error": 630,
     "unreachable": 5,
-    "wasm_compile": 87
+    "wasm_compile": 7
   },
   "hard_errors": {},
   "skip_reasons": {
@@ -1768,8 +1768,8 @@
   },
   "root_cause_map": {
     "target": "standalone",
-    "total_non_pass_non_skip": 5898,
-    "classified": 5898,
+    "total_non_pass_non_skip": 5825,
+    "classified": 5825,
     "unclassified_threshold": null,
     "has_edition_breakdown": true,
     "buckets": [
@@ -1810,7 +1810,7 @@
         "sample_signatures": [
           "other:L#:## SyntaxError: import.source(...) is not supported (Stage # proposal — import-defer / source-phase-imports); L#:## 'import.meta' is only allowed in a module",
           "other:L#:## SyntaxError: import.defer(...) is not supported (Stage # proposal — import-defer / source-phase-imports); L#:## 'import.meta' is only allowed in a module",
-          "runtime_error:Invalid value used in weak set",
+          "runtime_error:Cannot read properties of undefined (reading 'fileName')",
           "other:[object WebAssembly.Exception]",
           "illegal_cast:RuntimeError: illegal cast"
         ]
@@ -1821,14 +1821,14 @@
           "#661"
         ],
         "label": "Temporal proposal/polyfill gap",
-        "count": 116,
+        "count": 119,
         "statuses": {
           "pass": 0,
           "fail": 101,
           "compile_error": 0,
-          "compile_timeout": 15,
+          "compile_timeout": 18,
           "skip": 0,
-          "total": 116,
+          "total": 119,
           "host_free_pass": 0,
           "ir_only_pass": 0,
           "ir_measured": 0
@@ -1841,21 +1841,21 @@
           "illegal_cast": 1
         },
         "by_edition": {
-          "ES2026": 116
+          "ES2026": 119
         },
         "sample_files": [
           "test/built-ins/Temporal/Duration/prototype/round/roundingincrement-days-large.js",
           "test/built-ins/Temporal/PlainMonthDay/from/argument-string-calendar-case-insensitive.js",
-          "test/built-ins/Temporal/Duration/prototype/round/valid-increments.js",
           "test/built-ins/Temporal/Duration/prototype/subtract/precision-no-floating-point-loss.js",
-          "test/built-ins/Temporal/PlainDate/prototype/toLocaleString/return-string.js"
+          "test/built-ins/Temporal/PlainDate/prototype/toLocaleString/return-string.js",
+          "test/built-ins/Temporal/PlainYearMonth/from/argument-string-calendar-case-insensitive.js"
         ],
         "sample_signatures": [
           "assertion_fail:Test262Error: round to 1e8-# days with plain relativeTo: days result: Expected SameValue(«#», «#») to be true",
           "range_error:RangeError: MM-DD format is only valid with iso8601 calendar",
-          "compile_timeout:timeout (10s)",
           "assertion_fail:Test262Error: duration1.subtract(duration2): days result: Expected SameValue(«#», «#») to be true",
-          "range_error:RangeError: Intl.DateTimeFormat is unavailable under --target standalone (no ICU data in pure Wasm) (option dateStyle)"
+          "range_error:RangeError: Intl.DateTimeFormat is unavailable under --target standalone (no ICU data in pure Wasm) (option dateStyle)",
+          "range_error:RangeError: YYYY-MM format is only valid with iso8601 calendar"
         ]
       },
       {
@@ -1896,8 +1896,8 @@
         "sample_signatures": [
           "host_import_leak:standalone target emitted host imports: env::AsyncDisposableStack_disposeAsync, env::AsyncDisposableStack_new, env::AsyncDisposableStack_use (##)",
           "assertion_fail:Test262Error: Symbol(Symbol.asyncDispose) should be an own property",
-          "assertion_fail:Test262Error: Expected SameValue(«undefined», «function () { [native code] }») to be true",
           "assertion_fail:Test262Error: Expected SameValue(«null», «[object Object]») to be true",
+          "assertion_fail:Test262Error: Expected SameValue(«undefined», «function () { [native code] }») to be true",
           "assertion_fail:Test262Error: Expected stack2 to be an instance of AsyncDisposableStack"
         ]
       },
@@ -2031,48 +2031,6 @@
         ]
       },
       {
-        "id": "standalone-regexp-phase-2d",
-        "issues": [
-          "#1911",
-          "#1909",
-          "#1539"
-        ],
-        "label": "Standalone RegExp Phase 2d: u/v/d flags, Unicode escapes, lookaround, modifiers",
-        "count": 4,
-        "statuses": {
-          "pass": 0,
-          "fail": 2,
-          "compile_error": 2,
-          "compile_timeout": 0,
-          "skip": 0,
-          "total": 4,
-          "host_free_pass": 0,
-          "ir_only_pass": 0,
-          "ir_measured": 0
-        },
-        "error_categories": {
-          "assertion_fail": 2,
-          "other": 2
-        },
-        "by_edition": {
-          "Unclassified (untagged)": 1,
-          "ES2025": 2,
-          "ES2018": 1
-        },
-        "sample_files": [
-          "test/built-ins/RegExp/lookahead-quantifier-match-groups.js",
-          "test/built-ins/RegExp/regexp-modifiers/add-ignoreCase-affects-slash-upper-b.js",
-          "test/built-ins/RegExp/regexp-modifiers/add-ignoreCase-affects-slash-lower-b.js",
-          "test/built-ins/RegExp/lookBehind/word-boundary.js"
-        ],
-        "sample_signatures": [
-          "assertion_fail:Test262Error: Actual [a, abc] and expected [a, undefined] should have the same contents. ? quantifier",
-          "other:L#:## Codegen error: standalone RegExp engine does not support \\B with the u+i Unicode word characters — ## Slice B residual (## Phase 2a). Use a supported pattern/flag set, or recompile with a JS host target.; L#:## Codegen error: standalo",
-          "other:L#:## Codegen error: standalone RegExp engine does not support \\b with the u+i Unicode word characters — ## Slice B residual (## Phase 2a). Use a supported pattern/flag set, or recompile with a JS host target.; L#:## Codegen error: standalo",
-          "assertion_fail:Test262Error: Actual argument [null] shouldn't be primitive. ##"
-        ]
-      },
-      {
         "id": "standalone-regexp-string-protocol",
         "issues": [
           "#1913",
@@ -2093,9 +2051,9 @@
           "ir_measured": 0
         },
         "error_categories": {
-          "assertion_fail": 33,
+          "assertion_fail": 32,
           "other": 14,
-          "type_error": 19,
+          "type_error": 20,
           "illegal_cast": 1
         },
         "by_edition": {
@@ -2212,10 +2170,10 @@
           "test/built-ins/RegExp/named-groups/duplicate-names-match.js"
         ],
         "sample_signatures": [
-          "other:L#:## Codegen error: standalone RegExp engine does not support duplicate capture group name 'x' (## Phase 2a). Use a supported pattern/flag set, or recompile with a JS host target.; L#:## Codegen error: standalone RegExp engine does not sup",
+          "other:L#:## Codegen error: standalone RegExp engine does not support duplicate capture group name (## Phase 2a). Use a supported pattern/flag set, or recompile with a JS host target.; L#:## Codegen error: standalone RegExp engine does not support",
           "other:ReferenceError: await is not defined",
           "other:L#:## Codegen error: standalone RegExp engine does not support replace with a function (or non-string) replacer (## follow-up) (## Phase 2a). Use a supported pattern/flag set, or recompile with a JS host target.; L#:## Codegen error: standa",
-          "other:L#:## Codegen error: standalone RegExp engine does not support duplicate capture group name 'x' (## Phase 2a). Use a supported pattern/flag set, or recompile with a JS host target.",
+          "other:L#:## Codegen error: standalone RegExp engine does not support duplicate capture group name (## Phase 2a). Use a supported pattern/flag set, or recompile with a JS host target.",
           "other:ReferenceError: is not defined"
         ]
       },
@@ -2315,36 +2273,35 @@
           "#1718"
         ],
         "label": "Generic iterator protocol still needs a pure-Wasm standalone path",
-        "count": 602,
+        "count": 578,
         "statuses": {
           "pass": 0,
-          "fail": 448,
-          "compile_error": 154,
+          "fail": 503,
+          "compile_error": 75,
           "compile_timeout": 0,
           "skip": 0,
-          "total": 602,
+          "total": 578,
           "host_free_pass": 0,
           "ir_only_pass": 0,
           "ir_measured": 0
         },
         "error_categories": {
-          "type_error": 141,
-          "assertion_fail": 250,
-          "wasm_compile": 79,
+          "type_error": 142,
+          "assertion_fail": 302,
           "illegal_cast": 5,
-          "other": 64,
           "promise_error": 21,
+          "other": 64,
           "runtime_error": 8,
           "host_import_leak": 27,
-          "range_error": 6,
-          "null_deref": 1
+          "range_error": 7,
+          "null_deref": 2
         },
         "by_edition": {
           "ES2018": 94,
           "ES2022": 73,
-          "ES2025": 237,
-          "ES2027": 139,
-          "ES2026": 44,
+          "ES2025": 233,
+          "ES2027": 127,
+          "ES2026": 36,
           "ES2019": 11,
           "Unclassified (untagged)": 3,
           "ES2021": 1
@@ -2426,31 +2383,31 @@
           "#1364"
         ],
         "label": "Class element, private-name, and descriptor reconciliation gaps",
-        "count": 1107,
+        "count": 1084,
         "statuses": {
           "pass": 0,
-          "fail": 1091,
-          "compile_error": 16,
+          "fail": 1071,
+          "compile_error": 13,
           "compile_timeout": 0,
           "skip": 0,
-          "total": 1107,
+          "total": 1084,
           "host_free_pass": 0,
           "ir_only_pass": 0,
           "ir_measured": 0
         },
         "error_categories": {
-          "assertion_fail": 726,
+          "assertion_fail": 706,
           "type_error": 178,
-          "other": 157,
+          "other": 151,
           "missing_builtin": 2,
-          "runtime_error": 19,
+          "runtime_error": 23,
           "syntax_error": 12,
-          "wasm_compile": 5,
           "illegal_cast": 6,
-          "null_deref": 2
+          "null_deref": 2,
+          "wasm_compile": 4
         },
         "by_edition": {
-          "ES2022": 850,
+          "ES2022": 827,
           "ES2018": 228,
           "Unclassified (untagged)": 17,
           "ES2016": 1,
@@ -2571,8 +2528,8 @@
           "ES2017": 2
         },
         "sample_files": [
-          "test/built-ins/TypedArray/prototype/forEach/BigInt/return-abrupt-from-this-out-of-bounds.js",
           "test/built-ins/TypedArray/prototype/findIndex/BigInt/return-abrupt-from-this-out-of-bounds.js",
+          "test/built-ins/TypedArray/prototype/forEach/BigInt/return-abrupt-from-this-out-of-bounds.js",
           "test/built-ins/TypedArray/prototype/findLastIndex/BigInt/get-length-ignores-length-prop.js",
           "test/built-ins/TypedArray/prototype/includes/detached-buffer-during-fromIndex-returns-true-for-undefined.js",
           "test/built-ins/TypedArray/prototype/lastIndexOf/resizable-buffer-special-float-values.js"
@@ -2634,30 +2591,30 @@
           "#1466"
         ],
         "label": "Object/property/destructuring semantic mismatches behind the object model",
-        "count": 203,
+        "count": 201,
         "statuses": {
           "pass": 0,
-          "fail": 186,
+          "fail": 184,
           "compile_error": 17,
           "compile_timeout": 0,
           "skip": 0,
-          "total": 203,
+          "total": 201,
           "host_free_pass": 0,
           "ir_only_pass": 0,
           "ir_measured": 0
         },
         "error_categories": {
-          "assertion_fail": 118,
-          "type_error": 37,
+          "assertion_fail": 114,
+          "type_error": 36,
+          "other": 16,
           "runtime_error": 8,
           "host_import_leak": 10,
-          "other": 13,
           "illegal_cast": 7,
           "missing_builtin": 10
         },
         "by_edition": {
           "ES2027": 36,
-          "Unclassified (untagged)": 44,
+          "Unclassified (untagged)": 42,
           "ES2025": 4,
           "ES2020": 17,
           "ES2018": 12,
@@ -2681,7 +2638,7 @@
         "sample_signatures": [
           "assertion_fail:Test262Error: Expected a Test262Error to be thrown but no exception was thrown at all",
           "type_error:TypeError: Cannot access property on null or undefined at #:#",
-          "type_error:TypeError: Cannot convert undefined or null to object",
+          "other:[object WebAssembly.Exception]",
           "runtime_error:L#:## Cannot use new with import()",
           "assertion_fail:Test262Error: Conforms to NativeFunction Syntax: \"undefined\" ([ /* a */ \"f\" /* b */ ] /* c */ ( /* d */ ) /* e */ { /* f */ })"
         ]
@@ -2782,24 +2739,24 @@
           "#1343"
         ],
         "label": "Date prototype formatting/coercion",
-        "count": 39,
+        "count": 36,
         "statuses": {
           "pass": 0,
-          "fail": 39,
+          "fail": 36,
           "compile_error": 0,
           "compile_timeout": 0,
           "skip": 0,
-          "total": 39,
+          "total": 36,
           "host_free_pass": 0,
           "ir_only_pass": 0,
           "ir_measured": 0
         },
         "error_categories": {
-          "assertion_fail": 39
+          "assertion_fail": 36
         },
         "by_edition": {
           "ES2026": 3,
-          "Unclassified (untagged)": 36
+          "Unclassified (untagged)": 33
         },
         "sample_files": [
           "test/built-ins/Date/prototype/toTemporalInstant/this-value-invalid-date.js",
@@ -2824,27 +2781,26 @@
           "#1689"
         ],
         "label": "Number parsing, formatting, and coercion",
-        "count": 33,
+        "count": 32,
         "statuses": {
           "pass": 0,
-          "fail": 33,
+          "fail": 32,
           "compile_error": 0,
           "compile_timeout": 0,
           "skip": 0,
-          "total": 33,
+          "total": 32,
           "host_free_pass": 0,
           "ir_only_pass": 0,
           "ir_measured": 0
         },
         "error_categories": {
-          "assertion_fail": 32,
+          "assertion_fail": 31,
           "range_error": 1
         },
         "by_edition": {
           "ES2020": 19,
           "Unclassified (untagged)": 11,
           "ES2026": 1,
-          "ES2025": 1,
           "ES2018": 1
         },
         "sample_files": [
@@ -2852,14 +2808,14 @@
           "test/built-ins/Number/prototype/toFixed/toFixed-tonumber-throws-typeerror-toprimitive.js",
           "test/built-ins/Math/sumPrecise/throws-on-non-number.js",
           "test/language/expressions/subtraction/bigint-and-number.js",
-          "test/language/import/import-attributes/json-value-number.js"
+          "test/built-ins/Number/parseFloat.js"
         ],
         "sample_signatures": [
           "assertion_fail:Test262Error: Object(1n) + # throws TypeError Expected a TypeError to be thrown but no exception was thrown at all",
           "assertion_fail:Test262Error: TypeError is thrown when _fractionDigits_ cannot be converted to a primitive Expected a TypeError to be thrown but no exception was thrown at all",
           "assertion_fail:Test262Error: Expected SameValue(«#», «#») to be true",
           "assertion_fail:Test262Error: Object(1n) - # throws TypeError Expected a TypeError to be thrown but no exception was thrown at all",
-          "assertion_fail:Test262Error: Expected SameValue(«null», «-#») to be true"
+          "assertion_fail:Test262Error: Expected SameValue(«function () { [native code] }», «function () { [native code] }») to be true"
         ]
       },
       {
@@ -3090,21 +3046,21 @@
           "#990"
         ],
         "label": "Eval and `new Function` semantics",
-        "count": 278,
+        "count": 275,
         "statuses": {
           "pass": 0,
-          "fail": 274,
+          "fail": 271,
           "compile_error": 4,
           "compile_timeout": 0,
           "skip": 0,
-          "total": 278,
+          "total": 275,
           "host_free_pass": 0,
           "ir_only_pass": 0,
           "ir_measured": 0
         },
         "error_categories": {
           "promise_error": 10,
-          "assertion_fail": 154,
+          "assertion_fail": 151,
           "other": 107,
           "runtime_error": 4,
           "type_error": 1,
@@ -3112,7 +3068,7 @@
           "wasm_compile": 1
         },
         "by_edition": {
-          "ES2020": 53,
+          "ES2020": 55,
           "Unclassified (untagged)": 40,
           "ES2018": 37,
           "ES2021": 25,
@@ -3120,7 +3076,6 @@
           "ES2023": 39,
           "ES2027": 38,
           "ES2022": 6,
-          "ES2025": 5,
           "ES2017": 4,
           "Proposals": 7,
           "ES2024": 2
@@ -3183,14 +3138,14 @@
           "#1535"
         ],
         "label": "Standalone BigInt host/typed-path residual",
-        "count": 101,
+        "count": 99,
         "statuses": {
           "pass": 0,
-          "fail": 60,
+          "fail": 58,
           "compile_error": 41,
           "compile_timeout": 0,
           "skip": 0,
-          "total": 101,
+          "total": 99,
           "host_free_pass": 0,
           "ir_only_pass": 0,
           "ir_measured": 0
@@ -3199,14 +3154,13 @@
           "type_error": 29,
           "host_import_leak": 41,
           "assertion_fail": 21,
-          "oob": 2,
           "illegal_cast": 3,
           "range_error": 1,
           "syntax_error": 2,
           "other": 2
         },
         "by_edition": {
-          "ES2020": 68,
+          "ES2020": 66,
           "ES2024": 32,
           "ES2026": 1
         },
@@ -3233,34 +3187,32 @@
           "#1726"
         ],
         "label": "Lexical scope, TDZ, and declaration semantics",
-        "count": 59,
+        "count": 54,
         "statuses": {
           "pass": 0,
-          "fail": 53,
-          "compile_error": 6,
+          "fail": 50,
+          "compile_error": 4,
           "compile_timeout": 0,
           "skip": 0,
-          "total": 59,
+          "total": 54,
           "host_free_pass": 0,
           "ir_only_pass": 0,
           "ir_measured": 0
         },
         "error_categories": {
-          "assertion_fail": 16,
-          "other": 33,
+          "assertion_fail": 15,
+          "other": 29,
           "host_import_leak": 3,
           "negative_test_fail": 3,
           "type_error": 3,
           "runtime_error": 1
         },
         "by_edition": {
-          "Unclassified (untagged)": 19,
+          "Unclassified (untagged)": 18,
           "ES2023": 21,
           "ES2020": 2,
           "ES2015": 6,
-          "ES2025": 2,
           "ES2017": 2,
-          "ES2022": 2,
           "ES2027": 4,
           "ES2021": 1
         },
@@ -3342,29 +3294,28 @@
           "#1527"
         ],
         "label": "Module semantics and harness export shape",
-        "count": 100,
+        "count": 98,
         "statuses": {
           "pass": 0,
-          "fail": 38,
-          "compile_error": 62,
+          "fail": 34,
+          "compile_error": 64,
           "compile_timeout": 0,
           "skip": 0,
-          "total": 100,
+          "total": 98,
           "host_free_pass": 0,
           "ir_only_pass": 0,
           "ir_measured": 0
         },
         "error_categories": {
           "other": 47,
-          "negative_test_fail": 7,
-          "runtime_error": 40,
-          "assertion_fail": 5,
-          "type_error": 1
+          "negative_test_fail": 5,
+          "runtime_error": 42,
+          "assertion_fail": 4
         },
         "by_edition": {
           "ES2022": 26,
-          "Unclassified (untagged)": 38,
-          "ES2025": 17,
+          "Unclassified (untagged)": 39,
+          "ES2025": 14,
           "ES2027": 5,
           "ES2015": 3,
           "ES2020": 11
@@ -3380,7 +3331,7 @@
           "other:L#:## An element access expression should take an argument.; L#:## An element access expression should take an argument.; L#:## An element access expression should take an argument.; L#:## An element access expression should take an argumen",
           "negative_test_fail:expected SyntaxError but compiled with no diagnostic (early error not detected)",
           "other:[object WebAssembly.Exception]",
-          "runtime_error:Invalid value used in weak set",
+          "runtime_error:Cannot read properties of undefined (reading 'fileName')",
           "other:L#:## ')' expected.; L#:## Identifier expected.; L#:## Declaration or statement expected."
         ]
       },
@@ -3391,40 +3342,40 @@
           "#787"
         ],
         "label": "Tail-call/control-flow loop semantics, including compile timeouts",
-        "count": 20,
+        "count": 14,
         "statuses": {
           "pass": 0,
           "fail": 8,
-          "compile_error": 12,
+          "compile_error": 6,
           "compile_timeout": 0,
           "skip": 0,
-          "total": 20,
+          "total": 14,
           "host_free_pass": 0,
           "ir_only_pass": 0,
           "ir_measured": 0
         },
         "error_categories": {
-          "other": 14,
+          "other": 8,
           "assertion_fail": 5,
           "illegal_cast": 1
         },
         "by_edition": {
-          "ES2022": 6,
-          "ES2027": 14
+          "ES2027": 13,
+          "ES2022": 1
         },
         "sample_files": [
-          "test/language/statements/try/static-init-await-binding-valid.js",
-          "test/language/statements/function/static-init-await-binding-valid.js",
           "test/language/statements/using/initializer-disposed-at-end-of-imported-module.js",
           "test/language/statements/await-using/initializer-Symbol.dispose-disposed-at-end-of-module.js",
-          "test/language/statements/variable/static-init-await-binding-valid.js"
+          "test/language/statements/using/initializer-disposed-at-end-of-module.js",
+          "test/language/statements/using/throws-if-initializer-missing-Symbol.dispose.js",
+          "test/language/statements/using/syntax/using-invalid-assignment-statement-body-for-of.js"
         ],
         "sample_signatures": [
-          "other:L#:## 'await' is not allowed in a class static initialization block",
           "other:[object WebAssembly.Exception]",
           "other:L#:## 'await using' declarations are not allowed at the top level of scripts",
           "other:L#:## 'using' declarations are not allowed at the top level of scripts",
-          "assertion_fail:Test262Error: Expected a TypeError to be thrown but no exception was thrown at all"
+          "assertion_fail:Test262Error: Expected a TypeError to be thrown but no exception was thrown at all",
+          "assertion_fail:Test262Error: Expected a MyError to be thrown but no exception was thrown at all"
         ]
       },
       {
@@ -3467,25 +3418,24 @@
           "#270"
         ],
         "label": "Unicode/reserved-word identifier handling",
-        "count": 13,
+        "count": 12,
         "statuses": {
           "pass": 0,
           "fail": 0,
-          "compile_error": 13,
+          "compile_error": 12,
           "compile_timeout": 0,
           "skip": 0,
-          "total": 13,
+          "total": 12,
           "host_free_pass": 0,
           "ir_only_pass": 0,
           "ir_measured": 0
         },
         "error_categories": {
-          "runtime_error": 12,
-          "other": 1
+          "runtime_error": 12
         },
         "by_edition": {
           "Unclassified (untagged)": 8,
-          "ES2022": 5
+          "ES2022": 4
         },
         "sample_files": [
           "test/language/identifiers/start-unicode-16.0.0.js",
@@ -3496,7 +3446,6 @@
         ],
         "sample_signatures": [
           "runtime_error:L#:## Invalid character.; L#:## Invalid character.; L#:## Invalid character.; L#:## Invalid character.; L#:## Invalid character.; L#:## Invalid character.; L#:## Invalid character.; L#:## Invalid character.; L#:## Invalid character.; L#:## ",
-          "other:L#:## 'await' is not allowed in a class static initialization block",
           "runtime_error:L#:## Invalid character.; L#:## Invalid character.; L#:## ',' expected.; L#:## An identifier or keyword cannot immediately follow a numeric literal.; L#:## Invalid character.; L#:## ',' expected.; L#:## An identifier or keyword cannot immed"
         ]
       },

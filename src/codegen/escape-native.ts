@@ -11,12 +11,9 @@ import type { CodegenContext } from "./context/types.js";
 import { ensureNativeStringHelpers } from "./native-strings.js";
 import { addFuncType } from "./registry/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3b) stable-regime minting
-import {
-  buildEscapeDefinition,
-  buildUnescapeDefinition,
-  type EscapeBindings,
-  type EscapeDefinition,
-} from "../runtime/wasmgc/values/escape-bodies.js";
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
+import { buildEscapeDefinition, buildUnescapeDefinition } from "../runtime/wasmgc/values/escape-bodies.js";
+import type { StringScanBindings, StringScanDefinition } from "../runtime/wasmgc/values/string-scan.js";
 
 const EXTERNREF: ValType = { kind: "externref" };
 
@@ -37,7 +34,7 @@ export function emitNativeUnescape(ctx: CodegenContext): void {
 function emitAnnexBNative(
   ctx: CodegenContext,
   name: "__escape" | "__unescape",
-  build: (bindings: EscapeBindings) => EscapeDefinition,
+  build: (bindings: StringScanBindings) => StringScanDefinition,
 ): void {
   if (ctx.funcMap.has(name)) return;
   ensureNativeStringHelpers(ctx);
@@ -47,14 +44,15 @@ function emitAnnexBNative(
     nativeStrTypeIdx: ctx.nativeStrTypeIdx,
     nativeStrDataTypeIdx: ctx.nativeStrDataTypeIdx,
     // Legacy's `__str_flatten` takes the `$AnyString` the externref carries and answers the flat `$NativeString`.
-    flatString: () => [
-      { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: ctx.anyStrTypeIdx },
-      { op: "call", funcIdx: flattenIdx },
-    ],
+    flatString: () =>
+      gcFragment([
+        { op: "local.get", index: 0 },
+        { op: "any.convert_extern" },
+        { op: "ref.cast", typeIdx: ctx.anyStrTypeIdx },
+        { op: "call", funcIdx: flattenIdx },
+      ]),
   });
   const idx = mintDefinedFunc(ctx);
   ctx.funcMap.set(name, idx);
-  pushDefinedFunc(ctx, idx, { name, typeIdx, locals, body, exported: false });
+  pushDefinedFunc(ctx, idx, { name, typeIdx, locals, body: neutralToGc(body), exported: false });
 }

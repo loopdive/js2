@@ -66,12 +66,10 @@ function calculate({ program, projection, strings }: Source): NativeValueResourc
     fail("program is not a complete prepared program");
   if (
     !program.runtime.includes(projection) ||
-    projection.backend !== "wasmgc" ||
     projection.target !== "standalone" ||
-    projection.prepared.manifest.policy.backend !== "wasmgc" ||
     projection.prepared.manifest.policy.target !== "standalone"
   )
-    fail("selected projection does not belong to standalone WasmGC");
+    fail("selected projection does not belong to the standalone target");
   if (strings !== "native-string" && strings !== "primitive-only")
     fail("missing explicit native string representation");
   // Empty is complete only for a program without executable units (an empty script).

@@ -1,91 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-// Two-entry HEADGREEN batches. Never publish a verdict on an unmeasured prefix.
+// One test262 run for several merge-queue entries. The rules are in
+// lib/queue-share.mjs; this reads the queue and its runs, and acts.
+//   plan     (test262-sharded.yml)      whether this entry measures, defers, waits or skips
+//   recover  (merge-group-sweeper.yml)  measures a deferred entry whose covering run is gone
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
+import { commitToResume, deferralOf, planStep, runState } from "./lib/queue-share.mjs";
+
 const sha = /^[a-f0-9]{40}$/;
-const path = ".github/workflows/test262-sharded.yml";
-const marker = /^merge shard reports deferred to ([0-9a-f]{40})$/;
-const ttl = 30 * 60 * 1000;
-
-export function successor(repo, head) {
-  const queue = repo?.mergeQueue;
-  const config = queue?.configuration;
-  const [a, b] = queue?.entries?.nodes ?? [];
-  if (
-    config?.mergingStrategy !== "HEADGREEN" ||
-    config.maximumEntriesToBuild !== 2 ||
-    !(config.maximumEntriesToMerge >= 2) ||
-    !(config.checkResponseTimeout >= 5400) ||
-    !sha.test(head) ||
-    a?.position !== 1 ||
-    b?.position !== 2 ||
-    a.state !== "AWAITING_CHECKS" ||
-    b.state !== "AWAITING_CHECKS" ||
-    a.headCommit?.oid !== head ||
-    !sha.test(repo.defaultBranchRef?.target?.oid) ||
-    repo.defaultBranchRef.name !== "main" ||
-    a.headCommit.parents?.nodes?.[0]?.oid !== repo.defaultBranchRef.target.oid ||
-    b.headCommit?.parents?.nodes?.[0]?.oid !== head ||
-    !sha.test(b.headCommit?.oid) ||
-    b.headCommit.oid === head
-  )
-    return null;
-  return b.headCommit.oid;
-}
-
-function exact(run, head) {
-  return (
-    run.event === "merge_group" &&
-    run.head_sha === head &&
-    /^gh-readonly-queue\/main\/pr-\d+-[a-f0-9]+$/.test(run.head_branch) &&
-    run.path === path &&
-    Number.isSafeInteger(run.id)
-  );
-}
-
-export function selectTip(repo, env, runs) {
-  if (env.GITHUB_EVENT_NAME !== "merge_group" || env.GITHUB_RUN_ATTEMPT !== "1" || env.BATCH_DISABLED === "true")
-    return null;
-  const tip = successor(repo, env.GITHUB_SHA);
-  if (!tip) return null;
-  const candidates = runs.filter((r) => exact(r, tip));
-  return candidates.length === 1 &&
-    candidates[0].head_branch.endsWith("-" + env.GITHUB_SHA) &&
-    candidates[0].run_attempt === 1 &&
-    ["queued", "in_progress", "waiting", "pending", "requested"].includes(candidates[0].status)
-    ? tip
-    : null;
-}
-
-// A green tip may merge the pair. A red, missing or rebuilt one needs an
-// independent prefix verdict. The existing sweeper also bounds a lost event
-// or a queue implementation that waits for the prefix despite HEADGREEN.
-export function shouldResume(repo, run, jobs, tipRuns, now) {
-  const first = repo?.mergeQueue?.entries?.nodes?.[0];
-  const head = first?.headCommit?.oid;
-  if (
-    !sha.test(head) ||
-    first.position !== 1 ||
-    first.state !== "AWAITING_CHECKS" ||
-    !exact(run, head) ||
-    run.run_attempt !== 1 ||
-    run.status !== "completed" ||
-    run.conclusion !== "success" ||
-    jobs.some((j) => j.name === "merge shard reports")
-  )
-    return false;
-  const deferred = jobs.filter((j) => marker.test(j.name) && j.conclusion === "success");
-  if (deferred.length !== 1) return false;
-  const tip = marker.exec(deferred[0].name)[1];
-  if (!Number.isFinite(Date.parse(run.created_at)) || now - Date.parse(run.created_at) >= ttl) return true;
-  const second = repo.mergeQueue.entries.nodes[1];
-  if (second?.headCommit?.oid === tip && ["MERGEABLE", "LOCKED"].includes(second.state)) return false;
-  if (tip !== successor(repo, head)) return true;
-  const matches = tipRuns.filter((r) => exact(r, tip));
-  return matches.length !== 1 || (matches[0].status === "completed" && matches[0].conclusion !== "success");
-}
+const minute = 60 * 1000;
+const maxWait = 20 * minute;
+// Every waiting entry polls on the repository's one API budget.
+const pollInterval = minute;
 
 function gh(...args) {
   return execFileSync("gh", ["api", ...args], { encoding: "utf8", timeout: 60000, maxBuffer: 8 * 1024 * 1024 });
@@ -107,7 +35,7 @@ function snapshot(api, repository) {
   // Some installation tokens can read PRs but not Repository.mergeQueue.
   let repo;
   try {
-    repo = read(`mergeQueue(branch:"main"){entries(first:2){nodes{${fields}}}}`);
+    repo = read(`mergeQueue(branch:"main"){entries(first:100){nodes{${fields}}}}`);
   } catch (error) {
     if (!/Resource not accessible by integration/.test(error.message)) throw error;
   }
@@ -124,15 +52,16 @@ function snapshot(api, repository) {
         throw Error("main moved during queue lookup");
       repo = page;
       for (const { mergeQueueEntry: entry } of page.pullRequests.nodes) {
-        if (entry?.position !== 1 && entry?.position !== 2) continue;
-        if (nodes[entry.position - 1]) throw Error("ambiguous queue position");
-        nodes[entry.position - 1] = entry;
+        if (!entry) continue;
+        if (nodes.some(({ position }) => position === entry.position)) throw Error("ambiguous queue position");
+        nodes.push(entry);
       }
       const { hasNextPage, endCursor } = page.pullRequests.pageInfo;
       if (!hasNextPage) break;
       if (!endCursor || endCursor === cursor) throw Error("invalid PR cursor");
       cursor = endCursor;
     } while (true);
+    nodes.sort((x, y) => x.position - y.position);
     repo.mergeQueue = { entries: { nodes } };
   }
 
@@ -148,51 +77,135 @@ function snapshot(api, repository) {
     };
   return repo;
 }
-export function coordinate(mode, env, api, writeOutput = appendFileSync) {
-  const root = "repos/" + env.GITHUB_REPOSITORY;
-  const repo = snapshot(api, env.GITHUB_REPOSITORY);
-  const runs = (head) =>
-    JSON.parse(
-      api(root + "/actions/workflows/test262-sharded.yml/runs?event=merge_group&head_sha=" + head + "&per_page=100"),
-    ).workflow_runs;
-  if (mode === "plan") {
-    const tip = successor(repo, env.GITHUB_SHA);
-    if (!tip || !selectTip(repo, env, runs(tip))) return;
-    // Recovery must be able to resolve this exact run unambiguously.
-    const own = runs(env.GITHUB_SHA).filter((r) => exact(r, env.GITHUB_SHA));
-    if (own.length !== 1 || String(own[0].id) !== env.GITHUB_RUN_ID) return;
-    // Do not defer the PR installing recovery before it reaches main.
-    const installed = api(
-      root + "/contents/scripts/queue-test262-batch.mjs?ref=" + repo.defaultBranchRef.target.oid,
-      "--jq",
-      ".sha",
-    );
-    if (!sha.test(installed.trim())) return;
-    console.log("Deferring prefix " + env.GITHUB_SHA + " to combined Test262 run " + tip);
-    writeOutput(env.GITHUB_OUTPUT, "deferred=" + tip + "\n");
-    return;
-  }
-  if (mode !== "recover") throw new Error("expected plan or recover");
-  const head = repo.mergeQueue?.entries?.nodes?.[0]?.headCommit?.oid;
-  if (!sha.test(head)) return;
-  const prefixRuns = runs(head).filter((r) => exact(r, head));
-  if (prefixRuns.length !== 1) return;
-  const [run] = prefixRuns;
-  if (run.status !== "completed" || run.run_attempt !== 1 || run.conclusion !== "success") return;
-  const jobs = api(
-    root + "/actions/runs/" + run.id + "/jobs?per_page=30",
+function readJobs(api, root, runId) {
+  return api(
+    root + "/actions/runs/" + runId + "/jobs?per_page=100",
     "--paginate",
     "--jq",
-    ".jobs[] | {name, conclusion}",
+    ".jobs[] | {name, conclusion, completed_at}",
   )
     .split(/\r?\n/)
     .filter(Boolean)
     .map((line) => JSON.parse(line));
-  const tip = successor(repo, head);
-  if (!shouldResume(repo, run, jobs, tip ? runs(tip) : [], Date.now())) return;
+}
+/** One line for the job's log: without it, nobody can tell why an entry measured on its own. */
+function describeQueue(repo) {
+  const entries = repo.mergeQueue.entries.nodes.map(
+    ({ position, state, headCommit }) =>
+      `${position} ${state} ${headCommit?.oid.slice(0, 9)} on ${headCommit?.parents.nodes[0]?.oid.slice(0, 9)}`,
+  );
+  return `main ${repo.defaultBranchRef.target.oid.slice(0, 9)}; queue: ${entries.join(", ")}`;
+}
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** The test262 run of a commit, and what it means for the queue. */
+function runReader(api, root) {
+  // A covering run does not stop covering before it completes, and a deferral is final.
+  const known = new Map();
+  /** The commit's one queue run; undefined when there is none, or more than one. */
+  function run(commit) {
+    const { workflow_runs: runs } = JSON.parse(
+      api(root + "/actions/workflows/test262-sharded.yml/runs?event=merge_group&head_sha=" + commit + "&per_page=100"),
+    );
+    const exact = runs.filter(
+      (r) =>
+        r.event === "merge_group" &&
+        r.head_sha === commit &&
+        /^gh-readonly-queue\/main\/pr-\d+-[a-f0-9]+$/.test(r.head_branch) &&
+        r.path === ".github/workflows/test262-sharded.yml" &&
+        Number.isSafeInteger(r.id),
+    );
+    return exact.length === 1 ? exact[0] : undefined;
+  }
+  const jobs = (commit) => readJobs(api, root, run(commit).id);
+  function state(commit) {
+    if (known.get(commit) === "deferred") return "deferred";
+    const current = run(commit);
+    if (known.get(commit) === "covers" && current?.status !== "completed") return "covers";
+    const result = runState(current, current ? readJobs(api, root, current.id) : []);
+    known.set(commit, result);
+    return result;
+  }
+  return { run, jobs, state };
+}
+
+/** Polls until the entry stops waiting. */
+function awaitStep(env, api, state, { sleep, now }) {
+  const started = now();
+  const plan = { ownChangeIsNeutral: env.OWN_SHARDS === "false", waiting: false };
+  let freeSince;
+  while (true) {
+    const repo = snapshot(api, env.GITHUB_REPOSITORY);
+    let asked = false;
+    const step = planStep(repo, env.GITHUB_SHA, {
+      ...plan,
+      state,
+      expired: now() - started >= maxWait,
+      freeFor() {
+        asked = true;
+        return now() - (freeSince ??= now());
+      },
+    });
+    if (step.action !== "wait") return { ...step, repo };
+    if (!asked) freeSince = undefined;
+    if (!plan.waiting) console.log("Waiting for the test262 run ahead to land before measuring.");
+    plan.waiting = true;
+    sleep(pollInterval);
+  }
+}
+
+function plan(env, api, root, writeOutput, clock) {
+  // The workflow asks only then; a retry always measures.
+  if (env.GITHUB_EVENT_NAME !== "merge_group" || env.GITHUB_RUN_ATTEMPT !== "1") return;
+  const runs = runReader(api, root);
+  const { action, tip, repo } = awaitStep(env, api, runs.state, clock);
+  console.log("Step: " + action + "; " + describeQueue(repo));
+  if (action === "skip") {
+    console.log("Everything below this entry has landed and its own change cannot move Test262.");
+    writeOutput(env.GITHUB_OUTPUT, "neutral=true\n");
+  }
+  if (action !== "defer") return;
+  // Recovery must be able to resolve this exact run unambiguously.
+  if (String(runs.run(env.GITHUB_SHA)?.id) !== env.GITHUB_RUN_ID) return;
+  // Do not defer the PR installing recovery before it reaches main.
+  const installed = api(
+    root + "/contents/scripts/lib/queue-share.mjs?ref=" + repo.defaultBranchRef.target.oid,
+    "--jq",
+    ".sha",
+  );
+  if (!sha.test(installed.trim())) return;
+  console.log("Deferring entry " + env.GITHUB_SHA + " to the shared Test262 run on " + tip);
+  writeOutput(env.GITHUB_OUTPUT, "deferred=" + tip + "\n");
+}
+
+function recover(env, api, root) {
+  const { run, jobs, state } = runReader(api, root);
+  const commit = commitToResume(snapshot(api, env.GITHUB_REPOSITORY), {
+    state,
+    deferredAt: (deferred) => Date.parse(deferralOf(jobs(deferred)).completed_at),
+    now: Date.now(),
+  });
+  const deferred = commit && run(commit);
+  // GitHub reruns only a completed run; its completion triggers the next sweep.
+  if (deferred?.status !== "completed") return;
   // Rerun the immutable original event. Attempt two always measures on its own.
-  console.log("Resuming Test262 on " + head + " via run " + run.id);
-  if (env.DRY_RUN !== "1") api("-X", "POST", root + "/actions/runs/" + run.id + "/rerun");
+  console.log("Resuming Test262 on " + commit + " via run " + deferred.id);
+  if (env.DRY_RUN !== "1") api("-X", "POST", root + "/actions/runs/" + deferred.id + "/rerun");
+}
+
+export function coordinate(
+  mode,
+  env,
+  api,
+  writeOutput = appendFileSync,
+  clock = { sleep: sleepSync, now: () => Date.now() },
+) {
+  const root = "repos/" + env.GITHUB_REPOSITORY;
+  if (mode === "plan") plan(env, api, root, writeOutput, clock);
+  else if (mode === "recover") recover(env, api, root);
+  else throw new Error("expected plan or recover");
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {

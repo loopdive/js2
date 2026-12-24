@@ -11,7 +11,8 @@
  * throws on a malformed string and answers the value's low 64 bits; the narrow
  * result and the -2^63 test reuse those bits instead of recomputing them.
  */
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { BigIntCarrierTypes } from "./bigint-carrier-body.js";
 import { boxBigIntInstrs } from "./bigint-primitive-bodies.js";
 import { counterLoopInstrs, localSlotTable, whileLoopInstrs } from "./emit-idioms.js";
@@ -47,22 +48,22 @@ interface Scan {
   readonly at: ReturnType<typeof scanSlots>["at"] & { readonly LO: number };
 }
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const i32c = (value: number): Instr => ({ op: "i32.const", value });
-const inc = (index: number, by: number): Instr[] => [get(index), i32c(by), { op: "i32.add" }, set(index)];
-const charAt = (s: Scan, offset: number): Instr[] => [
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const i32c = (value: number): PlainInstr => ({ op: "i32.const", value });
+const inc = (index: number, by: number): NeutralInstr[] => [get(index), i32c(by), { op: "i32.add" }, set(index)];
+const charAt = (s: Scan, offset: number): NeutralInstr[] => [
   get(s.at.DATA),
   get(s.at.I),
-  ...(offset === 0 ? [] : [i32c(offset), { op: "i32.add" } as Instr]),
-  { op: "array.get_u", typeIdx: s.layout.nativeStrDataTypeIdx },
+  ...(offset === 0 ? [] : [i32c(offset), { op: "i32.add" } as NeutralInstr]),
+  { op: "sequence.get_unsigned", type: s.layout.nativeStrDataTypeIdx },
 ];
 
 /** Skip leading whitespace, then read a decimal sign or a radix prefix. */
-function scanPrefix(s: Scan): Instr[] {
+function scanPrefix(s: Scan): NeutralInstr[] {
   const { DATA, I, END, C, RADIX, NEG } = s.at;
   /** `if ((data[i+1] | 0x20) === letter) { radix = r; i += 2 } else …` */
-  const prefixArm = (letter: number, radix: number, elseArm: Instr[]): Instr[] => [
+  const prefixArm = (letter: number, radix: number, elseArm: NeutralInstr[]): NeutralInstr[] => [
     ...charAt(s, 1),
     i32c(0x20),
     { op: "i32.or" },
@@ -123,7 +124,7 @@ function scanPrefix(s: Scan): Instr[] {
 }
 
 /** `mag = mag * radix + digit`, limb by limb, until the first non-digit. */
-function accumulateDigits(s: Scan): Instr[] {
+function accumulateDigits(s: Scan): NeutralInstr[] {
   const { I, END, C, RADIX, DIG, LIMBS, USED, K, CARRY, T } = s.at;
   const limbs = s.carriers.limbs;
   return [
@@ -135,7 +136,7 @@ function accumulateDigits(s: Scan): Instr[] {
     { op: "i32.shr_u" },
     i32c(2),
     { op: "i32.add" },
-    { op: "array.new_default", typeIdx: limbs },
+    { op: "sequence.new_default", type: limbs },
     set(LIMBS),
     ...counterLoopInstrs({
       i: I,
@@ -164,7 +165,7 @@ function accumulateDigits(s: Scan): Instr[] {
           { op: "br_if", depth: 1 },
           get(LIMBS),
           get(K),
-          { op: "array.get", typeIdx: limbs },
+          { op: "sequence.get", type: limbs },
           { op: "i64.extend_i32_u" },
           get(RADIX),
           { op: "i64.extend_i32_u" },
@@ -176,7 +177,7 @@ function accumulateDigits(s: Scan): Instr[] {
           get(K),
           get(T),
           { op: "i32.wrap_i64" },
-          { op: "array.set", typeIdx: limbs },
+          { op: "sequence.set", type: limbs },
           get(T),
           { op: "i64.const", value: 32n },
           { op: "i64.shr_u" },
@@ -195,7 +196,7 @@ function accumulateDigits(s: Scan): Instr[] {
             get(USED),
             get(CARRY),
             { op: "i32.wrap_i64" },
-            { op: "array.set", typeIdx: limbs },
+            { op: "sequence.set", type: limbs },
             ...inc(USED, 1),
           ],
         },
@@ -205,7 +206,7 @@ function accumulateDigits(s: Scan): Instr[] {
 }
 
 /** The canonical carrier for sign `neg`, magnitude `limbs[0..used)`, low bits `lo`. */
-function buildResult(s: Scan): Instr[] {
+function buildResult(s: Scan): NeutralInstr[] {
   const { LO, LIMBS, USED, NEG, OUT } = s.at;
   const limbs = s.carriers.limbs;
   return [
@@ -224,7 +225,7 @@ function buildResult(s: Scan): Instr[] {
       then: [
         get(LIMBS),
         i32c(1),
-        { op: "array.get", typeIdx: limbs },
+        { op: "sequence.get", type: limbs },
         i32c(0),
         { op: "i32.ge_s" },
         get(NEG),
@@ -238,14 +239,14 @@ function buildResult(s: Scan): Instr[] {
     },
     // Wide: the exact magnitude, trimmed to `used` limbs.
     get(USED),
-    { op: "array.new_default", typeIdx: limbs },
+    { op: "sequence.new_default", type: limbs },
     set(OUT),
     get(OUT),
     i32c(0),
     get(LIMBS),
     i32c(0),
     get(USED),
-    { op: "array.copy", dstTypeIdx: limbs, srcTypeIdx: limbs },
+    { op: "sequence.copy", to: limbs, from: limbs },
     get(LO),
     i32c(1),
     get(NEG),
@@ -253,9 +254,9 @@ function buildResult(s: Scan): Instr[] {
     { op: "i32.shl" },
     { op: "i32.sub" },
     get(OUT),
-    { op: "ref.as_non_null" },
-    { op: "struct.new", typeIdx: s.carriers.wide },
-    { op: "extern.convert_any" },
+    { op: "object.non_null" },
+    { op: "record.new", type: s.carriers.wide },
+    { op: "value.from_object" },
   ];
 }
 
@@ -278,7 +279,7 @@ export function buildExactBigIntFromStringBody(
   flatLocal: number,
   low64Local: number,
   base: number,
-): Instr[] {
+): NeutralInstr[] {
   const s: Scan = { layout, carriers, at: { ...scanSlots(layout, carriers, base).at, LO: low64Local } };
   return [
     ...nativeStringBoundsInstrs(layout.nativeStrTypeIdx, flatLocal, s.at.DATA, s.at.I, s.at.END),

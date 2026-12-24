@@ -1,0 +1,425 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8869) The objects and functions of the language. Which properties they have is in `engine-properties.ts`, what
+// their functions do in the tables of `built-ins/`.
+import type ts from "typescript";
+import { ts as api } from "../../../ts-api.js";
+import {
+  From,
+  BOOLEAN,
+  isNumber,
+  join,
+  keep,
+  type Known,
+  NONE,
+  NUMBER,
+  OBJECT,
+  objectsOf,
+  only,
+  open,
+  openPart,
+  ownObjects,
+  STRING,
+  type Type,
+  UNDEFINED,
+} from "./known.js";
+import {
+  type AbstractObject,
+  ANY,
+  argument,
+  type Arguments,
+  argumentsFrom,
+  type Cell,
+  type Code,
+  INDEX,
+  type Key,
+  type Shape,
+  SYMBOL,
+} from "./objects.js";
+import { GLOBAL_OBJECT } from "./audit.js";
+import { ANY_FUNCTION, AnyFunctions } from "./built-ins/any-function.js";
+import { ARRAYS } from "./built-ins/arrays.js";
+import { type Call, PROMISE, type Row } from "./built-ins/calls.js";
+import { COLLECTIONS } from "./built-ins/collections.js";
+import { type Constructor, constructorAt } from "./built-ins/constructors.js";
+import { OBJECTS_AND_FUNCTIONS } from "./built-ins/objects-and-functions.js";
+import { RESULTS } from "./built-ins/primitive-results.js";
+import { PROMISES } from "./built-ins/promises.js";
+import { Runs } from "./built-ins/runs.js";
+import { STRINGS } from "./built-ins/strings.js";
+import { convertedBy } from "./conversions.js";
+import { engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
+import type { Machine } from "./machine.js";
+
+/** Functions whose result is made by the constructor they are called on, or by that of the object. */
+const MAKES_ANOTHER =
+  /^Array\.(from|of)$|^Array\.prototype\.(concat|filter|flat|flatMap|map|slice|splice)$|^Promise\.(?!prototype\.catch)/;
+
+/** What nearly every value has: an unknown key is taken to mean none of these properties. */
+const NOTHING_OF_ITS_OWN = /^(Object|Number|Boolean|BigInt|Symbol)\.prototype$/;
+
+const RUNS_TEXT: ReadonlySet<string> = new Set(["Function", "eval"]);
+
+/** Constructors that a call without `new` runs too, or runs alike. */
+const CALLED_AS_NEW = /^(?<global>Array|Object|RegExp|\w*Error)$/;
+
+/** Names that some hosts give the global object. */
+const HOST_NAMES: ReadonlySet<string> = new Set(["global", "window", "self"]);
+
+/** What the iterator of a generator function has besides that of an array. */
+interface Generator {
+  readonly prototype: Known;
+  /** Takes what `next` is called with. */
+  readonly sent: Cell;
+  readonly isAsync: boolean;
+}
+
+const pathOf = (type: Type): unknown => (typeof type === "string" ? undefined : type.origin.at);
+
+export class BuiltIns {
+  readonly runs: Runs;
+  /** The places whose built-in functions run, each called by the one before. */
+  readonly #running: ts.Node[] = [];
+  /** Those where one of them called another, or itself. */
+  readonly #reentered = new Set<ts.Node>();
+  readonly #anyFunctions = new AnyFunctions(this);
+  readonly #rows = new Map<string, Row>(
+    [ARRAYS, STRINGS, COLLECTIONS, PROMISES, OBJECTS_AND_FUNCTIONS].flatMap((table) => Object.entries(table)),
+  );
+  constructor(
+    readonly machine: Machine,
+    readonly source: ts.SourceFile,
+    /** The keys that an argument of a call spells. */
+    readonly keysAt: (at: ts.Node | undefined, index: number, value: Known) => readonly Key[],
+  ) {
+    this.runs = new Runs(machine);
+    for (const [result, owners] of RESULTS)
+      for (const [owner, names] of Object.entries(owners))
+        for (const name of names.split(" ")) this.#rows.set(owner ? `${owner}.${name}` : name, result);
+  }
+
+  /** The value of a global name, or undefined where there is none. */
+  global(name: string): Known | undefined {
+    if (name === GLOBAL_OBJECT) return this.globalObject(this.source);
+    // Not every host has it.
+    if (HOST_NAMES.has(name)) return join(this.globalObject(this.source), UNDEFINED);
+    const kind = engineProperty("", name) ?? engineProperty("Object.prototype", name);
+    return kind === undefined ? undefined : this.#value(name, kind);
+  }
+
+  globalObject(at: ts.Node): Known {
+    return this.machine.audit ? only(this.#object(GLOBAL_OBJECT)) : open("the global object", at);
+  }
+
+  readonly prototype = (owner: string): Known => only(this.#object(`${owner}.prototype`));
+
+  /** A function that the language makes. */
+  function(at: ts.Node, role: string, code: Code): Known {
+    return only(this.machine.objectAt(at, role, { name: "Function", prototype: this.prototype("Function"), code }));
+  }
+
+  object(at: ts.Node, role: string): AbstractObject {
+    return this.machine.objectAt(at, role, { name: OBJECT, prototype: this.prototype("Object") });
+  }
+
+  array(at: ts.Node, ...elements: Known[]): Known {
+    return this.#arrayAs("array", at, elements);
+  }
+
+  /** An entry of what a Map, an array or an object holds. */
+  pair(at: ts.Node, key: Known, value: Known): Known {
+    return this.#arrayAs("pair", at, [key, value]);
+  }
+
+  #arrayAs(role: string, at: ts.Node, elements: readonly Known[]): Known {
+    const array = this.machine.objectAt(at, role, {
+      name: "any[]",
+      prototype: this.prototype("Array"),
+      isIterable: true,
+    });
+    for (const each of elements) array.elements.add(each);
+    return only(array);
+  }
+
+  /** An error that the engine throws by itself, with properties that depend on the engine. */
+  error(at: ts.Node): Known {
+    const error = this.machine.objectAt(at, "error", {
+      name: "Error",
+      prototype: this.prototype("Error"),
+      inherent: (name) =>
+        name in Error.prototype ? undefined : open("property of an error that the engine throws", at, From.given),
+    });
+    constructorAt("Error")!.fill!({ self: only(error), args: { listed: [] }, at, in: this });
+    return only(error);
+  }
+
+  match(at: ts.Node): Known {
+    const match = this.array(at, only("string", "undefined"));
+    this.machine.store(match, "index", only("number", "undefined"));
+    this.machine.store(match, "input", only("string", "undefined"));
+    for (const name of ["groups", "indices"])
+      this.machine.store(match, name, open(`${name} of a match`, at, From.given));
+    return match;
+  }
+
+  /** An iterator over `values`. */
+  iterator(at: ts.Node, values: Known, generator?: Generator): Known {
+    const { machine } = this;
+    const iterator = machine.objectAt(at, "iterator", {
+      name: generator?.isAsync ? "AsyncGenerator" : generator ? "Generator" : "Iterator<any>",
+      prototype: generator?.prototype ?? this.prototype("Iterator"),
+      isIterable: true,
+    });
+    iterator.elements.add(generator?.isAsync ? machine.settled(values, at) : values);
+    for (const method of ["next", "return", "throw"]) {
+      const call: Code["call"] = (_, args) => {
+        if (method === "next") generator?.sent.add(argument(args, 0));
+        else if (method === "return") iterator.elements.add(argument(args, 0));
+        else machine.thrown.add(argument(args, 0));
+        const step = only(this.object(at, "step"));
+        machine.store(step, "value", join(iterator.elements, argumentsFrom(args, 0), UNDEFINED));
+        machine.store(step, "done", BOOLEAN);
+        return generator?.isAsync ? this.promise(at, step) : step;
+      };
+      machine.store(only(iterator), method, this.function(at, method, { call }));
+      iterator.always(method);
+    }
+    return only(iterator);
+  }
+
+  /** Stores the own properties of `from`, as a spread does. */
+  copy(from: Known, into: Known, at: ts.Node): void {
+    this.machine.list(from, "copy of its properties", at);
+    for (const object of objectsOf(from))
+      for (const key of object.names() ?? ([ANY] as const))
+        this.machine.store(into, key, this.machine.read(only(object), key, at));
+    if (objectsOf(from).some(({ origin }) => origin.at === GLOBAL_OBJECT))
+      this.machine.store(into, ANY, open("copy of the global names", at));
+    if (from.types.has("string")) this.machine.store(into, INDEX, STRING);
+    if (from.open) this.machine.store(into, ANY, from);
+  }
+
+  /** Reads every property as deep as they go. */
+  readAll(value: Known, at: ts.Node, seen = new Set<AbstractObject>()): void {
+    for (const object of objectsOf(value)) {
+      if (seen.has(object)) continue;
+      seen.add(object);
+      object.list("use of all its properties", at);
+      for (const key of object.names() ?? ([ANY] as const))
+        this.readAll(this.machine.read(only(object), key, at), at, seen);
+    }
+  }
+
+  /** `kind` as in `engineProperty`. */
+  #value(path: string, kind: string): Known {
+    return kind === "object" ? only(this.#object(path)) : only(kind);
+  }
+
+  /** The built-in object at `path`, such as `Array.prototype`. */
+  #object(path: string): AbstractObject {
+    const isFunction = isEngineFunction(path);
+    const inheritsCall = path !== "Function.prototype" && (isFunction || path.endsWith("Function.prototype"));
+    const above = path === "Object.prototype" ? NONE : this.prototype(inheritsCall ? "Function" : "Object");
+    return this.machine.objectAt(path, "built-in", {
+      name: isFunction ? "Function" : path === "Array.prototype" ? "any[]" : OBJECT,
+      prototype: above,
+      code: isFunction ? this.#code(path) : undefined,
+      isBuiltIn: true,
+      inherent: (name) => this.#property(path, name),
+      unspelled: () => {
+        const { audit } = this.machine;
+        if (audit) return audit.canLeadAway(ANY) ? this.anyProperty(path) : undefined;
+        return NOTHING_OF_ITS_OWN.test(path)
+          ? undefined
+          : open("built-in property under a key that is not spelled", this.source);
+      },
+    });
+  }
+
+  /** What a key that is not spelled gives: one object stands for all functions that the object at `path` holds. */
+  anyProperty(path: string): Known {
+    if (path === GLOBAL_OBJECT) return open("global name that is not spelled", this.source);
+    if (path.endsWith(ANY_FUNCTION)) return NONE;
+    const values = engineProperties(path).filter((name) => engineProperty(path, name) !== "object");
+    return join(
+      only(this.#object(path + ANY_FUNCTION)),
+      ...[...values, "constructor", "prototype"].map((name) => this.#property(path, name) ?? NONE),
+    );
+  }
+
+  #property(path: string, name: string): Known | undefined {
+    if (path === GLOBAL_OBJECT)
+      return this.global(name) ?? open("global name", this.source, name === "require" ? From.loader : From.host);
+    if (name === SYMBOL) return this.#symbolProperty(path);
+    const owner = /^(.*)\.prototype$/.exec(path)?.[1];
+    if (owner && name === "constructor")
+      return this.global(owner) ?? open("constructor without a name", this.source, From.reached | From.code);
+    const kind = name === "__proto__" ? undefined : engineProperty(path, name);
+    if (kind === undefined) return undefined;
+    return kind === "get" ? this.#getter(path, name) : this.#value(`${path}.${name}`, kind);
+  }
+
+  /** The method that iterates the object, which often has a name too, or something else. */
+  #symbolProperty(path: string): Known | undefined {
+    const iterate = engineIterator(path);
+    if (iterate === undefined) return undefined;
+    const method = `${path}.${iterate || SYMBOL}`;
+    // Under `Symbol.species`, a constructor gives itself; what a prototype has under symbols are methods.
+    const from = path.endsWith(".prototype") ? From.method : From.reached;
+    const other = open("built-in property with a symbol for its name", this.source, from);
+    // Those of a RegExp write into the object.
+    const isKnown = this.#rows.has(method) || path === "RegExp.prototype";
+    return isKnown ? join(only(this.#object(method)), other) : other;
+  }
+
+  /** `size`, `flags`, …: accessors of a prototype. */
+  #getter(path: string, name: string): Known {
+    if (name === "size") return NUMBER;
+    if (path === "RegExp.prototype") return name === "source" || name === "flags" ? STRING : BOOLEAN;
+    return open(`built-in property ${name}`, this.source, From.given);
+  }
+
+  #code(path: string): Code {
+    const made = constructorAt(path);
+    const call: Code["call"] = (self, args, at) => this.#called(path, { self, args, at, in: this });
+    if (!made) return { call, construct: call };
+    return {
+      call,
+      create: (at) => this.#make(path, made, at),
+      construct: (self, args, at) => {
+        this.#convert(path, NONE, args, at);
+        const call = { self, args, at, in: this };
+        return this.runs.run(`new ${path}`, call, (each) => this.#fill(made, each));
+      },
+    };
+  }
+
+  #make(path: string, { makes, isIterable }: Constructor, at: ts.Node): AbstractObject {
+    return this.machine.objectAt(at, "new", { name: makes, prototype: this.prototype(path), isIterable });
+  }
+
+  #fill({ fill }: Constructor, call: Call): Known {
+    fill?.(call);
+    return UNDEFINED;
+  }
+
+  /** A call without `new`. */
+  #called(path: string, call: Call): Known {
+    const { self, args, at } = call;
+    if (path.endsWith(ANY_FUNCTION)) return this.#anyFunctions.call(path, call);
+    if (this.machine.audit && RUNS_TEXT.has(path))
+      return this.#givesGlobalObject(call)
+        ? this.function(at, "global", { call: () => this.globalObject(at) })
+        : this.machine.audit.runText(at);
+    const { global } = CALLED_AS_NEW.exec(path)?.groups ?? {};
+    if (global === "Array") {
+      // A single number is the length.
+      const isLength = args.listed.length === 1 && !args.more;
+      const elements = argumentsFrom(args, 0);
+      return this.array(at, UNDEFINED, isLength ? keep(elements, (type) => !isNumber(type)) : elements);
+    }
+    if (global === "Object" && args.listed.length === 0 && !args.more) return only(this.object(at, "new"));
+    const made = global && constructorAt(path);
+    if (made) {
+      this.#convert(path, NONE, args, at);
+      const object = only(this.#make(path, made, at));
+      const filled = { ...call, self: object };
+      this.runs.run(`new ${path}`, filled, (each) => this.#fill(made, each));
+      // `RegExp(r)` gives `r` itself.
+      const given = objectsOf(argument(args, 0)).filter(({ name }) => name === "RegExp");
+      return path === "RegExp" ? join(object, only(...given)) : object;
+    }
+    this.machine.outside.touch(join(self, argumentsFrom(args, 0)));
+    this.#convert(path, self, args, at);
+    if (path.startsWith("RegExp.prototype.")) this.machine.store(self, "lastIndex", NUMBER);
+    // The callbacks of a promise run later.
+    const { clock } = this.machine;
+    return clock.at(
+      clock.now,
+      () => {
+        if (this.#running.includes(at)) this.#reentered.add(at);
+        this.#running.push(at);
+        const result = this.runs.run(path, call, (each) => this.#result(path, each));
+        this.#running.pop();
+        return result;
+      },
+      clock.isExact && !path.startsWith("Promise."),
+    );
+  }
+
+  /** `Function("return this")`. */
+  #givesGlobalObject({ at }: Call): boolean {
+    const { arguments: [text, ...others] = [], expression: callee } = at as Partial<ts.CallExpression>;
+    const types = callee ? [...this.machine.valueAt(callee).types] : [];
+    const isPlain = others.length === 0 && types.length > 0 && types.every((type) => pathOf(type) === "Function");
+    return isPlain && text !== undefined && api.isStringLiteralLike(text) && /^return this;?$/.test(text.text.trim());
+  }
+
+  /** The place calls the function itself, and nothing that calls it with other arguments. */
+  isCalledDirectly(path: string, { at }: Call): boolean {
+    const callee = (at as Partial<ts.CallExpression>).expression;
+    const { types } = callee ? this.machine.valueAt(callee) : NONE;
+    return !this.#reentered.has(at) && types.size > 0 && [...types].every((type) => pathOf(type) === path);
+  }
+
+  #convert(path: string, self: Known, args: Arguments, at: ts.Node): void {
+    this.machine.convert(convertedBy(path, self, args), `use by the built-in ${path}`, at);
+  }
+
+  /** What the tables say of a function, or anything that can come of its arguments. */
+  #result(path: string, call: Call): Known {
+    const { self, args, at } = call;
+    const { machine } = this;
+    const row = this.#rows.get(path);
+    const makesAnother = MAKES_ANOTHER.test(path);
+    const maker = makesAnother ? this.#maker(path, self, at) : NONE;
+    if (row && objectsOf(maker).length === 0) {
+      const result = typeof row === "function" ? row(call) : row;
+      return makesAnother ? join(result, openPart(self)) : result;
+    }
+    const made = machine.construct(maker, { listed: [], more: machine.outside.anything }, at);
+    // It stores the elements in what it makes.
+    machine.outside.changed(made, INDEX);
+    const given = join(self, argumentsFrom(args, 0), made);
+    machine.outside.handOutLoose(given);
+    const from = machine.audit?.madeOf(
+      path.includes(".prototype.") ? given : join(argumentsFrom(args, 0), made),
+      at,
+      (callbacks, passed) => machine.call(callbacks, machine.outside.anything, passed, at),
+    );
+    return join(machine.audit ? made : NONE, open(`result of the built-in ${path}`, at, from));
+  }
+
+  /** The constructors of the file that `path` makes its result with. */
+  #maker(path: string, self: Known, at: ts.Node): Known {
+    const maker = path.includes(".prototype.") ? this.machine.read(only(...objectsOf(self)), "constructor", at) : self;
+    const species = this.machine.stored(only(...ownObjects(maker)), SYMBOL, at);
+    const own = only(...ownObjects(maker), ...ownObjects(species));
+    this.machine.outside.touch(own);
+    return own;
+  }
+
+  /** The two functions that settle a promise; `role` tells those of one place apart. */
+  settlers(at: ts.Node, role: string, fulfil: (value: Known) => void): Known[] {
+    const { machine } = this;
+    const resolve = this.function(at, `${role} resolve`, {
+      call: (_, args) => {
+        fulfil(machine.settled(argument(args, 0), at));
+        return UNDEFINED;
+      },
+    });
+    const reject = this.function(at, `${role} reject`, {
+      call: (_, args) => {
+        machine.thrown.add(argument(args, 0));
+        return UNDEFINED;
+      },
+    });
+    return [resolve, reject];
+  }
+
+  promise(at: ts.Node, value: Known): Known {
+    const promise = this.machine.objectAt(at, "promise", { name: PROMISE, prototype: this.prototype("Promise") });
+    promise.elements.add(this.machine.settled(value, at));
+    return only(promise);
+  }
+}

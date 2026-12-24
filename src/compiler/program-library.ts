@@ -8,6 +8,8 @@ import { emitBinary } from "../emit/binary.js";
 import { readCustomSections, withCustomSection } from "../emit/wasm-sections.js";
 import type { WasmModule } from "../ir/types.js";
 import { bytesDigest, fnv1a64 } from "../shared/contracts/text-digest.js";
+import { neutralProgram } from "../wasm/physical/neutral-program.js";
+import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import type { PhysicalModulePrefix, PrefixResource } from "../wasm/physical/module-prefix.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
 import type { IrLibraryDriverResult } from "./ir-program-result.js";
@@ -27,7 +29,7 @@ export function presentLibrary({
   prefix,
   module,
 }: Extract<IrLibraryDriverResult, { kind: "library" }>): CompiledLibrary {
-  const output = releaseOwnedFunctions(module);
+  const output = gcProgram(neutralProgram(releaseOwnedFunctions(module)));
   widenNonDefaultableTypes(output);
   return { prefix, module: emitBinary(output) };
 }
@@ -35,7 +37,7 @@ export function presentLibrary({
 /** The module of a program on `library`: the library's entries, and after them the program's. */
 export function emitOnLibrary(program: WasmModule, { prefix, module }: CompiledLibrary): Uint8Array {
   const count = (kind: PrefixResource["kind"]) => prefix.resources.filter((resource) => resource.kind === kind).length;
-  const rest = emitBinary(program, {
+  const rest = emitBinary(gcProgram(neutralProgram(program)), {
     types: prefix.types.length,
     functions: count("function"),
     tags: count("tag"),

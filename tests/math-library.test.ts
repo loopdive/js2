@@ -90,6 +90,19 @@ function unaryInputs(): number[] {
     2.4375,
     2 ** -27,
     2 ** -57,
+    // Where expm1, log1p and the hyperbolic functions change their form (#8996).
+    2 ** -54,
+    2 ** -29,
+    2 ** 28,
+    2 ** 53,
+    0.292893648147583,
+    0.4142136573791504,
+    2.000001907348633,
+    14.2,
+    22,
+    38.81622314453125,
+    709.7822265625,
+    710.4758600739439,
     2 ** 66,
   ];
   const inputs = [NaN, Infinity, -Infinity, -0, 709.78, -745.13, 1e-5, 1e-4, 20, -20, 0.1, 0.3, 1e22];
@@ -103,6 +116,31 @@ function unaryInputs(): number[] {
   for (let i = 0; i < 200; i++) inputs.push(fromWords(next(), next()));
   for (const width of [2, 4, 100, 1500]) for (let i = 0; i < 1000; i++) inputs.push((unit() - 0.5) * width);
   for (let i = 0; i < 2000; i++) inputs.push(unit() * 10 ** Math.floor(unit() * 40 - 20));
+  return inputs;
+}
+
+/**
+ * What the argument reduction of sin, cos and tan adds (#7896): its thresholds, the doubles at and beside the first
+ * multiples of pi/2 and beside multiples up to 2^1023, and a million arguments too large for its short path, half of
+ * them negative.
+ */
+function trigInputs(): number[] {
+  const { next, unit } = seededRandom();
+  const inputs: number[] = [];
+  const around = (x: number): void => {
+    for (const ulps of [-1, 0, 1]) inputs.push(neighbour(x, ulps), -neighbour(x, ulps));
+  };
+  for (const hi of [0x3e300000, 0x3e400000, 0x3fd33333, 0x3fd33334, 0x3fe59428, 0x3fe90001, 0x3fe921fc, 0x3ff921fb]) {
+    around(fromWords(hi, 0));
+  }
+  for (const hi of [0x3ff921fc, 0x4002d97c, 0x404921fb, 0x413921fb, 0x413921fc]) around(fromWords(hi, 0));
+  for (let n = 1; n <= 4000; n++) around((n * Math.PI) / 2);
+  for (let e = 12; e <= 1023; e++) around((Math.floor(unit() * 4096) + 1) * (Math.PI / 2) * 2 ** (e - 12));
+  inputs.push(1e22, -1e22, 2 ** 1023, -(2 ** 1023), Number.MAX_VALUE, -Number.MAX_VALUE);
+  for (let i = 0; i < 500_000; i++) {
+    const magnitude = fromWords(0x413921fc + Math.floor(unit() * (0x7ff00000 - 0x413921fc)), next());
+    inputs.push(magnitude, -magnitude);
+  }
   return inputs;
 }
 
@@ -216,6 +254,7 @@ function sameKindWithinOneUlp(ours: number, node: number): boolean {
 }
 
 const unary = unaryInputs().map((x): Args => [x]);
+const reduced = [...unary, ...trigInputs().map((x): Args => [x])];
 const pairs = pairInputs();
 const determinedPairs = pairs.filter(everyPowAgrees);
 const roundedPairs = pairs.filter((pair) => !everyPowAgrees(pair));
@@ -225,17 +264,26 @@ const POW_SPELLINGS: readonly Pick<Subject, "entry" | "expression" | "node">[] =
   { entry: "exponentiation", expression: "x ** y", node: (x, y) => x! ** y! },
 ];
 
+// prettier-ignore
+const UNARY_MEMBERS = [
+  "exp", "log", "round", "sign", "atan", "asin", "acos",
+  "expm1", "log1p", "log2", "log10", "cbrt", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
+] as const;
+
+const unarySubject =
+  (inputs: readonly Args[]) =>
+  (member: (typeof UNARY_MEMBERS)[number] | "sin" | "cos" | "tan"): Subject => ({
+    label: `Math.${member}`,
+    entry: member,
+    expression: `Math.${member}(x)`,
+    node: Math[member] as Fn,
+    inputs,
+    agrees: Object.is,
+  });
+
 const SUBJECTS: readonly Subject[] = [
-  ...(["exp", "log", "round", "sign", "atan", "asin", "acos"] as const).map(
-    (member): Subject => ({
-      label: `Math.${member}`,
-      entry: member,
-      expression: `Math.${member}(x)`,
-      node: Math[member] as Fn,
-      inputs: unary,
-      agrees: Object.is,
-    }),
-  ),
+  ...UNARY_MEMBERS.map(unarySubject(unary)),
+  ...(["sin", "cos", "tan"] as const).map(unarySubject(reduced)),
   {
     label: "Math.atan2",
     entry: "atan2",
@@ -280,11 +328,17 @@ export function ${twinOf(entry)}(${params}): number { return (${expression}) * 1
   return instance.exports as unknown as Record<string, Fn>;
 }
 
+const agreesAt =
+  (subject: Subject, ours: Fn) =>
+  (args: Args): boolean =>
+    subject.agrees(ours(...args), subject.node(...args));
+
 /** The inputs on which `ours` does not agree with node under the subject's rule, as readable lines. */
 function disagreements(subject: Subject, ours: Fn): string[] {
+  const agrees = agreesAt(subject, ours);
   const show = (value: number): string => (Object.is(value, -0) ? "-0" : String(value));
   return subject.inputs
-    .filter((args) => !subject.agrees(ours(...args), subject.node(...args)))
+    .filter((args) => !agrees(args))
     .map(
       (args) =>
         `${subject.label} at (${args.map(show)}) = ${show(ours(...args))}, node: ${show(subject.node(...args))}`,
@@ -293,7 +347,9 @@ function disagreements(subject: Subject, ours: Fn): string[] {
 
 function expectAgreement(subject: Subject, exports: Record<string, Fn>): void {
   expect(disagreements(subject, exports[subject.entry]!).slice(0, 10)).toEqual([]);
-  expect(disagreements(subject, exports[twinOf(subject.entry)]!)).not.toEqual([]);
+  // Stops at the first disagreement: a trigonometric member's twin has about a million.
+  const twinAgrees = subject.inputs.every(agreesAt(subject, exports[twinOf(subject.entry)]!));
+  expect(twinAgrees, `${subject.label}, twin`).toBe(false);
 }
 
 describe("#7566 Math library agrees with node", () => {

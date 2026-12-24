@@ -1,15 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7666 — the Math library on the Prepared path. A member whose body is a library function that agrees with node
-// (exp, log, pow, round, sign; atan, atan2, asin, acos since #7895) compiles and agrees with node: its arguments are
-// evaluated, then converted (ToNumber), as in #7564's call arm. A member still on a legacy formula is refused. Replaced members use
-// the live method; a missing argument reads undefined and an extra one is evaluated and dropped
+// #7666 — the Math library on the Prepared path. A member whose body is a library function compiles and agrees with
+// node: its arguments are evaluated, then converted (ToNumber), as in #7564's call arm. Replaced members use the live
+// method; a missing argument reads undefined and an extra one is evaluated and dropped
 // (#7883).
 //
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts), under the test262 runner's options.
 import { afterEach, describe, it, vi } from "vitest";
-import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -19,10 +18,10 @@ const SLOW = 300_000;
 const ADD = `var out = "";
 function add(v) { var s = "" + v; if (v !== v) s = "NaN"; else if (v === 0) { if (1 / v > 0) s = "+0"; else s = "-0"; } out = out + s + ","; }`;
 
-const MEMBERS = ["exp", "log", "round", "sign", "atan", "asin", "acos"];
+const MEMBERS = ["exp", "log", "round", "sign", "atan", "asin", "acos", "sin", "cos", "tan"];
 const INPUTS = [
   "0|-0|1|-1|0.5|-0.5|1.5|2.5|-2.5|0.49999999999999994|709.782712893384|-745.2|1e-300",
-  "1e300|1/0|-1/0|0/0|2.718281828459045|10|0.1|123.456|4503599627370495.5|5e-324|0.3795886692168704|37.26419|-3.999999",
+  "1e300|1/0|-1/0|0/0|2.718281828459045|10|0.1|123.456|4503599627370495.5|5e-324|1e22|-1.7976931348623157e308|0.3795886692168704|37.26419|-3.999999",
 ];
 /** One `add` per member for each input. */
 const calls = (inputs: string) =>
@@ -128,6 +127,16 @@ function g(a) { return Math.log(a) + Math.round(a) + Math.sign(a); }
 var out = "" + f(1) + "," + f("2") + "," + f(null) + "," + g(7.5) + "," + g({ valueOf: function () { return 3; } }) + "," + f(true);`,
   ],
   [
+    "the ES2015 members (#8996)",
+    `${ADD}
+var xs = [NaN, 0, -0, 1, -1, 0.5, "2", -0.3, 1e-10, 25, 1000, -750, Infinity, -Infinity, undefined], i, x;
+for (i = 0; i < xs.length; i++) {
+  x = xs[i];
+  add(Math.expm1(x)); add(Math.log1p(x)); add(Math.log2(x)); add(Math.log10(x)); add(Math.cbrt(x)); add(Math.sinh(x));
+  add(Math.cosh(x)); add(Math.tanh(x)); add(Math.asinh(x)); add(Math.acosh(x)); add(Math.atanh(x));
+}`,
+  ],
+  [
     "library members beside the remainder",
     `var out = "" + Math.exp(2) % 3 + "," + Math.round(7.5 % 2) + "," + Math.log(Math.exp(1)) + "," + Math.exp(Math.log(5));`,
   ],
@@ -159,23 +168,6 @@ it("reads the current Math.pow and shares exponentiation with the detached built
     false,
     runnerOptions(),
   );
-});
-
-describe("#7666 — what the library does not answer exactly is refused", () => {
-  it.each([
-    ["Math.sin (a legacy formula)", "var r = Math.sin(1);"],
-    ["a shadowed infinity", "function f(Infinity) { return Math.sin(Infinity); } var r = f(1);"],
-    ["interior sinh", "var r = Math.sinh(1);"],
-    [
-      "shadowed Number",
-      "function f(Number) { return Math.sinh(Number.POSITIVE_INFINITY); } var r = f({ POSITIVE_INFINITY: 1 });",
-    ],
-    ["Math.cos", "var r = Math.cos(1);"],
-    ["Math.tan", "var r = Math.tan(1);"],
-    ["a legacy member beside an exact one", "var r = Math.exp(1) + Math.cos(1);"],
-  ])("%s", { timeout: SLOW }, async (_name, source) => {
-    await refusal(source, runnerOptions());
-  });
 });
 
 describe("#7666 — replaced Math members use the current callable", () => {

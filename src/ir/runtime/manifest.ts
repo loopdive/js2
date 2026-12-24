@@ -10,6 +10,7 @@
  * a request absent from the frozen plan is a typed invariant.
  */
 
+import { strongComponents } from "../../shared/contracts/strong-components.js";
 import {
   NUMBER_BOUNDARY_POLICY_DISABLED,
   BOOLEAN_BOUNDARY_POLICY_DISABLED,
@@ -77,6 +78,7 @@ export type {
   FrozenRuntimeManifestPolicy,
 } from "../../runtime/contracts/provider-policy.js";
 import {
+  RUNTIME_BACKENDS,
   RUNTIME_BACKEND_REQUIREMENTS,
   PURE_MATH_RUNTIME_PROVIDER_IDS,
   NUMERIC_COERCION_RUNTIME_PROVIDER_IDS,
@@ -367,7 +369,6 @@ export class RuntimeManifestInvariantError extends Error {
 }
 
 const ALL_TARGETS = Object.freeze<readonly RuntimeTarget[]>(["host", "standalone", "strict-no-host", "wasi"]);
-const ALL_BACKENDS = Object.freeze<readonly RuntimeBackend[]>(["linear", "wasmgc"]);
 
 export const RUNTIME_FEATURE_SIGNATURES: Readonly<Partial<Record<RuntimeFeature, IntrinsicSignature>>> = Object.freeze({
   "error.reference.construct": REFERENCE_ERROR_SIGNATURE,
@@ -400,7 +401,6 @@ export const RUNTIME_FEATURE_SIGNATURES: Readonly<Partial<Record<RuntimeFeature,
   "math.max": F64_BINARY_INTRINSIC_SIGNATURE,
   "math.min": F64_BINARY_INTRINSIC_SIGNATURE,
   "math.pow": F64_BINARY_INTRINSIC_SIGNATURE,
-  "math.reduce-trig": F64_UNARY_INTRINSIC_SIGNATURE,
   "math.round": F64_UNARY_INTRINSIC_SIGNATURE,
   "math.sign": F64_UNARY_INTRINSIC_SIGNATURE,
   "math.sin": F64_UNARY_INTRINSIC_SIGNATURE,
@@ -416,17 +416,29 @@ function provider(
   feature: RuntimeFeature,
   signature: IntrinsicSignature,
   implementation: RuntimeProviderImplementation,
-  dependencies: readonly RuntimeFeature[] = [],
 ): RuntimeProviderDefinition {
   return Object.freeze({
     id,
     feature,
     signature,
-    dependencies: Object.freeze([...dependencies].sort()),
+    dependencies: Object.freeze([] as readonly RuntimeFeature[]),
     hostCapabilities: PURE_MATH_HOST_CAPABILITIES,
     supportedTargets: ALL_TARGETS,
-    supportedBackends: ALL_BACKENDS,
+    supportedBackends: RUNTIME_BACKENDS,
     implementation: Object.freeze({ ...implementation }),
+  });
+}
+
+/** The features whose provider is a Math library function: `selfhost.<feature>`. */
+type MathLibraryFeature<Id = RuntimeProviderId> = Id extends `selfhost.${infer Feature extends PureMathRuntimeFeature}`
+  ? Feature
+  : never;
+
+/** The library lists the functions a body calls (`src/stdlib/math`), so the provider names no dependency. */
+function mathLibraryProvider(feature: MathLibraryFeature): RuntimeProviderDefinition {
+  return provider(`selfhost.${feature}`, feature, RUNTIME_FEATURE_SIGNATURES[feature]!, {
+    kind: "self-hosted",
+    symbol: feature.replace("math.", "Math_"),
   });
 }
 
@@ -485,7 +497,7 @@ function numberBoundaryProvider(
     // caller-resolved `numberBoundary` policy, which is the only fact that can
     // separate the three GC combinations that share `target: "host"`.
     supportedTargets: ALL_TARGETS,
-    supportedBackends: ALL_BACKENDS,
+    supportedBackends: RUNTIME_BACKENDS,
     implementation: Object.freeze({ ...implementation }),
   });
 }
@@ -512,7 +524,6 @@ export const NUMBER_BOUNDARY_RUNTIME_PROVIDERS: readonly RuntimeProviderDefiniti
       [],
     ),
     supportedTargets: Object.freeze(["standalone"] as const),
-    supportedBackends: Object.freeze(["wasmgc"] as const),
   }),
   numberBoundaryProvider(
     "host.js.number.unbox",
@@ -539,26 +550,20 @@ export const BOOLEAN_BOUNDARY_RUNTIME_PROVIDERS: readonly RuntimeProviderDefinit
     { kind: "host-callable", capability: "boolean.box" },
     ["boolean.box"],
   ),
-  Object.freeze({
-    ...numberBoundaryProvider(
-      "native.js.boolean.box",
-      "js.boolean.box",
-      I32_TO_EXTERNREF_INTRINSIC_SIGNATURE,
-      { kind: "runtime-callable", symbol: "__box_boolean" },
-      [],
-    ),
-    supportedBackends: Object.freeze(["wasmgc"] as const),
-  }),
-  Object.freeze({
-    ...numberBoundaryProvider(
-      "native.js.boolean.unbox",
-      "js.boolean.unbox",
-      EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE,
-      { kind: "runtime-callable", symbol: "__unbox_boolean" },
-      [],
-    ),
-    supportedBackends: Object.freeze(["wasmgc"] as const),
-  }),
+  numberBoundaryProvider(
+    "native.js.boolean.box",
+    "js.boolean.box",
+    I32_TO_EXTERNREF_INTRINSIC_SIGNATURE,
+    { kind: "runtime-callable", symbol: "__box_boolean" },
+    [],
+  ),
+  numberBoundaryProvider(
+    "native.js.boolean.unbox",
+    "js.boolean.unbox",
+    EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE,
+    { kind: "runtime-callable", symbol: "__unbox_boolean" },
+    [],
+  ),
 ]);
 
 /**
@@ -1078,47 +1083,14 @@ const PROVIDERS_BY_FEATURE: Readonly<Record<PureMathRuntimeFeature, RuntimeProvi
     kind: "backend-op",
     opcode: "f64.abs",
   }),
-  "math.acos": provider("selfhost.math.acos", "math.acos", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_acos",
-  }),
-  "math.acosh": provider(
-    "selfhost.math.acosh",
-    "math.acosh",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_acosh" },
-    ["math.log"],
-  ),
-  "math.asin": provider("selfhost.math.asin", "math.asin", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_asin",
-  }),
-  "math.asinh": provider(
-    "selfhost.math.asinh",
-    "math.asinh",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_asinh" },
-    ["math.log"],
-  ),
-  "math.atan": provider("selfhost.math.atan", "math.atan", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_atan",
-  }),
-  "math.atan2": provider("selfhost.math.atan2", "math.atan2", F64_BINARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_atan2",
-  }),
-  "math.atanh": provider(
-    "selfhost.math.atanh",
-    "math.atanh",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_atanh" },
-    ["math.log"],
-  ),
-  "math.cbrt": provider("selfhost.math.cbrt", "math.cbrt", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_cbrt",
-  }),
+  "math.acos": mathLibraryProvider("math.acos"),
+  "math.acosh": mathLibraryProvider("math.acosh"),
+  "math.asin": mathLibraryProvider("math.asin"),
+  "math.asinh": mathLibraryProvider("math.asinh"),
+  "math.atan": mathLibraryProvider("math.atan"),
+  "math.atan2": mathLibraryProvider("math.atan2"),
+  "math.atanh": mathLibraryProvider("math.atanh"),
+  "math.cbrt": mathLibraryProvider("math.cbrt"),
   "math.ceil": provider("backend.f64.ceil", "math.ceil", F64_UNARY_INTRINSIC_SIGNATURE, {
     kind: "backend-op",
     opcode: "f64.ceil",
@@ -1127,31 +1099,10 @@ const PROVIDERS_BY_FEATURE: Readonly<Record<PureMathRuntimeFeature, RuntimeProvi
     kind: "backend-composite",
     operation: "math.clz32",
   }),
-  "math.cos": provider(
-    "selfhost.math.cos",
-    "math.cos",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_cos" },
-    ["math.reduce-trig"],
-  ),
-  "math.cosh": provider(
-    "selfhost.math.cosh",
-    "math.cosh",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_cosh" },
-    ["math.exp"],
-  ),
-  "math.exp": provider("selfhost.math.exp", "math.exp", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_exp",
-  }),
-  "math.expm1": provider(
-    "selfhost.math.expm1",
-    "math.expm1",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_expm1" },
-    ["math.exp"],
-  ),
+  "math.cos": mathLibraryProvider("math.cos"),
+  "math.cosh": mathLibraryProvider("math.cosh"),
+  "math.exp": mathLibraryProvider("math.exp"),
+  "math.expm1": mathLibraryProvider("math.expm1"),
   "math.floor": provider("backend.f64.floor", "math.floor", F64_UNARY_INTRINSIC_SIGNATURE, {
     kind: "backend-op",
     opcode: "f64.floor",
@@ -1164,28 +1115,10 @@ const PROVIDERS_BY_FEATURE: Readonly<Record<PureMathRuntimeFeature, RuntimeProvi
     kind: "backend-composite",
     operation: "math.imul",
   }),
-  "math.log": provider("selfhost.math.log", "math.log", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_log",
-  }),
-  "math.log10": provider(
-    "selfhost.math.log10",
-    "math.log10",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_log10" },
-    ["math.log"],
-  ),
-  "math.log1p": provider(
-    "selfhost.math.log1p",
-    "math.log1p",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_log1p" },
-    ["math.log"],
-  ),
-  "math.log2": provider("selfhost.math.log2", "math.log2", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_log2",
-  }),
+  "math.log": mathLibraryProvider("math.log"),
+  "math.log10": mathLibraryProvider("math.log10"),
+  "math.log1p": mathLibraryProvider("math.log1p"),
+  "math.log2": mathLibraryProvider("math.log2"),
   "math.max": provider("backend.math.max", "math.max", F64_BINARY_INTRINSIC_SIGNATURE, {
     kind: "backend-composite",
     operation: "math.max",
@@ -1194,54 +1127,17 @@ const PROVIDERS_BY_FEATURE: Readonly<Record<PureMathRuntimeFeature, RuntimeProvi
     kind: "backend-composite",
     operation: "math.min",
   }),
-  "math.pow": provider("selfhost.math.pow", "math.pow", F64_BINARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_pow",
-  }),
-  "math.reduce-trig": provider("selfhost.math.reduce-trig", "math.reduce-trig", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "__math_reduce_trig",
-  }),
-  "math.round": provider("selfhost.math.round", "math.round", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_round",
-  }),
-  "math.sign": provider("selfhost.math.sign", "math.sign", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_sign",
-  }),
-  "math.sin": provider(
-    "selfhost.math.sin",
-    "math.sin",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_sin" },
-    ["math.reduce-trig"],
-  ),
-  "math.sinh": provider(
-    "selfhost.math.sinh",
-    "math.sinh",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_sinh" },
-    ["math.exp"],
-  ),
+  "math.pow": mathLibraryProvider("math.pow"),
+  "math.round": mathLibraryProvider("math.round"),
+  "math.sign": mathLibraryProvider("math.sign"),
+  "math.sin": mathLibraryProvider("math.sin"),
+  "math.sinh": mathLibraryProvider("math.sinh"),
   "math.sqrt": provider("backend.f64.sqrt", "math.sqrt", F64_UNARY_INTRINSIC_SIGNATURE, {
     kind: "backend-op",
     opcode: "f64.sqrt",
   }),
-  "math.tan": provider(
-    "selfhost.math.tan",
-    "math.tan",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_tan" },
-    ["math.cos", "math.sin"],
-  ),
-  "math.tanh": provider(
-    "selfhost.math.tanh",
-    "math.tanh",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_tanh" },
-    ["math.exp"],
-  ),
+  "math.tan": mathLibraryProvider("math.tan"),
+  "math.tanh": mathLibraryProvider("math.tanh"),
   "math.trunc": provider("backend.f64.trunc", "math.trunc", F64_UNARY_INTRINSIC_SIGNATURE, {
     kind: "backend-op",
     opcode: "f64.trunc",
@@ -1417,7 +1313,7 @@ const PROVIDER_ID_SET: ReadonlySet<string> = new Set([
 ]);
 const HOST_CAPABILITY_ID_SET: ReadonlySet<string> = new Set(RUNTIME_HOST_CAPABILITY_IDS);
 const TARGET_SET: ReadonlySet<string> = new Set(ALL_TARGETS);
-const BACKEND_SET: ReadonlySet<string> = new Set(ALL_BACKENDS);
+const BACKEND_SET: ReadonlySet<string> = new Set(RUNTIME_BACKENDS);
 
 function isRuntimeFeature(value: string): value is RuntimeFeature {
   return FEATURE_SET.has(value);
@@ -1468,48 +1364,6 @@ function useOrder(left: IntrinsicUse, right: IntrinsicUse): number {
   );
 }
 
-function stronglyConnectedComponents(
-  features: readonly RuntimeFeature[],
-  dependencies: ReadonlyMap<RuntimeFeature, readonly RuntimeFeature[]>,
-): RuntimeFeature[][] {
-  let nextIndex = 0;
-  const indices = new Map<RuntimeFeature, number>();
-  const lowLinks = new Map<RuntimeFeature, number>();
-  const stack: RuntimeFeature[] = [];
-  const onStack = new Set<RuntimeFeature>();
-  const components: RuntimeFeature[][] = [];
-
-  const visit = (feature: RuntimeFeature): void => {
-    const index = nextIndex++;
-    indices.set(feature, index);
-    lowLinks.set(feature, index);
-    stack.push(feature);
-    onStack.add(feature);
-
-    for (const dependency of dependencies.get(feature) ?? []) {
-      if (!indices.has(dependency)) {
-        visit(dependency);
-        lowLinks.set(feature, Math.min(lowLinks.get(feature)!, lowLinks.get(dependency)!));
-      } else if (onStack.has(dependency)) {
-        lowLinks.set(feature, Math.min(lowLinks.get(feature)!, indices.get(dependency)!));
-      }
-    }
-
-    if (lowLinks.get(feature) !== indices.get(feature)) return;
-    const component: RuntimeFeature[] = [];
-    let member: RuntimeFeature;
-    do {
-      member = stack.pop()!;
-      onStack.delete(member);
-      component.push(member);
-    } while (member !== feature);
-    components.push(component.sort(compareStrings));
-  };
-
-  for (const feature of features) if (!indices.has(feature)) visit(feature);
-  return components.sort((left, right) => compareStrings(cycleKey(left), cycleKey(right)));
-}
-
 function buildProviderComponents(
   features: readonly RuntimeFeature[],
   providers: ReadonlyMap<RuntimeFeature, RuntimeProviderDefinition>,
@@ -1517,7 +1371,9 @@ function buildProviderComponents(
 ): readonly RuntimeProviderComponent[] {
   const dependencies = new Map<RuntimeFeature, readonly RuntimeFeature[]>();
   for (const feature of features) dependencies.set(feature, providers.get(feature)!.dependencies);
-  const components = stronglyConnectedComponents(features, dependencies);
+  const components = strongComponents(features, (feature) => dependencies.get(feature) ?? [])
+    .map((component) => component.sort(compareStrings))
+    .sort((left, right) => compareStrings(cycleKey(left), cycleKey(right)));
   const actualCycleKeys = new Set<string>();
 
   for (const component of components) {

@@ -3,9 +3,10 @@ import type {
   FunctionReservation,
   PhysicalModuleReservations,
   TagReservation,
+  TypeReservation,
   TagImportReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeResourceRecipe } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
 import {
   readNativeStringDescriptorSelection,
@@ -95,6 +96,10 @@ export interface NativeObjectDescriptorDependencies {
   readonly closures: NativeClosureReservations;
   /** (#7354 A1) Where the realm holds arrays: its ArrayDefineOwnProperty, which an array target defines through. */
   readonly arrayDefine?: FunctionReservation;
+  /** (#8902) Where the realm holds TypedArrays: their carrier and the data define of an element. */
+  readonly elementDefine?: { readonly carrier: TypeReservation; readonly define: FunctionReservation };
+  /** (#8602) Where the realm holds proxies: their carrier. */
+  readonly proxies?: TypeReservation;
 }
 export interface NativeObjectDescriptorReservations {
   readonly defineData: FunctionReservation;
@@ -252,13 +257,13 @@ export function fillNativeObjectDescriptorResources(
   requireCompletedDependencies(tx, d);
   const values = d.sameValueDependencies.values,
     lookup = d.storageDependencies.lookupDependencies;
-  const literal = (value: string): Instr[] => {
+  const literal = (value: string): NeutralInstr[] => {
     const ref = requireNativeStringLiteral(tx, lookup.strings, value);
     return [
       ref.kind === "global"
         ? { op: "global.get", index: tx.physicalIndex(ref.global) }
         : { op: "call", funcIdx: ref.function.handle },
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
     ];
   };
   const errors = (messages: readonly string[]) => ({
@@ -279,9 +284,14 @@ export function fillNativeObjectDescriptorResources(
   };
   tx.fillFunction(
     owner.functions[0]!,
-    buildOrdinaryDataDescriptorDefinition({ ...common, errors: errors(DATA_MESSAGES) }, [
-      { op: "global.get", index: tx.physicalIndex(values.globals.undefined) },
-    ]),
+    buildOrdinaryDataDescriptorDefinition(
+      { ...common, errors: errors(DATA_MESSAGES) },
+      [{ op: "global.get", index: tx.physicalIndex(values.globals.undefined) }],
+      d.elementDefine && {
+        carrierTypeIdx: d.elementDefine.carrier.typeIndex,
+        defineIdx: d.elementDefine.define.handle,
+      },
+    ),
   );
   tx.fillFunction(
     owner.functions[1]!,
@@ -300,6 +310,7 @@ export function fillNativeObjectDescriptorResources(
     accessorIdx: owner.functions[1]!.handle,
     errors: errors(BOUNDARY_MESSAGES),
     ...(d.arrayDefine ? { arrayDefineIdx: d.arrayDefine.handle } : {}),
+    ...(d.proxies ? { proxyTypeIdx: tx.physicalIndex(d.proxies) } : {}),
   };
   tx.fillFunction(pack.defineData, buildOrdinaryDefineDataDefinition(boundary));
   tx.fillFunction(pack.defineAccessor, buildOrdinaryDefineAccessorDefinition(boundary));

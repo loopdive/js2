@@ -5,8 +5,9 @@
  * reads only its bindings. Both take the argument as `externref` in param 0; the bindings' `flatString` turns it
  * into a flat native string (ToString first, for a non-string argument).
  */
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
-import { buildApplyDecimalExp, type DecimalPowerResources } from "./decimal-scale-bodies.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { DecimalScale } from "./decimal-scale-bodies.js";
 import { buildDecimalMantissa } from "./string-number-bodies.js";
 import { nativeStringBoundsInstrs } from "./string-layouts.js";
 import { skipLeadingWhitespace } from "./string-whitespace.js";
@@ -27,17 +28,17 @@ export interface ParseNumberBindings {
   readonly nativeStrTypeIdx: number;
   readonly nativeStrDataTypeIdx: number;
   /** Instructions that read param 0 (scratch `anyref` in `argLocal`) and leave a flat native string. */
-  readonly flatString: (argLocal: number) => readonly Instr[];
+  readonly flatString: (argLocal: number) => readonly NeutralInstr[];
 }
 
 export interface ParseNumberDefinition {
   readonly locals: LocalDef[];
-  readonly body: Instr[];
+  readonly body: NeutralInstr[];
 }
 
 // parseFloat locals (after param 0 = s:externref):
 //  1 flat:ref$NativeString  2 data:ref$i16arr  3 len:i32  4 i:i32  5 c:i32  6 sign:f64  7 mant:i64
-//  8 sawDigit:i32  9 fracScale:f64  10 expSign:i32  11 exp:i32  12 result:f64  13 fracCount:i32
+//  8 sawDigit:i32  9 start:i32  10 expSign:i32  11 exp:i32  12 result:f64  13 fracCount:i32
 // 14 texp:i32  15 pow:f64  16 intDrop:i32  17 arg:anyref
 const PF_FLAT = 1;
 const PF_DATA = 2;
@@ -47,7 +48,7 @@ const PF_C = 5;
 const PF_SIGN = 6;
 const PF_MANT = 7;
 const PF_SAW = 8;
-// index 9 = fracScale: unread since the #2654 integer-mantissa rewrite, kept so the local layout (and the bytes) stay
+const PF_START = 9; // i32: where the digits start, after the sign
 const PF_EXPSIGN = 10;
 const PF_EXP = 11;
 const PF_RESULT = 12;
@@ -60,33 +61,33 @@ const PF_ANY = 17; // (#6969) anyref: the argument, for the ToString arm
 
 /** `parseFloat(string)`: `(externref) -> f64`, the longest StrDecimalLiteral prefix. */
 export function buildParseFloatDefinition(
-  bindings: ParseNumberBindings & { readonly powerResources: DecimalPowerResources },
+  bindings: ParseNumberBindings & { readonly scale: DecimalScale },
 ): ParseNumberDefinition {
   const strTypeIdx = bindings.nativeStrTypeIdx;
   const strDataTypeIdx = bindings.nativeStrDataTypeIdx;
   const i32: ValType = { kind: "i32" };
   const f64: ValType = { kind: "f64" };
 
-  const getC: Instr[] = [
+  const getC: NeutralInstr[] = [
     { op: "local.get", index: PF_DATA },
     { op: "local.get", index: PF_I },
-    { op: "array.get_u", typeIdx: strDataTypeIdx },
+    { op: "sequence.get_unsigned", type: strDataTypeIdx },
     { op: "local.set", index: PF_C },
   ];
 
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     // flat = flatten(s); data = flat.data; len = flat.len; i = 0
     ...bindings.flatString(PF_ANY),
     { op: "local.set", index: PF_FLAT },
     { op: "local.get", index: PF_FLAT },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
+    { op: "record.get", type: strTypeIdx, field: 2 },
     { op: "local.set", index: PF_DATA },
     { op: "local.get", index: PF_FLAT },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: strTypeIdx, field: 0 },
     { op: "local.set", index: PF_LEN },
     // i = off (flat strings may carry a nonzero off)
     { op: "local.get", index: PF_FLAT },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: strTypeIdx, field: 1 },
     { op: "local.set", index: PF_I },
     // len = off + len  (so PF_I..PF_LEN spans the logical string)
     { op: "local.get", index: PF_LEN },
@@ -148,7 +149,16 @@ export function buildParseFloatDefinition(
     ...emitInfinityCheck(PF_I, PF_LEN, PF_DATA, PF_C, PF_SIGN, strDataTypeIdx),
 
     ...buildDecimalMantissa(
-      { i: PF_I, end: PF_LEN, c: PF_C, mant: PF_MANT, saw: PF_SAW, fracCount: PF_FRACCOUNT, intDrop: PF_INTDROP },
+      {
+        i: PF_I,
+        start: PF_START,
+        end: PF_LEN,
+        c: PF_C,
+        mant: PF_MANT,
+        saw: PF_SAW,
+        fracCount: PF_FRACCOUNT,
+        intDrop: PF_INTDROP,
+      },
       getC,
     ),
 
@@ -159,21 +169,20 @@ export function buildParseFloatDefinition(
     { op: "local.set", index: PF_EXPSIGN },
     ...emitExponent(PF_I, PF_LEN, PF_DATA, PF_C, PF_EXP, PF_EXPSIGN, strDataTypeIdx, getC),
 
-    // (#2654) result = sign * mant * 10^(expSign*exp + intDrop - fracCount),
-    // applied as a single correctly-rounded multiply/divide (see
-    // buildApplyDecimalExp).
-    ...buildApplyDecimalExp(
-      bindings.powerResources,
-      PF_SIGN,
-      PF_MANT,
-      PF_FRACCOUNT,
-      PF_INTDROP,
-      PF_EXP,
-      PF_EXPSIGN,
-      PF_TEXP,
-      PF_POW,
-      PF_RESULT,
-    ),
+    ...bindings.scale({
+      data: PF_DATA,
+      start: PF_START,
+      end: PF_I,
+      sign: PF_SIGN,
+      mant: PF_MANT,
+      fracCount: PF_FRACCOUNT,
+      intDrop: PF_INTDROP,
+      exp: PF_EXP,
+      expSign: PF_EXPSIGN,
+      texp: PF_TEXP,
+      pow: PF_POW,
+      result: PF_RESULT,
+    }),
     { op: "local.get", index: PF_RESULT },
     { op: "return" },
   ];
@@ -188,7 +197,7 @@ export function buildParseFloatDefinition(
       { name: "sign", type: f64 },
       { name: "mant", type: { kind: "i64" } },
       { name: "sawDigit", type: i32 },
-      { name: "fracScale", type: f64 },
+      { name: "start", type: i32 },
       { name: "expSign", type: i32 },
       { name: "exp", type: i32 },
       { name: "result", type: f64 },
@@ -226,14 +235,14 @@ export function buildParseIntDefinition(bindings: ParseNumberBindings): ParseNum
   const L_DIG = 11;
   const L_ANY = 12;
 
-  const getC: Instr[] = [
+  const getC: NeutralInstr[] = [
     { op: "local.get", index: L_DATA },
     { op: "local.get", index: L_I },
-    { op: "array.get_u", typeIdx: strDataTypeIdx },
+    { op: "sequence.get_unsigned", type: strDataTypeIdx },
     { op: "local.set", index: L_C },
   ];
 
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     ...bindings.flatString(L_ANY),
     { op: "local.set", index: L_FLAT },
     ...nativeStringBoundsInstrs(strTypeIdx, L_FLAT, L_DATA, L_I, L_LEN),
@@ -320,21 +329,21 @@ export function buildParseIntDefinition(bindings: ParseNumberBindings): ParseNum
       then: [
         { op: "local.get", index: L_DATA },
         { op: "local.get", index: L_I },
-        { op: "array.get_u", typeIdx: strDataTypeIdx },
+        { op: "sequence.get_unsigned", type: strDataTypeIdx },
         { op: "i32.const", value: C_ZERO },
         { op: "i32.eq" },
         { op: "local.get", index: L_DATA },
         { op: "local.get", index: L_I },
         { op: "i32.const", value: 1 },
         { op: "i32.add" },
-        { op: "array.get_u", typeIdx: strDataTypeIdx },
+        { op: "sequence.get_unsigned", type: strDataTypeIdx },
         { op: "i32.const", value: C_LC_X },
         { op: "i32.eq" },
         { op: "local.get", index: L_DATA },
         { op: "local.get", index: L_I },
         { op: "i32.const", value: 1 },
         { op: "i32.add" },
-        { op: "array.get_u", typeIdx: strDataTypeIdx },
+        { op: "sequence.get_unsigned", type: strDataTypeIdx },
         { op: "i32.const", value: C_UC_X },
         { op: "i32.eq" },
         { op: "i32.or" }, // [i+1]=='x'||'X'

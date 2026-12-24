@@ -20,11 +20,25 @@
 // On failure, returns a list of `IrVerifyError`s rather than throwing, so
 // callers can decide whether to bail or fall back to the legacy path.
 
-import type { IrBlock, IrInstr, IrInstrClassCall, IrLabelId, IrModuleDeclarations, IrValueId } from "../core/nodes.js";
+import type {
+  IrInstrBufferGet,
+  IrInstrBufferSet,
+  IrInstrVecGet,
+  IrInstrVecSet,
+  IrBlock,
+  IrInstr,
+  IrInstrClassCall,
+  IrInstrForLoop,
+  IrInstrWhileLoop,
+  IrLabelId,
+  IrModuleDeclarations,
+  IrValueId,
+} from "../core/nodes.js";
 import type { PreparedIrFunction as IrFunction } from "./contracts/prepared.js";
 import type { IrClassShape, IrType } from "../core/types.js";
-import { collectTerminatorUses, forEachInstrDeep, forEachNestedBuffer } from "../core/nodes.js";
-import { asVal, irTypeEquals } from "../core/types.js";
+import { collectTerminatorUses, directUses, entryUses, forEachInstrDeep, forEachNestedBuffer } from "../core/nodes.js";
+import { asVal, irTypeEquals, irVal } from "../core/types.js";
+import { isFrameViewed } from "../core/frame-forms.js";
 import { irSupportRef, closureSignatureEquals } from "../core/types.js";
 // #4605 — the module-level declared-type tables and the rules that read them.
 // `verifyIrFunction` stays standalone: the tables arrive as an optional
@@ -45,9 +59,11 @@ import type { ValType } from "../../wasm/model/instructions.js";
 import { defaultTagDomain } from "./producer.js";
 import type { TagDomain } from "../core/tag-domain.js";
 import { verifyIrIntrinsicInstruction } from "./intrinsic-verification.js";
+import { verifyLoopParameters } from "./loop-parameter-verification.js";
 import { verifyStringBuilderSlots } from "./string-builder-verification.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
 import { PLAN_FUNC_KIND } from "../core/async-plan.js";
+import { BUFFER_LAYOUTS } from "../core/number-buffers.js";
 import { irFnctorShapeEquals, validateIrFnctorShape } from "../core/fnctor-abi.js";
 import {
   IR_COUNTED_STRING_REPEAT_I32_MAX,
@@ -480,6 +496,7 @@ export function verifyIrFunction(
   // #1924 — build the def→IrType map once (O(n)); reused by the per-instruction
   // type rules and the branch-arg type check below.
   const { typeOf, operandTypes } = buildDefTypeMaps(func);
+  verifyLoopParameters(func, operandTypes, errors);
 
   for (const block of func.blocks) {
     verifyBlock(func, block, defs, errors, defBlock, dominance, domain, operandTypes);
@@ -1317,6 +1334,18 @@ function verifyBlock(
       block: here,
     });
   };
+  const define = ({ result }: IrInstr): void => {
+    if (result === null) return;
+    if (defs.has(result)) {
+      errors.push({
+        message: `duplicate SSA def for value ${result}`,
+        func: func.name,
+        block: block.id as number,
+      });
+    }
+    defs.add(result);
+    localDefs.add(result);
+  };
   // #2952 slice 2 — the label environment: the set of loop labels bound by
   // enclosing loops IN THE SAME BUFFER-NESTING CHAIN. A `br.label` is valid
   // iff its label is in scope here; this walk mirrors the lowering-time
@@ -1347,15 +1376,6 @@ function verifyBlock(
     };
     for (let instrIdx = 0; instrIdx < instrs.length; instrIdx++) {
       const instr = instrs[instrIdx]!;
-      // `while.loop` / `for.loop` surface `condValue` in `collectUses`, but
-      // that value is *produced by the cond buffer* (which `collectUses` for
-      // these kinds does not contain). Walk the cond buffer first so its def
-      // is registered before we validate the `condValue` use — otherwise it
-      // would spuriously read as use-before-def. (#1844)
-      if (instr.kind === "while.loop" || instr.kind === "for.loop") {
-        walkBuffer(instr.cond, labelsInScope);
-      }
-
       // #2952 slice 2 — br.label rules: (a) the label must be bound by an
       // enclosing loop in this buffer-nesting chain, (b) the instr must
       // terminate its buffer (control cannot fall through; from-ast stops
@@ -1387,36 +1407,22 @@ function verifyBlock(
       // uses additionally see anything registered in `localDefs` so far,
       // which by construction includes the outer values defined before the
       // enclosing nesting instr.
-      for (const u of collectUses(instr)) checkUse(u);
+      for (const u of entryUses(instr)) checkUse(u);
 
       // Per-instruction structural (type-system) rules — extracted so the
       // scope walk stays readable (#2952 slice 4; the checks need only the
       // instr + operand types, none of the walk state).
       verifyInstrStructure(instr, func, block, operandTypes, errors, domain);
 
-      if (instr.result !== null) {
-        if (defs.has(instr.result)) {
-          errors.push({
-            message: `duplicate SSA def for value ${instr.result}`,
-            func: func.name,
-            block: block.id as number,
-          });
-        }
-        defs.add(instr.result);
-        localDefs.add(instr.result);
-      }
+      define(instr);
 
       // Descend into the remaining nested buffers (if-arms, loop body/update,
       // for-of bodies, try/catch/finally). The nesting instr's own result is
-      // registered before we descend so an arm body may reference it. The
-      // loop `cond` buffer was already walked above, so skip it here.
+      // registered before we descend so an arm body may reference it.
       // (#2952 slice 2) Loop BODY buffers extend the label environment with
       // the loop's label; every other buffer inherits it unchanged.
-      if (instr.kind === "while.loop") {
-        walkBuffer(instr.body, withLabel(instr.loopLabel), breakOnlyInScope);
-      } else if (instr.kind === "for.loop") {
-        walkBuffer(instr.body, withLabel(instr.loopLabel), breakOnlyInScope);
-        walkBuffer(instr.update, labelsInScope, breakOnlyInScope);
+      if (instr.kind === "while.loop" || instr.kind === "for.loop") {
+        walkLoop(instr, labelsInScope, withLabel(instr.loopLabel), breakOnlyInScope);
       } else if (instr.kind === "forof.vec" || instr.kind === "forof.iter" || instr.kind === "forof.string") {
         walkBuffer(instr.body, withLabel(instr.loopLabel), breakOnlyInScope);
       } else if (instr.kind === "labeled.block") {
@@ -1431,6 +1437,22 @@ function verifyBlock(
         forEachNestedBuffer(instr, (buffer) => walkBuffer(buffer, labelsInScope, breakOnlyInScope));
       }
     }
+  };
+  /** The buffers in the order in which they run: each one, and the next pass, may read what those before it define. */
+  const walkLoop = (
+    loop: IrInstrWhileLoop | IrInstrForLoop,
+    labels: ReadonlySet<IrLabelId>,
+    bodyLabels: ReadonlySet<IrLabelId>,
+    breakOnly: ReadonlySet<IrLabelId>,
+  ): void => {
+    const isPostTest = loop.kind === "while.loop" && loop.postCond;
+    loop.params?.forEach(define);
+    if (isPostTest) walkBuffer(loop.body, bodyLabels, breakOnly);
+    walkBuffer(loop.cond, labels);
+    checkUse(loop.condValue);
+    if (!isPostTest) walkBuffer(loop.body, bodyLabels, breakOnly);
+    if (loop.kind === "for.loop") walkBuffer(loop.update, labels, breakOnly);
+    loop.nexts?.forEach(checkUse);
   };
   walkBuffer(block.instrs, new Set());
 
@@ -1448,251 +1470,6 @@ function verifyBlock(
       func: func.name,
       block: here,
     });
-  }
-}
-
-function collectUses(instr: IrBlock["instrs"][number]): readonly IrValueId[] {
-  switch (instr.kind) {
-    case "const":
-      return [];
-    case "call":
-      return instr.args;
-    case "intrinsic":
-      return instr.args;
-    case "global.get":
-      return [];
-    case "global.set":
-      return [instr.value];
-    case "binary":
-      return [instr.lhs, instr.rhs];
-    case "unary":
-      return [instr.rand];
-    case "select":
-      return [instr.condition, instr.whenTrue, instr.whenFalse];
-    case "if":
-      // (#1392) The arm buffers are emission-internal — their SSA defs
-      // and uses live within their own scope (analogous to forof.vec /
-      // try). Surface only the `cond` for the straight-line walk;
-      // `thenValue` / `elseValue` are arm-internal too. The lowerer
-      // walks the arms separately when emitting Wasm if/else.
-      return [instr.cond];
-    case "raw.wasm":
-      return [];
-    case "dyn.undefined":
-      return [];
-    case "box":
-    case "unbox":
-    case "tag.test":
-    case "dyn.truthy":
-    case "dyn.typeof":
-    case "dyn.to_string":
-    case "dyn.json_stringify":
-    case "dyn.object_tag":
-    case "dyn.string_carrier":
-    case "dyn.to_number":
-      return [instr.value];
-    case "dyn.arguments_length":
-    case "dyn.current_this":
-    case "dyn.global_object":
-    case "dyn.publish_argc":
-      return [];
-    case "dyn.instanceof":
-      return [instr.value, instr.target];
-    case "dyn.instanceof_fn":
-      return [instr.value];
-    case "dyn.own_property":
-      return [instr.receiver, instr.key];
-    case "dyn.construct":
-      return [instr.callee, ...instr.args];
-    case "dyn.eq":
-      return [instr.lhs, instr.rhs];
-    case "dyn.member_get":
-      return [instr.recv, instr.key];
-    case "dyn.member_set":
-      return [instr.recv, instr.key, instr.value];
-    case "string.const":
-      return [];
-    case "string.concat":
-    case "string.eq":
-      return [instr.lhs, instr.rhs];
-    case "string.repeat":
-      return [instr.value, instr.count];
-    case "string.len":
-      return [instr.value];
-    case "string.char_at":
-    case "string.char_code_at":
-      return [instr.value, instr.index];
-    case "fnctor.new":
-      return [
-        ...instr.captureArgs,
-        ...instr.args,
-        ...(instr.constructorIdentity === null ? [] : [instr.constructorIdentity]),
-      ];
-    case "fnctor.get":
-      return [instr.value];
-    case "object.new":
-      return instr.values;
-    case "object.get":
-      return [instr.value];
-    case "object.set":
-      return [instr.value, instr.newValue];
-    // Slice 3 (#1169c): closure / ref-cell ops. The verifier counts
-    // `callee` once for closure.call (SSA def→use accounting) — the
-    // lowerer adds the second count to force a Wasm local for the
-    // double-emission pattern.
-    case "closure.new":
-      return instr.captures;
-    case "closure.cap":
-      return [instr.self];
-    case "closure.call":
-      return [instr.callee, ...instr.args];
-    case "refcell.new":
-      return [instr.value];
-    case "refcell.get":
-      return [instr.cell];
-    case "refcell.set":
-      return [instr.cell, instr.value];
-    // Slice 4 (#1169d): class ops.
-    case "class.new":
-      return instr.args;
-    case "class.super_init":
-      return [...instr.args, instr.self];
-    case "class.super_call":
-      return [instr.receiver, ...instr.args];
-    case "class.get":
-      return [instr.value];
-    case "class.set":
-      return [instr.value, instr.newValue];
-    case "class.call":
-      return [instr.receiver, ...instr.args];
-    case "class.instanceof":
-      return [instr.value];
-    case "class.static_call":
-      return instr.args;
-    // Slice 6 (#1169e): slot / vec / for-of ops.
-    case "slot.read":
-      return [];
-    case "slot.write":
-      return [instr.value];
-    case "vec.len":
-      return [instr.vec];
-    case "vec.get":
-      return [instr.vec, instr.index];
-    case "vec.set":
-      return [instr.vec, instr.index, instr.newValue];
-    case "vec.set_length":
-      return [instr.vec, instr.length];
-    case "vec.new_fixed":
-      // #1804 — every element is an SSA use (like object.new's values).
-      return instr.elements;
-    case "forof.vec":
-      // The body executes inside a Wasm loop and is not part of the
-      // straight-line use-before-def walk. We only surface `vec` here so
-      // its def→use relation is tracked by the verifier and by the
-      // cross-block use counter in the lowerer.
-      return [instr.vec];
-    // Slice 6 part 3 (#1182) — coercion + iterator protocol ops.
-    case "coerce.to_externref":
-    case "coerce.from_externref":
-      return [instr.value];
-    case "iter.new":
-      return [instr.iterable];
-    case "iter.next":
-      return [instr.iter];
-    case "iter.done":
-      return [instr.resultObj];
-    case "iter.value":
-      return [instr.resultObj];
-    case "iter.return":
-      return [instr.iter];
-    case "forof.iter":
-      // Same rationale as forof.vec: body is loop-internal, only the
-      // iterable surfaces in the straight-line walk.
-      return [instr.iterable];
-    // Slice 7a (#1169f): generator ops.
-    case "gen.push":
-      return [instr.value];
-    case "gen.epilogue":
-      // No SSA operand uses — buffer + pendingThrow are read from Wasm
-      // locals (slot indices stored on the IrFunction).
-      return [];
-    // Slice 7b (#1169f): yield* delegation.
-    case "gen.yieldStar":
-      return [instr.inner];
-    // #2951 — generator `return <value>` stash.
-    case "gen.setReturn":
-      return [instr.value];
-    // Slice 6 part 4 (#1183) — string for-of.
-    case "forof.string":
-      return [instr.str];
-    // Slice 9 (#1169h) — exception handling. Body / catch / finally uses
-    // are loop-internal (analogous to forof.vec) and are not surfaced
-    // in the straight-line use-before-def walk.
-    case "throw":
-      return [instr.value];
-    case "try":
-      return [];
-    // Slice 10 (#1169i) — extern class ops.
-    case "extern.new":
-      return instr.args;
-    case "extern.call":
-      return [instr.receiver, ...instr.args];
-    case "extern.prop":
-      return [instr.receiver];
-    case "extern.propSet":
-      return [instr.receiver, instr.value];
-    case "extern.regex":
-      return [];
-    // Slice 12 (#1280): while.loop / for.loop. Buffer-internal uses
-    // are not surfaced here (mirrors forof.* convention) — the verify
-    // pass walks them via its own buffer recursion if any.
-    case "while.loop":
-    case "for.loop":
-      return [instr.condValue];
-    // #2952 slice 2 — br.label has no SSA operands; if.stmt surfaces only
-    // its cond (arm-buffer uses are walked via the buffer recursion).
-    case "br.label":
-      return [];
-    case "if.stmt":
-      return [instr.cond];
-    // #2952 slice 4 — labeled.block has no operands; switch surfaces only
-    // its disc (clause buffers are walked via the buffer recursion).
-    case "labeled.block":
-      return [];
-    case "switch":
-      return [instr.disc];
-    // (#1373 Phase B) Async / await IR nodes — type-only in this slice.
-    // The verifier sees their operands as plain SSA uses; lowering
-    // (Phase C, #1373b) will define the per-arm SSA scope.
-    case "await":
-    case "gen.start":
-    case "gen.yield":
-      return [instr.operand];
-    case "async.return":
-      return [instr.value];
-    case "async.throw":
-      return [instr.reason];
-    // (#2856) early.return — the optional return value is a direct use.
-    case "early.return":
-      return instr.value !== null ? [instr.value] : [];
-    // (#4070) Exhaustiveness gate. A new IR instruction kind added without a
-    // case here is a COMPILE error at this line, not a runtime surprise at
-    // claim time. The runtime arm is deliberately a throw rather than `[]`:
-    // under-reporting an instruction's uses makes the verifier silently pass
-    // an instruction it cannot see, which is the unsound direction for a
-    // detector (it would report "nothing wrong" precisely when it cannot look).
-    default: {
-      const _exhaustive: never = instr;
-      void _exhaustive;
-      // invariant (producer-promise): the IrInstr union and this switch are
-      // kept in agreement by the `never` assignment above, so reaching here
-      // means a caller fabricated an instruction outside the union. Per #4035
-      // /#4502 a bare `Error` classifies as `unexpected-internal-throw` (a hard
-      // error), which is correct — this is not a capability gap to demote.
-      throw new Error(
-        `ir/verify: collectUses has no case for IR instruction kind ${(instr as { readonly kind: string }).kind}`,
-      );
-    }
   }
 }
 
@@ -1853,6 +1630,7 @@ function binopResultKind(op: import("../core/nodes.js").IrBinop): ValType["kind"
     case "i32.add":
     case "i32.sub":
     case "i32.mul":
+    case "i32.div_s":
     case "i64.rem_s":
       return op === "i64.rem_s" ? "i64" : "i32";
     default:
@@ -2030,6 +1808,8 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "vec.new_fixed": "checked",
   "vec.set": "checked",
   "vec.set_length": "checked",
+  "buffer.get": "checked",
+  "buffer.set": "checked",
 
   // --- checked-elsewhere (13) --------------------------------------------
   // `verifyInstrStructure` owns these: it needs the structural operand
@@ -2090,6 +1870,10 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "if.stmt": { skip: "checked-elsewhere: cond-must-be-i32 rule in verifyInstrStructure (#2952 slice 2)" },
   switch: {
     skip: "checked-elsewhere: disc i32/f64 + parallel-arrays + single-default in verifyInstrStructure; discSlot bound is a residual gap",
+  },
+
+  "loop.param": {
+    skip: "checked-elsewhere: its loop's inits and nexts have its type, in verifyLoopParameters (#9053)",
   },
 
   // --- structural (5) ----------------------------------------------------
@@ -2394,13 +2178,12 @@ function checkRoadmapCarrierRule(instr: RoadmapCarrierInstr, blockId: number, ct
       return;
     }
     case "coerce.from_externref": {
-      // (#8348) The externref view of a cell or a closure, back to the reference: nothing else has this view.
+      // (#8348) The externref view a native frame holds, back to the reference: nothing else has this view.
       const from = valKindOf(typeOf, instr.value);
-      const to = instr.resultType?.kind;
       if (from !== null && from !== "externref")
         roadmapError(ctx, blockId, `coerce.from_externref operand must be externref, got ${from}`);
-      if (to !== undefined && to !== "boxed" && to !== "closure")
-        roadmapError(ctx, blockId, `coerce.from_externref resultType must be a cell or a closure, got ${to}`);
+      if (instr.resultType && !isFrameViewed(instr.resultType))
+        roadmapError(ctx, blockId, `coerce.from_externref to ${instr.resultType.kind}, which has no frame view`);
       return;
     }
     default: {
@@ -2836,7 +2619,7 @@ function collectIrDefinitions(func: IrFunction): ReadonlyMap<IrValueId, IrInstr>
 }
 
 function checkSupportRefFlow(instr: IrInstr, blockId: number, ctx: RoadmapRuleCtx): void {
-  const supportOperand = collectUses(instr).some((value) => ctx.typeOf.get(value)?.kind === "support-ref");
+  const supportOperand = directUses(instr).some((value) => ctx.typeOf.get(value)?.kind === "support-ref");
   const supportResult = instr.resultType?.kind === "support-ref";
   if (supportOperand || supportResult) {
     const permitted =
@@ -2855,6 +2638,30 @@ function checkSupportRefFlow(instr: IrInstr, blockId: number, ctx: RoadmapRuleCt
     if (condition !== undefined && ctx.typeOf.get(condition)?.kind === "support-ref")
       roadmapError(ctx, blockId, `${instr.kind} condition cannot be support-ref`);
   }
+}
+
+/** The index is an i32, and the element read or stored has the type the array has them in. */
+function elementAccessMismatches(
+  instr: IrInstrVecGet | IrInstrVecSet | IrInstrBufferGet | IrInstrBufferSet,
+  typeOf: ReadonlyMap<IrValueId, IrType>,
+): string[] {
+  const mismatches: string[] = [];
+  const indexKind = valKindOf(typeOf, instr.index);
+  if (indexKind !== null && indexKind !== "i32") mismatches.push(`${instr.kind} index must be i32, got ${indexKind}`);
+  const arrayType = "vec" in instr ? typeOf.get(instr.vec) : undefined;
+  const elementType =
+    "buffer" in instr
+      ? irVal({ kind: BUFFER_LAYOUTS[instr.buffer.element].value })
+      : arrayType?.kind === "vec"
+        ? arrayType.elementType
+        : undefined;
+  const [role, accessed] =
+    "newValue" in instr ? ["value", typeOf.get(instr.newValue)] : ["result", instr.resultType ?? undefined];
+  if (elementType && accessed && !irTypeEquals(accessed, elementType))
+    mismatches.push(
+      `${instr.kind} ${role} type ${describeKind(accessed)} does not match element type ${describeKind(elementType)}`,
+    );
+  return mismatches;
 }
 
 function verifyInstrTypeRules(
@@ -3054,35 +2861,11 @@ function verifyInstrTypeRules(
         break;
       }
       case "vec.get":
-      case "vec.set": {
-        const indexKind = valKindOf(typeOf, instr.index);
-        if (indexKind !== null && indexKind !== "i32") {
-          errors.push({
-            message: `${instr.kind} index must be i32, got ${indexKind}`,
-            func: func.name,
-            block: blockId,
-          });
-        }
-        const vecType = typeOf.get(instr.vec);
-        if (vecType?.kind === "vec") {
-          if (instr.kind === "vec.get" && instr.resultType && !irTypeEquals(instr.resultType, vecType.elementType)) {
-            errors.push({
-              message: `vec.get result type ${describeKind(instr.resultType)} does not match element type ${describeKind(vecType.elementType)}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-          if (instr.kind === "vec.set") {
-            const valueType = typeOf.get(instr.newValue);
-            if (valueType && !irTypeEquals(valueType, vecType.elementType)) {
-              errors.push({
-                message: `vec.set value type ${describeKind(valueType)} does not match element type ${describeKind(vecType.elementType)}`,
-                func: func.name,
-                block: blockId,
-              });
-            }
-          }
-        }
+      case "vec.set":
+      case "buffer.get":
+      case "buffer.set": {
+        for (const message of elementAccessMismatches(instr, typeOf))
+          errors.push({ message, func: func.name, block: blockId });
         break;
       }
       case "vec.set_length": {

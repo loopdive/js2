@@ -148,6 +148,7 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
     case "class.instanceof": // (#3144) reads the receiver's __tag struct field
     case "vec.get":
     case "vec.len":
+    case "buffer.get":
     case "refcell.get":
     case "closure.cap":
     case "fnctor.get":
@@ -160,6 +161,7 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
     case "refcell.set":
     case "vec.set":
     case "vec.set_length":
+    case "buffer.set":
       fx.writesHeap = true;
       break;
     // #6921 — loose `==` with an Object operand runs ToPrimitive (§7.2.14
@@ -259,6 +261,10 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
       break;
     case "slot.write":
       fx.writeSlots.add(instr.slotIndex);
+      break;
+    // A loop gives its parameters their values, so none can leave it or stand for another one of the same type.
+    case "loop.param":
+      fx.control = true;
       break;
     // Loop headers write their pre-allocated state slots every iteration;
     // body/cond/update effects merge in recursively.
@@ -363,6 +369,14 @@ export function effectsConflict(a: IrEffects, b: IrEffects): boolean {
   return false;
 }
 
+/**
+ * May an operand with these effects be evaluated in the middle of `consumer`? An access to an element takes the data of its
+ * vector first, and a push in the index or the value may give the vector new data.
+ */
+export function canRunInside(operand: IrEffects, consumer: IrInstr): boolean {
+  return !operand.writesHeap || (consumer.kind !== "vec.get" && consumer.kind !== "vec.set");
+}
+
 // ── #2134 slice 2 — emission-schedule verification ──────────────────────────
 
 /** One program-order violation found in a computed emission schedule. */
@@ -385,8 +399,8 @@ export interface EmissionScheduleViolation {
  *   effects conflict, `i` must execute no later than `k`. Execution point is
  *   `emissionIdx[]`; an equal index means both execute within one lazy tree,
  *   which is legal only when `k`'s tree transitively consumes `i`'s result
- *   (operands execute before their consumer; `i` can never consume `k` —
- *   SSA def-before-use).
+ *   (operands execute before their consumer, unless `canRunInside` says that
+ *   it reads before them; `i` can never consume `k` — SSA def-before-use).
  *
  * `emissionIdx[i] === Infinity` marks a never-emitted instruction (dead pure
  * value, or a read consumed only by dead chains) — it executes nowhere and
@@ -434,25 +448,29 @@ export function verifyEmissionSchedule(
     return false;
   };
 
+  // (#8962) The earliest execution from each effectful instruction on: past the last one that executes no later than
+  // `i`, every pair keeps program order.
+  const earliest = effectful.map((i) => emissionIdx[i]!);
+  for (let b = earliest.length - 2; b >= 0; b--) earliest[b] = Math.min(earliest[b]!, earliest[b + 1]!);
+
   for (let a = 0; a < effectful.length; a++) {
-    for (let b = a + 1; b < effectful.length; b++) {
-      const i = effectful[a]!;
+    const i = effectful[a]!;
+    const ei = emissionIdx[i]!;
+    for (let b = a + 1; b < effectful.length && earliest[b]! <= ei; b++) {
       const k = effectful[b]!;
-      const fi = effectsOf(instrs[i]!, cache);
-      const fk = effectsOf(instrs[k]!, cache);
-      if (!effectsConflict(fi, fk)) continue;
-      const ei = emissionIdx[i]!;
       const ek = emissionIdx[k]!;
       if (ei < ek) continue; // program order preserved
+      const fi = effectsOf(instrs[i]!, cache);
+      if (!effectsConflict(fi, effectsOf(instrs[k]!, cache))) continue;
       if (ei === ek) {
         const r = instrs[i]!.result;
-        if (r !== null && treeConsumes(k, r)) continue; // operand-before-consumer inside one tree
+        if (r !== null && treeConsumes(k, r) && canRunInside(fi, instrs[k]!)) continue; // operand-before-consumer
         out.push({
           defIndex: i,
           pastIndex: k,
           reason:
             `conflicting ${instrs[i]!.kind}@${i} and ${instrs[k]!.kind}@${k} emitted in the same ` +
-            `tree (idx ${ei}) without consumption ordering`,
+            `tree (idx ${ei}) out of program order`,
         });
         continue;
       }
@@ -529,7 +547,8 @@ export function isSideEffecting(i: IrInstr, cache: Map<IrInstr, IrEffects> = new
     // slot.read is pure (load a Wasm local) but always-keep to avoid
     // breaking the for-of body's load/use pattern.
     i.kind === "slot.write" ||
-    // Void vector writes must retain their operand definitions, not only the operation.
+    // Void element writes must retain their operand definitions, not only the operation.
+    i.kind === "buffer.set" ||
     i.kind === "vec.set" ||
     i.kind === "vec.set_length" ||
     // #3795: strict dynamic [[Set]] is void-result but its three carrier
@@ -613,6 +632,7 @@ export function isSideEffecting(i: IrInstr, cache: Map<IrInstr, IrEffects> = new
     // (#1922 — fixes the ordinary `while (i < limit)` IR demotion.)
     i.kind === "while.loop" ||
     i.kind === "for.loop" ||
+    i.kind === "loop.param" || // its loop names a value for each of them
     // #2952 slice 2 — br.label is a control transfer (must always run);
     // if.stmt is statement-level control flow whose arm buffers must be
     // use-walked so values referenced only inside an arm stay live (same

@@ -16,15 +16,19 @@ import {
   MISSING_STATUS,
   REGRESSION_EXIT_CODE,
   type ScopeMeta,
+  addGatedRows,
   baselineCandidates,
   buildReport,
   candidateRejection,
   compareEditionRuns,
-  editionPaths,
+  editionScope,
+  gatedScope,
   readCurrentEdition,
   readReclassified,
   regressionAnnotation,
   renderSummary,
+  restScope,
+  scopePaths,
 } from "../scripts/test262-edition-scope.ts";
 import { FULL_RUN_JOBS, isFullRun, lastFullRun } from "../scripts/test262-last-full-run.mjs";
 
@@ -65,8 +69,8 @@ const statuses = (rows: Record<string, string>) => new Map(Object.entries(rows))
 
 describe("#7551 edition path list", () => {
   it("selects the edition's test files by the ratchet classifier, skipping fixtures", () => {
-    expect(editionPaths(root, 5)).toEqual([ES5_B, ES5_A, ES5_C].sort());
-    expect(editionPaths(root, 2015)).toEqual([ES2015]);
+    expect(scopePaths(root, editionScope("", [5]))).toEqual([ES5_B, ES5_A, ES5_C].sort());
+    expect(scopePaths(root, editionScope("", [2015]))).toEqual([ES2015]);
   });
 
   it("reads the committed current edition and refuses a non-edition", () => {
@@ -77,10 +81,39 @@ describe("#7551 edition path list", () => {
     for (const config of [
       { edition: "Proposals", chunks: 8 },
       { edition: "ES5", chunks: 0 },
+      { edition: "ES2015", gatedThrough: "ES5", chunks: 8 },
     ]) {
       writeFileSync(bad, JSON.stringify(config));
       expect(() => readCurrentEdition(bad)).toThrow();
     }
+  });
+});
+
+describe("#9061 a full run completed with the queue's measurement", () => {
+  it("splits the corpus into the gated editions and the rest", () => {
+    for (const year of [5, 2015]) {
+      const halves = [gatedScope("", year), restScope(year)].flatMap((scope) => scopePaths(root, scope));
+      expect(halves.sort()).toEqual(scopePaths(root, { label: "all", includes: () => true }));
+    }
+  });
+
+  const row = (file: string) => ({ file, status: "pass" });
+  const rest = { rows: [row(ES2015)], meta: meta({ scope: "full" }) };
+  const gated = { rows: [row(ES5_A), row(ES5_B)], meta: meta({}), paths: new Set([ES5_A, ES5_B]) };
+
+  it("adds the queue's rows of the same commit", () => {
+    expect(addGatedRows(rest, gated)).toEqual([row(ES2015), row(ES5_A), row(ES5_B)]);
+  });
+
+  it("refuses another commit's rows, and rows that are not exactly the gated scope", () => {
+    for (const bad of [
+      { ...gated, meta: meta({ sourceSha: "other" }) },
+      { ...gated, meta: meta({ evalEngine: "interpreter" }) },
+      { ...gated, rows: [row(ES5_A)] },
+      { ...gated, rows: [...gated.rows, row(ES2015)] },
+      { ...gated, rows: [...gated.rows, row(ES5_A)] },
+    ])
+      expect(() => addGatedRows(rest, bad)).toThrow(/the queue's measurement/);
   });
 });
 
@@ -438,18 +471,20 @@ describe("#7551 queue gate plumbing", () => {
   it("the floor goes stale by age, after a missed daily promotion (#7537), not by merge count", () => {
     const now = Date.parse("2026-11-27T12:00:00Z");
     expect(DEFAULT_MAX_FLOOR_AGE_HOURS).toBe(48);
-    expect(floorAge("2026-11-25T00:00:00Z", now, DEFAULT_MAX_FLOOR_AGE_HOURS)).toEqual({
+    expect(floorAge("2026-11-25T00:00:00Z", now, DEFAULT_MAX_FLOOR_AGE_HOURS, 1)).toEqual({
       ageHours: 60,
       breach: true,
     });
+    // (#9060) Nothing to measure since: the daily run skipped itself, so no age is a missed promotion.
+    expect(floorAge("2026-11-25T00:00:00Z", now, DEFAULT_MAX_FLOOR_AGE_HOURS, 0)?.breach).toBe(false);
     // A healthy floor: the latest measured start delay plus run time, ~38 h.
-    expect(floorAge("2026-11-25T22:00:00Z", now, DEFAULT_MAX_FLOOR_AGE_HOURS)).toEqual({
+    expect(floorAge("2026-11-25T22:00:00Z", now, DEFAULT_MAX_FLOOR_AGE_HOURS, 1)).toEqual({
       ageHours: 38,
       breach: false,
     });
     // No usable timestamp is "undetermined", never a false breach.
-    expect(floorAge(null, now, DEFAULT_MAX_FLOOR_AGE_HOURS)).toBeNull();
-    expect(floorAge("not a date", now, DEFAULT_MAX_FLOOR_AGE_HOURS)).toBeNull();
+    expect(floorAge(null, now, DEFAULT_MAX_FLOOR_AGE_HOURS, 1)).toBeNull();
+    expect(floorAge("not a date", now, DEFAULT_MAX_FLOOR_AGE_HOURS, 1)).toBeNull();
   });
 });
 

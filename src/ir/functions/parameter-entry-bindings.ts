@@ -5,14 +5,16 @@
 // conditional that takes a default. from-ast owns the initializer's lowering, the pattern's and the scope.
 import { emitBindingReferenceError } from "../realm/throw-reference-error.js";
 import { ts } from "../../ts-api.js";
-import { identifierWritesOf, isNonReferenceName } from "../../shared/binding-writes.js";
-import { collectReferencedIdentifiers, isFunctionScopeBoundary } from "../analysis/ast-scope.js";
+import { identifierWritesOf } from "../../shared/binding-writes.js";
+import { readsPendingName } from "../bindings/binding-evaluation-order.js";
+import { collectReferencedIdentifiers } from "../analysis/ast-scope.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { declaresOverNonSimpleParameters, parameterNames } from "./function-hoisting.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { IrClosureSignature, IrType, IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /** A parameter its function binds in the entry: its raw argument, and the type the entry binds it at. */
 export interface PendingParameterBinding {
@@ -48,34 +50,16 @@ function readsParameterInTdz(
   parameters: readonly (ts.ParameterDeclaration | ts.VariableDeclaration)[],
   direct?: Map<ts.Node, string>,
 ): boolean {
-  let reads = false;
   const uninitialized = parameterNames(parameters);
-  const readsUninitialized = (node: ts.Node): boolean =>
-    ts.isIdentifier(node)
-      ? uninitialized.has(node.text) && !isNonReferenceName(node)
-      : (ts.forEachChild(node, (child) => readsUninitialized(child) || undefined) ?? false);
-  const evaluate = (expression: ts.Node | undefined): void => {
-    reads ||= expression !== undefined && readsUninitialized(expression);
-  };
-  const bind = (name: ts.BindingName, initializer: ts.Expression | undefined): void => {
-    evaluate(initializer);
-    if (ts.isIdentifier(name)) uninitialized.delete(name.text);
-    else
-      for (const element of name.elements) {
-        if (ts.isOmittedExpression(element)) continue;
-        if (element.propertyName && ts.isComputedPropertyName(element.propertyName))
-          evaluate(element.propertyName.expression);
-        bind(element.name, element.initializer);
-      }
-  };
-  for (const parameter of parameters) {
-    const init = parameter.initializer;
-    if (direct && ts.isIdentifier(parameter.name) && init && ts.isIdentifier(init) && uninitialized.has(init.text)) {
+  return parameters.some((parameter) => {
+    const { name, initializer: init } = parameter;
+    if (direct && ts.isIdentifier(name) && init && ts.isIdentifier(init) && uninitialized.has(init.text)) {
       direct.set(parameter, init.text);
-      uninitialized.delete(parameter.name.text);
-    } else bind(parameter.name, init);
-  }
-  return reads;
+      uninitialized.delete(name.text);
+      return false;
+    }
+    return readsPendingName(name, init, uninitialized);
+  });
 }
 
 /** Record direct defaults for dynamic entries. Refuse every unhandled TDZ read before binding. */
@@ -91,8 +75,20 @@ export function refuseParameterTdzReads(
 }
 
 /**
+ * (#8490) A write in the parameter list to a parameter without storage of its own: one a closure shares, whose cell the
+ * body's entry makes, has none while the list is bound.
+ */
+export function refuseParameterListWrite(target: ts.Identifier, funcName: string): void {
+  if (ts.findAncestor(target, (node) => (ts.isBlock(node) ? "quit" : ts.isParameter(node))))
+    demoteToLegacy(
+      "param-shape-rejected",
+      `ir/from-ast: a parameter list writes its parameter "${target.text}" (${funcName})`,
+    );
+}
+
+/**
  * A closure in the parameter list that names a parameter the function writes. A written parameter a closure shares
- * lives in a cell the body's entry makes (`sharesCell`), after the list is bound, so a closure made in the list has no
+ * lives in a cell the body's entry makes (`sharedStorage`), after the list is bound, so a closure made in the list has no
  * binding to share with the body. By name, as the TDZ rule is: a write of a shadowing binding only costs a refusal.
  */
 function listClosureSharesWrittenParameter(parameters: readonly ts.ParameterDeclaration[], body: ts.Block): boolean {

@@ -1,0 +1,85 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8839, #8869) What a file itself shows about the types the compiler left open: a least fixpoint over the values
+// that reach its names, properties, parameters and results. It starts from the types the compiler proves and trusts no
+// annotation, so a binding it gives `number | string` never holds anything else. The file counts as the whole program.
+import type ts from "typescript";
+import { ts as api } from "../../../ts-api.js";
+import type { Audit } from "./audit.js";
+import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
+import { Evaluation } from "./evaluation.js";
+import { isPrimitive, join, type Known, NONE, only } from "./known.js";
+import { Names } from "./names.js";
+import { isOnlyInt32 } from "./numbers.js";
+import type { ProgramFlow } from "./program-flow.js";
+import { indexSource, isBinding, isFunction, type Solved } from "./source-index.js";
+
+export interface KnownTypes {
+  readonly flow: ProgramFlow;
+  expression(node: ts.Expression): Known;
+  /** What a name is bound to, or what a function returns. */
+  declared(node: Solved): Known;
+}
+
+/** The compiler holds the value as such a type for a reason of its own where the file shows another one. */
+export const contradicts = (type: string, { types, open }: Known): boolean =>
+  !open && types.size > 0 && isPrimitive(type) && !types.has(type) && !(type === "number" && types.has("int32"));
+
+/** `proven`: the type that something else proves for a node, without TypeScript's types and without annotations. */
+export function knownTypes(
+  source: ts.SourceFile,
+  checker: ts.TypeChecker,
+  proven?: (node: ts.Node) => string | undefined,
+  audit?: Audit,
+): KnownTypes {
+  const index = indexSource(source, checker, audit !== undefined);
+  const refine = (node: ts.Node, value: Known): Known => {
+    const type = proven?.(node);
+    if (type === undefined) return value;
+    const held = type === "void" ? "undefined" : type;
+    if (contradicts(held, value) || (held === "number" && isOnlyInt32(value))) return value;
+    if (isPrimitive(held)) return only(held);
+    return value.open ? { types: new Set([...value.types, held]) } : value;
+  };
+  const evaluation = new Evaluation(source, checker, refine, (flow) => new Names(flow, checker, index, refine), audit);
+  const { flow, names } = evaluation;
+  const functions = index.nodes.filter(isFunction);
+  const isLibrary = api.isExternalModule(source) && index.hasExports;
+  const settle = (): void => {
+    for (let before = -1; before !== flow.growth.count; ) {
+      before = flow.growth.count;
+      flow.growth.round++;
+      if (audit) flow.outside.gatherShared();
+      evaluation.round(functions);
+    }
+  };
+  // What is handed out here is called by others once the file has run, or by code that can run at any time.
+  const since = index.isDynamic ? BEFORE_THE_FILE : AFTER_THE_FILE;
+  for (let before = -1; before !== flow.growth.count; ) {
+    settle();
+    before = flow.growth.count;
+    flow.growth.round++;
+    flow.outside.callFromOutside();
+    if (before !== flow.growth.count) continue;
+    for (const fn of functions) {
+      const isCalled = isLibrary && flow.contexts.each(fn, () => flow.functions.isReached(fn)).some(Boolean);
+      const objects = only(...flow.contexts.each(fn, () => flow.madeAt(fn, "function")).filter((made) => !!made));
+      // `with` or `eval` can call anything, and what a library never calls itself is there for others to call.
+      flow.clock.at(since, () => {
+        if (index.isDynamic) flow.outside.handOutLoose(objects);
+        else if (isLibrary && !isCalled) flow.outside.handOut(objects);
+      });
+    }
+  }
+  return {
+    flow,
+    expression: (node) => evaluation.valueOf(node),
+    declared: (node) => {
+      const declared = (): Known | undefined => {
+        if (isFunction(node)) return flow.functions.isReached(node) ? flow.functions.resultOf(node) : undefined;
+        return isBinding(node) ? names.declared(node) : undefined;
+      };
+      return join(...flow.contexts.each(node, declared).map((known) => known ?? NONE));
+    },
+  };
+}

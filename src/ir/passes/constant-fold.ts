@@ -2,7 +2,7 @@
 //
 // Constant folding for the middle-end IR — part of Phase 3a (#1167a).
 //
-// Two classes of rewrites:
+// Three classes of rewrites:
 //
 //   1. `binary(const, const)` / `unary(const)` → `const <computed>`.
 //      The instruction keeps its result IrValueId; only the `kind` +
@@ -12,6 +12,10 @@
 //   2. `br_if(const cond, A, B)` → `br(A)` or `br(B)`.
 //      A constant condition collapses the branch to an unconditional `br`.
 //      The dead side becomes unreachable — `deadCode` removes it next.
+//
+//   3. `if(const cond, A, B)` → the instructions of `A` or of `B`, where the
+//      caller asks for it (#8891). The value of the arm takes the place of
+//      the result.
 //
 // The pass walks block.instrs linearly, building up a value-id → IrConst
 // map as it goes. Use-def information is NOT persistent — we rebuild the
@@ -25,12 +29,16 @@
 // `raw.wasm` is opaque — CF never rewrites it and never reads through it.
 
 import {
+  forEachInstrDeep,
+  directUses,
   type IrBinop,
   type IrBlock,
   type IrConst,
   type IrFunction,
   type IrInstr,
   type IrInstrBinary,
+  type IrInstrIf,
+  type IrInstrIfStmt,
   type IrInstrStringConcat,
   type IrInstrStringConst,
   type IrInstrUnary,
@@ -38,126 +46,108 @@ import {
   type IrType,
   type IrUnop,
   type IrValueId,
+  flatMapArray,
+  mapArray,
   mapNestedBuffers,
 } from "../nodes.js";
+import { useCountsOf } from "../analysis/function-uses.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
+import { renameInstrOperands, renameTerminatorOperands } from "./inline-small.js";
+
+/** What becomes of an `if` whose condition is constant. */
+export type DecidedBranches = "keep" | "take-arm";
 
 /**
- * Fold constant `prim`/`br_if` instructions. Returns the same reference
- * when no changes are made.
+ * Folds instructions of constants and branches on them. Returns the same reference when no changes are made.
+ *
+ * The ordinary pipeline keeps a decided `if`: its emitter gives a string that an `if` answers the type of the call's
+ * parameter, and one without the `if` its own, which `stack-balance.ts` then has to repair.
  */
-export function constantFold(fn: IrFunction, registry?: AllocSiteRegistry): IrFunction {
-  // Seed the const-def map from every existing `const` instruction. The
-  // seed is global across blocks — inter-block constant references are
-  // valid in Phase 2+ IR, so folding needs to see them.
+export function constantFold(
+  fn: IrFunction,
+  registry?: AllocSiteRegistry,
+  decidedBranches: DecidedBranches = "keep",
+): IrFunction {
   const constDefs = new Map<IrValueId, IrConst>();
   const stringDefs = new Map<IrValueId, IrInstrStringConst>();
-  for (const block of fn.blocks) {
-    for (const instr of block.instrs) {
-      if (instr.kind === "const" && instr.result !== null) {
-        constDefs.set(instr.result, instr.value);
-      }
-      if (instr.kind === "string.const" && instr.result !== null) {
-        stringDefs.set(instr.result, instr);
-      }
-    }
-  }
+  // The values recorded and not yet left behind, in walk order: a buffer drops its own when the walk leaves it.
+  const recorded: IrValueId[] = [];
+  const record = (instr: IrInstr): void => {
+    if (instr.result === null || constDefs.has(instr.result) || stringDefs.has(instr.result)) return;
+    if (instr.kind === "const") constDefs.set(instr.result, instr.value);
+    else if (instr.kind === "string.const") stringDefs.set(instr.result, instr);
+    else return;
+    recorded.push(instr.result);
+  };
+  // Every top-level constant is seen from the start, in every block: inter-block constant references are valid in
+  // Phase 2+ IR.
+  for (const block of fn.blocks) for (const instr of block.instrs) record(instr);
 
-  let changed = false;
+  // The result of each `if` that is gone → the value of the arm it takes.
+  const taken = new Map<IrValueId, IrValueId>();
 
-  // Fold one instr against `scope`, recording any new top-level const it folds
-  // into back into `scope`, and recursively folding inside its nested buffers
-  // (#1925). Buffers get a CHILD scope (a clone of `scope`): a const defined
-  // inside a buffer is visible to later instrs in that buffer and its nested
-  // buffers, but must NOT leak to siblings after the buffer — a `const` inside a
-  // loop/if body does not dominate code following it. Valid structured IR only
-  // references already-defined values, so inheriting the parent scope is sound.
-  const foldInstr = (
-    instr: IrInstr,
-    scope: Map<IrValueId, IrConst>,
-    stringScope: Map<IrValueId, IrInstrStringConst>,
-  ): IrInstr => {
-    // 0. A pre-existing `const` is visible to later ops in this scope. Top-level
-    // consts are already globally pre-seeded; this records buffer-interior ones
-    // (which are NOT pre-seeded) so a `binary(const, const)` later in the same
-    // buffer can fold.
-    if (instr.kind === "const" && instr.result !== null && !scope.has(instr.result)) {
-      scope.set(instr.result, instr.value);
-    }
-    if (instr.kind === "string.const" && instr.result !== null && !stringScope.has(instr.result)) {
-      stringScope.set(instr.result, instr);
-    }
-    // 1. Fold this instr's own operands (binary/unary → const).
-    let rewritten = tryFoldInstr(instr, scope, stringScope);
-    if (rewritten !== instr) {
-      changed = true;
-      if (instr.alloc !== undefined && rewritten.alloc === undefined) {
-        retireAllocsIn(instr, registry);
-      }
-      if (rewritten.kind === "const" && rewritten.result !== null) {
-        scope.set(rewritten.result, rewritten.value);
-      }
-      if (rewritten.kind === "string.const" && rewritten.result !== null) {
-        stringScope.set(rewritten.result, rewritten);
-      }
-    }
-    // 2. Recurse into nested buffers (loop/if/for-of/try) with a child scope.
-    rewritten = mapNestedBuffers(rewritten, (buffer) => foldBuffer(buffer, scope, stringScope));
-    if (rewritten !== instr) changed = true;
-    return rewritten;
+  let useCounts: ReadonlyMap<IrValueId, number> | undefined;
+  /**
+   * Whether nothing behind a branch reads what `arm` defines, where the branch itself reads `result`. Code that only
+   * `arm` leads to may do that, as long as the other arm leaves (#9053).
+   */
+  const isClosed = (arm: readonly IrInstr[], result: IrValueId | undefined): boolean => {
+    useCounts ??= useCountsOf(fn);
+    const defined: IrValueId[] = [];
+    const inside = new Map<IrValueId, number>();
+    const count = (value: IrValueId): unknown => inside.set(value, (inside.get(value) ?? 0) + 1);
+    if (result !== undefined) count(result);
+    for (const root of arm)
+      forEachInstrDeep(root, (instr) => {
+        if (instr.result !== null) defined.push(instr.result);
+        directUses(instr).forEach(count);
+      });
+    return defined.every((value) => (inside.get(value) ?? 0) >= (useCounts!.get(value) ?? 0));
   };
 
-  // Fold a buffer in order under a child scope cloned from `parent`. Returns the
-  // same array reference when nothing inside changed (so mapNestedBuffers can
-  // preserve instr identity up the chain).
-  const foldBuffer = (
-    buffer: readonly IrInstr[],
-    parent: Map<IrValueId, IrConst>,
-    stringParent: Map<IrValueId, IrInstrStringConst>,
-  ): readonly IrInstr[] => {
-    const child = new Map(parent);
-    const stringChild = new Map(stringParent);
-    let bufChanged = false;
-    const out: IrInstr[] = [];
-    for (const instr of buffer) {
-      const folded = foldInstr(instr, child, stringChild);
-      if (folded !== instr) bufChanged = true;
-      out.push(folded);
-    }
-    return bufChanged ? out : buffer;
+  // Fold one instr, recording the constant it is or becomes, and recursively folding inside its nested buffers (#1925).
+  const foldInstr = (instr: IrInstr): IrInstr | readonly IrInstr[] => {
+    const folded = tryFoldInstr(instr, constDefs, stringDefs);
+    if (folded !== instr && instr.alloc !== undefined && folded.alloc === undefined) retireAllocsIn(instr, registry);
+    record(folded);
+    const isBranch = decidedBranches === "take-arm" && (folded.kind === "if" || folded.kind === "if.stmt");
+    const branch = isBranch ? decidedBranch(folded, constDefs) : undefined;
+    if (!branch || !isClosed(branch.dropped, branch.droppedValue)) return mapNestedBuffers(folded, foldBuffer);
+    for (const dropped of branch.dropped) retireAllocsIn(dropped, registry);
+    const arm = flatMapArray(branch.arm, foldInstr);
+    if (branch.value !== undefined) taken.set(folded.result!, taken.get(branch.value) ?? branch.value);
+    return arm;
   };
 
-  const newBlocks: IrBlock[] = fn.blocks.map((block) => {
-    const newInstrs: IrInstr[] = [];
-    let blockChanged = false;
-    for (const instr of block.instrs) {
-      const rewritten = foldInstr(instr, constDefs, stringDefs);
-      if (rewritten !== instr) blockChanged = true;
-      newInstrs.push(rewritten);
+  // Fold a buffer in order. A const defined inside is visible to the later instrs of the buffer and of its nested
+  // buffers, but must NOT leak to siblings after it: a `const` inside a loop/if body does not dominate the code that
+  // follows. Undoing the buffer's own records costs what it defines, where a copy of the enclosing scope per buffer
+  // cost every constant of the function.
+  const foldBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
+    const enclosing = recorded.length;
+    const folded = flatMapArray(buffer, foldInstr);
+    while (recorded.length > enclosing) {
+      const value = recorded.pop()!;
+      constDefs.delete(value);
+      stringDefs.delete(value);
     }
+    return folded;
+  };
 
-    const newTerm = tryFoldTerminator(block.terminator, constDefs);
-    if (newTerm !== block.terminator) changed = true;
-
-    if (!blockChanged && newTerm === block.terminator) {
-      // Nothing changed in this block.
-      return block;
-    }
-    return {
-      id: block.id,
-      blockArgs: block.blockArgs,
-      blockArgTypes: block.blockArgTypes,
-      instrs: blockChanged ? newInstrs : block.instrs,
-      terminator: newTerm,
-    };
+  const blocks = mapArray(fn.blocks, (block): IrBlock => {
+    const instrs = flatMapArray(block.instrs, foldInstr);
+    const terminator = tryFoldTerminator(block.terminator, constDefs);
+    return instrs === block.instrs && terminator === block.terminator ? block : { ...block, instrs, terminator };
   });
-
-  if (!changed) return fn;
-  return {
-    ...fn,
-    blocks: newBlocks,
-  };
+  if (blocks === fn.blocks) return fn;
+  if (taken.size === 0) return { ...fn, blocks };
+  const renamed = blocks.map((block) => ({
+    ...block,
+    instrs: block.instrs.map((instr) => renameInstrOperands(instr, taken)),
+    terminator: renameTerminatorOperands(block.terminator, taken),
+  }));
+  return { ...fn, blocks: renamed };
 }
 
 // ---------------------------------------------------------------------------
@@ -172,13 +162,6 @@ function tryFoldInstr(
   if (instr.kind === "binary") return tryFoldBinary(instr, constDefs);
   if (instr.kind === "unary") return tryFoldUnary(instr, constDefs);
   if (instr.kind === "string.concat") return tryFoldStringConcat(instr, stringDefs);
-  // (#1392) `if` is value-producing but its arms are sequences of IR
-  // instrs, not constants. We DON'T fold the arms themselves here (the
-  // arm buffers hold their own instrs that constant-fold can be re-run
-  // on as a follow-up pass). However, when the cond is a known const,
-  // we COULD collapse to one branch — left as a future optimization.
-  // Leaving the if-instr unmodified preserves correctness; we miss the
-  // dead-arm DCE opportunity but the lowerer still emits valid Wasm.
   return instr;
 }
 
@@ -232,8 +215,22 @@ function tryFoldUnary(instr: IrInstrUnary, constDefs: ReadonlyMap<IrValueId, IrC
 }
 
 // ---------------------------------------------------------------------------
-// Terminator folding
+// Branch and terminator folding
 // ---------------------------------------------------------------------------
+
+const JUMPS: ReadonlySet<IrInstr["kind"]> = new Set(["br.label", "early.return", "throw"]);
+
+/** The arm that `branch` always takes, with its value, unless it jumps away from what follows the branch. */
+function decidedBranch(branch: IrInstrIf | IrInstrIfStmt, constDefs: ReadonlyMap<IrValueId, IrConst>) {
+  const cond = constDefs.get(branch.cond);
+  const truthy = cond === undefined ? null : isConstTruthy(cond);
+  if (truthy === null) return undefined;
+  const [arm, dropped] = truthy ? [branch.then, branch.else] : [branch.else, branch.then];
+  if (arm.length > 0 && JUMPS.has(arm.at(-1)!.kind)) return undefined;
+  if (branch.kind === "if.stmt") return { arm, dropped };
+  const [value, droppedValue] = truthy ? [branch.thenValue, branch.elseValue] : [branch.elseValue, branch.thenValue];
+  return { arm, dropped, value, droppedValue };
+}
 
 function tryFoldTerminator(t: IrTerminator, constDefs: ReadonlyMap<IrValueId, IrConst>): IrTerminator {
   if (t.kind !== "br_if") return t;
@@ -246,9 +243,9 @@ function tryFoldTerminator(t: IrTerminator, constDefs: ReadonlyMap<IrValueId, Ir
 }
 
 /**
- * Extract a boolean from a const used as a `br_if` condition. `br_if`
- * conditions are i32 — `null` means we can't decide (shouldn't happen in
- * well-typed IR, but being defensive).
+ * Extract a boolean from a const used as a condition. Conditions are i32 —
+ * `null` means we can't decide (shouldn't happen in well-typed IR, but being
+ * defensive).
  */
 function isConstTruthy(c: IrConst): boolean | null {
   switch (c.kind) {
@@ -306,6 +303,7 @@ const BINARY_FOLD_TABLE: Readonly<Record<IrBinop, BinaryFolder>> = {
   "i32.add": (l, r) => i32Arith(l, r, (a, b) => a + b),
   "i32.sub": (l, r) => i32Arith(l, r, (a, b) => a - b),
   "i32.mul": (l, r) => i32Arith(l, r, (a, b) => a * b),
+  "i32.div_s": (l, r) => ((toI32(r) ?? 0) >= 2 ? i32Arith(l, r, (a, b) => a / b) : null),
   "i64.rem_s": (l, r) => {
     if (l.kind !== "i64" || r.kind !== "i64" || r.value === 0n) return null;
     if (l.value === -(1n << 63n) && r.value === -1n) return null;

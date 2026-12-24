@@ -345,7 +345,7 @@ export function fillNativeDynamicValueResources(
   if (pack.undefinedValue)
     tx.fillFunction(pack.undefinedValue, {
       locals: [],
-      body: [{ op: "global.get", index: tx.physicalIndex(values.globals.undefined) }, { op: "extern.convert_any" }],
+      body: [{ op: "global.get", index: tx.physicalIndex(values.globals.undefined) }, { op: "value.from_object" }],
     });
   if (pack.isUndefined)
     tx.fillFunction(pack.isUndefined, {
@@ -363,7 +363,7 @@ export function fillNativeDynamicValueResources(
   if (pack.asString)
     tx.fillFunction(pack.asString, {
       locals: [],
-      body: [{ op: "local.get", index: 0 }, { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: anyStrTypeIdx }],
+      body: [{ op: "local.get", index: 0 }, { op: "value.to_object" }, { op: "object.as", type: anyStrTypeIdx }],
     });
   // (#7354 Fa) A function value enters the carrier as a source closure or (G1) as a built-in the realm holds, and every
   // such carrier descends from the wrapper root: the source closures', or without them the realm's own. A program with

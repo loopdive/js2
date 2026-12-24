@@ -12,7 +12,7 @@ import {
 import { freezePreparedIrValue, type PreparedIrBackendOptions } from "../ir/prepared-program/program.js";
 import { validatePreparedStage } from "../ir/program/prepared-validator.js";
 import { PreparedIrProgramInvariantError } from "../ir/program/errors.js";
-import { libraryRole, type LibraryLink } from "../ir/prepared-program/program-startup-adapter.js";
+import { libraryRole, type LibraryLink } from "../ir/prepared-program/library-link.js";
 import type { PhysicalModulePrefix } from "../wasm/physical/module-prefix.js";
 import { assertPhysicalModule } from "../wasm/physical/validate-module.js";
 import {
@@ -73,9 +73,8 @@ function transact(
   }
   const accepted = acceptPreparedIrProgram(prepared.program, backendOptions);
   if (accepted.kind === "invariant") throw new IrProgramDriverInvariantError(accepted);
-  if (accepted.kind === "unsupported") {
+  if (accepted.kind === "unsupported")
     return Object.freeze({ kind: "unsupported", phase: "acceptance", failure: accepted });
-  }
   // C authenticates and consumes this exact token once. Exceptions stay fatal.
   const emission = emitAcceptedIrProgram(accepted, link);
   validatePreparedStage("physical module", () => {

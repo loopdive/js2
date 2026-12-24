@@ -1,0 +1,441 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8869) The value of each expression, which `program-flow.ts` gets to know.
+import type ts from "typescript";
+import { identifierValueSymbol, skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { ts as api } from "../../../ts-api.js";
+import {
+  From,
+  add,
+  arithmetic,
+  BOOLEAN,
+  join,
+  type Known,
+  logical,
+  NONE,
+  NUMBER,
+  INT32,
+  map,
+  numeric,
+  only,
+  open,
+  ownObjects,
+  STRING,
+  type Type,
+  UNDEFINED,
+} from "./known.js";
+import { type AbstractObject, ANY, type Arguments, Cell, INDEX, type Key, SYMBOL } from "./objects.js";
+import { decided } from "./conditions.js";
+import { Definitions } from "./definitions.js";
+import { Statements } from "./statements.js";
+import { Stores } from "./stores.js";
+import { keysOfType, textOfConstant } from "./keys.js";
+import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
+import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
+import type { Audit } from "./audit.js";
+import type { Names } from "./names.js";
+import type { Activation } from "./functions.js";
+import { ProgramFlow } from "./program-flow.js";
+import { isBinding, isFunction } from "./source-index.js";
+
+/** The code being walked. */
+export interface Place {
+  /** The function whose `return` and `yield` these are; none at the top of the file. */
+  readonly fn?: Activation;
+  /** What `this` and `arguments` belong to, which an arrow function takes from around it. */
+  readonly own?: Activation;
+  readonly inClass?: ts.ClassLikeDeclaration;
+  /** The object whose prototype `super` means. */
+  readonly home?: AbstractObject;
+}
+
+type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
+
+/** A property access: the object, the keys it can spell, and what it gives. */
+interface Reached {
+  readonly self: Known;
+  readonly keys: readonly Key[];
+  readonly isSuper: boolean;
+  readonly value: Known;
+}
+
+export class Evaluation {
+  readonly flow: ProgramFlow;
+  readonly names: Names;
+  readonly definitions: Definitions;
+  readonly statements: Statements;
+  readonly stores: Stores;
+  readonly #values = new Map<ts.Node, Cell>();
+  /** The keys a `for … in` steps through, one at a time. */
+  readonly constants = new Map<ts.Symbol, string>();
+  place: Place = {};
+
+  constructor(
+    private readonly source: ts.SourceFile,
+    private readonly checker: ts.TypeChecker,
+    /** Narrows what flows to `node` to what the compiler proves. */
+    private readonly refine: (node: ts.Node, value: Known) => Known,
+    names: (flow: ProgramFlow) => Names,
+    audit?: Audit,
+  ) {
+    this.flow = new ProgramFlow(
+      source,
+      this.valueOf,
+      (at, index, value) => {
+        const spelled = (at as Partial<ts.CallExpression> | undefined)?.arguments?.[index];
+        return this.#keys(spelled, value);
+      },
+      audit,
+    );
+    this.names = names(this.flow);
+    this.definitions = new Definitions(this, checker);
+    this.statements = new Statements(this, checker);
+    this.stores = new Stores(this, source);
+  }
+
+  /** What the walked code gave `node`: nothing where no value reaches it. */
+  readonly valueOf = (node: ts.Expression): Known => this.#values.get(skipOuterExpressions(node)) ?? NONE;
+
+  /** One round over all code that is reached so far. */
+  round(functions: readonly ts.Node[]): void {
+    this.place = {};
+    for (const statement of this.source.statements)
+      this.flow.clock.at(statement.pos, () => this.statements.statement(statement), true);
+    for (const fn of functions)
+      if (isFunction(fn))
+        this.flow.contexts.each(fn, () => this.flow.functions.whenReached(fn, () => this.definitions.body(fn)));
+  }
+
+  within<T>(place: Place, walk: () => T): T {
+    const outer = this.place;
+    this.place = place;
+    const result = walk();
+    this.place = outer;
+    return result;
+  }
+
+  readonly symbolOf = (node: ts.Identifier): ts.Symbol | undefined => {
+    const symbol = this.#resolved(node);
+    return symbol && this.isOwn(symbol) ? symbol : (this.names.atTop(node.text) ?? symbol);
+  };
+
+  readonly #resolved = (node: ts.Identifier): ts.Symbol | undefined =>
+    node.parent && api.isVariableDeclaration(node.parent)
+      ? this.checker.getSymbolAtLocation(node)
+      : (identifierValueSymbol(this.checker, node) ?? this.checker.getSymbolAtLocation(node));
+
+  /** The keys an expression can spell: none while no value reaches it. */
+  keysOf(node: ts.Expression): readonly Key[] {
+    const value = this.expression(node);
+    this.flow.conversions.add(value);
+    return this.#keys(node, value);
+  }
+
+  #keys(spelled: ts.Expression | undefined, { types, open: unknown }: Known): readonly Key[] {
+    const node = spelled && skipOuterExpressions(spelled);
+    if (node && (api.isStringLiteralLike(node) || api.isNumericLiteral(node))) return [node.text];
+    const symbol = node && api.isIdentifier(node) ? this.symbolOf(node) : undefined;
+    const constant = symbol && this.constants.get(symbol);
+    if (constant !== undefined) return [constant];
+    const text = symbol && textOfConstant(symbol);
+    if (text !== undefined) return [text];
+    return unknown ? [ANY] : [...new Set([...types].flatMap(keysOfType))];
+  }
+
+  nameKeys(name: ts.PropertyName): readonly Key[] {
+    // `["__proto__"]` is a property like any other.
+    if (api.isComputedPropertyName(name))
+      return this.keysOf(name.expression).map((key) => (key === "__proto__" ? ANY : key));
+    return [api.isBigIntLiteral(name) ? ANY : name.text];
+  }
+
+  expression(outer: ts.Expression): Known {
+    const node = skipOuterExpressions(outer);
+    const around = this.flow.at;
+    this.flow.at = node;
+    const value = this.#record(node, this.#evaluate(node));
+    this.flow.at = around;
+    return value;
+  }
+
+  #record(node: ts.Expression, given: Known): Known {
+    const value = this.refine(node, given);
+    if (!this.#values.has(node)) this.#values.set(node, this.flow.cell());
+    this.#values.get(node)!.add(value);
+    return value;
+  }
+
+  #evaluate(node: ts.Expression): Known {
+    if (api.isIdentifier(node)) return this.#identifier(node);
+    if (isFunction(node)) return this.definitions.function(node);
+    if (api.isClassExpression(node)) return this.definitions.class(node);
+    if (api.isBinaryExpression(node)) return this.#binary(node);
+    if (api.isConditionalExpression(node)) {
+      this.expression(node.condition);
+      const holds = this.decided(node.condition);
+      return join(
+        holds === false ? NONE : this.expression(node.whenTrue),
+        holds === true ? NONE : this.expression(node.whenFalse),
+      );
+    }
+    if (api.isPrefixUnaryExpression(node) || api.isPostfixUnaryExpression(node)) return this.#unary(node);
+    if (api.isPropertyAccessExpression(node) || api.isElementAccessExpression(node)) return this.#access(node).value;
+    if (api.isCallExpression(node)) return this.#call(node);
+    if (api.isNewExpression(node))
+      return this.flow.construct(this.expression(node.expression), this.#arguments(node.arguments), node);
+    if (api.isObjectLiteralExpression(node)) return this.#objectLiteral(node);
+    if (api.isArrayLiteralExpression(node)) {
+      const { listed, more } = this.#arguments(node.elements);
+      return this.flow.builtIns.array(node, ...listed, more ?? NONE);
+    }
+    if (api.isTemplateExpression(node)) {
+      for (const { expression } of node.templateSpans) this.flow.conversions.add(this.expression(expression));
+      return STRING;
+    }
+    if (api.isTaggedTemplateExpression(node)) return this.#taggedTemplate(node);
+    if (api.isAwaitExpression(node)) return this.flow.settled(this.expression(node.expression), node);
+    if (api.isYieldExpression(node)) return this.#yield(node);
+    if (api.isTypeOfExpression(node)) {
+      this.expression(node.expression);
+      return STRING;
+    }
+    if (api.isVoidExpression(node)) {
+      this.expression(node.expression);
+      return UNDEFINED;
+    }
+    if (api.isDeleteExpression(node)) return this.#delete(node);
+    if (api.isNumericLiteral(node)) return literal(node);
+    if (api.isBigIntLiteral(node)) return only("bigint");
+    if (api.isStringLiteralLike(node)) return STRING;
+    if (api.isRegularExpressionLiteral(node))
+      return this.flow.construct(this.flow.builtIns.global("RegExp")!, { listed: [] }, node);
+    switch (node.kind) {
+      case api.SyntaxKind.ThisKeyword:
+        return this.self(node);
+      case api.SyntaxKind.TrueKeyword:
+      case api.SyntaxKind.FalseKeyword:
+        return BOOLEAN;
+      case api.SyntaxKind.NullKeyword:
+        return only("null");
+      default:
+        api.forEachChild(node, this.statements.statement);
+        return open("other expression", node);
+    }
+  }
+
+  /** Whether a condition that was walked always holds, or never does. */
+  decided(condition: ts.Expression): boolean | undefined {
+    return this.flow.audit && decided(condition, this.valueOf);
+  }
+
+  #taggedTemplate(node: ts.TaggedTemplateExpression): Known {
+    const parts = this.flow.builtIns.array(node.template, STRING, UNDEFINED);
+    this.flow.store(parts, "raw", parts);
+    const spans = api.isTemplateExpression(node.template) ? node.template.templateSpans : [];
+    const listed = [parts, ...spans.map(({ expression }) => this.expression(expression))];
+    return this.#invoke(node.tag, { listed }, node);
+  }
+
+  #yield(node: ts.YieldExpression): Known {
+    const value = node.expression ? this.expression(node.expression) : UNDEFINED;
+    const sent = join(this.place.fn?.sent ?? NONE, UNDEFINED);
+    this.place.fn?.yielded.add(node.asteriskToken ? this.flow.iterate(value, node, { delegate: { sent } }) : value);
+    return node.asteriskToken ? open("result of the generator behind yield*", node) : sent;
+  }
+
+  self(node: ts.Node): Known {
+    if (this.place.own) return this.place.own.self;
+    return api.isExternalModule(this.source) ? UNDEFINED : this.flow.builtIns.globalObject(node);
+  }
+
+  #identifier(node: ts.Identifier): Known {
+    const symbol = this.symbolOf(node);
+    if (symbol && this.isOwn(symbol)) {
+      const value = this.names.read(symbol, node);
+      // A default value of a parameter means the object, also where the body declares the name.
+      return node.text === "arguments" && this.place.own ? join(value, only(this.place.own.all)) : value;
+    }
+    if (node.text === "undefined") return UNDEFINED;
+    if (node.text === "arguments" && this.place.own && !this.names.isGlobalWritten(node.text))
+      return only(this.place.own.all);
+    this.flow.audit?.use(node.text, node);
+    const builtIn = this.flow.builtIns.global(node.text);
+    const declaration = symbol?.valueDeclaration;
+    // `Object.extend = f` declares `Object` too where the checker has no library.
+    const isDeclared = declaration?.getSourceFile() === this.source && !api.isIdentifier(declaration);
+    const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
+    if (isWritten) return join(builtIn ?? NONE, open("global name that the file writes", node));
+    return builtIn ?? open("global or imported name", node, node.text === "require" ? From.loader : From.host);
+  }
+
+  /** The file declares the name; `this.name = v` counts for the checker, but declares a property. */
+  isOwn({ declarations }: ts.Symbol): boolean {
+    return declarations?.some((each) => each.getSourceFile() === this.source && isNameDeclaration(each)) ?? false;
+  }
+
+  #binary(node: ts.BinaryExpression): Known {
+    const { left, right, operatorToken } = node;
+    const { kind } = operatorToken;
+    if (kind === api.SyntaxKind.EqualsToken) {
+      const value = this.expression(right);
+      this.stores.assign(left, value);
+      return value;
+    }
+    if (api.isPrivateIdentifier(left)) {
+      this.expression(right);
+      return BOOLEAN;
+    }
+    const a = this.expression(left);
+    const isAnd = kind === api.SyntaxKind.AmpersandAmpersandToken;
+    const holds = isAnd || kind === api.SyntaxKind.BarBarToken ? this.decided(left) : undefined;
+    if (holds !== undefined && holds !== isAnd) return a;
+    const b = this.expression(right);
+    if (holds !== undefined) return b;
+    if (kind === api.SyntaxKind.CommaToken) return b;
+    if (convertsOperands(node, a, b)) this.flow.conversions.add(join(a, b));
+    if (kind === api.SyntaxKind.InKeyword) this.flow.list(b, "`in`", node);
+    if (kind === api.SyntaxKind.InstanceOfKeyword) {
+      this.read(b, ["prototype"], node);
+      // `Symbol.hasInstance`.
+      this.flow.call(only(...ownObjects(this.flow.stored(b, SYMBOL, node))), b, { listed: [a] }, node);
+    }
+    if (isTruth(node)) return BOOLEAN;
+    const shortCircuit = shortCircuitOperator(node);
+    const isPlus = kind === api.SyntaxKind.PlusToken || kind === api.SyntaxKind.PlusEqualsToken;
+    const value = shortCircuit
+      ? logical(shortCircuit, a, b)
+      : isPlus
+        ? add(a, b)
+        : isBitOperation(node)
+          ? toInt32(arithmetic(a, b))
+          : arithmetic(a, b);
+    if (kind >= api.SyntaxKind.FirstAssignment && kind <= api.SyntaxKind.LastAssignment)
+      this.stores.assign(left, shortCircuit ? b : value);
+    return value;
+  }
+
+  #unary(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): Known {
+    const value = this.expression(node.operand);
+    if (node.operator === api.SyntaxKind.ExclamationToken) return BOOLEAN;
+    this.flow.conversions.add(value);
+    if (node.operator === api.SyntaxKind.PlusToken) return isOnlyInt32(value) ? value : NUMBER;
+    if (node.operator === api.SyntaxKind.TildeToken) return toInt32(value);
+    if (isNegativeInt32(node)) return INT32;
+    const result = this.#stepped(node, value);
+    const isStore = node.operator === api.SyntaxKind.PlusPlusToken || node.operator === api.SyntaxKind.MinusMinusToken;
+    if (isStore) this.stores.assign(node.operand, result);
+    return result;
+  }
+
+  /** A step of a counter leaves an int32 where nothing else in the loop changes it. */
+  #stepped(step: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression, value: Known): Known {
+    const limit = limitOfStep(step);
+    const symbol = limit && this.symbolOf(step.operand as ts.Identifier);
+    if (!symbol || !isOnlyInt32(value) || !this.names.isWrittenOnlyBy(symbol, step)) return numeric(value);
+    const below = this.expression(limit);
+    return below.open ? NUMBER : map(below, (type) => (type === "int32" ? type : "number"));
+  }
+
+  #access(node: Access): Reached {
+    const isSuper = node.expression.kind === api.SyntaxKind.SuperKeyword;
+    const self = isSuper ? this.self(node) : this.expression(node.expression);
+    const keys = this.#accessKeys(node);
+    const value = isSuper
+      ? this.read(this.place.home?.prototypes ?? NONE, keys, node, self)
+      : this.read(self, keys, node);
+    return { self, keys, isSuper, value: api.isOptionalChain(node) ? join(value, UNDEFINED) : value };
+  }
+
+  readonly #accessKeys = (node: Access): readonly Key[] =>
+    api.isPropertyAccessExpression(node) ? [node.name.text] : this.keysOf(node.argumentExpression);
+
+  read(of: Known, keys: readonly Key[], at: ts.Node, self?: Known): Known {
+    // All symbols are one key, so that another can be there than the one that is read.
+    const absent = this.flow.audit && keys.includes(SYMBOL) ? UNDEFINED : NONE;
+    return join(absent, ...keys.map((key) => this.flow.read(of, key, at, self)));
+  }
+
+  #call(node: ts.CallExpression): Known {
+    const args = this.#arguments(node.arguments);
+    if (node.expression.kind === api.SyntaxKind.SuperKeyword) {
+      const { inClass, own } = this.place;
+      if (!inClass || !own) return NONE;
+      own.self.add(this.flow.functions.constructParent(inClass, own.self, args, node));
+      return own.self;
+    }
+    if (node.expression.kind === api.SyntaxKind.ImportKeyword) return this.#import(node);
+    const result = this.#invoke(node.expression, args, node);
+    return api.isOptionalChain(node) ? join(result, UNDEFINED) : result;
+  }
+
+  #import(node: ts.CallExpression): Known {
+    const { audit, builtIns } = this.flow;
+    if (!audit) return open("imported module", node);
+    audit.importing(node);
+    return builtIns.promise(node, open("imported module", node, From.host));
+  }
+
+  #invoke(callee: ts.Expression, args: Arguments, at: ts.Node): Known {
+    const node = skipOuterExpressions(callee);
+    if (!api.isPropertyAccessExpression(node) && !api.isElementAccessExpression(node))
+      return this.flow.call(this.expression(node), UNDEFINED, args, at);
+    const { self, keys, isSuper, value } = this.#access(node);
+    this.#record(node, value);
+    if (isSuper) return this.flow.call(value, self, args, at);
+    return join(...keys.map((key) => this.flow.callMethod(self, key, args, at)));
+  }
+
+  #arguments(nodes: readonly ts.Expression[] = []): Arguments {
+    const listed: Known[] = [];
+    let more: Known | undefined;
+    for (const node of nodes) {
+      if (api.isOmittedExpression(node)) listed.push(UNDEFINED);
+      else if (api.isSpreadElement(node))
+        more = join(more ?? NONE, this.flow.iterate(this.expression(node.expression), node));
+      else if (more) more = join(more, this.expression(node));
+      else listed.push(this.expression(node));
+    }
+    return { listed, more };
+  }
+
+  newObject(at: ts.Node): AbstractObject {
+    return this.flow.builtIns.object(at, "literal");
+  }
+
+  #objectLiteral(node: ts.ObjectLiteralExpression): Known {
+    const home = this.newObject(node);
+    const made = only(home);
+    for (const property of node.properties) {
+      if (api.isSpreadAssignment(property)) this.flow.builtIns.copy(this.expression(property.expression), made, node);
+      else if (isFunction(property)) {
+        const keys = this.nameKeys(property.name as ts.PropertyName);
+        this.within({ ...this.place, home }, () => this.definitions.member(made, keys, property));
+      } else if (api.isPropertyAssignment(property) || api.isShorthandPropertyAssignment(property)) {
+        const keys = this.nameKeys(property.name);
+        const value = api.isPropertyAssignment(property)
+          ? this.expression(property.initializer)
+          : this.names.read(this.checker.getShorthandAssignmentValueSymbol(property), property.name);
+        this.definitions.define(made, keys, value, true);
+      }
+    }
+    return made;
+  }
+
+  #delete({ expression }: ts.DeleteExpression): Known {
+    const node = skipOuterExpressions(expression);
+    if (api.isPropertyAccessExpression(node)) this.flow.remove(this.expression(node.expression), node.name.text);
+    else if (api.isElementAccessExpression(node)) {
+      const object = this.expression(node.expression);
+      for (const key of this.keysOf(node.argumentExpression)) this.flow.remove(object, key);
+    } else this.expression(node);
+    return BOOLEAN;
+  }
+}
+
+const isNameDeclaration = (node: ts.Declaration): boolean =>
+  isBinding(node) ||
+  api.isFunctionLike(node) ||
+  api.isClassLike(node) ||
+  api.isImportSpecifier(node) ||
+  api.isImportClause(node) ||
+  api.isNamespaceImport(node);

@@ -30,7 +30,8 @@ concurrency:
 jobs:
   # (#7558) The merge queue is the only authoritative gate: on `pull_request`
   # this workflow runs NOTHING. `changes` and `quality-lane` are its two root
-  # jobs and carry the same one condition, `github.event_name != 'pull_request'`;
+  # jobs besides the push-only cache job, and carry the same one condition,
+  # `github.event_name != 'pull_request'`;
   # every other job needs one of them, so it is skipped by the `needs` cascade
   # (`quality` repeats the condition next to its always()).
   # A job skipped by its `if:` or by a skipped need still publishes a
@@ -46,22 +47,44 @@ jobs:
   changes:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       code: ${{ steps.detect.outputs.code }}
+      equivalence: ${{ steps.detect.outputs.code == 'true' && steps.queue.outputs.equivalence != 'success' }}
       npm_compat_only: ${{ steps.npm_compat.outputs.only }}
       root_suite_seeded: ${{ steps.root_suite.outputs.seeded }}
     steps:
       - uses: actions/checkout@v5
         with:
-          # Only HEAD's tree and its first parent feed the artifact classifier.
+          # Only HEAD's tree and its first parent (in the queue: main's tip, which
+          # it fetches) feed the artifact classifier.
           # Equivalence and the issue suites all wait for this job.
           fetch-depth: 2
       - name: Classify and validate an npm-compat artifact-only change
         id: npm_compat
-        run: node scripts/check-npm-compat-promotion.mjs --base HEAD^ --github-output "$GITHUB_OUTPUT"
+        env:
+          # (#6763) Empty outside the merge queue, where HEAD^ is the base.
+          QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: node scripts/check-npm-compat-promotion.mjs --base HEAD^ --queue-base-ref "$QUEUE_BASE_REF" --github-output "$GITHUB_OUTPUT"
       - name: Is the root suite's known-failures baseline seeded? (#8546)
         id: root_suite
         run: if [ -f scripts/issue-tests-baseline.json ]; then echo "seeded=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Did the merge queue already pass the equivalence suite on this commit? (#8956)
+        id: queue
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # The queue moves main to the exact commit it tested. Any other answer, or none, runs the suite.
+        run: |
+          RUN=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?event=merge_group&head_sha=${GITHUB_SHA}&per_page=1" \
+            --jq '.workflow_runs[0].id // empty') || RUN=""
+          [ -n "$RUN" ] || exit 0
+          RESULT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN}/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name == "equivalence-gate") | .conclusion // empty') || RESULT=""
+          echo "Queue run ${RUN}: equivalence-gate ${RESULT:-without a result}"
+          echo "equivalence=${RESULT}" >> "$GITHUB_OUTPUT"
       - id: detect
         env:
           NPM_COMPAT_ONLY: ${{ steps.npm_compat.outputs.only }}
@@ -76,6 +99,17 @@ jobs:
           else
             echo "code=true" >> "$GITHUB_OUTPUT"
           fi
+
+  # (#9012) A queue run reads only its own caches and main's, so a cache it saves is lost with its branch. The
+  # test262 lanes on main start hours after a merge; this fills main's cache at once. With a warm cache it only checks.
+  test262-dependency-cache:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-node-pnpm
+        with:
+          test262: "true"
 
   # (#7563) `quality`'s gates run as parallel lanes of this one matrix job; the
   # `quality` job below is the required context and fails unless every lane
@@ -113,7 +147,10 @@ jobs:
 
       - name: Classify and validate an npm-compat artifact-only change
         id: npm_compat
-        run: node scripts/check-npm-compat-promotion.mjs --base HEAD^ --github-output "$GITHUB_OUTPUT"
+        env:
+          # (#6763) Empty outside the merge queue, where HEAD^ is the base.
+          QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: node scripts/check-npm-compat-promotion.mjs --base HEAD^ --queue-base-ref "$QUEUE_BASE_REF" --github-output "$GITHUB_OUTPUT"
 
       - name: Skip explicit base-ancestry check (handled by simulated merge / queue)
         if: steps.npm_compat.outputs.only != 'true' && github.event_name == 'merge_group'
@@ -936,6 +973,7 @@ jobs:
           scripts/test262-ir-pages-artifacts.test.mjs
           scripts/queue-test262-batch.test.mjs
           scripts/test262-ir-site-refresh.test.mjs
+          scripts/test262-unchanged-since.test.mjs
           scripts/test262-prepared-frontend-report.test.mjs
           scripts/test262-prepared-trap-verdict.test.mjs
       - name: Select changed issue test files
@@ -1133,7 +1171,7 @@ jobs:
   # merges the eight and applies `passingFloor` / `fileCount` to the sum.
   equivalence-shard:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.equivalence == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -1168,7 +1206,7 @@ jobs:
     # skip only on a pull request (`changes` skipped) or a validated
     # npm-compat-only change (code=false). A failed or cancelled `changes`
     # runs this job, which then fails.
-    if: always() && needs.changes.result != 'skipped' && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true')
+    if: always() && needs.changes.result != 'skipped' && (needs.changes.result != 'success' || needs.changes.outputs.equivalence == 'true')
     runs-on: ubuntu-latest
     steps:
       - name: Verify every equivalence shard passed its baseline gate
@@ -1185,15 +1223,14 @@ jobs:
             exit 1
           fi
           echo "All equivalence shards passed their local baseline gates."
-      # #6785 — the gate script and baseline need only node builtins; the
+      # #6785 — the gate script needs only node builtins and its own modules; the
       # equivalence directory lets the merge name a test file that exists but
       # reached no shard's report.
       - uses: actions/checkout@v5
         with:
           sparse-checkout: |
-            scripts/equivalence-gate.mjs
-            scripts/equivalence-baseline.json
-            tests/equivalence/
+            /scripts/
+            /tests/equivalence/
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v7
         with:

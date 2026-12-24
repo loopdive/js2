@@ -53,16 +53,16 @@ import {
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 
 /** The physical fields of the SAME module ultimately passed to the emitter. */
-export interface PhysicalModuleStorage {
+export interface PhysicalModuleStorage<I = Instr> {
   types: TypeDef[];
   /** Retained encoded group; the range addresses the flat physical type table. */
   canonicalRuntimeRecGroup?: { start: number; end: number; abiVersion: number };
   imports: Import[];
-  functions: WasmFunction[];
-  globals: GlobalDef[];
+  functions: WasmFunction<I>[];
+  globals: GlobalDef<I>[];
   tags: TagDef[];
   tables: Table[];
-  elements: Element[];
+  elements: Element<I>[];
   exports: WasmExport[];
   stringPool: string[];
   memories: { min: number; max?: number }[];
@@ -935,7 +935,12 @@ export class PhysicalModuleReservations {
 
   #isCompleted(token: FunctionReservation | GlobalReservation): boolean {
     const filled = token.kind === "function" ? this.#filledFunctions.has(token) : this.#filledGlobals.has(token);
-    return filled || this.#held?.has(token) === true;
+    return filled || this.isHeld(token);
+  }
+
+  /** (#8635) Whether the resource is the library's this module started with. */
+  isHeld(token: PhysicalReservation): boolean {
+    return this.#held?.has(token) === true;
   }
 
   /** Every function of the library this module started with, whether or not the program reserved it as well. */
@@ -978,17 +983,17 @@ export class PhysicalModuleReservations {
 
   #assertBody(name: string, body: Instr[]): void {
     assertPhysicalInstructions(this.#module, body);
-    if (this.#keepsNeutral) assertNeutralInstructions(this.#module, name, neutralBody(body));
+    if (this.#keepsNeutral) assertNeutralInstructions(name, neutralBody(body));
   }
 
-  /** A GC body without neutral operations stays the caller's own array. */
-  #stored(written: LoweredInstr[]): Instr[] {
+  /** `written` as this module keeps it. A GC body without neutral operations stays the caller's own array. */
+  storedBody(written: LoweredInstr[]): Instr[] {
     return this.#keepsNeutral ? (written as Instr[]) : neutralToGc(written);
   }
 
   fillFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
     this.#requireFunctionFill(token);
-    const { locals, body } = this.#check(() => ({ locals: definition.locals, body: this.#stored(definition.body) }));
+    const { locals, body } = this.#check(() => ({ locals: definition.locals, body: this.storedBody(definition.body) }));
     this.#check(() => this.#held?.assertContent(token, { locals, body }));
     this.#validateFunctionDefinition(token.object.name, { locals, body });
     token.object.locals = locals;
@@ -1005,10 +1010,10 @@ export class PhysicalModuleReservations {
    * Copy callbacks cannot carry authority across phases: recheck before and
    * after publication. Legacy fillFunction retains live caller-data semantics.
    */
-  fillOwnedFunction(token: FunctionReservation, definition: { locals: LocalDef[]; body: Instr[] }): void {
+  fillOwnedFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
     this.#requireFunctionFill(token);
     try {
-      const data = copyOwnedFunctionDefinition(definition);
+      const data = copyOwnedFunctionDefinition(definition, (body) => this.storedBody(body));
       // Capture may invoke proxy traps: do not carry reservation authority across it.
       this.#requireFunctionFill(token);
       this.#held?.assertContent(token, data);
@@ -1034,7 +1039,7 @@ export class PhysicalModuleReservations {
     if (token.kind !== "global") this.#fail("global fill requires a defined-global token");
     if (this.#filledGlobals.has(token)) this.#fail(`duplicate global fill ${token.key}`);
     if (written.length === 0) this.#fail(`global initializer is empty ${token.key}`);
-    const initializer = this.#check(() => this.#stored(written));
+    const initializer = this.#check(() => this.storedBody(written));
     this.#check(() => this.#held?.assertContent(token, initializer));
     this.#check(() => this.#assertBody(token.object.name, initializer));
     token.object.init = initializer;

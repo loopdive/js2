@@ -9,16 +9,24 @@
  * reads); these bodies own the steps on the slots and throw the RangeErrors of a length or window the buffer cannot
  * hold. The integer-indexed exotic object's internal methods are `realm-typed-array-access.ts`.
  */
-import type { BlockType, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { BlockType, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
-import { TYPED_ARRAY_ELEMENTS, type TypedArrayElement } from "../../contracts/realm-buffer-family.js";
+import {
+  TYPED_ARRAY_ELEMENTS,
+  realmArrayElements,
+  type BigIntElement,
+  type TypedArrayElement,
+} from "../../contracts/realm-buffer-family.js";
 import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
 import {
   MAX_BYTE_LENGTH,
   allocate,
   byteBufferOf,
   byElement,
+  bySelector,
   carrierLocal,
+  TRACKS_LENGTH,
   carrierOf,
   detachedTypeErrorWhere,
   elementCount,
@@ -28,7 +36,10 @@ import {
   isBranded,
   rangeErrorWhere,
   readBits,
-  viewDetached,
+  detached,
+  resizable,
+  viewOutOfBounds,
+  viewedBuffer,
   writeBits,
   type CarrierOperands,
   type Definition,
@@ -36,53 +47,71 @@ import {
   type RealmBufferOperands,
 } from "./realm-buffer-bodies.js";
 
+type HeldElement = TypedArrayElement | BigIntElement;
 export interface RealmTypedArrayOperands extends RealmBufferOperands {
-  /** The global holding each TypedArray constructor's prototype once the realm is initialized. */
-  readonly typedArrayPrototypes: Readonly<Record<TypedArrayElement, number>>;
+  /** The global holding each held TypedArray constructor's prototype once the realm is initialized, by selector. */
+  readonly typedArrayPrototypes: ReadonlyMap<HeldElement, number>;
   /** The realm's `undefined`, and its string literal `text`. */
-  readonly undefinedValue: Instr[];
-  readonly text: (text: string) => Instr[];
+  readonly undefinedValue: NeutralInstr[];
+  readonly text: (text: string) => NeutralInstr[];
 }
 
 /** Each TypedArray's builtinTag (§23.2.3.38), by element type. */
-const tagOf = (element: TypedArrayElement): string => `[object ${element}Array]`;
+const tagOf = (element: HeldElement): string => `[object ${element}Array]`;
 
-/** The messages these bodies throw (V8's, without the numbers V8 splices in) and the tags they answer. */
-export const REALM_TYPED_ARRAY_LITERALS = Object.freeze([
-  ...Object.values({
-    length: "Invalid typed array length",
-    offsetAlignment: "Start offset of the typed array should be a multiple of its element size",
-    lengthAlignment: "Byte length of the typed array should be a multiple of its element size",
-    offset: "Start offset is outside the bounds of the buffer",
-  } as const),
-  ...TYPED_ARRAY_ELEMENTS.map(tagOf),
-  ...TYPED_ARRAY_ELEMENTS.map((element) => `${element}Array`),
-]);
-const [LENGTH, OFFSET_ALIGNMENT, LENGTH_ALIGNMENT, OFFSET] = REALM_TYPED_ARRAY_LITERALS;
+/** The messages these bodies throw: V8's, without the numbers V8 splices in. */
+const MESSAGES = [
+  "Invalid typed array length",
+  "Start offset of the typed array should be a multiple of its element size",
+  "Byte length of the typed array should be a multiple of its element size",
+  "Start offset is outside the bounds of the buffer",
+  "Invalid typed array index",
+] as const;
+/** (#8902) The TypeErrors of Object.seal and Object.freeze of a TypedArray with elements. */
+export const INTEGRITY = {
+  sealed: "Cannot seal array buffer views with elements",
+  frozen: "Cannot freeze array buffer views with elements",
+} as const;
+const [LENGTH, OFFSET_ALIGNMENT, LENGTH_ALIGNMENT, OFFSET] = MESSAGES;
+/** (#8902) The TypeError of a data define of an index the TypedArray has not. */
+export const ELEMENT_INDEX = MESSAGES[4];
+/**
+ * What these bodies throw and answer in a realm that holds the BigInt arrays or (`bigints` false) does not, and that
+ * sets integrity levels or (`integrity` false) does not.
+ */
+export function realmTypedArrayLiterals(bigints: boolean, integrity: boolean): readonly string[] {
+  const elements = realmArrayElements(bigints);
+  return [
+    ...MESSAGES,
+    ...(integrity ? Object.values(INTEGRITY) : []),
+    ...elements.map(tagOf),
+    ...elements.map((element) => `${element}Array`),
+  ];
+}
 
 const empty = { kind: "empty" } as const;
 const value = (type: ValType): BlockType => ({ kind: "val", type });
 const I32: ValType = { kind: "i32" };
 const LITTLE_ENDIAN = [i32(1)];
 
-/** One arm per TypedArray element type, chosen by the selector `selector` pushes. */
-const byTypedElement = (selector: Instr[], blockType: BlockType) =>
-  byElement(selector, blockType, TYPED_ARRAY_ELEMENTS);
+/** The externref `arm` pushes for the held element type whose selector `selector` pushes. */
+const ofHeldElement = (
+  d: RealmTypedArrayOperands,
+  selector: NeutralInstr[],
+  arm: (element: HeldElement) => NeutralInstr[],
+) => bySelector(selector, value({ kind: "externref" }), [...d.typedArrayPrototypes.keys()], arm);
 
 /** A fresh TypedArray of `element` (the arg local) on `buffer` (an externref local) from `offset` (an i32). */
 const typedArrayOn = (
   d: RealmTypedArrayOperands,
   element: number,
   buffer: number,
-  offset: Instr[],
-  byteLength: Instr[],
+  offset: NeutralInstr[],
+  byteLength: NeutralInstr[],
 ) =>
   allocate(
     d,
-    byTypedElement(
-      [get(element)],
-      value({ kind: "externref" }),
-    )((_, name) => [{ op: "global.get", index: d.typedArrayPrototypes[name] }]),
+    ofHeldElement(d, [get(element)], (name) => [{ op: "global.get", index: d.typedArrayPrototypes.get(name)! }]),
     REALM_BRAND.typedArray,
     [...carrierOf(d, buffer), slotOf(d, "data"), get(buffer), ...offset, ...byteLength],
     [get(element)],
@@ -104,7 +133,7 @@ export function buildTypedArrayCreateDefinition(d: RealmTypedArrayOperands): Def
         d,
         [
           get(length),
-          ...elementSize([get(element)]),
+          ...elementSize(d, [get(element)]),
           { op: "f64.convert_i32_s" },
           { op: "f64.mul" },
           f64(MAX_BYTE_LENGTH),
@@ -114,7 +143,7 @@ export function buildTypedArrayCreateDefinition(d: RealmTypedArrayOperands): Def
       ),
       get(length),
       { op: "i32.trunc_sat_f64_s" },
-      ...elementSize([get(element)]),
+      ...elementSize(d, [get(element)]),
       { op: "i32.mul" },
       set(byteLength),
       ...byteBufferOf(d, "arrayBuffer", [get(byteLength)]),
@@ -138,12 +167,12 @@ export function buildTypedArrayViewDefinition(d: RealmTypedArrayOperands): Defin
         d,
         [
           get(offset),
-          ...elementSize([get(element)]),
+          ...elementSize(d, [get(element)]),
           { op: "f64.convert_i32_s" },
           { op: "f64.div" },
           { op: "f64.trunc" },
           get(offset),
-          ...elementSize([get(element)]),
+          ...elementSize(d, [get(element)]),
           { op: "f64.convert_i32_s" },
           { op: "f64.div" },
           { op: "f64.ne" },
@@ -158,11 +187,23 @@ export function buildTypedArrayViewDefinition(d: RealmTypedArrayOperands): Defin
 /**
  * `js.object.typed-array-length(view, length)`: the window of the fresh view (§23.2.5.1.3 steps 9-13), the TypeError
  * where its buffer is detached, to the buffer's end where `length` is NaN (absent), else of `length` elements, each a
- * RangeError past the buffer.
+ * RangeError past the buffer. (#8692) An absent length on a resizable buffer follows it, whatever its alignment.
  */
 export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Definition {
   const [length, view, bufferLength, offset, size] = [1, 2, 3, 4, 5];
-  const asF64 = (local: number): Instr[] => [get(local), { op: "f64.convert_i32_u" }];
+  const asF64 = (local: number): NeutralInstr[] => [get(local), { op: "f64.convert_i32_u" }];
+  const offsetInBuffer = rangeErrorWhere(d, [get(offset), get(bufferLength), { op: "i32.gt_u" }], OFFSET);
+  const toEnd: NeutralInstr[] = [
+    ...rangeErrorWhere(d, [get(bufferLength), get(size), { op: "i32.rem_u" }], LENGTH_ALIGNMENT),
+    ...offsetInBuffer,
+    get(bufferLength),
+    get(offset),
+    { op: "i32.sub" },
+  ];
+  const following: NeutralInstr[] = [
+    ...resizable(d, viewedBuffer(d, [get(view)])),
+    { op: "if", blockType: value(I32), then: [...offsetInBuffer, i32(TRACKS_LENGTH)], else: toEnd },
+  ];
   return {
     locals: [
       carrierLocal(d, "view"),
@@ -173,17 +214,14 @@ export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Def
     body: [
       ...carrierOf(d, 0),
       set(view),
-      ...detachedTypeErrorWhere(d, viewDetached(d, [get(view)])),
-      ...carrierOf(d, 0),
-      slotOf(d, "buffer"),
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: d.bufferTypeIdx },
+      ...detachedTypeErrorWhere(d, detached(d, viewedBuffer(d, [get(view)]))),
+      ...viewedBuffer(d, carrierOf(d, 0)),
       slotOf(d, "byteLength"),
       set(bufferLength),
       get(view),
       slotOf(d, "byteOffset"),
       set(offset),
-      ...elementSize([get(view), slotOf(d, "element")]),
+      ...elementSize(d, [get(view), slotOf(d, "element")]),
       set(size),
       get(view),
       get(length),
@@ -192,13 +230,7 @@ export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Def
       {
         op: "if",
         blockType: value(I32),
-        then: [
-          ...rangeErrorWhere(d, [get(bufferLength), get(size), { op: "i32.rem_u" }], LENGTH_ALIGNMENT),
-          ...rangeErrorWhere(d, [get(offset), get(bufferLength), { op: "i32.gt_u" }], OFFSET),
-          get(bufferLength),
-          get(offset),
-          { op: "i32.sub" },
-        ],
+        then: d.viewByteLength === undefined ? toEnd : following,
         else: [
           ...rangeErrorWhere(
             d,
@@ -226,10 +258,10 @@ export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Def
 
 /**
  * IsValidIntegerIndex (§10.4.5.14, an i32) of the f64 local `index` (an integer, or -1 for a key past the elements) on
- * the TypedArray carrier `view` pushes: (#8168) none is valid where its buffer is detached.
+ * the TypedArray carrier `view` pushes: (#8168) none is valid where it is out of bounds.
  */
-export const isValidIndex = (d: CarrierOperands, view: Instr[], index: number): Instr[] => [
-  ...viewDetached(d, view),
+export const isValidIndex = (d: CarrierOperands, view: NeutralInstr[], index: number): NeutralInstr[] => [
+  ...viewOutOfBounds(d, view),
   { op: "i32.eqz" },
   get(index),
   f64(0),
@@ -255,7 +287,21 @@ const elementAccess = (d: RealmTypedArrayOperands, first: number) => ({
 });
 
 /**
- * The element of the TypedArray parameter at the f64 parameter `index` (an integer, or -1 for a key past the
+ * The position in the byte array (an i32) of the first byte of the element of `size` bytes at the f64 local `index`, a
+ * valid integer index of the TypedArray carrier `view` pushes.
+ */
+export const elementStart = (d: CarrierOperands, view: NeutralInstr[], index: number, size: number): NeutralInstr[] => [
+  ...view,
+  slotOf(d, "byteOffset"),
+  get(index),
+  { op: "i32.trunc_sat_f64_u" },
+  i32(size),
+  { op: "i32.mul" },
+  { op: "i32.add" },
+];
+
+/**
+ * The Number element of the TypedArray parameter at the f64 parameter `index` (an integer, or -1 for a key past the
  * elements): `invalid` where IsValidIntegerIndex fails, else `arm` of its layout once the first byte's position in
  * the byte array is in the local `start`.
  */
@@ -263,29 +309,20 @@ function atElement(
   d: RealmTypedArrayOperands,
   { typedArray, index, view, start }: ReturnType<typeof elementAccess>,
   blockType: BlockType,
-  invalid: Instr[],
-  arm: (layout: ElementLayout) => Instr[],
-): Instr[] {
+  invalid: NeutralInstr[],
+  arm: (layout: ElementLayout) => NeutralInstr[],
+): NeutralInstr[] {
   return [
     ...carrierOf(d, typedArray),
     set(view),
     ...isValidIndex(d, [get(view)], index),
     { op: "i32.eqz" },
     { op: "if", blockType: empty, then: [...invalid, { op: "return" }] },
-    ...byTypedElement(
+    ...byElement(
       [get(view), slotOf(d, "element")],
       blockType,
-    )((layout) => [
-      get(view),
-      slotOf(d, "byteOffset"),
-      get(index),
-      { op: "i32.trunc_sat_f64_u" },
-      i32(layout.size),
-      { op: "i32.mul" },
-      { op: "i32.add" },
-      set(start),
-      ...arm(layout),
-    ]),
+      TYPED_ARRAY_ELEMENTS,
+    )((layout) => [...elementStart(d, [get(view)], index, layout.size), set(start), ...arm(layout)]),
   ];
 }
 
@@ -300,8 +337,7 @@ export function buildTypedArrayGetDefinition(d: RealmTypedArrayOperands): Defini
     locals: access.locals,
     body: [
       ...atElement(d, access, value({ kind: "f64" }), d.undefinedValue, ({ size, decode }) => [
-        ...readBits(d, view, start, size, LITTLE_ENDIAN),
-        ...decode,
+        ...decode(readBits(d, view, start, size, LITTLE_ENDIAN)),
       ]),
       { op: "call", funcIdx: d.boxNumber },
     ],
@@ -335,10 +371,7 @@ export function buildTypedArrayNameGetter(d: RealmTypedArrayOperands): Definitio
       {
         op: "if",
         blockType: value({ kind: "externref" }),
-        then: byTypedElement(
-          [...carrierOf(d, 0), slotOf(d, "element")],
-          value({ kind: "externref" }),
-        )((_, element) => d.text(`${element}Array`)),
+        then: ofHeldElement(d, [...carrierOf(d, 0), slotOf(d, "element")], (element) => d.text(`${element}Array`)),
         else: d.undefinedValue,
       },
     ],
@@ -349,12 +382,17 @@ export function buildTypedArrayNameGetter(d: RealmTypedArrayOperands): Definitio
 export function buildTypedArrayTagDefinition(d: RealmTypedArrayOperands): Definition {
   return {
     locals: [],
-    body: byTypedElement(
-      [...carrierOf(d, 0), slotOf(d, "element")],
-      value({ kind: "externref" }),
-    )((_, element) => d.text(tagOf(element))),
+    body: ofHeldElement(d, [...carrierOf(d, 0), slotOf(d, "element")], (element) => d.text(tagOf(element))),
   };
 }
+
+/** The number of elements (an i32) of the TypedArray carrier `view` pushes, 0 where it is out of bounds. */
+export const liveElementCount = (d: CarrierOperands, view: NeutralInstr[]): NeutralInstr[] => [
+  i32(0),
+  ...elementCount(d, view),
+  ...viewOutOfBounds(d, view),
+  { op: "select" },
+];
 
 /**
  * (#8070) `js.object.typed-array-count(typedArray) -> length`: its [[ArrayLength]], a Number, converted as the `length`
@@ -366,21 +404,15 @@ export function buildTypedArrayTagDefinition(d: RealmTypedArrayOperands): Defini
 export function buildTypedArrayCountDefinition(d: RealmTypedArrayOperands): Definition {
   return {
     locals: [],
-    body: [
-      ...viewDetached(d, carrierOf(d, 0)),
-      { op: "if", blockType: empty, then: [f64(0), { op: "return" }] },
-      ...elementCount(d, carrierOf(d, 0)),
-      { op: "f64.convert_i32_s" },
-    ],
+    body: [...liveElementCount(d, carrierOf(d, 0)), { op: "f64.convert_i32_s" }],
   };
 }
 
 /**
- * (#8168) `js.object.typed-array-out-of-bounds(typedArray) -> outOfBounds`: IsTypedArrayOutOfBounds (§10.4.5.12), whose
- * only case on this path is a detached buffer, as no buffer of the realm is resizable.
+ * (#8168) `js.object.typed-array-out-of-bounds(typedArray) -> outOfBounds`: IsTypedArrayOutOfBounds (§10.4.5.12).
  */
 export function buildTypedArrayOutOfBoundsDefinition(d: RealmTypedArrayOperands): Definition {
-  return { locals: [], body: viewDetached(d, carrierOf(d, 0)) };
+  return { locals: [], body: viewOutOfBounds(d, carrierOf(d, 0)) };
 }
 
 /** (#8098) `js.object.typed-array-element(typedArray) -> element`: its element type, as `create-typed-array` takes. */
@@ -406,7 +438,7 @@ export function buildTypedArrayByteOffsetDefinition(d: RealmTypedArrayOperands):
       slotOf(d, "byteOffset"),
       { op: "f64.convert_i32_s" },
       get(1),
-      ...elementSize([...carrierOf(d, 0), slotOf(d, "element")]),
+      ...elementSize(d, [...carrierOf(d, 0), slotOf(d, "element")]),
       { op: "f64.convert_i32_s" },
       { op: "f64.mul" },
       { op: "f64.add" },

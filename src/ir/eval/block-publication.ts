@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
-import { scriptGlobalDeclarationKeys } from "../../shared/eval-declaration-names.js";
+import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import { excludedGlobalKey } from "../realm/script-var-properties.js";
 import { GLOBAL_CONSTANTS } from "../../shared/ambient-intrinsics.js";
 import { isPrimitiveLiteral, keyedDescriptorDefinition } from "../objects/descriptor-literal.js";
@@ -168,9 +168,9 @@ function inertPrefix(
     !inertSetup(script, rest)
   )
     return;
-  const keys = scriptGlobalDeclarationKeys(script);
-  if (!keys) return;
-  const visible = new Set([...keys, ...(code.publishingEvalSources?.get(body) ?? [])]);
+  const { names, exact } = scriptGlobalDeclarations(script);
+  if (!exact) return;
+  const visible = new Set([...names, ...(code.publishingEvalSources?.get(body) ?? [])]);
   if (receiverEscapes(script, visible) || receiverEscapes(body, visible)) return;
   // An inert object literal can hold a realm reference without exposing it.
   // Self references inside its methods do not make those methods reachable.
@@ -203,6 +203,7 @@ export function provenBlockPublication(
   if (
     !names ||
     code.functionSites.size > 1 ||
+    code.knownFunctionSites?.size ||
     !declarationsOnly(body) ||
     body.statements.some(ts.isFunctionDeclaration) ||
     !ts.isExpressionStatement(site.parent) ||

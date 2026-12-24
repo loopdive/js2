@@ -6,7 +6,7 @@
 // that names an identifier, or a DestructuringAssignmentTarget expression.
 import { ts } from "../../ts-api.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
-import { isForOfVarHeadList } from "../../shared/var-declaration-lists.js";
+import { isForOfVarHeadList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { type BindingLeaf, bindingDeclarationList, isBindingLeaf } from "./binding-pattern-plan.js";
 import { demoteToLegacy } from "../outcomes.js";
 
@@ -113,21 +113,31 @@ function assignmentTarget(target: ts.Expression): PatternTarget<AssignmentPatter
 }
 
 /**
- * Whether the name `id` is written as an assignment pattern's target or by a for-of head: `for (id of v)`, and
- * (#8115) a name a `for (var … of v)` head declares, which each step assigns.
+ * Whether `target`, a name or an element, is written as an assignment pattern's target or by a for-of head:
+ * `for (target of v)`, and (#8115) a name a `for (var … of v)` head declares, which each step assigns.
  */
-export function isAssignedByPatternOrForOfHead(id: ts.Identifier): boolean {
-  const target = outermostParenthesized(id);
+export function isAssignedByPatternOrForOfHead(target: ts.Expression): boolean {
+  const head = outermostParenthesized(target);
   return (
-    (ts.isForOfStatement(target.parent) && target.parent.initializer === target) ||
-    isForOfVarHeadName(id) ||
-    isAssignmentPatternPart(id)
+    (ts.isForOfStatement(head.parent) && head.parent.initializer === head) ||
+    isForOfVarHeadName(target) ||
+    isAssignmentPatternPart(target)
   );
 }
 
-function isForOfVarHeadName(id: ts.Identifier): boolean {
-  const declaration = id.parent;
-  if (!(ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration)) || declaration.name !== id)
+/** Whether each step of a for-in writes the name `id`: `for (id in o)`, parenthesized or not, or the name a `for (var id in o)` head declares. */
+export function isForInHeadName(id: ts.Identifier): boolean {
+  const head = outermostParenthesized(id);
+  if (ts.isForInStatement(head.parent)) return head.parent.initializer === head;
+  const { parent } = id;
+  if (!ts.isVariableDeclaration(parent) || parent.name !== id) return false;
+  const list = parent.parent;
+  return ts.isVariableDeclarationList(list) && isVarDeclarationList(list) && ts.isForInStatement(list.parent);
+}
+
+function isForOfVarHeadName(target: ts.Expression): boolean {
+  const declaration = target.parent;
+  if (!(ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration)) || declaration.name !== target)
     return false;
   return isForOfVarHeadList(bindingDeclarationList(declaration));
 }

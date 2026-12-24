@@ -123,7 +123,6 @@ describe("#3526 typed IR runtime manifest foundation", () => {
         "math.log1p",
         "math.max",
         "math.min",
-        "math.reduce-trig",
         "math.round",
         "math.sign",
         "math.sinh",
@@ -132,9 +131,7 @@ describe("#3526 typed IR runtime manifest foundation", () => {
       ]),
     );
     const intrinsicFeatures = new Set<string>(PURE_MATH_INTRINSIC_IDS);
-    expect(PURE_MATH_RUNTIME_FEATURES.filter((feature) => !intrinsicFeatures.has(feature))).toEqual([
-      "math.reduce-trig",
-    ]);
+    expect(PURE_MATH_RUNTIME_FEATURES.filter((feature) => !intrinsicFeatures.has(feature))).toEqual([]);
     expect(PURE_MATH_HOST_CAPABILITIES).toEqual([]);
 
     for (const [method, plan] of Object.entries(IR_MATH_METHOD_TABLE)) {
@@ -160,34 +157,9 @@ describe("#3526 typed IR runtime manifest foundation", () => {
     expect(first.hostCapabilityRecords).toEqual([]);
     expect(first.backendRequirements).toEqual([]);
 
-    const dependencies = Object.fromEntries(
-      first.providers.map((provider) => [provider.feature, provider.dependencies]),
-    );
-    expect(dependencies["math.pow"]).toEqual([]);
-    expect(dependencies["math.acos"]).toEqual([]);
-    expect(dependencies["math.asin"]).toEqual([]);
-    expect(dependencies["math.atan2"]).toEqual([]);
-    expect(dependencies["math.log10"]).toEqual(["math.log"]);
-    expect(dependencies["math.log1p"]).toEqual(["math.log"]);
-    expect(dependencies["math.cosh"]).toEqual(["math.exp"]);
-    expect(dependencies["math.sinh"]).toEqual(["math.exp"]);
-    expect(dependencies["math.tanh"]).toEqual(["math.exp"]);
-    expect(dependencies["math.cbrt"]).toEqual([]);
-    expect(dependencies["math.clz32"]).toEqual([]);
-    expect(dependencies["math.expm1"]).toEqual(["math.exp"]);
-    expect(dependencies["math.fround"]).toEqual([]);
-    expect(dependencies["math.imul"]).toEqual([]);
-    expect(dependencies["math.max"]).toEqual([]);
-    expect(dependencies["math.min"]).toEqual([]);
-    expect(dependencies["math.round"]).toEqual([]);
-    expect(dependencies["math.sign"]).toEqual([]);
-    expect(dependencies["math.asinh"]).toEqual(["math.log"]);
-    expect(dependencies["math.acosh"]).toEqual(["math.log"]);
-    expect(dependencies["math.atanh"]).toEqual(["math.log"]);
-    expect(dependencies["math.sin"]).toEqual(["math.reduce-trig"]);
-    expect(dependencies["math.cos"]).toEqual(["math.reduce-trig"]);
-    expect(dependencies["math.tan"]).toEqual(["math.cos", "math.sin"]);
-    expect(first.features.filter((feature) => feature === "math.reduce-trig")).toHaveLength(1);
+    // A library body's callees are the library's own (`src/stdlib/math`), so no Math provider names one.
+    expect(first.providers.flatMap((provider) => provider.dependencies)).toEqual([]);
+    expect(first.features.filter((feature) => feature === "math.exp")).toHaveLength(1);
   });
 
   it("projects one canonical backend-requirement union from exact async providers", () => {
@@ -267,16 +239,12 @@ describe("#3526 typed IR runtime manifest foundation", () => {
       "math.atan2",
       "math.atanh",
       "math.cbrt",
-      "math.cos",
       "math.cosh",
-      "math.exp",
       "math.expm1",
       "math.fround",
-      "math.log",
       "math.log10",
       "math.log1p",
       "math.pow",
-      "math.reduce-trig",
       "math.round",
       "math.sign",
       "math.sin",
@@ -289,26 +257,28 @@ describe("#3526 typed IR runtime manifest foundation", () => {
   it("terminates declared cycles as one canonical dependency-first provider component", () => {
     const build = (declaration: readonly RuntimeFeature[]): FrozenRuntimeManifest => {
       const builder = new RuntimeManifestBuilder(policy());
-      builder.addIntrinsicUse(intrinsicUse("math.sin"), PURE_EFFECTS);
-      builder.addProviderDependency("math.reduce-trig", "math.sin");
+      builder.addIntrinsicUse(intrinsicUse("math.sinh"), PURE_EFFECTS);
+      builder.addProviderDependency("math.sinh", "math.exp");
+      builder.addProviderDependency("math.exp", "math.sinh");
       builder.declareProviderCycle(declaration);
       return builder.freeze();
     };
 
-    const forward = build(["math.sin", "math.reduce-trig"]);
-    const reverse = build(["math.reduce-trig", "math.sin"]);
+    const forward = build(["math.sinh", "math.exp"]);
+    const reverse = build(["math.exp", "math.sinh"]);
     expect(reverse).toEqual(forward);
     expect(forward.providerComponents).toEqual([
       {
-        features: ["math.reduce-trig", "math.sin"],
-        providers: ["selfhost.math.reduce-trig", "selfhost.math.sin"],
+        features: ["math.exp", "math.sinh"],
+        providers: ["selfhost.math.exp", "selfhost.math.sinh"],
         cyclic: true,
       },
     ]);
 
     const undeclared = new RuntimeManifestBuilder(policy());
-    undeclared.addIntrinsicUse(intrinsicUse("math.sin"), PURE_EFFECTS);
-    undeclared.addProviderDependency("math.reduce-trig", "math.sin");
+    undeclared.addIntrinsicUse(intrinsicUse("math.sinh"), PURE_EFFECTS);
+    undeclared.addProviderDependency("math.sinh", "math.exp");
+    undeclared.addProviderDependency("math.exp", "math.sinh");
     expect(() => undeclared.freeze()).toThrowError(thrown("undeclared-provider-cycle"));
   });
 
@@ -368,7 +338,6 @@ describe("#3526 typed IR runtime manifest foundation", () => {
     expect(builder.manifest).toBe(manifest);
     expect(() => builder.assertIntrinsicPlanned("math.sin")).not.toThrow();
     expect(() => builder.assertProviderPlanned("selfhost.math.sin")).not.toThrow();
-    expect(() => builder.resolveProvider("math.reduce-trig")).not.toThrow();
 
     expect(() => builder.addIntrinsicUse(intrinsicUse("math.cos"), PURE_EFFECTS)).toThrowError(
       thrown("manifest-frozen"),
