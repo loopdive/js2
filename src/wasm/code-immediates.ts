@@ -127,6 +127,11 @@ const OPERANDS = new Map<number, Operand[]>([
   [0xd6, ["u32"]],
 ]);
 
+/** block, loop, if, try and try_table: the instructions with a block type. */
+export const opensBlock = (op: number) => OPERANDS.get(op)?.[0] === "block";
+/** end, and the delegate that ends a try. */
+export const closesBlock = (op: number) => op === 0x0b || op === 0x18;
+
 /** 0xFB (GC) sub-opcodes 0..30; absent entries have no immediate. */
 const GC_OPERANDS = new Map<number, Operand[]>([
   [0, ["type"]],

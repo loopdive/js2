@@ -173,7 +173,8 @@ export interface OptimizeOptions {
   exceptionHandling?: boolean;
   /** Preserve function names in the optimized binary for profiling. */
   preserveNames?: boolean;
-  /** Optional offline profile for the final optimized Wasm. Preserves function names. */
+  /** Optional offline profile for the final optimized Wasm. Preserves function names. Without a profile or contexts
+   * the branch hints come from rules about the code itself (#8977). */
   wasmBranchProfile?: WasmBranchProfile;
   /** Opcode contexts for standalone Wasm without requiring names. Mutually exclusive with wasmBranchProfile. */
   wasmBranchContexts?: WasmBranchContextProfile;
@@ -315,7 +316,7 @@ export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeO
   if (profile !== undefined && contexts !== undefined)
     throw new TypeError("wasmBranchProfile and wasmBranchContexts are mutually exclusive");
   const result = await optimizeRounds(binary, options);
-  if (profile === undefined && contexts === undefined) return result;
+  if (profile === undefined && contexts === undefined) return result.optimized ? withStaticBranchHints(result) : result;
 
   const warn = (message: string): OptimizeResult => ({
     ...result,
@@ -323,12 +324,14 @@ export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeO
   });
   if (!result.optimized) return warn("Wasm branch profile was not applied because no optimizer round succeeded.");
   try {
-    const { applyWasmBranchProfile, applyWasmBranchContexts } = await import("./emit/branch-hints.js");
+    const hints = await import("./emit/branch-hints.js");
+    // Binaryen carries the static hints of an earlier run along.
+    const plain = hints.withoutBranchHints(result.binary);
     const hinted =
       contexts !== undefined
-        ? applyWasmBranchContexts(result.binary, contexts)
-        : applyWasmBranchProfile(result.binary, profile!);
-    if (!hinted.hints && hinted.binary === result.binary)
+        ? hints.applyWasmBranchContexts(plain, contexts)
+        : hints.applyWasmBranchProfile(plain, profile!);
+    if (!hinted.hints && hinted.binary === plain)
       return warn("Wasm branch profile did not match any branch in the optimized module.");
     if (!validateEmittedBinary(hinted.binary).valid)
       return warn("Wasm branch profile produced invalid metadata; retaining the optimized module without new hints.");
@@ -336,6 +339,17 @@ export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeO
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     return warn(`Wasm branch profile was not applied: ${reason.slice(0, 320)}`);
+  }
+}
+
+/** Nobody asked for these hints: a module that the decoder does not know ships without them and without a warning. */
+async function withStaticBranchHints(result: OptimizeResult): Promise<OptimizeResult> {
+  try {
+    const { applyStaticBranchHints } = await import("./emit/branch-hints.js");
+    const { binary, hints } = applyStaticBranchHints(result.binary);
+    return hints && validateEmittedBinary(binary).valid ? { ...result, binary, branchHints: hints } : result;
+  } catch {
+    return result;
   }
 }
 

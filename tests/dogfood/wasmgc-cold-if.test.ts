@@ -247,7 +247,8 @@ it("inserts only sorted if and br_if hints before code with offsets relative to 
     ...payload,
     ...evaluation.code,
   ]);
-  expect(() => withBranchHints(training.bytes, bytes, paired)).toThrow(/already present/);
+  // Hints that are already in the module, static or trained, make room for the new ones.
+  expect([...withBranchHints(training.bytes, bytes, paired).bytes]).toEqual([...bytes]);
 });
 
 it("requires every lane to have 32 observations and 95% agreement, including the last warm call", () => {

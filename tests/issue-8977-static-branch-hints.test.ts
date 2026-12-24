@@ -1,0 +1,203 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { describe, expect, it } from "vitest";
+import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
+import { emitBinary } from "../src/emit/binary.js";
+import {
+  applyStaticBranchHints,
+  applyWasmBranchProfile,
+  inspectWasmCode,
+  type WasmBranchProfile,
+  withoutBranchHints,
+} from "../src/emit/branch-hints.js";
+import { createEmptyModule, type Instr } from "../src/ir/types.js";
+import { optimizeBinaryAsync } from "../src/optimize.js";
+import { withFakeWasmOpt } from "./helpers/fake-wasm-opt.js";
+
+const i32 = { kind: "i32" } as const;
+const empty = { kind: "empty" } as const;
+const literal = (value: number): Instr => ({ op: "i32.const", value });
+const get: Instr = { op: "local.get", index: 0 };
+const work: Instr[] = [{ op: "nop" }];
+const call: Instr[] = [{ op: "call", funcIdx: 0 }];
+const trap: Instr[] = [{ op: "unreachable" }];
+const raise: Instr[] = [{ op: "throw", tagIdx: 0 }];
+const loop = (body: Instr[]): Instr => ({ op: "loop", blockType: empty, body });
+const goOn: Instr = { op: "br", depth: 1 };
+const when = (then: Instr[], otherwise?: Instr[]): Instr => ({
+  op: "if",
+  blockType: empty,
+  then,
+  ...(otherwise ? { else: otherwise } : {}),
+});
+
+/** Function 0 of the module (`leaf`, imported or not) is what an arm calls. `run` holds the branch under test. */
+function fixture(body: Instr[], imported = false) {
+  const mod = createEmptyModule();
+  mod.types.push({ kind: "func", params: [], results: [] }, { kind: "func", params: [i32], results: [i32] });
+  mod.tags.push({ name: "error", typeIdx: 0 });
+  if (imported) mod.imports.push({ module: "host", name: "leaf", desc: { kind: "func", typeIdx: 0 } });
+  else mod.functions.push({ name: "leaf", typeIdx: 0, locals: [], exported: false, body: [] });
+  mod.functions.push({ name: "run", typeIdx: 1, locals: [], exported: true, body: [...body, literal(7)] });
+  mod.exports.push({ name: "run", desc: { kind: "func", index: 1 } });
+  return emitBinary(mod);
+}
+
+const SECTION = "metadata.code.branch_hint";
+/** The section's rows as `[function, direction, direction, ...]`. Every number of a small module fits in one byte. */
+function hintsOf(binary: Uint8Array) {
+  const [payload] = WebAssembly.Module.customSections(new WebAssembly.Module(binary as BufferSource), SECTION);
+  if (!payload) return [];
+  const bytes = [...new Uint8Array(payload)];
+  const next = () => bytes.shift()!;
+  return Array.from({ length: next() }, () => [
+    next(),
+    ...Array.from({ length: next() }, () => {
+      next(); // offset
+      expect(next()).toBe(1); // size of the hint
+      return next();
+    }),
+  ]);
+}
+const directions = (body: Instr[]) => hintsOf(applyStaticBranchHints(fixture(body)).binary);
+
+describe("#8977 static branch hints", () => {
+  it.each([
+    ["the then arm traps", [get, when(trap, work)], 0],
+    ["the else arm traps", [get, when(work, trap)], 1],
+    ["a then arm without an else throws", [get, when(raise)], 0],
+    ["the else arm throws", [get, when(work, raise)], 1],
+    ["only the then arm calls", [get, when(call, work)], 0],
+    ["only the else arm calls", [get, when(work, call)], 1],
+    [
+      "a then arm without an else calls in a nested block",
+      [get, when([{ op: "block", blockType: empty, body: call }])],
+      0,
+    ],
+    ["one arm traps after a call, the other calls", [get, when([...call, ...trap], call)], 0],
+    ["the arm with the call is the one that goes on", [get, when(call, trap)], 1],
+    ["the arm with the call leaves the loop", [loop([get, when(call, [goOn])])], 0],
+  ] satisfies [string, Instr[], number][])("guesses the other arm when %s", (_, body, direction) => {
+    expect(directions(body)).toEqual([[1, direction]]);
+  });
+
+  it.each([
+    ["then arm", [loop([get, when([...call, goOn])])], 1],
+    ["else arm", [loop([get, when(work, [...call, goOn])])], 0],
+  ] satisfies [string, Instr[], number][])(
+    "takes an %s that calls and closes the loop for its body",
+    (_, body, hint) => {
+      expect(directions(body)).toEqual([[1, hint]]);
+    },
+  );
+
+  it("does not take an arm for the body of a loop that goes on behind it", () => {
+    expect(directions([loop([get, when([...call, goOn]), ...work])])).toEqual([[1, 0]]);
+  });
+
+  it.each([
+    ["neither arm stops or calls", [get, when(work, work)]],
+    ["both arms call", [get, when(call, call)]],
+    ["both arms stop", [get, when(trap, raise)]],
+    ["the branch is a br_if", [{ op: "block", blockType: empty, body: [get, { op: "br_if", depth: 0 }, ...call] }]],
+  ] satisfies [string, Instr[]][])("makes no guess when %s", (_, body) => {
+    const binary = fixture(body);
+    expect(applyStaticBranchHints(binary).binary).toBe(binary);
+  });
+
+  it("sees a trap in an inner arm as no end of the outer one, and its call as a call of the outer one", () => {
+    expect(directions([get, when([get, when(trap)], work)])).toEqual([[1, 0]]);
+    expect(directions([get, when([get, when(call)], work)])).toEqual([[1, 0, 0]]);
+  });
+
+  it("counts imported functions in the numbering of the section", () => {
+    const { binary } = applyStaticBranchHints(fixture([get, when(call)], true));
+    expect(hintsOf(binary)).toEqual([[1, 0]]);
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource), {
+      host: { leaf() {} },
+    });
+    expect([0, 1].map(exports.run as (flag: number) => number)).toEqual([7, 7]);
+  });
+});
+
+const copy = 'fs.copyFileSync(args[0], args[args.indexOf("-o") + 1]);';
+/** A profile that says the opposite of the static rules for the only branch of `binary`. */
+function trained(binary: Uint8Array): WasmBranchProfile {
+  const functions = inspectWasmCode(withoutBranchHints(binary)).functions.map(({ name, opcodes, offsets }) => ({
+    name,
+    opcodes,
+    directions: offsets.map(() => 1 as const),
+  }));
+  return { schema: "wasmgc-branch-hints-v1", functions };
+}
+
+describe("#8977 optimizeBinaryAsync", () => {
+  const input = fixture([get, when(call)]);
+
+  it("adds static hints to a default build, and a trained profile replaces them", async () => {
+    await withFakeWasmOpt(copy, async () => {
+      const plain = await optimizeBinaryAsync(input);
+      expect(plain).toMatchObject({ optimized: true, branchHints: 1 });
+      expect(plain.warning).toBeUndefined();
+      expect(hintsOf(plain.binary)).toEqual([[1, 0]]);
+      for (const binary of [input, plain.binary]) {
+        const result = await optimizeBinaryAsync(binary, { wasmBranchProfile: trained(input) });
+        expect(hintsOf(result.binary)).toEqual([[1, 1]]);
+      }
+    });
+  });
+
+  it("leaves hints alone that an earlier run left in the module", async () => {
+    const { binary } = applyWasmBranchProfile(input, trained(input));
+    const result = await withFakeWasmOpt(copy, () => optimizeBinaryAsync(binary));
+    expect(result.binary).toEqual(binary);
+    expect(() => applyWasmBranchProfile(binary, trained(input))).toThrow(/already present/);
+  });
+
+  it.each([
+    ["has no code section", input.subarray(0, 8)],
+    // i32x4.splat and i32x4.all_true, which the decoder does not know.
+    ["uses an instruction the decoder does not know", unknownInstruction()],
+  ])("ships a module as it is, without a warning, when it %s", async (_, binary) => {
+    const result = await withFakeWasmOpt(copy, () => optimizeBinaryAsync(binary));
+    expect(result).toEqual({ binary: Uint8Array.from(binary), optimized: true });
+  });
+
+  it("keeps the module and says nothing when no optimizer round succeeds", async () => {
+    const result = await withFakeWasmOpt("process.exit(1);", () => optimizeBinaryAsync(input));
+    expect(result).toMatchObject({ optimized: false, binary: input });
+    expect(result.branchHints).toBeUndefined();
+  });
+
+  it.each(["standalone", "linear"] as const)("hints an optimized %s program and keeps its results", async (target) => {
+    const program = typedEntryProgram(
+      `export function run(n) {
+        const seen = [];
+        for (let i = 0; i < n; i++) if (i % 3) seen.push("item " + i);
+        return seen.join().length;
+      }`,
+      [{ name: "run", arity: 1 }],
+    );
+    const plain = await compilePreparedBenchmark(program, { target });
+    const hinted = await compilePreparedBenchmark(program, { target, optimizeLevel: 1 });
+    if (!plain.ok || !hinted.ok) throw new Error(JSON.stringify([plain, hinted]));
+    expect(hinted.branchHints).toBeGreaterThan(0);
+    const [a, b] = [plain, hinted].map(({ binary }) => {
+      const { run, __module_init } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource))
+        .exports as Record<string, (n?: number) => number>;
+      __module_init?.();
+      return [0, 1, 2, 50].map((n) => run!(n));
+    });
+    expect(b).toEqual(a);
+  });
+});
+
+function unknownInstruction() {
+  const section = (id: number, payload: number[]) => [id, payload.length, ...payload];
+  const body = [0, 0x20, 0, 0xfd, 0x11, 0xfd, 0xa3, 1, 0x04, 0x40, 0x00, 0x0b, 0x0b];
+  return Uint8Array.from([
+    ...[0, 0x61, 0x73, 0x6d, 1, 0, 0, 0],
+    ...section(1, [1, 0x60, 1, 0x7f, 0]),
+    ...section(3, [1, 0]),
+    ...section(10, [1, body.length, ...body]),
+  ]);
+}
