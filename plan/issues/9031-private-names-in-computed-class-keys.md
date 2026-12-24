@@ -39,3 +39,4 @@ Measured on 2026-12-24, IR path, standalone, on the branch of #8994:
 - The four files pass. Of 140 class test262 files (130 of them passed before), none is lost.
 - `tests/issue-9031-private-names-in-computed-keys.test.ts` compares eleven forms with node: outer and own names, methods,
   accessors, `#x in o`, and a class evaluated twice.
+- `tests/issue-8385-ir-private-methods.test.ts` no longer expects the refusal.
