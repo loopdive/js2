@@ -6,6 +6,8 @@ export const ANNEX_B_STRING_FUNCTION_NAMES = ["escape", "unescape"] as const;
 /** (#8928) §19.2.4-5: the functions that answer a number, which `Number` holds too (§21.1.2.12-13). */
 export const NUMBER_STRING_FUNCTION_NAMES = ["parseFloat", "parseInt"] as const;
 export type NumberStringFunctionName = (typeof NUMBER_STRING_FUNCTION_NAMES)[number];
+export const isNumberStringFunctionName = (name: string): name is NumberStringFunctionName =>
+  (NUMBER_STRING_FUNCTION_NAMES as readonly string[]).includes(name);
 
 /**
  * (#7697, #8400) The realm's global functions of a string: ToString of the first argument, then the function. It holds

@@ -53,3 +53,14 @@ Acceptance: the cases of `tests/issue-8928-number-conversions-as-values.test.ts`
 is lost; `String(integer)` is no slower.
 
 Quality: no second list of names, no second ToInt32, no guard in front of the formatter.
+
+## Result
+
+Held where the program spells `parseInt` or `parseFloat` other than in a planned call: about 3 KB, also for a string
+`"parseInt"`, which a computed read may use.
+
+Not covered, all as before this change:
+
+- `const o = { parseInt }`: a shorthand property reads no global function as a value (`{ escape }` neither).
+- `globalThis.parseInt(…)`: the global object holds none of these functions (#8679).
+- `function f(x) { return x.toString(); } f(5)`, untyped and without a radix, in a program without an array.

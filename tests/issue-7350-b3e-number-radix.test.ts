@@ -2,9 +2,8 @@
 //
 // #7350 B3e — Number.prototype.toString(radix) on the Prepared path (src/ir/program/number-to-string-radix.ts). A
 // constant radix is read at compile time: outside 2–36 a catchable RangeError, 10 ToString, any other the native radix
-// body, whose digits are V8's (#7653). Any other radix
-// is read at run time: an integer from 2 to 36 prints, anything else is the named run-time abort (#7655). The
-// RangeError constructor is reserved only where a program raises one.
+// body, whose digits are V8's (#7653). Any other radix is read at run time: an integer from 2 to 36 prints, anything
+// else is the named run-time abort (#7655). The RangeError constructor is reserved only where a program raises one.
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.

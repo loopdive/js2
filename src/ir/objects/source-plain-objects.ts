@@ -59,7 +59,7 @@ import {
   type RealmGlobals,
   numberStringFunctionCall,
 } from "../realm/realm-static-call.js";
-import { NUMBER_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import { isNumberStringFunctionName } from "../../shared/contracts/realm-string-functions.js";
 import {
   ITERATION_KINDS,
   BUILTIN_RUNG_NAMES,
@@ -274,9 +274,6 @@ const namedConstructor = (callee: ts.Expression): RealmConstructor | undefined =
 const iteratesArgument = (ctor: RealmConstructor | undefined): boolean =>
   ctor?.family === "collection" || isTypedArrayFamily(ctor?.family) || ctor?.name === "AggregateError";
 
-const isNumberStringFunctionName = (name: string): boolean =>
-  (NUMBER_STRING_FUNCTION_NAMES as readonly string[]).includes(name);
-
 /**
  * (#8572) Whether `node` may read a global function the realm holds, other than to call it (planned without its value):
  * its global name or, (#8928) for the two `Number` holds as well, any other spelling of theirs.
@@ -422,8 +419,8 @@ function readsConversion(
 }
 
 /**
- * Whether `access` reads a method that prints a number: (#7007) a decimal format, or (#8928) `toString` called with a
- * radix, which only a Number's and a BigInt's take, or read off a value the checker types as a number.
+ * Whether `access` reads a method that prints a number: (#7007) a decimal format, or (#8928) `toString` called with an
+ * argument (a radix), other than the program's own, or read off a value the checker types as a number.
  */
 function printsNumber(
   access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
@@ -435,7 +432,7 @@ function printsNumber(
   const callee = outermostParenthesized(access);
   const call = callee.parent;
   const takesRadix = ts.isCallExpression(call) && call.expression === callee && call.arguments.length > 0;
-  return takesRadix || readsNumberMember?.(name) === true;
+  return (takesRadix && declaresMember?.(name) !== true) || readsNumberMember?.(name) === true;
 }
 
 /** (#8600) Whether `node` is an element of an object pattern that takes a conversion method off its value. */

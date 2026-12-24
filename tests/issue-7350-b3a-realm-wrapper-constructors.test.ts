@@ -17,7 +17,7 @@ import { prepareConversionResolvers } from "../src/frontend/builtins/prepare-num
 import { pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
 import { ts } from "../src/frontend/typescript.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
-import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 

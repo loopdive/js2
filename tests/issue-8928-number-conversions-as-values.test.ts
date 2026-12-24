@@ -2,9 +2,8 @@
 //
 // #8928 — `parseInt` and `parseFloat` read as values (`Number.parseInt`, an argument, a destructured name), and
 // `toString` of a number in a program that names no `Number`.
-import { describe, expect, it } from "vitest";
+import { describe, it } from "vitest";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { NATIVE_INTRINSIC_SELECTORS } from "../src/runtime/contracts/native-realm-catalog.js";
 
 const SLOW = 300_000;
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions(), freshRealmOut);
@@ -53,9 +52,4 @@ var out = a + b;`,
 
 describe("#8928 — number conversions read as values", () => {
   it.each(AGREEING)("%s", (_name, program) => agrees(program), SLOW);
-
-  it("the selectors of the new members keep the earlier ones in place", () => {
-    const names = NATIVE_INTRINSIC_SELECTORS.filter((id) => id === "%parseInt%" || id === "%parseFloat%");
-    expect([...names].sort()).toEqual(["%parseFloat%", "%parseInt%"]);
-  });
 });

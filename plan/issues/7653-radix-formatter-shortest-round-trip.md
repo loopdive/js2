@@ -22,9 +22,9 @@ related: [7350, 8928]
 ## Result (2026-12-24)
 
 - `TOSTRING_RADIX_SOURCE` is a port of V8's `DoubleToRadixCString`. A whole number up to 2^53 - 1 keeps its short path.
-- Run as JavaScript, the source agrees with V8 (Node 22.24) on 600,230 value and radix pairs: random bit patterns,
-  fractions, scaled integers and the edge values of this issue, in radix 2, 3, 7, 8, 11, 16, 29, 32, 35 and 36.
-  The compiled function agrees on the rows of `tests/issue-7350-b3e-number-radix.test.ts`.
+- `tests/issue-7653-radix-digits.test.ts` runs the source as JavaScript, over kernels that check every index, in all 34
+  radices: it agrees with Node. The compiled function agrees on the rows of `tests/issue-7350-b3e-number-radix.test.ts`;
+  the table of 14,484 pairs below was not run compiled.
 - The Prepared path's guard and the `__num_fmt_trap` kernel are gone.
 - `String(integer)`, 200,000 calls, best of 8: 93 to 149 ns per call before, 109 to 122 ns after (six alternating runs).
 - The JS-environment lane named below left main with #8057, so its byte change no longer needs an approval.

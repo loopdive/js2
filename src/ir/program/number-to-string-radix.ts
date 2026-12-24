@@ -14,7 +14,7 @@ import { rangeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { gap } from "./dynamic-value-gap.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, STRING, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, F64, STRING, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 
 /** A call's radix argument: the ToNumber of a constant (`undefined` read as 10), or a value known only at run time. */
 export type RadixArgument = number | { readonly value: IrValueId };

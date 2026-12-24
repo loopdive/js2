@@ -36,14 +36,18 @@ type Sig = { params: readonly IrType[]; returnType: IrType | null };
 
 /**
  * `Number.prototype.toString(radix)` for a radix other than 10 (§6.1.6.1.20, whose digits are up to the engine), with
- * the digits V8 prints (`DoubleToRadixCString`), compared with Node over 600,000 pairs in #7653:
+ * the digits V8 prints (`DoubleToRadixCString`; `tests/issue-7653-radix-digits.test.ts` compares them):
  *   - Fraction: digits until the rest is below half the distance to the next double (`delta`), the last one rounded to
  *     even; a carry may reach the whole part.
  *   - Whole part: `0` for each digit past the first 53 bits. One more digit may be left above 2^53 - 1, whose remainder
  *     is taken in two halves so that no product rounds.
  *
+ * A whole number up to 2^53 - 1 has a short path of its own, because `String(integer)` takes it.
+ *
  * `buf` holds digit values until the last loop turns them into code units: the whole part from `sign`, the fraction
- * from 60, moved down behind the point. 1,300 units fit 1,024 whole digits, or 1,074 zeros and 53 digits of a fraction.
+ * from 60, moved down behind the point. A number with a fraction is below 2^53, so its whole part ends before 60. From
+ * 1e-30 up, its fraction has at most 100 zeros and 53 digits: 256 units. 1,300 fit any other: 1,024 whole digits, or
+ * 1,074 zeros and 53 digits.
  */
 const TOSTRING_RADIX_SOURCE = `
 export function __sh_num_toString_radix(value: number, radix: number): string {
