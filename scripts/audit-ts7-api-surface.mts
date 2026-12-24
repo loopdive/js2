@@ -65,13 +65,13 @@ for (const n of nodes5) {
 }
 const ts5QueryAll = performance.now() - t;
 
-const { API } = await import("typescript7/unstable/sync");
+const { API } = await import("typescript7/sync");
 t = performance.now();
 const api = new API({ cwd: dir });
 const apiCtor = performance.now() - t;
 
 t = performance.now();
-const snapshot = api.updateSnapshot({ openFiles: [file] } as never);
+const snapshot = api.createSnapshot({ openFiles: [file] });
 const snap = performance.now() - t;
 
 const project = snapshot.getDefaultProjectForFile(file) ?? snapshot.getProjects()[0];
@@ -140,8 +140,8 @@ api.close();
 // `First*`/`Last*` range markers survive (the codebase does ~20 range checks
 // on them), and does `ts.factory` map across.
 if (process.argv.includes("--surface")) {
-  const astMod = await import("typescript7/unstable/ast");
-  const factory7 = await import("typescript7/unstable/ast/factory");
+  const astMod = await import("typescript7/ast");
+  const factory7 = await import("typescript7/ast/factory");
   const K7 = astMod.SyntaxKind as unknown as Record<string, number | string>;
   const K5 = ts5.SyntaxKind as unknown as Record<string, number | string>;
   const names = (t: Record<string, number | string>) => Object.keys(t).filter((k) => Number.isNaN(Number(k)));
