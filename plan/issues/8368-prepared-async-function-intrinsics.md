@@ -4,7 +4,7 @@ title: "Prepared IR path: %AsyncFunction.prototype% on an async function's chain
 status: done
 assignee: ttraenkler/claude-async
 created: 2026-12-21
-updated: 2026-12-22
+updated: 2026-12-24
 completed: 2026-12-22
 priority: medium
 horizon: s
@@ -75,6 +75,18 @@ with a derived class. A narrower condition would leave `e.constructor.bind(null)
 A Proxy as the target stays the run-time abort "call of a Proxy" it was, so its `getPrototypeOf` trap is not
 skipped silently.
 
-**What still stops.** 9 of the 18 files in `built-ins/AsyncFunction` read `.constructor` straight off a function literal, which
-the Prepared path refuses for every kind of function. In a program that names `Symbol`, `Object.prototype.toString.call(f)`
-is a run-time abort, as for generator functions, until #8350 reads the live tag.
+**The function's text (merge with main, 2026-12-24).** The link to a [[Prototype]] replaces a function's bag, and the bag
+holds the source text since #8327. So `String(f)` of an async function stopped at run time after the merge, as that of an
+async generator function did on main. A linked bag takes the text over now, in a slot it has only where the realm keeps
+texts (`$DerivedConstructorBag`).
+
+A conversion beside a read of `toString` stopped too, for a generator function on main as well: the walk to
+Function.prototype took %AsyncFunction.prototype% for an object with unknown keys. Where the realm stores every own key of
+such a prototype, a miss on it is known now (`buildSourceKeyPathUnresolved`).
+
+**Bytes.** A program that uses `Array.fromAsync` (#8415) holds these families too, although it spells no async function:
+its algorithm is one (+1.7 kB on one small program). A program with promises and `bind` pays for the link as above.
+
+**What still stops.** A read of `Symbol.toStringTag` after a program deleted it from %AsyncFunction.prototype% is a
+run-time abort, as for generator functions. The two stops noted here before, `.constructor` read straight off a function
+literal and Object.prototype.toString in a program that names `Symbol`, are gone with main.

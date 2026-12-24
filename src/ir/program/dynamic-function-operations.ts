@@ -647,8 +647,8 @@ export function functionChainAnswer(
   };
   // `prototype` is the realm's `id`, on `fn`'s chain only as its [[Prototype]]: only the immediate one is read. That is
   // exact while no function's chain reaches one of `FUNCTION_KINDS`' prototypes or %Function% further up: (#8167) a class
-  // whose heritage is a generator function throws (no constructor), one whose heritage is %GeneratorFunction% or
-  // `Function` is refused at select (its `extends` clause), and Object.setPrototypeOf of a function aborts
+  // whose heritage is a generator function throws (no constructor), one that names `Function` as its heritage is
+  // refused at select (its `extends` clause), one of a held %GeneratorFunction% has that as its immediate one, and Object.setPrototypeOf of a function aborts
   // (tests/issue-8138-ir-generator-function-constructor.test.ts).
   const parentTest = (id: string) => () =>
     identityTest(b, instr, id, prototype, (s) => {

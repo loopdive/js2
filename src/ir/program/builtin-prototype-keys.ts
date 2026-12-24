@@ -302,7 +302,8 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * (#8126) `collectionIterator`: %MapIteratorPrototype%'s and %SetIteratorPrototype%'s, held where a collection
  * program names one or iterates. (#8129) `stringIterator`: %StringIteratorPrototype%'s, held where a string may be
  * iterated. (#8411) `regexpStringIterator`: %RegExpStringIteratorPrototype%'s, held where a program with RegExps names
- * `matchAll`. (#8333) `asyncFunction`: Await's closures', held where the program has an async function.
+ * `matchAll`. (#8333, #8368) `asyncFunction`: Await's closures', %AsyncFunction% and its prototype, held where the program
+ * has an async function.
  * (#8386) `asyncGenerator`: %AsyncGeneratorPrototype%'s, held where it has an async generator. (#8572)
  * `globalFunction`: the global functions held as values ({@link heldGlobalFunction}). (#8361) `lazyIterator`: the
  * iterators made over others, held where an iterator program names a method making one ({@link isLazyIteratorName}).
@@ -350,9 +351,9 @@ type FunctionKindFamily = (typeof FUNCTION_KINDS)[number]["family"];
 export const NAMED_BUFFER_GETTERS: readonly (readonly [name: string, id: string])[] =
   NAMED_BUFFER_ACCESSORS.ArrayBuffer.map((name) => [name, bufferGetterId("ArrayBuffer", name)]);
 /**
- * (#8138) The constructors of {@link FUNCTION_KINDS} a realm holds, by the families it `holds`: both the Function family (their [[Prototype]], %Function%)
- * and their own (their `prototype`). The legalization asks it of the program's families, the realm requirements of the
- * families its IR uses.
+ * (#8138) The constructors of {@link FUNCTION_KINDS} a realm holds, by the families it `holds`: both the Function
+ * family (their [[Prototype]], %Function%) and their own (their `prototype`). The legalization asks it of the program's
+ * families, the realm requirements of the families its IR uses.
  */
 export const heldFunctionConstructors = (
   holds: (family: "function" | FunctionKindFamily) => boolean,

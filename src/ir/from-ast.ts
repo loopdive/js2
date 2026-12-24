@@ -2428,21 +2428,6 @@ export function lowerFunctionAstToIr(
     else lowerStatementList(stmts, cx);
   }
   checkLogicalVectorConsumption(cx);
-  checkCountedStringAppends(cx, options);
-
-  return {
-    main: builder.finish(),
-    ...sourceMapResult(cx),
-    lifted,
-    liftedUnitProvenance,
-    ...(cx.consumedCountedStringAppends.length > 0
-      ? { countedStringAppendPlans: Object.freeze([...cx.consumedCountedStringAppends]) }
-      : {}),
-  };
-}
-
-/** The lowering must have consumed exactly the counted-string plans of its own unit. */
-function checkCountedStringAppends(cx: LowerCtx, options: AstToIrOptions): void {
   const expectedCountedStringAppends = [...(options.countedStringAppends?.values() ?? [])].filter(
     (plan) => plan.ownerUnitId === options.ownerUnitId,
   );
@@ -2456,6 +2441,16 @@ function checkCountedStringAppends(cx: LowerCtx, options: AstToIrOptions): void 
       `ir/from-ast: counted-string plan census drift for ${options.ownerUnitId}`,
     );
   }
+
+  return {
+    main: builder.finish(),
+    ...sourceMapResult(cx),
+    lifted,
+    liftedUnitProvenance,
+    ...(cx.consumedCountedStringAppends.length > 0
+      ? { countedStringAppendPlans: Object.freeze([...cx.consumedCountedStringAppends]) }
+      : {}),
+  };
 }
 
 /** Lower an implicit constructor through the same constructor IR pipeline. */

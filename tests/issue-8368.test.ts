@@ -32,6 +32,12 @@ print(Object.getPrototypeOf(f).constructor.name); print(f instanceof f.construct
 );
 
 agrees(
+  "the link to the prototype keeps the function's source text",
+  `async function f(a) { return a; } async function* g() {} var h = async () => 1; print(String(f)); print(f.toString().length);
+print(h + ""); print(String(g)); print(String(function () { return 1; }));`,
+);
+
+agrees(
   "@@toStringTag read by its symbol",
   `var f = async function () {}; print(f[Symbol.toStringTag]); var g = async () => 1; print(g[Symbol.toStringTag]);`,
 );
