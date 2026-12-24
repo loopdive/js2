@@ -21,7 +21,7 @@ import {
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
 import { sharedCall } from "./shared-function-family.js";
-import { hasBrand, objectRoot, realmCall, typeErrorThen, whereInherits } from "./dynamic-realm-calls.js";
+import { hasBrand, objectRoot, plainError, realmCall, typeErrorThen, whereInherits } from "./dynamic-realm-calls.js";
 import {
   BOOLEAN,
   CARRIER,
@@ -177,8 +177,11 @@ export function specializePreparedKindTests(
 /** One arm of a chain or a branch: its instructions, answering into `result`. */
 export type Arm = (result: IrValueId) => IrInstr[];
 
-/** (#7486) The program-wide id of a run-time abort site with `reason`, where the build records its sites. */
-export type AbortSite = (reason: string, shared?: boolean) => number | undefined;
+/** (#7486) What a run-time abort site does: trap with its program-wide id, or (#9021) throw an Error with this message. */
+export type AbortAnswer = number | string;
+
+/** The answer of the abort site with `reason`, where the build records its sites. */
+export type AbortSite = (reason: string, shared?: boolean) => AbortAnswer | undefined;
 
 /**
  * The instruction builders of one function's legalization: fresh values after the function's own, intrinsic calls,
@@ -322,11 +325,12 @@ export function chainBuilders(
   /**
    * (#7354 C2) The run-time abort into `result`, a string. (#7486) Where the build records its sites, the abort names
    * its site's id (`js.value.unsupported_at`), so a trap there maps to `reason`; (#7732) `shared`: the program's one
-   * site with `reason`.
+   * site with `reason`. (#9021) Or the throw of an Error; the string then only completes the arm.
    */
   const abortText = (instr: IrInstr, reason: string, result: IrValueId, shared = false): IrInstr[] => {
     const site = abortSite(reason, shared);
     if (site === undefined) return [intrinsic(instr, "js.value.unsupported", [], result)];
+    if (typeof site === "string") return [...plainError({ carrier: CARRIER, fresh, text }, site), text("", result)];
     const id = fresh();
     return [i32Const(site, id), intrinsic(instr, "js.value.unsupported_at", [id], result)];
   };
