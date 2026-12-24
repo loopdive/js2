@@ -135,6 +135,7 @@ import {
   type NamedBufferAccessor,
 } from "./realm-buffer-family.js";
 import {
+  ERROR_CAPTURE_STACK_TRACE_ID,
   ERROR_IS_ERROR,
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
@@ -2218,6 +2219,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("Array", "fromAsync"),
   // (#8371) Appended alike.
   ...lazyIteratorIds("wrapper"),
+  // (#8927) Appended alike.
+  ERROR_CAPTURE_STACK_TRACE_ID,
   // (#8928) Appended alike.
   ...NUMBER_STRING_FUNCTION_NAMES.map(intrinsicId),
 ]);

@@ -9,8 +9,8 @@ import { loweringTrace } from "../../../src/ir/lowering/lowering-trace.ts";
 import type { PreparedIrProgram } from "../../../src/ir/program/prepared-contracts.ts";
 import { ts as api } from "../../../src/ts-api.ts";
 import { type CheckerView, prepareProgram } from "../prepare-program.mts";
-import { OBJECT } from "./analysis/known.mts";
-import { isTruth, valueSources } from "./operators.mts";
+import { OBJECT } from "../../../src/ir/analysis/object-flow/known.ts";
+import { isTruth, shortCircuitOperator } from "../../../src/ir/analysis/object-flow/operators.ts";
 
 /** A type name, or undefined where the IR holds the value as the general JavaScript value. */
 type HeldType = string | undefined;
@@ -141,4 +141,14 @@ function functionTypes(
     });
   }
   return types;
+}
+
+/** The expressions one of which gives `node` its value, or undefined where the value is a new one. */
+function valueSources(node: ts.Node): readonly ts.Expression[] | undefined {
+  if (api.isParenthesizedExpression(node)) return [node.expression];
+  if (api.isConditionalExpression(node)) return [node.whenTrue, node.whenFalse];
+  if (!api.isBinaryExpression(node)) return undefined;
+  const { kind } = node.operatorToken;
+  if (kind === api.SyntaxKind.EqualsToken || kind === api.SyntaxKind.CommaToken) return [node.right];
+  return shortCircuitOperator(node) && [node.left, node.right];
 }

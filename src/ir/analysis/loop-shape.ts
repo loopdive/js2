@@ -60,8 +60,8 @@ function isAssignmentOperator(kind: ts.SyntaxKind): boolean {
   );
 }
 
-export function isInside(node: ts.Node, stmt: ts.ForStatement): boolean {
-  return node.pos >= stmt.pos && node.end <= stmt.end && node.getSourceFile() === stmt.getSourceFile();
+export function isInside(node: ts.Node, outer: ts.Node): boolean {
+  return node.pos >= outer.pos && node.end <= outer.end && node.getSourceFile() === outer.getSourceFile();
 }
 
 /** Whether `node` is what an assignment or an update stores into. */
