@@ -49,12 +49,8 @@ parameter properties, a default that reads a typed parameter, a destructuring as
 such a variable, a compound store or a step whose object or key may have an effect (a call, an assignment, an accessor),
 the old value of `x++` on an `f32`, and a program's own `Math` or `BigInt` where a conversion calls it.
 
-An argument is converted where the function is called. A function that a host or another module can call converts its
-parameters when it starts as well; a private one does not, because a write to a parameter costs a hot function its fast
-form: `rotr(x: u32, n: u32)` with it made a SHA-256 program nine times slower than with `number` (6.9 against 0.8 ms).
-
-Carrying a value differently is not part of this issue: a parameter still travels as a double, an `f32` is rounded after
-each operation and an `i64` is a bigint.
+Performance is not part of this issue: a parameter still travels as a double, an `f32` is rounded after each operation
+and an `i64` is a bigint. The gain so far comes from the ranges the conversions prove (#8891).
 
 ## Implementation Plan
 

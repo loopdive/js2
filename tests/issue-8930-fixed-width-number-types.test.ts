@@ -52,6 +52,27 @@ const VALUES: readonly (readonly [name: string, source: string, expected: number
   ["i64 compound stores", "let a: i64 = 1n; a <<= 63n; a -= 1n; return Number(a >> 32n);", 2147483647],
   ["a right operand with an effect", "let n = 0; let a: i32 = 1; a += (n = 5, 1.5); return a * 10 + n;", 25],
   ["the stored value is the answer", "let a: i32 = 0; const b = (a = 1.5); return a * 10 + b;", 11],
+  ["a step nothing reads", "let a: f32 = 1; void a++; return a;", 2],
+  [
+    "a field of a union of classes",
+    "class A { x: i32 = 0; } class B { x: i32 = 0; } const p = Number('1') > 0 ? new A() : new B(); p.x = 1.5; p.x += 1.5; return p.x;",
+    2,
+  ],
+  [
+    "a default that reads a parameter of an outer function",
+    "const f = (a: i32) => { const g = (b: i32, c = a) => b * 10 + c; return g(1.5); }; return f(2.5);",
+    12,
+  ],
+  [
+    "a default with a typed parameter of its own",
+    "const f = (a: i32, g = (x: i32) => x) => g(a) + a; return f(1.5);",
+    2,
+  ],
+  [
+    "a name like a converted parameter's",
+    "function f(a: i32, a_given: i32): number { return a * 10 + a_given; } export function run(): number { return f(1.5, 2.5); }",
+    12,
+  ],
   ["prefix and postfix steps", "let a: u8 = 255; const b = a++; const c = --a; return b * 1000 + c;", 255255],
   ["a step as a statement", "let a: i32 = 2147483647; a++; return a;", -2147483648],
   ["an i64 step", "let a: i64 = 5n; const b = a++; return Number(a * 10n + b);", 65],
@@ -252,6 +273,20 @@ describe("#8930 fixed-width number types", () => {
     ["a shorthand destructuring target", "let a: i32 = 1; ({ a } = { a: 1.5 }); return a;"],
     ["an optional field", "class P { x?: i32; } const p = new P(); p.x = undefined; return 0;"],
     ["a default that reads a typed parameter", "const f = (a: i32, b = a) => b; return f(1.5);"],
+    [
+      "a pattern whose default reads a typed parameter",
+      "const f = (a: i32, { b = a } = {} as any) => b; return f(1.5);",
+    ],
+    ["a shorthand property in a default", "const f = (a: i32, b = { a }) => b.a; return f(1.5);"],
+    [
+      "an accessor behind a constant key",
+      "class P { x: i32 = 0; } const p = new P(); class H { get o() { return p; } } const h = new H(); const k = 'o'; h[k].x += 1; return p.x;",
+    ],
+    ["a property of an interface", "interface P { x: i32 } const p: P = { x: 1.5 }; return p.x;"],
+    [
+      "a union of differently typed fields",
+      "class A { x: i32 = 0; } class B { x: f64 = 0; } const p = Number('1') > 0 ? new A() : new B(); p.x = 1.5; return p.x;",
+    ],
     ["the old value of an f32 step", "let a: f32 = 0.5; return a++;"],
     ["a Math of the program", "const Math = { fround: (v: number) => 7 }; const a: f32 = Math.fround(1); return a;"],
   ])("refuses %s", async (_name, source) => {
