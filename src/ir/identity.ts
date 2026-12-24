@@ -740,14 +740,7 @@ class SourceInventoryBuilder {
         continue;
       }
       if (ts.isClassDeclaration(statement)) {
-        const result = this.processClass(
-          statement,
-          null,
-          null,
-          true,
-          this.compilerOrigin(statement),
-          startup !== undefined,
-        );
+        const result = this.processClass(statement, null, null, true, this.compilerOrigin(statement));
         if (result.firstStaticInitialization && firstStaticInitialization === undefined) {
           firstStaticInitialization = result.firstStaticInitialization;
         }
@@ -1006,7 +999,6 @@ class SourceInventoryBuilder {
     inheritedTerminalOwnerId: IrUnitId | null,
     topLevelDeclaration: boolean,
     compilerOrigin?: CompilerSourceOrigin,
-    hasStartup = false,
   ): {
     firstStaticInitialization?: ts.Node;
     deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[];
@@ -1067,8 +1059,7 @@ class SourceInventoryBuilder {
     // Where classes are values, the code around the class evaluates them, so it owns the functions they make.
     const scanDefinitionExpressions = (terminalOwnerId: IrUnitId | null): void => {
       for (const expression of definitionExpressions) {
-        if (!classValues || (topLevelDeclaration && !hasStartup))
-          this.scanNode(expression, classRecord.id, terminalOwnerId);
+        if (!classValues) this.scanNode(expression, classRecord.id, terminalOwnerId);
         else if (topLevelDeclaration) deferredModuleInitScans.push((owner) => this.scanNode(expression, owner, owner));
         else this.scanNode(expression, lexicalOwnerId ?? classRecord.id, terminalOwnerId);
       }

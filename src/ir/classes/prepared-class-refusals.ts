@@ -295,6 +295,13 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
   return ts.forEachChild(member, visit) ?? false;
 }
 
+/** The function, an arrow included, whose code evaluates `node`: for a computed name, the one around the member it names. */
+function functionRunning(node: ts.Node): ts.Node | undefined {
+  let part = node;
+  while (part.parent && !(ts.isFunctionLike(part.parent) && part.parent.name !== part)) part = part.parent;
+  return part.parent;
+}
+
 /**
  * (#8167) The `super` and `this` uses a member's lowering takes: a derived constructor's own `super(…)` call and its
  * own `this`, read through its record (`derived-constructors.ts`). A `super` property (the home object), a `super` or
@@ -304,7 +311,7 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
 function derivedConstructorRefusal(member: ClassMemberDeclaration): string | undefined {
   const derived = isDerivedConstructor(member);
   const ownCall = (node: ts.Node) => ts.isCallExpression(node.parent) && node.parent.expression === node;
-  const nested = (node: ts.Node) => ts.findAncestor(node.parent, ts.isFunctionLike) !== member;
+  const nested = (node: ts.Node) => functionRunning(node) !== member;
   if (holds(member, (node) => node.kind === ts.SyntaxKind.SuperKeyword && (!derived || !ownCall(node) || nested(node))))
     return "a `super` reference other than a derived constructor's own `super(…)` call (#8167)";
   if (derived && holds(member, (node) => node.kind === ts.SyntaxKind.ThisKeyword && nested(node)))
@@ -313,9 +320,8 @@ function derivedConstructorRefusal(member: ClassMemberDeclaration): string | und
 }
 
 /**
- * (#8167) A heritage the class value does not take: one that makes a function (the inventory owns it by the class),
- * and (#8441) a realm global whose object `super(…)` does not make. `undefined` and any other non-constructor is
- * ClassDefinitionEvaluation's TypeError at run time.
+ * (#8441) A heritage the class value does not take: a realm global whose object `super(…)` does not make. `undefined`
+ * and any other non-constructor is ClassDefinitionEvaluation's TypeError at run time.
  */
 function heritageRefusal(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): string | undefined {
   const heritage = classHeritage(node);

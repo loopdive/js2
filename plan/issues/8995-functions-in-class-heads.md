@@ -38,13 +38,15 @@ While its tests were written a second fault showed: with any `extends` in the pr
 ## Implementation Plan
 
 1. `src/ir/identity.ts`: where classes are values, the code around the class owns every function of its definition
-   expressions. The special case `directFunctionKey` goes.
+   expressions. The special case `directFunctionKey` goes, and with it the parameter `hasStartup`: a class with such an
+   expression always has a module initializer (`classesEvaluatedAlone`).
 2. `src/ir/classes/prepared-class-refusals.ts`: both refusals go. `holds` looks into the definition expressions of a
-   nested class, which run in the member it tests: a `super` or a direct `eval` there is refused at select, as before in
-   the member itself.
+   nested class, which run in the member it tests: a `super`, a direct `eval` or a closure over a derived constructor's
+   `this` there is refused at select, as before in the member itself. A computed name runs in the function around the
+   member it names (`functionRunning`).
 3. `src/ir/objects/source-plain-objects.ts`: a program with a derived class reserves the family `object`.
 
-Quality: no new module and no new case; one special case and two refusals less.
+Quality: no new module and no new case; two special cases and two refusals less.
 
 ## Result
 
@@ -52,7 +54,17 @@ Quality: no new module and no new case; one special case and two refusals less.
   text of a class, one a second realm.
 - 256 test262 files with `extends` or a function in a class head: 40 newly pass against the base, none lost. 18 of them
   pass through other work that landed since.
-- The 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes (main `6d5c829af9`).
-- A program with a derived class grows by the arms of the two conversions: 2.7 % of the text form of
-  `class G {} class F extends G {} console.log(({}) + "")`, which stopped before.
+- The 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes (main `6d5c829af9`). None
+  of them has an `extends`, so they say nothing about the third step.
+- Every program with a derived class grows by the arms of the two conversions, also one that converts no object:
+  `class G {} class F extends G {} console.log(1)` from 50,471 to 51,606 bytes (2.2 %).
 - Tests: `tests/issue-8995-functions-in-class-heads.test.ts`.
+
+## Review
+
+A review with fresh context compared about 120 programs with Node and with main. No program printed a wrong result.
+Corrected: a class with the key `[this.x]` of a method or accessor in a derived constructor was newly refused; one test
+row of #8356 still expected the old refusal; a stale comment; the needless `hasStartup`; the claims above.
+
+Open, on main alike without a function in the head: `arguments` of the member around a class, read in that class's
+computed key (`class { [arguments[0]]() {} }`), fails in the lowering and not at select.

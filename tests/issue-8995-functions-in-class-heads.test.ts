@@ -75,6 +75,18 @@ var o = { toString() { return "o"; } };
 var out = [new F() + "", o + "", new T() + "", new V() + 1, [new V() + 2] + "", new F() == "[object Object]"].join();`,
   ],
   [
+    "a computed key of any member reads the `this` of the derived constructor around the class",
+    `class A { constructor() { this.x = "key"; } }
+class B extends A {
+  constructor() {
+    super();
+    class C { [this.x]() { return 1; } static get [this.x + "s"]() { return 2; } }
+    this.r = [new C().key(), C.keys, new (class { get [this.x]() { return 3; } })().key];
+  }
+}
+var out = new B().r.join();`,
+  ],
+  [
     "a function in a head is strict code and reads the class's own binding in its TDZ",
     `var sloppyThis, early, later, assigned;
 class C extends (
@@ -88,14 +100,26 @@ var out = [sloppyThis, early, assigned, later() === C].join();`,
   ],
 ])("%s", (_label, source) => agreesWithNode(source, true, runnerOptions()), SLOW);
 
-it(
-  "refuses `super` of a method in the head of a class it holds, at select",
-  async () =>
-    expect(
-      await refusal(
-        "class P { n() { return Object; } }\nclass Q extends P { n() { return class extends (() => super.n())() {}; } }\nnew Q().n();",
-        runnerOptions(),
-      ),
-    ).toContain("class Q has a `super` reference"),
+const P = "class P { n() { return Object; } }\n";
+
+it.each([
+  [
+    "`super` of a method",
+    P + "class Q extends P { n() { return class extends (() => super.n())() {}; } }\nnew Q().n();",
+    "class Q has a `super` reference",
+  ],
+  [
+    "`this` of a derived constructor",
+    P + "class Q extends P { constructor() { super(); class C { [(() => this.k)()]() {} } } }\nnew Q();",
+    "class Q has a closure over a derived constructor's `this`",
+  ],
+  [
+    "a direct `eval` of a method",
+    P + "class Q extends P { n() { return class { [(() => eval(String(Math.random())))()]() {} }; } }\nnew Q().n();",
+    "class Q has a direct `eval` call",
+  ],
+])(
+  "refuses %s in a function in the head of a class it holds, at select",
+  async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),
   SLOW,
 );
