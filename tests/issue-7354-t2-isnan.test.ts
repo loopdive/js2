@@ -72,9 +72,9 @@ describe("#7354 T — isNaN", () => {
     );
   });
 
-  // An absent global's `typeof` is "undefined"; `isNaN` now compiles here, so its `typeof` must not say that.
-  it("refuses typeof isNaN by name", async () => {
-    expect(await refusal("var t = typeof isNaN;\n")).toContain('identifier "isNaN" is not in scope in <module-init>');
+  // (#8213) The realm holds the global functions, so `isNaN` has a value and its `typeof` is not the absent global's.
+  it("answers typeof isNaN as node does", async () => {
+    await agreesWithNode("var out = typeof isNaN;\n");
   });
 
   it("refuses a program that writes isNaN", async () => {

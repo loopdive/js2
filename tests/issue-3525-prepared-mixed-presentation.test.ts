@@ -171,7 +171,7 @@ async function helperObservations(artifact: Pick<Artifact["artifacts"], "binary"
   const dir = mkdtempSync(join(tmpdir(), "prepared-mixed-helper-"));
   try {
     const runtime = pathToFileURL(join(import.meta.dirname, "../src/index.ts")).href;
-    const helper = artifact.importsHelper.replace('from "js2wasm"', `from ${JSON.stringify(runtime)}`);
+    const helper = artifact.importsHelper.replace('from "@loopdive/js2/runtime"', `from ${JSON.stringify(runtime)}`);
     expect(helper).not.toBe(artifact.importsHelper);
     writeFileSync(join(dir, "module.imports.mjs"), helper);
     writeFileSync(join(dir, "module.wasm"), artifact.binary);
@@ -513,7 +513,10 @@ describe("#3525 genuine mixed prepared presentation and detached finalization", 
     const dir = mkdtempSync(join(tmpdir(), "prepared-zero-suspension-transition-"));
     try {
       const runtime = pathToFileURL(join(import.meta.dirname, "../src/index.ts")).href;
-      const helper = result.artifacts.importsHelper.replace('from "js2wasm"', `from ${JSON.stringify(runtime)}`);
+      const helper = result.artifacts.importsHelper.replace(
+        'from "@loopdive/js2/runtime"',
+        `from ${JSON.stringify(runtime)}`,
+      );
       expect(helper).not.toBe(result.artifacts.importsHelper);
       writeFileSync(join(dir, "module.imports.mjs"), helper);
       writeFileSync(join(dir, "module.wasm"), result.artifacts.binary);
