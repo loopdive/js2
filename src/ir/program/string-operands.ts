@@ -37,6 +37,7 @@ export const whereAbsent =
     const absent = b.holds(instr, value, ["undefined"]);
     return [...absent.instrs, b.branch(absent.cond, then, (s) => b.abort(instr, reason, s), r, CARRIER)];
   };
+
 /** (#9135) ToNumber of a position or count argument into the Number `result`; one the call does not pass is 0. */
 export const argumentNumber = (
   b: ObjectStaticBuilders,
