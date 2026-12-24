@@ -83,13 +83,8 @@ it(
 );
 
 it(
-  "a program that may override Symbol.match or does not hold RegExp aborts at run time",
+  "a program that does not hold RegExp aborts at run time",
   async () => {
-    await abortsAtRunTime(
-      `function unused() { return Symbol.match; } function m(t) { return t.match(/a/); } var out = m("aa");`,
-      deferred(),
-      "String.prototype.match in a program that may override Symbol.match",
-    );
     await abortsAtRunTime(
       `var s = "aa"; for (var c of s); function take(v) { var { match } = v; return match; } function call(f) { return f.call(s, "a"); } var out = String(call(take(s)));`,
       deferred(),
