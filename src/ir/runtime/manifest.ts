@@ -415,17 +415,29 @@ function provider(
   feature: RuntimeFeature,
   signature: IntrinsicSignature,
   implementation: RuntimeProviderImplementation,
-  dependencies: readonly RuntimeFeature[] = [],
 ): RuntimeProviderDefinition {
   return Object.freeze({
     id,
     feature,
     signature,
-    dependencies: Object.freeze([...dependencies].sort()),
+    dependencies: Object.freeze([] as readonly RuntimeFeature[]),
     hostCapabilities: PURE_MATH_HOST_CAPABILITIES,
     supportedTargets: ALL_TARGETS,
     supportedBackends: RUNTIME_BACKENDS,
     implementation: Object.freeze({ ...implementation }),
+  });
+}
+
+/** The features whose provider is a Math library function: `selfhost.<feature>`. */
+type MathLibraryFeature<Id = RuntimeProviderId> = Id extends `selfhost.${infer Feature extends PureMathRuntimeFeature}`
+  ? Feature
+  : never;
+
+/** The library lists the functions a body calls (`src/stdlib/math`), so the provider names no dependency. */
+function mathLibraryProvider(feature: MathLibraryFeature): RuntimeProviderDefinition {
+  return provider(`selfhost.${feature}`, feature, RUNTIME_FEATURE_SIGNATURES[feature]!, {
+    kind: "self-hosted",
+    symbol: feature.replace("math.", "Math_"),
   });
 }
 
@@ -1070,47 +1082,14 @@ const PROVIDERS_BY_FEATURE: Readonly<Record<PureMathRuntimeFeature, RuntimeProvi
     kind: "backend-op",
     opcode: "f64.abs",
   }),
-  "math.acos": provider("selfhost.math.acos", "math.acos", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_acos",
-  }),
-  "math.acosh": provider(
-    "selfhost.math.acosh",
-    "math.acosh",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_acosh" },
-    ["math.log"],
-  ),
-  "math.asin": provider("selfhost.math.asin", "math.asin", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_asin",
-  }),
-  "math.asinh": provider(
-    "selfhost.math.asinh",
-    "math.asinh",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_asinh" },
-    ["math.log"],
-  ),
-  "math.atan": provider("selfhost.math.atan", "math.atan", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_atan",
-  }),
-  "math.atan2": provider("selfhost.math.atan2", "math.atan2", F64_BINARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_atan2",
-  }),
-  "math.atanh": provider(
-    "selfhost.math.atanh",
-    "math.atanh",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_atanh" },
-    ["math.log"],
-  ),
-  "math.cbrt": provider("selfhost.math.cbrt", "math.cbrt", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_cbrt",
-  }),
+  "math.acos": mathLibraryProvider("math.acos"),
+  "math.acosh": mathLibraryProvider("math.acosh"),
+  "math.asin": mathLibraryProvider("math.asin"),
+  "math.asinh": mathLibraryProvider("math.asinh"),
+  "math.atan": mathLibraryProvider("math.atan"),
+  "math.atan2": mathLibraryProvider("math.atan2"),
+  "math.atanh": mathLibraryProvider("math.atanh"),
+  "math.cbrt": mathLibraryProvider("math.cbrt"),
   "math.ceil": provider("backend.f64.ceil", "math.ceil", F64_UNARY_INTRINSIC_SIGNATURE, {
     kind: "backend-op",
     opcode: "f64.ceil",
@@ -1119,28 +1098,10 @@ const PROVIDERS_BY_FEATURE: Readonly<Record<PureMathRuntimeFeature, RuntimeProvi
     kind: "backend-composite",
     operation: "math.clz32",
   }),
-  "math.cos": provider("selfhost.math.cos", "math.cos", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_cos",
-  }),
-  "math.cosh": provider(
-    "selfhost.math.cosh",
-    "math.cosh",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_cosh" },
-    ["math.exp"],
-  ),
-  "math.exp": provider("selfhost.math.exp", "math.exp", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_exp",
-  }),
-  "math.expm1": provider(
-    "selfhost.math.expm1",
-    "math.expm1",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_expm1" },
-    ["math.exp"],
-  ),
+  "math.cos": mathLibraryProvider("math.cos"),
+  "math.cosh": mathLibraryProvider("math.cosh"),
+  "math.exp": mathLibraryProvider("math.exp"),
+  "math.expm1": mathLibraryProvider("math.expm1"),
   "math.floor": provider("backend.f64.floor", "math.floor", F64_UNARY_INTRINSIC_SIGNATURE, {
     kind: "backend-op",
     opcode: "f64.floor",
@@ -1153,28 +1114,10 @@ const PROVIDERS_BY_FEATURE: Readonly<Record<PureMathRuntimeFeature, RuntimeProvi
     kind: "backend-composite",
     operation: "math.imul",
   }),
-  "math.log": provider("selfhost.math.log", "math.log", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_log",
-  }),
-  "math.log10": provider(
-    "selfhost.math.log10",
-    "math.log10",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_log10" },
-    ["math.log"],
-  ),
-  "math.log1p": provider(
-    "selfhost.math.log1p",
-    "math.log1p",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_log1p" },
-    ["math.log"],
-  ),
-  "math.log2": provider("selfhost.math.log2", "math.log2", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_log2",
-  }),
+  "math.log": mathLibraryProvider("math.log"),
+  "math.log10": mathLibraryProvider("math.log10"),
+  "math.log1p": mathLibraryProvider("math.log1p"),
+  "math.log2": mathLibraryProvider("math.log2"),
   "math.max": provider("backend.math.max", "math.max", F64_BINARY_INTRINSIC_SIGNATURE, {
     kind: "backend-composite",
     operation: "math.max",
@@ -1183,44 +1126,17 @@ const PROVIDERS_BY_FEATURE: Readonly<Record<PureMathRuntimeFeature, RuntimeProvi
     kind: "backend-composite",
     operation: "math.min",
   }),
-  "math.pow": provider("selfhost.math.pow", "math.pow", F64_BINARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_pow",
-  }),
-  "math.round": provider("selfhost.math.round", "math.round", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_round",
-  }),
-  "math.sign": provider("selfhost.math.sign", "math.sign", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_sign",
-  }),
-  "math.sin": provider("selfhost.math.sin", "math.sin", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_sin",
-  }),
-  "math.sinh": provider(
-    "selfhost.math.sinh",
-    "math.sinh",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_sinh" },
-    ["math.exp"],
-  ),
+  "math.pow": mathLibraryProvider("math.pow"),
+  "math.round": mathLibraryProvider("math.round"),
+  "math.sign": mathLibraryProvider("math.sign"),
+  "math.sin": mathLibraryProvider("math.sin"),
+  "math.sinh": mathLibraryProvider("math.sinh"),
   "math.sqrt": provider("backend.f64.sqrt", "math.sqrt", F64_UNARY_INTRINSIC_SIGNATURE, {
     kind: "backend-op",
     opcode: "f64.sqrt",
   }),
-  "math.tan": provider("selfhost.math.tan", "math.tan", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "Math_tan",
-  }),
-  "math.tanh": provider(
-    "selfhost.math.tanh",
-    "math.tanh",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_tanh" },
-    ["math.exp"],
-  ),
+  "math.tan": mathLibraryProvider("math.tan"),
+  "math.tanh": mathLibraryProvider("math.tanh"),
   "math.trunc": provider("backend.f64.trunc", "math.trunc", F64_UNARY_INTRINSIC_SIGNATURE, {
     kind: "backend-op",
     opcode: "f64.trunc",

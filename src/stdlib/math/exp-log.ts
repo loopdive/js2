@@ -57,6 +57,19 @@ export function Math_exp(x: number): number {
 }
 `;
 
+/** How each logarithm starts: its special values, then x = 2^k * v with v no subnormal. */
+export const LOG_REDUCTION = `  if (x !== x) return x;
+  let k: number = 0;
+  let v: number = x;
+  if (x < 2.2250738585072014e-308) {
+    if (x === 0) return -1 / 0;
+    if (x < 0) return 0 / 0;
+    k = -54;
+    v = x * 18014398509481984;
+  }
+  if (v > 1.7976931348623157e308) return v;
+`;
+
 /**
  * log(x) = k*ln2 + log(1+f) with x = 2^k * (1+f), sqrt(2)/2 < 1+f < sqrt(2),
  * and log(1+f) = f - s*(f - R) where s = f/(2+f) and R is a degree-14 Remez
@@ -70,17 +83,7 @@ export function Math_exp(x: number): number {
  */
 const LOG_SOURCE = `
 export function Math_log(x: number): number {
-  if (x !== x) return x;
-  let k: number = 0;
-  let v: number = x;
-  if (x < 2.2250738585072014e-308) {
-    if (x === 0) return -1 / 0;
-    if (x < 0) return 0 / 0;
-    k = -54;
-    v = x * 18014398509481984;
-  }
-  if (v > 1.7976931348623157e308) return v;
-  let hx: number = __f64_hi(v);
+${LOG_REDUCTION}  let hx: number = __f64_hi(v);
   let e: number = Math.floor(hx * 9.5367431640625e-7);
   hx = hx - e * 0x100000;
   let i: number = hx >= 0x6a09c ? 1 : 0;
