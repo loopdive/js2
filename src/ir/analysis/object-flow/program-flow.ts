@@ -4,8 +4,11 @@
 // `evaluation.ts` walks the code and reports each value here.
 import type { ts } from "../../../ts-api.js";
 import { BuiltIns, type Machine, PROTOTYPE_OWNERS } from "./built-ins.js";
+import { isNameOfTheProgram } from "./built-ins/engine.js";
 import { PROMISE } from "./built-ins/calls.js";
-import { Functions } from "./functions.js";
+import { Copies, type Copy, PerCopy, runsWith } from "./copies.js";
+import { type Activation, Functions } from "./functions.js";
+import { InstanceUses } from "./instance-uses.js";
 import {
   isPrimitive,
   join,
@@ -22,13 +25,12 @@ import {
   type Type,
   UNDEFINED,
 } from "./known.js";
+import { Cell, Growth } from "./cell.js";
 import {
   AbstractObject,
   ANY,
   type Arguments,
   argumentsFrom,
-  Cell,
-  Growth,
   INDEX,
   isIndexName,
   type Key,
@@ -36,6 +38,8 @@ import {
   SYMBOL,
 } from "./objects.js";
 import { Outside } from "./outside.js";
+import type { FunctionNode } from "./source-index.js";
+import { certainStore, type Time } from "./start-order.js";
 
 /** Methods that operators and built-ins call without the file spelling it. */
 const CALLED_UNSEEN: ReadonlySet<Key> = new Set([
@@ -47,6 +51,12 @@ const CALLED_UNSEEN: ReadonlySet<Key> = new Set([
   "exec",
   SYMBOL,
 ]);
+
+/** Of these, the ones that only run where the program converts an object that has them, which `uses` notes. */
+const MAKES_PRIMITIVE = ["toString", "toLocaleString", "valueOf"] as const;
+
+/** Objects that the evaluation of their node creates. An instance has the node of its constructor, which makes many. */
+const MADE_BY_ITS_NODE: ReadonlySet<string> = new Set(["function", "prototype", "literal"]);
 
 const CONTAINERS = ["Array", "Map", "Set", "WeakMap", "WeakSet"] as const;
 
@@ -66,13 +76,29 @@ export class ProgramFlow implements Machine {
   readonly functions = new Functions(this);
   readonly outside: Outside;
   readonly thrown = new Cell(this.growth);
-  readonly #cells = new Map<ts.Node, Map<string, Cell>>();
-  readonly #objects = new Map<ts.Node | string, Map<string, AbstractObject>>();
+  readonly uses = new InstanceUses();
+  readonly #cells = new PerCopy<Cell>();
+  readonly #objects = new PerCopy<AbstractObject>();
+  readonly #copies: Copies;
+  /** The copy whose code is walked. */
+  copy?: Copy;
+  /** The code being walked: the function that runs, none at the top, and the last expression. */
+  running?: Activation;
+  node: ts.Node;
+  #time?: Time;
+  /** The call that is being made, where it runs its function once. */
+  #site?: ts.Node;
 
   constructor(
     private readonly source: ts.SourceFile,
     keysAt: BuiltIns["keysAt"],
+    /** What the code walked so far gave an expression. */
+    readonly valueAt: (node: ts.Expression) => Known,
+    /** No other code asks the built-ins for what the file stores in them. */
+    readonly isWholeProgram: boolean,
   ) {
+    this.#copies = new Copies(source);
+    this.node = source;
     this.outside = new Outside(this, source);
     this.builtIns = new BuiltIns(this, source, keysAt);
   }
@@ -80,27 +106,97 @@ export class ProgramFlow implements Machine {
   cell = (): Cell => new Cell(this.growth);
 
   cellAt(at: ts.Node, role: string): Cell {
-    if (!this.#cells.has(at)) this.#cells.set(at, new Map());
-    const roles = this.#cells.get(at)!;
-    if (!roles.has(role)) roles.set(role, this.cell());
-    return roles.get(role)!;
+    return this.#cells.get(at, role, this.copy, this.cell);
   }
 
   objectAt(at: ts.Node | string, role: string, shape: Shape): AbstractObject {
-    if (!this.#objects.has(at)) this.#objects.set(at, new Map());
-    const roles = this.#objects.get(at)!;
-    if (!roles.has(role)) roles.set(role, new AbstractObject(at, shape, this.growth));
-    const object = roles.get(role)!;
+    const copy = typeof at === "string" ? undefined : this.copy;
+    const make = (): AbstractObject => {
+      const isMadeOnce = typeof at !== "string" && MADE_BY_ITS_NODE.has(role) && runsWith(at) === copy?.fn;
+      return new AbstractObject(at, shape, this.growth, this.now, copy, isMadeOnce);
+    };
+    const object = this.#objects.get(at, role, copy, make);
     if (shape.prototype) object.prototypes.add(objectPart(shape.prototype));
     return object;
   }
 
   madeAt(at: ts.Node | string, role: string): AbstractObject | undefined {
-    return this.#objects.get(at)?.get(role);
+    return this.#objects.find(at, role, this.copy);
   }
 
-  *objects(): Iterable<AbstractObject> {
-    for (const roles of this.#objects.values()) yield* roles.values();
+  /** The object of the role that belongs to `other`, as its prototype does to a function. */
+  madeWith({ at, copy }: AbstractObject, role: string): AbstractObject | undefined {
+    return this.#objects.find(at, role, copy);
+  }
+
+  allMadeAt(at: ts.Node, role: string): AbstractObject[] {
+    return this.#objects.all(at, role);
+  }
+
+  objects(): Iterable<AbstractObject> {
+    return this.#objects.values();
+  }
+
+  // ── Order ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /** When the code that is walked runs, at the earliest. */
+  readonly now = (): Time => {
+    if (this.#time) return this.#time;
+    const { running, node } = this;
+    if (!running) return { node };
+    return this.#isOwnCopy(running) ? { node, copy: running.copy } : running.first;
+  };
+
+  #isOwnCopy({ copy }: Activation): boolean {
+    return copy !== undefined && this.functions.activation(copy.fn) === this.running;
+  }
+
+  /** Runs what happens at `time`, whatever code is walked. */
+  at<T>(time: Time, run: () => T): T {
+    const outer = this.#time;
+    this.#time = time;
+    const result = run();
+    this.#time = outer;
+    return result;
+  }
+
+  /** Where code outside the file gets the exports: after a whole program has started. */
+  exported(value: Known): void {
+    this.at(this.isWholeProgram ? "end" : "start", () => this.outside.handOut(value));
+  }
+
+  // ── Copies ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /** Runs the code of a function that `around` defines, in a copy of its own where the call allows it. */
+  inCopy<T>(fn: FunctionNode, around: Copy | undefined, run: () => T): T {
+    const own = this.#site && this.#copies.at(this.#site, this.copy, fn, around);
+    return this.within(own ?? around, run);
+  }
+
+  within<T>(copy: Copy | undefined, run: () => T): T {
+    const outer = this.copy;
+    this.copy = copy;
+    const result = this.#calledFrom(undefined, run);
+    this.copy = outer;
+    return result;
+  }
+
+  /** The code at `site` runs what it calls once each time. */
+  once<T>(site: ts.Node, run: () => T): T {
+    return this.#calledFrom(site, run);
+  }
+
+  /** What `run` calls may run more often than the code around it. */
+  repeated<T>(run: () => T): T {
+    return this.#calledFrom(undefined, run);
+  }
+
+  #calledFrom<T>(site: ts.Node | undefined, run: () => T): T {
+    const outer = this.#site;
+    this.#site = site;
+    const result = run();
+    this.#site = outer;
+    return result;
   }
 
   // ── Properties ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -126,7 +222,8 @@ export class ProgramFlow implements Machine {
         found.add(this.#above(type, at));
         continue;
       }
-      const run = (getter: Known): Known => this.call(getter, self ?? only(type), { listed: [] }, at);
+      const run = (getter: Known): Known =>
+        this.repeated(() => this.call(getter, self ?? only(type), { listed: [] }, at));
       if (typeof type !== "string") type.read(key, run, found, absent);
       else if (!isPrimitive(type)) found.add(open("property of an object that the file does not create", at));
       else if (type === "string" && key === "length") found.add(NUMBER);
@@ -147,15 +244,36 @@ export class ProgramFlow implements Machine {
     return owner ? this.builtIns.prototype(owner) : open("prototype of an object that the file does not create", at);
   }
 
-  store(into: Known, key: Key, value: Known): void {
+  /** Whether something can call what is stored under `key` without the file spelling it. */
+  #isCalledUnseen(key: Key): boolean {
+    return CALLED_UNSEEN.has(key) && !(this.isWholeProgram && MAKES_PRIMITIVE.some((name) => name === key));
+  }
+
+  /** The methods that run where the program makes a primitive value of an object. */
+  primitiveMethods(): Known {
+    const converted = [...this.uses.objects()].map((object) => only(object));
+    return join(...converted.flatMap((of) => MAKES_PRIMITIVE.map((key) => this.stored(of, key, this.source))));
+  }
+
+  /** `target` is the access that an assignment stores in. */
+  store(into: Known, key: Key, value: Known, target?: ts.Node): void {
     if (into.open) this.outside.handOut(value);
-    if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value);
+    const isCalledUnseen = this.#isCalledUnseen(key);
+    if (isCalledUnseen) this.outside.callUnseen(value);
+    const isOne = into.types.size === 1 && !into.open;
+    const moment = isOne && target ? certainStore(target, this.running?.copy) : undefined;
     for (const object of this.outside.changed(into)) {
       const self = into.types.has(object) ? only(object) : openPart(into);
       if (key === "__proto__") object.prototypes.add(objectPart(value));
-      else object.store(key, value, (setter) => this.call(setter, self, { listed: [value] }, this.source));
-      if (CALLED_UNSEEN.has(key)) this.outside.touch(self);
-      if (object.isBuiltIn) this.outside.handOut(value, this.outside.anything);
+      else
+        object.store(key, value, (setter) => this.call(setter, self, { listed: [value] }, this.source), {
+          target,
+          copy: this.copy,
+          moment: object.isMadeOnce ? moment : undefined,
+        });
+      if (isCalledUnseen) this.outside.touch(self);
+      if (object.isBuiltIn && !(this.isWholeProgram && isNameOfTheProgram(key)))
+        this.outside.handOut(value, this.outside.anything);
     }
   }
 
@@ -165,6 +283,7 @@ export class ProgramFlow implements Machine {
 
   /** What `for (… of value)` and a spread give; `await` and `yield*` ask more of the iterator. */
   iterate(value: Known, at: ts.Node, { isAwaited, delegate }: Iteration = {}): Known {
+    this.uses.add(value, "read as a whole");
     // An async generator awaits what `yield*` gets, and another does not.
     const awaited = (step: Known): Known =>
       isAwaited || delegate ? join(this.settled(step, at), delegate ? step : NONE) : step;
@@ -249,6 +368,7 @@ export class ProgramFlow implements Machine {
   }
 
   settled(value: Known, at: ts.Node): Known {
+    this.uses.add(value, "awaited");
     const values = [...value.types].map((type): Known => {
       if (typeof type === "string") return isPrimitive(type) ? only(type) : open("awaited value", at);
       const then = this.read(only(type), "then", at);

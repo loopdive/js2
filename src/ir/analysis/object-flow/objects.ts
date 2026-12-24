@@ -2,33 +2,11 @@
 //
 // (#8869) The objects a file creates, one for each place that creates them, and what is stored in their properties.
 import type { ts } from "../../../ts-api.js";
+import { Cell, type Growth } from "./cell.js";
+import type { Copy } from "./copies.js";
+import { Property, type StoreAt } from "./property.js";
+import type { Time } from "./start-order.js";
 import { join, type Known, NONE, objectsOf, type Open, openPart, type Type, UNDEFINED } from "./known.js";
-
-/** Counts every value that arrives at a place it had not reached: the analysis is done when a round adds none. */
-export class Growth {
-  count = 0;
-}
-
-/** An open value can be any object that code outside the file has, so it does not list them. */
-const isListed = (type: Type): boolean => typeof type === "string" || !type.isHandedOut;
-
-/** A place that holds values. What it can hold only grows. */
-export class Cell implements Known {
-  readonly types = new Set<Type>();
-  open?: Open;
-  constructor(private readonly growth = new Growth()) {}
-
-  add(value: Known): void {
-    if (!this.open && value.open) {
-      this.open = value.open;
-      this.growth.count++;
-      for (const type of this.types) if (!isListed(type)) this.types.delete(type);
-    }
-    const before = this.types.size;
-    for (const type of value.types) if (!this.open || isListed(type)) this.types.add(type);
-    this.growth.count += this.types.size - before;
-  }
-}
 
 /** A property the file names, or one it does not: an array index, or any key at all. */
 export type Key = string | typeof INDEX | typeof ANY;
@@ -91,7 +69,7 @@ export interface Shape {
 }
 
 export class AbstractObject {
-  readonly #properties = new Map<string, Cell>();
+  readonly #properties = new Map<string, Property>();
   readonly #accessors: Record<Accessor, Map<string, Cell>> = { get: new Map(), set: new Map() };
   /** Values stored under an index, and under a key the file does not spell. */
   readonly elements: Cell;
@@ -100,6 +78,8 @@ export class AbstractObject {
   readonly #iterated: Cell;
   /** Properties that every such object has before anything can read them. */
   readonly #always = new Set<string>();
+  /** No call of its constructor is known to end. Undefined for an object without one. */
+  #isUnfinished?: boolean;
   readonly #removed = new Set<Key>();
   /** Stands for every object that code outside the file has, once this is one of them. */
   #anyHandedOut?: AbstractObject;
@@ -109,6 +89,12 @@ export class AbstractObject {
     readonly at: ts.Node | string,
     private readonly shape: Shape,
     private readonly growth: Growth,
+    /** When the code that is walked runs. */
+    private readonly now: () => Time,
+    /** The copy of the code around it that creates it. */
+    readonly copy?: Copy,
+    /** It is one object, and not all that a place makes one after the other. */
+    readonly isMadeOnce = false,
   ) {
     this.elements = new Cell(growth);
     this.#others = new Cell(growth);
@@ -142,10 +128,15 @@ export class AbstractObject {
     return this.#anyHandedOut ? join(this.#iterated, this.#anyHandedOut.iterated) : this.#iterated;
   }
 
-  store(key: Key, value: Known, run: Run): void {
+  store(key: Key, value: Known, run: Run, at: StoreAt = {}): void {
     // An index past the end leaves a hole.
     if (this.isIterable && (isIndex(key) || key === "length")) this.#iterated.add(UNDEFINED);
-    this.#cellFor(key).add(value);
+    if (key === INDEX) this.elements.add(value);
+    else if (key === ANY) this.#others.add(value);
+    else {
+      if (!this.#properties.has(key)) this.#properties.set(key, new Property(this.growth));
+      this.#properties.get(key)!.add(value, at);
+    }
     for (const each of this.chain()) for (const setter of each.#found(each.#accessors.set, key)) run(setter);
   }
 
@@ -157,6 +148,20 @@ export class AbstractObject {
   /** The property is there from the start, so a read does not give undefined. */
   always(name: string): void {
     this.#always.add(name);
+  }
+
+  /** `always` for what its constructor stores first in each call, undefined where no call is known to end yet. */
+  startWith(names: ReadonlySet<string> | undefined): void {
+    if (!names) {
+      this.#isUnfinished ??= true;
+      return;
+    }
+    const isFirst = this.#isUnfinished !== false;
+    this.#isUnfinished = false;
+    if (isFirst) for (const name of names) this.#always.add(name);
+    const less = [...this.#always].filter((name) => !names.has(name));
+    for (const name of less) this.#always.delete(name);
+    if (isFirst || less.length > 0) this.growth.count++;
   }
 
   remove(key: Key): void {
@@ -175,8 +180,14 @@ export class AbstractObject {
     return this.#anyHandedOut !== undefined;
   }
 
-  #isAlways(name: string): boolean {
-    if (!this.#always.has(name) || this.isRemoved(name) || this.#anyHandedOut?.isRemoved(name)) return false;
+  /** Every such object has the property before anything can read it. */
+  isAlways(name: string): boolean {
+    return this.#always.has(name) && this.#isLeftAlone(name);
+  }
+
+  /** Nothing takes the property away, and no accessor stands in its place. */
+  #isLeftAlone(name: string): boolean {
+    if (this.isRemoved(name) || this.#anyHandedOut?.isRemoved(name)) return false;
     // A store runs an inherited accessor instead of creating the property.
     return ![...this.chain()].some((above) => above !== this && above.#hasAccessor(name));
   }
@@ -194,7 +205,9 @@ export class AbstractObject {
   read(key: Key, run: Run, found: Cell, absent = UNDEFINED, seen = new Set<AbstractObject>()): void {
     if (seen.has(this)) return;
     seen.add(this);
-    for (const cell of this.#found(this.#properties, key)) found.add(cell);
+    const property = typeof key === "string" ? this.#properties.get(key)?.at(this.now()) : undefined;
+    if (property) found.add(property.value);
+    else for (const { all } of this.#found(this.#properties, key)) found.add(all);
     const [getters, setters] = [this.#found(this.#accessors.get, key), this.#found(this.#accessors.set, key)];
     for (const getter of getters) found.add(run(getter));
     if (setters.length > getters.length) found.add(UNDEFINED);
@@ -202,15 +215,16 @@ export class AbstractObject {
     if (isIndex(key)) found.add(this.elements);
     if (key === ANY && this.shape.unspelled) found.add(this.shape.unspelled);
     this.#anyHandedOut?.read(key, run, found, NONE, seen);
-    if (typeof key === "string" && this.#isAlways(key)) return;
+    if (typeof key === "string" && (property?.isThere ? this.#isLeftAlone(key) : this.isAlways(key))) return;
     const inherent = typeof key === "string" ? this.shape.inherent?.(key) : undefined;
     if (inherent) {
       found.add(inherent);
       return;
     }
-    for (const prototype of objectsOf(this.prototypes)) prototype.read(key, run, found, absent, seen);
+    const missing = this.#isUnfinished ? NONE : absent;
+    for (const prototype of objectsOf(this.prototypes)) prototype.read(key, run, found, missing, seen);
     found.add(openPart(this.prototypes));
-    found.add(absent);
+    found.add(missing);
   }
 
   /** The object and those it inherits from. */
@@ -228,7 +242,21 @@ export class AbstractObject {
 
   /** All that is stored in its properties. */
   held(): Known {
-    return join(...this.#properties.values(), ...this.#accessors.get.values(), this.#others, this.elements);
+    return join(...this.#stored(), ...this.#accessors.get.values(), this.#others, this.elements);
+  }
+
+  /** What is stored under each name that the file spells. */
+  own(): ReadonlyMap<string, Known> {
+    return new Map([...this.#properties].map(([name, { all }]) => [name, all]));
+  }
+
+  /** Code stores something under a key that the file does not spell, or takes a property away. */
+  get isOpenEnded(): boolean {
+    return [this.#others, this.elements].some(({ types, open }) => types.size > 0 || open) || this.#removed.size > 0;
+  }
+
+  get hasAccessors(): boolean {
+    return this.#accessors.get.size + this.#accessors.set.size > 0;
   }
 
   /** The names of the properties the file stores, or undefined where it does not spell them all. */
@@ -241,17 +269,14 @@ export class AbstractObject {
       : undefined;
   }
 
-  #cellFor(key: Key): Cell {
-    if (key === INDEX) return this.elements;
-    return key === ANY ? this.#others : this.#cellIn(this.#properties, key);
-  }
+  #stored = (): Known[] => [...this.#properties.values()].map(({ all }) => all);
 
   #cellIn(cells: Map<string, Cell>, name: string): Cell {
     if (!cells.has(name)) cells.set(name, new Cell(this.growth));
     return cells.get(name)!;
   }
 
-  #found(cells: ReadonlyMap<string, Cell>, key: Key): Cell[] {
+  #found<T>(cells: ReadonlyMap<string, T>, key: Key): T[] {
     if (typeof key === "string") {
       return [cells.get(key), cells.get("")].filter((cell) => cell !== undefined);
     }

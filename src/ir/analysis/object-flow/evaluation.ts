@@ -16,10 +16,14 @@ import {
   only,
   open,
   STRING,
-  type Type,
   UNDEFINED,
 } from "./known.js";
-import { type AbstractObject, ANY, type Arguments, Cell, INDEX, type Key, SYMBOL } from "./objects.js";
+import { Cell } from "./cell.js";
+import { type Access, keysOfType, spelledKey, textOfConstant } from "./keys.js";
+import { useOperands } from "./operand-uses.js";
+import { type AbstractObject, ANY, type Arguments, type Key } from "./objects.js";
+import type { BuiltIns } from "./built-ins.js";
+import { exactNumber } from "./int32-values.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
@@ -27,7 +31,7 @@ import { isTruth, shortCircuitOperator } from "./operators.js";
 import type { Names } from "./names.js";
 import type { Activation } from "./functions.js";
 import { ProgramFlow } from "./program-flow.js";
-import { isBinding, isFunction } from "./source-index.js";
+import { type FunctionNode, isBinding, isFunction } from "./source-index.js";
 
 /** The code being walked. */
 export interface Place {
@@ -39,8 +43,6 @@ export interface Place {
   /** The object whose prototype `super` means. */
   readonly home?: AbstractObject;
 }
-
-type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
 /** A property access: the object, the keys it can spell, and what it gives. */
 interface Reached {
@@ -67,11 +69,11 @@ export class Evaluation {
     /** Narrows what flows to `node` to what the compiler proves. */
     private readonly refine: (node: ts.Node, value: Known) => Known,
     names: (flow: ProgramFlow) => Names,
+    isWholeProgram: boolean,
   ) {
-    this.flow = new ProgramFlow(source, (at, index, value) => {
-      const spelled = (at as Partial<ts.CallExpression>).arguments?.[index];
-      return this.#keys(spelled, value);
-    });
+    const keysAt: BuiltIns["keysAt"] = (at, index, value) =>
+      this.#keys((at as Partial<ts.CallExpression>).arguments?.[index], value);
+    this.flow = new ProgramFlow(source, keysAt, (node) => this.valueOf(node), isWholeProgram);
     this.names = names(this.flow);
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);
@@ -84,11 +86,10 @@ export class Evaluation {
   }
 
   /** One round over all code that is reached so far. */
-  round(functions: readonly ts.Node[]): void {
+  round(functions: readonly FunctionNode[]): void {
     this.place = {};
     ts.forEachChild(this.source, this.statements.statement);
-    for (const fn of functions)
-      if (isFunction(fn) && this.flow.functions.activation(fn).isReached) this.definitions.body(fn);
+    for (const fn of functions) this.definitions.body(fn);
   }
 
   within<T>(place: Place, walk: () => T): T {
@@ -111,7 +112,9 @@ export class Evaluation {
 
   /** The keys an expression can spell: none while no value reaches it. */
   keysOf(node: ts.Expression): readonly Key[] {
-    return this.#keys(node, this.expression(node));
+    const value = this.expression(node);
+    this.flow.uses.convert(value);
+    return this.#keys(node, value);
   }
 
   #keys(spelled: ts.Expression | undefined, { types, open: unknown }: Known): readonly Key[] {
@@ -132,6 +135,7 @@ export class Evaluation {
 
   expression(outer: ts.Expression): Known {
     const node = skipOuterExpressions(outer);
+    this.flow.node = node;
     return this.#record(node, this.#evaluate(node));
   }
 
@@ -154,15 +158,17 @@ export class Evaluation {
     if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) return this.#unary(node);
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) return this.#access(node).value;
     if (ts.isCallExpression(node)) return this.#call(node);
-    if (ts.isNewExpression(node))
-      return this.flow.construct(this.expression(node.expression), this.#arguments(node.arguments), node);
+    if (ts.isNewExpression(node)) {
+      const [callee, args] = [this.expression(node.expression), this.#arguments(node.arguments)];
+      return this.flow.once(node, () => this.flow.construct(callee, args, node));
+    }
     if (ts.isObjectLiteralExpression(node)) return this.#objectLiteral(node);
     if (ts.isArrayLiteralExpression(node)) {
       const { listed, more } = this.#arguments(node.elements);
       return this.flow.builtIns.array(node, ...listed, more ?? NONE);
     }
     if (ts.isTemplateExpression(node)) {
-      for (const { expression } of node.templateSpans) this.expression(expression);
+      for (const { expression } of node.templateSpans) this.flow.uses.convert(this.expression(expression));
       return STRING;
     }
     if (ts.isTaggedTemplateExpression(node)) return this.#taggedTemplate(node);
@@ -177,7 +183,7 @@ export class Evaluation {
       return UNDEFINED;
     }
     if (ts.isDeleteExpression(node)) return this.#delete(node);
-    if (ts.isNumericLiteral(node)) return NUMBER;
+    if (ts.isNumericLiteral(node)) return exactNumber(node, NUMBER);
     if (ts.isBigIntLiteral(node)) return only("bigint");
     if (ts.isStringLiteralLike(node)) return STRING;
     if (ts.isRegularExpressionLiteral(node))
@@ -219,7 +225,7 @@ export class Evaluation {
   #identifier(node: ts.Identifier): Known {
     const symbol = this.symbolOf(node);
     if (symbol && this.isOwn(symbol)) {
-      const value = this.names.read(symbol, node);
+      const value = exactNumber(node, this.names.read(symbol, node));
       // A default value of a parameter means the object, also where the body declares the name.
       return node.text === "arguments" && this.place.own ? join(value, only(this.place.own.all)) : value;
     }
@@ -253,12 +259,17 @@ export class Evaluation {
       return BOOLEAN;
     }
     const [a, b] = [this.expression(left), this.expression(right)];
+    useOperands(this.flow.uses, kind, a, b);
     if (kind === ts.SyntaxKind.CommaToken) return b;
     if (kind === ts.SyntaxKind.InstanceOfKeyword) this.read(b, ["prototype"], node);
     if (isTruth(node)) return BOOLEAN;
     const shortCircuit = shortCircuitOperator(node);
     const isPlus = kind === ts.SyntaxKind.PlusToken || kind === ts.SyntaxKind.PlusEqualsToken;
-    const value = shortCircuit ? logical(shortCircuit, a, b) : isPlus ? add(a, b) : arithmetic(a, b);
+    const value = shortCircuit
+      ? logical(shortCircuit, a, b)
+      : isPlus
+        ? exactNumber(node, add(a, b))
+        : exactNumber(node, arithmetic(a, b));
     if (kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment)
       this.stores.assign(left, shortCircuit ? b : value);
     return value;
@@ -267,8 +278,9 @@ export class Evaluation {
   #unary(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): Known {
     const value = this.expression(node.operand);
     if (node.operator === ts.SyntaxKind.ExclamationToken) return BOOLEAN;
+    this.flow.uses.convert(value);
     if (node.operator === ts.SyntaxKind.PlusToken) return NUMBER;
-    const result = numeric(value);
+    const result = exactNumber(node, numeric(value));
     const isStore = node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken;
     if (isStore) this.stores.assign(node.operand, result);
     return result;
@@ -277,15 +289,20 @@ export class Evaluation {
   #access(node: Access): Reached {
     const isSuper = node.expression.kind === ts.SyntaxKind.SuperKeyword;
     const self = isSuper ? this.self(node) : this.expression(node.expression);
-    const keys = this.#accessKeys(node);
+    const keys = this.accessKeys(node, self);
     const value = isSuper
       ? this.read(this.place.home?.prototypes ?? NONE, keys, node, self)
       : this.read(self, keys, node);
     return { self, keys, isSuper, value: ts.isOptionalChain(node) ? join(value, UNDEFINED) : value };
   }
 
-  readonly #accessKeys = (node: Access): readonly Key[] =>
-    ts.isPropertyAccessExpression(node) ? [node.name.text] : this.keysOf(node.argumentExpression);
+  /** The keys that `node` can spell of `self`. */
+  accessKeys(node: Access, self: Known): readonly Key[] {
+    const key = spelledKey(node);
+    if (key === undefined) this.flow.uses.add(self, "computed key", node.getText());
+    if (key === "__proto__") this.flow.uses.add(self, "changed prototype");
+    return ts.isElementAccessExpression(node) ? this.keysOf(node.argumentExpression) : [node.name.text];
+  }
 
   read(of: Known, keys: readonly Key[], at: ts.Node, self?: Known): Known {
     return join(...keys.map((key) => this.flow.read(of, key, at, self)));
@@ -306,12 +323,17 @@ export class Evaluation {
 
   #invoke(callee: ts.Expression, args: Arguments, at: ts.Node): Known {
     const node = skipOuterExpressions(callee);
-    if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node))
-      return this.flow.call(this.expression(node), UNDEFINED, args, at);
+    if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) {
+      const value = this.expression(node);
+      return this.flow.once(at, () => this.flow.call(value, UNDEFINED, args, at));
+    }
     const { self, keys, isSuper, value } = this.#access(node);
     this.#record(node, value);
-    if (isSuper) return this.flow.call(value, self, args, at);
-    return join(...keys.map((key) => this.flow.callMethod(self, key, args, at)));
+    return this.flow.once(at, () =>
+      isSuper
+        ? this.flow.call(value, self, args, at)
+        : join(...keys.map((key) => this.flow.callMethod(self, key, args, at))),
+    );
   }
 
   #arguments(nodes: readonly ts.Expression[] = []): Arguments {
@@ -352,37 +374,16 @@ export class Evaluation {
 
   #delete({ expression }: ts.DeleteExpression): Known {
     const node = skipOuterExpressions(expression);
-    if (ts.isPropertyAccessExpression(node)) this.flow.remove(this.expression(node.expression), node.name.text);
-    else if (ts.isElementAccessExpression(node)) {
+    if (ts.isPropertyAccessExpression(node)) {
       const object = this.expression(node.expression);
+      this.flow.uses.add(object, "deleted property", node.name.text);
+      this.flow.remove(object, node.name.text);
+    } else if (ts.isElementAccessExpression(node)) {
+      const object = this.expression(node.expression);
+      this.flow.uses.add(object, "deleted property");
       for (const key of this.keysOf(node.argumentExpression)) this.flow.remove(object, key);
     } else this.expression(node);
     return BOOLEAN;
-  }
-}
-
-/** The text of `const NAME = "text"`. */
-function textOfConstant({ valueDeclaration: declaration }: ts.Symbol): string | undefined {
-  if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return undefined;
-  const { initializer, parent } = declaration;
-  const isConstant = (parent.flags & ts.NodeFlags.Const) !== 0;
-  return isConstant && initializer && ts.isStringLiteralLike(initializer) ? initializer.text : undefined;
-}
-
-/** What a value of `type` spells as a key. */
-function keysOfType(type: Type): readonly Key[] {
-  switch (type) {
-    case "number":
-      return [INDEX];
-    case "symbol":
-      return [SYMBOL];
-    case "undefined":
-    case "null":
-      return [type];
-    case "boolean":
-      return ["true", "false"];
-    default:
-      return [ANY];
   }
 }
 

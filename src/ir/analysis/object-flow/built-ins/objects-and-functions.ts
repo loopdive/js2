@@ -121,8 +121,13 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
     const more = machine.elements(argument(args, 2), at);
     return machine.call(argument(args, 0), argument(args, 1), { listed: [], more }, at);
   },
-  "Reflect.construct": ({ args, at, in: { machine } }) =>
-    machine.construct(argument(args, 0), { listed: [], more: machine.elements(argument(args, 1), at) }, at),
+  "Reflect.construct": ({ args, at, in: { machine } }) => {
+    const more = machine.elements(argument(args, 1), at);
+    const made = machine.construct(argument(args, 0), { listed: [], more }, at);
+    // It may get the prototype of the third argument.
+    machine.uses.add(made, "constructed indirectly");
+    return made;
+  },
   "Reflect.defineProperty": defineOne(() => BOOLEAN),
   "Reflect.deleteProperty": (call) => {
     forKeys(call, (key) => call.in.machine.remove(first(call), key));

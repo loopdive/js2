@@ -3,6 +3,7 @@
 // (#8869) The functions and classes of a file as objects, and what reaches each of them over all its calls.
 import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { ts } from "../../../ts-api.js";
+import { type Copy, copyOf, PerCopy } from "./copies.js";
 import { fieldsFromTheStart, type Start } from "./constructor-fields.js";
 import {
   isPrimitive,
@@ -17,13 +18,18 @@ import {
   open,
   STRING,
 } from "./known.js";
-import { type AbstractObject, argument, type Arguments, argumentsFrom, type Cell, type Shape } from "./objects.js";
+import { type Cell } from "./cell.js";
+import { type AbstractObject, argument, type Arguments, argumentsFrom, type Shape } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { type FunctionNode, hasModifier } from "./source-index.js";
+import { earlierOf, type Time } from "./start-order.js";
 
 /** What reaches one function, over all its calls. */
 export interface Activation {
+  readonly copy?: Copy;
   isReached: boolean;
+  /** When it runs for the first time. */
+  first: Time;
   readonly self: Cell;
   readonly parameters: readonly Cell[];
   readonly all: AbstractObject;
@@ -33,16 +39,26 @@ export interface Activation {
 }
 
 export class Functions {
-  readonly #activations = new Map<ts.Node, Activation>();
+  readonly #activations = new PerCopy<Activation>();
 
   constructor(private readonly flow: ProgramFlow) {}
 
+  /** In the copy that is walked. */
   activation(fn: ts.Node): Activation {
-    const known = this.#activations.get(fn);
-    if (known) return known;
+    return this.#activations.get(fn, "activation", this.flow.copy, () => this.#newActivation(fn));
+  }
+
+  /** The copies that something calls. */
+  reached(fn: ts.Node): Activation[] {
+    return this.#activations.all(fn, "activation").filter(({ isReached }) => isReached);
+  }
+
+  #newActivation(fn: ts.Node): Activation {
     const parameters = ts.isFunctionLike(fn) ? fn.parameters : [];
-    const made: Activation = {
+    return {
+      copy: this.flow.copy,
       isReached: false,
+      first: "end",
       self: this.flow.cell(),
       parameters: parameters.map(this.flow.cell),
       all: this.flow.objectAt(fn, "arguments", {
@@ -55,15 +71,15 @@ export class Functions {
       yielded: this.flow.cell(),
       sent: this.flow.cell(),
     };
-    this.#activations.set(fn, made);
-    return made;
   }
 
   /** `fn` runs with these values. */
   enter(fn: ts.Node, self: Known, { listed, more }: Arguments): Activation {
     const activation = this.activation(fn);
-    if (!activation.isReached) this.flow.growth.count++;
+    const first = earlierOf(activation.first, this.flow.now());
+    if (!activation.isReached || first !== activation.first) this.flow.growth.count++;
     activation.isReached = true;
+    activation.first = first;
     activation.self.add(self);
     activation.parameters.forEach((cell, index) => {
       const isRest = ts.isFunctionLike(fn) && fn.parameters[index]!.dotDotDotToken;
@@ -87,7 +103,7 @@ export class Functions {
     const isAsync = hasModifier(fn, ts.ModifierFlags.Async);
     if (fn.asteriskToken)
       return this.flow.builtIns.iterator(fn, join(yielded, result), {
-        prototype: only(this.#generatorPrototype(fn, isAsync)),
+        prototype: only(this.flow.within(copyOf(fn, this.flow.copy), () => this.#generatorPrototype(fn, isAsync))),
         sent,
         isAsync,
       });
@@ -98,10 +114,13 @@ export class Functions {
   functionObject(fn: FunctionNode, name: string): AbstractObject {
     const kind = `${hasModifier(fn, ts.ModifierFlags.Async) ? "Async" : ""}${fn.asteriskToken ? "Generator" : ""}Function`;
     const isConstructor = kind === "Function" && (ts.isFunctionExpression(fn) || ts.isFunctionDeclaration(fn));
-    const call = (self: Known, args: Arguments): Known => this.#run(fn, self, args);
+    const { copy } = this.flow;
+    const call = (self: Known, args: Arguments): Known => this.flow.inCopy(fn, copy, () => this.#run(fn, self, args));
     const create = (): AbstractObject => {
       const { parameters, body } = fn as ts.FunctionDeclaration;
-      return this.#instance(fn, name, this.functionObject(fn, name), { parameters, body });
+      return this.flow.within(copy, () =>
+        this.#instance(fn, name, this.functionObject(fn, name), { parameters, body }),
+      );
     };
     const object = this.flow.objectAt(fn, "function", {
       ...this.#functionShape,
@@ -118,12 +137,14 @@ export class Functions {
     const own = node.members.find(
       (member): member is ts.ConstructorDeclaration => ts.isConstructorDeclaration(member) && member.body !== undefined,
     );
-    const construct = (self: Known, args: Arguments, at: ts.Node): Known => {
-      this.enter(node, self, { listed: [] });
-      if (!parent) return own ? this.#run(own, self, args) : NONE;
-      const made = own ? this.#run(own, self, args) : this.constructParent(node, self, args, at);
-      return join(made, this.activation(node).result);
-    };
+    const { copy } = this.flow;
+    const construct = (self: Known, args: Arguments, at: ts.Node): Known =>
+      this.flow.within(copy, () => {
+        this.enter(node, self, { listed: [] });
+        if (!parent) return own ? this.#run(own, self, args) : NONE;
+        const made = own ? this.#run(own, self, args) : this.constructParent(node, self, args, at);
+        return join(made, this.activation(node).result);
+      });
     const shape = this.#functionShape;
     const object: AbstractObject = this.flow.objectAt(node, "function", {
       ...shape,
@@ -137,7 +158,9 @@ export class Functions {
             (member): member is ts.PropertyDeclaration =>
               ts.isPropertyDeclaration(member) && !hasModifier(member, ts.ModifierFlags.Static),
           );
-          return this.#instance(node, name, object, parent ? {} : { fields, parameters, body });
+          return this.flow.within(copy, () =>
+            this.#instance(node, name, object, parent ? {} : { fields, parameters, body }),
+          );
         },
         isClass: true,
       },
@@ -178,7 +201,7 @@ export class Functions {
 
   #givePrototype(node: ts.Node, object: AbstractObject, above?: Known): void {
     const prototype = this.#plainPrototype(node, above);
-    object.store("prototype", only(prototype), () => NONE);
+    object.store("prototype", only(prototype), () => NONE, { isFirst: true });
     object.always("prototype");
     prototype.store("constructor", only(object), () => NONE);
     prototype.always("constructor");
@@ -187,7 +210,24 @@ export class Functions {
   #instance(node: ts.Node, name: string, maker: AbstractObject, start: Start): AbstractObject {
     const prototype = this.flow.read(only(maker), "prototype", node);
     const instance = this.flow.objectAt(node, "instance", { name, prototype });
-    for (const field of fieldsFromTheStart(start)) instance.always(field);
+    instance.startWith(
+      fieldsFromTheStart(start, (callee, isMethod) => this.#helpers(only(instance), callee, isMethod)),
+    );
     return instance;
+  }
+
+  /** The functions that a constructor calls on its new object `self`. */
+  #helpers(self: Known, callee: ts.Expression, isMethod: boolean): ts.Node[] | undefined {
+    const { flow } = this;
+    const value = isMethod
+      ? flow.read(self, (callee as ts.PropertyAccessExpression).name.text, callee)
+      : flow.valueAt(callee);
+    const functions = objectsOf(value).filter(({ code }) => code);
+    const isKnown = functions.every(
+      ({ at, isBuiltIn, code }) => !isBuiltIn && !code!.isClass && typeof at !== "string",
+    );
+    return isKnown && !value.open && !value.types.has("Function")
+      ? functions.map(({ at }) => at as ts.Node)
+      : undefined;
   }
 }

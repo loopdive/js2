@@ -27,12 +27,24 @@ export const OBJECT = "Record<string, any>";
 export const NONE: Known = { types: new Set() };
 export const only = (...types: Type[]): Known => ({ types: new Set(types) });
 export const NUMBER = only("number");
+/** An integer from -2^31 to 2^31 - 1 that is not -0. Such a value counts as a number for everyone but `sealed-objects.ts`. */
+const INT32_TYPE = "int32";
+export const INT32 = only(INT32_TYPE);
 export const STRING = only("string");
 export const BOOLEAN = only("boolean");
 export const UNDEFINED = only("undefined");
 const NUMERIC = only("number", "bigint");
 
-const PRIMITIVES: ReadonlySet<Type> = new Set(["number", "string", "boolean", "undefined", "null", "bigint", "symbol"]);
+const PRIMITIVES: ReadonlySet<Type> = new Set([
+  "number",
+  INT32_TYPE,
+  "string",
+  "boolean",
+  "undefined",
+  "null",
+  "bigint",
+  "symbol",
+]);
 const isNullish = (type: Type): boolean => type === "undefined" || type === "null";
 export const isPrimitive = (type: Type): type is string => PRIMITIVES.has(type);
 const canBeFalsy = (type: Type): boolean => PRIMITIVES.has(type) && type !== "symbol";
@@ -60,6 +72,18 @@ export function join(...parts: readonly Known[]): Known {
   }
   return { types, open };
 }
+
+/** The value without the difference between an int32 and other numbers. */
+export const plain = ({ types, open }: Known): Known =>
+  types.has(INT32_TYPE)
+    ? { types: new Set([...types].map((type) => (type === INT32_TYPE ? "number" : type))), open }
+    : { types, open };
+
+/** The value where the source proves that its number is an int32. */
+export const asInt32 = ({ types, open }: Known): Known => ({
+  types: new Set([...types].map((type) => (type === "number" ? INT32_TYPE : type))),
+  open,
+});
 
 export const keep = ({ types, open }: Known, holds: (type: Type) => boolean): Known => ({
   types: new Set([...types].filter(holds)),

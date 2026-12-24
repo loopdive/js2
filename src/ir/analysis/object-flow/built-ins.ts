@@ -18,24 +18,25 @@ import {
   STRING,
   UNDEFINED,
 } from "./known.js";
+import { type Cell, type Growth } from "./cell.js";
 import {
   type AbstractObject,
   ANY,
   argument,
   type Arguments,
   argumentsFrom,
-  type Cell,
   type Code,
-  type Growth,
   INDEX,
   type Key,
   type Shape,
   SYMBOL,
 } from "./objects.js";
+import type { InstanceUses } from "./instance-uses.js";
 import { ARRAYS } from "./built-ins/arrays.js";
 import { type Call, PROMISE, type Row } from "./built-ins/calls.js";
 import { COLLECTIONS } from "./built-ins/collections.js";
 import { type Constructor, constructorAt } from "./built-ins/constructors.js";
+import { ENGINE, UNNAMED, type WithPrototype } from "./built-ins/engine.js";
 import { OBJECTS_AND_FUNCTIONS } from "./built-ins/objects-and-functions.js";
 import { RESULTS } from "./built-ins/primitive-results.js";
 import { PROMISES } from "./built-ins/promises.js";
@@ -61,10 +62,13 @@ export interface Machine {
   iterate(value: Known, at: ts.Node): Known;
   /** What an array, or an object like one, holds under its indexes. */
   elements(of: Known, at: ts.Node): Known;
+  /** What `run` calls may run more often than the code around it. */
+  repeated<T>(run: () => T): T;
   /** What `await` gives. */
   settled(value: Known, at: ts.Node): Known;
   /** Everything that a `throw` or a rejection hands on. */
   readonly thrown: { add(value: Known): void } & Known;
+  readonly uses: InstanceUses;
   readonly outside: Pick<Outside, "anything" | "changed" | "touch" | "handOutLoose">;
 }
 
@@ -72,34 +76,8 @@ export interface Machine {
 const MAKES_ANOTHER =
   /^Array\.(from|of)$|^Array\.prototype\.(concat|filter|flat|flatMap|map|slice|splice)$|^Promise\.(?!prototype\.catch)/;
 
-/** The global names of a context of V8 alone: what a host adds is left out, so that nothing depends on where this runs. */
-const GLOBAL_NAMES =
-  "Object Function Array Number parseFloat parseInt Infinity NaN undefined Boolean String Symbol Date Promise RegExp " +
-  "Error AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError globalThis JSON Math Intl " +
-  "ArrayBuffer Atomics Uint8Array Int8Array Uint16Array Int16Array Uint32Array Int32Array Float32Array Float64Array " +
-  "Uint8ClampedArray BigUint64Array BigInt64Array DataView Map BigInt Set WeakMap WeakSet WeakRef Proxy Reflect " +
-  "FinalizationRegistry decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape eval isFinite isNaN " +
-  "console Iterator SharedArrayBuffer WebAssembly";
-
-const ENGINE = Object.fromEntries(
-  GLOBAL_NAMES.split(" ")
-    .filter((name) => name in globalThis)
-    .map((name) => [name, (globalThis as Record<string, unknown>)[name]]),
-);
-
-type WithPrototype = { readonly prototype: object };
-
-const above = (object: object): object => Object.getPrototypeOf(object) as object;
-const FUNCTION_KINDS = [function* () {}, async () => {}, async function* () {}].map(
-  (fn) => fn.constructor as Function & WithPrototype,
-);
-
-/** Constructors that no global name holds, or not in every engine. */
-const UNNAMED: Record<string, WithPrototype> = {
-  ...Object.fromEntries(FUNCTION_KINDS.map((kind) => [kind.name, kind])),
-  Iterator: { prototype: above(above([].values())) },
-  AsyncIterator: { prototype: above(above(async function* () {}.prototype as object)) },
-};
+/** Functions that do nothing but call another one. */
+const CALLS_ONCE = /^Function\.prototype\.(call|apply)$|^Reflect\.apply$/;
 
 /** What nearly every value has: an unknown key is taken to mean none of these properties. */
 const NOTHING_OF_ITS_OWN = /^(Object|Number|Boolean|BigInt|Symbol)\.prototype$/;
@@ -221,6 +199,7 @@ export class BuiltIns {
 
   /** Stores the own properties of `from`, as a spread does. */
   copy(from: Known, into: Known, at: ts.Node): void {
+    this.machine.uses.add(from, "read as a whole");
     for (const object of objectsOf(from))
       for (const key of object.names() ?? ([ANY] as const))
         this.machine.store(into, key, this.machine.read(only(object), key, at));
@@ -293,13 +272,16 @@ export class BuiltIns {
     const made = constructorAt(path);
     const call: Code["call"] = (self, args, at) => this.#called(path, { self, args, at, in: this });
     if (!made) return { call, construct: call };
+    const fill: Code["call"] = (self, args, at) => {
+      // These keep what their argument iterates.
+      if (!/^(Map|Set|WeakMap|WeakSet)$/.test(path)) this.machine.uses.builtIn(path, NONE, args);
+      made.fill?.({ self, args, at, in: this });
+      return UNDEFINED;
+    };
     return {
       call,
       create: (at) => this.#make(path, made, at),
-      construct: (self, args, at) => {
-        made.fill?.({ self, args, at, in: this });
-        return UNDEFINED;
-      },
+      construct: fill,
     };
   }
 
@@ -316,14 +298,16 @@ export class BuiltIns {
     const made = global && constructorAt(path);
     if (made) {
       const object = only(this.#make(path, made, at));
+      this.machine.uses.builtIn(path, NONE, args);
       made.fill?.({ ...call, self: object });
       // `RegExp(r)` gives `r` itself.
       const given = objectsOf(argument(args, 0)).filter(({ name }) => name === "RegExp");
       return path === "RegExp" ? join(object, only(...given)) : object;
     }
+    this.machine.uses.builtIn(path, self, args);
     this.machine.outside.touch(join(self, argumentsFrom(args, 0)));
     if (path.startsWith("RegExp.prototype.")) this.machine.store(self, "lastIndex", NUMBER);
-    return this.#run(path, call);
+    return CALLS_ONCE.test(path) ? this.#run(path, call) : this.machine.repeated(() => this.#run(path, call));
   }
 
   /** What the tables say of a function, or anything that can come of its arguments. */
@@ -406,6 +390,7 @@ export class BuiltIns {
 export const PROTOTYPE_OWNERS: Readonly<Record<string, string>> = {
   string: "String",
   number: "Number",
+  int32: "Number",
   boolean: "Boolean",
   bigint: "BigInt",
   symbol: "Symbol",

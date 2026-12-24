@@ -3,9 +3,11 @@
 // (#8869) The functions and classes of a file: what evaluating one creates, and what its body does.
 import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { ts } from "../../../ts-api.js";
+import { copyOf, PerCopy } from "./copies.js";
 import type { Evaluation, Place } from "./evaluation.js";
 import { join, type Known, NONE, OBJECT, objectsOf, only, UNDEFINED } from "./known.js";
 import type { Key } from "./objects.js";
+import type { Activation } from "./functions.js";
 import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
 
 /** `new Token(…)` gives a Token, where `Token` is a function or a variable that holds one. */
@@ -21,16 +23,24 @@ export class Definitions {
     private readonly checker: ts.TypeChecker,
   ) {}
 
-  readonly #places = new Map<ts.Node, Place>();
+  readonly #places = new PerCopy<Place>();
 
   /** The place of the code around a function or class is kept for its body. */
   #enclosed(node: ts.Node): void {
-    this.#places.set(node, this.evaluation.place);
+    this.#places.get(node, "place", this.evaluation.flow.copy, () => this.evaluation.place);
   }
 
   body(fn: FunctionNode): void {
-    const activation = this.evaluation.flow.functions.activation(fn);
-    const around = this.#places.get(fn) ?? {};
+    for (const activation of this.evaluation.flow.functions.reached(fn))
+      this.evaluation.flow.within(activation.copy, () => {
+        this.evaluation.flow.running = activation;
+        this.#body(fn, activation);
+        this.evaluation.flow.running = undefined;
+      });
+  }
+
+  #body(fn: FunctionNode, activation: Activation): void {
+    const around = this.#places.find(fn, "place", copyOf(fn, activation.copy)) ?? {};
     const own = ts.isArrowFunction(fn) ? around.own : activation;
     this.evaluation.within({ ...around, fn: activation, own }, () => {
       fn.parameters.forEach((parameter, index) => {
@@ -40,7 +50,7 @@ export class Definitions {
           : passed;
         this.evaluation.stores.assign(parameter.name, this.evaluation.stores.orDefault(value, parameter.initializer));
         // In sloppy code a store in a parameter shows in `arguments`.
-        const held = !isStrictContext(fn) && this.evaluation.names.declared(parameter);
+        const held = !isStrictContext(fn) && this.evaluation.names.held(parameter);
         if (held) activation.all.elements.add(held);
       });
       if (!fn.body) return;

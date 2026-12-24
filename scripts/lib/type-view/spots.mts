@@ -55,7 +55,7 @@ export function viewTypes(fileName: string, text: string): TypeView {
   const written = observeTypes(fileName, text);
   const inferred = hasAnnotations ? observeTypes(fileName, erased) : written;
   const bare = observeTypes(fileName, erased, withoutTypeScriptTypes);
-  const known = knownTypes(bare.source, bare.checker, (node) => typeIn(bare, node));
+  const known = knownTypes(bare.source, bare.checker, { proven: (node) => typeIn(bare, node) });
   const annotations = annotationsOf(written.source);
 
   const spotOf = (kind: Spot["kind"], node: Spot["node"], what: Known): Spot => {

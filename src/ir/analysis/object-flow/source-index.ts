@@ -112,7 +112,8 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker) {
 }
 
 export const hasModifier = (node: ts.Node, flag: ts.ModifierFlags): boolean =>
-  ts.canHaveModifiers(node) && (ts.getCombinedModifierFlags(node as ts.Declaration) & flag) !== 0;
+  (ts.canHaveModifiers(node) || ts.isVariableDeclaration(node) || ts.isBindingElement(node)) &&
+  (ts.getCombinedModifierFlags(node as ts.Declaration) & flag) !== 0;
 
 const isExported = (node: ts.Node): boolean => hasModifier(node, ts.ModifierFlags.Export);
 
@@ -169,8 +170,11 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
       varScopeOf(declaration) === source &&
       index.members.has((declaration as ts.NamedDeclaration).name!.getText()));
 
+  /** Other files import the name. */
+  const isExportedName = (declaration: ts.Declaration): boolean => !isScript && isExported(declaration);
+
   const isAtTop = (declaration: ts.Declaration): boolean =>
     varScopeOf(declaration) === source || !ts.findAncestor(declaration.parent, isScope);
 
-  return { ...index, isAtTop, isDynamic, hiddenName, startsUndefined, isReachedOutside };
+  return { ...index, isExported: isExportedName, isAtTop, isDynamic, hiddenName, startsUndefined, isReachedOutside };
 }

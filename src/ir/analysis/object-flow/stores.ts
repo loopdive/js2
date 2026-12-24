@@ -5,7 +5,7 @@ import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts } from "../../../ts-api.js";
 import type { Evaluation } from "./evaluation.js";
 import { join, keep, type Known, only, UNDEFINED } from "./known.js";
-import { Cell } from "./objects.js";
+import { Cell } from "./cell.js";
 
 export class Stores {
   /** The objects of every `with`. */
@@ -21,11 +21,9 @@ export class Stores {
     if (!ts.isExpression(target)) return;
     const node = skipOuterExpressions(target);
     if (ts.isIdentifier(node)) this.bind(this.evaluation.symbolOf(node), node, value);
-    else if (ts.isPropertyAccessExpression(node))
-      this.evaluation.flow.store(this.#storedIn(node), node.name.text, value);
-    else if (ts.isElementAccessExpression(node)) {
+    else if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const object = this.#storedIn(node);
-      for (const key of this.evaluation.keysOf(node.argumentExpression)) this.evaluation.flow.store(object, key, value);
+      for (const key of this.evaluation.accessKeys(node, object)) this.evaluation.flow.store(object, key, value, node);
     } else if (ts.isObjectLiteralExpression(node)) this.#assignObject(node, value);
     else if (ts.isArrayLiteralExpression(node)) this.#assignArray(node, value);
     else if (ts.isBinaryExpression(node)) this.assign(node.left, this.orDefault(value, node.right));
@@ -90,6 +88,7 @@ export class Stores {
   }
 
   #propertyPart(value: Known, name: ts.PropertyName | undefined, at: ts.Node, isRest: boolean): Known {
+    this.evaluation.flow.uses.add(value, "read as a whole");
     if (isRest) {
       const rest = only(this.evaluation.newObject(at));
       this.evaluation.flow.builtIns.copy(value, rest, at);

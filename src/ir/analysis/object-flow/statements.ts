@@ -60,8 +60,7 @@ export class Statements {
     } else if (ts.isTryStatement(node)) this.#try(node);
     else if (ts.isLabeledStatement(node)) this.statement(node.statement);
     else if (ts.isExportDeclaration(node)) this.#exports(node);
-    else if (ts.isExportAssignment(node))
-      this.evaluation.flow.outside.handOut(this.evaluation.expression(node.expression));
+    else if (ts.isExportAssignment(node)) this.evaluation.flow.exported(this.evaluation.expression(node.expression));
     else if (ts.isBreakOrContinueStatement(node) || ts.isImportDeclaration(node)) return;
     else if (ts.isExpression(node)) this.evaluation.expression(node);
     else ts.forEachChild(node, this.statement);
@@ -72,7 +71,7 @@ export class Statements {
     for (const { propertyName, name } of exportClause.elements) {
       const local = propertyName ?? name;
       const symbol = this.checker.getExportSpecifierLocalTargetSymbol(local.parent as ts.ExportSpecifier);
-      this.evaluation.flow.outside.handOut(this.evaluation.names.read(symbol, local as ts.Identifier));
+      this.evaluation.flow.exported(this.evaluation.names.read(symbol, local as ts.Identifier));
     }
   }
 
@@ -95,6 +94,7 @@ export class Statements {
   #forIn(node: ts.ForInStatement): void {
     const from = this.evaluation.expression(node.expression);
     if (from.types.size === 0 && !from.open) return;
+    this.evaluation.flow.uses.add(from, "keys are observed", "for in");
     this.#assignLoop(node.initializer, STRING);
     const target = ts.isVariableDeclarationList(node.initializer) ? node.initializer.declarations[0]?.name : undefined;
     const symbol = target && this.checker.getSymbolAtLocation(target);
