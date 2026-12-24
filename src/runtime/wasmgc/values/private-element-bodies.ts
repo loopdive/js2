@@ -6,7 +6,7 @@
  * private elements gives every ordinary object one field for the list; no other program has it. Only this module knows
  * the node's layout and where an object's list is.
  *
- * The list is no property: no property operation, extensibility or Proxy trap reads it, and a lookup never leaves the
+ * The list is no property: no property operation or Proxy trap reads it, and a lookup never leaves the
  * object for its [[Prototype]]. It dies with the object, and its length is the number of classes the object was
  * initialized by, not of their elements.
  */
@@ -14,7 +14,8 @@ import type { LocalDef } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeDeclaredType } from "./native-resource-declaration-types.js";
 import { holderOfObject, type ObjectHolderOperands } from "./object-holder-bodies.js";
-import { PROP_ENTRY_FIELD } from "./object-layouts.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
 
@@ -130,13 +131,23 @@ export function buildPrivateElementsFindDefinition(d: PrivateElementOperands): D
   };
 }
 
-/** `(object, class) -> i32`: gives the object a node of that class evaluation; 0 where it has one. */
+/** (#9046) Answers 0 for an object that is not extensible, which takes no private element (§7.3.28, §7.3.29). */
+const unlessExtensible = (d: PrivateElementOperands, { holder }: NodeLocals): NeutralInstr[] => [
+  get(holder),
+  { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
+  { op: "i32.const", value: ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nonExtensible },
+  { op: "i32.and" },
+  { op: "if", blockType: { kind: "empty" }, then: answer(0) },
+];
+
+/** `(object, class) -> i32`: gives the object a node of that class evaluation; 0 where it has one or is not extensible. */
 export function buildPrivateElementsAddDefinition(d: PrivateElementOperands): Definition {
   const at = nodeLocals(2);
   return {
     locals: localTypes(d),
     body: [
       ...findNode(d, at),
+      ...unlessExtensible(d, at),
       ...unlessNull([get(at.node)], answer(0)),
       ...addNode(d, at),
       { op: "i32.const", value: 1 },
@@ -170,7 +181,7 @@ export function buildPrivateFieldFindDefinition(d: PrivateElementOperands): Defi
 
 /**
  * `(object, class, index, count, value) -> i32`: PrivateFieldAdd (§7.3.28) of the private field at `index` of the
- * `count` the class has at that placement; 0 where the object has it.
+ * `count` the class has at that placement; 0 where the object has it or is not extensible.
  */
 export function buildPrivateFieldAddDefinition(d: PrivateElementOperands): Definition {
   const [INDEX, COUNT, VALUE] = [2, 3, 4] as const;
@@ -180,6 +191,7 @@ export function buildPrivateFieldAddDefinition(d: PrivateElementOperands): Defin
     locals: localTypes(d),
     body: [
       ...findNode(d, at),
+      ...unlessExtensible(d, at),
       ...whereNull([get(at.node)], addNode(d, at)),
       ...whereNull(nodeField(d, at, "fields"), [
         get(at.node),

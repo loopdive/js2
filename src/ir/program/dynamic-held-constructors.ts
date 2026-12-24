@@ -13,9 +13,8 @@ import type { Construct } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
-import { passedArgument, type RealmConstruction } from "./dynamic-realm-calls.js";
+import { passedArgument } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { DynamicValueGap } from "./dynamic-value-gap.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
 
@@ -46,24 +45,6 @@ export const heldConstructorRungs = (program: LegalizationProgram): BuiltinRung[
   }));
 
 /**
- * The construction of the held `ctor` into the result of `instr`, or the run-time abort by the reason the program
- * refuses it for: holding a constructor as a value never refuses a program.
- */
-function heldConstruction(
-  b: ObjectStaticBuilders,
-  instr: RealmConstruction,
-  ctor: RealmConstructor,
-  args: readonly IrValueId[],
-): IrInstr[] {
-  try {
-    return dynamicRealmConstruction(b, instr, ctor, args);
-  } catch (error) {
-    if (!(error instanceof DynamicValueGap)) throw error;
-    return b.abort(instr, error.message, instr.result!);
-  }
-}
-
-/**
  * `ctor(…)` of `call` into `result`. The built-in caller's vector reads `undefined` past the arguments it counts, so
  * where the call passes none the construction sees none (`String()` is "", `String(undefined)` "undefined"), and Array
  * takes the vector itself where it holds two or more.
@@ -77,7 +58,7 @@ function calledThroughValue(
   const called =
     (args: readonly IrValueId[]): Arm =>
     (r) =>
-      heldConstruction(b, { ...call.instr, result: r }, ctor, args);
+      dynamicRealmConstruction(b, { ...call.instr, result: r }, ctor, args);
   if (call.argumentVector === undefined) return called(call.args)(result);
   const whenPassed =
     (position: number, then: Arm, otherwise: Arm): Arm =>
@@ -97,7 +78,7 @@ export function constructHeldThroughValue(b: ObjectStaticBuilders, instr: Constr
   const tests = constructedByIdentity(b.program).map(
     (ctor) => () =>
       identityTest(b, instr, ctor.id, instr.callee, (r) =>
-        heldConstruction(b, { ...instr, result: r }, ctor, instr.args),
+        dynamicRealmConstruction(b, { ...instr, result: r }, ctor, instr.args),
       ),
   );
   return builtinMethodChain(b, tests, otherwise, CARRIER)(instr.result!);
