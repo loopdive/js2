@@ -4,6 +4,7 @@ import * as nodeModule from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
+import type { BuildPreference } from "./shared/contracts/build-preference.js";
 
 // #6478 — must run BEFORE the dynamic import of the compiler bundle below:
 // the cache only helps modules compiled after it is enabled. Namespace import
@@ -114,6 +115,9 @@ Options:
                     is ON by default; this restores the pre-#1950 behaviour.
                     (No-op when binaryen/wasm-opt is unavailable — that path
                     already degrades to a one-line note, never a failure.)
+  --prefer <p>      What to prefer where speed costs size: 'fast' copies more
+                    small functions into their callers, 'compact' runs wasm-opt
+                    -Oz in place of the -O level. Default: a balance.
   --link <ns>       Leave the external namespace <ns> as link-time
                     imports (repeatable) instead of inline-lowering it. Satisfied
                     at instantiation by a preloaded provider module (e.g.
@@ -202,6 +206,7 @@ let hostBridge: "auto" | "always" | "off" = "auto";
 // API keeps its opt-out default (no surprise behaviour change for library
 // users) — only the CLI flips.
 let optimize: boolean | 1 | 2 | 3 | 4 = 3;
+let prefer: BuildPreference | undefined;
 let target: "linear" | "wasi" | "standalone" = "standalone";
 let allocator: "bump" | "arena-reset" | "analysis-stack" | undefined;
 let emitWit = false;
@@ -261,6 +266,13 @@ for (let i = 0; i < args.length; i++) {
       console.error(`Unknown allocator: ${a} (expected bump, arena-reset, or analysis-stack)`);
       process.exit(1);
     }
+  } else if (arg === "--prefer" || arg.startsWith("--prefer=")) {
+    const value = arg === "--prefer" ? args[++i] : arg.slice("--prefer=".length);
+    if (value !== "fast" && value !== "compact") {
+      console.error(`Unknown preference: ${value} (expected fast or compact)`);
+      process.exit(1);
+    }
+    prefer = value;
   } else if (arg === "--skip-semantic-diagnostics") {
     skipSemanticDiagnostics = true;
   } else if (arg === "--wat") {
@@ -458,7 +470,8 @@ const name = basename(absInput).replace(/\.(ts|mts|cts|js|mjs|cjs)$/i, "");
 const dir = outDir ? resolve(outDir) : process.cwd();
 
 const compileOptions = {
-  ...(optimize ? { optimize } : {}),
+  optimize,
+  ...(prefer ? { prefer } : {}),
   target,
   ...(allocator ? { allocator } : {}),
   ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),

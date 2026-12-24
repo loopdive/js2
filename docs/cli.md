@@ -112,6 +112,26 @@ most aggressive. `-O3` is the default level used by bare `-O` and by default.
 js2wasm add.ts -O2
 ```
 
+A higher level is not always faster: on 20 test programs `-O4` made modules about 40%
+larger than `-O3`, and on average they ran slower. To trade size for speed, use `--prefer`.
+
+### `--prefer <fast|compact>`
+
+What to prefer where speed costs size; `--prefer=<p>` also works. Without it the
+build keeps a balance.
+
+| Value | Description |
+|-------|-------------|
+| `fast` | Copies more small functions into their callers. Larger and usually faster. |
+| `compact` | Runs `wasm-opt -Oz` in place of the `-O` level. Smaller and slower. |
+
+The choice never changes what the program computes. With the `compile()` API it is
+`{ prefer: "fast" }`, which also turns `optimize` on unless that is `false`.
+
+```bash
+js2wasm add.ts --prefer compact
+```
+
 ## Target flags
 
 ### `--target <t>`
@@ -163,8 +183,15 @@ as on the default path, on `--target standalone` and `--target linear`.
 What it does not do yet:
 
 - It refuses some programs, with an error that names the place.
-- A function it cannot compile is a warning, and calling that function stops the
-  program. Examples are a tagged template and `JSON.stringify` of a `Date`.
+- Code it cannot compile is a warning. The program still builds, and that code
+  throws an `Error` when it is reached, which `catch` sees: `Not supported by
+  js2: RegExp literal has no provider (main.ts:3:10)`. Some operations, such as
+  `JSON.stringify` of a `Date`, throw without a warning because it depends on the
+  value. A few gaps in the built-in functions still stop the program. The column
+  can be off in a line with `export default` or a `--define`d name.
+- An error that leaves a function which takes and returns only numbers, or the
+  top level of the module, reaches JavaScript as a `WebAssembly.Exception`
+  without a message.
 - It refuses `--target wasi`, source maps, `--wit`, `--link`, `--utf8-storage` and
   `.cts` files. `--target linear` has no input or output.
 - Exported values that are no functions are left out, with a warning.

@@ -15,6 +15,8 @@ export interface TailCallRule<I extends LoweredInstr = Instr> {
   readonly leaves: (op: Return) => boolean;
   /** The frame-replacing call for `call`, or undefined where the ordinary call must stay. */
   readonly replace: (call: TailCall<I>) => I | undefined;
+  /** Whether a branch to a label whose end is in tail position counts as falling off it: an inlined body returns so. */
+  readonly throughBranches?: true;
 }
 
 /** The first instruction from `at` that does more than store a value and read the same value back. */
@@ -27,23 +29,36 @@ function skipPassthrough(ops: readonly LoweredInstr[], at: number): number {
 /**
  * `body` with its tail calls replaced. `atEnd`: control that falls off `body` leaves the function (#2707c: an `if`
  * before a `return` puts the end of each arm there). A replaced call ends its sequence, since what followed it is dead.
- * A `try` is not entered: a frame-replacing call would take the handler with it (#1972).
+ * A `try` is not entered: a frame-replacing call would take the handler with it (#1972). `labels`: whether each label
+ * around `body`, innermost first, has its end in tail position.
  */
-export function replaceTailCalls<I extends LoweredInstr>(body: I[], atEnd: boolean, rule: TailCallRule<I>): I[] {
+export function replaceTailCalls<I extends LoweredInstr>(
+  body: I[],
+  atEnd: boolean,
+  rule: TailCallRule<I>,
+  labels: readonly boolean[] = [],
+): I[] {
   const out: LoweredInstr[] = [];
   for (const [i, op] of (body as readonly LoweredInstr[]).entries()) {
     const after = skipPassthrough(body, i + 1);
     const next: LoweredInstr | undefined = body[after];
-    const tail = next === undefined ? atEnd : next.op === "return" && rule.leaves(next);
+    const tail =
+      next === undefined
+        ? atEnd
+        : next.op === "return"
+          ? rule.leaves(next)
+          : next.op === "br" && rule.throughBranches === true && labels[next.depth] === true;
     if (op.op === "call" || op.op === "call_ref" || op.op === "function.call") {
       const replaced = tail ? rule.replace(op as TailCall<I>) : undefined;
       if (replaced) return [...out, replaced] as I[];
       out.push(op);
     } else if (op.op === "if") {
-      const arm = (ops: LoweredInstr[]) => replaceTailCalls(ops as I[], tail, rule);
+      const arm = (ops: LoweredInstr[]) => replaceTailCalls(ops as I[], tail, rule, [tail, ...labels]);
       out.push({ ...op, then: arm(op.then), ...(op.else && { else: arm(op.else) }) });
     } else if (op.op === "block" || op.op === "loop") {
-      out.push({ ...op, body: replaceTailCalls(op.body as I[], tail, rule) });
+      // A branch to a loop starts its next round.
+      const inner = [tail && op.op === "block", ...labels];
+      out.push({ ...op, body: replaceTailCalls(op.body as I[], tail, rule, inner) });
     } else out.push(op);
   }
   return out as I[];

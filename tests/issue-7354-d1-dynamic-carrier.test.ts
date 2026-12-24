@@ -440,6 +440,7 @@ describe("#7354 D1 — the native dynamic-value resources", () => {
       strictEq: false,
       strictEqStrings: false,
       stringCompare: false,
+      i31Difference: false,
       toBoolean: false,
       undefinedValue: false,
       isUndefined: true,

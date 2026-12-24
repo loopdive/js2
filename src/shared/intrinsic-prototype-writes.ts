@@ -32,7 +32,7 @@
  *     asks whether a global `var` may be written as a property of the global
  *     object under a name the source does not spell: `this`, `globalThis`,
  *     `self`, `window` or `global` anywhere but an inert use (`this[k] = v`,
- *     `Object.assign(this, …)`).
+ *     `Object.assign(this, …)`), unless a top-level `let`, `const` or class of the file has the name.
  *   - {@link sourceMayReplaceArrayIterator}: the IR's calls (#8532) take the
  *     elements of a spread literal from the source unless this file may
  *     replace the iterator the spread asks.
@@ -45,6 +45,7 @@
  *     {@link sourceCreatePrototypes} (what every `Object.create` makes from).
  */
 import { forEachChild, ts } from "../ts-api.js";
+import { isAmbientDeclaration } from "./ambient-declarations.js";
 import { isUndeclaredInFile, isUnshadowedGlobalConstant } from "./ambient-intrinsics.js";
 import {
   bindingIsUniqueAndNeverWritten,
@@ -55,6 +56,7 @@ import {
 } from "./binding-writes.js";
 import { isDirectEvalCall } from "./body-references-own-this.js";
 import { isProvidedGlobalName } from "./contracts/provided-global-name.js";
+import { scriptGlobalLexicalNames } from "./script-lexical-names.js";
 
 export type PatchableIntrinsic = "Array" | "Boolean" | "Function" | "Number" | "Object" | "RegExp" | "String";
 
@@ -72,6 +74,8 @@ interface PrototypeUse {
   reflective: boolean;
   /** The global object (`this`, `globalThis`, `self`, `window`, `global`) has a use other than an inert one. */
   globalObjectEscapes: boolean;
+  /** The same names have a use other than as the operand of `typeof`. */
+  namesGlobalObject: boolean;
   /**
    * Each read of `eval` or `Function` other than as an operand or for its `prototype`: code the walk cannot see may
    * run.
@@ -171,10 +175,22 @@ export function sourceMayWriteGlobalObject(sourceFile: ts.SourceFile): boolean {
   return prototypeUse(sourceFile).globalObjectEscapes;
 }
 
+/**
+ * (#9090) Whether the source has the global object at hand at all. {@link sourceMayWriteGlobalObject} asks for writes
+ * under a name the source does not spell and lets `globalThis["k"] = v` or `this.valueOf()` pass; this does not.
+ */
+export function sourceNamesGlobalObject(sourceFile: ts.SourceFile): boolean {
+  return prototypeUse(sourceFile).namesGlobalObject;
+}
+
 /** Whether the source may run code it does not spell: `eval` (direct or indirect) or `Function`, by any name route. */
 export function sourceRunsDynamicCode(sourceFile: ts.SourceFile): boolean {
   return prototypeUse(sourceFile).dynamicCodeReferences.length > 0;
 }
+
+/** Whether the source may run code no source of the program holds: dynamic code other than that of `closedSites`. */
+export const sourceRunsUnseenCode = (sourceFile: ts.SourceFile, closedSites?: ReadonlySet<ts.Node>): boolean =>
+  prototypeUse(sourceFile).dynamicCodeReferences.some((reference) => !closedSites?.has(reference));
 
 /** The {@link PrototypeUse.dynamicCodeReferences} that are the callee of a direct `eval(…)` call (§19.2.1.1). */
 export function sourceDirectEvalCallees(sourceFile: ts.SourceFile): readonly ts.Expression[] {
@@ -201,11 +217,7 @@ export function sourceMayWriteBindingUnseen(
 ): boolean {
   const use = prototypeUse(sourceFile);
   const writes = options?.memberWritesOnly ? use.writtenMemberNames : use.writtenNames;
-  return (
-    use.dynamicCodeReferences.some((reference) => !options?.closedSites?.has(reference)) ||
-    use.reflective ||
-    writes.has(name)
-  );
+  return sourceRunsUnseenCode(sourceFile, options?.closedSites) || use.reflective || writes.has(name);
 }
 
 /**
@@ -326,6 +338,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       writtenMemberNames: new Set(),
       reflective: false,
       globalObjectEscapes: false,
+      namesGlobalObject: false,
       dynamicCodeReferences: [],
       computedGlobalReads: [],
       unspelledWrite: false,
@@ -337,6 +350,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       createPrototypes: [],
     };
     const found = use;
+    const ownNames = ownLexicalNames(sourceFile);
     const callbacks: { readonly intrinsic: PatchableIntrinsic; readonly method: string }[] = [];
     const visit = (node: ts.Node): void => {
       if (ts.isPropertyAccessExpression(node)) {
@@ -359,7 +373,6 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
           found.constructorMembers.set(intrinsic, members);
           constructorUse(reference).forEach((member) => members.add(member));
         }
-        if (GLOBAL_OBJECT_NAMES.has(name) && !isInertIntrinsicUse(reference)) found.globalObjectEscapes = true;
         if (isComputedGlobalRead(reference)) {
           found.computedGlobalReads.push(reference);
           for (const intrinsic of PATCHABLE as ReadonlySet<PatchableIntrinsic>) {
@@ -370,8 +383,13 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
         if (DYNAMIC_CODE_NAMES.has(name) && !isPrototypeReadOrOperand(reference))
           found.dynamicCodeReferences.push(reference);
       }
-      if (node.kind === ts.SyntaxKind.ThisKeyword && !isInertIntrinsicUse(node as ts.Expression))
-        found.globalObjectEscapes = true;
+      const namesGlobalObject =
+        name !== undefined && GLOBAL_OBJECT_NAMES.has(name) && !(ts.isIdentifier(node) && ownNames.has(name));
+      if (node.kind === ts.SyntaxKind.ThisKeyword || namesGlobalObject) {
+        const reference = node as ts.Expression;
+        found.globalObjectEscapes ||= !isInertIntrinsicUse(reference);
+        found.namesGlobalObject ||= !ts.isTypeOfExpression(outermost(reference).parent);
+      }
       const written = writtenName(node);
       if (written !== undefined) {
         found.writtenNames.add(written);
@@ -426,6 +444,10 @@ function prototypeOwner(
   if (name === undefined || !PATCHABLE.has(name)) return undefined;
   return { intrinsic: name as PatchableIntrinsic, qualified: !ts.isIdentifier(expression.expression) };
 }
+
+/** (#9076) After `const window = …` at the top level, no code of the file names the global object by that name. */
+const ownLexicalNames = (sourceFile: ts.SourceFile): ReadonlySet<string> =>
+  new Set(scriptGlobalLexicalNames(sourceFile).flatMap((name) => (isAmbientDeclaration(name) ? [] : [name.text])));
 
 /**
  * The name `node` reads: an identifier that reads a binding, or a member of
