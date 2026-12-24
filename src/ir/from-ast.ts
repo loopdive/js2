@@ -116,6 +116,7 @@ import {
   readEvalGlobalVar,
   setEvalGlobalVar,
 } from "./eval/literal-dynamic-code-lowering.js";
+import { lowerCertifiedGlobalEval, lowerRunTimeTextEval } from "./eval/eval-call-lowering.js";
 import {
   additiveOperandsProvable,
   binaryOperandsAdmissible,
@@ -339,7 +340,12 @@ import { irCountedStringAppendSiteIdIsCurrent } from "./strings/counted-string-a
 import { timerArg, timerResult } from "./async/timer-shim-lowering.js";
 import { irBool } from "./numeric/boolean-brand.js";
 import { irTypeIsBoolean } from "./core/types.js";
-import { carrierStringFamily, lowerConcatOperand, lowerPrimitiveToString } from "./strings/primitive-to-string.js";
+import {
+  asNativeString,
+  carrierStringFamily,
+  lowerConcatOperand,
+  lowerPrimitiveToString,
+} from "./strings/primitive-to-string.js";
 import {
   bindingHoldsPrimitive,
   boxVecToDynamic,
@@ -4943,7 +4949,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
         });
       }
       case "global-object-property":
-        return readEvalGlobalVar(cx.builder, expr.text, read.typeofRead);
+        return readEvalGlobalVar(cx.builder, expr.text, read.typeofRead, read.inherited);
       case "script-property":
       case "ambient-intrinsic":
         return lowerAmbientIntrinsicValue(expr, cx);
@@ -7312,48 +7318,22 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   if (expr.questionDotToken)
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: optional call (?.()) not in slice 11 (${cx.funcName})`);
   const globalEval = exactGlobalEvalStatement(expr);
-  if (globalEval && cx.resolver?.globalEvalTarget) {
-    const target = cx.resolver.globalEvalTarget(expr);
-    if (
-      !statementPosition ||
-      cx.resolver.isAmbientBinding?.(globalEval.evalIdentifier) !== true ||
-      cx.scope.has("eval") ||
-      !target
-    ) {
-      throw new IrInvariantError(
-        "selection-preparation-mismatch",
-        "build",
-        `ir/from-ast: certified global eval lost an owning predicate (${cx.funcName})`,
-      );
-    }
-    const source = lowerExpr(globalEval.source, cx, { kind: "string" });
-    if (cx.builder.typeOf(source).kind !== "string") {
-      throw new IrInvariantError(
-        "selection-preparation-mismatch",
-        "build",
-        `ir/from-ast: certified global eval source is not a string (${cx.funcName})`,
-      );
-    }
-    const result = cx.builder.emitCall(
-      target,
-      [cx.builder.emitCoerceToExternref(source)],
-      irVal({ kind: "externref" }),
+  if (globalEval && cx.resolver?.globalEvalTarget)
+    return lowerCertifiedGlobalEval(expr, globalEval, statementPosition, cx, (source) =>
+      lowerExpr(source, cx, { kind: "string" }),
     );
-    if (result === null) {
-      throw new IrInvariantError(
-        "selection-preparation-mismatch",
-        "build",
-        `ir/from-ast: global eval provider returned void (${cx.funcName})`,
-      );
-    }
-    // Statement-position lowering records this as a zero-use side-effecting
-    // call; the backend emits the mandated Wasm `drop` for its externref result.
-    return result;
-  }
   const importModule = cx.resolver?.importCall?.(expr);
   if (importModule) return lowerImportCall(expr, importModule, cx, lowerDynamicStoreOperand);
   const literalCode = lowerLiteralDynamicCodeSite(expr, cx, () => functionObjectLoweringHost(cx));
   if (literalCode !== undefined) return literalCode;
+  const runTimeEval =
+    functionObjects.onPreparedDynamicLane(cx.resolver) &&
+    lowerRunTimeTextEval(
+      expr,
+      () => functionObjectLoweringHost(cx),
+      (text) => lowerDynamicStoreOperand(text, cx),
+    );
+  if (runTimeEval) return runTimeEval;
   if (globalEval && !resolvesToSourceBinding(globalEval.evalIdentifier))
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: eval statement has no eval provider in ${cx.funcName}`);
   const preparedPromiseAll = tryLowerPreparedAsyncPromiseAll({
@@ -7543,10 +7523,11 @@ function lowerDirectCall(
     // ordinary JavaScript ToNumber boundary. This keeps generic parser loops
     // dynamic at their public edge while allowing numeric helpers to retain
     // their grounded f64 signature.
-    if (argType.kind === "dynamic" && asVal(expected)?.kind === "f64") {
+    if (argType.kind === "dynamic" && asVal(expected)?.kind === "f64")
       argVal = numberRepresentation(cx, argVal, cx.builder);
-      argType = cx.builder.typeOf(argVal);
-    }
+    // (#9065) Only a parameter proven to hold a string takes such an argument (`refuseImplicitDynamicFlows`).
+    else if (expected.kind === "string") argVal = asNativeString(argVal, cx);
+    argType = cx.builder.typeOf(argVal);
     const exactNativeStringBoundary =
       fnctorBoundary !== undefined &&
       i === fnctorBoundary.argumentIndex &&
@@ -10476,20 +10457,13 @@ function coerceReturnValue(value: IrValueId, cx: LowerCtx, sourceExpression?: ts
   // Wasm validation. Demote to legacy (which coerces) — same clean
   // "not in slice" fallback as the dynamic arm above.
   if (declared?.kind === "string") {
-    const actualT = cx.builder.typeOf(value);
-    const isExternShaped = actualT.kind === "dynamic" || asVal(actualT)?.kind === "externref";
-    // (#7106 S1c) A dynamic carrier returned into a native-string result
-    // recovers its string exactly as legacy's return site does
-    // (`coerceType(externref → $AnyString)`): `dyn.string_carrier`. The
-    // selector admits the site only where the capability holds.
-    if (actualT.kind === "dynamic" && cx.resolver?.stringIsExternref?.() !== true) {
-      return cx.builder.emitDynStringCarrier(value);
-    }
-    if (isExternShaped && cx.resolver?.stringIsExternref?.() !== true) {
+    const text = asNativeString(value, cx);
+    if (text !== value) return text;
+    if (asVal(cx.builder.typeOf(value))?.kind === "externref" && cx.resolver?.stringIsExternref?.() !== true) {
       throw new IrUnsupportedError(
         "return-type-legacy-coupling",
         "build",
-        `ir/from-ast: dynamic/externref returned into a native 'string' result needs a checked conversion in ${cx.funcName}`,
+        `ir/from-ast: externref returned into a native 'string' result needs a checked conversion in ${cx.funcName}`,
       );
     }
     return value;

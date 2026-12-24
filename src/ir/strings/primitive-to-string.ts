@@ -26,6 +26,18 @@ export function carrierStringFamily(type: IrType): IrPrimitiveExpressionFamily {
 }
 
 /**
+ * (#7106 S1c, #9065) The string a dynamic value holds where strings are the program's own data; any other value as it
+ * is. The selector admits only a value that holds one.
+ */
+export function asNativeString(
+  value: IrValueId,
+  cx: { readonly builder: IrFunctionBuilder; readonly resolver?: { stringIsExternref?(): boolean } },
+): IrValueId {
+  if (cx.builder.typeOf(value).kind !== "dynamic" || cx.resolver?.stringIsExternref?.() === true) return value;
+  return cx.builder.emitDynStringCarrier(value);
+}
+
+/**
  * `value` as the string carrier, converted as `family`: a string as itself, a
  * boolean as `"true"` / `"false"`, a number through the lane's
  * `IR_NUMBER_TO_STRING_FN` provider (§6.1.6.1.20 Number::toString(x, 10)). An

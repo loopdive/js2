@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
+import { callsInSight } from "../src/ir/functions/calls-in-sight.js";
 import { numberParameters } from "../src/ir/functions/number-parameters.js";
 import { foldsBuiltinMember } from "../src/ir/realm/builtin-global-binding.js";
 import { ts } from "../src/ts-api.js";
@@ -159,7 +160,7 @@ function mathIsDirect(program: NumberProgram): boolean {
 
 const provenParameters = (program: NumberProgram): string[] => {
   const { checker, sourceFiles } = analyzed(program);
-  return numberParameters(checker, sourceFiles).map(({ name }) => name.getText());
+  return numberParameters(checker, sourceFiles, callsInSight(checker, sourceFiles)).map(({ name }) => name.getText());
 };
 
 const asking = (answer: string): NumberProgram => [
