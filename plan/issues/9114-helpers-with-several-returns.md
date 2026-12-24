@@ -39,4 +39,25 @@ Acceptance: no answer changes; the calls of `uint` make no box; the modules of t
 
 ## Result
 
+Milliseconds per run, node 22 on a shared cloud machine, least of 12 runs (mandreel: 4), in turns, before is the branch of
+#9066 with #9106 and main:
+
+| Program | Before | After |
+| --- | ---: | ---: |
+| `if (uint(a[i % 3]) < uint(a[1])) s++` (5 million passes) | 111, 123, 115 | 71, 68, 110 |
+| mandreel, with #9030, #9036 and #9058, which are not on main yet | 1,714, 1,800 | 1,124, 1,080 |
+
+mandreel's module grows from 19.9 to 21.3 MB, that of the first program by 1 %. Without the three other issues its reads of
+typed arrays outweigh the boxes. crypto, navier-stokes, raytrace, deltablue and richards keep their modules, byte count for
+byte count, and their times.
+
 ## Review
+
+An agent with fresh context found no wrong result on either backend. Fixed after it:
+
+- 200 calls of such helpers in a row made a function that V8 took a second and 2.2 GB to compile. A function now gets at most
+  32 variables of this kind: that module is 113 kB (99 before the change, 425 without the limit) and its first run takes 2 ms.
+- A branch back to the first block sent `joinReturns` into an endless recursion. No source gives such a branch today.
+- Recursive functions, which are never taken over, keep their blocks: the `if` made their frames larger.
+
+After the fixes 120 more random functions with such helpers agree with node for 44 argument pairs each (360 in all).
