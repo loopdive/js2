@@ -146,8 +146,9 @@ describe("#7487 — the function site predicate", () => {
 });
 
 describe("#7487 — the virtual source", () => {
+  // (#8958) The `this` of an indirect text is not the caller's, so the text is not written into its caller.
   it.each(SETTINGS)("one script per site, after the entry, beside the eval sources (%s)", async (_s, settings) => {
-    const entry = deadSites('Function("a", "return a");', 'eval("1");', 'new Function("return 2");');
+    const entry = deadSites('Function("a", "return a");', '(0, eval)("this;");', 'new Function("return 2");');
     expect(await sourcesOf(entry, settings)).toEqual(["test.js", "<eval:0>.js", "<function:0>.js", "<function:1>.js"]);
   });
 
@@ -310,10 +311,21 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
     expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NOT_PRISTINE]);
   });
 
-  it("makes an eval site refuse when a dynamic body lets its own `this` escape", async () => {
-    expect(
-      errorsOf(await compile('var n = 0;\neval("1");\nFunction("return this");', options, undefined, "refuse")),
-    ).toEqual(["ir/from-ast: eval literal: the global eval is not pristine (#7363 A4) in <module-init>"]);
+  // (#8958) A text is written into its caller only where the call reaches the built-in.
+  it.each([
+    ["a computed key", 'Function("return this")()[key] = replacement;'],
+    ["a member", 'Function("return this")().eval = replacement;'],
+    ["Object.assign", 'Object.assign(new Function("return this")(), { eval: replacement });'],
+  ])("makes an eval site refuse when a dynamic body gives out the global object: %s", async (_label, write) => {
+    const source = `var key = "ev" + "al"; function replacement() { return 7; } ${write} eval("1");`;
+    expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([
+      "ir/from-ast: eval literal: the global eval is not pristine (#7363 A4) in <module-init>",
+    ]);
+  });
+
+  it("takes an eval beside a dynamic body whose `this` replaces nothing", async () => {
+    const source = 'var n = 0;\neval("1");\nFunction("return this");';
+    expect(errorsOf(await compile(source, options, undefined, "refuse"))).toEqual([]);
   });
 
   // Since #7688 (a script var named like a lib global) the shadowing binding's call compiles as an ordinary call.
@@ -336,9 +348,10 @@ describe("#7487 — claimed only when the source's unit lowered (#7363 A4's admi
 
   // RV-PR7556 finding 5: a failing Function text must not take the eval texts with it.
   it.each(SETTINGS)("keeps the eval texts when a Function text fails (%s)", async (_setting, settings) => {
+    // (#8958) The eval text stands in its caller, so no script of its own joins; `sourcesOf` runs the program.
     // The tagged template is a valid Function body whose IR unit cannot lower.
-    const source = 'eval("1;");\ndo { break; Function("tag", "return tag`x`"); } while (false);';
-    expect(await sourcesOf(source, settings)).toEqual(["test.js", "<eval:0>.js"]);
+    const source = 'if (eval("1;") !== 1) throw 1;\ndo { break; Function("tag", "return tag`x`"); } while (false);';
+    expect(await sourcesOf(source, settings)).toEqual(["test.js"]);
   });
 
   it("compiles a never-run site whose body does not lower exactly as without the site", async () => {

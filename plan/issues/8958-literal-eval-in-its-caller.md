@@ -82,6 +82,10 @@ Node or aborts as before, and has a test. Kept on purpose:
   what is known of writes to the hidden names.
 - V8 answers 1 for `eval("try { try { 1 } finally { 2; throw 3 } } catch (e) { }")`; §14.15.3 says undefined, as here.
 
+The merge queue found one more (`tests/issue-7487-prepared-literal-function.test.ts`): a program that replaces `eval`
+through the global object that `Function("return this")()` answers still ran the built-in. The rewrite now reads the
+literal `Function` texts too when it asks who holds the global object.
+
 ## Left out
 
 - `eval` guarded at run time where the program may replace it, and `eval` as a value: after #8213.

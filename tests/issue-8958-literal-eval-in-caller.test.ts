@@ -6,7 +6,7 @@ import { scriptPrintsAsNode } from "./helpers/prepared-module-agreement.js";
 import { runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 const agree = (rows: Record<string, string>) => {
-  for (const [title, source] of Object.entries(rows)) it(title, () => scriptPrintsAsNode(source));
+  for (const [title, source] of Object.entries(rows)) it(title, () => scriptPrintsAsNode(source, {}));
 };
 
 describe("#8958 a block binding with the name of an outer local", () => {

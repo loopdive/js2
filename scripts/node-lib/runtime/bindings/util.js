@@ -54,6 +54,19 @@ module.exports.getOwnNonIndexProperties = function getOwnNonIndexProperties(obje
     (key) => !isIndex(key) && (filter === 0 || Reflect.getOwnPropertyDescriptor(object, key)?.enumerable === true),
   );
 };
+/** `undefined` for no proxy, and a revoked proxy has neither target nor handler. */
+module.exports.getProxyDetails = function getProxyDetails(value, showProxy) {
+  if (!__js2wasm_has_slot(value, "proxy")) return undefined;
+  const handler = __js2wasm_slot(value, "proxyHandler");
+  const target = handler === undefined ? null : __js2wasm_slot(value, "proxyTarget");
+  return arguments.length === 1 || showProxy === true ? [target, handler ?? null] : target;
+};
+/** The state, a number of `constants`, and the result of a settled promise. */
+module.exports.getPromiseDetails = function getPromiseDetails(value) {
+  if (!__js2wasm_has_slot(value, "promise")) return undefined;
+  const state = __js2wasm_slot(value, "promiseState");
+  return state === module.exports.constants.kPending ? [state] : [state, __js2wasm_slot(value, "promiseResult")];
+};
 absent(module.exports, [
   "arrayBufferViewHasBuffer",
   "constructSharedArrayBuffer",
@@ -61,8 +74,6 @@ absent(module.exports, [
   "getCallerLocation",
   "getConstructorName",
   "getExternalValue",
-  "getPromiseDetails",
-  "getProxyDetails",
   "getSharedArrayBufferGrowable",
   "guessHandleType",
   "isInsideNodeModules",
