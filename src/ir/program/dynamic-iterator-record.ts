@@ -15,8 +15,10 @@
  *   the inner result object.
  *
  * A program's iterator runs by the protocol (`dynamic-iterator-protocol.ts`); a default array or TypedArray iterator
- * is not built: its walk reads the indices of the object it iterates, as `iteratorMethodOf` walks them. A step that
+ * is not built: its walk reads the indices of the object it iterates, as `indexedValues` (`dynamic-iterated-values.ts`) walks them. A step that
  * completes abruptly leaves [[Done]] set (§7.4.10), so the front end's close of that completion does nothing.
+ *
+ * A built-in that consumes an iterable holds its whole loop (`overIterable`, `dynamic-iterated-values.ts`), over the same record.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
@@ -32,17 +34,18 @@ import {
   iteratorStepValue,
   type CloseCompletion,
   type ProtocolMethod,
+  type RecordRead,
 } from "./dynamic-iterator-protocol.js";
 import { iterResult } from "./dynamic-generators.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { I32, byCode, i32Const, type CodeTest } from "./dynamic-value-chains.js";
+import { I32, byCode, i32Const, type Arm, type CodeTest } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 
-/** The slots GetIterator's branches leave a record in: the iterator's family, the iterator (or the object a walk reads)
- * and `next`. */
+/** The slots GetIterator's record is written to: the iterator's family, the iterator (or the object a walk reads) and
+ * `next`. */
 export interface RecordSlots {
   readonly family: number;
   readonly iterator: number;
@@ -76,6 +79,15 @@ export const recordSlots = (b: ObjectStaticBuilders, what: string): RecordSlots 
   next: b.slot(`${what} iterator next`, { kind: "externref" }),
 });
 
+/** The program iterator's record the slots hold. */
+export function readRecord(b: ObjectStaticBuilders, slots: RecordSlots): RecordRead {
+  const record = { iterator: b.fresh(), next: b.fresh() };
+  return {
+    record,
+    instrs: [readSlot(slots.iterator, record.iterator, CARRIER), readSlot(slots.next, record.next, CARRIER)],
+  };
+}
+
 /** The record slots of the iteration `iteration` names, allocated where it is first asked. */
 export function slotsOf(b: ObjectStaticBuilders, iteration: IrValueId): IterationSlots {
   const known = b.iterations.get(iteration);
@@ -108,21 +120,6 @@ export const writeDone = (b: ObjectStaticBuilders, slots: IterationSlots, done: 
 export const dynamicIteratorOpen = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
   openIteration(b, instr, (iterable, opened) => getIterator(b, instr, iterable, WHAT, opened, instr.result!));
 
-/** GetIterator's branch that found a sync iterator of `iterable` leaves its record in `slots`. */
-export const leaveRecord =
-  (b: ObjectStaticBuilders, slots: RecordSlots, iterable: IrValueId): Iterated =>
-  (family, record) =>
-  (r) => {
-    const read = record?.();
-    return [
-      ...writeConst(b, slots.family, (code) => i32Const(FAMILY_CODES[family], code)),
-      ...(read
-        ? [...read.instrs, writeSlot(slots.iterator, read.record.iterator), writeSlot(slots.next, read.record.next)]
-        : [writeSlot(slots.iterator, iterable)]),
-      carried(iterable, r),
-    ];
-  };
-
 /** The iteration `open` begins with `opened`, which leaves the record of a sync iterator in the iteration's slots. */
 export function openIteration(
   b: ObjectStaticBuilders,
@@ -134,9 +131,24 @@ export function openIteration(
   return [
     ...writeDone(b, slots, false),
     ...writeConst(b, slots.index, (r) => numberConst(0, r)),
-    ...open(iterable, leaveRecord(b, slots, iterable)),
+    ...open(iterable, writeRecord(b, slots, iterable)),
   ];
 }
+
+/** The arm of GetIterator that writes its record of `iterable` to `slots`, also of an async iterator. */
+export const writeRecord =
+  (b: ObjectStaticBuilders, slots: RecordSlots, iterable: IrValueId) =>
+  (family: IteratedFamily | "async", record?: () => RecordRead): Arm =>
+  (r) => {
+    const read = record?.();
+    return [
+      ...writeConst(b, slots.family, (code) => i32Const(FAMILY_CODES[family], code)),
+      ...(read
+        ? [...read.instrs, writeSlot(slots.iterator, read.record.iterator), writeSlot(slots.next, read.record.next)]
+        : [writeSlot(slots.iterator, iterable)]),
+      carried(iterable, r),
+    ];
+  };
 
 /** The families an iteration of this program may hold: a program's iterator, and the default iterators it holds. */
 const familiesOf = (b: ObjectStaticBuilders): readonly IteratedFamily[] =>
@@ -170,11 +182,10 @@ export const byFamily = (
 
 /** One step of a program iterator: IteratorStep, then Get(answer, "value") into the value slot where it proceeds. */
 function protocolStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationSlots): IrInstr[] {
-  const [iterator, next] = [b.fresh(), b.fresh()];
+  const { record, instrs } = readRecord(b, slots);
   return [
-    readSlot(slots.iterator, iterator, CARRIER),
-    readSlot(slots.next, next, CARRIER),
-    ...iteratorStepValue(b, instr, WHAT, { iterator, next }, (value) => [
+    ...instrs,
+    ...iteratorStepValue(b, instr, WHAT, record, (value) => [
       writeSlot(slots.value, value),
       ...writeDone(b, slots, false),
     ]),
@@ -307,11 +318,11 @@ export function syncStep(
     const answer = b.fresh();
     return [...lacking, ...delegateDefaultStep(b, instr, WHAT, name, received, answer), writeSlot(slots.value, answer)];
   }
-  const [iterator, next, answer] = [b.fresh(), b.fresh(), b.fresh()];
+  const { record, instrs } = readRecord(b, slots);
+  const answer = b.fresh();
   return [
-    readSlot(slots.iterator, iterator, CARRIER),
-    readSlot(slots.next, next, CARRIER),
-    ...delegateStep(b, instr, WHAT, name, { iterator, next }, received, answer, lacking),
+    ...instrs,
+    ...delegateStep(b, instr, WHAT, name, record, received, answer, lacking),
     writeSlot(slots.value, answer),
   ];
 }

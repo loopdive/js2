@@ -21651,6 +21651,14 @@
       "nextBoundary": "Move template site admission to the frontend and retain frozen template object construction in IR lowering."
     },
     {
+      "path": "src/ir/arrays/array-accumulation.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7579",
+      "nextBoundary": "Source lowering of a list with a spread on the Prepared path; moves with from-ast's frontend half."
+    },
+    {
       "path": "src/ir/arrays/prepared-array-literal.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

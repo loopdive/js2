@@ -2,7 +2,7 @@
 /**
  * (#8097) The values a built-in iterates: GetIterator (`dynamic-for-of.ts`) finds the iterator in one of many branches, by
  * the kind of the iterable, its method and the default iterators the program holds. (#9023) Each branch only leaves the
- * record ({@link leaveRecord}), and one loop per family follows them all: a step of the protocol tests `next` for every
+ * record ({@link writeRecord}), and one loop per family follows them all: a step of the protocol tests `next` for every
  * iterator the program holds, which is too long to write in each branch.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -11,9 +11,18 @@ import { getIterator, type Iterated, type IteratedFamily } from "./dynamic-for-o
 import { getIndex } from "./dynamic-index-operations.js";
 import { readSlot, slotLoop, successor, writeSlot } from "./dynamic-index-loop.js";
 import { closingDefaultIterator, forEachIteratorValue, type ValueStep } from "./dynamic-iterator-protocol.js";
-import { byFamily, FAMILY_CODES, familyTest, leaveRecord, recordSlots, writeConst } from "./dynamic-iterator-record.js";
+import {
+  byFamily,
+  FAMILY_CODES,
+  familyTest,
+  readRecord,
+  recordSlots,
+  writeConst,
+  writeRecord,
+} from "./dynamic-iterator-record.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { i32Const, type Arm } from "./dynamic-value-chains.js";
+import { objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, numberConst } from "./dynamic-value-types.js";
 
 /** The loop that runs `step` on each value an iteration yields. */
@@ -76,7 +85,7 @@ export function overIterable(
     let lacks = false;
     const opened: Iterated = (family, record) => (r) => {
       found.add(family);
-      return [...begin(), ...leaveRecord(b, slots, iterable)(family, record)(r)];
+      return [...begin(), ...writeRecord(b, slots, iterable)(family, record)(r)];
     };
     const lacking =
       (object: Arm): Arm =>
@@ -91,12 +100,9 @@ export function overIterable(
     const searched = search(opened, lacking)(b.fresh());
     const loop = (family: IteratedFamily, step: ValueStep): IrInstr[] => {
       if (family !== "iterator") return indexedValues(b, instr, what, iterable, family)(step);
-      const [iterator, next] = [b.fresh(), b.fresh()];
-      return [
-        readSlot(slots.iterator, iterator, CARRIER),
-        readSlot(slots.next, next, CARRIER),
-        ...forEachIteratorValue(b, instr, what, { iterator, next }, step),
-      ];
+      const { record, instrs } = readRecord(b, slots);
+      b.kinds.learn(record.iterator, objectKinds(b.admitted));
+      return [...instrs, ...forEachIteratorValue(b, instr, what, record, step)];
     };
     // Where every branch throws or aborts, no loop follows.
     const families = [...found];

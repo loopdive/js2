@@ -69,6 +69,11 @@ export const listOf = (b: ObjectStaticBuilders): IterableConsumer => ({
   ],
 });
 
+/** The array-like that {@link listOf} leaves in place of its list, read from the object itself. */
+export const itself =
+  (object: IrValueId): Arm =>
+  (r) => [carried(object, r)];
+
 /**
  * The object `source` (§23.2.5.1 step 6): a realm buffer is viewed; an object with a default iterator the realm
  * runs, or (#8097) a program's iterator, is listed, then copied; an object without `@@iterator` is read as an
@@ -84,9 +89,6 @@ function fromObject(
 ): IrInstr[] {
   const source = args[0]!;
   const what = "a TypedArray";
-  const itself =
-    (object: IrValueId): Arm =>
-    (r) => [carried(object, r)];
   const search: Search = (opened, lacking) =>
     iteratorMethodOf(b, instr, source, kind, what, opened, lacking(itself(source)));
   const iterate: Arm = (r) => {

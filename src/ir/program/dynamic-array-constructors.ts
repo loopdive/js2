@@ -18,11 +18,13 @@ import { createIndex } from "./dynamic-index-operations.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { emptyArray, setLength } from "./dynamic-array-like.js";
 import { INDEX, callArguments, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
+import { sharedCall } from "./shared-function-family.js";
+import { APPEND_ITERATED_HELPER } from "./to-primitive-variants.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { forEachIterated } from "./dynamic-iterated-values.js";
 import { namedKey, realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
-import { CARRIER, numberConst } from "./dynamic-value-types.js";
-import type { CarrierKind } from "./dynamic-value-kinds.js";
+import { CARRIER, F64, numberConst } from "./dynamic-value-types.js";
+import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 
 type ArrayBuilders = RealmConstructionBuilders & {
@@ -102,7 +104,16 @@ export function appendArrayElement(b: ObjectStaticBuilders, instr: LiteralCall):
   ];
 }
 
-export function spreadArrayElements(b: ObjectStaticBuilders, instr: LiteralCall): IrInstr[] {
+/**
+ * `ARRAY_SPREAD_HELPER(array, index, iterable)`: a program's spreads share the iteration, but for a known primitive,
+ * whose own is smaller than the one of every kind.
+ */
+export const spreadArrayElements = (b: ObjectStaticBuilders, instr: LiteralCall): IrInstr[] =>
+  b.program.sharedToPrimitive && objectKinds(b.kinds.kindsOf(instr.args[2]!)).length > 0
+    ? [sharedCall(instr, APPEND_ITERATED_HELPER, instr.args, instr.result!, F64)]
+    : appendIterated(b, instr);
+
+export function appendIterated(b: ObjectStaticBuilders, instr: LiteralCall): IrInstr[] {
   const [array, index, iterable] = instr.args as [IrValueId, IrValueId, IrValueId];
   const slot = b.slot("array spread index", INDEX);
   return [
