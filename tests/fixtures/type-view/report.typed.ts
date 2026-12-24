@@ -21,10 +21,10 @@ function parse(value: string): number | string {      //| parse(): one of these,
   return 0;
 }
 
-function limitOf(options: any, scale: number): any {  //| limitOf(): value of a property, options.limit
+function limitOf(options: any, scale: number): number | string { //| limitOf(): one of these, held as any
                                                       //| options: any in the source, holds Record<string, any>
                                                       //| scale: known, but held as any
-  const limit: any = options.limit;                   //| limit: value of a property, options.limit
+  const limit: number = options.limit;                //| limit: known, but held as any
   const id: string = scale + "#";                     //| id: known, but held as any
   return limit ? limit : id;
 }

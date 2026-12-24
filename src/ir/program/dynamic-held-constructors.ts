@@ -6,7 +6,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { VALUE_CONSTRUCTORS, type RealmConstructor } from "./builtin-prototype-keys.js";
+import { isTypedArrayFamily, VALUE_CONSTRUCTORS, type RealmConstructor } from "./builtin-prototype-keys.js";
 import { arrayOfArguments } from "./dynamic-array-constructors.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import type { Construct } from "./dynamic-function-operations.js";
@@ -25,12 +25,12 @@ import { CARRIER } from "./dynamic-value-types.js";
  */
 const heldConstructors = (program: LegalizationProgram): readonly RealmConstructor[] =>
   VALUE_CONSTRUCTORS.filter(({ family, name }) =>
-    family === "typedArray" ? holdsFamily(program, family) : program.objects.methodValues.has(name),
+    isTypedArrayFamily(family) ? holdsFamily(program, family) : program.objects.methodValues.has(name),
   );
 
 /** Those `new` finds by identity: a TypedArray's construction dispatches by its element (`dynamic-typed-array.ts`). */
 const constructedByIdentity = (program: LegalizationProgram): readonly RealmConstructor[] =>
-  heldConstructors(program).filter(({ family }) => family !== "typedArray");
+  heldConstructors(program).filter(({ family }) => !isTypedArrayFamily(family));
 
 export const constructsByIdentity = (program: LegalizationProgram): boolean =>
   constructedByIdentity(program).length > 0;
@@ -38,7 +38,7 @@ export const constructsByIdentity = (program: LegalizationProgram): boolean =>
 /** The [[Call]] rungs of the held constructors: each reads no `this`, and retains its [[Construct]]. */
 export const heldConstructorRungs = (program: LegalizationProgram): BuiltinRung[] =>
   heldConstructors(program).map((ctor) => ({
-    ...(ctor.family === "typedArray" ? {} : { name: ctor.name }),
+    ...(isTypedArrayFamily(ctor.family) ? {} : { name: ctor.name }),
     thisless: true,
     constructible: true,
     ids: [ctor.id],

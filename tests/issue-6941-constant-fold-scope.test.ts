@@ -15,6 +15,7 @@ import {
   type IrInstr,
   type IrType,
 } from "../src/ir/index.js";
+import { AllocSiteRegistry } from "../src/ir/alloc-registry.js";
 import { constantFold } from "../src/ir/passes/constant-fold.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
@@ -129,3 +130,17 @@ it.each([
     expect(arms.else[0]).toBe(sibling);
   },
 );
+
+it("takes the arm that a constant decides where it is asked to, and retires the allocations of the other (#8891)", () => {
+  const registry = new AllocSiteRegistry();
+  const allocated = (id: number, value: string) => ({
+    ...text(id, value),
+    alloc: registry.fresh("string", { kind: "string" }),
+  });
+  const [taken, dropped] = [allocated(1, "a"), allocated(2, "b")];
+  const always: IrInstr = { ...constant(CONDITION, 1), value: { kind: "bool", value: true }, resultType: I32 };
+  const fn = { ...functionOf([always, branch([taken], [dropped])], 3), params: [] };
+  expect(constantFold(fn, registry)).toBe(fn);
+  expect(constantFold(fn, registry, "take-arm").blocks[0]!.instrs).toEqual([always, taken]);
+  expect([taken, dropped].map(({ alloc }) => registry.resolve(alloc)?.id)).toEqual([taken.alloc, undefined]);
+});

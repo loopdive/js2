@@ -11,6 +11,7 @@ import * as gc from "../src/codegen/index.js";
 import * as linear from "../src/codegen-linear/index.js";
 import { AMBIENT_TYPEOF_TAGS } from "../src/ir/realm/ambient-typeof.js";
 import { realmConstructorId } from "../src/ir/program/builtin-prototype-keys.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   compile,
@@ -337,11 +338,12 @@ describe("#7354 Ty — typeof of an absent global on the Prepared path", () => {
     expect((trap as Error | undefined)?.constructor.name).toBe("RuntimeError");
   });
 
-  it("refuses typeof of a let in its TDZ by name", async () => {
-    expect(
-      await refusal('function f() { if (typeof x !== "undefined") return 1; let x = 1; return 2; }\nf();'),
-    ).toContain("Cannot access 'x' before initialization");
-  });
+  it("throws the ReferenceError of typeof of a let in its TDZ (#8477)", () =>
+    agreesWithNode(
+      'function f() { if (typeof x !== "undefined") return 1; let x = 1; return 2; }\nvar out; try { f(); } catch (e) { out = e.name; }',
+      true,
+      runnerOptions(),
+    ));
 
   // (#8116) Passed on the gc target, fails on standalone: expected to fail until the gap is closed.
   it.fails("keeps the gc target's contract", async () => {

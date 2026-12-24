@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { assignedIdentifier, updatedIdentifier } from "../../shared/binding-writes.js";
+import { isConstantDeclarationList } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 
 /**
@@ -26,7 +27,7 @@ export function collectDynamicStringLocalWidening(
   const candidates = new Map<string, ts.VariableDeclaration>();
   for (const statement of fn.body.statements) {
     if (!ts.isVariableStatement(statement)) continue;
-    if ((statement.declarationList.flags & ts.NodeFlags.Const) !== 0) continue;
+    if (isConstantDeclarationList(statement.declarationList)) continue;
     for (const declaration of statement.declarationList.declarations) {
       if (
         ts.isIdentifier(declaration.name) &&
@@ -166,7 +167,7 @@ export function widensLocalToDynamic(
   resolver: CarrierLocalResolver | undefined,
   widenedStringLocals?: ReadonlySet<string>,
 ): boolean {
-  if ((declaration.parent.flags & ts.NodeFlags.Const) !== 0) return false;
+  if (isConstantDeclarationList(declaration.parent as ts.VariableDeclarationList)) return false;
   return (
     (ts.isIdentifier(declaration.name) && widenedStringLocals?.has(declaration.name.text) === true) ||
     (!declaration.type && resolver?.localNeedsDynamicCarrier?.(declaration) === true)

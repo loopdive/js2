@@ -6,6 +6,7 @@ import { forEachChild, ts } from "../../ts-api.js";
 import { identifierValueSymbol, isNonReferenceName, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
 import { isPrivateNameReference, privateNameDeclaration } from "../../shared/private-names.js";
 import { collectPatternBindingNames } from "../analysis/ast-scope.js";
+import type { Encoding } from "../analysis/encoding.js";
 import { storesBinding } from "../bindings/const-binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { classRecordName } from "../classes/class-record.js";
@@ -13,6 +14,8 @@ import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { asVal, irVal, irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy, type IrUnsupportedCode } from "../outcomes.js";
+import { bindInitializedCell, type EntryCell } from "./entry-lexical-cells.js";
+import { forStatementOf, sharedStorage, type LocalDeclaration, type SharedStorage } from "./shared-bindings.js";
 import { arrowInheritedBindings } from "./this-binding.js";
 import { isDerivedConstructor, isInitializerCode } from "../../shared/class-syntax.js";
 import {
@@ -44,6 +47,13 @@ function refCellInnerType(type: IrType, cx: CaptureCellContext): IrType | undefi
   return type.kind === "dynamic" && onPreparedDynamicLane(cx.resolver) ? irDynamic() : undefined;
 }
 
+function requireCellInnerType(name: string, type: IrType, code: IrUnsupportedCode, cx: CaptureCellContext): IrType {
+  return (
+    refCellInnerType(type, cx) ??
+    demoteToLegacy(code, `ir/from-ast: mutable closure capture "${name}" must be a primitive (${cx.funcName})`)
+  );
+}
+
 /** What declaring a slot needs: the function's builder, and the resolver that names the carrier's storage. */
 export type SlotContext = Pick<CaptureCellContext, "builder" | "resolver" | "funcName">;
 
@@ -64,7 +74,7 @@ export function declareDynamicSlot(
 }
 
 /** `name`'s local moves into a cell of its type, which this scope's later reads and writes go through. */
-export function bindCapturedLocal(name: string, cx: CaptureCellContext): void {
+function bindCapturedLocal(name: string, cx: CaptureCellContext): void {
   const live = cx.scope.get(name);
   if (live?.kind !== "local" || live.type.kind === "boxed") return;
   const inner = refCellInnerType(live.type, cx);
@@ -73,26 +83,78 @@ export function bindCapturedLocal(name: string, cx: CaptureCellContext): void {
   cx.scope.set(name, { kind: "local", value: cell, type: { kind: "boxed", inner } });
 }
 
+/** What tells whether the binding rule of {@link sharedStorage} holds: it is the Prepared lane's. */
+export interface LaneContext {
+  readonly checker?: ts.TypeChecker;
+  readonly resolver?: IrFromAstResolver;
+}
+
+/**
+ * (#8489) Bind `declaration`'s `name` to its `firstValue` as the functions inside that use it need it
+ * ({@link sharedStorage}); answers whether one does. Only the Prepared lane decides it at the declaration.
+ */
+export function bindSharedLocal(
+  declaration: LocalDeclaration,
+  name: string,
+  firstValue: () => IrValueId,
+  cx: CaptureCellContext & LaneContext,
+  stringEncoding?: Encoding,
+): boolean {
+  const storage = sharedStorageOf(declaration, cx);
+  if (storage === undefined) return false;
+  bindLocalAs(storage, name, firstValue(), cx, stringEncoding);
+  return true;
+}
+
+/** Bind `name` to its first `value`, in a new cell or as the value each closure copies. */
+export function bindLocalAs(
+  storage: SharedStorage,
+  name: string,
+  value: IrValueId,
+  cx: CaptureCellContext,
+  stringEncoding?: Encoding,
+): void {
+  const type = cx.builder.typeOf(value);
+  cx.scope.set(name, { kind: "local", value, type, ...(stringEncoding ? { stringEncoding } : {}) });
+  if (storage === "copy") return;
+  if (!refCellInnerType(type, cx))
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: a shared "${name}" has no cell for its type (${cx.funcName})`);
+  bindCapturedLocal(name, cx);
+}
+
+/** {@link sharedStorage} of `declaration` on the Prepared lane; another lane decides it where a closure is made. */
+export const sharedStorageOf = (declaration: LocalDeclaration, cx: LaneContext): SharedStorage | undefined =>
+  cx.checker && onPreparedDynamicLane(cx.resolver) ? sharedStorage(declaration, cx.checker, cx.resolver) : undefined;
+
+/** Move each parameter that needs a cell into one, at the entry of a body or of an arrow function's expression. */
+export function bindSharedParameters(
+  parameters: readonly ts.ParameterDeclaration[],
+  cx: CaptureCellContext & LaneContext,
+): void {
+  for (const parameter of parameters)
+    if (ts.isIdentifier(parameter.name) && sharedStorageOf(parameter, cx) === "cell")
+      bindCapturedLocal(parameter.name.text, cx);
+}
+
 /**
  * The cell binding a closure's mutable capture of `name` passes. (#7354 L0c) On the Prepared lane it is the binding's
- * own, made where the binding is (`hoistedBodyNames`, `sharesCell`): a cell made here, in a block or a loop body, would
+ * own, made where the binding is (`hoistedBodyNames`, `sharedStorage`): a cell made here, in a block or a loop body, would
  * not be the one the enclosing scope reads. Elsewhere the local moves into a cell here.
  */
 export function mutableCaptureCell(
   name: string,
   code: IrUnsupportedCode,
   cx: CaptureCellContext,
-): { value: IrValueId; type: IrType } {
+): { value: IrValueId; type: Extract<IrType, { kind: "boxed" }> } {
   const live = cx.scope.get(name);
   if (live?.kind === "local" && live.type.kind !== "boxed" && !onPreparedDynamicLane(cx.resolver)) {
-    if (!refCellInnerType(live.type, cx))
-      demoteToLegacy(code, `ir/from-ast: mutable closure capture "${name}" must be a primitive (${cx.funcName})`);
+    requireCellInnerType(name, live.type, code, cx);
     bindCapturedLocal(name, cx);
   }
   const cell = bindingOf(name, cx);
   if (cell?.kind !== "local" || cell.type.kind !== "boxed")
     demoteToLegacy(code, `ir/from-ast: closure mutable capture "${name}" has no cell in scope (${cx.funcName})`);
-  return cell;
+  return { value: cell.value, type: cell.type };
 }
 
 /** The binding of `name` a closure created here captures: in scope, or (#8135) past the active records. */
@@ -113,8 +175,17 @@ type CapturingFunction =
   | ts.SetAccessorDeclaration
   | ts.ConstructorDeclaration;
 
-/** Conservatively collect writes in the function-like enclosing a lifted closure. */
-function collectOuterWrites(fn: ClosureCode["owner"]): Set<string> {
+/**
+ * Conservatively collect writes in the function-like enclosing a lifted closure. (#8489) With the `captured` symbols of
+ * the closure's own references, a write of another binding of the same name is none, nor (#8490) is one in the head of
+ * the `for` that declares it: it writes the next iteration's binding. The Prepared lane has the cell by now; the scan
+ * stays so that a closure made before it (in a parameter list, over a written parameter) is refused and never copies a
+ * value somebody writes later.
+ */
+function collectOuterWrites(
+  fn: ClosureCode["owner"],
+  captured?: { readonly symbols: ReadonlySet<ts.Symbol>; readonly checker: ts.TypeChecker },
+): Set<string> {
   const writes = new Set<string>();
   let outer: ts.Node | undefined = fn.parent;
   while (
@@ -139,9 +210,16 @@ function collectOuterWrites(fn: ClosureCode["owner"]): Set<string> {
       for (const n of collectPatternBindingNames(p.name)) declared.add(n);
     }
   }
+  const ofAnother = (id: ts.Identifier): boolean => {
+    const symbol = captured && identifierValueSymbol(captured.checker, id);
+    if (symbol === undefined) return false;
+    const loop = symbol.valueDeclaration && forStatementOf(symbol.valueDeclaration);
+    const inHead = loop !== undefined && !ts.findAncestor(id, (node) => node === loop.statement);
+    return inHead || !captured!.symbols.has(symbol);
+  };
   const visit = (node: ts.Node): void => {
     if (node === fn) return;
-    if (ts.isIdentifier(node) && storesBinding(node)) writes.add(node.text);
+    if (ts.isIdentifier(node) && storesBinding(node) && !ofAnother(node)) writes.add(node.text);
     for (const id of varDeclaratorWrittenNames(node)) if (declared.has(id.text)) writes.add(id.text);
     if (ts.isVariableDeclaration(node)) for (const n of collectPatternBindingNames(node.name)) declared.add(n);
     forEachChild(node, visit);
@@ -150,12 +228,12 @@ function collectOuterWrites(fn: ClosureCode["owner"]): Set<string> {
   return writes;
 }
 
-/** Allocate shared storage before control flow can create an accessor capture. */
+/** Allocate shared storage before control flow can create an accessor capture. The Prepared lane asks `sharedStorage`. */
 export function isCapturedByOrdinaryDescriptor(
   declaration: ts.VariableDeclaration | ts.BindingElement,
-  checker: ts.TypeChecker,
+  { checker, resolver }: LaneContext,
 ): boolean {
-  if (!ts.isIdentifier(declaration.name)) return false;
+  if (!checker || onPreparedDynamicLane(resolver) || !ts.isIdentifier(declaration.name)) return false;
   const symbol = checker.getSymbolAtLocation(declaration.name);
   if (!symbol) return false;
   let owner: ts.Node | undefined = declaration.parent;
@@ -196,6 +274,7 @@ function declaredInside(declaration: ts.Node, fn: ts.Node): boolean {
 export function collectFreeBindings(roots: readonly ts.Node[], fn: ts.Node, checker: ts.TypeChecker | undefined) {
   const referenced = new Set<string>();
   const written = new Set<string>();
+  const symbols = new Set<ts.Symbol>();
   const visit = (node: ts.Node, nested: boolean): void => {
     const privateName = isPrivateNameReference(node) && privateNameDeclaration(node);
     if (privateName && !declaredInside(privateName.members[0]!, fn))
@@ -208,6 +287,7 @@ export function collectFreeBindings(roots: readonly ts.Node[], fn: ts.Node, chec
       if (nested && (!symbol?.declarations?.length || !(symbol.flags & lexical))) return;
       if (symbol?.declarations?.some((declaration) => declaredInside(declaration, fn))) return;
       referenced.add(node.text);
+      if (symbol) symbols.add(symbol);
       if (storesBinding(node)) written.add(node.text);
     }
     const descendant =
@@ -219,7 +299,7 @@ export function collectFreeBindings(roots: readonly ts.Node[], fn: ts.Node, chec
     forEachChild(node, (child) => visit(child, descendant));
   };
   for (const root of roots) visit(root, false);
-  return { referenced, written };
+  return { referenced, written, symbols };
 }
 
 /** A captured outer binding of a closure or nested function, as the lifted body receives it. */
@@ -231,13 +311,15 @@ export interface NestedCapture {
   readonly outerValue: IrValueId;
   /** Rehydrate an invocation-time object-property binding, not a value snapshot. */
   readonly mappedParameter?: true;
+  /** (#8477) The cell that says whether the binding of the capture before this one, of the same name, is initialized. */
+  readonly initialized?: true;
   readonly withField?: { readonly name: string; readonly type: IrType };
 }
 
 /** The enclosing binding of a name: a local, a `with` field, a module global (no capture), or another kind. */
 export type CaptureSource =
   | { readonly kind: "mappedParameter"; readonly cell: IrValueId; readonly type: IrType }
-  | { readonly kind: "local"; readonly value: IrValueId; readonly type: IrType }
+  | { readonly kind: "local"; readonly value: IrValueId; readonly type: IrType; readonly entry?: EntryCell }
   | {
       readonly kind: "withField";
       readonly receiver: IrValueId;
@@ -261,6 +343,7 @@ function captureSource(binding: ScopeBinding | undefined, builder: IrFunctionBui
 /** What the capture analysis reads of the enclosing function. */
 export interface CaptureAnalysisHost {
   readonly checker?: ts.TypeChecker;
+  readonly resolver?: IrFromAstResolver;
   readonly funcName: string;
   readonly scope: ReadonlyMap<string, ScopeBinding>;
   readonly objectEnvironment?: CaptureCellContext["objectEnvironment"];
@@ -325,12 +408,16 @@ function codeCaptures(
   host: CaptureAnalysisHost,
   orderedCaptureNames?: readonly string[],
 ): NestedCapture[] {
-  const { referenced, written } = collectFreeBindings(roots, owner, host.checker);
+  const { referenced, written, symbols } = collectFreeBindings(roots, owner, host.checker);
   for (const name of inherited) referenced.add(name);
   // (#8135) A closure in a `with` body carries the records' binding objects, and reads a name they answer past them.
   for (const name of host.scope.keys()) if (isBindingObjectName(name)) referenced.add(name);
 
-  const outerWrites = collectOuterWrites(owner);
+  const { checker, resolver } = host;
+  const outerWrites = collectOuterWrites(
+    owner,
+    checker && onPreparedDynamicLane(resolver) ? { symbols, checker } : undefined,
+  );
 
   if (orderedCaptureNames) {
     validateExactCapturePlan(
@@ -393,6 +480,11 @@ function codeCaptures(
       mutable: isMutable,
       outerValue: binding.value,
     });
+    const initialized = binding.entry?.initialized;
+    if (initialized !== undefined) {
+      const type = host.builder.typeOf(initialized);
+      captures.push({ name, type, mutable: false, outerValue: initialized, initialized: true });
+    }
   }
   return captures;
 }
@@ -423,24 +515,55 @@ function validateExactCapturePlan(
 }
 
 /**
- * What a closure created in `cx` stores for its captures: each one's value and stored type. A mutable capture passes
- * its cell; a read-only one the current value, unboxed where a sibling closure already moved the binding to a cell, as
- * the lifted body reads it (`cap.type`).
+ * What a closure or a call of a nested function passes for `cap`, which {@link bindCapture} receives. The binding is the
+ * one the analysis found: at a call, the name may mean another one. Nobody writes a capture that is not mutable, and a
+ * mutable one that had no cell then gets it here (`mutableCaptureCell`).
  */
+export function captureArgument(
+  cap: NestedCapture,
+  code: IrUnsupportedCode,
+  cx: CaptureCellContext,
+): { readonly value: IrValueId; readonly type: IrType } {
+  const type = cx.builder.typeOf(cap.outerValue);
+  return cap.mutable && type.kind !== "boxed"
+    ? mutableCaptureCell(cap.name, code, cx)
+    : { value: cap.outerValue, type };
+}
+
+/** {@link captureArgument} of each of `captures`, for a closure created in `cx`. */
 export function captureArguments(
   captures: readonly NestedCapture[],
   cx: CaptureCellContext,
 ): { readonly types: readonly IrType[]; readonly values: readonly IrValueId[] } {
-  const stored = captures.map((cap): { type: IrType; value: IrValueId } => {
-    if (cap.withField || cap.mappedParameter) return { type: cap.type, value: cap.outerValue };
-    if (cap.mutable) return mutableCaptureCell(cap.name, "body-shape-rejected", cx);
-    const live = cx.scope.get(cap.name);
-    if (live?.kind !== "local")
-      demoteToLegacy("body-shape-rejected", `ir/from-ast: closure capture "${cap.name}" not in scope (${cx.funcName})`);
-    const { type, value } = live;
-    return { type: cap.type, value: type.kind === "boxed" ? cx.builder.emitRefCellGet(value, type.inner) : value };
-  });
+  const stored = captures.map((cap) => captureArgument(cap, "body-shape-rejected", cx));
   return { types: stored.map(({ type }) => type), values: stored.map(({ value }) => value) };
+}
+
+/**
+ * The type in which a nested function receives `cap`. On the Prepared lane its parameters are a callable contract, which
+ * has no cell: the function that declares it is refused, and not the whole program.
+ */
+export function captureParameterType({ name, mutable, type }: NestedCapture, cx: CaptureCellContext): IrType {
+  if (!mutable) return type;
+  if (onPreparedDynamicLane(cx.resolver))
+    demoteToLegacy(
+      "body-shape-rejected",
+      `ir/from-ast: an annotated nested function shares the written "${name}" (${cx.funcName})`,
+    );
+  return { kind: "boxed", inner: requireCellInnerType(name, type, "body-shape-rejected", cx) };
+}
+
+/** Bind `cap`, received as `value`, in the scope of the function that captures it. */
+export function bindCapture(
+  cap: NestedCapture,
+  value: IrValueId,
+  type: IrType,
+  scope: Map<string, ScopeBinding>,
+): void {
+  if (cap.mappedParameter) scope.set(cap.name, { kind: "mappedParameter", cell: value, type: irDynamic() });
+  else if (cap.withField) scope.set(cap.name, { kind: "withField", receiver: value, ...cap.withField });
+  else if (cap.initialized) bindInitializedCell(cap.name, value, scope);
+  else scope.set(cap.name, { kind: "local", value, type });
 }
 
 /** Bind each captured field of a lifted closure before installing its own arguments binding. */
@@ -451,21 +574,8 @@ export function lowerClosureCaptureBindings(
   builder: IrFunctionBuilder,
   scope: Map<string, ScopeBinding>,
 ): void {
-  for (let i = 0; i < captures.length; i++) {
-    const cap = captures[i]!;
-    const fieldType = captureFieldTypes[i]!;
-    const v = builder.emitClosureCap(selfV, i, fieldType);
-    if (cap.mappedParameter) {
-      scope.set(cap.name, { kind: "mappedParameter", cell: v, type: { kind: "dynamic" } });
-    } else if (cap.withField) {
-      scope.set(cap.name, {
-        kind: "withField",
-        receiver: v,
-        name: cap.withField.name,
-        type: cap.withField.type,
-      });
-    } else {
-      scope.set(cap.name, { kind: "local", value: v, type: fieldType });
-    }
-  }
+  captures.forEach((cap, index) => {
+    const type = captureFieldTypes[index]!;
+    bindCapture(cap, builder.emitClosureCap(selfV, index, type), type, scope);
+  });
 }

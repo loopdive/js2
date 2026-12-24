@@ -1,12 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
+  changedFilesFromGit,
   classifyNpmCompatChange,
   isNpmCompatPromotionOnly,
   NPM_COMPAT_PROMOTION_ARTIFACTS,
@@ -67,6 +69,70 @@ describe("npm-compat promotion artifact validation", () => {
       writeFileSync(fullPath, `${JSON.stringify(report, null, 2)}\n`);
     }
     expect(() => validateNpmCompatPromotion(root)).toThrow(/exactly one run/);
+  });
+});
+
+// A passing merge group also lands the entries beneath it, so an artifact refresh on top of a source change must not
+// take the fast path: on 2026-12-23 one carried a red PR onto main (#6763).
+describe("#6763 — a stacked merge group is classified by the whole stack", () => {
+  // In a git hook these name the real repository, for the classifier's own git calls too.
+  beforeAll(() => {
+    for (const name of Object.keys(process.env)) if (name.startsWith("GIT_")) vi.stubEnv(name, undefined);
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+  });
+
+  /** Commits `files` on top of the last commit. */
+  function commit(root: string, files: readonly string[]) {
+    for (const file of files) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), "changed");
+    }
+    git(root, "add", "-A");
+    git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "entry");
+  }
+
+  function git(root: string, ...args: string[]) {
+    execFileSync("git", args, { cwd: root });
+  }
+
+  /** What the classifier says about a queue of `entries`, each one commit on main. */
+  function promotionOnly(entries: (readonly string[])[], queueBaseRef: string): boolean {
+    const root = mkdtempSync(join(tmpdir(), "npm-compat-queue-"));
+    git(root, "init", "-q", "-b", "main");
+    git(root, "remote", "add", "origin", root);
+    commit(root, ["README.md"]);
+    git(root, "checkout", "-q", "-b", "queue");
+    for (const files of entries) commit(root, files);
+    return isNpmCompatPromotionOnly(changedFilesFromGit({ base: "HEAD^", queueBaseRef }, root));
+  }
+
+  const main = "refs/heads/main";
+
+  it("a refresh on top of a source change runs the full gates", () => {
+    expect(promotionOnly([["src/index.ts"], NPM_COMPAT_PROMOTION_ARTIFACTS], main)).toBe(false);
+  });
+
+  it("a refresh built directly on main keeps the fast path", () => {
+    expect(promotionOnly([NPM_COMPAT_PROMOTION_ARTIFACTS], main)).toBe(true);
+  });
+
+  it("outside the queue the first parent stays the base", () => {
+    expect(promotionOnly([["src/index.ts"], NPM_COMPAT_PROMOTION_ARTIFACTS], "")).toBe(true);
+  });
+
+  it("a branch tip that cannot be fetched is an error, which main() turns into the full gates", () => {
+    expect(() => promotionOnly([NPM_COMPAT_PROMOTION_ARTIFACTS], "refs/heads/missing")).toThrow();
+  });
+
+  it("every classifier step of the workflow names the queue's base branch", () => {
+    const steps = ci.split(/\n(?= {6}- )/).filter((block) => block.includes("check-npm-compat-promotion.mjs"));
+    expect(steps).toHaveLength(2);
+    for (const step of steps) {
+      expect(step).toContain("QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}");
+      expect(step).toContain('--queue-base-ref "$QUEUE_BASE_REF"');
+    }
   });
 });
 

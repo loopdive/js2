@@ -8,6 +8,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { taggedArity } from "../core/closure-invocation-callables.js";
+import { isTypedArrayFamily } from "./builtin-prototype-keys.js";
 import { inCarrierForm } from "./dynamic-carrier-types.js";
 import { constructValue, whereSourceClosure, type Construct } from "./dynamic-function-operations.js";
 import { constructHeldThroughValue, constructsByIdentity } from "./dynamic-held-constructors.js";
@@ -19,7 +20,8 @@ import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue } from "./dynamic-typed-array.js";
 import { CARRIER, type Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
-import { CONSTRUCT_HELPER, sharedConversionCall, type SharedFunction } from "./to-primitive-variants.js";
+import { sharedCall, type SharedFunction } from "./shared-function-family.js";
+import { CONSTRUCT_HELPER } from "./to-primitive-variants.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 
@@ -41,7 +43,7 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   const { callee, args } = instr;
   const result = instr.result!;
   const ctor = realmConstructorOf(callee, b.definitions);
-  if (ctor !== undefined && !(ctor.family === "typedArray" && callsShared(b, args, true)))
+  if (ctor !== undefined && !(isTypedArrayFamily(ctor.family) && callsShared(b, args, true)))
     return dynamicRealmConstruction(b, instr, ctor, args);
   b.kinds.learn(result, b.functionOperations.objects);
   const ofSource = constructValue(b.functionOperations, instr, callee, args, candidate);
@@ -50,7 +52,7 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   if (!callsShared(b, args, onlyTypedArray) || (candidate !== undefined && !beyondSource))
     return generalConstruct(b, instr, ofSource);
   const symbol = CONSTRUCT_HELPER + args.length;
-  const shared: Arm = (r) => [sharedConversionCall(instr, symbol, [callee, ...args], r, CARRIER)];
+  const shared: Arm = (r) => [sharedCall(instr, symbol, [callee, ...args], r, CARRIER)];
   if (candidate === undefined) return shared(result);
   // The layout test takes any value, and spares the named function the tests of the realm's constructors.
   return whereSourceClosure(b.functionOperations, callee, ofSource, shared)(result);

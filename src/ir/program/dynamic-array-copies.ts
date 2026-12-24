@@ -6,15 +6,10 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import {
-  STRING_ELEMENTS,
-  arrayLikeReceiver,
-  createDataElement,
-  elementAt,
-  lengthOfArrayLike,
-} from "./dynamic-array-like.js";
+import { STRING_ELEMENTS, arrayLikeReceiver, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { splicing } from "./dynamic-array-splice.js";
 import { indexLoop } from "./dynamic-index-loop.js";
+import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { relativePosition, withinLength } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { operand, rangeErrorAnswer, realmCall } from "./dynamic-realm-calls.js";
@@ -45,7 +40,7 @@ const defineEach = (
 ): IrInstr[] =>
   indexLoop(b, name, from, to, (index) => {
     const value = b.fresh();
-    return [...valueAt(index)(value), ...createDataElement(b, target, index, value)];
+    return [...valueAt(index)(value), createIndex(target, index, value)];
   });
 
 /** ArrayCreate(`length`) into `array`: a RangeError past 2^32 - 1. */
@@ -61,7 +56,7 @@ export const arrayToReversed = copying("toReversed", (b, _call, object, length) 
     difference(length, one, last),
     ...defineEach(b, "toReversed index", r, zero, length, (index) => (value) => {
       const from = b.fresh();
-      return [difference(last, index, from), ...elementAt(b, object, from, value)];
+      return [difference(last, index, from), ...getIndex(b, object, from, value)];
     }),
   ];
 });
@@ -80,13 +75,13 @@ export const arrayToSpliced = copying(
           const [zero, firstItem, afterItems] = [b.fresh(), b.fresh(), b.fresh()];
           const item = (value: IrValueId, position: IrValueId): IrInstr[] => {
             const index = b.fresh();
-            return [sum(firstItem, position, index), ...createDataElement(b, array, index, value)];
+            return [sum(firstItem, position, index), createIndex(array, index, value)];
           };
           const behind =
             (index: IrValueId): Arm =>
             (value) => {
               const [kept, from] = [b.fresh(), b.fresh()];
-              return [difference(index, items, kept), sum(kept, skip, from), ...elementAt(b, object, from, value)];
+              return [difference(index, items, kept), sum(kept, skip, from), ...getIndex(b, object, from, value)];
             };
           return [
             createArray(end, array),
@@ -97,7 +92,7 @@ export const arrayToSpliced = copying(
               array,
               zero,
               start,
-              (index) => (value) => elementAt(b, object, index, value),
+              (index) => (value) => getIndex(b, object, index, value),
             ),
             difference(start, firstPosition, firstItem),
             ...given.each(item),
@@ -127,7 +122,7 @@ export const arrayWith = copying("with", (b, call, object, length) => (r) => {
           b.branch(
             here,
             (s) => [carried(replacement.value, s)],
-            (s) => elementAt(b, object, index, s),
+            (s) => getIndex(b, object, index, s),
             value,
             CARRIER,
           ),
