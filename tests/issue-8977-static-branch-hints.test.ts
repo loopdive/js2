@@ -46,8 +46,8 @@ function fixture(body: Instr[], imported = false) {
 
 const SECTION = "metadata.code.branch_hint";
 /**
- * The section's rows as `[function, direction, direction, ...]`, each at the offset of an `if`. Every number of a small
- * module fits in one byte.
+ * The section's rows as `[function, direction, direction, ...]`, each at the offset of an `if` or a `br_if`. Every number
+ * of a small module fits in one byte.
  */
 function hintsOf(binary: Uint8Array) {
   const module = new WebAssembly.Module(binary as BufferSource);
@@ -60,7 +60,7 @@ function hintsOf(binary: Uint8Array) {
   return Array.from({ length: next() }, () => {
     const index = next();
     const directions = Array.from({ length: next() }, () => {
-      expect(bodies[index - imported]![next()]).toBe(0x04);
+      expect([0x04, 0x0d]).toContain(bodies[index - imported]![next()]);
       expect(next()).toBe(1); // size of the hint
       return next();
     });
@@ -104,6 +104,36 @@ describe("#8977 static branch hints", () => {
       expect(directions(body)).toEqual([[1, hint]]);
     },
   );
+
+  const word: Instr[] = [get, { op: "i64.extend_i32_u" }, { op: "i64.const", value: 3n }];
+  it.each([
+    ["an i32 with the kind it expects", [get, literal(3), { op: "i32.eq" }], 1],
+    ["an i32 with a kind it does not expect", [get, literal(3), { op: "i32.ne" }], 0],
+    ["an i32 with the last kind of a range", [get, literal(3), { op: "i32.gt_u" }], 0],
+    ["a whole value with an exception", [...word, { op: "i64.eq" }], 0],
+    ["a whole value with the absence of an exception", [...word, { op: "i64.ne" }], 1],
+    ["a whole value with the end of the numbers", [...word, { op: "i64.lt_u" }], 1],
+    ["a reference with null", [{ op: "ref.null", typeIdx: 0 }, { op: "ref.is_null" }], 0],
+  ] satisfies [string, Instr[], number][])("knows the usual answer of a comparison of %s", (_, test, direction) => {
+    expect(directions([...test, when(work, work)])).toEqual([[1, direction]]);
+    // It outranks a call in one arm, not a trap or the body of a loop.
+    expect(directions([...test, when(call, work)])).toEqual([[1, direction]]);
+    expect(directions([...test, when(work, call)])).toEqual([[1, direction]]);
+    expect(directions([...test, when(trap, work)])).toEqual([[1, 0]]);
+    expect(directions([...test, when(work, trap)])).toEqual([[1, 1]]);
+    expect(directions([loop([...test, when([...call, goOn])])])).toEqual([[1, 1]]);
+  });
+
+  it("makes no guess for a comparison of two values", () => {
+    const binary = fixture([get, get, { op: "i32.eq" }, when(work, work)]);
+    expect(applyStaticBranchHints(binary).binary).toBe(binary);
+  });
+
+  it("expects a br_if to leave with the value it carries", () => {
+    const found: Instr = { op: "block", blockType: { kind: "val", type: i32 }, body: [get, get] };
+    found.body.push({ op: "br_if", depth: 0 }, { op: "drop" }, ...call, literal(1));
+    expect(directions([found, { op: "drop" }])).toEqual([[1, 1]]);
+  });
 
   it("does not take an arm for the body of a loop that goes on behind it", () => {
     expect(directions([loop([get, when([...call, goOn]), ...work])])).toEqual([[1, 0]]);

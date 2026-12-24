@@ -65,86 +65,102 @@ pays on its own or in combination, on more than Acorn.
 
 ## Result
 
-The two rules that pay ship, plus one exception that the measurements asked for:
+**The rules.** For an `if`, the first that applies decides:
 
 1. An arm that ends in `unreachable`, `throw` or `throw_ref` is unlikely.
-2. Otherwise, where exactly one arm of an `if` holds a call, that arm is
-   unlikely.
-3. Except the body of a loop, `loop … if (more) { … br $loop } end`: it is the
-   likely arm. Without this exception, rule 2 calls the body of every loop with
-   a call in it rare, and `bench_string` on WasmGC gets 19 % slower.
+2. The body of a loop, `loop … if (more) { … br $loop } end`, is likely where it
+   holds the only call. Without this rule, rule 4 calls the body of every loop
+   with a call in it rare, and `bench_string` on WasmGC gets 19 % slower.
+3. The comparison in front of it answers what it usually does. A program
+   compares a kind (an i32) with the one it expects: `i32.eq` with a constant is
+   likely, `i32.ne` and `i32.gt_u` are not. It compares a whole value (an i64 on
+   linear memory) with an exception, undefined, null or a hole: `i64.eq` is
+   unlikely, `i64.ne` likely. Numbers are the lowest i64, so `i64.lt_u` is
+   likely. `ref.is_null` is unlikely.
+4. Where exactly one arm holds a call, that arm is unlikely.
 
-**Time per rule.** Change of CPU time against the same O4 module without hints,
-in percent. Negative is faster. Mean of all process groups ± 2 standard errors.
-All programs compile on the Prepared path. x64, Node 25.9.0, 24 December 2026,
-shared 4-core box with the other jobs held back. The base is the mean of two
-lanes with the same bytes.
+A `br_if` that carries a value, `x; test; br_if; drop`, is likely: it leaves a
+block with an answer that was found at once. No other `br_if` gets a hint.
 
-| Program | trap | call | `br_if` not taken | trap + call | + `br_if` | shipped |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Acorn, WasmGC | 0.1 ± 1.1 | −2.0 ± 1.0 | −0.8 ± 1.5 | −2.4 ± 0.8 | −3.3 ± 0.9 | **−2.8 ± 1.1** |
-| Acorn, linear | −6.7 ± 0.3 | −4.7 ± 0.5 | −0.7 ± 0.4 | −8.6 ± 0.4 | −8.4 ± 0.4 | **−8.6 ± 0.3** |
-| richards, WasmGC | −0.3 ± 0.7 | −3.6 ± 0.9 | −1.1 ± 0.7 | −3.8 ± 0.5 | −2.6 ± 0.8 | **−4.0 ± 0.7** |
-| richards, linear | −0.1 ± 0.7 | 2.6 ± 0.5 | 0.1 ± 1.6 | −0.4 ± 0.4 | −1.4 ± 0.6 | **−0.3 ± 0.7** |
-| deltablue, WasmGC | −0.2 ± 1.0 | −1.0 ± 1.2 | 1.6 ± 0.8 | −1.7 ± 0.6 | 0.8 ± 0.7 | **−1.9 ± 0.8** |
-| deltablue, linear | −2.0 ± 0.8 | 0.1 ± 1.0 | −0.1 ± 0.4 | −2.7 ± 0.4 | −2.0 ± 0.6 | **−2.2 ± 0.3** |
-| raytrace, WasmGC | −0.4 ± 0.8 | 2.1 ± 0.9 | 2.0 ± 0.7 | −0.8 ± 0.8 | −0.4 ± 1.1 | **−3.0 ± 0.9** |
-| raytrace, linear | −4.4 ± 0.6 | −1.6 ± 0.8 | −0.8 ± 1.2 | −7.1 ± 0.4 | −7.1 ± 0.7 | **−6.8 ± 0.6** |
-| crypto, WasmGC | −0.2 ± 0.6 | −0.6 ± 0.7 | 0.2 ± 1.8 | −1.3 ± 0.5 | 0.2 ± 1.1 | **−0.2 ± 2.3** |
-| crypto, linear | −1.1 ± 0.3 | −0.5 ± 0.4 | −0.2 ± 0.8 | 0.2 ± 0.5 | −0.1 ± 0.7 | **−0.7 ± 0.9** |
-| Mean of the ten | −1.5 | −0.9 | 0.0 | −2.9 | −2.4 | **−3.1** |
-| bench_string, WasmGC | 0.7 ± 3.5 | 14.4 ± 4.4 | | 19.2 ± 4.7 | 19.3 ± 7.8 | **−22.5 ± 3.2** |
-| bench_string, linear | 0.0 ± 1.4 | −0.1 ± 1.2 | | −0.4 ± 1.0 | −0.6 ± 0.9 | **−0.9 ± 0.8** |
-| bench_fib, WasmGC | −5.0 ± 0.7 | −2.5 ± 1.0 | | −1.8 ± 0.6 | −1.8 ± 0.9 | **−1.4 ± 0.3** |
-| bench_fib, linear | −0.5 ± 1.1 | 0.8 ± 1.1 | | 0.4 ± 1.3 | 0.7 ± 1.3 | **1.7 ± 0.8** |
+**Where the rules come from.** A trained profile makes Acorn on linear memory 34 %
+faster at O4. Its branch hints alone give 27 %, the hot calls the rest; the cold
+arms and typed branches give nothing here. A first version with rules 1, 2 and 4
+gave 9 %. The trained directions, put into the static hints class by class, showed
+what was missing: the comparisons and the `br_if` that carries a value. With
+them the static hints give 16 %.
 
-`bench_fib` on linear memory gets slower. richards on linear memory and crypto
-gain nothing measurable. Differences below about 2 % between two columns say
-little: two lanes with the same bytes differ by that much between runs. A small
-program can also move with the code layout alone: `bench_fib` on WasmGC gets 5 %
-faster from trap hints although it never runs a branch that has one. The
-columns come from different numbers of groups (3 to 53). Not in the table:
-splay on WasmGC (same bytes differ by up to 30 %), splay on linear memory (traps
-in the run with and without hints) and regexp (wasm-opt O4 runs into its
-10-minute limit).
+**Time.** Change of CPU time against the same O4 module without hints, in percent.
+Negative is faster. Median of all process groups, their middle half in square
+brackets, their number in round ones. All programs compile on the Prepared path. x64, Node 25.9.0,
+24 December 2026, shared 4-core box with the other jobs held back. The base of all
+but Acorn is the mean of two lanes with the same bytes.
 
-**How often a rule is right**, over the executed branches (`if` and `br_if`) of
-the same programs:
+| Program | Rules 1, 2, 4 | All rules |
+| --- | ---: | ---: |
+| Acorn, WasmGC | −0.8 [−1.3 … −0.7] (5) | **−1.6** [−2.0 … −1.5] (5) |
+| Acorn, linear | −8.6 [−8.9 … −8.4] (4) | **−15.8** [−16.4 … −15.3] (4) |
+| richards, WasmGC | −3.5 [−4.7 … −2.6] (24) | **−3.9** [−4.7 … −3.1] (18) |
+| richards, linear | −1.1 [−1.4 … 0.3] (12) | **−7.7** [−8.5 … −7.3] (6) |
+| deltablue, WasmGC | −2.4 [−3.7 … −0.8] (24) | **−1.1** [−2.3 … −0.1] (18) |
+| deltablue, linear | −2.8 [−3.5 … −2.1] (12) | **−3.8** [−4.6 … −2.8] (6) |
+| raytrace, WasmGC | −2.9 [−3.7 … −2.5] (12) | **−4.9** [−5.7 … −4.6] (6) |
+| raytrace, linear | −7.1 [−7.9 … −6.7] (12) | **−7.9** [−8.9 … −7.8] (6) |
+| crypto, WasmGC | −1.1 [−2.2 … −0.3] (12) | **−1.6** [−1.9 … −1.1] (6) |
+| crypto, linear | 0.0 [−1.1 … 0.7] (12) | **−1.6** [−2.5 … −1.4] (6) |
+| `bench_string`, WasmGC | −23.6 [−25.6 … −21.9] (12) | **−30.4** [−32.3 … −27.3] (6) |
+| `bench_string`, linear | −0.7 [−1.3 … −0.1] (12) | **−2.2** [−2.2 … −1.7] (6) |
+| `bench_fib`, WasmGC | −1.2 [−1.9 … −0.8] (12) | **−1.1** [−1.8 … −0.4] (6) |
+| `bench_fib`, linear | 1.3 [0.3 … 2.9] (12) | **−0.2** [−0.3 … 0.1] (6) |
 
-| Rule | Covers, WasmGC | Covers, linear | Right |
-| --- | ---: | ---: | ---: |
-| trap | 0–7 % | 0–25 % | 95–100 % |
-| call | 17–67 % | 11–33 % | 56–77 % (100 % for bench_string, linear) |
-| `br_if` not taken | 0–49 % | 0–33 % | 76–98 % |
-| arm ends in return (not shipped) | 12–33 % | 7–20 % | 0–62 % (100 % for bench_string) |
+Two lanes with the same bytes differ by up to 1 % on average and up to 3 % in one
+run, so a difference below about 2 % says little. richards and deltablue on
+WasmGC gain nothing from the new rules. Not in the table: splay (same bytes
+differ by up to 30 % on WasmGC, and it traps on linear memory with and without
+hints) and regexp (wasm-opt O4 runs into its 10-minute limit).
 
-The loop-body exception raises the share of right hints in `bench_string` on
-WasmGC from 74.9 % to 99.7 %.
+**How often a rule is right**, over the executed branches (`if` and `br_if`) of the
+seven programs on both backends:
+
+| Rule | Covers, mean | Right |
+| --- | ---: | ---: |
+| 1, an arm abandons the function | 10.0 % | 99 % |
+| 2, the body of a loop | 1.5 % | 96 % |
+| 3, `i32.eq` with a constant | 7.6 % | 80 % |
+| 3, `i32.ne` with a constant | 1.5 % | 97 % |
+| 3, `i32.gt_u` with a constant | 1.0 % | 94 % |
+| 3, `i64.eq` with a constant | 3.5 % | 99 % |
+| 3, `i64.ne` with a constant | under 0.1 % | 82 % |
+| 3, `i64.lt_u` with a constant | 2.5 % | 98 % |
+| 3, `ref.is_null` | 4.5 % | 88 % |
+| 4, the only call | 18.0 % | 73 % |
+| a `br_if` that carries a value | 0.2 %, Acorn 3 % | 98 % |
 
 **Left out**
 
-- `br_if` that leaves a block or a loop: right most of the time and worth no
-  time. The arm of an `if` can move out of the way of the hot code, the target
-  of a `br_if` is a merge point that other paths share. These hints would also
-  add half again to the size of the section on WasmGC and a third on linear
-  memory.
-- Calls that never return: only Acorn has any (620 sites). −8.9 against −8.6 %
-  on linear memory and −3.0 against −2.4 % on WasmGC, both within the noise.
-  The rule needs the call targets and a pass over the whole module.
+- Every other `br_if`: not taken in 91 % of the cases, 24 % of the executed
+  branches, and worth no time. On Acorn 16.7 against 16.1 % on linear memory; on
+  WasmGC richards and deltablue lose what the other rules gain. The arm of an
+  `if` can move out of the way of the hot code, the target of a `br_if` is a merge
+  point that other paths share.
+- `i32.or`, one of several exceptions: right in 92 % of the cases, no measurable
+  time.
+- The body of a loop without a call: right in 44 %.
+- Calls that never return: only Acorn has any (620 sites), and the gain is within
+  the noise. The rule needs the call targets and a pass over the whole module.
 - Arms that end in a return: mostly a coin toss, and the times are mixed.
 - Direction of a backward `br_if`: 7 to 17 sites per module, no effect.
 - Inlining small functions, 3 points of the experiment's 11 %: a different
   optimization that changes the code, so not part of these hints.
 
-**Size and compile time for Acorn, O4**
+**Size and compile time, O4**
 
 | | Hints | Functions | Module before | Section | With gzip | Time to add |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| WasmGC | 11,366 | 1,080 | 1,828,730 bytes | 47,458 bytes (2.6 %) | 6.2 % | 74 ms |
-| Linear | 24,004 | 1,373 | 2,696,337 bytes | 100,650 bytes (3.7 %) | 11.0 % | 71 ms |
+| Acorn, WasmGC | 22,128 | 949 | 1,666,272 bytes | 90,126 bytes (5.4 %) | 15.2 % | 47 ms |
+| Acorn, linear | 27,764 | 1,317 | 1,923,713 bytes | 113,995 bytes (5.9 %) | 16.8 % | 54 ms |
 
 The offsets compress badly. The seven programs of `benchmarks/results/loadtime`
-grow by 7.3 to 7.7 % with gzip. The benchmark gate allows 12 %.
+grow by 9.6 to 10.8 % with gzip. The benchmark gate allows 12 %.
 
 **Tools that read optimized modules**
 
