@@ -14,6 +14,8 @@ goal: ir-full-coverage
 sprint: current
 related: [7487, 8679, 8762, 8907]
 assignee: "ttraenkler/npm-corpus"
+import-cycles-allow:
+  - twoWayDirEdges[ir->frontend]: 15 # 2026-12-24 (#9132): literal-dynamic-code.ts is split in two, and both halves parse their texts with frontend/eval/script.ts, as the one file did.
 ---
 
 # `Function("return this")()` in a package
