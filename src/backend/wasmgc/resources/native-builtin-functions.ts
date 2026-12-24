@@ -69,6 +69,7 @@ import {
   assertBuiltinFunctionDataRecord,
   NATIVE_BUILTIN_FUNCTION_LITERALS,
   type NativeBuiltinFunctionRequests,
+  type NativeBuiltinFunctionRequirements,
   type NativeBuiltinObject,
 } from "./native-builtin-function-requests.js";
 import {
@@ -745,7 +746,7 @@ function operands(
         object: tx.physicalIndex(pack.objects.find(({ id }) => id === GLOBAL_OBJECT_ID)!.global),
         keys: tx.physicalIndex(pack.globalKeys.table),
         keyState: pack.globalKeys.state.handle,
-        holdsNames: pack.requests.requirements.globalKeys!.holdsNames === true,
+        holdsNames: heldGlobalNames(pack.requests.requirements).length > 0,
       },
     }),
     state: tx.physicalIndex(pack.globals.state),
@@ -901,6 +902,13 @@ function errorCreateOperands(d: BuiltinFunctionPrototypeOperands): ErrorCreateOp
     }),
   };
 }
+const globalObjectProperties = ({ objects = [] }: NativeBuiltinFunctionRequirements) =>
+  objects.find(({ id }) => id === GLOBAL_OBJECT_ID)!.properties;
+/** The built-ins on the global object the front end reads by their bare name without asking it: all but the live ones (#8679). */
+const heldGlobalNames = (requirements: NativeBuiltinFunctionRequirements): readonly string[] =>
+  globalObjectProperties(requirements).flatMap(({ key, writable }) =>
+    writable && typeof key === "string" && !requirements.globalKeys!.live.includes(key) ? [key] : [],
+  );
 function fillGlobalKeys(
   tx: PhysicalModuleReservations,
   { requests }: NativeBuiltinFunctionReservations,
@@ -908,14 +916,13 @@ function fillGlobalKeys(
   d: BuiltinFunctionPrototypeOperands,
 ): void {
   const { layout } = nativeBuiltinFunctionRequestDependencies(tx, requests).arguments;
-  const { globalKeys, objects = [] } = requests.requirements;
-  const { properties } = objects.find(({ id }) => id === GLOBAL_OBJECT_ID)!;
-  const stored = new Set(properties.map(({ key }) => key));
+  const { globalKeys } = requests.requirements;
+  const stored = new Set(globalObjectProperties(requests.requirements).map(({ key }) => key));
   const realm = globalKeys!.realm?.filter((name) => !stored.has(name));
-  const held = globalKeys!.holdsNames
-    ? properties.flatMap(({ key, writable }) => (writable && typeof key === "string" ? [key] : []))
-    : [];
-  tx.fillGlobal(table, globalKeyTable(layout, { ...globalKeys!, realm }, held, d.text));
+  tx.fillGlobal(
+    table,
+    globalKeyTable(layout, { ...globalKeys!, realm }, heldGlobalNames(requests.requirements), d.text),
+  );
   tx.fillFunction(state, buildGlobalKeyStateDefinition(d));
 }
 export function fillNativeBuiltinFunctionResources(
