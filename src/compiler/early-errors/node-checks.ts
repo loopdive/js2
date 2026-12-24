@@ -44,6 +44,7 @@ import {
   isInvalidAssignmentTarget,
   isStatementPosition,
   isStrictMode,
+  LINE_TERMINATOR,
   isUsingDeclarationStatement,
   STRICT_RESERVED_WORDS,
 } from "./predicates.js";
@@ -318,7 +319,7 @@ on([ts.SyntaxKind.ArrowFunction], (ctx, node) => {
       let textBetween = ctx.sourceFile.text.substring(paramsEnd, arrowStart);
       const closeParen = textBetween.lastIndexOf(")");
       if (closeParen !== -1) textBetween = textBetween.slice(closeParen + 1);
-      if (/[\r\n\u2028\u2029]/.test(textBetween)) {
+      if (LINE_TERMINATOR.test(textBetween)) {
         ctx.addError(node, "Arrow function parameters and '=>' must be on the same line");
       }
     }
@@ -1629,8 +1630,7 @@ on([ts.SyntaxKind.YieldExpression], (ctx, node) => {
   if (ts.isYieldExpression(node) && node.asteriskToken && isInsideGeneratorFunction(node)) {
     const yieldEnd = node.getStart(ctx.sourceFile) + 5; // length of "yield"
     const starStart = node.asteriskToken.getStart(ctx.sourceFile);
-    const textBetween = ctx.sourceFile.text.substring(yieldEnd, starStart);
-    if (/[\r\n\u2028\u2029]/.test(textBetween)) {
+    if (LINE_TERMINATOR.test(ctx.sourceFile.text.substring(yieldEnd, starStart))) {
       ctx.addError(node, "A newline may not precede the '*' token in a yield expression");
     }
   }

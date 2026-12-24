@@ -42,8 +42,8 @@ the built-ins off the object by a name of its own (`root.Symbol`, `getNative(roo
   compiles in a program that also reads the built-ins off the object.
 - `src/ir/realm/global-names-by-key.ts`: a name that a source gives the global object counts as the object. As before,
   the names found decide which built-ins are stored, never what is right: a name it misses still aborts.
-- `src/ir/objects/source-plain-objects.ts`: a constructor named beside the global object can be constructed through the
-  value that was read.
+- A constructor read off the object under a name of the program's is called and constructed as a value: main holds the
+  constructors the source spells since the merge of #8983.
 
 Acceptance: `tests/issue-9132-function-text-in-every-module.test.ts` agrees with Node; lodash.merge and lodash.isequal
 give Node's answers; no test262 file with a changed set of stored names changes its verdict.
@@ -55,7 +55,7 @@ the program by name (rows of #7487, #7980 and #8679 adapted). `built-ins/String/
 that name built-ins beside the global object keep their verdicts; `built-ins/DataView/dataview.js` passes now.
 
 lodash.merge 1 of 1 and lodash.isequal 2 of 2 sample calls right (0 before). lodash 4 of 5 (0 before). No
-sample call of the 104 packages measured so far is lost against main.
+sample call of the 134 packages is lost against main.
 
 Left out: the object under the name of an import (`import root from "./_root.js"`, as lodash-es has it), and a text with a
 static SyntaxError outside a sole script; both stop with their name, as before.

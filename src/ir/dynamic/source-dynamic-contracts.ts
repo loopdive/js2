@@ -1194,8 +1194,8 @@ function destructuredValue(value: ts.Expression): boolean {
 
 /**
  * `value` lands where the dynamic value is held, whatever the checker types that place: stored by `=` or a logical
- * assignment into a binding that may hold it, or an argument for a parameter whose contract is dynamic (the checker
- * types an unannotated parameter from its default). A syntactically annotated binding, parameter or result never holds the
+ * assignment into a binding that may hold it, an argument for a parameter whose contract is dynamic (the checker
+ * types an unannotated parameter from its default), or such a parameter's default. A syntactically annotated binding, parameter or result never holds the
  * dynamic value, so the flow into it stays checked; (#7667) an unannotated binding's initializer and an unannotated
  * function's returned value generally have no contextual type, since no JSDoc tag is parsed on this lane.
  * For a return, use its lowered source signature to check where the value lands.
@@ -1211,6 +1211,8 @@ function landsInCarrier(
   if (ts.isBinaryExpression(parent))
     return parent.right === value && storesRightOperand(parent.operatorToken.kind) && carries(parent.left);
   if (destructuredValue(value)) return true;
+  // (#9119) A default has a contextual type where its function has one (`Object.assign((o = {}) => …, …)`).
+  if (ts.isParameter(parent)) return carries(parent.name as ts.Identifier);
   if (ts.isReturnStatement(parent)) {
     const owner = ts.findAncestor(parent, ts.isFunctionLike);
     // (#8329) A member closure is no unit `landingReturns` could name: its contract's result is the carrier.

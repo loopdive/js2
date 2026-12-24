@@ -193,8 +193,8 @@ export async function typedModulesAnswer(files: Readonly<Record<string, string>>
 }
 
 /** The error diagnostics of the program, which must not compile: the names the path refuses it by, each after its file. */
-export async function modulesRefusal(files: ModuleFiles): Promise<string> {
-  const result = await compileModules(files);
+export async function modulesRefusal(files: Readonly<Record<string, string>>, entry?: string): Promise<string> {
+  const result = await compileModules(files, entry);
   expect(result.success).toBe(false);
   return result.errors
     .filter((error) => error.severity !== "warning")
