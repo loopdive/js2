@@ -169,6 +169,37 @@ is an allocate-and-exit arena with the smallest binary. `arena-reset` reclaims
 between primitive-only exported calls; aggregate or global escapes fall back,
 and explicit `__arena_reset` / `__arena_used` exports are kept.
 
+### `--ir`
+
+Compile on the IR path, the new compiler core. From JavaScript:
+`compile(source, { ir: true })`, also for `compileMulti`, `compileFiles` and
+`compileProject`. Off by default.
+
+It gives JavaScript's answer for the everyday programs that the default path is
+known to get wrong, such as `list.push(...more)`, linked objects, `o[k]++` and
+`JSON.stringify` with `undefined`. Strings, arrays and objects cross the exports
+as on the default path, on `--target standalone` and `--target linear`.
+
+What it does not do yet:
+
+- It refuses some programs, with an error that names the place.
+- Code it cannot compile is a warning. The program still builds, and that code
+  throws an `Error` when it is reached, which `catch` sees: `Not supported by
+  js2: RegExp literal has no provider (main.ts:3:10)`. Some operations, such as
+  `JSON.stringify` of a `Date`, throw without a warning because it depends on the
+  value. A few gaps in the built-in functions still stop the program. The column
+  can be off in a line with `export default` or a `--define`d name.
+- An error that leaves a function which takes and returns only numbers, or the
+  top level of the module, reaches JavaScript as a `WebAssembly.Exception`
+  without a message.
+- It refuses `--target wasi`, source maps, `--wit`, `--link`, `--utf8-storage` and
+  `.cts` files. `--target linear` has no input or output.
+- Exported values that are no functions are left out, with a warning.
+- The module can be larger and slower. TypeScript types do not speed it up: code
+  with typed arrays took 9 times as long as on the default path in our test, and a
+  recursive number function 8 times.
+- `createIncrementalCompiler` and `compileToObject` ignore the option.
+
 ### `--utf8-storage`
 
 Dual i8/i16 string storage (#1588): strings proven UTF-8 (literals, JSON,

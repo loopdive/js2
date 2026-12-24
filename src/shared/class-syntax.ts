@@ -45,7 +45,7 @@ export const isInitializerCode = (node: ts.Node): boolean =>
 export type ClassPlacement = "instance" | "static";
 
 export const placementOf = (member: ts.ClassElement): ClassPlacement =>
-  isStaticElement(member) ? "static" : "instance";
+  isStaticElement(member) || ts.isClassStaticBlockDeclaration(member) ? "static" : "instance";
 
 /**
  * (#8336) A field of a TypeScript class that JavaScript does not have: `declare` or `abstract`, which defines nothing

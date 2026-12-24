@@ -45,7 +45,12 @@ import { computedReadKey } from "../realm/realm-member-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import { isGlobalFunctionValueSite } from "../realm/global-function-values.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
-import { holdsIteratorFamily, namesUnheldSymbol, type ProgramObjects } from "../program/dynamic-value-kinds.js";
+import {
+  holdsDisposableStacks,
+  holdsIteratorFamily,
+  namesUnheldSymbol,
+  type ProgramObjects,
+} from "../program/dynamic-value-kinds.js";
 import { ITERATOR_STATICS } from "../../shared/contracts/iterator-members.js";
 import {
   nativeObjectStaticCall,
@@ -60,6 +65,7 @@ import {
   COLLECTION_ITERATOR_KINDS,
   HELD_GLOBALS,
   HELD_OBJECT_STATICS,
+  isGatedIteratorName,
   isLazyIteratorName,
   PROTOTYPE_METHOD_NAMES,
   COLLECTION_MEMBER_NAMES,
@@ -83,6 +89,7 @@ import {
   MAX_BYTE_LENGTH_KEY,
 } from "../program/builtin-prototype-keys.js";
 import { SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
+import { isSuperProperty } from "./super-syntax.js";
 import { ERROR_CAPTURE_STACK_TRACE, ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { wellKnownSymbolNamed, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
@@ -118,14 +125,11 @@ import { renamedBuiltinNames, usesUnspelledMethods } from "./renamed-builtin-nam
 /** Unlike a normal member call, super passes the resolved value to a different receiver.
  * A computed key may select any method available on the realm root. */
 function retainSuperMethods(
-  access: ts.Node,
   member: string | undefined,
   families: Set<RealmFamily>,
   names: Set<string>,
   values: Set<string>,
 ): void {
-  const owner = ts.findAncestor(access, (node) => ts.isFunctionLike(node) && !ts.isArrowFunction(node));
-  if (!owner || !ts.isObjectLiteralExpression(owner.parent)) return;
   families.add("object");
   for (const name of member === undefined
     ? [...BUILTIN_RUNG_NAMES.methods, ...BUILTIN_RUNG_NAMES.conversions]
@@ -601,8 +605,8 @@ function readsGlobalFunctionValue(node: ts.Node, globals: RealmGlobals): boolean
  * The realm family whose value `node`'s syntax makes: (#7579) an array literal makes an array, as `Array(…)` does, and
  * (#8383) a rest parameter; (#8217) a tagged template hands its tag two; (#8334) an object spread or an object rest
  * element lists its source's own keys in one; (#8335) a BigInt literal makes a BigInt, as `BigInt(…)` does, and a
- * RegExp literal a RegExp; (#8591) a `using` declaration reads the method at `Symbol.dispose`;
- * (#8213) a global function read as a value is a function.
+ * RegExp literal a RegExp; (#8591) a resource declaration reads the method at `Symbol.dispose` or
+ * `Symbol.asyncDispose`; (#8213) a global function read as a value is a function.
  */
 function writtenFamily(
   node: ts.Node,
@@ -849,12 +853,12 @@ export function programObjects(
     if (takesConversion(node)) realmFamilies.add("object");
     const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
     const memberKey = memberRead && memberKeyOf(memberRead);
-    if (memberRead?.expression.kind === ts.SyntaxKind.SuperKeyword)
-      retainSuperMethods(memberRead, memberKey?.text, realmFamilies, methodNames.ofPrototypes, methodValues);
+    if (isSuperProperty(node))
+      retainSuperMethods(memberKey?.text, realmFamilies, methodNames.ofPrototypes, methodValues);
     if (memberRead !== undefined && memberKey !== undefined) {
       const member = memberKey.text;
       memberNames.add(member);
-      if (isLazyIteratorName(member) && lane.mayReadIteratorMember?.(memberKey) !== false)
+      if (isGatedIteratorName(member) && lane.mayReadIteratorMember?.(memberKey) !== false)
         lazyIteratorNames.add(member);
       replacesWithFunction ||= takesReplacement(member) && mayReplaceWithFunction(memberRead);
       readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, lane.declaresMember);
@@ -906,7 +910,7 @@ export function programObjects(
     present = true;
   }
   // (#8565) A stack's disposal calls each resource's method through the dispatcher, the realm's own included.
-  functions ||= parsesJson || realmFamilies.has("disposableStack");
+  functions ||= parsesJson || holdsDisposableStacks(realmFamilies);
   // (#8249) A with call resolves the callee as a value. Object.prototype.constructor
   // can also yield Object without an explicit escape of the global identifier.
   if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
@@ -1001,7 +1005,8 @@ const FAILING_COROUTINE: readonly RealmFamily[] = [...ASYNC_FUNCTION_FAMILIES, "
 
 /**
  * What a program reaches without an expression that makes it: a module namespace of `lane` has a symbol key, (#8415)
- * Array.fromAsync, which a program with Arrays `reads`, runs as a coroutine of its own, and (#8586) a keyed Promise
+ * Array.fromAsync, which a program with Arrays `reads`, runs as a coroutine of its own, (#8898) as an
+ * AsyncDisposableStack's disposal does, and (#8586) a keyed Promise
  * combinator resolves with an object without a prototype, whose conversion throws where the root is held.
  */
 function reserveImplicitFamilies(
@@ -1011,15 +1016,17 @@ function reserveImplicitFamilies(
 ): void {
   if (lane.throwsErrors) realmFamilies.add("error");
   if (lane.moduleNamespaces) realmFamilies.add("symbol");
-  if (lane.generatorObjects && realmFamilies.has("array") && reads("fromAsync"))
-    ASYNC_FUNCTION_FAMILIES.forEach((family) => realmFamilies.add(family));
+  const startsCoroutine =
+    (realmFamilies.has("array") && reads("fromAsync")) || realmFamilies.has("asyncDisposableStack");
+  if (lane.generatorObjects && startsCoroutine) ASYNC_FUNCTION_FAMILIES.forEach((family) => realmFamilies.add(family));
   if (realmFamilies.has("promise") && KEYED_COMBINATORS.some(reads)) realmFamilies.add("keyedPromise").add("object");
 }
 
 /**
  * (#8361, #8371) A lazy iterator helper or a static of %Iterator% makes an iterator over one the source holds. The
  * statics and `flatMap` iterate objects, which an array answers with an array iterator and a String object with a string
- * iterator; Iterator.from takes a string too. `names` keeps the statics only where the source reaches %Iterator%.
+ * iterator; Iterator.from takes a string too, and `chunks` and `windows` yield arrays. `names` keeps the statics only where
+ * the source reaches %Iterator%.
  */
 function holdLazyIterators(
   realmFamilies: Set<RealmFamily>,
@@ -1028,8 +1035,9 @@ function holdLazyIterators(
   stringObjects: boolean,
 ): void {
   if (!reachesIterator) ITERATOR_STATICS.forEach(([name]) => names.delete(name));
-  if (names.size === 0 || !holdsIteratorFamily(realmFamilies)) return;
+  if (![...names].some(isLazyIteratorName) || !holdsIteratorFamily(realmFamilies)) return;
   realmFamilies.add("lazyIterator");
+  if (names.has("chunks") || names.has("windows")) realmFamilies.add("array");
   if (![...ITERATOR_STATICS.map(([name]) => name), "flatMap"].some((name) => names.has(name))) return;
   realmFamilies.add("array").add("arrayIterator");
   if (stringObjects || names.has("from")) realmFamilies.add("stringIterator");

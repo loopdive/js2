@@ -20,6 +20,7 @@ import {
   type ToPrimitiveHint,
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
+import { DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import { sharedCall } from "./shared-function-family.js";
 import {
   hasBrand,
@@ -37,6 +38,7 @@ import {
   I32,
   STRING,
   booleanConst,
+  booleanOf,
   carried,
   numberConst,
   statementIf,
@@ -67,6 +69,13 @@ import {
 } from "./dynamic-value-kinds.js";
 
 export { BOOLEAN, CARRIER, I32, booleanConst, carried } from "./dynamic-value-types.js";
+/** Whether any of `tests` (at least one) holds, into the Boolean `result`. */
+export const anyOf = (b: Pick<ChainBuilders, "fresh">, tests: readonly Arm[]): Arm =>
+  tests.reduce((any, next) => (r) => {
+    const [before, last] = [b.fresh(), b.fresh()];
+    return [...any(before), ...next(last), booleanOf("i32.or", before, last, r)];
+  });
+
 /** The realm Boolean `test` leaves, boxed into the carrier `result`. */
 export function boxedBoolean(
   b: Pick<ChainBuilders, "fresh" | "intrinsic">,
@@ -463,7 +472,14 @@ const FUNCTION_WITHOUT_TO_STRING =
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create or setPrototypeOf may leave a chain without the root";
 /** The families whose objects reach the root's `toString` with a tag of their prototype's. */
-const TAGGED_FAMILIES = ["collection", "weakHolder", "buffer", "generator", "promise", "disposableStack"] as const;
+const TAGGED_FAMILIES = [
+  "collection",
+  "weakHolder",
+  "buffer",
+  "generator",
+  "promise",
+  ...DISPOSABLE_STACK_FAMILIES,
+] as const;
 
 /**
  * (#7354 Str2, O2b, F2) The conversions of the dynamic value: ToString (`stringOf`, one arm per kind the value may
