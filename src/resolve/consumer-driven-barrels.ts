@@ -2,6 +2,15 @@
 import * as path from "path";
 import { rewriteCjsRequire } from "../cjs-rewrite.js";
 import { ts } from "../ts-api.js";
+import {
+  bindingNames,
+  directExportNames,
+  hasModifier,
+  importSpecifier,
+  jsdocImportSpecifiers,
+  parseModule,
+  staticRequireSpecifiers,
+} from "./module-specifiers.js";
 
 type Demand = Set<string> | null;
 
@@ -29,12 +38,6 @@ interface ImportBinding {
   demand: Demand;
 }
 
-function scriptKind(filePath: string): ts.ScriptKind {
-  if (filePath.endsWith(".tsx")) return ts.ScriptKind.TSX;
-  if (/\.[cm]?js$/.test(filePath)) return ts.ScriptKind.JS;
-  return ts.ScriptKind.TS;
-}
-
 function mergeDemand(current: Demand | undefined, incoming: Demand): { demand: Demand; changed: boolean } {
   if (current === null) return { demand: null, changed: false };
   if (incoming === null) return { demand: null, changed: current !== null };
@@ -48,59 +51,6 @@ function mergeDemand(current: Demand | undefined, incoming: Demand): { demand: D
     }
   }
   return { demand: merged, changed };
-}
-
-function bindingNames(name: ts.BindingName, out: Set<string>): void {
-  if (ts.isIdentifier(name)) {
-    out.add(name.text);
-    return;
-  }
-  for (const element of name.elements) {
-    if (!ts.isOmittedExpression(element)) bindingNames(element.name, out);
-  }
-}
-
-function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
-  return (
-    (ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined)?.some((modifier) => modifier.kind === kind) ?? false
-  );
-}
-
-function directExportNames(statement: ts.Statement): Set<string> {
-  const names = new Set<string>();
-  if (ts.isExportAssignment(statement)) {
-    if (!statement.isExportEquals) names.add("default");
-    return names;
-  }
-  if (ts.isExportDeclaration(statement)) {
-    if (statement.exportClause && ts.isNamedExports(statement.exportClause)) {
-      for (const element of statement.exportClause.elements) names.add(element.name.text);
-    } else if (statement.exportClause && ts.isNamespaceExport(statement.exportClause)) {
-      names.add(statement.exportClause.name.text);
-    }
-    return names;
-  }
-  if (!hasModifier(statement, ts.SyntaxKind.ExportKeyword)) return names;
-  if (hasModifier(statement, ts.SyntaxKind.DefaultKeyword)) {
-    names.add("default");
-    return names;
-  }
-  if (
-    (ts.isFunctionDeclaration(statement) ||
-      ts.isClassDeclaration(statement) ||
-      ts.isInterfaceDeclaration(statement) ||
-      ts.isTypeAliasDeclaration(statement) ||
-      ts.isEnumDeclaration(statement) ||
-      ts.isModuleDeclaration(statement)) &&
-    statement.name
-  ) {
-    if (ts.isIdentifier(statement.name) || ts.isStringLiteral(statement.name)) names.add(statement.name.text);
-    return names;
-  }
-  if (ts.isVariableStatement(statement)) {
-    for (const declaration of statement.declarationList.declarations) bindingNames(declaration.name, names);
-  }
-  return names;
 }
 
 function isPureBarrel(sourceFile: ts.SourceFile): boolean {
@@ -394,7 +344,7 @@ function importedBindingIsUsed(
 }
 
 function pruneUnusedImports(source: string, filePath: string): string {
-  const sourceFile = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true, scriptKind(filePath));
+  const sourceFile = parseModule(filePath, source);
   const replacements: { start: number; end: number; text: string }[] = [];
   for (const statement of sourceFile.statements) {
     if (!ts.isImportDeclaration(statement) || !statement.importClause) continue;
@@ -761,7 +711,7 @@ function specializeModuleForDemand(info: ModuleInfo, demand: ReadonlySet<string>
   return {
     ...info,
     content,
-    sourceFile: ts.createSourceFile(info.path, content, ts.ScriptTarget.Latest, true, scriptKind(info.path)),
+    sourceFile: parseModule(info.path, content),
   };
 }
 
@@ -786,40 +736,6 @@ function localImportBindings(sourceFile: ts.SourceFile): Map<string, ImportBindi
     }
   }
   return bindings;
-}
-
-function staticRequireSpecifiers(statement: ts.Statement): Set<string> {
-  const specifiers = new Set<string>();
-  if (!ts.isVariableStatement(statement)) return specifiers;
-  const scan = (node: ts.Node): void => {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === "require" &&
-      node.arguments.length === 1 &&
-      (ts.isStringLiteral(node.arguments[0]) || ts.isNoSubstitutionTemplateLiteral(node.arguments[0]))
-    ) {
-      specifiers.add(node.arguments[0].text);
-      return;
-    }
-    ts.forEachChild(node, scan);
-  };
-  for (const declaration of statement.declarationList.declarations) {
-    if (declaration.initializer) scan(declaration.initializer);
-  }
-  return specifiers;
-}
-
-function jsdocImportSpecifiers(content: string): Set<string> {
-  const specifiers = new Set<string>();
-  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, content);
-  for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
-    if (token !== ts.SyntaxKind.SingleLineCommentTrivia && token !== ts.SyntaxKind.MultiLineCommentTrivia) continue;
-    const comment = scanner.getTokenText();
-    for (const match of comment.matchAll(/\bimport\s*\(\s*["']([^"']+)["']\s*\)/g)) specifiers.add(match[1]);
-    for (const match of comment.matchAll(/@import[^\r\n]*?\bfrom\s+["']([^"']+)["']/g)) specifiers.add(match[1]);
-  }
-  return specifiers;
 }
 
 /**
@@ -850,13 +766,7 @@ export function resolveConsumerDrivenImports(
     const original = readSource(canonicalPath);
     if (original === undefined) return undefined;
     const content = rewriteCjsRequire(original);
-    const sourceFile = ts.createSourceFile(
-      canonicalPath,
-      content,
-      ts.ScriptTarget.Latest,
-      true,
-      scriptKind(canonicalPath),
-    );
+    const sourceFile = parseModule(canonicalPath, content);
     const info = {
       path: canonicalPath,
       baseContent: content,
@@ -928,16 +838,12 @@ export function resolveConsumerDrivenImports(
 
   const expandWholeModule = (info: ModuleInfo): void => {
     for (const statement of info.sourceFile.statements) {
-      if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
-        addEdge(info.path, statement.moduleSpecifier.text, importDemand(statement, info.sourceFile));
-      } else if (
-        ts.isExportDeclaration(statement) &&
-        statement.moduleSpecifier &&
-        ts.isStringLiteral(statement.moduleSpecifier)
-      ) {
+      const specifier = importSpecifier(statement);
+      if (specifier !== undefined) {
         // A non-barrel re-export is evaluated for its side effects regardless
         // of which binding the current consumer reads.
-        addEdge(info.path, statement.moduleSpecifier.text, null);
+        const demand = ts.isImportDeclaration(statement) ? importDemand(statement, info.sourceFile) : null;
+        addEdge(info.path, specifier, demand);
       }
       for (const specifier of staticRequireSpecifiers(statement)) addEdge(info.path, specifier, null);
     }

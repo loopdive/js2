@@ -32,6 +32,8 @@ import {
   NATIVE_PROMISE_STATICS,
   ASYNC_GENERATOR_FUNCTIONS,
   AWAIT_FUNCTIONS,
+  KEYED_COMBINATORS,
+  KEYED_ELEMENT_FUNCTIONS,
   PROMISE_ABSTRACT_FUNCTIONS,
   PROMISE_FAMILY,
 } from "../../shared/contracts/promise-members.js";
@@ -1038,6 +1040,8 @@ const arrayMethods: readonly Method[] = (
 /** Own read-only key installed by the realm for sloppy plain functions. */
 export const SLOPPY_FUNCTION_OWN_CALLER_KEY = "caller";
 
+/** (#8586) Their selectors stand past the second Object selector (`NATIVE_INTRINSIC_SELECTORS`), unlike Promise's others. */
+const KEYED_COMBINATOR_IDS: readonly string[] = KEYED_COMBINATORS.map((name) => realmMethodId("Promise", name));
 const dataViewMethodId = (name: DataViewMethod): string => realmMethodId("DataView.prototype", name);
 /** The DataView methods that came after the first selectors were fixed: they are appended, not inserted. */
 const isAppendedViewMethod = (name: DataViewMethod): boolean => name.endsWith("Float16") || accessesBigIntElement(name);
@@ -1097,7 +1101,7 @@ const originalValueIntrinsics: readonly string[] = [
   ...plainObjectIds(REFLECT),
   ...GENERATOR_OBJECT_IDS,
   ...GENERATOR_METHOD_IDS,
-  ...promiseRows().map(({ id }) => id),
+  ...promiseRows().flatMap(({ id }) => (KEYED_COMBINATOR_IDS.includes(id) ? [] : [id])),
 ];
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -2034,6 +2038,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...abstractFunctionRows(AWAIT_FUNCTIONS, "Await"),
     ...asyncGeneratorRows(),
     ...abstractFunctionRows(ASYNC_GENERATOR_FUNCTIONS, "AsyncGenerator"),
+    ...abstractFunctionRows(KEYED_ELEMENT_FUNCTIONS, "Promise"),
     ...asyncFunctionRows(),
     // (#8572, #8612) The global object's functions.
     ...globalFunctionRows(URI_FUNCTION_NAMES, false),
@@ -2124,6 +2129,9 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...proxyRows().map(({ id }) => id),
   // (#8096, #8459) Not with the ES5 Error constructors, whose selectors stay where they are.
   "%AggregateError%",
+  // (#8586) Beside Promise.any's AggregateError: Promise's own selectors stand before the second Object selector.
+  ...KEYED_COMBINATOR_IDS,
+  ...Object.values(KEYED_ELEMENT_FUNCTIONS).map(({ id }) => id),
   "%SuppressedError%",
   // (#8565) Next to the error its disposal throws.
   ...disposableStackRows().map(({ id }) => id),
