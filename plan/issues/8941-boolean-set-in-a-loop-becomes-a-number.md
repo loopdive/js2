@@ -1,6 +1,6 @@
 ---
 id: 8941
-title: "A boolean variable that is set to a comparison in a loop becomes a number"
+title: "A boolean variable whose values are all comparisons becomes a number"
 status: done
 completed: 2026-12-24
 created: 2026-12-24
@@ -18,21 +18,19 @@ sprint: current
 related: [3741, 1930, 8933, 8934]
 ---
 
-# #8941 — a boolean variable that is set to a comparison in a loop becomes a number
+# #8941 — a boolean variable whose values are all comparisons becomes a number
 
 ## Problem
 
 Found on 2026-12-24 by comparing random programs with Node (main `93444e9a1`). On the Prepared path, on WasmGC and linear memory:
 
 ```js
-function f(n) {
-  let c = n > 1;
-  for (let i = 0; i < n; i++) {
-    c = i >= 2;
-  }
+function f(a) {
+  let c = a > 1;
+  if (a > 2) c = a > 5;
   return JSON.stringify({ c });
 }
-f(3); // Node: {"c":true}, js2: {"c":1}
+f(9); // Node: {"c":true}, js2: {"c":1}
 ```
 
 | What the function does with `c` afterwards | JavaScript | js2 |
@@ -43,7 +41,7 @@ f(3); // Node: {"c":true}, js2: {"c":1}
 | `typeof c + c` | booleantrue | run-time abort: `'+' operand f64 has no ToString` |
 | `return c` | true | the compiler throws `PreparedIrProgramInvariantError` |
 
-It takes a first value that is a comparison and only comparisons as later ones. `let c = false` first, a property, an array
+It takes a `let` whose first value and later values are all comparisons, with or without a loop. `let c = false` first, a property, an array
 element and a module variable are right.
 
 ## Cause
@@ -52,7 +50,7 @@ element and a module variable are right.
 or 1. `planI32Slots` takes that as "an exact int32 number" and gives the variable an int32 slot, which every read turns into
 an f64. The type boolean is lost.
 
-Checked: with that line answering false, all seven programs that were tried are right. The cost for other callers was not measured.
+Checked: with that line answering false, all seven programs that were tried then are right. The cost for other callers was not measured.
 
 ## Implementation Plan
 

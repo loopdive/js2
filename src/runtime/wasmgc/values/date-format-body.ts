@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#2164, #8297) The non-ISO Date string formats, `(ts: i64, mode: i32) -> ref $NativeString`: the legacy
- * `__date_format_string` and the realm's `js.object.date-to-string` build this one body. No timezone database exists
+ * (#2164) The non-ISO Date string formats of the legacy `__date_format_string`, `(ts: i64, mode: i32) -> ref
+ * $NativeString`. The realm's text is a library function (`src/stdlib/date/text.ts`). No timezone database exists
  * without a host, so every format is UTC. `mode`:
  *
  *   1 toUTCString / toGMTString : `WkDay, DD Mon YYYY HH:mm:ss GMT`  (§21.4.4.43)
@@ -15,7 +15,7 @@
  * `ts` is a valid time value: the caller answers "Invalid Date" itself. The answer is `$NativeString(len, off=0,
  * data)` over a buffer sized for the longest format.
  */
-import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { DATE_MONTH_ABBR, DATE_WEEKDAY_ABBR } from "../../../shared/contracts/date-components.js";
 import { emitPackedYear } from "./date-calendar-bodies.js";
@@ -304,38 +304,6 @@ export function buildDateFormatString(
       { op: "i32.const", value: 0 },
       { op: "local.get", index: L_BUF },
       { op: "record.new", type: layout.nativeStrTypeIdx },
-    ],
-  };
-}
-
-/**
- * The realm's `js.object.date-to-string(time: f64) -> externref`: ToDateString (§21.4.4.41.4) of a time value, the
- * `invalid` string ("Invalid Date", an externref the realm builds) for NaN, else `format`'s `toString` mode.
- */
-export function buildDateToString(
-  format: FuncHandle,
-  invalid: readonly NeutralInstr[],
-): { locals: LocalDef[]; body: NeutralInstr[] } {
-  const time: NeutralInstr = { op: "local.get", index: 0 };
-  return {
-    locals: [],
-    body: [
-      time,
-      time,
-      { op: "f64.ne" },
-      {
-        op: "if",
-        blockType: { kind: "val", type: { kind: "externref" } },
-        then: [...invalid],
-        else: [
-          time,
-          // A valid time value is an integral Number within TimeClip's range.
-          { op: "i64.trunc_f64_s" },
-          { op: "i32.const", value: DATE_FORMAT_TO_STRING },
-          { op: "call", funcIdx: format },
-          { op: "value.from_object" },
-        ],
-      },
     ],
   };
 }
