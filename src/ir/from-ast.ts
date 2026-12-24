@@ -15903,6 +15903,7 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   // include undefined/void/any/unknown demote to legacy, which tracks
   // undefined-ness through its own lowering.
   const staticTypeMayBeUndefined = (): boolean => {
+    if (cx.resolver?.sealedSites?.primitiveOf(other)) return false; // (#9117) the facts of the whole program prove it
     if (!cx.checker) return true; // no checker — cannot prove; demote
     const tsType = cx.checker.getTypeAtLocation(other);
     const UNDEF_LIKE = ts.TypeFlags.Undefined | ts.TypeFlags.Void | ts.TypeFlags.Any | ts.TypeFlags.Unknown;
@@ -16753,13 +16754,16 @@ function liftSealedBody(
     const { self, parameters } = enterSealedBody(builder, signature, inputs);
     if (self !== undefined) scope.set("this", { kind: "local", value: self, type: irDynamic() });
     fn.parameters.forEach((parameter, index) => {
-      const param = { name: (parameter.name as ts.Identifier).text, value: parameters[index]! };
-      const type = builder.typeOf(param.value);
+      const { text } = parameter.name as ts.Identifier;
       const content = typed(signature.parameters[index]!);
-      const isMutable = mutableParameter(parameter, param.name);
-      if (isMutable && content) scope.set(param.name, declareSealedLocal(builder, param.name, content, param.value));
-      else if (isMutable) lowerMutableParameterStorage({ ...param, type }, cx, name, scope, builder);
-      else scope.set(param.name, { kind: "local", value: param.value, type });
+      // A string has neither a slot nor a cell: a reassigned one is a dynamic value, whose next one can be any.
+      const isStored = mutatedLets.has(text) || sharedStorageOf(parameter, cx) === "cell";
+      const isDynamic = !content && isStored;
+      const value = isDynamic ? boxed(builder, parameters[index]!) : parameters[index]!;
+      const param = { name: text, value, type: isDynamic ? irDynamic() : builder.typeOf(value) };
+      if (!mutableParameter(parameter, text)) scope.set(text, { kind: "local", value, type: param.type });
+      else if (content) scope.set(text, declareSealedLocal(builder, text, content, value));
+      else lowerMutableParameterStorage(param, cx, name, scope, builder);
     });
   };
   builder.openBlock();

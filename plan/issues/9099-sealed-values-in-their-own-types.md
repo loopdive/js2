@@ -1,7 +1,8 @@
 ---
 id: 9099
 title: "Values of sealed instances stay in their own types: int32, null and undefined, globals, arrays"
-status: in-review
+status: done
+completed: 2026-12-24
 created: 2026-12-24
 updated: 2026-12-24
 priority: high
@@ -79,7 +80,8 @@ globals 226 to 211, int32 storage 212 to 203, `var` without an initializer 202 t
   raytrace 254362 / 203810.
 - The 805 programs of `scripts/prepared-byte-identity.mts` keep the bytes they have on the parent branch.
 - Acorn: 10 of 10 syntax trees equal node's. It is larger than on main (1365908 bytes, main 1265790, 8948 1399777) and
-  takes 36 s of CPU to compile (main 33 s, 8948 41 s; one run each).
+  takes 36 s of CPU to compile (main 33 s, 8948 41 s; one run each). Why, and what it gives: the review of
+  [9045](9045-direct-calls-on-sealed-instances.md).
 
 ## What is left
 
@@ -88,3 +90,24 @@ globals 226 to 211, int32 storage 212 to 203, `var` without an initializer 202 t
 - A number that can be null or undefined (`currentId`, `a1`) stays dynamic.
 - Constructors are still called through the generic path.
 - deltablue gains nothing here: its cost is in `__get_with_property_read_base` (30 %) and generic calls.
+
+## Independent review (2026-12-24)
+
+The reviewer of 9045 went on with this branch: 75 more small programs for integers, constants, script `var`s and first
+stores, and random programs against node and 8948.
+
+| Finding | Smallest program | Outcome |
+| --- | --- | --- |
+| **Wrong result**: a constant that the module exports. The host can store in it. | `export var J = 5` with a reader `f`, then `J.value = 9`: `f()` gave 5 | fixed in 9045: an exported variable is open, so it is no constant and no int32 |
+| Constants and typed globals inherit what 9045 says about the global object. | `globalThis.K = 6` | fixed there |
+| **Compile time grows with the square of the names**: `isStoredBeforeRead` walked the whole function once for each `var` without an initializer. | one function of 800 such `var`s and functions: 17.7 s, 9045 1.1 s | fixed: the walk goes only where the name is, 1.5 s |
+
+- **Not confirmed:** int32 overflow through `+=`, `++`, `*` and a parameter, -0 through `-x`, `* 0`, `%`, `Math.round`,
+  division, `>>>`, a `var` read before its store by a function, a generator, a loop or a `switch`, stores by a closure,
+  a pattern, `for (K in …)`, a second `var K`, the dead zone of `let` and `const`, a constant shadowed by a parameter or
+  a hoisted `var`, null and undefined in one reference.
+- **Not covered by any answer:** programs that change a constant with `eval` or `Function` end in the run-time abort, as
+  on 8948.
+- **Rebutted:** `constant-vars.ts` evaluates an initializer itself. `numericLiteralValue` and `constBindingNumber` know
+  only literals and `const`, and trust the checker's declaration, not that every read comes after the store.
+- **Verdict:** ready.

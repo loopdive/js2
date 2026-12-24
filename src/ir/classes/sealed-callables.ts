@@ -6,6 +6,7 @@
  */
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import type { ts } from "../../ts-api.js";
+import { bodyReferencesOwnThis } from "../../shared/body-references-own-this.js";
 import { ts as api } from "../../ts-api.js";
 import { isInside } from "../analysis/loop-shape.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
@@ -109,8 +110,7 @@ export function hasPlainBody(
   return !(context && makesFunctions(fn)) && known.flow.contexts.within(context, isBound);
 }
 
-const readsThis = (fn: SealedFunction): boolean =>
-  ownNodesOf(fn.body, (node) => node.kind === api.SyntaxKind.ThisKeyword).length > 0;
+const readsThis = ({ body }: SealedFunction): boolean => bodyReferencesOwnThis(body);
 
 /** Whether the code holds a function or class, which each of several bodies with this text would have to make. */
 const makesFunctions = ({ body }: SealedFunction): boolean =>

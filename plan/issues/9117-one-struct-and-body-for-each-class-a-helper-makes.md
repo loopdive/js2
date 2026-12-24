@@ -14,6 +14,11 @@ sprint: current
 parent: 8837
 related: [8944, 8948, 9045, 9083, 9099]
 assignee: "ttraenkler/claude-octane"
+# 2026-12-24: hooks only (a constructor's typed body, the operands of `+`, bodies of functions told apart); the logic is
+# in `src/ir/classes/sealed-*.ts`.
+loc-budget-allow:
+  - src/ir/from-ast.ts
+  - src/ir/functions/function-object-lowering.ts
 ---
 
 # One struct and one body for each class that a helper makes
@@ -76,9 +81,12 @@ instance that the others copy, 2.75 ms; structs for the materials, 1.4 to 2.3 ms
 **Checks.** No wrong claim in raytrace (full scene, 15 structs, 847,340 accesses, 147,361 direct calls), deltablue,
 richards, splay and crypto, in 1,350 random programs that set prototypes, and in 700 random programs of class helpers
 (`tests/helpers/class-programs.ts`: a helper called twice, in a loop and by another helper, inheritance, `initialize`
-missing, replaced or throwing, more and fewer arguments, changed `arguments`). 660 of these compiled, 200 of
-them with the context for `new`: 557 answer as node, 21 throw as node does, 82 stop at the run-time abort for text of an object without a
-`toString` of its own (`"" + new K()`), a gap from before; none differs.
+missing, replaced or throwing, more and fewer arguments, changed `arguments`). 660 of these compiled:
+557 answer as node, 21 throw as node does, none gives another answer, and 82 stop at a run-time abort. Of those looked
+into, most turn an object without a `toString` of its own into text (`"" + new K()`), which stopped before too. The others
+found a bug: `v === undefined`, where the facts give `v` one type and the checker says `any`, was refused, and the whole
+function with it. The typed parameters of [9045](9045-direct-calls-on-sealed-instances.md) have it since then; it is fixed
+here (`from-ast.ts`), and 58 operators on typed parameters and fields now compile and answer as node.
 
 **Simplified:** `sealed-facts.ts` lost its maps by declaration and three concerns (constructors, places, forms of a call);
 `hasOneCall` and `Context.isOrdered` became `turnOf`; the roles of derived bodies are asked in one place

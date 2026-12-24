@@ -155,6 +155,21 @@ describe("#9117 classes that a start-up helper makes", { timeout: 120_000 }, () 
     agrees(`${SEE} ${code} function test() { return seen() + " " + new B().m() + n; }`),
   );
 
+  it("compare a value of a proven type with undefined and null", () => {
+    const tests = ["v === undefined", "undefined !== v", "void 0 === v", "v == undefined", "v === null", "null != v"];
+    const cases =
+      "(function () { switch (v) { case undefined: return 'none'; case 3: return 'three'; } return 'other'; })()";
+    const list = `[${[...tests, cases].join()}].join()`;
+    return checkCalls(
+      `function make() { return function (v) { this.v = v; }; } var N = make(), S = make(), B = make();
+       N.prototype.of = function (v) { return ${list}; }; N.prototype.own = function () { var v = this.v; return ${list}; };
+       S.prototype.of = function (v) { return ${list}; }; B.prototype.of = function (v) { return ${list}; };
+       function test() { var n = new N(3), s = new S("s"), b = new B(true);
+         return [n.of(3), n.own(), s.of(s.v), b.of(b.v)].join(" "); }`,
+      ["b.of", "n.of", "n.own", "s.of"],
+    );
+  });
+
   it("start with what the prototype holds, also where the instance changes it", () =>
     agrees(
       `${CLASS} var I = Class.create(); I.prototype = { n: 1, isHit: false, at: null, name: "i", initialize: function (n) { if (n) this.n = n; },
