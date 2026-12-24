@@ -20,9 +20,13 @@
 import {
   type IdentifierWrite,
   identifierValueSymbol,
+  isNonReferenceName,
   isNumericCompoundAssignment,
+  isStoreTarget,
   skipOuterExpressions,
+  storedValue,
 } from "../../shared/binding-writes.js";
+import { identifierIndex } from "../../shared/callee-name-index.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { everyYieldedValue, yieldsOperandOrSum } from "../analysis/carrier-expression.js";
@@ -33,6 +37,7 @@ import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { TYPED_ARRAY_CONSTRUCTORS, objectPrototypeConversion } from "../program/builtin-prototype-keys.js";
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import { numberMathCallee } from "../realm/math-method-table.js";
+import { prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { type NamedFunction, callsInSight, passedArguments } from "./calls-in-sight.js";
 import { returnedExpressions } from "./function-body-shape.js";
 import { SUMS, missingShown } from "./missing-element-uses.js";
@@ -111,9 +116,38 @@ export function numberParameters(
     if (ts.isParameter(declaration)) return !parameterMayBeOther(declaration);
     return ts.isVariableDeclaration(declaration) && !variableMayBeOther(declaration);
   };
-  /** The numeric key of an integer names an element, any other one nothing: no prototype is asked for either. */
-  const isTypedArrayElement = ({ expression, argumentExpression, questionDotToken }: ts.ElementAccessExpression) =>
-    !questionDotToken && isTypedArray(skipOuterExpressions(expression)) && isNumber(argumentExpression);
+  /**
+   * The numeric key of an integer names an element, any other one nothing: no prototype is asked for either. (#8993) A
+   * missing key names the property a store under a missing key made.
+   */
+  const isTypedArrayElement = ({ expression, argumentExpression, questionDotToken }: ts.ElementAccessExpression) => {
+    const array = skipOuterExpressions(expression);
+    if (questionDotToken || !isTypedArray(array)) return false;
+    return (
+      isNumber(argumentExpression) ||
+      (isNumberOrMissing(argumentExpression) &&
+        !propertyMayBeMore(declarationOf(array as ts.Identifier) as ts.VariableDeclaration))
+    );
+  };
+  /** The property "undefined" of the typed array may hold something else than a number, or be inherited. */
+  const propertyMayBeMore = solved((declaration: ts.VariableDeclaration): boolean => {
+    const { name } = declaration;
+    const holdsNumber = (use: ts.Identifier): boolean => {
+      const member = use.parent;
+      if (ts.isPropertyAccessExpression(member)) return ["length", "fill"].includes(member.name.text);
+      if (!ts.isElementAccessExpression(member) || member.expression !== use) return use === name;
+      const stored = storedValue(member);
+      return stored ? isNumberOrMissing(stored) : !isStoreTarget(member);
+    };
+    const { text } = name as ts.Identifier;
+    return (
+      (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0 ||
+      !prototypesArePristine("Array", sources, isNumberOrMissing) ||
+      !(identifierIndex(name.getSourceFile()).get(text) ?? []).every(
+        (use) => isNonReferenceName(use) || holdsNumber(use),
+      )
+    );
+  });
   const isTypedArray = (array: ts.Expression): boolean => {
     const declaration = ts.isIdentifier(array) ? declarationOf(array) : undefined;
     if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;
