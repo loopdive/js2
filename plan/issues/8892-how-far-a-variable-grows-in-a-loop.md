@@ -57,7 +57,18 @@ what the JS engine answers on both backends; the tests of #7683 and #8891 pass; 
 
 ## Result
 
-TODO
+Measured on 2026-12-24 on a shared 4-core cloud machine, linear memory backend, each program's best of several runs next
+to V8 running the same JavaScript. The machine is noisy, so two runs of the whole comparison are given.
+
+| Program | with #8891 | with #8890 | with this change |
+|---|---|---|---|
+| lz77-codec | 4.9x and 6.0x V8's time | 3.8x and 3.2x | 1.3x and 1.6x |
+
+The other five wasm.fyi programs stay within the noise. The LZ77 module goes from 31,182 to 30,973 bytes. Compile times
+equal those of main, also for 3,000 sums in a row, 2,000 tests of one variable and 300 loops in one function.
+
+Not covered: a loop whose bound or step comes from a typed array read without `| 0` (the read may be `undefined`), and
+the ranges of parameters and results of functions.
 
 ## Tests
 
