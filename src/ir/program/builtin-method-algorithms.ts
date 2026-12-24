@@ -26,15 +26,17 @@ import {
   realmCall,
   typeErrorAnswer,
 } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
+import { CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { ordinaryHasInstance } from "./dynamic-function-operations.js";
 import type { RadixArgument } from "./number-to-string-radix.js";
-import { ownPropertyAnswer } from "./dynamic-descriptor-objects.js";
+import { ownPropertyOfKind } from "./own-property-guards.js";
 import { inheritsFrom } from "./prototype-chain.js";
+import { withProxies } from "./proxy-dispatch.js";
+import { proxyOwnsProperty } from "./proxy-key-lists.js";
 import { REALM_STRING_FUNCTIONS } from "./realm-string-function-contracts.js";
 import { argumentString } from "./string-operands.js";
 
@@ -206,7 +208,7 @@ export const isUncoercible = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[k
 
 /**
  * §20.1.3.2 / §20.1.3.4: ToPropertyKey(V) first, then ToObject(this value) and its own property `P` (enumerable too
- * for `propertyIsEnumerable`), answered per kind by {@link ownPropertyAnswer}.
+ * for `propertyIsEnumerable`), answered per kind by {@link ownPropertyOfKind}, a proxy's by {@link proxyOwnsProperty}.
  */
 export function ownProperty(
   b: ObjectStaticBuilders,
@@ -214,30 +216,33 @@ export function ownProperty(
   method: "hasOwnProperty" | "propertyIsEnumerable",
   result: IrValueId,
 ): IrInstr[] {
-  const { instr, receiver } = call;
+  const { instr } = call;
   const argument = call.args[0];
   const [text, key] = [b.fresh(), b.fresh()];
-  const owned = ownPropertyAnswer(b, instr, {
-    object: receiver,
-    key,
-    known: argument === undefined ? "undefined" : constantArgumentOf(b.definitions, argument),
-    enumerable: method === "propertyIsEnumerable",
-  });
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    isUncoercible(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : owned(kind, r);
+  const known = argument === undefined ? "undefined" : constantArgumentOf(b.definitions, argument);
+  const enumerable = method === "propertyIsEnumerable";
+  const ofObject =
+    (object: IrValueId): Arm =>
+    (r) => {
+      const owned = ownPropertyOfKind(b, instr, b.program, { object, key, known, enumerable });
+      const arm = (kind: CarrierKind, s: IrValueId): IrInstr[] =>
+        isUncoercible(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, s) : owned(kind, s);
+      return b.kindChain(instr, object, r, arm, receiverKinds(b, object, call.detached), CARRIER);
+    };
+  const owns = withProxies(
+    b,
+    instr,
+    call.receiver,
+    (proxies, proxy) => proxyOwnsProperty(b, instr, proxies, proxy, key, enumerable),
+    ofObject,
+    CARRIER,
+  );
   return [
     // A missing argument is `undefined`, whose ToString is "undefined".
     ...(argument === undefined
       ? [b.text("undefined", text), carried(text, key)]
       : toPropertyKey(b, instr, argument, key)),
-    ...b.answeringProxies.kindChain(
-      instr,
-      receiver,
-      result,
-      arm,
-      receiverKinds(b, call.receiver, call.detached),
-      CARRIER,
-    ),
+    ...owns(result),
   ];
 }
 
