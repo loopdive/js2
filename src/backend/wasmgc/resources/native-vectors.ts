@@ -33,6 +33,7 @@ import {
   vectorAppendBody,
   vectorFillBody,
   vectorReverseBody,
+  typedVectorBody,
   vectorSliceBody,
 } from "../../../runtime/wasmgc/values/vector-ranges.js";
 
@@ -299,6 +300,12 @@ function helperBody(callable: VectorCallable, types: VectorTypeIndices, exceptio
       return vectorSliceBody(types);
     case "fill.f64":
       return vectorFillBody(types);
+    case "new-typed.i8":
+    case "new-typed.i16":
+    case "new-typed.i32":
+    case "new-typed.f32":
+    case "new-typed.f64":
+      return typedVectorBody(types);
     case "reverse.f64":
       return vectorReverseBody(types, { kind: "f64" });
   }

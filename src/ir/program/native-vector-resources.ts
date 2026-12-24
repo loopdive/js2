@@ -10,6 +10,7 @@ import {
   VECTOR_CALLABLE_ELEMENT,
   VECTOR_CALLABLE_ELEMENTS,
   VECTOR_CALLABLE_RUNTIME_PROVIDERS,
+  isVectorCallableElement,
   collectVectorCallableDemands,
   vectorProviderMismatch,
   vectorCallablePolicyMismatch,
@@ -99,8 +100,8 @@ export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput)
   const note = (type: IrType): void => {
     if (!supported || type.kind !== "vec" || type.layout || type.elementType.kind !== "val" || type.elementType.typeRef)
       return;
-    const kind = type.elementType.val.kind;
-    if (kind === "f64" || kind === "externref") layouts.add(kind);
+    const { kind } = type.elementType.val;
+    if (isVectorCallableElement(kind)) layouts.add(kind);
   };
   for (const fn of input.functions) {
     fn.params.forEach((param) => note(param.type));

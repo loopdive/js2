@@ -85,6 +85,7 @@ import {
   type ElementKey,
   type NumberBufferLoweringHost,
 } from "./arrays/number-buffer-lowering.js";
+import { lowerTypedArrayAllocation } from "./arrays/typed-array-allocation-lowering.js";
 import { vectorNumberForUser } from "./dynamic/vector-number-uses.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
 import { endsRefused, lowerOrThrow, throwsRefused } from "./control-flow/unsupported-throws.js";
@@ -4047,7 +4048,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     if (d.initializer) lowerIdentifierAssignment(d.name, d.initializer, cx);
     return;
   }
-  if (cx.resolver?.numberVectors?.buffers.bufferOf(d.name)) {
+  if (cx.resolver?.numberVectors?.buffers.memoryOf(d.name)?.buffer) {
     // Its memory has the elements from the start: only its name is initialized here.
     endTdz(cx.builder, cx.moduleBindings!.get(name)!);
     return;
@@ -4986,9 +4987,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   // by checking the resolver's `getExternClassInfo` before the slice-4
   // class-shape lookup.
   if (ts.isNewExpression(expr)) {
-    const hostDateSnapshot = lowerHostDateSnapshotExpression(expr, cx);
-    if (hostDateSnapshot !== undefined) return hostDateSnapshot;
-    return lowerNewExpression(expr, cx);
+    const own = lowerHostDateSnapshotExpression(expr, cx) ?? lowerTypedArrayAllocation(expr, numberBufferHost(cx));
+    return own ?? lowerNewExpression(expr, cx);
   }
   // (#7364) Lowering uses the same literal plan as selection.
   if (expr.kind === ts.SyntaxKind.RegularExpressionLiteral) {
@@ -6737,6 +6737,7 @@ function numberBufferHost(cx: LowerCtx): NumberBufferLoweringHost {
       const binding = cx.resolver?.resolveModuleBinding?.(name);
       if (binding) lowerResolvedModuleBindingTdzCheck(name.text, binding, cx);
     },
+    lowerArray: (array) => lowerExpr(array, cx, irDynamic()),
     lowerKey: (access) =>
       lowerElementKey(access, cx, (detail) => demoteToLegacy("element-access-unsupported", `ir/from-ast: ${detail}`)),
     lowerValue: (value) => lowerExpr(value, cx, IR_F64),
@@ -7166,7 +7167,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     foldsBuiltinMember: (identifier) => cx.resolver?.foldsBuiltinMember?.(identifier) === true,
     requireOwner: (ownerUnitId) =>
       requireMatchingLoweringPlanOwner("top-level function value", ownerUnitId, cx.ownerUnitId, cx.funcName),
-    lowerExpression: (source) => lowerExpr(source, cx, irDynamic()),
+    lowerExpression: (source, expected = irDynamic()) => lowerExpr(source, cx, expected),
     lowerPureStringCandidate: (source) => {
       if (ts.isStringLiteralLike(source)) return cx.builder.emitStringConst(source.text);
       if (!ts.isIdentifier(source) || cx.objectEnvironment) return;
@@ -15165,16 +15166,15 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   const t = cx.builder.typeOf(v);
   // Arguments and dynamic vectors carry undefined. A typed index needs a bounds proof. (#8269) On the Prepared lane any
   // read off the carrier does; elsewhere only a name's, so the ordinary pipeline compiles as before.
+  const onDynamicLane = functionObjects.onPreparedDynamicLane(cx.resolver);
   if (
     ts.isElementAccessExpression(other) &&
-    !(functionObjects.onPreparedDynamicLane(cx.resolver) && cx.builder.isLastDynamicMemberRead(v)) &&
+    !(onDynamicLane && cx.builder.isLastDynamicMemberRead(v)) &&
     argumentElement.plannedArgumentRead(other, cx.argumentsFrame) === undefined &&
     !isProvenInBoundsIr(other, cx) &&
     !isScriptVarVec(other.expression, cx) &&
-    !(
-      (functionObjects.onPreparedDynamicLane(cx.resolver) || ts.isIdentifier(other.expression)) &&
-      expressionProducesDynamic(other.expression, cx)
-    )
+    cx.resolver?.numberVectors?.isDynamic(other) === undefined &&
+    !((onDynamicLane || ts.isIdentifier(other.expression)) && expressionProducesDynamic(other.expression, cx))
   ) {
     throw new IrUnsupportedError(
       "nullish-value-unsupported",
