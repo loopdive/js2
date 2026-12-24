@@ -2700,6 +2700,14 @@
       "nextBoundary": "Frontend function declarations read as values (the walk, their startup homes and module-init trampolines); moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/classes/class-decorators.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend lowering of the decorators of a class and its elements (#9161); moves with class-values.ts."
+    },
+    {
       "path": "src/ir/classes/class-values.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

@@ -675,6 +675,7 @@ import {
   withLiteralHome,
   type SuperReferenceHost,
 } from "./objects/super-references.js";
+import { evaluateDecorator } from "./classes/class-decorators.js";
 import { emitClassValue, isMemberClosure, lowerClassDeclaration, type ClassValueHost } from "./classes/class-values.js";
 import type { ClassInitializer } from "./classes/class-initializer-units.js";
 import { emitClassInitializer, emitInitializerClosure, type InitializerCode } from "./classes/class-initializers.js";
@@ -3739,14 +3740,13 @@ function dynamicPatternHost<Leaf>(
 }
 
 /**
-/**
- * (#8159) The class value's host in `cx`: its computed keys lower as the pattern walk's defaults do, and (#8336) as its
- * heritage in strict code, which all parts of a class are (§11.2.2). (#8329) A member's closure is a function value's,
- * without a function object of its own (its trampoline's is the member's).
+ * (#8159) The class value's host in `strict` code, which all parts of a class are (§11.2.2). (#8329) A member's closure
+ * is a function value's, without a function object of its own (its trampoline's is the member's).
  */
-const classValueHost = (cx: LowerCtx): ClassValueHost => ({
+const classValueHost = (cx: LowerCtx, strict: LowerCtx = { ...cx, functionCodeStrict: true }): ClassValueHost => ({
   ...cx,
-  lowerDynamic: (e) => lowerDynamicStoreOperand(e, { ...cx, functionCodeStrict: true }),
+  lowerDynamic: (e) => lowerDynamicStoreOperand(e, strict),
+  evaluateDecorator: (e) => evaluateDecorator(e, boundReferenceHost(strict), functionObjectLoweringHost(strict)),
   memberClosure: (member, signature) =>
     lowerClosureExpressionWithSignature(member, signature, undefined, cx, dynamicClosureEntry(member, cx)),
   initializerClosure: (initializer) =>

@@ -3,7 +3,7 @@
 import { type DynamicImports, programDynamicImports } from "../modules/dynamic-imports.js";
 import { ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
-import { isStaticElement } from "../../shared/class-syntax.js";
+import { classDefinitionParts, definitionParts, isStaticElement } from "../../shared/class-syntax.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
 import { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
 import {
@@ -644,30 +644,12 @@ function sourceMapDeclarationKindMatches(kind: IrUnitInventory["allUnits"][numbe
 }
 
 function sourceMapBypassesDeclaration(declaration: ts.Node, descendant: ts.Node): boolean {
-  if (
-    (ts.isMethodDeclaration(declaration) ||
-      ts.isGetAccessorDeclaration(declaration) ||
-      ts.isSetAccessorDeclaration(declaration) ||
-      ts.isPropertyDeclaration(declaration)) &&
-    ts.isComputedPropertyName(declaration.name)
-  ) {
-    const name = declaration.name;
-    return descendant !== declaration && descendant.pos >= name.pos && descendant.end <= name.end;
-  }
-  if (ts.isClassDeclaration(declaration) || ts.isClassExpression(declaration)) {
-    if (
-      (declaration.heritageClauses ?? []).some((clause) => descendant.pos >= clause.pos && descendant.end <= clause.end)
-    )
-      return true;
-    return declaration.members.some(
-      (member) =>
-        member.name &&
-        ts.isComputedPropertyName(member.name) &&
-        descendant.pos >= member.name.pos &&
-        descendant.end <= member.name.end,
-    );
-  }
-  return false;
+  const parts = ts.isClassLike(declaration)
+    ? classDefinitionParts(declaration)
+    : ts.isClassElement(declaration) || ts.isMethodDeclaration(declaration) || ts.isAccessor(declaration)
+      ? definitionParts(declaration)
+      : [];
+  return parts.some((part) => descendant.pos >= part.pos && descendant.end <= part.end);
 }
 
 function sourceMapNodeDonor(

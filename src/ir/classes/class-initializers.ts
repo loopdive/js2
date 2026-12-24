@@ -45,6 +45,7 @@ import { irDynamic, type IrValueId } from "../nodes.js";
 import { elementKeyFunctionName } from "../objects/element-key.js";
 import { recordSlot } from "../objects/realm-record.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
+import { decoratedInitialValue } from "./class-decorators.js";
 import { classInitializerContract, classInitializerNames, type ClassInitializer } from "./class-initializer-units.js";
 import { classRecordName } from "./class-record.js";
 import { defineElement, fieldKeySlot, literalNameKey } from "./class-values.js";
@@ -117,9 +118,10 @@ export function emitClassInitializer(
     const { name, initializer } = element;
     const key = evaluatedKey(name) && recordSlot(b, record!, fieldKeySlot(node, element));
     const names = key !== undefined && initializer && isAnonymousFunctionDefinition(initializer);
-    const value = initializer
+    const initial = initializer
       ? code.value(initializer, names ? elementKeyFunctionName(b, key) : undefined)
       : b.emitDynUndefined(JS_TAG_IDS.Undefined);
+    const value = decoratedInitialValue(b, element, home, record, initial);
     if (isPrivateField(element)) {
       addPrivateField(b, home, record!, element, value);
       continue;

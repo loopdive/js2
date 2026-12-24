@@ -15,7 +15,7 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { bindingWrites } from "../../shared/binding-write-index.js";
-import { isInitializerCode } from "../../shared/class-syntax.js";
+import { definitionParts, isInitializerCode } from "../../shared/class-syntax.js";
 import { isSimpleParameterList, isStrictContext } from "../../shared/is-strict-function.js";
 import {
   isStoringVarHeadList,
@@ -509,8 +509,8 @@ export function collectMutatedLetNames(
       if (!resolver?.numberVectors?.isInPlace(node)) return;
     // (#8329) A class's constructor and accessors are closures as its methods are.
     if (ts.isMethodDeclaration(node) || (prepared && ts.isClassElement(node) && ts.isFunctionLike(node))) {
-      // (#8489) A computed key runs in this scope.
-      if (prepared && node.name && ts.isComputedPropertyName(node.name)) visit(node.name);
+      // (#8489) A computed key runs in this scope, (#9161) and so does a decorator.
+      if (prepared) definitionParts(node).forEach(visit);
       return;
     }
     // (#8336) So is the code of an initializer.

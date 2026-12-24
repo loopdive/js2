@@ -3,8 +3,8 @@
  * The select-stage refusals of a class on the Prepared whole-program path: what its value path (`class-values.ts`)
  * does not take yet, refused by name before any body is lowered, so no unit is claimed and then withdrawn.
  *
- * - (#7488) A definition that runs code the value path does not (a decorator) or (#7500) an entry's exported class where
- *   the program's exports present no value.
+ * - (#9161) A decorator the value path does not run (`decoratorRefusal`), or (#7500) an entry's exported class where the
+ *   program's exports present no value.
  * - (#7840) A class takes part in the value path when it has members with code, a read of its binding, or is an
  *   expression, or where its program has another source, which may read it. Such a class is refused in a program with
  *   dynamic code, whose text may read it (#7842), off the standalone native lane, or for a member the path does not
@@ -25,6 +25,7 @@ import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions } from "./class-definition-expressions.js";
+import { decoratorRefusal } from "./class-decorators.js";
 import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
 import { classHeritage, isClassDefinition, isErasedField } from "../../shared/class-syntax.js";
 import { rejectsLiteralEvalText } from "../eval/literal-dynamic-code.js";
@@ -54,17 +55,6 @@ export interface LocatedClassRefusal {
 
 const className = (node: ts.ClassLikeDeclaration) =>
   node.name?.text ?? (ts.isClassDeclaration(node) ? "<anonymous default class>" : "<anonymous class>");
-
-/** (#7488) A class with a decorator, which its definition would run. */
-export function classDefinitionRefusal(node: ts.ClassLikeDeclaration): ClassRefusal | undefined {
-  const name = className(node);
-  if (classDefinitionExpressions(node).some(({ kind }) => kind === "decorator"))
-    return {
-      code: "class-definition-evaluation",
-      detail: `class ${name} evaluates a decorator at its definition, which no Prepared body lowers`,
-    };
-  return undefined;
-}
 
 /** The class's constructor unit: explicit, or implicit (a root support unit when nothing else owns it). */
 export function constructorUnit(inventory: IrUnitInventory, classId: IrClassId | undefined): IrUnitRecord | undefined {
@@ -122,8 +112,12 @@ function classRefusal(
     code: "class-value-unsupported",
     detail: `class ${name} ${detail}`,
   });
-  const definition = classDefinitionRefusal(node);
-  if (definition) return definition;
+  const decorator = decoratorRefusal(node, sources);
+  if (decorator)
+    return {
+      code: "class-definition-evaluation",
+      detail: `class ${name} has ${decorator}, which the Prepared path does not run`,
+    };
   if (!program.functionObjects) return unsupported("is a value only where functions are objects (standalone)");
   const topLevel = ts.isSourceFile(node.parent);
   // Any text may name a top-level declaration. A nested one is in the scope of direct evals alone, whose own
@@ -194,6 +188,7 @@ const unitsOnly = (
   node.members.some(isClassMemberDeclaration) ||
   identity.classInitializersByDeclaration.has(node) ||
   classHeritage(node) ||
+  classDefinitionExpressions(node).some(({ kind }) => kind === "decorator") ||
   !ts.isSourceFile(node.parent)
     ? { reads: [], written: false }
     : undefined;

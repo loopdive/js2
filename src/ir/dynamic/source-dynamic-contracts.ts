@@ -1240,7 +1240,8 @@ function landsInCarrier(
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
     return parent.right === value && storesRightOperand(parent.operatorToken.kind) && carries(parent.left);
-  if (destructuredValue(value)) return true;
+  // (#9161) A decorator is called on the carrier, whatever contract the checker gives it.
+  if (destructuredValue(value) || ts.isDecorator(parent)) return true;
   // (#9119) A default has a contextual type where its function has one (`Object.assign((o = {}) => …, …)`).
   if (ts.isParameter(parent)) return carries(parent.name as ts.Identifier);
   if (ts.isReturnStatement(parent)) {
