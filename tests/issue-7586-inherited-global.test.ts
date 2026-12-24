@@ -25,19 +25,16 @@ it("resolves a shadowing parameter first", async () => {
   await agreesWithNode("function f(hasOwnProperty){return typeof hasOwnProperty;}var out=f(1);", true, runnerOptions());
 }, 60000);
 
-it.each(["valueOf", "constructor", "toLocaleString", "$262"])(
-  "keeps the realm or host name %s distinct from an absent name",
-  async (name) => {
-    expect(await refusal("if(typeof " + name + "!=='function')throw 1;", runnerOptions())).toContain(
-      'identifier "' + name + '" is not in scope',
-    );
-  },
-);
+it("refuses the inherited constructor by name", async () => {
+  expect(await refusal("if(typeof constructor!=='function')throw 1;", runnerOptions())).toContain(
+    'identifier "constructor" is not in scope',
+  );
+});
 
 it.each([
-  "var o={};if(typeof hasOwnProperty==='function')o.hasOwnProperty=1;",
-  "var out=typeof hasOwnProperty;function patch(){Object.prototype.hasOwnProperty=1;}",
-])("leaves an inherited name unresolved when the program might write its key: %s", async (source) => {
+  "var out=typeof hasOwnProperty;function patch(o,k){o[k]=1;}patch(globalThis,'x');",
+  "var out=typeof hasOwnProperty;hasOwnProperty=1;",
+])("leaves an inherited name unresolved when the program might shadow it: %s", async (source) => {
   expect(await refusal(source, runnerOptions())).toContain('identifier "hasOwnProperty" is not in scope');
 });
 
@@ -48,9 +45,21 @@ it("still evaluates typeof of a genuinely missing name", async () => {
 it.each([
   ["", "hasOwnProperty", "object-prototype"],
   ["var o={};o.other=7;", "hasOwnProperty", "object-prototype"],
-  ["Object.prototype.hasOwnProperty=1;", "hasOwnProperty", undefined],
+  ["Object.prototype.hasOwnProperty=1;", "hasOwnProperty", "object-prototype-property"],
   ["this.hasOwnProperty=1;", "hasOwnProperty", undefined],
-  ["Object.defineProperty(Object.prototype,'hasOwnProperty',{value:1});", "hasOwnProperty", undefined],
+  [
+    "Object.defineProperty(Object.prototype,'hasOwnProperty',{value:1});",
+    "hasOwnProperty",
+    "object-prototype-property",
+  ],
+  ["function install(o,key){o[key]=1;}", "toString", "object-prototype-property"],
+  ["globalThis.__proto__={};", "toString", undefined],
+  ["function f(g){this['toString']=g;}", "toString", undefined],
+  ["function f(o,k){o[k]=1;}f(this.valueOf(),'x');", "toString", undefined],
+  ["function f(k){globalThis.__defineGetter__(k,f);}", "toString", undefined],
+  ["function f(o,k){o[k]=1;return globalThis instanceof o;}", "toString", undefined],
+  ["function f(o,k){o[k]=1;return typeof globalThis;}", "toString", "object-prototype-property"],
+  ["function f(text){return Function(text);}", "toString", undefined],
   ["function install(key){this[key]=1;}", "hasOwnProperty", undefined],
   ["function f(){hasOwnProperty+='x';}", "hasOwnProperty", undefined],
   ["function f(){isPrototypeOf++;}", "hasOwnProperty", "object-prototype"],

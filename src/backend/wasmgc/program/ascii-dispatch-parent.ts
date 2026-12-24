@@ -1,0 +1,121 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+
+/** Only the authenticated native dispatch can carry a checked parent into a nested
+ * scanner route. The owner and parent are never reassigned. Audit its actual calls
+ * and keep the original nested checks if anything can change either object link. */
+export function asciiDispatchParent(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  slots: Pick<NativeReceiverSlots, "state" | "initialize" | "object">,
+  id: number,
+  owner: number,
+  canonical: readonly number[],
+) {
+  const root = mod.functions[id]!.body[0];
+  if (root?.op !== "block" || root.blockType.kind !== "empty") return;
+  const [state, ready, notReady, decline] = root.body;
+  if (
+    state?.op !== "global.get" ||
+    state.index !== slots.state ||
+    ready?.op !== "i32.const" ||
+    ready.value !== BUILTIN_REALM_INITIALIZED ||
+    notReady?.op !== "i32.ne" ||
+    decline?.op !== "br_if" ||
+    decline.depth !== 0
+  )
+    return;
+  let parent: number | undefined;
+  for (const [i, op] of root.body.entries()) {
+    const field = root.body[i + 1],
+      save = root.body[i + 2];
+    if (
+      op.op === "local.get" &&
+      op.index === owner &&
+      field?.op === "record.get" &&
+      field.type === slots.object &&
+      field.field === O.proto &&
+      save?.op === "local.set"
+    ) {
+      if (parent !== undefined) return;
+      parent = save.index;
+    }
+  }
+  if (parent === undefined || parent === owner) return;
+  const init = mod.functions[slots.initialize]!.body;
+  const [before, failureCode, compare, failed, again, initialized] = init;
+  // Builtin getters can call realm initialization. Its guarded early return is
+  // effect-free at the already-verified state and no audited callee may reset it.
+  const isState = (op: NeutralInstr | undefined) => op?.op === "global.get" && op.index === slots.state;
+  if (
+    !isState(before) ||
+    failureCode?.op !== "i32.const" ||
+    failureCode.value !== -1 ||
+    compare?.op !== "i32.eq" ||
+    failed?.op !== "if" ||
+    failed.else ||
+    !isState(again) ||
+    initialized?.op !== "if" ||
+    initialized.else ||
+    initialized.then.length !== 1 ||
+    initialized.then[0]?.op !== "return"
+  )
+    return;
+  const descendants = new Set([canonical[slots.object]!]);
+  for (const { typeIndex, definition } of indexPhysicalTypes(mod.types).entries) {
+    const base =
+      definition.kind === "sub" ? definition.superType : definition.kind === "struct" ? definition.superTypeIdx : null;
+    if (typeof base === "number" && base >= 0 && descendants.has(canonical[base]!))
+      descendants.add(canonical[typeIndex]!);
+  }
+  // Both locals are initialized in the native entry block, never in a
+  // shared child array or a loop that could assign them after the proof.
+  const writes = (op: NeutralInstr, local: number) =>
+    (op.op === "local.set" || op.op === "local.tee") && op.index === local;
+  if (
+    root.body.filter((op) => writes(op, owner)).length !== 1 ||
+    root.body.filter((op) => writes(op, parent)).length !== 1
+  )
+    return;
+  let reassigned = false;
+  function checkNested(op: NeutralInstr) {
+    walkChildren(op, (child) =>
+      walkInstructionDag(child, (step) => {
+        if (writes(step, owner) || writes(step, parent!)) reassigned = true;
+      }),
+    );
+  }
+  for (const op of root.body) checkNested(op);
+  if (reassigned || mod.functions[id]!.body.slice(1).some((op) => writes(op, owner) || writes(op, parent))) return;
+  const reachable = new Set([id]);
+  const seen = new WeakSet<NeutralInstr[]>();
+  let safe = true;
+  for (const index of reachable) {
+    if (!safe) return;
+    if (index === slots.initialize) continue;
+    walkInstructionDag(
+      mod.functions[index]!.body,
+      (op) => {
+        if (op.op === "call" || op.op === "return_call") reachable.add(physicalFunctionIndex(mod, op.funcIdx));
+        if (
+          op.op === "call_indirect" ||
+          op.op === "function.call" ||
+          op.op === "function.tail_call" ||
+          (op.op === "global.set" && op.index === slots.state) ||
+          (op.op === "record.set" &&
+            descendants.has(canonical[op.type]!) &&
+            (op.field === O.proto || op.field === O.flags))
+        )
+          safe = false;
+      },
+      seen,
+    );
+  }
+  if (safe) return { owner, parent };
+}

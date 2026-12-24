@@ -70,6 +70,7 @@ export const DYNAMIC_VALUE_RUNTIME_FEATURES = Object.freeze([
   "js.value.strict_eq",
   "js.value.string_compare",
   "js.value.to_boolean",
+  "js.value.try_i31_difference",
   "js.value.undefined",
   "js.value.unsupported",
   "js.value.unsupported_at",

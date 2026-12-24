@@ -83,13 +83,17 @@ describe("#7980 literal dynamic-code admission", () => {
     ["a call", "function change(){} var n = change(); "],
   ])("runs a Function site after %s as node does", (_label, setup) => agrees(setup + SITE), 30000);
 
+  it("runs a Function site after a write of Function through a var as node does", async () => {
+    const write = "function f(){} var f = globalThis; f.Function = function(){}; ";
+    await agrees(`${write}if (Function("return this;") !== undefined) throw 1;`);
+  }, 30000);
+
   it.each([
     ["a function's `prototype`", "function f(){} f.prototype = globalThis; f.prototype.Function = function(){}; "],
     [
       "a setter on a function's prototype",
       "function f(){} f.__proto__ = {set x(v){globalThis.Function=v;}}; f.x = String; ",
     ],
-    ["a var", "function f(){} var f = globalThis; f.Function = function(){}; "],
   ])(
     "stops at a write of Function through %s",
     async (_label, setup) => {

@@ -95,6 +95,7 @@ export interface FrozenIrEffectFact {
     readonly readsHeap: boolean;
     readonly writesHeap: boolean;
     readonly control: boolean;
+    readonly throws: boolean;
     readonly allSlots: boolean;
     readonly readSlots: readonly number[];
     readonly writeSlots: readonly number[];
@@ -239,6 +240,7 @@ function projectEffects(fn: IrFunction): FrozenIrEffectFact[] {
           readsHeap: touchesMemory(effect.reads),
           writesHeap: writesMemory(effect),
           control: effect.control,
+          throws: effect.throws,
           allSlots: effect.allSlots,
           readSlots: [...effect.readSlots].sort((left, right) => left - right),
           writeSlots: [...effect.writeSlots].sort((left, right) => left - right),
