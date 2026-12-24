@@ -540,6 +540,12 @@ export interface CompileOptions {
    *  a compile error naming branch `js-host-mode` (#8110). */
   target?: "gc" | "linear" | "wasi" | "standalone";
   /**
+   * (#8980) Compile on the IR path (default: false). It gives JavaScript's answer where the default path is known to be
+   * wrong, and refuses a program that it does not support. A function it cannot compile is a warning, and calling it
+   * stops the program. See docs/cli.md for what it does not do yet.
+   */
+  ir?: boolean;
+  /**
    * Import the canonical realm-global object for a linked standalone runtime.
    *
    * Standalone modules normally allocate a private native `globalThis`
@@ -631,9 +637,11 @@ export interface CompileOptions {
    *   them — and because exports are GC roots, `-O3` could strip none of it.
    *
    * `"auto"` (default) therefore resolves per target: `"always"` for js-host,
-   * `"off"` for standalone/WASI. A JS-side caller that DOES inspect a
-   * standalone module (the test262 runner, any tooling) must ask for
-   * `"always"` explicitly. Every consumer already guards each access with a
+   * `"off"` for standalone/WASI. For standalone it also adds what
+   * `wrapExports` needs to copy strings, arrays and objects through the
+   * exports whose signatures use them (#8932); `"off"` leaves that out.
+   * A JS-side caller that DOES inspect a standalone module (the test262
+   * runner, any tooling) must ask for `"always"` explicitly. Every consumer already guards each access with a
    * `typeof exports.__x === "function"` check, so absence is safe.
    */
   hostBridge?: "auto" | "always" | "off";
@@ -1209,6 +1217,7 @@ import { withIrCompileRoute } from "./compiler/ir-cutover-invocation.js";
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
+import type { IrPathProgram } from "./ir-option/compile.js";
 import { compileLinkedProject } from "./package-linker.js";
 import { mergePackageProviders } from "./package-bundler.js";
 import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provider-runtime.js";
@@ -1230,7 +1239,17 @@ import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provi
  * ```
  */
 export async function compile(source: string, options?: CompileOptions): Promise<CompileResult> {
+  if (options?.ir) {
+    const entry = options.fileName ?? "input.ts";
+    return compileIr({ files: { [entry]: source }, entry }, options);
+  }
   return withImportObject(await compileSource(source, options));
+}
+
+/** Loaded on demand: the default path needs nothing of it. */
+async function compileIr(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
+  const { compileOnIrPath } = await import("./ir-option/compile.js");
+  return withImportObject(await compileOnIrPath(program, options));
 }
 
 /**
@@ -1347,6 +1366,7 @@ export async function compileMulti(
   entryFile: string,
   options?: CompileOptions,
 ): Promise<CompileResult> {
+  if (options?.ir) return compileIr({ files, entry: entryFile }, options);
   return withImportObject(await compileMultiSource(files, entryFile, options));
 }
 
@@ -1368,6 +1388,7 @@ export async function compileMulti(
  * ```
  */
 export async function compileFiles(entryPath: string, options?: CompileOptions): Promise<CompileResult> {
+  if (options?.ir) return compileProject(entryPath, options);
   return withImportObject(await compileFilesSource(entryPath, options));
 }
 
@@ -1427,6 +1448,10 @@ export async function compileProject(entryFile: string, options?: CompileOptions
 
   const { files, fileKeys, projectResolutions } = keyedProjectGraph(allFiles, rootDir, resolver);
   const entryKey = fileKeys.get(resolvedEntry) ?? `./${path.relative(rootDir, resolvedEntry)}`;
+
+  if (effectiveOptions?.ir) {
+    return compileIr({ files, entry: entryKey, resolutions: projectResolutions }, effectiveOptions);
+  }
 
   const linkedAttempt = await compileLinkedProject({
     allFiles,

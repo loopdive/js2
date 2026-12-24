@@ -87,7 +87,6 @@ import {
 import { remembered } from "./remembered-answers.js";
 import { memberOwnersOf } from "./source-member-owners.js";
 import { hasNoAnnotation, syntacticAnnotation } from "../functions/effective-type-annotations.js";
-import { unsupportedLiteralSuper } from "../objects/literal-super.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import {
@@ -102,6 +101,7 @@ import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-prop
 import { scriptVarEntries } from "../realm-library/demand.js";
 import { libraryGlobals, ownSources, partOf, programParts } from "../realm-library/program-parts.js";
 import { globalKeyPlans, leavesRealmGlobals } from "../realm/declared-global-keys.js";
+import { unseededGlobalFunctions } from "../realm/global-function-values.js";
 import { valuelessGlobalVars } from "../realm/valueless-global-vars.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { isClassMemberDeclaration, isMemberClosure } from "../classes/class-values.js";
@@ -344,8 +344,6 @@ function sourceDynamicClosureSignature(
   expression: ts.FunctionLikeDeclaration,
 ): IrClosureSignature | undefined {
   if (!allDynamicClosure(policy, expression)) return undefined;
-  if (unsupportedLiteralSuper(expression))
-    throw new IrUnsupportedError("body-shape-rejected", "build", "unsupported object literal super reference");
   const defaultParamStart = expression.parameters.findIndex(endsExpectedArguments);
   return {
     params: expression.parameters.map(() => DYNAMIC),
@@ -403,6 +401,14 @@ export function exportCarrierProjection(
 ): "standalone-native" | undefined {
   return nativeDynamicLane(policy) && !wit ? "standalone-native" : undefined;
 }
+
+const globalVarTests = (
+  repeated: RepeatedGlobals,
+  properties: ReturnType<typeof scriptVarProperties> | undefined,
+): Pick<ProgramDynamicContracts, "repeatsGlobal" | "declaresGlobalProperty"> => ({
+  repeatsGlobal: (node) => repeated.has(node) || properties?.libraryVars.has(node) === true,
+  declaresGlobalProperty: (node) => properties?.owns(node) === true || repeated.has(node),
+});
 
 /** The program's direct calls of the built-in conversions. */
 const programConversions = (
@@ -870,14 +876,11 @@ export function programDynamicContracts(
     evalGlobalNames,
     bindingHomes: { ...provenance.bindingHomes, repeatedGlobals },
     scriptVarProperties: propertyVars,
-    globalKeyPlan: globalKeyPlans(
-      nativeDynamicLane(policy) ? startupSources : [],
-      sourceGoal,
-      propertyVars,
-      globalNames,
-    ),
-    repeatsGlobal: (node) => repeatedGlobals.has(node) || propertyVars?.libraryVars.has(node) === true,
-    declaresGlobalProperty: (node) => propertyVars?.owns(node) === true || repeatedGlobals.has(node),
+    globalKeyPlan: globalKeyPlans(nativeDynamicLane(policy) ? startupSources : [], sourceGoal, propertyVars, {
+      ...globalNames,
+      unseeded: unseededGlobalFunctions(checker, sourceFiles, literalCallees),
+    }),
+    ...globalVarTests(repeatedGlobals, propertyVars),
     declarationValues,
     blockFunctions,
     codeStrictness,

@@ -30,7 +30,8 @@ concurrency:
 jobs:
   # (#7558) The merge queue is the only authoritative gate: on `pull_request`
   # this workflow runs NOTHING. `changes` and `quality-lane` are its two root
-  # jobs and carry the same one condition, `github.event_name != 'pull_request'`;
+  # jobs besides the push-only cache job, and carry the same one condition,
+  # `github.event_name != 'pull_request'`;
   # every other job needs one of them, so it is skipped by the `needs` cascade
   # (`quality` repeats the condition next to its always()).
   # A job skipped by its `if:` or by a skipped need still publishes a
@@ -98,6 +99,17 @@ jobs:
           else
             echo "code=true" >> "$GITHUB_OUTPUT"
           fi
+
+  # (#9012) A queue run reads only its own caches and main's, so a cache it saves is lost with its branch. The
+  # test262 lanes on main start hours after a merge; this fills main's cache at once. With a warm cache it only checks.
+  test262-dependency-cache:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-node-pnpm
+        with:
+          test262: "true"
 
   # (#7563) `quality`'s gates run as parallel lanes of this one matrix job; the
   # `quality` job below is the required context and fails unless every lane
@@ -961,6 +973,7 @@ jobs:
           scripts/test262-ir-pages-artifacts.test.mjs
           scripts/queue-test262-batch.test.mjs
           scripts/test262-ir-site-refresh.test.mjs
+          scripts/test262-unchanged-since.test.mjs
           scripts/test262-prepared-frontend-report.test.mjs
           scripts/test262-prepared-trap-verdict.test.mjs
       - name: Select changed issue test files

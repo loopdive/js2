@@ -4,9 +4,8 @@ import { ts } from "../ts-api.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "../ir/ast-lowering-plans.js";
 import { planIrNestedClassFieldCalls } from "../legacy/ir-bridge/selection/class-field-call-planning.js";
 import type { MultiPreparedFunctionValueSupportReceipt } from "./multi-prepared-scalar-leaf.js";
-import { collectIrClassInstanceInitializers } from "../ir/classes/class-instance-initializers.js";
 import { irSupportGlobalRef, irTypeBindingKey } from "../ir/abi-bindings.js";
-import { irImportFuncRef, irSupportFuncRef, irUnitFuncRef, sameIrCallableBinding } from "../ir/callable-bindings.js";
+import { irSupportFuncRef, irUnitFuncRef, sameIrCallableBinding } from "../ir/callable-bindings.js";
 import type { IrIdentityImportedFunctionResolver } from "../ir/modules/imported-functions.js";
 import type { IrBindingId, IrSourceId, IrUnitId, IrNestedClassFieldCallAdmission } from "../ir/identity.js";
 import type { IrClosureSignature, IrType } from "../ir/nodes.js";
@@ -150,10 +149,6 @@ export function hasPreparedFunctionObjectReference(
 export interface IrImportedCallPlanningState {
   readonly identityPlan: irOverlayIdentity.IrOverlayIdentityPlan;
   readonly preparationFailuresByUnitId: Map<IrUnitId, IrPreparationFailure>;
-}
-
-export interface IrImportedCallOverlayPlan extends IrImportedCallPlanningState {
-  readonly importedCalls: ReadonlyMap<ts.CallExpression, IrImportedCallLoweringPlan>;
 }
 
 export interface IrMutableCallSelection {

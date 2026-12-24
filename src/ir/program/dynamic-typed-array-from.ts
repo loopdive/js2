@@ -13,7 +13,7 @@ import { whereConstructor } from "./dynamic-function-operations.js";
 import { callArguments, indexLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { listOf } from "./dynamic-typed-array.js";
+import { listOf } from "./dynamic-iterable-list.js";
 import { setTypedArrayElement } from "./dynamic-typed-array-elements.js";
 import { typedArrayCreate } from "./dynamic-typed-array-species.js";
 import type { Arm } from "./dynamic-value-chains.js";

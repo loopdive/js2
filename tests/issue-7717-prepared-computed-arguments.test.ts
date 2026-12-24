@@ -93,7 +93,7 @@ describe("#7717 — run-time arguments keys", () => {
     async () => {
       expect(
         await abortBodies(
-          "function r(a) { var i = 0; return (() => arguments[i])(); } var keep = [r];",
+          "function r(a) { arguments = [a]; var i = 0; return (() => arguments[i])(); } var keep = [r];",
           runnerOptions(),
         ),
       ).toEqual(["r: ir/from-ast: arguments object beyond arguments.length (r)"]);

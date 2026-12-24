@@ -476,7 +476,7 @@ Owner decision, 2026-11-26.
 | Event | test262 work | `merge shard reports` (required) |
 |---|---|---|
 | `pull_request` | none | green no-op |
-| `merge_group` | IR path (`TEST262_COMPILER_PATH=ir`, standalone), every edition through `gatedThrough` (`scripts/test262-current-edition.json`: ES5 and ES2015, 48 shards, #8864) | **gate**: fails when a test of those editions went pass → not-pass against the IR measurement of the group's `base_sha` |
+| `merge_group` | IR path (`TEST262_COMPILER_PATH=ir`, standalone), every edition through `gatedThrough` (`scripts/test262-current-edition.json`: ES5 and ES2015, 80 shards, #8864, #9012) | **gate**: fails when a test of those editions went pass → not-pass against the IR measurement of the group's `base_sha` |
 | `push` to main | the IR edition measurement only when the queue did not measure this SHA; and (#7537) the legacy lane's **completed editions** (ES5, 16 shards, 8 at a time, providers built), never promoted. One lane at a time: a waiting merge is replaced by a newer one (#8833) | the completed-edition check: per test against the previous push's `test262-legacy-completed-measurement`, re-checked once; a confirmed failure turns main red and labels the merged PR(s) (phase 1: label and alarm only, see below) |
 | `schedule` (**daily**, 21:17 UTC) / dispatch | full legacy matrix (102 shards) with the high-water floor, edition ratchet and #1897 guard, then `promote-baseline`; full-corpus IR measurement. Both matrices run at `max-parallel: 20`, so about 80 of the ~120 runners stay free for the merge queue (#8913) | the legacy gates; a breach fails the scheduled run, blocks promotion, and names the commits since the last green full run (daily or `full_run` dispatch). `-f full_run=true` runs this same job set by hand |
 
@@ -595,7 +595,8 @@ unclassified files) on main, on the same IR path:
   edition, or a lost protected test on the IR path, is detected after the push
   that merged it, also not blocked.
 - The landing page, `test262-current.json` and the js2wasm-baselines floor
-  are as of the last green daily run.
+  are as of the last green daily run. The daily run cancels itself when nothing that can change a result
+  landed since then (`scripts/test262-unchanged-since.mjs`, #9060); docs, issue files and the website do not count.
 - **Before a release, the full run is dispatched by hand and must be green:**
   `gh workflow run test262-sharded.yml --ref main -f full_run=true`, then check that `merge shard reports`,
   `promote merged report to main baseline` and `merge complete IR standalone

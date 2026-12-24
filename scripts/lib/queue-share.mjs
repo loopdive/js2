@@ -26,19 +26,23 @@ const LIVE = new Set(["AWAITING_CHECKS", "MERGEABLE", "LOCKED"]);
 
 const commitOf = (entry) => entry?.headCommit?.oid;
 
-/** The entries stacked on main without a gap, as far as the queue builds and merges them; empty when sharing is off. */
+/**
+ * The entries stacked on main without a gap, as far as the queue merges them at
+ * once; empty when sharing is off. The commits prove the order: positions may
+ * start above one after an entry has left, and a group whose checks are done
+ * makes room for one more, so the chain can be longer than the build limit.
+ */
 export function queueChain(repo) {
   const { configuration: config, entries } = repo.mergeQueue;
   const main = repo.defaultBranchRef;
   if (config?.mergingStrategy !== "HEADGREEN" || !(config.checkResponseTimeout >= 5400) || main?.name !== "main")
     return [];
-  const limit = Math.min(config.maximumEntriesToBuild, config.maximumEntriesToMerge, MAX_ENTRIES);
-  if (!(limit >= 2)) return [];
+  if (!(config.maximumEntriesToBuild >= 2)) return [];
   const chain = [];
   let parent = main.target?.oid;
-  for (const entry of entries.nodes.slice(0, limit)) {
+  for (const entry of entries.nodes.slice(0, Math.min(config.maximumEntriesToMerge, MAX_ENTRIES))) {
     const stacked = SHA.test(parent) && entry?.headCommit?.parents?.nodes?.[0]?.oid === parent;
-    if (!stacked || entry.position !== chain.length + 1 || !LIVE.has(entry.state) || !SHA.test(commitOf(entry))) break;
+    if (!stacked || !LIVE.has(entry.state) || !SHA.test(commitOf(entry))) break;
     chain.push(entry);
     parent = commitOf(entry);
   }

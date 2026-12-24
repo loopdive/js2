@@ -27,7 +27,7 @@ import { markNoBrandSiblingShapes } from "./shape-brand.js";
 import { symbolBoundaryCoercionInstrs } from "./symbol-field-carrier.js";
 import { emitNativeNumberFormat } from "./number-format-native.js";
 import { reserveObjLitToPrimitive } from "./objlit-to-primitive.js"; // (#3481 step 3)
-import { buildRecordFromExternref } from "./record-from-host-object.js";
+import { buildRecordFromExternref, getAnonRecordFields } from "./record-from-host-object.js";
 import { addStringConstantGlobal } from "./registry/imports.js";
 import { addFuncType } from "./registry/types.js";
 import { f64HoleToExternrefInstrs } from "./vec-f64-hole-coercion.js";
@@ -880,6 +880,12 @@ function getVecShapedInfo(ctx: CodegenContext, typeIdx: number): { arrTypeIdx: n
   return { arrTypeIdx, elemType: (arrDef as ArrayTypeDef).element };
 }
 
+/** (#8932) Rebuilds an open object as the array's record element. It can register late imports. */
+function recordElementRecovery(ctx: CodegenContext, fctx: FunctionContext, elemType: ValType): Instr[] | undefined {
+  if (elemType.kind !== "ref_null" || !getAnonRecordFields(ctx, elemType.typeIdx)) return undefined;
+  return externrefFieldRecovery(ctx)(fctx, elemType);
+}
+
 /**
  * Build instructions to construct a vec struct from a JS array (externref).
  * Uses __extern_length + __extern_get to read elements and build the WasmGC array.
@@ -926,6 +932,7 @@ export function buildVecFromExternref(
   const lengthGuard = arrayLikeLengthLimitGuard(ctx, fctx); // (#6651 H6) before the flush
   prepareVecF64UndefElem(ctx, vecInfo.elemType); // (#6771 S8) before the flush
   flushLateImportShifts(ctx, fctx);
+  const recordElem = recordElementRecovery(ctx, fctx, vecInfo.elemType); // (#8932) before the indices below
   const lenIdx = ctx.funcMap.get("__extern_length");
   const getIdx = ctx.funcMap.get("__extern_get");
   const unboxIdx = ctx.funcMap.get("__unbox_number");
@@ -1106,6 +1113,7 @@ export function buildVecFromExternref(
         instrs.push({ op: "struct.new", typeIdx: elemTypeIdx });
         return instrs;
       }
+      if (recordElem) return recordElem;
       // Default: try anyref cast (works for WasmGC structs passed through externref);
       // (#2717) a boxed primitive bound for an `$AnyValue` slot is classified instead.
       const anyValueElem = anyValueElemFromExternInstrs(ctx, fctx, elemTypeIdx);
@@ -1649,8 +1657,8 @@ function getTupleFields(ctx: CodegenContext, typeIdx: number): ValType[] | null 
  * failure). Passing it in keeps `record-from-host-object.ts` free of an import
  * back into this file.
  */
-function externrefFieldRecovery(ctx: CodegenContext, fctx: FunctionContext): (fieldType: ValType) => Instr[] {
-  return (fieldType) => captureBody(fctx, () => coerceType(ctx, fctx, { kind: "externref" }, fieldType));
+function externrefFieldRecovery(ctx: CodegenContext): (fctx: FunctionContext, fieldType: ValType) => Instr[] {
+  return (fctx, fieldType) => captureBody(fctx, () => coerceType(ctx, fctx, { kind: "externref" }, fieldType));
 }
 
 /**
@@ -3132,7 +3140,7 @@ export function coerceType(
           { op: "call", funcIdx: wrapperValIdx },
         ];
       } else {
-        elseBranch = buildRecordFromExternref(ctx, fctx, tmpExternLocal, toIdx, externrefFieldRecovery(ctx, fctx));
+        elseBranch = buildRecordFromExternref(ctx, fctx, tmpExternLocal, toIdx, externrefFieldRecovery(ctx));
       }
     }
 

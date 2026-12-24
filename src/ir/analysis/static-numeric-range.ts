@@ -282,7 +282,7 @@ function boundsCounter(
 }
 
 /** The body of a function or a field of a class: it runs when it is called, not where it stands. */
-function isDeferred(node: ts.Node): boolean {
+export function isDeferred(node: ts.Node): boolean {
   return ts.isFunctionLike(node) || ts.isClassLike(node);
 }
 

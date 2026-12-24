@@ -169,6 +169,7 @@ import {
 import { _crossModuleCallbackState, _hostToPrimitive, _wasmDateToPrimitive } from "./runtime/host-to-primitive.js";
 import { _marshalWasmDateForHost, _wasmToPlain } from "./runtime/host-plain-copy.js";
 import { wrapWithDomContainment } from "./runtime/dom-containment.js";
+import { splitValueBridge } from "./runtime/value-bridge.js";
 export { buildWasiPolyfill } from "./runtime/wasi-polyfill.js";
 
 /**
@@ -4399,9 +4400,8 @@ export function wrapExports(
     hasOwn(rawExports, "__struct_field_names") && typeof exportsForMarshal.__struct_field_names !== "function";
   const callFn0 = exportsForMarshal.__call_fn_0 as ((closure: any) => any) | undefined;
   const callFn1 = exportsForMarshal.__call_fn_1 as ((closure: any, arg: any) => any) | undefined;
-  // (#1700) Vec allocator + byte-writer for Uint8Array args. Either may be
-  // undefined, in which case the wrapper falls back
-  // to passing the arg through unchanged.
+  // (#1700) Vec allocator + byte-writer for Uint8Array args. Without either,
+  // the wrapper passes the arg through unchanged.
   const newVecF64 = (rawExports as Record<string, any>).__new_vec_f64 as ((len: number) => any) | undefined;
   const vecSetByte = (rawExports as Record<string, any>).__vec_set_byte as
     | ((vec: any, idx: number, byte: number) => void)
@@ -4485,8 +4485,8 @@ export function wrapExports(
     return closureVerdictKnown ? true : hasVecLen;
   };
 
-  const wrapped: Record<string, any> = Object.create(null);
-  for (const key of Object.keys(rawExports)) {
+  const { wrapped, remaining } = splitValueBridge(rawExports, marshal === "copy");
+  for (const key of remaining) {
     const val = (rawExports as Record<string, any>)[key];
     // Pass non-callable exports (Globals, Memory, Tag) through unchanged.
     if (typeof val !== "function") {
