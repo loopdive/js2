@@ -110,7 +110,9 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
 export const hasModifier = (node: ts.Node, flag: ts.ModifierFlags): boolean =>
   api.canHaveModifiers(node) && (api.getCombinedModifierFlags(node as ts.Declaration) & flag) !== 0;
 
-const isExported = (node: ts.Node): boolean => hasModifier(node, api.ModifierFlags.Export);
+/** The `export` of a variable stands at its statement, so `hasModifier` does not see it. */
+const isExported = (node: ts.Node): boolean =>
+  (api.getCombinedModifierFlags(node as ts.Declaration) & api.ModifierFlags.Export) !== 0;
 
 const isScope = (node: ts.Node): boolean =>
   api.isBlock(node) || api.isCaseBlock(node) || api.isFunctionLike(node) || api.isIterationStatement(node, false);
