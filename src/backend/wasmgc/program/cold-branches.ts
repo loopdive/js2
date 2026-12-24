@@ -76,7 +76,8 @@ function candidate(
           break;
         case "local.get": {
           const t = type(op.index);
-          if (t?.kind !== "anyref") return;
+          // (#9051) An i32 is the answer of a test in front of the arm.
+          if (t?.kind !== "anyref" && t?.kind !== "i32") return;
           const saved = inputs.get(op.index);
           if (saved !== undefined) out.push(get(saved));
           else {
@@ -148,8 +149,7 @@ function collect(mod: PhysicalModuleStorage<NeutralInstr>, entries: ReturnType<t
         op.blockType.kind === "val" &&
         op.blockType.type.kind === "anyref" &&
         op.else?.[0]?.op === "local.get" &&
-        op.else[1]?.op === "call" &&
-        op.else[2]?.op === "if"
+        op.else[op.else[1]?.op === "call" ? 2 : 1]?.op === "if"
       )
         choices.add(op);
     });
