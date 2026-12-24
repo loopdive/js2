@@ -5,6 +5,7 @@ import {
   evalTextCertainlyThrows,
   foldedEvalStaticSyntaxError,
   hasHtmlLikeComment,
+  hasScriptOnlyEarlyError,
   parseEvalSource,
   type ParsedEvalScript,
 } from "../../frontend/eval/script.js";
@@ -81,6 +82,16 @@ export function evalTextSite(call: ts.CallExpression, direct: boolean, text: str
     mayThrow: ownError || callerRejects,
     callerRejects,
   };
+}
+
+/** No error of the text is known, so that it may be written into the program. */
+export const isValidEvalSite = ({ mayThrow, script }: EvalTextSite): boolean =>
+  !mayThrow && !hasScriptOnlyEarlyError(script.sourceFile);
+
+/** The text of the site as strict code, where it is valid there. */
+export function strictEvalScript(call: ts.CallExpression, { text, names }: EvalTextSite): ParsedEvalScript | undefined {
+  const script = parseEvalSource(text, true, true);
+  return foldedEvalStaticSyntaxError(call, false, script, names, undefined) === undefined ? script : undefined;
 }
 
 /**

@@ -22,6 +22,7 @@
 import {
   calleeIsUnshadowedGlobal,
   discardsValue,
+  isValidEvalSite,
   type LiteralEvalSite,
   literalEvalSite,
   rejectsEvalSite,
@@ -144,17 +145,11 @@ function declarationEvalSites(entry: ts.SourceFile, held: ReadonlySet<ts.Node>, 
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node) && !held.has(node)) {
       const site = literalEvalSite(node);
-      if (site?.direct && !site.mayThrow && !hasScriptOnlyEarlyError(site.script.sourceFile)) {
+      if (site?.direct && isValidEvalSite(site)) {
         const fresh = localEvalVar(node, site.script.sourceFile);
         if (fresh) localEvalVars.set(node, fresh);
       }
-      if (
-        discardsValue(node) &&
-        site &&
-        !site.mayThrow &&
-        !ts.isExternalModule(site.script.sourceFile) &&
-        !hasScriptOnlyEarlyError(site.script.sourceFile)
-      ) {
+      if (discardsValue(node) && site && isValidEvalSite(site) && !ts.isExternalModule(site.script.sourceFile)) {
         const outcome = privateDeclarations(site.script);
         if (outcome && (outcome === "tdz" || runsInGlobalCode(node, true))) sites.set(node, outcome);
       }

@@ -3,12 +3,11 @@
  * The literal direct evals of an eval text written into it, where they declare nothing: such a text needs only the
  * scopes around its call, which an arrow function there has.
  */
-import { hasScriptOnlyEarlyError } from "../../frontend/eval/script.js";
 import { ts } from "../../ts-api.js";
 import { applyEdits, type TextEdit } from "../../shared/written-over-source.js";
 import { completionEdits } from "./eval-completion.js";
 import { callReplacement, guardedEvalCall } from "./guarded-eval-call.js";
-import { evalTextSite, literalEvalSite } from "./literal-eval-site.js";
+import { evalTextSite, isValidEvalSite, literalEvalSite } from "./literal-eval-site.js";
 
 /** `text` with those evals written, each a call that asks what `eval` holds where code `mayReplaceEval`. */
 export function withOwnEvals(text: string, mayReplaceEval: boolean): string {
@@ -31,7 +30,7 @@ export function withOwnEvals(text: string, mayReplaceEval: boolean): string {
 function ownText(call: ts.CallExpression, mayReplaceEval: boolean): string | undefined {
   const literal = literalEvalSite(call);
   const site = literal?.direct ? evalTextSite(call, true, withOwnEvals(literal.text, mayReplaceEval)) : undefined;
-  if (!site || site.mayThrow || hasScriptOnlyEarlyError(site.script.sourceFile)) return undefined;
+  if (!site || !isValidEvalSite(site)) return undefined;
   const { varNames, blockFunctionNames } = site.names;
   if (!site.script.evalIsStrict && varNames.size + blockFunctionNames.size > 0) return undefined;
   return `(() => {${completionEdits(site.script, true, { hoisted: [], edits: [] })}\n})()`;

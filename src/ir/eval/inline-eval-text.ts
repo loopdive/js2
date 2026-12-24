@@ -21,7 +21,7 @@ import {
 } from "../analysis/ast-scope.js";
 import { precedingStringBinding } from "../analysis/first-evaluation.js";
 import { globalEvalCallee } from "../../eval-call-shape.js";
-import { hasScriptOnlyEarlyError, type ParsedEvalScript } from "../../frontend/eval/script.js";
+import type { ParsedEvalScript } from "../../frontend/eval/script.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import { sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes.js";
@@ -42,6 +42,7 @@ import {
   discardsValue,
   type EvalTextSite,
   evalTextSite,
+  isValidEvalSite,
   rejectsEvalSite,
 } from "./literal-eval-site.js";
 import { functionLeavingItsScope } from "./literal-dynamic-code.js";
@@ -183,8 +184,7 @@ function inlinedText(
   isEval = true,
 ): string | undefined {
   const { script, text, direct } = site;
-  if (site.mayThrow || hasScriptOnlyEarlyError(script.sourceFile) || hasNameWithOtherMeaning(script.sourceFile))
-    return undefined;
+  if (!isValidEvalSite(site) || hasNameWithOtherMeaning(script.sourceFile)) return undefined;
   if (!direct && !script.bodyIsStrict && isStrictContext(call) && !meansTheSameStrict(call, site)) return undefined;
   const atScript = !direct && !(isEval && bindsTheSameAtCall(call, site, written.fresh));
   if (atScript && !facts.isOnlyScript) return undefined;
