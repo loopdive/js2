@@ -96,6 +96,31 @@ out += ";" + [realm(mapped), mapped.length, species].join();`,
   );
 
   it(
+    "iterates this realm's arrays in another realm's built-ins",
+    async () => {
+      // (Session E, #8775) The other realm's AggregateError, Map and Array.from call this realm's
+      // %Array.prototype.values% and its iterator's `next` through the built-in caller.
+      await agreesWithNode(
+        `${PRELUDE}
+${OTHER}var e = new other.AggregateError([new Error("x")]);
+out = [e instanceof other.AggregateError, e.errors[0].message, other.Array.isArray(e.errors)].join();
+var m = new other.Map([[1, 2]]);
+out += ";" + [m.get(1), m instanceof other.Map, m instanceof Map].join();
+var a = other.Array.from([1, 2], function (v) { return v * 2; });
+out += ";" + [a.join(), a instanceof other.Array, Array.from(new other.Set([3, 3])).join()].join();
+var hit = 0;
+var values = Array.prototype[Symbol.iterator];
+Array.prototype[Symbol.iterator] = function () { hit++; return values.call(this); };
+out += ";" + [other.Array.from([4]).join(), hit].join();`,
+        true,
+        runnerOptions(),
+        inTwoRealms,
+      );
+    },
+    SLOW,
+  );
+
+  it(
     "constructs a proxy that another realm's built-in constructs in that realm, and a source function in its own",
     async () => {
       // A proxy's [[Construct]] has no realm of its own: its TypeErrors are the running realm's, the caller's.

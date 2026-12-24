@@ -217,6 +217,9 @@ function methodNameSurvey(families: Set<RealmFamily>) {
   };
 }
 
+/** The methods GetIterator and IteratorStep call for an array. */
+const ARRAY_ITERATION = ["values", "next"] as const;
+
 /**
  * A function name takes no method value. Keep the existing spelling-based
  * reservation when a computed or reflective read can recover the same method.
@@ -250,6 +253,9 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
       if (reads.has(ERROR_STACK) && (families.has("promise") || sourceFiles.some(readsCatchPayload)))
         families.add("error");
       if (indirect || reflective) for (const name of bindings) reads.add(name);
+      // (#8781) Another realm's built-in that iterates an array of this one (`new other.Map([[1, 2]])`) calls this
+      // realm's %Array.prototype.values% and its iterator's `next` through the built-in caller.
+      if (crossRealm) for (const name of ARRAY_ITERATION) reads.add(name);
       for (const name of reads) {
         const owners = familiesOfMethodValue(name);
         if (owners.length === 0 || owners.some((family) => families.has(family))) values.add(name);
@@ -753,9 +759,9 @@ export function programObjects(
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
   let namesSymbol = readsGlobal("Symbol");
-  let iteratorKey = false;
   const methods = methodValueSurvey(sourceFiles);
-  const symbolKeys = new Set<WellKnownSymbolName>(methods.crossRealm ? ["hasInstance"] : []);
+  let iteratorKey = methods.crossRealm;
+  const symbolKeys = new Set<WellKnownSymbolName>(methods.crossRealm ? ["hasInstance", "iterator"] : []);
   let delegatesYield = false;
   let derivedClasses = false;
   const methodValues = new Set<string>();
