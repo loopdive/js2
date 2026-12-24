@@ -5,6 +5,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { ts } from "../../src/ts-api.ts";
 
@@ -26,6 +27,8 @@ export interface BindingUse extends LibraryUse {
 
 export interface LibraryFile {
   readonly id: string;
+  /** js2's own file (`runtime/lib/`) in place of Node's, a part of js2 as a binding is (`program.mts`). */
+  readonly standIn: boolean;
   readonly text: string;
   readonly lines: number;
   readonly requires: readonly LibraryUse[];
@@ -67,7 +70,7 @@ function literalArgument(node: ts.Node, callee: string): string | undefined {
   return argument && ts.isStringLiteralLike(argument) ? argument.text : undefined;
 }
 
-export function libraryFacts(id: string, text: string): LibraryFile {
+export function libraryFacts(id: string, text: string, standIn = false): LibraryFile {
   const source = ts.createSourceFile(`${id}.js`, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const requires = new Map<string, boolean>();
   const bindings = new Map<string, { lazy: boolean; members: Set<string> }>();
@@ -96,15 +99,20 @@ export function libraryFacts(id: string, text: string): LibraryFile {
   visit(source, false, false);
   return {
     id,
+    standIn,
     text,
     lines: text.split("\n").length - 1,
     requires: [...requires].map(([name, lazy]) => ({ name, lazy })),
     bindings: [...bindings].map(([name, { lazy, members }]) => ({ name, lazy, members: [...members] })),
-    primordials: [...members.primordials],
+    // `globalThis: { Float16Array }` is a read of the global object, not of another primordial.
+    primordials: [...members.primordials].filter((member) => !member.includes(".")),
     process: [...members.process],
     options: [...options],
   };
 }
+
+/** js2's own files that stand for one of `lib/`, under the same ids. */
+const STAND_INS = fileURLToPath(new URL("runtime/lib/", import.meta.url));
 
 /** The files of a Node checkout's `lib/`, each read once. */
 export class NodeLibrary {
@@ -115,8 +123,9 @@ export class NodeLibrary {
   /** The file of the module `id` (`path`, `internal/util`), or undefined when Node has none. */
   file(id: string): LibraryFile | undefined {
     if (!this.files.has(id)) {
-      const path = join(this.checkout, "lib", `${id}.js`);
-      this.files.set(id, existsSync(path) ? libraryFacts(id, readFileSync(path, "utf8")) : undefined);
+      const standIn = existsSync(join(STAND_INS, `${id}.js`));
+      const path = join(standIn ? STAND_INS : join(this.checkout, "lib"), `${id}.js`);
+      this.files.set(id, existsSync(path) ? libraryFacts(id, readFileSync(path, "utf8"), standIn) : undefined);
     }
     return this.files.get(id);
   }

@@ -5,7 +5,7 @@
 
 import { importCallHelper } from "../../shared/contracts/dynamic-import-helper.js";
 import { moduleTypeOf } from "../../shared/contracts/typed-module.js";
-import { type DynamicImports, isImportCall } from "../modules/dynamic-imports.js";
+import { type DynamicImports, type ImportTarget, isImportCall } from "../modules/dynamic-imports.js";
 import { type ImportCallPlan, liftDynamicImport } from "../modules/import-call-lowering.js";
 import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { SealedSites } from "../classes/sealed-instances.js";
@@ -572,14 +572,14 @@ function importCallPlan({ identity, imports, globalByDeclaration }: SourceUnitLo
   const namespaceOf = (module: ts.SourceFile) => globalByDeclaration.get(module)!.binding;
   return {
     importsOf: (source) => {
-      const { targets, takeOptions } = imports.sitesOf.get(sourceAt(source))!;
-      const modules = targets.map(({ module, specifiers }) => ({
-        specifiers,
-        type: moduleTypeOf(module.fileName),
-        namespace: namespaceOf(module),
-        evaluates: imports.evaluationOrder(module).map((evaluated) => sourceIndex(identity, evaluated)),
+      const { targets, unloadable, takeOptions } = imports.sitesOf.get(sourceAt(source))!;
+      const names = ({ module, specifiers }: ImportTarget) => ({ specifiers, type: moduleTypeOf(module.fileName) });
+      const modules = targets.map((target) => ({
+        ...names(target),
+        namespace: namespaceOf(target.module),
+        evaluates: imports.evaluationOrder(target.module).map((evaluated) => sourceIndex(identity, evaluated)),
       }));
-      return { modules, takeOptions };
+      return { modules, unloadable: unloadable.map(names), takeOptions };
     },
     deferredModule: (source) => {
       const module = sourceAt(source);
