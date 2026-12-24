@@ -16,6 +16,7 @@ import { heldObjectOf, toObjectOf } from "./dynamic-object-constructors.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   TO_PROPERTY_DESCRIPTOR,
+  dataPropertyAttributes,
   defineOnProxy,
   definePropertyOrThrow,
   falsish,
@@ -26,12 +27,12 @@ import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
 import { withProxies } from "./proxy-dispatch.js";
 import { proxyIntegrity } from "./proxy-integrity.js";
 import { proxyDescriptor, proxyKeyList } from "./proxy-key-lists.js";
+import { mayBeProxy } from "./proxy-target-checks.js";
 import { ownKeyListOf, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import { NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import {
   TO_OBJECT,
-  dataObject,
   realmCall,
   typeErrorAnswer,
   typeErrorThen,
@@ -511,7 +512,8 @@ function proxyStatic(
 
 /**
  * (#8690) CreateDataPropertyOrThrow(`object`, `index`, `value`) (§7.3.7) of an element: a proxy's [[DefineOwnProperty]] of
- * the index's text, else {@link createIndex}, the same step of an object known to be no proxy.
+ * the index's text, else {@link createIndex}, the same step of an object known to be no proxy; (#9073) where no kind
+ * `object` may hold is a proxy, that step alone.
  */
 export function createIndexOrThrow(
   b: ObjectStaticBuilders,
@@ -520,15 +522,14 @@ export function createIndexOrThrow(
   index: IrValueId,
   value: IrValueId,
 ): IrInstr[] {
+  if (!mayBeProxy(b, object)) return [createIndex(object, index, value)];
   const proxied =
     (proxies: ProxyArms, proxy: IrValueId): Arm =>
     (r) => {
-      const [key, set, attributes] = [b.fresh(), b.fresh(), b.fresh()];
-      const flags = ["writable", "enumerable", "configurable"].map((name) => [name, set] as const);
+      const [key, attributes] = [b.fresh(), b.fresh()];
       return [
         ...indexKey(b, index, key),
-        ...boxedBoolean(b, instr, (s) => [booleanConst(true, s)], set),
-        ...dataObject(b, [["value", value], ...flags], attributes, "js.object.create-null"),
+        ...dataPropertyAttributes(b, instr, value, attributes),
         ...defineOnProxy(b, instr, proxies, proxy, key, attributes)(r),
       ];
     };

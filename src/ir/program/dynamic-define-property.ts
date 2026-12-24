@@ -9,7 +9,7 @@ import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
 import { descriptorFlag, toPropertyDescriptor } from "./dynamic-descriptor-objects.js";
 import { constantArgumentOf, type ProxyArms } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { dataObject, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
 import { unlessStringObject, unlessUnheldOwnKey, type OwnPropertyKey } from "./own-property-guards.js";
@@ -18,6 +18,21 @@ import { defineTypedArrayElement, whereTypedArrayElement } from "./typed-array-e
 
 /** The TypeError message of a proxy whose `trap` answers false. */
 export const falsish = (trap: ObjectTrap): string => `'${trap}' on proxy: trap returned falsish`;
+
+/** The attributes of CreateDataProperty(`value`) (§7.3.5), into `result`. */
+export function dataPropertyAttributes(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const on = b.fresh();
+  const flags = ["writable", "enumerable", "configurable"].map((name) => [name, on] as const);
+  return [
+    ...boxedBoolean(b, instr, (r) => [booleanConst(true, r)], on),
+    ...dataObject(b, [["value", value], ...flags], result, "js.object.create-null"),
+  ];
+}
 
 /** DefinePropertyOrThrow(`proxy`, `key`, ToPropertyDescriptor(`attributes`)) (§7.3.8), then `proxy`. */
 export const defineOnProxy = (

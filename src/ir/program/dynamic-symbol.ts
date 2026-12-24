@@ -438,6 +438,15 @@ export const readSpecies =
     ];
   };
 
+/** {@link readSpecies} of a caller that constructs a species that is a proxy by its [[Construct]]. */
+export const readProxySpecies = (
+  b: ChainBuilders,
+  instr: IrInstr,
+  ctor: IrValueId,
+  absent: Arm,
+  present: (species: IrValueId) => Arm,
+): Arm => readSpecies({ ...b, splitKinds: b.answeringProxies.splitKinds }, instr, ctor, absent, present);
+
 /** §7.1.1 GetMethod followed by Call. Only a nullish method permits ordinary conversion. */
 export function exoticToPrimitive(
   b: ChainBuilders,

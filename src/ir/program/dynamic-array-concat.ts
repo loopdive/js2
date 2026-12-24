@@ -2,8 +2,7 @@
 import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { arrayLikeReceiver, copyPresent, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
-import { createIndex } from "./dynamic-index-operations.js";
+import { arrayLikeReceiver, copyPresent, lengthOfArrayLike, setLength, speciesElement } from "./dynamic-array-like.js";
 import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
 import { indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -81,9 +80,9 @@ export function arrayConcat(b: ObjectStaticBuilders, call: BuiltinCall, result: 
           statementIf(
             spread,
             indexLoop(b, "concat source index", zero, count, (index) =>
-              copyPresent(b, item, index, out, { op: "f64.add", by: start }),
+              copyPresent(b, instr, item, index, out, { op: "f64.add", by: start }),
             ),
-            [createIndex(out, start, item)],
+            speciesElement(b, instr)(out, start, item),
           ),
           writeSlot(position, next),
         ];

@@ -1,8 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { appendAt, STRING_ELEMENTS, type ElementsOf } from "./dynamic-array-like.js";
-import { createIndex, getIndex, hasIndex } from "./dynamic-index-operations.js";
+import {
+  appendAt,
+  speciesElement,
+  STRING_ELEMENTS,
+  type ElementDefine,
+  type ElementsOf,
+} from "./dynamic-array-like.js";
+import { getIndex, hasIndex } from "./dynamic-index-operations.js";
 import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
 import {
   type Direction,
@@ -270,7 +276,13 @@ const boxed =
  * filter's selection: each present element whose callback's answer is truthy, defined at the next index of `target`
  * (CreateDataPropertyOrThrow), after `v.start`; `next`, the slot of the next index, ends at their count.
  */
-export function selectInto(b: ObjectStaticBuilders, v: Visitor, length: IrValueId, target: IrValueId) {
+export function selectInto(
+  b: ObjectStaticBuilders,
+  v: Visitor,
+  length: IrValueId,
+  target: IrValueId,
+  define?: ElementDefine,
+) {
   const next = b.slot("filter result index", INDEX);
   const instrs: IrInstr[] = [
     writeSlot(next, v.zero),
@@ -278,7 +290,10 @@ export function selectInto(b: ObjectStaticBuilders, v: Visitor, length: IrValueI
       const [has, value, selected] = Array.from({ length: 3 }, b.fresh);
       return [
         ...v.present(index, has),
-        statementIf(has, [...v.apply(index, value, selected), statementIf(selected, appendAt(b, next, target, value))]),
+        statementIf(has, [
+          ...v.apply(index, value, selected),
+          statementIf(selected, appendAt(b, next, target, value, define)),
+        ]),
       ];
     }),
   ];
@@ -292,7 +307,7 @@ const filter: Iteration = (b, instr, v, length, result) => {
     ...v.start,
     ...isArrayValue(b, instr, v.object, isArray),
     arraySpeciesCreate(b, instr, v.object, isArray, v.zero, result),
-    ...selectInto(b, v, length, result).instrs,
+    ...selectInto(b, v, length, result, speciesElement(b, instr)).instrs,
   ];
 };
 
@@ -310,7 +325,7 @@ const map: Iteration = (b, instr, v, length, result) => {
       const [has, value, mapped] = Array.from({ length: 3 }, b.fresh);
       return [
         ...v.present(index, has),
-        statementIf(has, [...v.call(index, value, mapped), createIndex(result, index, mapped)]),
+        statementIf(has, [...v.call(index, value, mapped), ...speciesElement(b, instr)(result, index, mapped)]),
       ];
     }),
   ];

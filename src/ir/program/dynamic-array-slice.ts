@@ -49,7 +49,7 @@ export function copyRange(
     ...isArrayValue(b, instr, object, isArray),
     arraySpeciesCreate(b, instr, object, isArray, count, out),
     ...indexLoop(b, `${method} index`, from, to, (index) =>
-      copyPresent(b, object, index, out, { op: "f64.sub", by: from }),
+      copyPresent(b, instr, object, index, out, { op: "f64.sub", by: from }),
     ),
     ...setLength(b, instr, method, out, lengthKey, count),
   ];
