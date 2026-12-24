@@ -26,7 +26,7 @@ import {
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { requireCallable, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { entryOf, forEachEntry, type FoundEntry } from "./dynamic-collection-entries.js";
-import { forEachIterated } from "./dynamic-for-of.js";
+import { forEachIterated } from "./dynamic-iterator-record.js";
 import { forEachEntry as forEachIteratedEntry } from "./dynamic-iterated-objects.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";

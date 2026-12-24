@@ -77,6 +77,7 @@ import {
 } from "./arrays/number-buffer-lowering.js";
 import { vectorNumberForUser, type VectorNumberResolver } from "./dynamic/vector-number-uses.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
+import { endsRefused, lowerOrThrow, throwsRefused } from "./control-flow/unsupported-throws.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { int32ExactRange, staticRangeContextOf } from "./analysis/static-numeric-range.js";
 import { constBindingNumber, isStaticArrayIndex, staticElementKey } from "../shared/array-index-key.js";
@@ -679,7 +680,12 @@ import {
 } from "./functions/this-binding.js";
 import { derivedSuperCall, takesDerivedFrame } from "./classes/derived-constructors.js";
 import type { TopLevelThisPlan } from "./functions/this-binding.js";
-import { withLiteralHome, literalSuper } from "./objects/literal-super.js";
+import {
+  lowerSuperReferenceForm,
+  superReference,
+  withLiteralHome,
+  type SuperReferenceHost,
+} from "./objects/super-references.js";
 import {
   emitClassValue,
   isMemberClosure,
@@ -1327,6 +1333,8 @@ export interface IrFromAstResolver
   dynamicCompoundMemberWrites?(): boolean;
   /** (#7354 U) The function's body is the run-time abort (`abort-bodies.ts`); its statements are not lowered. */
   abortedBody?(fn: ts.FunctionLikeDeclaration): boolean;
+  /** (#9021) What the refused statement, function body or function throws (`unsupported-throws.ts`). */
+  refusedCode?(node: ts.Node): string | undefined;
   /**
    * (#7106 Stage 4) True when this lane lowers `recv.<method>(…arity args)` on
    * a dynamic receiver through the `__ir_dyn_mcall_<m>_<n>` brand-dispatch
@@ -1898,7 +1906,7 @@ function sourceMapResult(scope: FrontendSourceScope) {
     : undefined;
 }
 function lowerMutableParameterStorage(
-  param: { name: string; type: IrType; value: IrValueId },
+  param: { name: string; type: IrType; value: IrValueId; bodyVar?: ts.Block },
   options: Pick<AstToIrOptions, "logicalVectorTypes" | "resolver">,
   name: string,
   scope: Map<string, ScopeBinding>,
@@ -1916,12 +1924,8 @@ function lowerMutableParameterStorage(
   }
   const slotIndex = builder.declareSlot(param.name, representation.storageType);
   builder.emitSlotWrite(slotIndex, param.value);
-  scope.set(param.name, {
-    kind: "slot",
-    slotIndex,
-    type: representation.bindingType,
-    ...(representation.asType ? { asType: representation.asType } : {}),
-  });
+  const { bindingType: type, asType } = representation;
+  scope.set(param.name, { kind: "slot", slotIndex, type, asType, bodyVar: param.bodyVar });
 }
 
 function refuseIrGenerator(name: string): never {
@@ -2291,7 +2295,8 @@ export function lowerFunctionAstToIr(
     constructorInitSelf = builder.addParam("__self", selfType);
     scope.set("this", { kind: "local", value: constructorInitSelf, type: selfType });
   }
-  if (options.resolver?.abortedBody?.(fn)) return { main: abortBody(builder), lifted: [], liftedUnitProvenance: [] };
+  if (options.resolver?.abortedBody?.(fn))
+    return { main: abortBody(builder, options.resolver.refusedCode?.(fn)), lifted: [], liftedUnitProvenance: [] };
   builder.openBlock();
 
   // A parameter that is reassigned reads through mutable storage like a reassigned `let`: seed one slot from the
@@ -2509,6 +2514,7 @@ function terminateTailFallOut(cx: LowerCtx): void {
 }
 
 function lowerStatementList(statements: readonly ts.Statement[], cx: LowerCtx): void {
+  if (statements[0] && endsRefused(statements[0].parent, cx)) return;
   // (#7354 L0b) An EmptyStatement completes empty (§14.4); on the Prepared lane it neither lowers nor is the tail.
   // (L0c) A function body binds its hoisted names and declarations before its statements run (§10.2.11).
   const lane = functionObjects.onPreparedDynamicLane(cx.resolver);
@@ -2699,7 +2705,13 @@ function accumulateDenseReduction(
 
 function lowerStatementListPrefix(stmts: readonly ts.Statement[], i: number, cx: LowerCtx): boolean {
   const s = stmts[i]!;
-  if (loweringTrace.misses(s)) return loweringTrace.within(s, () => lowerStatementListPrefix(stmts, i, cx));
+  if (endsRefused(s, cx)) return true;
+  return owningRefusals(s, () => lowerListedStatement(stmts, i, cx));
+}
+
+function lowerListedStatement(stmts: readonly ts.Statement[], i: number, cx: LowerCtx): boolean {
+  const s = stmts[i]!;
+  if (loweringTrace.misses(s)) return loweringTrace.within(s, () => lowerListedStatement(stmts, i, cx));
   if (lowerResolvedReferenceStatement(s, cx)) return false;
   if (ts.isVariableStatement(s)) {
     lowerVarDecl(s, cx);
@@ -2994,7 +3006,12 @@ function lowerDiscardedExpression(expr: ts.Expression, cx: LowerCtx): void {
  * tail, or `if (<cond>) <tail> else <tail>`.
  */
 function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
-  if (entersSourceSite(cx, stmt, lowerTail)) return;
+  if (endsRefused(stmt, cx)) return;
+  owningRefusals(stmt, () => lowerTailStatement(stmt, cx));
+}
+
+function lowerTailStatement(stmt: ts.Statement, cx: LowerCtx): void {
+  if (entersSourceSite(cx, stmt, lowerTailStatement)) return;
   if (ts.isReturnStatement(stmt)) {
     // Slice 14 (#1228): void function — bare `return;` or `return expr;`
     // (the value is discarded). Terminate with empty values.
@@ -4329,8 +4346,12 @@ function lowerNamedDefinition(
 
 /** (#8336) The lowering of an initializer's fields and static blocks in `cx`, its body. */
 const initializerCode = (cx: LowerCtx): InitializerCode => ({
-  value: (initializer, functionName) =>
-    boxDynamicStoreOperand(lowerNamedDefinition(initializer, functionName, cx, irDynamic()), initializer, cx),
+  value: (initializer, functionName) => {
+    if (throwsRefused(initializer, cx)) return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
+    return owningRefusals(initializer, () =>
+      boxDynamicStoreOperand(lowerNamedDefinition(initializer, functionName, cx, irDynamic()), initializer, cx),
+    );
+  },
   block: (body) => {
     const mutatedLets = hoisting.collectMutatedLetNames(body, true);
     // The unit binds what any of its elements reads from outside; a name this block binds is none of those.
@@ -5287,8 +5308,6 @@ function lowerAmbientIntrinsicValue(expr: ts.Identifier, cx: LowerCtx): IrValueI
 function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerExprUnchecked(expr, cx, hint));
-  const fromSuper = literalSuper(cx, expr, lowerDynamicStoreOperand);
-  if (fromSuper !== undefined) return fromSuper;
   if (ts.isParenthesizedExpression(expr)) {
     return lowerExpr(expr.expression, cx, hint);
   }
@@ -6297,7 +6316,7 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
     return withNodeSourceSite(cx, expr, () => lowerPropertyAccess(expr, cx));
   const builtinProtoMember = lowerBuiltinProtoMember(expr, cx.builder, builtinProtoMemberLane(cx)); // (#7294)
   if (builtinProtoMember !== null) return builtinProtoMember;
-  const argumentsLength = argumentObject.argumentsLengthRead(expr, cx.argumentsFrame, cx.funcName); // (#7562)
+  const argumentsLength = argumentObject.argumentsLengthRead(expr, cx); // (#7562)
   if (argumentsLength !== undefined) return argumentsLength;
   const bufferLength = lowerNumberBufferRead(expr, numberBufferHost(cx));
   if (bufferLength !== undefined) return bufferLength;
@@ -7006,8 +7025,6 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
   }
   const intoBuffer = lowerNumberBufferStore(lhs, rhs, numberBufferHost(cx));
   if (intoBuffer !== undefined) return intoBuffer;
-  const fromSuper = literalSuper(cx, lhs, lowerDynamicStoreOperand, { rhs });
-  if (fromSuper !== undefined) return fromSuper;
   if (lhs.questionDotToken) {
     demoteToLegacy(
       "element-store-unsupported",
@@ -7759,10 +7776,6 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   // (#8587) A discarded call enters here directly. It may continue a chain without a `?.` of its own (`o?.f()();`).
   const chain = lowerPreparedOptionalChain(expr, cx);
   if (chain !== undefined) return chain;
-  const fromSuper = expr.questionDotToken
-    ? undefined
-    : literalSuper(cx, peelParensExpr(expr.expression), lowerDynamicStoreOperand, { args: expr.arguments });
-  if (fromSuper !== undefined) return fromSuper;
   const ownPropertyMethod = admittedOwnPropertyCallMethod(expr);
   if (ownPropertyMethod !== undefined) return lowerOwnPropertyMethodCall(expr, ownPropertyMethod, cx);
   if (cx.resolver?.preparedObjectCreateCall?.(expr) === "null") return lowerPreparedObjectCreateNull(expr, cx);
@@ -9048,7 +9061,6 @@ function tryLowerObjectCreateDescriptorMapCall(expr: ts.CallExpression, cx: Lowe
  */
 function lowerStatementMethodCall(expr: ts.CallExpression, callee: ts.PropertyAccessExpression, cx: LowerCtx): void {
   if (lowerPreparedOptionalChain(expr, cx) !== undefined) return;
-  if (callee.expression.kind === ts.SyntaxKind.SuperKeyword) return void lowerCall(expr, cx, true);
   // (#8093) A namespace import's member the call graph planned (`ns.f();`) is a direct call.
   const direct = cx.directCalls?.get(expr);
   if (direct) return void lowerDirectCall(expr, direct, callee.name.text, cx, /* statementPosition */ true);
@@ -10244,8 +10256,6 @@ function lowerPropertyAssignment(expr: ts.BinaryExpression, cx: LowerCtx, receiv
     return withNodeSourceSite(cx, expr, () => lowerPropertyAssignment(expr, cx, receiver));
   }
   const lhs = peelParensExpr(expr.left);
-  const fromSuper = literalSuper(cx, lhs, lowerDynamicStoreOperand, { rhs: expr.right });
-  if (fromSuper !== undefined) return fromSuper;
   // #3000 — private-field write (`this.#x = v`). Same mangling as the read
   // path so the write targets the identical legacy struct slot.
   const fieldName = ts.isPropertyAccessExpression(lhs)
@@ -12624,8 +12634,12 @@ function lowerDefaultExport(stmt: ts.ExportAssignment, cx: LowerCtx): void {
  * those are statement-list / tail-context features that don't make
  * sense inside a non-terminating loop body.
  */
-function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
-  if (entersSourceSite(cx, stmt, lowerStmt)) return;
+function lowerStmt(stmt: ts.Statement, cx: LowerCtx): boolean {
+  return lowerOrThrow(stmt, cx, () => lowerBodyStatement(stmt, cx));
+}
+
+function lowerBodyStatement(stmt: ts.Statement, cx: LowerCtx): void {
+  if (entersSourceSite(cx, stmt, lowerBodyStatement)) return;
   if (ts.isEmptyStatement(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) return;
   if (ts.isClassDeclaration(stmt) && lowerClassDeclaration(stmt, classValueHost(cx))) return;
   if (ts.isExportAssignment(stmt)) return void lowerDefaultExport(stmt, cx);
@@ -12751,8 +12765,7 @@ function lowerBodyStatements(statements: readonly ts.Statement[], cx: LowerCtx):
     return;
   }
   for (const s of hoisting.executableStatements(statements, cx, true)) {
-    lowerStmt(s, cx);
-    if (cx.builder.activeBufferBranched()) return;
+    if (lowerStmt(s, cx) || cx.builder.activeBufferBranched()) return;
   }
 }
 
@@ -12895,25 +12908,29 @@ const referenceFormHost = (cx: LowerCtx): ReferenceFormHost => ({
     functionObjects.lowerReceiverCall(expr, callee, thisValue, functionObjectLoweringHost(cx)),
 });
 
-const privateReferenceHost = (cx: LowerCtx): privateElements.PrivateReferenceHost => ({
+const boundReferenceHost = (cx: LowerCtx): privateElements.PrivateReferenceHost & SuperReferenceHost => ({
   ...referenceFormHost(cx),
   builder: cx.builder,
   scope: cx.scope,
+  functionCodeStrict: cx.functionCodeStrict,
 });
 
 /**
- * The form `expr` is of a reference with a lowering of its own: (#8385) to a private name ({@link privateElements}), or
- * to a name the active records resolve ({@link objectEnvironments}).
+ * The form `expr` is of a reference with a lowering of its own: (#8385) to a private name ({@link privateElements}),
+ * (#8901) to a property of `super` ({@link lowerSuperReferenceForm}), or to a name the active records resolve
+ * ({@link objectEnvironments}).
  */
 function lowerResolvedReferenceForm(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
-  const form = privateElements.lowerPrivateReferenceForm(expr, privateReferenceHost(cx));
+  const host = boundReferenceHost(cx);
+  const form = privateElements.lowerPrivateReferenceForm(expr, host) ?? lowerSuperReferenceForm(expr, host);
   if (form !== undefined || !cx.objectEnvironment) return form;
   return objectEnvironments.lowerObjectEnvironmentExpression(expr, cx.objectEnvironment, objectEnvironmentHost(cx));
 }
 
 /** The PutValue of such a reference ({@link lowerResolvedReferenceForm}), resolved now. */
 function resolvedReferencePut(target: ts.Expression, cx: LowerCtx): ((value: IrValueId) => void) | undefined {
-  const reference = privateElements.privateReference(target, privateReferenceHost(cx));
+  const host = boundReferenceHost(cx);
+  const reference = privateElements.privateReference(target, host) ?? superReference(target, host);
   if (reference || !cx.objectEnvironment) return reference?.write;
   return objectEnvironments.objectEnvironmentPut(target, cx.objectEnvironment, objectEnvironmentHost(cx));
 }
@@ -15598,6 +15615,7 @@ function lowerPreparedOptionalChain(expr: ts.Expression, cx: LowerCtx): IrValueI
   const host = (branch: LowerCtx): OptionalChainHost => ({
     ...functionObjectLoweringHost(branch),
     lowerSkippableBody: (lower) => lowerSkippableBody(branch, (inner) => lower(host(inner))),
+    superReference: (callee) => superReference(callee, boundReferenceHost(branch)),
   });
   return lowerOptionalChain(expr, host(cx));
 }
@@ -16672,7 +16690,7 @@ function liftClosureBody(
     ...(hostOneShot ? { hostOneShot: true } : {}),
     ...(domCallbackAuthority ? { domCallbackAuthority } : {}),
   };
-  if (cx.resolver?.abortedBody?.(expr)) return abortBody(builder, closureSubtype);
+  if (cx.resolver?.abortedBody?.(expr)) return abortBody(builder, cx.resolver.refusedCode?.(expr), closureSubtype);
   if (hasTailCall(expr, functionCodeStrict)) builder.setProperTail();
 
   const scaffold = (cause: ts.Node, emit: () => void): void =>
@@ -16779,7 +16797,7 @@ function liftClosureBody(
   if (isAsyncFunction(expr)) {
     const lowerBody = (unit: LowerCtx): void => {
       if (ts.isBlock(body)) lowerStatementList(body.statements, unit);
-      else {
+      else if (!endsRefused(body, unit)) {
         bindSharedParameters(parameters, unit);
         terminateImplicitSourceReturn(unit, [coerceReturnValue(lowerExpr(body, unit, irDynamic()), unit, body)]);
       }

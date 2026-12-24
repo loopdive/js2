@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
-import { orThrow, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { orThrow } from "./dynamic-define-property.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { tagSourceIds } from "./dynamic-object-tag.js";
 import { objectRoot, realmCall, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
