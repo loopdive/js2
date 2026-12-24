@@ -50,6 +50,22 @@ glorp programs stay right on both backends and get faster as a whole.
 ## Result
 
 Programs with an array that stays a general object: 25 before, 17 after. Geometric mean over the 198 programs, time
-divided by V8's, WasmGC, same machine, 2026-12-24: 3.7x before, 3.4x to 3.5x after (two runs). Linear memory: 4.0x before, 3.8x after.
+divided by V8's, WasmGC, same machine, 2026-12-24: 3.7x before, 3.4x to 3.6x after (three runs). Linear memory: 4.0x
+before, 3.8x after.
 
 Left for later: a key that is a parameter, and arrays passed to helper functions.
+
+## Checks
+
+- All 198 glorp programs give the expected result on both backends.
+- 805 programs of the byte-identity corpus: no difference from the base.
+- About 1,200 random programs with this arithmetic, these tests and infinite numbers agree with Node on both backends; in
+  more than half of them the arrays are memory of numbers.
+- The key tests that expect memory of numbers fail on the base, on WasmGC. Each guard broken on purpose fails a test.
+
+## Review
+
+One review by an agent with fresh context, verdict NO on correctness and quality. Fixed: an element of a table such as
+`[1e999, 1]` counted as finite, so `T[0] - T[0]` passed for a number (a wrong answer); literals such as `0.5` and a
+negated number counted as a possible NaN; conditions that could never decide anything; two comments and a name. Tests
+that passed without the change, or with a broken guard, were rewritten. The fixes had no second review.
