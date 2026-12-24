@@ -95,3 +95,26 @@ prototype, which the rows with one shape and several prototypes cover.
 
 Next: site caches in modules with receiver layouts, arrays at named sites (`length`, 18,000 of deltablue's reads), and
 writes at slots that no constructor names.
+
+## Landing on main (2026-12-24)
+
+Merged with main `94ce923c9` together with #8813, #8871 and #8875. CPU time per run in ms, node 22.24, minimum of three
+interleaved rounds of three in separate processes, shared 4-core box. Main is `93444e9a1`.
+
+| Bench | Main | This branch |
+|---|--:|--:|
+| richards | 3.41 | 1.66 |
+| deltablue | 5.96 | 2.87 |
+| raytrace | 67.4 | 65.5 |
+| splay | 10.8 | 10.2 |
+| crypto | 248 | 238 |
+| navier-stokes | refused | 122 |
+
+raytrace, which was not measured before, took 82 ms with records: nearly all its objects come from one function that
+forwards to `initialize` (`Class.create()`). That function names no field, and its one site meets every class. So a
+program in which fewer than half of the `new` sites name a known constructor now keeps ordinary objects (`mostlyKnown` in
+`compact-record-sites.ts`; raytrace 3 of 9, splay 4 of 5, deltablue 33 of 34).
+
+`tests/issue-7983-compact-records.test.ts` and `tests/issue-8773-harness-module-internal-carriers.test.ts` each had a row
+that was red on main: the inliner had copied the profiled read into its callers, and a hand-made module still used the
+instructions from before #8446. Both rows are repaired.

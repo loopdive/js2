@@ -248,6 +248,19 @@ var out = solo.call({ k: 1 }) + "|" + solo.self() + "|" + solo.call([]) + "|" + 
   );
 
   it(
+    "a program whose `new` sites mostly call unknown constructors allocates ordinary objects",
+    async () => {
+      const forwarding = `var make = { create: function () { return function () { this.init.apply(this, arguments); }; } };
+var ns = {}; ns.V = make.create(); ns.V.prototype = { x: 0, init: function (x) { this.x = x; } };
+var v = new ns.V(1), w = new ns.V(2), u = new ns.V(3); if (v.x + w.x + u.x !== 6) throw 1;`;
+      const result = await compileAfterRpc(`${SEED}\n${forwarding}`, { ...runnerOptions(), emitWat: true });
+      expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+      expect(watFunctionNames(result.wat!)).not.toContain("__create_compact_record");
+    },
+    SLOW,
+  );
+
+  it(
     "a program without a constructor call has no site cache",
     async () => {
       const result = await compileAfterRpc(`var o = { x: 1 }; if (o.x !== 1) throw 1;`, {
