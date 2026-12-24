@@ -37,3 +37,10 @@ was a tag other than a name, a function expression, a call or `a.b`: `` a[k]`x` 
   members and names under a `with` need no code of their own.
 
 Code quality: one implementation of the call, one test of whether a template may run again, `from-ast.ts` does not grow.
+
+A source without top-level code owns an initializer when it has such a home (`startup-prologues.ts`, #8855).
+
+## Result
+
+Of 228 test262 files that use tagged templates or the harness's `deepEqual`, 32 more pass and none is lost. Open: template
+objects of texts that `eval` or `Function` runs, whose homes would outlive the text, and of a second realm.
