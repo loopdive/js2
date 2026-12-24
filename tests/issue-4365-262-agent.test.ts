@@ -61,6 +61,10 @@ describe("#4365 agent texts as programs with numeric holes", () => {
 
   it("refuses a text that names a binding of the main program or the global object", () => {
     expect(programs("`$262.agent.report(typeof secret);`")).toBe(0);
+    expect(programs("`secret = 1;`")).toBe(0);
+    expect(agentProgramsSource("$262.agent.start(`$262.agent.report(secret);`);")).toContain(
+      '$262.agent.report((__js2wasm_agent.unbound("secret")));',
+    );
     expect(programs("`globalThis.fromAgent = 1;`")).toBe(0);
     expect(programs("`var s = new Int32Array(4); $262.agent.report(s.length);`")).toBe(1);
     expect(programs("`label: for (const k of [1]) { $262.agent.report({ k, v: k }.v); break label; }`")).toBe(1);

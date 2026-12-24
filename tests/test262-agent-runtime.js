@@ -4,8 +4,9 @@
 // (test262-agent-programs.ts). Every Atomics call of an agent yields, and so does each poll of a wait, so an
 // agent runs only when the main program lets it: at `broadcast`, `getReport`, `sleep` and each of its own calls of an
 // Atomics function on an element (`__js2wasm_agent_scheduler`). Running other agents at an atomic operation is one
-// interleaving of the memory model. All agents share the main program's realm and scope; an agent text that names a binding it does not declare
-// and no fresh realm has, or `globalThis`, has no program (test262-agent-programs.ts).
+// interleaving of the memory model. All agents share the main program's realm and scope: a read of a binding an
+// agent text does not declare and no fresh realm has throws its ReferenceError (`unbound`), and a text that writes
+// one, asks its `typeof` or names `globalThis` has no program (test262-agent-programs.ts).
 //
 // The waits are the realm's waiter list (`Atomics.waitAsync`, src/ir/program/dynamic-agent-waiters.ts): a notify of
 // any agent wakes them in their order, and `__js2wasm_agent_woken` reads the outcome. Time is the waiters' clock: it
@@ -114,6 +115,10 @@
       sleep: function* (ms) {
         var end = __js2wasm_agent_clock(0) + Number(ms);
         while (__js2wasm_agent_clock(0) < end) yield BLOCKED;
+      },
+      // A read of a binding the agent does not have, which the main program may have.
+      unbound: function (name) {
+        throw new ReferenceError(name + " is not defined");
       },
     };
     return agent;

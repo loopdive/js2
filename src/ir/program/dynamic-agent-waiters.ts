@@ -52,7 +52,7 @@ function placeOf(b: ObjectStaticBuilders, { typedArray, index }: WaitedElement) 
 
 /**
  * The elements of the head: the first waiter (null: none), the time (a Number of milliseconds, from 0) and (#4365) the
- * host's scheduler of its other agents (null: none, `__js2wasm_agent_scheduler`).
+ * host's scheduler of its other agents (null: none, `__js2wasm_agent_scheduler`), where the program names it.
  */
 const HEAD = Object.freeze({ next: 0, now: 1, scheduler: 2 } as const);
 /** The elements of a waiter: the next one as the head's, its place ({@link placeOf}), its deadline and its promise. */
@@ -67,14 +67,14 @@ const setElement = (b: ObjectStaticBuilders, record: IrValueId, index: number, v
   return [numberConst(index, position), realmCall("js.object.promise-record-set", [record, position, value])];
 };
 
-/** The agent's head into `head`. */
+/** The agent's head into `head`; it has the scheduler's element only in a program that names the scheduler. */
 function agentHead(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId): IrInstr[] {
   const [none, zero, start, initial] = Array.from({ length: 4 }, b.fresh);
   return [
     nullConst(none!),
     numberConst(0, zero!),
     b.intrinsic(instr, "js.number.box", [zero!], start!),
-    ...vectorOf(b, [none!, start!, none!], initial!),
+    ...vectorOf(b, b.program.objects.schedulesAgents ? [none!, start!, none!] : [none!, start!], initial!),
     realmCall("js.object.agent-waiters", [initial!], head),
   ];
 }

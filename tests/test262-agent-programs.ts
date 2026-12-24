@@ -11,8 +11,8 @@
  * Each program becomes a generator function: its own `$262` and the agent's operations as parameters, then the holes.
  * Every Atomics call in it yields first, so other agents and the main program run between atomic operations, and
  * `Atomics.wait` and `$262.agent.sleep` become polls the runtime resumes. The program runs in the main program's realm
- * and scope, so a text may name only what it declares or a fresh realm's globals hold ({@link Names}). A text this
- * cannot write as such a program gets none: its start throws there by name.
+ * and scope, so a read of a name the text does not declare and a fresh realm does not hold throws, as in a real agent
+ * ({@link Names}). A text this cannot write as such a program gets none: its start throws there by name.
  */
 import { runInNewContext } from "node:vm";
 import { ts } from "../src/ts-api.js";
@@ -111,7 +111,7 @@ function nodeEdits(
   names: Names,
 ): readonly Edit[] | undefined {
   if (ts.isCallExpression(node)) return callEdits(node, source, callbacks);
-  if (ts.isIdentifier(node)) return identifierAllowed(node, names) ? [] : undefined;
+  if (ts.isIdentifier(node)) return identifierEdits(node, source, names);
   if (node.kind === ts.SyntaxKind.ThisKeyword || ts.isReturnStatement(node))
     return scriptOwner(node) === undefined ? undefined : [];
   return [];
@@ -161,8 +161,8 @@ function atomicsMember(callee: ts.Expression): string | undefined {
 
 /**
  * What an identifier of an agent text may name: a hole, each once (`seen`), or a name the text declares or that is a
- * global of a fresh realm (`known`). The program runs in the main program's realm and scope, so any other name could
- * reach a binding of the main program that a real agent does not see.
+ * global of a fresh realm (`known`). The program runs in the main program's realm and scope, so any other name would
+ * reach a binding of the main program that a real agent does not see ({@link identifierEdits}).
  */
 interface Names {
   readonly holes: readonly string[];
@@ -170,10 +170,8 @@ interface Names {
   readonly known: ReadonlySet<string>;
 }
 
-/** The globals of a fresh realm but `globalThis`, whose properties the main program would share. */
-const REALM_GLOBALS: readonly string[] = (runInNewContext("Object.getOwnPropertyNames(globalThis)") as string[]).filter(
-  (name) => name !== "globalThis",
-);
+/** The globals of a fresh realm. */
+const REALM_GLOBALS: readonly string[] = runInNewContext("Object.getOwnPropertyNames(globalThis)");
 
 /** Where the identifier `node` declares a binding of its name. */
 function declares(node: ts.Identifier): boolean {
@@ -214,27 +212,51 @@ function readsBinding(node: ts.Identifier): boolean {
   return !(keyed && parent.name === node);
 }
 
+const allowed = (holds: boolean): readonly Edit[] | undefined => (holds ? [] : undefined);
+
 /**
- * Whether the identifier `node` may stand in a program: a hole once and where it {@link admitsValue}, `Atomics` and
- * `$262` only as the callee's root of an operation {@link rewritten} writes or allows, no `yield`, `arguments` only in a
- * function, and any other binding only where it is {@link Names}' `known`.
+ * Whether reading the identifier `node` is all its position does with it, so that a read that throws is the program's
+ * behaviour there: it {@link admitsValue}, or it is a callee or the object of a member access.
  */
-function identifierAllowed(node: ts.Identifier, { holes, seen, known }: Names): boolean {
+const onlyRead = (node: ts.Identifier): boolean =>
+  admitsValue(node) ||
+  ((ts.isCallExpression(node.parent) ||
+    ts.isNewExpression(node.parent) ||
+    ts.isPropertyAccessExpression(node.parent) ||
+    ts.isElementAccessExpression(node.parent)) &&
+    node.parent.expression === node);
+
+/**
+ * The edits of the identifier `node`, or undefined where it bars the program: a hole stands once and where it
+ * {@link admitsValue}, `Atomics` and `$262` only as the callee's root of an operation {@link rewritten} writes or
+ * allows, no `yield` or `globalThis`, `arguments` only in a function. A binding not in {@link Names}' `known` is one a
+ * real agent does not have: where it is {@link onlyRead}, its read throws the agent's ReferenceError (`unbound`);
+ * elsewhere (`typeof`, a write) the text has no program.
+ */
+function identifierEdits(
+  node: ts.Identifier,
+  source: ts.SourceFile,
+  { holes, seen, known }: Names,
+): readonly Edit[] | undefined {
   const { text, parent } = node;
   if (holes.includes(text)) {
-    if (seen.has(text) || !admitsValue(node)) return false;
+    if (seen.has(text) || !admitsValue(node)) return undefined;
     seen.add(text);
-    return true;
+    return [];
   }
-  if (text === "yield" || text.startsWith("__js2wasm_")) return false;
-  if (text === "arguments") return scriptOwner(node) !== undefined;
+  // `globalThis` here is the main program's global object, whose properties a real agent does not share.
+  if (text === "yield" || text === "globalThis" || text.startsWith("__js2wasm_")) return undefined;
+  if (text === "arguments") return allowed(scriptOwner(node) !== undefined);
   const callee = ts.isPropertyAccessExpression(parent) && parent.expression === node ? parent : undefined;
-  if (text === "Atomics") return callee !== undefined && isCallee(callee) && atomicsMember(callee) !== undefined;
+  if (text === "Atomics")
+    return allowed(callee !== undefined && isCallee(callee) && atomicsMember(callee) !== undefined);
   if (text === "$262") {
     const member = callee && ts.isPropertyAccessExpression(callee.parent) ? callee.parent : undefined;
-    return member !== undefined && isCallee(member) && AGENT_MEMBERS.has(agentMember(member) ?? "");
+    return allowed(member !== undefined && isCallee(member) && AGENT_MEMBERS.has(agentMember(member) ?? ""));
   }
-  return !readsBinding(node) || known.has(text);
+  if (!readsBinding(node) || known.has(text)) return [];
+  if (!onlyRead(node)) return undefined;
+  return [{ pos: node.getStart(source), end: node.end, text: `(${OPERATIONS}.unbound(${JSON.stringify(text)}))` }];
 }
 
 const isCallee = (node: ts.Expression) => ts.isCallExpression(node.parent) && node.parent.expression === node;
