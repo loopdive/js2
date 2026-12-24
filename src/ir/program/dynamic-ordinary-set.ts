@@ -22,7 +22,12 @@ const answers =
   (r) => [booleanConst(answer, r)];
 
 /** The attributes of CreateDataProperty(`value`), into `result`. */
-function newDataProperty(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
+export function newDataProperty(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
   const on = b.fresh();
   const flags = ["writable", "enumerable", "configurable"].map((name) => [name, on] as const);
   return [

@@ -11,6 +11,8 @@ import type { CompileResult, LinkedModuleArtifact } from "./index.js";
 import { RUNTIME_RECGROUP_ABI_VERSION } from "./emit/canonical-recgroup.js";
 import { appendBundleManifest, bundleArtifactHash, type BundleManifestV1 } from "./bundle-manifest.js";
 import { BINARYEN_PORTABLE_FEATURE_FLAGS } from "./binaryen-features.js";
+import { optimizerArgs, requestedOptimization } from "./optimize.js";
+import type { BuildPreference } from "./shared/contracts/build-preference.js";
 import {
   decodeProviderManifest,
   providerArtifactHash,
@@ -29,6 +31,7 @@ export interface MergedPackageBundle {
 
 export interface PackageBundleOptions {
   optimize?: boolean | 1 | 2 | 3 | 4;
+  prefer?: BuildPreference;
 }
 
 export type PackageBundleAttempt =
@@ -195,9 +198,15 @@ export function mergePackageProviders(
     ]);
 
     let finalPath = dcePath;
-    if (options.optimize) {
-      const level = options.optimize === true ? 3 : options.optimize;
-      runBinaryenTool("wasm-opt", [dcePath, `-O${level}`, ...BINARYEN_PORTABLE_FEATURE_FLAGS, "-o", optimizedPath]);
+    const optimizer = requestedOptimization(options);
+    if (optimizer) {
+      runBinaryenTool("wasm-opt", [
+        dcePath,
+        ...optimizerArgs(optimizer),
+        ...BINARYEN_PORTABLE_FEATURE_FLAGS,
+        "-o",
+        optimizedPath,
+      ]);
       finalPath = optimizedPath;
     }
 

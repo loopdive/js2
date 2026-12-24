@@ -8,22 +8,11 @@
  * with new indices, and isolation properties are validated.
  */
 
-import { WasmEncoder } from "../emit/encoder.js";
-import { SECTION } from "../emit/opcodes.js";
+import { emitLinked, linkedExports } from "./emit.js";
 import { validateIsolation, type IsolationReport } from "./isolation.js";
-import {
-  parseObject,
-  SYMBOL_UNDEFINED,
-  SYMTAB_FUNCTION,
-  SYMTAB_GLOBAL,
-  SYMTAB_TABLE,
-  type ElementEntry,
-  type MemoryEntry,
-  type ParsedObject,
-  type RelocEntry,
-} from "./reader.js";
-import { resolveSymbols, type Resolution } from "./resolver.js";
-import { readEnv } from "../env.js";
+import { IMPORT_SPACES, layoutModules, type LinkLayout, type ModuleLayout } from "./layout.js";
+import { parseObject, type ParsedObject } from "./reader.js";
+import { resolveSymbols } from "./resolver.js";
 
 // ── Public types ──────────────────────────────────────────────────
 
@@ -40,23 +29,14 @@ export interface LinkResult {
   success: boolean;
   errors: LinkError[];
   isolationReport: IsolationReport;
+  /** Which parts of the output came from which module, in the order of the input. Empty after an error. */
+  layout: ModuleLayout[];
 }
 
 export interface LinkError {
   message: string;
   module?: string;
   severity: "error" | "warning";
-}
-
-// ── Index offset tracking ─────────────────────────────────────────
-
-interface ModuleOffsets {
-  typeOffset: number;
-  funcOffset: number;
-  globalOffset: number;
-  memoryOffset: number;
-  tableOffset: number;
-  tagOffset: number;
 }
 
 // ── Main link function ────────────────────────────────────────────
@@ -90,6 +70,7 @@ export function link(objects: Map<string, Uint8Array>, options?: LinkOptions): L
       success: false,
       errors,
       isolationReport: emptyIsolationReport(parsed),
+      layout: [],
     };
   }
 
@@ -121,22 +102,22 @@ export function link(objects: Map<string, Uint8Array>, options?: LinkOptions): L
       success: false,
       errors,
       isolationReport,
+      layout: [],
     };
   }
 
-  // 4. Compute index offsets for each module
-  const offsets = computeOffsets(parsed);
-
-  // 5. Merge and emit
+  // 4. Lay out, merge and emit
   try {
-    const binary = emitLinked(parsed, resolution, offsets, options);
-    const wat = generateWatStub(parsed, offsets);
+    const layout = layoutModules(parsed, resolution);
+    const binary = emitLinked(parsed, layout, linkedExports(parsed, layout, options?.entry));
+    const wat = generateWatStub(parsed, layout);
     return {
       binary,
       wat,
       success: true,
       errors,
       isolationReport,
+      layout: layout.modules,
     };
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -147,618 +128,32 @@ export function link(objects: Map<string, Uint8Array>, options?: LinkOptions): L
       success: false,
       errors,
       isolationReport,
+      layout: [],
     };
   }
 }
 
-// ── Offset computation ────────────────────────────────────────────
-
-function computeOffsets(parsed: ParsedObject[]): ModuleOffsets[] {
-  const offsets: ModuleOffsets[] = [];
-  let typeOff = 0;
-  let funcOff = 0;
-  let globalOff = 0;
-  let memOff = 0;
-  let tableOff = 0;
-  let tagOff = 0;
-
-  for (const obj of parsed) {
-    // Count import functions, globals, tables, tags for this module
-    const importFuncs = obj.imports.filter((i) => i.kind === 0).length;
-    const importGlobals = obj.imports.filter((i) => i.kind === 3).length;
-    const importTables = obj.imports.filter((i) => i.kind === 1).length;
-    const importTags = obj.imports.filter((i) => i.kind === 4).length;
-    const importMemories = obj.imports.filter((i) => i.kind === 2).length;
-
-    offsets.push({
-      typeOffset: typeOff,
-      funcOffset: funcOff,
-      globalOffset: globalOff,
-      memoryOffset: memOff,
-      tableOffset: tableOff,
-      tagOffset: tagOff,
-    });
-
-    typeOff += obj.types.length;
-    // Total functions = imports + local definitions
-    funcOff += importFuncs + obj.functions.length;
-    globalOff += importGlobals + obj.globals.length;
-    memOff += importMemories + obj.memories.length;
-    tableOff += importTables + obj.tables.length;
-    tagOff += importTags + obj.tags.length;
-  }
-
-  return offsets;
-}
-
-// ── Binary emission ───────────────────────────────────────────────
-
-function emitLinked(
-  parsed: ParsedObject[],
-  resolution: Resolution,
-  offsets: ModuleOffsets[],
-  options?: LinkOptions,
-): Uint8Array {
-  const enc = new WasmEncoder();
-
-  // Magic + Version
-  enc.bytes([0x00, 0x61, 0x73, 0x6d]);
-  enc.bytes([0x01, 0x00, 0x00, 0x00]);
-
-  // ── Type section ──────────────────────────────────────────────
-  const allTypes = parsed.flatMap((obj) => obj.types);
-  if (allTypes.length > 0) {
-    enc.section(SECTION.type, (s) => {
-      s.u32(allTypes.length);
-      for (const t of allTypes) {
-        s.byte(0x60); // func type
-        s.u32(t.params.length);
-        for (const p of t.params) s.byte(p);
-        s.u32(t.results.length);
-        for (const r of t.results) s.byte(r);
-      }
-    });
-  }
-
-  // ── Collect all imports that remain unresolved ────────────────
-  // In a fully linked module, resolved imports become direct calls.
-  // Only external imports (not from other .o files) remain.
-  // For simplicity, we keep imports that are not resolved between our modules.
-  const externalImports: {
-    module: string;
-    name: string;
-    kind: number;
-    typeIdx?: number;
-    globalType?: number;
-    globalMutable?: boolean;
-  }[] = [];
-
-  // We skip inter-module imports since they get resolved.
-  // External imports are those whose symbols remain unresolved.
-
-  // ── Function section ──────────────────────────────────────────
-  // Collect all local functions from all modules with rewritten type indices
-  const allFunctions: { typeIdx: number }[] = [];
-  for (let modIdx = 0; modIdx < parsed.length; modIdx++) {
-    const obj = parsed[modIdx]!;
-    const off = offsets[modIdx]!;
-    for (const fn of obj.functions) {
-      allFunctions.push({ typeIdx: fn.typeIdx + off.typeOffset });
-    }
-  }
-
-  if (allFunctions.length > 0) {
-    enc.section(SECTION.function, (s) => {
-      s.u32(allFunctions.length);
-      for (const f of allFunctions) {
-        s.u32(f.typeIdx);
-      }
-    });
-  }
-
-  // ── Table section ─────────────────────────────────────────────
-  const allTables = parsed.flatMap((obj) => obj.tables);
-  if (allTables.length > 0) {
-    enc.section(SECTION.table, (s) => {
-      s.u32(allTables.length);
-      for (const t of allTables) {
-        s.byte(t.elementType);
-        if (t.max !== undefined) {
-          s.byte(0x01);
-          s.u32(t.min);
-          s.u32(t.max);
-        } else {
-          s.byte(0x00);
-          s.u32(t.min);
-        }
-      }
-    });
-  }
-
-  // ── Memory section (multi-memory) ─────────────────────────────
-  const allMemories: MemoryEntry[] = parsed.flatMap((obj) => obj.memories);
-  if (allMemories.length > 0) {
-    enc.section(SECTION.memory, (s) => {
-      s.u32(allMemories.length);
-      for (const m of allMemories) {
-        if (m.max !== undefined) {
-          s.byte(0x01);
-          s.u32(m.min);
-          s.u32(m.max);
-        } else {
-          s.byte(0x00);
-          s.u32(m.min);
-        }
-      }
-    });
-  }
-
-  // ── Tag section ───────────────────────────────────────────────
-  const allTags: { attribute: number; typeIdx: number }[] = [];
-  for (let modIdx = 0; modIdx < parsed.length; modIdx++) {
-    const obj = parsed[modIdx]!;
-    const off = offsets[modIdx]!;
-    for (const tag of obj.tags) {
-      allTags.push({
-        attribute: tag.attribute,
-        typeIdx: tag.typeIdx + off.typeOffset,
-      });
-    }
-  }
-  if (allTags.length > 0) {
-    enc.section(SECTION.tag, (s) => {
-      s.u32(allTags.length);
-      for (const t of allTags) {
-        s.byte(t.attribute);
-        s.u32(t.typeIdx);
-      }
-    });
-  }
-
-  // ── Global section ────────────────────────────────────────────
-  const allGlobals: {
-    type: number;
-    mutable: boolean;
-    init: Uint8Array;
-  }[] = [];
-  for (const obj of parsed) {
-    for (const g of obj.globals) {
-      allGlobals.push(g);
-    }
-  }
-  if (allGlobals.length > 0) {
-    enc.section(SECTION.global, (s) => {
-      s.u32(allGlobals.length);
-      for (const g of allGlobals) {
-        s.byte(g.type);
-        s.byte(g.mutable ? 0x01 : 0x00);
-        s.bytes(g.init); // includes end byte
-      }
-    });
-  }
-
-  // ── Export section ────────────────────────────────────────────
-  const entryModuleName = options?.entry;
-  const exportEntries: { name: string; kind: number; index: number }[] = [];
-
-  for (let modIdx = 0; modIdx < parsed.length; modIdx++) {
-    const obj = parsed[modIdx]!;
-    const off = offsets[modIdx]!;
-
-    // If entry module specified, only export from that module
-    if (entryModuleName && obj.name !== entryModuleName) {
-      // Debug-only (env-gated): pass through per-module statement-trace
-      // globals so a harness can read where a non-entry module trapped.
-      if (readEnv("JS2WASM_TRACE_LAST_STMT")) {
-        for (const exp of obj.exports) {
-          if (exp.kind === 3 && exp.name.startsWith("__trace_last_stmt_")) {
-            exportEntries.push({ name: `${exp.name}@${obj.name}`, kind: 3, index: exp.index + off.globalOffset });
-          }
-        }
-      }
-      continue;
-    }
-
-    for (const exp of obj.exports) {
-      let index = exp.index;
-      switch (exp.kind) {
-        case 0: // func
-          index += off.funcOffset;
-          break;
-        case 1: // table
-          index += off.tableOffset;
-          break;
-        case 2: // memory
-          index += off.memoryOffset;
-          break;
-        case 3: // global
-          index += off.globalOffset;
-          break;
-      }
-      exportEntries.push({ name: exp.name, kind: exp.kind, index });
-    }
-  }
-
-  if (exportEntries.length > 0) {
-    enc.section(SECTION.export, (s) => {
-      s.u32(exportEntries.length);
-      for (const exp of exportEntries) {
-        s.name(exp.name);
-        s.byte(exp.kind);
-        s.u32(exp.index);
-      }
-    });
-  }
-
-  // ── Element section ───────────────────────────────────────────
-  // #1841 — preserve each segment's original flags/mode. Previously every
-  // segment was re-emitted as active flag-0, discarding passive/declarative
-  // modes (declarative `ref.func` declarations would have become active table
-  // inits) and dropping explicit tableidx / expr-payload variants.
-  const allElements: ElementEntry[] = [];
-  for (let modIdx = 0; modIdx < parsed.length; modIdx++) {
-    const obj = parsed[modIdx]!;
-    const off = offsets[modIdx]!;
-    for (const elem of obj.elements) {
-      allElements.push({
-        flags: elem.flags,
-        tableIdx: elem.tableIdx + off.tableOffset,
-        offsetExpr: elem.offsetExpr,
-        // Only funcidx payloads are re-indexed; expr payloads (flags 4-7) keep
-        // their raw bytes (they reference funcs by `ref.func` inside the expr,
-        // which the existing relocation path does not rewrite here — preserved
-        // verbatim, matching the pre-#1841 behavior of never producing them).
-        funcIndices: elem.funcIndices.map((i) => i + off.funcOffset),
-        elemCount: elem.elemCount,
-        kindByte: elem.kindByte,
-        elemExprs: elem.elemExprs,
-      });
-    }
-  }
-  if (allElements.length > 0) {
-    enc.section(SECTION.element, (s) => {
-      s.u32(allElements.length);
-      for (const elem of allElements) {
-        const flags = elem.flags;
-        s.u32(flags);
-        // Per the spec flag table (see parseElementSection): explicit tableidx
-        // for flags 2 & 6; active offset-expr for flags 0,2,4,6; elemkind/
-        // reftype byte for every flag except 0 & 4; payload funcidx* (0-3) or
-        // expr* (4-7).
-        const hasExplicitTable = (flags & 0x02) !== 0 && (flags & 0x01) === 0;
-        const isActive = (flags & 0x01) === 0;
-        const usesExprs = (flags & 0x04) !== 0;
-        const hasKindByte = flags !== 0 && flags !== 4;
-        if (hasExplicitTable) {
-          s.u32(elem.tableIdx);
-        }
-        if (isActive && elem.offsetExpr) {
-          s.bytes(elem.offsetExpr);
-        }
-        if (hasKindByte && elem.kindByte !== null) {
-          s.byte(elem.kindByte);
-        }
-        if (usesExprs && elem.elemExprs) {
-          s.u32(elem.elemCount);
-          s.bytes(elem.elemExprs);
-        } else {
-          s.u32(elem.funcIndices.length);
-          for (const idx of elem.funcIndices) {
-            s.u32(idx);
-          }
-        }
-      }
-    });
-  }
-
-  // ── Code section ──────────────────────────────────────────────
-  // Rewrite code bodies with resolved indices
-  if (allFunctions.length > 0) {
-    enc.section(SECTION.code, (s) => {
-      s.u32(allFunctions.length);
-
-      let funcCounter = 0;
-      for (let modIdx = 0; modIdx < parsed.length; modIdx++) {
-        const obj = parsed[modIdx]!;
-        const off = offsets[modIdx]!;
-
-        // Get relocs for the code section
-        const codeRelocs = obj.relocations.get("reloc.CODE") ?? [];
-
-        for (let fnIdx = 0; fnIdx < obj.code.length; fnIdx++) {
-          const code = obj.code[fnIdx]!;
-
-          // Build the function body
-          const bodyEnc = new WasmEncoder();
-
-          // Locals
-          bodyEnc.u32(code.locals.length);
-          for (const local of code.locals) {
-            bodyEnc.u32(local.count);
-            bodyEnc.byte(local.type);
-          }
-
-          // Rewrite body bytes using relocations
-          const rewrittenBody = rewriteCode(
-            code.body,
-            codeRelocs,
-            fnIdx,
-            obj,
-            modIdx,
-            off,
-            offsets,
-            parsed,
-            resolution,
-          );
-          bodyEnc.bytes(rewrittenBody);
-
-          const bodyBytes = bodyEnc.finish();
-          s.u32(bodyBytes.length);
-          s.bytes(bodyBytes);
-
-          funcCounter++;
-        }
-      }
-    });
-  }
-
-  return enc.finish();
-}
-
-// ── Code rewriting ────────────────────────────────────────────────
-
-/**
- * Rewrite a function body, applying relocations to update indices.
- *
- * The relocations reference offsets within the code section; we need
- * to translate those to offsets within this specific function body.
- */
-function rewriteCode(
-  body: Uint8Array,
-  codeRelocs: RelocEntry[],
-  fnIdx: number,
-  obj: ParsedObject,
-  modIdx: number,
-  off: ModuleOffsets,
-  allOffsets: ModuleOffsets[],
-  allParsed: ParsedObject[],
-  resolution: Resolution,
-): Uint8Array {
-  // For simplicity, we apply relocations by finding which relocs apply
-  // to this function's code body. In the .o file, code section relocs
-  // use offsets relative to the code section start. We'd need section-level
-  // tracking for precise offset mapping. For our test fixtures, we use
-  // a simpler approach: rewrite known opcode patterns.
-  //
-  // Since we build test .o files with known structure, we scan the body
-  // for call/global.get/global.set opcodes and rewrite their indices.
-
-  // #1840 — emit into a fresh output buffer rather than patching in place.
-  // A resolved index that was 1 byte in the input (<128) but resolves to ≥128
-  // grows to 2+ bytes; patching it back at the original byte width silently
-  // truncated it. Re-encoding each rewritten immediate at its NATURAL width
-  // (appendLEB128) and copying everything else verbatim is correct regardless
-  // of growth.
-  const out: number[] = [];
-
-  let pos = 0;
-  while (pos < body.length) {
-    const opcode = body[pos]!;
-    switch (opcode) {
-      case 0x10: {
-        // call: resolve + re-emit function index at natural width
-        out.push(opcode);
-        pos++;
-        const { value: origIdx, size } = readLEB128(body, pos);
-        const newIdx = resolveIndex(
-          origIdx,
-          SYMTAB_FUNCTION,
-          obj,
-          modIdx,
-          off.funcOffset,
-          allOffsets,
-          allParsed,
-          resolution,
-        );
-        appendLEB128(out, newIdx);
-        pos += size;
-        break;
-      }
-      case 0x23: // global.get
-      case 0x24: {
-        // global.set
-        out.push(opcode);
-        pos++;
-        const { value: origIdx, size } = readLEB128(body, pos);
-        const newIdx = resolveIndex(
-          origIdx,
-          SYMTAB_GLOBAL,
-          obj,
-          modIdx,
-          off.globalOffset,
-          allOffsets,
-          allParsed,
-          resolution,
-        );
-        appendLEB128(out, newIdx);
-        pos += size;
-        break;
-      }
-      case 0x3f: // memory.size
-      case 0x40: {
-        // memory.grow — the immediate is a LEB128 memidx (not a raw byte), so
-        // read it, offset it, and re-emit at natural width (#1840).
-        out.push(opcode);
-        pos++;
-        const { value: memIdx, size } = readLEB128(body, pos);
-        appendLEB128(out, memIdx + off.memoryOffset);
-        pos += size;
-        break;
-      }
-      case 0x11: {
-        // call_indirect: typeidx + tableidx. The table index must be
-        // resolveIndex-resolved (it may reference an imported table), not just
-        // offset (#1840).
-        out.push(opcode);
-        pos++;
-        const { value: typeIdx, size: typeSize } = readLEB128(body, pos);
-        appendLEB128(out, typeIdx + off.typeOffset);
-        pos += typeSize;
-        const { value: tableIdx, size: tableSize } = readLEB128(body, pos);
-        const newTableIdx = resolveIndex(
-          tableIdx,
-          SYMTAB_TABLE,
-          obj,
-          modIdx,
-          off.tableOffset,
-          allOffsets,
-          allParsed,
-          resolution,
-        );
-        appendLEB128(out, newTableIdx);
-        pos += tableSize;
-        break;
-      }
-      default:
-        out.push(opcode);
-        pos++;
-        break;
-    }
-  }
-
-  return new Uint8Array(out);
-}
-
-/** #1840 — append an unsigned LEB128 value at its natural (minimal) width. */
-function appendLEB128(out: number[], value: number): void {
-  let v = value >>> 0;
-  do {
-    let b = v & 0x7f;
-    v >>>= 7;
-    if (v !== 0) b |= 0x80;
-    out.push(b);
-  } while (v !== 0);
-}
-
-/**
- * #1840 test hook — rewrite a single function body applying only index offsets
- * (no symbol resolution: pass empty symbols so `resolveIndex` falls through to
- * `origIdx + baseOffset`). Lets a test verify LEB-width growth, call_indirect
- * tableidx offsetting, and the memory.size/grow immediate rewrite without
- * constructing a full multi-module link.
- */
-export function rewriteCodeForTest(
-  body: Uint8Array,
-  off: { funcOffset: number; globalOffset: number; typeOffset: number; tableOffset: number; memoryOffset: number },
-): Uint8Array {
-  const obj = { symbols: [] } as unknown as ParsedObject;
-  const resolution = { resolved: new Map() } as unknown as Resolution;
-  return rewriteCode(
-    body,
-    [],
-    0,
-    obj,
-    0,
-    off as unknown as ModuleOffsets,
-    [off as unknown as ModuleOffsets],
-    [obj],
-    resolution,
-  );
-}
-
-/**
- * Resolve an index that may refer to an imported symbol.
- * If the original index refers to an import in this module that has been
- * resolved to another module, compute the new global index.
- */
-function resolveIndex(
-  origIdx: number,
-  kind: number,
-  obj: ParsedObject,
-  modIdx: number,
-  baseOffset: number,
-  allOffsets: ModuleOffsets[],
-  allParsed: ParsedObject[],
-  resolution: Resolution,
-): number {
-  // Check if this index corresponds to a symbol that needs resolution
-  for (let symIdx = 0; symIdx < obj.symbols.length; symIdx++) {
-    const sym = obj.symbols[symIdx]!;
-    if (sym.kind !== kind) continue;
-    if (sym.index !== origIdx) continue;
-
-    if (sym.flags & SYMBOL_UNDEFINED) {
-      // This is an import — check if it's been resolved
-      const key = `${modIdx}:${symIdx}`;
-      const resolved = resolution.resolved.get(key);
-      if (resolved) {
-        const targetOff = allOffsets[resolved.targetModule]!;
-        switch (kind) {
-          case SYMTAB_FUNCTION:
-            return resolved.targetIndex + targetOff.funcOffset;
-          case SYMTAB_GLOBAL:
-            return resolved.targetIndex + targetOff.globalOffset;
-          case SYMTAB_TABLE:
-            return resolved.targetIndex + targetOff.tableOffset;
-        }
-      }
-    }
-
-    // Not an import or not resolved — apply base offset
-    return origIdx + baseOffset;
-  }
-
-  // No matching symbol found; just apply base offset
-  return origIdx + baseOffset;
-}
-
-// ── LEB128 helpers ────────────────────────────────────────────────
-
-function readLEB128(data: Uint8Array, pos: number): { value: number; size: number } {
-  let result = 0;
-  let shift = 0;
-  let size = 0;
-  let b: number;
-  do {
-    b = data[pos + size]!;
-    result |= (b & 0x7f) << shift;
-    shift += 7;
-    size++;
-  } while (b & 0x80);
-  return { value: result >>> 0, size };
-}
-
-// #1840 — the former fixed-width `writeLEB128(data, pos, value, size)` was
-// removed: it patched in place at the original byte width and silently
-// truncated any index that grew past its original width during relocation.
-// `rewriteCode` now re-emits each rewritten immediate via `appendLEB128` at its
-// natural (minimal) width into a fresh buffer.
-
 // ── WAT stub generation ───────────────────────────────────────────
 
-function generateWatStub(parsed: ParsedObject[], offsets: ModuleOffsets[]): string {
+function generateWatStub(parsed: ParsedObject[], layout: LinkLayout): string {
   const lines: string[] = ["(module"];
-
-  for (let modIdx = 0; modIdx < parsed.length; modIdx++) {
-    const obj = parsed[modIdx]!;
-    const off = offsets[modIdx]!;
+  parsed.forEach((obj, module) => {
+    const { map, owned } = layout.modules[module]!;
     lines.push(`  ;; from ${obj.name}`);
-
-    for (let i = 0; i < obj.functions.length; i++) {
-      const globalIdx = i + off.funcOffset;
-      const exp = obj.exports.find((e) => e.kind === 0 && e.index === i);
-      const exportClause = exp ? ` (export "${exp.name}")` : "";
-      lines.push(`  (func $f${globalIdx}${exportClause} (type ${obj.functions[i]!.typeIdx + off.typeOffset}))`);
-    }
-
-    for (let i = 0; i < obj.memories.length; i++) {
-      const m = obj.memories[i]!;
-      const globalIdx = i + off.memoryOffset;
-      const maxStr = m.max !== undefined ? ` ${m.max}` : "";
-      lines.push(`  (memory $mem${globalIdx} ${m.min}${maxStr})`);
-    }
-  }
-
+    const exported = new Map(
+      obj.exports.filter((e) => IMPORT_SPACES[e.kind] === "function").map((e) => [map("function", e.index), e.name]),
+    );
+    obj.functions.forEach(({ typeIdx }, i) => {
+      const index = owned.function.first + i;
+      const name = exported.get(index);
+      lines.push(
+        `  (func $f${index}${name === undefined ? "" : ` (export "${name}")`} (type ${map("type", typeIdx)}))`,
+      );
+    });
+    obj.memories.forEach(({ min, max }, i) => {
+      lines.push(`  (memory $mem${owned.memory.first + i} ${min}${max === undefined ? "" : ` ${max}`})`);
+    });
+  });
   lines.push(")");
   return lines.join("\n");
 }
