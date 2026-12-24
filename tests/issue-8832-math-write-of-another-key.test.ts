@@ -108,7 +108,10 @@ describe("#8890 — a write to an array that a constructor made reaches no built
     ["a key that is no index", "const t = new Uint8Array(4); a[t[unknown]];"],
     ["a key read from an Array", "const t = new Array(4); a[t[0]];"],
     ["a key read from a typed array of the program", "class Uint8Array {} const t = new Uint8Array(4); a[t[0]];"],
-    ["a key that may be a missing element", "const h = new Int32Array(1), t = new Uint8Array(4); a[t[h[5]]];"],
+    [
+      "a key that may be what a missing key stored",
+      "const h = new Int32Array(1), t = new Uint8Array(4); t[h[5]] = unknown; a[t[h[5]]];",
+    ],
     [
       "a constructor that a name of an array made by a replaced one writes",
       "globalThis.Uint8Array = F; var t = new Uint8Array(4); t.Array = G; new Array(4)[unknown] = 1;",

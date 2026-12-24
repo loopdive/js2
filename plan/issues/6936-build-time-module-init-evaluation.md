@@ -4,7 +4,7 @@ title: "Evaluate top-level module initialization at compile time and seed IR ana
 status: ready
 sprint: Backlog
 created: 2026-10-10
-updated: 2026-10-10
+updated: 2026-12-24
 priority: medium
 horizon: l
 feasibility: hard
@@ -13,7 +13,7 @@ task_type: research
 area: ir
 language_feature: compiler-internals
 goal: backend-agnostic-ir
-related: [6934, 6935, 3142, 5332]
+related: [6934, 6935, 3142, 5332, 9024]
 ---
 
 # #6936 — Build-time module-init evaluation as an analysis seed
@@ -118,6 +118,8 @@ input only), telemetry row in the compile result next to `irPostClaimErrors`
 (`src/index.ts`) counting completed/refused evaluations per module.
 
 ### Part 2 — Wizer snapshotting of js2 output (noted, separate) [proposed]
+
+**2026-12-24:** done for the linear backend in #9024, without Wizer.
 
 Orthogonal to Part 1: run js2's *emitted* module once under Wizer (or an
 equivalent `wasm-start` pre-run) and ship the post-init instance. For the

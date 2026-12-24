@@ -2,13 +2,7 @@
 //
 // (#8651) Object.getOwnPropertyDescriptors on the Prepared path, against node.
 import { afterAll, describe, it } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  runnerOptions,
-  yieldToRpc,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 afterAll(yieldToRpc);
 
@@ -88,7 +82,12 @@ describe("#8651 Object.getOwnPropertyDescriptors on the Prepared path", () => {
     SLOW,
   );
 
-  it("aborts at a typed array", async () => {
-    await abortsAtRunTime(`Object.getOwnPropertyDescriptors(new Uint8Array(2));`, runnerOptions());
-  });
+  it(
+    "agrees with node: a typed array",
+    async () => {
+      const source = `${PRELUDE} show(Object.getOwnPropertyDescriptors(new Uint8Array([1, 2])));`;
+      await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
+    },
+    SLOW,
+  );
 });
