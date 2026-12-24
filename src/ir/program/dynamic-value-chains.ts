@@ -21,14 +21,7 @@ import {
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
 import { sharedCall } from "./shared-function-family.js";
-import {
-  isArrayLiteralCall,
-  objectRoot,
-  plainError,
-  realmCall,
-  typeErrorThen,
-  whereInherits,
-} from "./dynamic-realm-calls.js";
+import { objectRoot, plainError, realmCall, typeErrorThen, whereInherits } from "./dynamic-realm-calls.js";
 import {
   BOOLEAN,
   CARRIER,
