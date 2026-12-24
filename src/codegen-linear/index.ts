@@ -5149,21 +5149,6 @@ function compileStringLiteral(ctx: LinearContext, fctx: LinearFuncContext, value
   fctx.body.push(...linearStringLiteralInstrs(ctx, value));
 }
 
-/** Look up a function's result types by its wasm function name */
-function findMethodResultType(ctx: LinearContext, wasmFuncName: string): ValType[] {
-  for (const f of ctx.mod.functions) {
-    if (f.name === wasmFuncName) {
-      const typeDef = ctx.mod.types[f.typeIdx];
-      if (typeDef && typeDef.kind === "func") {
-        return typeDef.results;
-      }
-    }
-  }
-  // If not yet compiled (forward reference), look at the funcMap
-  // and check types. Return empty array (void) as default.
-  return [];
-}
-
 /** Compile a template expression: `hello ${name}` → __str_concat chain */
 function compileTemplateExpression(ctx: LinearContext, fctx: LinearFuncContext, expr: ts.TemplateExpression): void {
   const strConcatIdx = ctx.funcMap.get("__str_concat")!;
