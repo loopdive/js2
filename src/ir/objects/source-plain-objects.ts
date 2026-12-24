@@ -605,6 +605,19 @@ function reserveObjectFamilies(
     if (realmFamilies.has(family)) implied.forEach((name) => realmFamilies.add(name));
 }
 
+/** Whether `node` reads `Symbol` other than as the proven `Symbol.iterator` key or in `typeof Symbol`, which are folded. */
+const namesSymbolValue = (node: ts.Node, isolatedSymbolBinding: (node: ts.Identifier) => boolean): boolean =>
+  ts.isIdentifier(node) &&
+  node.text === "Symbol" &&
+  !isNonReferenceName(node) &&
+  !(isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node));
+
+/** Whether `node` names a String method the realm runs, on a receiver that may not declare the name itself. */
+const namesStringMethod = (node: ts.Node, declaresMember: ProgramLane["declaresMember"]): boolean =>
+  ts.isPropertyAccessExpression(node) &&
+  NATIVE_STRING_METHOD_NAMES.has(node.name.text) &&
+  !namesOwnKey(node.name, declaresMember);
+
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
@@ -658,6 +671,7 @@ export function programObjects(
   let argumentLists = readsGlobal("Reflect");
   let replacesWithFunction = false;
   let listsOwnKeys = false;
+  let copiesProperties = false;
   // (#8162, #8582) A module namespace object and the groups of `Object.groupBy` have no prototype.
   let rootless = lane.moduleNamespaces === true;
   let readsDescriptors = readsGlobal("Object") || readsGlobal("Reflect");
@@ -705,10 +719,7 @@ export function programObjects(
       node,
       hasArgumentsFrame(node) && lane.codeStrictness?.(node) !== undefined,
     );
-    callsStringMethods ||=
-      ts.isPropertyAccessExpression(node) &&
-      NATIVE_STRING_METHOD_NAMES.has(node.name.text) &&
-      !namesOwnKey(node.name, lane.declaresMember);
+    callsStringMethods ||= namesStringMethod(node, lane.declaresMember);
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
@@ -776,6 +787,7 @@ export function programObjects(
     present ||= ts.isObjectLiteralExpression(node) || objectStatic !== undefined;
     if (spreadCall || makesRealmArray(objectStatic)) realmFamilies.add("array");
     rootless ||= objectStatic === "groupBy";
+    copiesProperties ||= objectStatic === "assign" || copiesDataProperties(node);
     listsOwnKeys ||= objectStatic === DESCRIPTORS_READ || staticValues.has(DESCRIPTORS_READ);
     deletes ||= ts.isDeleteExpression(node);
     if (deletesRootConversion(node)) realmFamilies.add("object");
@@ -786,11 +798,7 @@ export function programObjects(
     const symbolKey = wellKnownSymbolRead(node);
     if (symbolKey !== undefined) symbolKeys.add(symbolKey);
     iteratorKey ||= symbolKey === "iterator";
-    namesSymbol ||=
-      ts.isIdentifier(node) &&
-      node.text === "Symbol" &&
-      !isNonReferenceName(node) &&
-      !(isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node));
+    namesSymbol ||= namesSymbolValue(node, isolatedSymbolBinding);
     globalObject ||=
       topLevelThis(node) === "script" ||
       readsGlobalThisObject(node, globals.isPristineGlobal) ||
@@ -895,11 +903,13 @@ export function programObjects(
   const functionValues = functionsCreated(madeFunctions, lane.inPlaceFunctions?.(realmFamilies.has("bigint")));
   functions ||= functionValues.length > 0;
   present ||= functionValues.some(mayOwnPrototype);
+  copiesProperties ||= heldStatics.has("assign") || KEYED_COMBINATORS.some((name) => memberNames.has(name));
   readsDescriptors ||=
     [...heldStatics].some(isDescriptorRead) || LOOKUP_METHODS.some((m) => methodNames.ofPrototypes.has(m));
   return {
     ...whereTrue({ argumentsObjects, argumentLists, listsOwnKeys, iteratorKey, holdsIterators, delegatesYield }),
     ...whereTrue({ resizableBuffers, derivedClasses, readsDescriptors, globalNames: globalNames === "all" }),
+    ...whereTrue({ queriesOwnKeys: listsOwnKeys || copiesProperties }),
     ...whereTrue({ rawJson: methodNames.rawJson(), recompilesRegExp: methodNames.recompilesRegExp(), reachesIterator }),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),
