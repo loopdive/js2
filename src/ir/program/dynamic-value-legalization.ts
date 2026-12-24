@@ -160,6 +160,7 @@ import { sharedTypedArrayFrom } from "./dynamic-typed-array-from.js";
 import { appendArrayElement, spreadArrayElements, dynamicArrayLiteral } from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { typedArrayElementWrite } from "./dynamic-typed-array.js";
+import { ELEMENT_OPERATION_ALGORITHMS } from "./dynamic-typed-array-define.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
 import { bigintLiteral, numberRepresentation } from "./dynamic-bigint.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
@@ -391,6 +392,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [BIND_THIS_HELPER, (b, call) => sloppyThis(b.functionOperations, call, call.args[0]!, call.result!)],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
   ...OBJECT_OPERATION_ALGORITHMS,
+  ...ELEMENT_OPERATION_ALGORITHMS,
   ...MEMBER_ACCESS_ALGORITHMS,
   ...COLLECTION_FILL_ALGORITHMS,
 ]);

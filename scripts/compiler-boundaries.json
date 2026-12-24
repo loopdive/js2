@@ -21224,6 +21224,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-define-property.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-object-statics.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -21640,6 +21645,16 @@
     },
     {
       "path": "src/ir/program/dynamic-typed-array.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-typed-array-define.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/typed-array-element-keys.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -22964,6 +22979,16 @@
     },
     {
       "path": "src/ir/program/dynamic-proxy-own-keys.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/proxy-integrity.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/proxy-dispatch.ts",
       "state": "clean",
       "layer": "ir-program"
     },
