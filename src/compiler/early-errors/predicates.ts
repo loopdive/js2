@@ -8,6 +8,9 @@ import { ts, forEachChild } from "../../ts-api.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
 import { isResourceDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 
+/** Text that holds a LineTerminator (§12.3). */
+export const LINE_TERMINATOR = /[\n\r\u2028\u2029]/;
+
 export const STRICT_RESERVED_WORDS = new Set([
   "implements",
   "interface",
