@@ -37,7 +37,8 @@ of `cbb0964c`; 17 of them need a second agent (`$262.agent`).
 - BigInts use what the realm has: ToBigInt, the arithmetic row (#8349) and the converted write (#8653), which takes the
   value modulo 2^64. No new runtime function.
 - `wait` and `notify` take a `BigInt64Array` beside the `Int32Array`.
-- The conversion of a Number operand is ToIntegerOrInfinity for every function, as the specification has it.
+- The conversion of a Number operand is ToIntegerOrInfinity for every function; where the
+  specification has ToInt32 (`wait`), the comparison takes the same bits.
 
 ### Acceptance criteria
 

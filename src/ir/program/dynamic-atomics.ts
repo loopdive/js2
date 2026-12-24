@@ -5,23 +5,24 @@
  * agent: nothing runs between an element's Get and its Set, so the specification's steps are atomic as they stand.
  *
  * Every function on an element validates its TypedArray and its index first ({@link onIntegerTypedArray},
- * {@link atAtomicIndex}), then converts its operands to its content type (`dynamic-atomic-content.ts`). The ones that write, and `load`, then test the bounds once more,
- * as a conversion may have detached the buffer; `wait` takes only a shared buffer, which none detaches.
+ * {@link atAtomicIndex}), then converts its operands to its content type (`dynamic-atomic-content.ts`). The ones that
+ * write, and `load`, then test the bounds once more, as a conversion may have detached the buffer; `wait` takes only a
+ * shared buffer, which none detaches.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { ATOMICS_METHODS, type AtomicsMethod } from "../../shared/contracts/atomics-methods.js";
 import type { Algorithm } from "./builtin-method-algorithms.js";
 import { REALM_BRAND, type BigIntArrayConstructor, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
 import { arrayLength, requireInBounds } from "./dynamic-array-like.js";
-import { anyOf, byContent, isElementType, type AtomicContent, type AtomicOperation } from "./dynamic-atomic-content.js";
+import { byContent, carriedText, type AtomicContent, type AtomicOperation } from "./dynamic-atomic-content.js";
 import { toIndex } from "./dynamic-buffer.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import { branded, requireBrand } from "./dynamic-builtin-methods.js";
 import { truncatedNumber } from "./dynamic-number-steps.js";
 import { paddedArguments, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeError, rangeErrorAnswer, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { heldElementConstructors } from "./dynamic-typed-array-content.js";
-import { boxedBoolean, type Arm } from "./dynamic-value-chains.js";
+import { heldElementConstructors, isElementType } from "./dynamic-typed-array-content.js";
+import { anyOf, boxedBoolean, type Arm } from "./dynamic-value-chains.js";
 import { CARRIER, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** A validated element: its TypedArray and its index there (a Number). */
@@ -57,19 +58,14 @@ function onIntegerTypedArray(
   elements: readonly ElementConstructor[],
   whole: (type: IrValueId) => Arm,
 ): Arm {
-  const constructors = heldElementConstructors(b.program);
-  const held = elements.filter((element) => constructors.includes(element));
+  const held = heldElementConstructors(b.program).filter((element) => elements.includes(element));
   const message = `Atomics.${name} called on a value that is no ${held.join(", ")}`;
   const typed: Arm = (r) => {
     const [type, valid] = [b.fresh(), b.fresh()];
     return [
       ...requireInBounds(b, typedArray),
       realmCall("js.object.typed-array-element", [typedArray], type),
-      ...isElementType(
-        b,
-        type,
-        held.map((element) => constructors.indexOf(element)),
-      )(valid),
+      ...isElementType(b, type, held)(valid),
       b.branch(valid, whole(type), (s) => typeErrorAnswer(b, instr, message, s), r, CARRIER),
     ];
   };
@@ -238,14 +234,6 @@ const store = onContent("store", (b, content, element, [value], result) => {
   ];
 });
 
-/** The string `text` as a carrier value. */
-const answered =
-  (b: ObjectStaticBuilders, text: string): Arm =>
-  (r) => {
-    const string = b.fresh();
-    return [b.text(text, string), carried(string, r)];
-  };
-
 /**
  * DoWait (§25.4.3.14) of the program's one agent, which nothing can notify. Where the element is the expected value, a
  * finite timeout passes unseen, as the realm's clock stands still (`dynamic-date.ts`), and a wait without one never
@@ -267,7 +255,7 @@ const wait: Algorithm = (b, { instr, args }, result) => {
           booleanOf("f64.lt", limit!, infinity, finite),
           b.branch(
             finite,
-            answered(b, "timed-out"),
+            carriedText(b, "timed-out"),
             (t) => b.abort(instr, "Atomics.wait without a timeout, which no other agent ends", t),
             s,
             CARRIER,
@@ -279,7 +267,7 @@ const wait: Algorithm = (b, { instr, args }, result) => {
         ...b.toNumber(instr, timeout, limit!),
         ...readElement(b, content, { instr, typedArray, index }, old!),
         ...content.sameBits(instr, type, old!, expected!, equal!),
-        b.branch(equal!, timed, answered(b, "not-equal"), r, CARRIER),
+        b.branch(equal!, timed, carriedText(b, "not-equal"), r, CARRIER),
       ];
     };
   const onShared =

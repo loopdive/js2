@@ -6,14 +6,13 @@
  */
 import type { BigIntArithmetic } from "../../shared/contracts/bigint-arithmetic.js";
 import type { IrBinop, IrInstr, IrValueId } from "../core/nodes.js";
-import { TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
 import { bigintOf } from "./dynamic-bigint.js";
 import { integerOrInfinity } from "./dynamic-number-steps.js";
 import { bigintArithmetic } from "./dynamic-numeric-operators.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { whereBigIntElement } from "./dynamic-typed-array-content.js";
-import { i32Const, type Arm } from "./dynamic-value-chains.js";
+import { isElementType, whereBigIntElement } from "./dynamic-typed-array-content.js";
+import { type Arm } from "./dynamic-value-chains.js";
 import { F64, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 
 /** The operations of AtomicReadModifyWrite (§25.4.3.17) that combine the old value with the operand. */
@@ -54,23 +53,6 @@ export interface AtomicContent {
   readonly write: (typedArray: IrValueId, index: IrValueId, operand: IrValueId) => IrInstr;
 }
 
-/** Whether any of `tests` (at least one) holds, into the Boolean `result`. */
-export const anyOf = (b: ObjectStaticBuilders, tests: readonly Arm[]): Arm =>
-  tests.reduce((any, next) => (r) => {
-    const [before, last] = [b.fresh(), b.fresh()];
-    return [...any(before), ...next(last), booleanOf("i32.or", before, last, r)];
-  });
-
-/** Whether the element type `type` is the one at any of `positions` in the realm's list. */
-export const isElementType = (b: ObjectStaticBuilders, type: IrValueId, positions: readonly number[]): Arm =>
-  anyOf(
-    b,
-    positions.map((position) => (r) => {
-      const code = b.fresh();
-      return [i32Const(position, code), booleanOf("i32.eq", type, code, r)];
-    }),
-  );
-
 const numeric = (op: IrBinop, lhs: IrValueId, rhs: IrValueId, result: IrValueId): IrInstr => ({
   kind: "binary",
   op,
@@ -82,16 +64,10 @@ const numeric = (op: IrBinop, lhs: IrValueId, rhs: IrValueId, result: IrValueId)
 
 /** The bits of a Number element of the type `type`, as a mask of ToInt32's. */
 function elementMask(b: ObjectStaticBuilders, type: IrValueId, result: IrValueId): IrInstr[] {
-  const ofTypes = (...names: readonly TypedArrayConstructor[]) =>
-    isElementType(
-      b,
-      type,
-      names.map((name) => TYPED_ARRAY_CONSTRUCTORS.indexOf(name)),
-    );
   const [byte, half, byteMask, halfMask, wordMask, wider] = Array.from({ length: 6 }, b.fresh);
   return [
-    ...ofTypes("Int8Array", "Uint8Array")(byte!),
-    ...ofTypes("Int16Array", "Uint16Array")(half!),
+    ...isElementType(b, type, ["Int8Array", "Uint8Array"])(byte!),
+    ...isElementType(b, type, ["Int16Array", "Uint16Array"])(half!),
     numberConst(0xff, byteMask!),
     numberConst(0xffff, halfMask!),
     numberConst(-1, wordMask!),
@@ -99,6 +75,14 @@ function elementMask(b: ObjectStaticBuilders, type: IrValueId, result: IrValueId
     { kind: "select", condition: byte!, whenTrue: byteMask!, whenFalse: wider!, result, resultType: F64 },
   ];
 }
+
+/** The string `text` as a carrier value. */
+export const carriedText =
+  (b: ObjectStaticBuilders, text: string): Arm =>
+  (r) => {
+    const string = b.fresh();
+    return [b.text(text, string), carried(string, r)];
+  };
 
 const numbers = (b: ObjectStaticBuilders): AtomicContent => ({
   kind: "number",
@@ -137,12 +121,11 @@ const bigints = (b: ObjectStaticBuilders): AtomicContent => ({
   valueOf: (_, operand, result) => [carried(operand, result)],
   combine: (instr, operation, old, operand, result) => bigintArithmetic(b, instr, operation, [old, operand], result),
   sameBits: (instr, _, old, operand, result) => {
-    const [difference, digits, text, mask, differing, zero, order] = Array.from({ length: 7 }, b.fresh);
+    const [difference, digits, mask, differing, zero, order] = Array.from({ length: 6 }, b.fresh);
     return [
       ...bigintArithmetic(b, instr, "xor", [old, operand], difference!),
-      b.text(BIGINT_ELEMENT_MASK, digits!),
-      carried(digits!, text!),
-      realmCall("js.object.bigint-from-string", [text!], mask!),
+      ...carriedText(b, BIGINT_ELEMENT_MASK)(digits!),
+      realmCall("js.object.bigint-from-string", [digits!], mask!),
       ...bigintArithmetic(b, instr, "and", [difference!, mask!], differing!),
       numberConst(0, zero!),
       realmCall("js.object.bigint-compare-number", [differing!, zero!], order!),
