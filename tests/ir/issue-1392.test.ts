@@ -14,6 +14,7 @@
 //      lowering of `ref.is_null` goes through the existing
 //      unary-dispatch arm.
 
+import { irBool } from "../../src/ir/numeric/boolean-brand.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -32,6 +33,7 @@ import { createTestIrFunctionIdentityFactory } from "../helpers/ir-identities.js
 
 const identities = createTestIrFunctionIdentityFactory("ir/issue-1392");
 const I32 = irVal({ kind: "i32" });
+const BOOLEAN = irBool();
 const F64 = irVal({ kind: "f64" });
 const EXTERNREF = irVal({ kind: "externref" });
 
@@ -269,7 +271,7 @@ describe("#1392 — IR null-safe access primitives", () => {
       if (instr.kind === "unary") {
         expect(instr.op).toBe("ref.is_null");
         expect(instr.rand).toBe(x);
-        expect(instr.resultType).toEqual(I32);
+        expect(instr.resultType).toEqual(BOOLEAN);
       }
     });
   });
