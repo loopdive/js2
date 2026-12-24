@@ -197,11 +197,9 @@ use `--help` for output and target options.
 ## Running compiled output
 
 `js2wasm` emits WasmGC modules that use several post-MVP WebAssembly proposals.
-Most are on by default in current engines, but **WasmGC and typed function
-references are not enabled by default in stable Wasmtime**, so a bare
-`wasmtime out.wasm` fails with a validation error until they are turned on.
-
-Enable exactly the proposals the compiler emits:
+Current engines have them on by default. Wasmtime does since version 47, so
+`wasmtime out.wasm` works. For older versions, enable exactly the proposals the
+compiler emits:
 
 ```bash
 wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y out.wasm
@@ -232,8 +230,9 @@ opcodes). Stick to the targeted flag set above.
 **Recommended version:** Wasmtime **46+** — earlier releases either reject the
 GC types or carry WasmGC bugs that can cause memory leaks or poor performance.
 
-Other standalone runtimes: WasmGC support in WAMR and WasmEdge is still
-maturing, so compiled output is not guaranteed to run there yet. Browsers
+What was tried on Wasmtime, Cloudflare's `workerd`, Deno, Bun and others, and
+what is missing, is in
+[docs/running-outside-node.md](./docs/running-outside-node.md). Browsers
 (Chrome 119+, Firefox 120+) and Node.js 22+ run standalone modules without extra
 flags.
 
