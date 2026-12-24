@@ -23,7 +23,7 @@ binding.tickInfo = {
     if (value && !isScheduled) waitAsync(place, 0, 0, SHORTEST_WAIT).value.then(binding.endEntry);
     isScheduled = value;
   },
-  /** js2 itself ends a program with an unhandled rejection, so Node's file never hears of one. */
+  /** js2 does not watch for rejections that nobody handles, so Node's file never hears of one. */
   1: 0,
 };
 binding.promiseRejectEvents = {

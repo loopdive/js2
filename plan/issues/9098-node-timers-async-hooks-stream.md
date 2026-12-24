@@ -50,7 +50,8 @@ rewritten.
   before the first reaction, as in Node.
 - `performance.now` counts whole milliseconds. Without a host that tells the time js2's clock stands still; the timers
   then count the time they waited for as passed.
-- js2 itself ends a program with an unhandled rejection, so `unhandledRejection` is never emitted.
+- js2 does not watch for rejections that nobody handles (#8917 says the same of `setTimeout`): `unhandledRejection` is never
+  emitted, and an exception in the callback of a timer is lost.
 
 ## Acceptance criteria
 
@@ -68,6 +69,12 @@ rewritten.
 intervals, `timers/promises`), of `nextTick` against reactions, timers and immediates, and of streams (`pipeline`,
 `Transform`, `for await`, the operators) print what Node prints. On js2 itself `timers` needs the `setTimeout` of #8917,
 which is not on main yet.
+
+The 805 programs of `scripts/prepared-byte-identity.mts` compile to the same bytes with #9093, #9096 and this change.
+
+What was tried against the compile time (#9038) and is not worth building: leaving out the functions of `lib/` that a program
+cannot reach. Between 5 and 17 percent of the lines go (`path` 8, `util` 17, `assert` 4, `stream` 11), because `internal/errors`
+reaches `internal/util/inspect` and most files are reached whole. The library compiled once and linked stays the way.
 
 ## Review
 
