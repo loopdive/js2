@@ -37,7 +37,7 @@ export function multiplyRanges(left: IntegerRange, right: IntegerRange): Integer
 }
 
 /** (#9076) `left << right` where the shift is known and loses no bit, so that it multiplies by a power of two. */
-export function shiftRangeLeft(left: IntegerRange, { min: count, max }: IntegerRange): IntegerRange | undefined {
+export function shiftRangesLeft(left: IntegerRange, { min: count, max }: IntegerRange): IntegerRange | undefined {
   if (count !== max || count < 0 || count > 31) return undefined;
   return int32Range(multiplyRanges(left, { min: 2 ** count, max: 2 ** count }));
 }

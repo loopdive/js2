@@ -4,7 +4,7 @@
  * numbers. Each program runs compiled and in the JS engine.
  */
 import { describe, expect, it } from "vitest";
-import { shiftRangeLeft } from "../src/ir/analysis/integer-range.js";
+import { shiftRangesLeft } from "../src/ir/analysis/integer-range.js";
 import { sourceMayWriteGlobalObject } from "../src/shared/intrinsic-prototype-writes.js";
 import { ts } from "../src/ts-api.js";
 import { buildNumberProgram, expectedNumber, numberProgramSource } from "./helpers/number-programs.js";
@@ -38,7 +38,7 @@ describe("the range of a shift", () => {
     [[1, 1], [1, 2], undefined],
   ] as const)("%j << %j", (left, right, expected) => {
     const [value, count] = [left, right].map(([min, max]) => ({ min, max }));
-    expect(shiftRangeLeft(value!, count!)).toEqual(expected && { min: expected[0], max: expected[1] });
+    expect(shiftRangesLeft(value!, count!)).toEqual(expected && { min: expected[0], max: expected[1] });
   });
 });
 

@@ -32,7 +32,7 @@
  *     asks whether a global `var` may be written as a property of the global
  *     object under a name the source does not spell: `this`, `globalThis`,
  *     `self`, `window` or `global` anywhere but an inert use (`this[k] = v`,
- *     `Object.assign(this, …)`), unless the file declares the name itself.
+ *     `Object.assign(this, …)`), unless a top-level `let`, `const` or class of the file has the name.
  *   - {@link sourceMayReplaceArrayIterator}: the IR's calls (#8532) take the
  *     elements of a spread literal from the source unless this file may
  *     replace the iterator the spread asks.
