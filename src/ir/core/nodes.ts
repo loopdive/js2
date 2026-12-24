@@ -15,6 +15,7 @@
 
 import type { IrSourceMapOrigin } from "../../shared/contracts/ir-unit-inventory.js";
 import type { IrAsyncPlan } from "./async-plan.js";
+import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
 import type { IrNumberBuffer } from "./number-buffers.js";
 import { bufferFields, isBufferList, mapFields, operandFields } from "./instruction-fields.js";
 import type { BufferValue, OperandValue } from "./instruction-fields.js";
@@ -1168,6 +1169,20 @@ export interface IrInstrBufferGet extends IrInstrBase {
   readonly index: IrValueId;
 }
 
+/**
+ * (#9110) How many elements in turn of a buffer of int32 are in `relation` to the i32 `value`, up to
+ * `MATCHED_ELEMENTS`: the one at `index`, and the ones behind it, or before it for the `direction` -1. All of them lie
+ * in the buffer.
+ */
+export interface IrInstrBufferMatches extends IrInstrBase {
+  readonly kind: "buffer.matches";
+  readonly relation: OrderRelation;
+  readonly direction: 1 | -1;
+  readonly buffer: IrNumberBuffer;
+  readonly index: IrValueId;
+  readonly value: IrValueId;
+}
+
 /** (#8886) Store an i32, of which a packed element keeps the low bits, or an f64 into element `index`, as `buffer.get`. */
 export interface IrInstrBufferSet extends IrInstrBase {
   readonly kind: "buffer.set";
@@ -1826,6 +1841,7 @@ export type IrInstr =
   | IrInstrVecNewFixed
   | IrInstrBufferGet
   | IrInstrBufferSet
+  | IrInstrBufferMatches
   | IrInstrForOfVec
   | IrInstrCoerceToExternref
   | IrInstrCoerceFromExternref

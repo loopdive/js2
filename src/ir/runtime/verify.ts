@@ -1816,6 +1816,7 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "vec.set_length": "checked",
   "buffer.get": "checked",
   "buffer.set": "checked",
+  "buffer.matches": "checked",
 
   // --- checked-elsewhere (13) --------------------------------------------
   // `verifyInstrStructure` owns these: it needs the structural operand
@@ -2868,6 +2869,12 @@ function verifyInstrTypeRules(
       case "buffer.set": {
         for (const message of elementAccessMismatches(instr, typeOf))
           errors.push({ message, func: func.name, block: blockId });
+        break;
+      }
+      case "buffer.matches": {
+        const kinds = [valKindOf(typeOf, instr.index), valKindOf(typeOf, instr.value)];
+        if (BUFFER_LAYOUTS[instr.buffer.element].storage !== "i32" || kinds.some((kind) => kind && kind !== "i32"))
+          errors.push({ message: `buffer.matches compares i32 elements`, func: func.name, block: blockId });
         break;
       }
       case "vec.set_length": {

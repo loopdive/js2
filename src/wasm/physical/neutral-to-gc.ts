@@ -100,6 +100,8 @@ function instruction(instr: Exclude<LoweredInstr, SequenceScan>, written: Writte
       return { op: "array.set", typeIdx: instr.type };
     case "sequence.length":
       return { op: "array.len" };
+    case "sequence.matches":
+      throw new Error("wasmgc backend: no vector holds elements of an array");
     case "sequence.copy":
       return { op: "array.copy", dstTypeIdx: instr.to, srcTypeIdx: instr.from };
     case "sequence.fill":

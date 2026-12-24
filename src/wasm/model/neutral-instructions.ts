@@ -8,6 +8,7 @@
 // neutral. A `TypeHandle` names a declared record or sequence type, not a layout. A reference type in a `ValType` is
 // read the same way: `ref` is an object of a declared type, `externref` a JavaScript value, `anyref` any object.
 
+import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
 import type { BlockType, FuncHandle, Instr, LocalDef, TryTableCatch, TypeHandle } from "./instructions.js";
 
 type GcOp =
@@ -73,6 +74,22 @@ export interface SequenceScan {
   body: NeutralInstr[];
 }
 
+/** How many elements `sequence.matches` compares. */
+export const MATCHED_ELEMENTS = 16;
+
+/**
+ * (#9110) `[sequence, index, value] -> [i32]`: how many elements in turn are in `relation` to `value`, up to
+ * {@link MATCHED_ELEMENTS}. The first one is at `index`, and the next ones lie behind it, or before it for the
+ * `direction` -1. All of them lie in the sequence, and elements are of type i32, compared with their sign.
+ * Only a backend whose objects lie in linear memory has it.
+ */
+export interface SequenceMatches {
+  op: "sequence.matches";
+  relation: OrderRelation;
+  direction: 1 | -1;
+  type: TypeHandle;
+}
+
 /** Type handles of objects no program declares: any object, an object `object.same` compares, a 31-bit integer. */
 export const ANY_OBJECT = -18;
 export const COMPARABLE_OBJECT = -19;
@@ -101,6 +118,7 @@ export type ObjectOperation =
   | { op: "sequence.copy"; to: TypeHandle; from: TypeHandle }
   | { op: "sequence.fill"; type: TypeHandle }
   | SequenceScan
+  | SequenceMatches
   /** Without a type: the absent object of a field that can hold any object. */
   | { op: "object.null"; type?: TypeHandle }
   | { op: "object.is_null" }

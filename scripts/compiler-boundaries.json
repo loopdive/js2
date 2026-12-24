@@ -172,6 +172,7 @@
         "src/ir/analysis/word-calls.ts",
         "src/ir/analysis/index-conversions.ts",
         "src/ir/analysis/wide-values.ts",
+        "src/ir/analysis/search-loops.ts",
         "src/ir/analysis/affine-index.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts"
@@ -15854,6 +15855,14 @@
       "nextBoundary": "It only reads the core node module and becomes an ir-passes root with the first pass that uses it."
     },
     {
+      "path": "src/ir/passes/search-in-runs.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9110",
+      "nextBoundary": "It becomes an ir-passes root together with src/ir/passes/rewriting.ts."
+    },
+    {
       "path": "src/ir/passes/widen-integers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -22475,6 +22484,11 @@
       "layer": "ir-analysis"
     },
     {
+      "path": "src/ir/analysis/search-loops.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
       "path": "src/ir/analysis/wide-values.ts",
       "state": "clean",
       "layer": "ir-analysis"
@@ -23512,6 +23526,11 @@
     },
     {
       "path": "src/backend/linear/record-layout.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/element-matches.ts",
       "state": "clean",
       "layer": "backend-linear"
     },

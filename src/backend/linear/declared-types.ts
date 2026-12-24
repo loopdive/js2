@@ -164,10 +164,10 @@ export class DeclaredTypes {
       case "i64":
       case "f32":
       case "f64":
+      case "v128":
         return type;
       case "i8":
       case "i16":
-      case "v128":
         return fail(`a value of type ${type.kind} is not supported`);
       default:
         return this.isValue(type) ? I64 : I32;

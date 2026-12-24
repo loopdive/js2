@@ -11,8 +11,8 @@ import { annotateProgramIr } from "../src/ir/text/annotate-program.ts";
 import { prepareProgram } from "./lib/prepare-program.mts";
 
 /** `source` with its IR; throws the compiler's reason for a program it refuses. */
-export function annotateIr(fileName: string, source: string): string {
-  const result = loweringTrace.record(prepareProgram(fileName, source).prepare);
+export function annotateIr(fileName: string, source: string, backend?: "wasmgc" | "linear"): string {
+  const result = loweringTrace.record(prepareProgram(fileName, source, { backend }).prepare);
   if (result.kind !== "prepared") throw new Error(`${fileName}: ${result.code}: ${result.detail}`);
   return annotateProgramIr(result.program, source);
 }

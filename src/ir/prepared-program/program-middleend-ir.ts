@@ -18,6 +18,7 @@ import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
+import { searchInRuns } from "../passes/search-in-runs.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { widenIntegers } from "../passes/widen-integers.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
@@ -148,7 +149,8 @@ export function optimizePreparedIrProgramIr(
         batch === "off"
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
-      return validate(branchOnOperands(batched));
+      const searched = backend === "linear" ? hygiene(searchInRuns(batched)) : batched;
+      return validate(branchOnOperands(searched));
     }),
   };
   assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });

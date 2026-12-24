@@ -1228,7 +1228,6 @@ export function lowerIrFunctionBody<S, Slot>(
       case "refcell.set":
         emitClosureInstr(instr, bodyContext, out);
         return;
-      // Slice 6 (#1169e): slot / vec / for-of ops.
       case "slot.read": {
         if (stringBuilderCx && tryEmitStringBuilderRead(instr.slotIndex, stringBuilderCx, out)) return;
         emitter.emitLocalGet(slotWasmIdx(instr.slotIndex), out);
@@ -1249,6 +1248,7 @@ export function lowerIrFunctionBody<S, Slot>(
         return;
       case "buffer.get":
       case "buffer.set":
+      case "buffer.matches":
         emitBufferInstr(instr, bodyContext, out);
         return;
       case "gen.push":

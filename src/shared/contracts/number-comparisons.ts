@@ -14,6 +14,8 @@ const OPERATORS = {
 } as const;
 
 export type NumberRelation = keyof typeof OPERATORS;
+/** The relations of an order, which say which one of two numbers is the greater one. */
+export type OrderRelation = Exclude<NumberRelation, "eq" | "ne">;
 type NumberReading = keyof (typeof OPERATORS)[NumberRelation];
 type NumberComparisonOperator = (typeof OPERATORS)[NumberRelation][NumberReading];
 

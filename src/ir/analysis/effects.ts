@@ -149,6 +149,7 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
     case "vec.get":
     case "vec.len":
     case "buffer.get":
+    case "buffer.matches":
     case "refcell.get":
     case "closure.cap":
     case "fnctor.get":
@@ -341,7 +342,7 @@ export function effectsArePure(fx: IrEffects): boolean {
   return !fx.readsHeap && fx.readSlots.size === 0 && effectsOnlyRead(fx);
 }
 
-function effectsOnlyRead(fx: IrEffects): boolean {
+export function effectsOnlyRead(fx: IrEffects): boolean {
   return !fx.writesHeap && !fx.control && !fx.allSlots && fx.writeSlots.size === 0;
 }
 
