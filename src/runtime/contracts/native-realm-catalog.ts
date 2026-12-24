@@ -458,6 +458,8 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "repeat",
   "matchAll",
   "replaceAll",
+  "padStart",
+  "padEnd",
   ...STRING_HTML_METHOD_NAMES,
 ] as const;
 export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALGORITHMS)[number];
