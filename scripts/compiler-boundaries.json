@@ -376,6 +376,7 @@
         "src/backend/wasmgc/program/module-boundary.ts",
         "src/backend/wasmgc/program/property-read-profile.ts",
         "src/backend/wasmgc/program/inherited-layout-pair.ts",
+        "src/backend/wasmgc/program/closed-eqref.ts",
         "src/backend/wasmgc/program/retype-module.ts",
         "src/backend/wasmgc/program/type-identities.ts",
         "src/backend/wasmgc/program/internal-gc-carriers.ts",
@@ -2315,6 +2316,10 @@
     {
       "from": "src/codegen/regex/unicode-string-data.generated.ts",
       "to": "src/regexp-compiler/unicode-string-data.generated.ts"
+    },
+    {
+      "from": "src/backend/wasmgc/program/comparable-carriers.ts",
+      "to": "src/backend/wasmgc/program/closed-eqref.ts"
     }
   ],
   "evidence": [
