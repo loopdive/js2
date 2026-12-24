@@ -134,9 +134,21 @@ function valuePrelude(targets: readonly BridgedExport[], prelude: PreludeTarget)
       body,
     );
   }
+  for (const target of targets.filter(({ plainNumbers }) => plainNumbers)) text += plainNumberForm(target, prelude);
   unions.forEach((union, index) => {
     const record = `{ v?: ${union} }`;
     text += `function ${B}slot_${index}(v: any): ${record} { const o: any = {}; o.v = v; const r: ${record} = o; return r; }\n`;
   });
   return text;
+}
+
+function plainNumberForm(target: BridgedExport, prelude: PreludeTarget): string {
+  const names = target.slots.map((_, index) => argument(index));
+  const args = names.map((name, index) => (target.slots[index] ? name : `${B}from_number(${name})`));
+  return prelude.helper(
+    `plain_${target.exportName}`,
+    Object.fromEntries(names.map((name) => [name, "number"] as const)),
+    "number",
+    `return ${B}number(${target.localName}(${args.join(", ")}));`,
+  );
 }

@@ -196,6 +196,21 @@ export function same(a, b) { return a === b && 1 / a === 1 / b; }`;
     expect([api.count!("q"), api.count!(), api.count!(1, 2, 3), api.same!("a", "a")]).toEqual([1, 0, 3, false]);
   });
 
+  it("lets untyped JavaScript number functions work without the wrapper", async () => {
+    const source =
+      "export function add(a, b) { return a + b; }\nexport function mean(a, b) { return (a + b) / 2; }\n" +
+      "export function less(a, b) { return a < b; }";
+    const { binary } = await compile(source, { fileName: "add.js" });
+    const { instance } = await WebAssembly.instantiate(binary as BufferSource, {});
+    const { add, mean, less } = instance.exports as Api;
+    expect([add!(2, 3), add!(1.5, 1e10), mean!(2, 3), less!(1, 2)]).toEqual([5, 10000000001.5, 2.5, 1]);
+  });
+
+  it("exports a function held by a constant", async () => {
+    const api = await load(await compile("const add = (a: number, b: number) => a + b;\nexport { add };"));
+    expect(api.add!(1.5, 2)).toBe(3.5);
+  });
+
   it("refuses what cannot cross instead of losing it", async () => {
     const api = await load(
       await compile(`export function take(v: any): string { return typeof v; }

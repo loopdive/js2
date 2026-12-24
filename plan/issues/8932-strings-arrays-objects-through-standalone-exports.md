@@ -89,10 +89,16 @@ programs too:
   `checker/numeric-parameter-use.ts`. The bridge asks it too, so that exported
   JavaScript number functions keep their f64 parameters, as do those a `.d.ts` types (`fib(32)`: 11 ms, 14 ms
   before the bridge, 180 ms without this).
+- An untyped JavaScript function whose body adds its parameters (`(a, b) => a + b`) takes `any` now, so a raw
+  `instance.exports.add(1.5, 1e10)` returned an opaque object. The module also exports its number form under the public
+  name (`plainNumbers`, `publishPlainNumberExports`), which is what such an export was before.
+- `export const f = () => …` was no export of the module at all; the bridge gives it one.
+- The generated `.imports.js` imports `@loopdive/js2/runtime`. It named the proxy package `js2wasm`, which a project
+  with only `@loopdive/js2` does not have.
 
 Acceptance: the table of calls in `tests/issue-8932-value-bridge.test.ts` gives
 what Node gives, for TypeScript, JavaScript, several files and `-O3`;
-number-only modules are byte-identical to `hostBridge: "off"`.
+modules of number-only function declarations are byte-identical to `hostBridge: "off"`.
 
 Code quality: one driver, one table of helper names, no per-type code in
 codegen.

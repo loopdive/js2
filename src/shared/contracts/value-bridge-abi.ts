@@ -4,6 +4,9 @@
 /** Every export of the bridge starts with this; `wrapExports` hides them. */
 export const VALUE_BRIDGE_PREFIX = "__js2b_";
 
+/** `<this><public name>`: the form of an untyped function that takes and returns numbers; it gets the public name. */
+export const PLAIN_NUMBERS_PREFIX = `${VALUE_BRIDGE_PREFIX}plain_`;
+
 export function isValueBridgeName(name: string): boolean {
   return name.startsWith(VALUE_BRIDGE_PREFIX);
 }

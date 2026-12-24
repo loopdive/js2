@@ -216,7 +216,7 @@ function generateImportsHelper(adapterManifest: JavaScriptAdapterManifestV1): st
     "// typed arrays, native strings). Reach for the raw `instance.exports` only",
     "// when you want the opaque WasmGC handles.",
     "",
-    'import { buildCompiledAdapterImports, instantiateWasm, instantiateWasmStreaming, wrapExports } from "js2wasm";',
+    'import { buildCompiledAdapterImports, instantiateWasm, instantiateWasmStreaming, wrapExports } from "@loopdive/js2/runtime";',
     "",
     `const adapterManifest = ${manifestExpression};`,
     "",

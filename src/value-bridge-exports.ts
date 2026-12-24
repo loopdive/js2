@@ -5,9 +5,11 @@ import { bodyUsesParameterAsNumber } from "./checker/numeric-parameter-use.js";
 import { checkerOracleOf, type TypeOracle } from "./checker/oracle.js";
 import {
   TYPED_ARRAY_NAMES,
+  PLAIN_NUMBERS_PREFIX,
   type TypedArrayName,
   VALUE_BRIDGE_PREFIX as B,
 } from "./shared/contracts/value-bridge-abi.js";
+import type { WasmExport } from "./ir/types.js";
 import { ts } from "./ts-api.js";
 
 /** One exported function, as the wrapper calls it. */
@@ -28,6 +30,8 @@ export interface BridgedExport {
   readonly required: number;
   readonly hasRest: boolean;
   readonly result: TypedArrayName | "any";
+  /** The untyped JavaScript function also works as a plain export for a caller that only passes numbers. */
+  readonly plainNumbers: boolean;
   /** Set when only strings, numbers and booleans cross, so that typed parameters carry them. */
   readonly scalars?: { readonly params: readonly Scalar[]; readonly result: Scalar };
 }
@@ -124,6 +128,16 @@ function importSource(
   return undefined;
 }
 
+function isFunctionDeclared(declaration: ts.Declaration, checker: ts.TypeChecker): boolean {
+  if (ts.isFunctionDeclaration(declaration)) return true;
+  const local = ts.isExportSpecifier(declaration)
+    ? checker.getExportSpecifierLocalTargetSymbol(declaration)
+    : ts.isExportAssignment(declaration)
+      ? checker.getSymbolAtLocation(declaration.expression)
+      : undefined;
+  return local?.declarations?.every(ts.isFunctionDeclaration) ?? false;
+}
+
 /** The entry's own name for an export it declares; `undefined` for an anonymous default export. */
 function localNameOf(exported: ts.Symbol): string | undefined {
   for (const declaration of exported.declarations ?? []) {
@@ -177,8 +191,9 @@ export function bridgedExports(
     // A function cannot cross; such an export keeps handing over the module's own closures.
     if (types.some(callable)) continue;
     const from = importSource(entry, checker, exported);
-    // A re-export is not an export of the module by itself; its wrapper makes it one.
-    if (!from && types.every(crossesUnaided)) continue;
+    // A re-export or `export const f = () => …` is not an export of the module by itself; its wrapper makes it one.
+    const isExport = !from && exported.declarations?.every((declaration) => isFunctionDeclared(declaration, checker));
+    if (isExport && types.every(crossesUnaided)) continue;
     const localName = from ? `${B}from_${bridged.length}` : localNameOf(exported);
     if (localName === undefined) continue;
     bridged.push({
@@ -197,6 +212,26 @@ function isNumberByUse(oracle: TypeOracle, parameter: ts.ParameterDeclaration, i
   return bodyUsesParameterAsNumber(oracle, parameter.parent as ts.FunctionLikeDeclaration, index, { anyValue: true });
 }
 
+/**
+ * Without the wrapper, the module's own export takes numbers when the body adds or compares its parameters, as it does
+ * in a module that has no bridge.
+ */
+function looksLikeNumbers(oracle: TypeOracle, signature: ts.Signature): boolean {
+  const result = scalarOf(signature.getReturnType());
+  const untyped = (signature.getReturnType().flags & ts.TypeFlags.Any) !== 0;
+  return (
+    (untyped || result === "number" || result === "boolean") &&
+    declaredParameters(signature).every(
+      (parameter, index) =>
+        !ts.getJSDocType(parameter) &&
+        !parameter.initializer &&
+        bodyUsesParameterAsNumber(oracle, parameter.parent as ts.FunctionLikeDeclaration, index, {
+          isNumericFunction: () => true,
+        }),
+    )
+  );
+}
+
 /** What a wrapper has to know about the parameters to call the function. */
 function describeCall(
   signatures: readonly ts.Signature[],
@@ -204,7 +239,7 @@ function describeCall(
   oracle: TypeOracle,
   js: boolean,
   claims: readonly (DtsSeedAtom | null)[] | undefined,
-): Pick<BridgedExport, "slots" | "typedArrays" | "required" | "hasRest" | "scalars"> {
+): Pick<BridgedExport, "slots" | "typedArrays" | "required" | "hasRest" | "plainNumbers" | "scalars"> {
   const longest = signatures.reduce((a, b) => (b.parameters.length > a.parameters.length ? b : a));
   const readsArguments = longest.parameters.length > declaredParameters(longest).length;
   const hasRest =
@@ -226,11 +261,24 @@ function describeCall(
     if (claim) return claim === "f64" ? CONVERTED.number : CONVERTED.string;
     return declared && isNumberByUse(oracle, declared, index) ? CONVERTED.number : undefined;
   };
+  const slots = longest.parameters.map(slotOf);
   return {
-    slots: longest.parameters.map(slotOf),
+    slots,
+    plainNumbers:
+      js && !hasRest && slots.includes(undefined) && signatures.length === 1 && looksLikeNumbers(oracle, longest),
     typedArrays: longest.parameters.map((parameter) => typedArrayOf(typeOf(parameter))),
     required,
     hasRest,
     scalars: scalarSignature(signatures, typeOf, required, hasRest),
   };
+}
+
+/** Lets the plain-number form of an export (`BridgedExport.plainNumbers`) take over the public name. */
+export function publishPlainNumberExports(exports: WasmExport[]): void {
+  for (const plain of exports.filter(({ name }) => name.startsWith(PLAIN_NUMBERS_PREFIX))) {
+    const name = plain.name.slice(PLAIN_NUMBERS_PREFIX.length);
+    const own = exports.findIndex((candidate) => candidate.name === name);
+    if (own >= 0) exports.splice(own, 1);
+    plain.name = name;
+  }
 }
