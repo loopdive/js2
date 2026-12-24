@@ -7,6 +7,7 @@ import { frameBindsResume, frameEntries, planSuspendOperand } from "../core/asyn
 import { irCallableBindingKey } from "../core/callable-bindings.js";
 import type { CurrentPreparedIrAsyncRuntime } from "../runtime/contracts/prepared.js";
 import type { ValType } from "../../wasm/model/instructions.js";
+import { abiEntryIndex } from "./abi-entry-index.js";
 import { preparedIrCallableSignature } from "./abi-signatures.js";
 import { ext } from "../../shared/contracts/frame-auxiliaries.js";
 import { preparedIrDataMismatch } from "./data.js";
@@ -77,18 +78,16 @@ export class FrameOperations<B extends FrameBridge> {
   }
   /** Resolves the callee `key` names through its aliases to its one function slot, once per frame. */
   private planCall(key: string, name: string, state: number): PreparedHostAsyncFramePlan["calls"][number] {
-    const rows = this.input.abiEntries.filter(
-      (row) => row.plan.structuralReferenceKey === key && row.contract.kind === "callable",
-    );
-    if (rows.length !== 1) gap(`missing or ambiguous accepted call binding ${name}`, state);
+    const { byId, callables } = abiEntryIndex(this.input.abiEntries);
+    const rows = callables.get(key);
+    if (rows?.length !== 1) return gap(`missing or ambiguous accepted call binding ${name}`, state);
     let row = rows[0]!;
     const contract = abiCallable(row);
     const seen = new Set<IrBindingId>();
     while (row.plan.slotPolicy === "alias") {
       if (seen.has(row.plan.id)) gap("cyclic call alias", state);
       seen.add(row.plan.id);
-      const targetId = row.plan.aliasOf;
-      const next = this.input.abiEntries.find((candidate) => candidate.plan.id === targetId);
+      const next = byId.get(row.plan.aliasOf);
       if (!next) gap("missing call alias target", state);
       const target = abiCallable(next);
       if (

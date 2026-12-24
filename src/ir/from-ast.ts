@@ -260,6 +260,7 @@ import {
 } from "./dynamic/dynamic-binding-pattern.js";
 import { type AssignmentPattern, isAssignmentPattern } from "./bindings/destructuring-pattern-shape.js";
 import { delegateAsync, iterateAsync } from "./async/async-iteration.js";
+import { awaitIn } from "./async/frame-steps.js";
 import * as disposal from "./dynamic/dynamic-disposal.js";
 import { delegateDynamic, iterateDynamic } from "./dynamic/dynamic-iteration.js";
 import { REALM_TYPE_ERROR } from "./program/dynamic-realm-calls.js";
@@ -4542,7 +4543,8 @@ function lowerDeclarationPattern(d: PatternDeclaration, isConst: boolean, cx: Lo
 
 /** (#8591) Bind a `using` declaration's name to `value`, once it is a resource of the scope around it (§14.3.1.2). */
 function lowerResourceBinding(d: ts.VariableDeclaration, value: IrValueId, cx: LowerCtx): void {
-  disposal.resourceScopeOf(d.parent as ts.VariableDeclarationList, cx).add(value);
+  const list = d.parent as ts.VariableDeclarationList;
+  disposal.resourceScopeOf(list, cx).add(list, value);
   bindLocalName(d, (d.name as ts.Identifier).text, value, true, cx);
 }
 
@@ -6860,8 +6862,8 @@ function boxedOperand(value: IrValueId, source: ts.Expression, cx: LowerCtx): Ir
 }
 
 /**
- * A read of `node` lowers to the dynamic value: a dynamic local (or, #7354 L0c, a cell of it), slot or module global
- * in scope, (#7106 Stage 4) a `this` bound through `dyn.current_this`, or (#7354 C2) on the Prepared lane a dynamic
+ * A read of `node` lowers to the dynamic value: a dynamic local (or, #7354 L0c, a cell of it), slot, mapped parameter
+ * or module global in scope, (#7106 Stage 4) a `this` bound through `dyn.current_this`, or (#7354 C2) on the Prepared lane a dynamic
  * global out of scope.
  */
 function bindingHoldsDynamic(node: ts.Identifier | ts.ThisExpression, cx: LowerCtx): boolean {
@@ -10814,15 +10816,10 @@ function lowerSuspension(operand: ts.Expression | undefined, cx: LowerCtx): IrVa
     : type.kind === "closure"
       ? functionObjects.functionObjectDynamicValue(value, operand!, functionObjectLoweringHost(cx))
       : null;
-  return emitAwaited(
+  return awaitIn(cx)(
     boxed ?? (native === "f64" || native === "i32" ? value : coerceIrValueToExternref(cx.builder, value)),
-    cx,
   );
 }
-
-/** Suspend the generator frame with `value`, as {@link lowerSuspension} does. */
-const emitAwaited = (value: IrValueId, cx: LowerCtx): IrValueId =>
-  cx.builder.emitGenYield(value, cx.asyncGenerator ? { mark: "awaited" } : {});
 
 /**
  * (#8139) `yield* operand` delegates to the iterator of its operand on the Prepared lane's carrier (a primitive boxed,
@@ -10838,7 +10835,7 @@ function lowerYieldStar(operand: ts.Expression, cx: LowerCtx): IrValueId {
   const iterable = functionObjects.dynamicStoreOperand(value, operand, functionObjectLoweringHost(cx), "iterable");
   const complete = (returned: IrValueId): void => cx.builder.emitEarlyReturn(coerceReturnValue(returned, cx));
   return cx.asyncGenerator
-    ? delegateAsync(cx.builder, iterable, (awaited) => emitAwaited(awaited, cx), complete)
+    ? delegateAsync(cx.builder, iterable, awaitIn(cx), complete)
     : delegateDynamic(cx.builder, iterable, complete);
 }
 
@@ -12175,12 +12172,7 @@ function lowerForOfDynamic(stmt: ts.ForOfStatement, cx: LowerCtx, iterableV: IrV
       },
     });
   if (stmt.awaitModifier) {
-    iterateAsync(
-      cx.builder,
-      iterableV,
-      (awaited) => emitAwaited(awaited, cx),
-      ({ step, value }) => loop(value, { cond: step }),
-    );
+    iterateAsync(cx.builder, iterableV, awaitIn(cx), ({ step, value }) => loop(value, { cond: step }));
     return;
   }
   // (#8109) Where a value may have a program's iterator, the loop runs the iteration's steps, which close it.

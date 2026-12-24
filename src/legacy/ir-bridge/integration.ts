@@ -227,7 +227,7 @@ import {
   ensureIrRegExpLiteralHelper,
   ensureStandaloneRegExpCarrierToStringHelper,
 } from "../../codegen/regexp-standalone.js";
-import { staticRegExpPairCompiles } from "../../regexp-compiler/static-pair.js";
+import { numberedRegExpPairCompiles } from "../../regexp-compiler/static-pair.js";
 import { addStringConstantGlobal, ensureExnTag, localGlobalIdx } from "../../codegen/registry/imports.js";
 import { emitWasiErrorConstructor } from "../../codegen/registry/error-types.js";
 import {
@@ -2604,7 +2604,7 @@ export function compileIrPathFunctions(
       refusesGeneratorFunctions: true, // (#7857)
       jsonParseFoldsAtCompileTime: (call: ts.CallExpression) => jsonParseTextFoldsAtCompileTime(ctx, call),
       classifyArrayElementFamily,
-      nativeRegExpCompiles: staticRegExpPairCompiles, // (#7106 lever R)
+      nativeRegExpCompiles: numberedRegExpPairCompiles, // (#7106 lever R)
       isAmbientStringBinding,
       isHoleyArrayConstructor: (expr) => ctx.holeyArrayConstructorNodes.has(expr),
       ambientNamespaceConstant: irAmbientNamespaceConstant, // (#7106 module-init lever A)
@@ -7218,7 +7218,7 @@ function makeFromAstResolver(
       const plan = moduleBindingResolver.retainedFunctionMethodPlan(call);
       return plan ? resolveRetainedFunctionMethod(ctx, plan) : null;
     },
-    nativeRegExpCompiles: staticRegExpPairCompiles,
+    nativeRegExpCompiles: numberedRegExpPairCompiles,
     ...bigIntOperandOption(ctx.checker), // (#7525) the selector's
     isNativeRegExpReceiver(receiver: ts.Expression) {
       return (
