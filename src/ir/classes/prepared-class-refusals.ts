@@ -23,7 +23,6 @@ import { ts } from "../../ts-api.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
-import { isNewTargetMeta } from "../../shared/new-target-reads.js";
 import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions, directFunctionKey } from "./class-definition-expressions.js";
@@ -139,7 +138,7 @@ function classRefusal(
     return unsupported("is a Script's in a program of more than one source (#7842)");
   const member = node.members.map(memberRefusal).find(Boolean);
   if (member) return unsupported(`has ${member}, which the Prepared path does not define yet`);
-  const heritage = heritageRefusal(program.checker, sources, node);
+  const heritage = heritageRefusal(program.checker, node);
   if (heritage) return unsupported(heritage);
   if (reads.written) return unsupported("has a binding the program writes (#7842)");
   // (#8825) A top-level declaration's home has a TDZ slot where a read may come first (`readBeforeDefinition`).
@@ -300,15 +299,10 @@ function derivedConstructorRefusal(member: ClassMemberDeclaration): string | und
 
 /**
  * (#8167) A heritage the class value does not take: one that makes a function (the inventory owns it by the class),
- * (#8441) a realm global whose object `super(…)` does not make, and a program that reads `new.target`,
- * which a parent's [[Construct]] would answer as itself (the construct record names the callee alone). `undefined`
- * and any other non-constructor is ClassDefinitionEvaluation's TypeError at run time.
+ * and (#8441) a realm global whose object `super(…)` does not make. `undefined` and any other non-constructor is
+ * ClassDefinitionEvaluation's TypeError at run time.
  */
-function heritageRefusal(
-  checker: ts.TypeChecker,
-  sources: readonly ts.SourceFile[],
-  node: ts.ClassLikeDeclaration,
-): string | undefined {
+function heritageRefusal(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): string | undefined {
   const heritage = classHeritage(node);
   if (!heritage) return undefined;
   if (anyNode(heritage, (child) => ts.isFunctionLike(child) || ts.isClassLike(child)))
@@ -320,8 +314,6 @@ function heritageRefusal(
     if (declarations.length > 0 && declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile))
       return `extends the realm global \`${heritage.text}\`, whose instances the Prepared path does not make (#8167)`;
   }
-  if (sources.some((source) => anyNode(source, isNewTargetMeta)))
-    return "is in a program that reads `new.target`, which `super(…)` does not pass on yet (#8167)";
   return undefined;
 }
 
