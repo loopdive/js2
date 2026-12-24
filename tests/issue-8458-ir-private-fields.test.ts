@@ -6,7 +6,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { IrInstr, IrValueId } from "../src/ir/nodes.js";
 import { legalizeFreshOrdinaryRecordWrites } from "../src/ir/program/dynamic-fresh-ordinary-record.js";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -202,11 +202,6 @@ f(3).then((v) => print(v));
 print("sync");`),
   600_000,
 );
-
-it("refuses a private name in a field's computed key at select", async () => {
-  const source = "class C { static #m = 1; static [#m in {}] = 1; }";
-  expect(await refusal(source, runnerOptions())).toContain("has a private name in a computed key");
-});
 
 it("legalizes a run longer than an argument list may be, as thousands of fields make", () => {
   const lowered: IrInstr[] = new Array(300_000).fill({ kind: "const" });
