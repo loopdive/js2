@@ -14,6 +14,8 @@ goal: ir-full-coverage
 sprint: current
 parent: 8374
 related: [8374, 8584, 8606, 8455, 8509, 8373]
+import-cycles-allow:
+  - ir->backend: 28 # 2026-12-24 (#8635): the start functions move out of program-consumer.ts into program-startup-adapter.ts, and both halves use module-boundary.ts, as the one file did.
 ---
 
 # A program on a library that is compiled once
