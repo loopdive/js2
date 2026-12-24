@@ -5,7 +5,7 @@ import { irBool } from "../src/ir/numeric/boolean-brand.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irVal, type IrValueId } from "../src/ir/nodes.js";
 import { createGvnCounters } from "../src/ir/passes/gvn-core.js";
-import { projectTruth } from "../src/ir/passes/project-truth.js";
+import { projectConversion } from "../src/ir/passes/project-conversion.js";
 import {
   prepareIrProgramAbiEntries,
   preparedIrDraftAbiLookup,
@@ -24,7 +24,7 @@ const truth = (b: IrFunctionBuilder, x: IrValueId) => b.emitIntrinsic("js.value.
 function project(b: IrFunctionBuilder) {
   const before = b.finish();
   expect(verifyIrFunction(before)).toEqual([]);
-  const after = projectTruth(before);
+  const after = projectConversion(before, "js.value.to_boolean");
   expect(verifyIrFunction(after)).toEqual([]);
   return after.blocks[0]!;
 }
@@ -170,7 +170,7 @@ it("leaves a malformed conversion visible even after an identical operand was te
     ...fn,
     blocks: [{ ...block, instrs: [block.instrs[0]!, { ...block.instrs[1]!, resultType: ref }] }],
   };
-  expect(projectTruth(invalid)).toEqual(invalid);
+  expect(projectConversion(invalid, "js.value.to_boolean")).toEqual(invalid);
   expect(verifyIrFunction(invalid).length).toBeGreaterThan(0);
 
   const missing = fn.valueCount as IrValueId;
@@ -178,7 +178,7 @@ it("leaves a malformed conversion visible even after an identical operand was te
     ...fn,
     blocks: [{ ...block, instrs: block.instrs.map((i) => (i.kind === "intrinsic" ? { ...i, args: [missing] } : i)) }],
   };
-  expect(projectTruth(unknown)).toEqual(unknown);
+  expect(projectConversion(unknown, "js.value.to_boolean")).toEqual(unknown);
   expect(verifyIrFunction(unknown).length).toBeGreaterThan(0);
 });
 
