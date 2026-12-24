@@ -3,7 +3,7 @@ id: 8880
 title: "Prepared path: objects convert to primitives in a program whose `Symbol` is a binding of its own (lodash)"
 status: done
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 completed: 2026-12-23
 priority: high
 horizon: s
@@ -46,7 +46,8 @@ A program without the family has no Symbol value. Each other way to the realm's 
 
 | Way | What happens |
 |---|---|
-| `globalThis.Symbol`, `this.Symbol`, a sloppy function's `this`, `globalThis[k]`, its descriptor, `Function("return this")()` | run-time abort, `unmodelled:%GlobalObject%` |
+| `globalThis.Symbol`, `this.Symbol`, a sloppy function's `this`, `Function("return this")()` | run-time abort, `unmodelled:%GlobalObject%` |
+| `globalThis[k]`, its descriptor | the realm holds the family since PR 8599, and the conversions ask it |
 | the bare name in another scope or module, in `with`, in `eval` or `Function` code, after `Symbol = …` | `identifier "Symbol" is not in scope`, or no provider for the code |
 | a Script's `var Symbol = Symbol \|\| …` | refused by the binding rule of script variables |
 | `Reflect.ownKeys`, `Object.getOwnPropertyDescriptors`, a Proxy | the realm holds the family |

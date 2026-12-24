@@ -102,13 +102,24 @@ out += [{}, [], new Date(0), 1, "", null, undefined, baseGetTag].map(baseGetTag)
   it.each([
     ["a member of the global object", "g.Symbol", "var g = this;"],
     ["a member of globalThis", "globalThis.Symbol", ""],
-    ["a computed name", `globalThis["Sym" + "bol"]`, ""],
-    ["a property descriptor", `Object.getOwnPropertyDescriptor(globalThis, "Symbol").value`, ""],
   ])(
     "stops where the program reaches the realm's Symbol through %s",
     async (_name, symbol, before) => {
       const converts = `var o = {}; o[Symbol.toPrimitive] = function () { return "p"; }; out += o;`;
       await abortsAtRunTime(`${before}${own(symbol, converts)}`, runnerOptions(), undefined, freshRealmOut);
+    },
+    SLOW,
+  );
+
+  it(
+    "converts by the realm's Symbol where a property descriptor reaches it",
+    async () => {
+      const reached = `var R = Object.getOwnPropertyDescriptor(globalThis, "Symbol").value;`;
+      const converts = `var o = {};
+o[R.toPrimitive] = function (hint) { return hint; }; o[R.toStringTag] = "tag";
+function F() {} Object.defineProperty(F, R.hasInstance, { value: function () { return true; } });
+out += o + Object.prototype.toString.call(o) + (1 instanceof F) + Symbol;`;
+      await agreesWithNode(reached + own("1", converts), true, runnerOptions(), freshRealmOut);
     },
     SLOW,
   );
