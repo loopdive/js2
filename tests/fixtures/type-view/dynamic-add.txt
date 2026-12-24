@@ -1,8 +1,5 @@
-             all  proven  TypeScript  annotation  known, unused  partly known  open  any in source
-parameters     2       0           0           0              2             0     0              0
-results        1       0           0           0              0             1     0              0
-variables      1       0           0           0              1             0     0              0
-expressions   10       2           0           0              5             1     2              0
-
-why open             names and results  expressions
-value of a property                  0            2
+             all  proven  TypeScript  annotation  known, unused  partly known  open  never reached  any in source
+parameters     2       0           0           0              2             0     0              0              0
+results        1       0           0           0              1             0     0              0              0
+variables      1       0           0           0              1             0     0              0              0
+expressions   10       2           0           0              8             0     0              0              0

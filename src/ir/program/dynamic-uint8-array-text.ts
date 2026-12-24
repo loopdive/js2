@@ -131,7 +131,7 @@ function optionsObject(b: ObjectStaticBuilders, instr: IrInstr, options: IrValue
   );
 }
 
-/** Get(`options`, the option's name) of the Object `options`, a Proxy's by its `get` trap, then what it selects. */
+/** Get(`options`, the option's name) of the Object `options`, then what its value selects. */
 function optionOf(b: ObjectStaticBuilders, instr: IrInstr, options: IrValueId, option: OptionValue): Arm {
   const value = b.fresh();
   const read = getNamedOf(b, options, option.name, value);

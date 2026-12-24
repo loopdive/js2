@@ -3,7 +3,7 @@
 // #8817 — on the Prepared path a function-level local created with a number and later stored a value that only the
 // program shows to be the dynamic value (a script `var`'s, a function's result, a built-in's, a member of `this`) aborted its function:
 // `assignment to "x" (f64) got dynamic`, `compound assign RHS has no numeric carrier`. It now lives on the dynamic
-// carrier; a local whose stores from-ast lowers to numbers stays an f64.
+// carrier; a local whose stores from-ast lowers to numbers stays a typed number.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
 import {
@@ -166,7 +166,7 @@ describe("#8817 a local stored a value the program shows to be dynamic lives on 
     await agreesWithNode(UNFOUND_MEMBER, true, options);
   }, 240_000);
 
-  it("keeps an f64 whose stores are numbers, whatever they read", async () => {
+  it("keeps a typed number whose stores are numbers, whatever they read", async () => {
     // One local per function: of locals that share a slot (#8757) only one keeps its name.
     const source = `var count = 3, text = "5"; text = 5;
       function k() { return 4; }
@@ -177,7 +177,8 @@ describe("#8817 a local stored a value the program shows to be dynamic lives on 
       function constant(v) { var n = 0; n = Number.MAX_VALUE; n = NaN; n = Infinity; n = v ? 1 : 2; return n; }
       function joined(v) { var n = 0, a = v ? 1 : 2, b = 3; n = a || b; n = a && b; n = v ? a : b; return n; }
       var r = home() + math(1) + compound(1) + converted(1) + constant(1) + joined(1);`;
-    const locals = ["home.n", "math.n", "compound.n", "converted.n", "constant.n", "joined.n"];
-    expect(await slotTypes(source, locals, script())).toEqual(locals.map((local) => `${local}:f64`));
+    const slots = ["home.n:i32", "math.n:f64", "compound.n:f64", "converted.n:i32", "constant.n:f64", "joined.n:f64"];
+    const locals = slots.map((slot) => slot.split(":")[0]!);
+    expect(await slotTypes(source, locals, script())).toEqual(slots);
   }, 120_000);
 });

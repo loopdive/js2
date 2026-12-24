@@ -18,7 +18,7 @@ import type {
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
+import { hasOptionalFields, type NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 
 const EXT = { kind: "externref" } as const;
@@ -31,8 +31,8 @@ export const usesProxies = (features: readonly string[]): boolean =>
 export const reserveNativeRealmProxies = (
   tx: PhysicalModuleReservations,
   key: string,
-  { privateElements }: NativeObjectLayoutReservations,
-): TypeReservation => tx.reserveType(key, createProxyCarrierType(privateElements !== undefined));
+  layouts: NativeObjectLayoutReservations,
+): TypeReservation => tx.reserveType(key, createProxyCarrierType(hasOptionalFields(layouts)));
 
 /** Where the realm holds proxies: their carrier. */
 export interface ProxyCarrier {
@@ -59,12 +59,12 @@ function carrier({ proxies }: ProxyCarrier, tx: PhysicalModuleReservations): num
   return tx.physicalIndex(proxies);
 }
 
-/** The creation of a proxy, or (`linked`) of an object whose prototype is one: with its private elements, where held. */
+/** The creation of a proxy, or (`linked`) of an object whose prototype is one: with its holder, where it has one. */
 const createBody = (linked: boolean) => (d: ProxyDependencies, tx: PhysicalModuleReservations) =>
   buildProxyCreateDefinition(
     carrier(d, tx),
     linked,
-    d.layouts.privateElements ? [{ op: "call", funcIdx: d.storage.createNull.handle }] : [],
+    hasOptionalFields(d.layouts) ? [{ op: "call", funcIdx: d.storage.createNull.handle }] : [],
   );
 
 /** The rows of `js.object.is-proxy`, `js.object.proxy-*` and `js.object.create-linked`. */

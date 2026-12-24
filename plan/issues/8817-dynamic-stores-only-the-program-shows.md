@@ -3,7 +3,7 @@ id: 8817
 title: "Prepared path: a number local that takes a value only the whole program shows to be dynamic aborts its function"
 status: done
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 completed: 2026-12-23
 assignee: ttraenkler/claude-octane
 priority: high
@@ -41,7 +41,8 @@ a member of what `new` makes. Refused on main 5bbb7fae62 were still:
 - `DYNAMIC_KINDS`: the kinds of expression from-ast always lowers as the dynamic value, one table instead of the predicate
   `isRealmValue`, the special cases for an object literal and `new`, and `isAmbientThis`. `this` is one of them whoever binds it,
   because from-ast reads every `this` through `environmentRead`.
-- `joinCarries`: one rule for `?:` and the operators that yield an operand. Values of several JavaScript types have no typed slot.
+- `joinCarries`: one rule for `?:` and the operators that yield an operand. Values of several JavaScript types have no typed slot
+  (`joinsTypes`; a `+` is not asked for its type, which would type a long sum once per operand).
 - The realm's own object is the dynamic value whatever its name; this replaces the rule for the typed array constructors.
 - Removed: `isAmbientThis`, whose only user was the provenance.
 
@@ -52,10 +53,12 @@ a member of what `new` makes. Refused on main 5bbb7fae62 were still:
 
 ## Result
 
-Measured 2026-12-23 against main 5bbb7fae62.
+Measured 2026-12-24 against main 685d94bc61.
 
 - `scripts/prepared-byte-identity.mts`, 805 programs: none changes.
-- Octane crypto, richards and deltablue compile without a function compiled to an abort, initialize, run and tear down.
+- On that main four of the eight tests fail: `n = math.PI`, `n = Object.length`, a static block's `n = this.size`, a narrowed local.
+- Main now also gives an integer local an i32 (#8891); two of the slots the test reads are i32 on main too.
+- 2026-12-23: Octane crypto, richards and deltablue compile without a function compiled to an abort, initialize, run and tear down.
 - The tests of #7687 and #8049 that read the names of locals or expect a refusal of `super` (two each) fail with and without
   this change, with the same output.
 - `tests/issue-7354-h-script-var-dynamic-home.test.ts` pinned the abort of `t = x` with a script `var` `x`, which #8856 removed; the

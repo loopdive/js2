@@ -113,7 +113,7 @@ export function isUndeclaredInFile(node: ts.Identifier): boolean {
 
 const declaredNamesCache = new WeakMap<ts.SourceFile, ReadonlySet<string>>();
 
-/** Every name the file itself declares (function, class, variable, parameter, binding). */
+/** Every name the file itself declares (function, class, variable, parameter, binding, import). */
 function declaredNames(sourceFile: ts.SourceFile): ReadonlySet<string> {
   const cached = declaredNamesCache.get(sourceFile);
   if (cached !== undefined) return cached;
@@ -126,7 +126,10 @@ function declaredNames(sourceFile: ts.SourceFile): ReadonlySet<string> {
         ts.isClassExpression(node) ||
         ts.isVariableDeclaration(node) ||
         ts.isParameter(node) ||
-        ts.isBindingElement(node)) &&
+        ts.isBindingElement(node) ||
+        ts.isImportClause(node) ||
+        ts.isNamespaceImport(node) ||
+        ts.isImportSpecifier(node)) &&
       node.name !== undefined &&
       ts.isIdentifier(node.name)
     ) {

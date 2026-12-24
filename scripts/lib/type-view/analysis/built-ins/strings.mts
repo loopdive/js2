@@ -1,0 +1,38 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8869) What the functions of strings and regular expressions give and call.
+import { join, type Known, NUMBER, objectsOf, only, open, ownObjects, STRING, UNDEFINED } from "../known.mts";
+import { argument, SYMBOL } from "../objects.mts";
+import { type Call, first, type Row } from "./calls.mts";
+
+/** What the method of a string gives, unless its argument brings a method of its own for it. */
+const unlessDelegated =
+  (row: (call: Call) => Known): Row =>
+  (call) => {
+    const { self, args, at } = call;
+    const { machine } = call.in;
+    const delegates = objectsOf(first(call)).map((object) => {
+      const method = machine.read(only(object), SYMBOL, at);
+      const own = object.name === "RegExp" ? only(...ownObjects(method)) : method;
+      return machine.call(own, only(object), { listed: [self, ...args.listed.slice(1)], more: args.more }, at);
+    });
+    return join(row(call), ...delegates);
+  };
+
+const matches = ({ at, in: builtIns }: Call): Known => join(builtIns.match(at), only("null"));
+
+const replace = ({ args, at, in: { machine } }: Call): Known => {
+  const more = join(only("string", "number", "undefined"), open("groups of a match", at));
+  machine.call(argument(args, 1), UNDEFINED, { listed: [STRING], more }, at);
+  return STRING;
+};
+
+export const STRINGS: Record<string, Row> = {
+  "String.prototype.split": unlessDelegated((call) => call.in.array(call.at, only("string", "undefined"))),
+  "String.prototype.search": unlessDelegated(() => NUMBER),
+  "String.prototype.match": unlessDelegated(matches),
+  "String.prototype.matchAll": unlessDelegated(({ at, in: builtIns }) => builtIns.iterator(at, builtIns.match(at))),
+  "String.prototype.replace": unlessDelegated(replace),
+  "String.prototype.replaceAll": unlessDelegated(replace),
+  "RegExp.prototype.exec": matches,
+};

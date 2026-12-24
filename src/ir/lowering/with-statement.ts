@@ -30,5 +30,5 @@ export function closedWithEnvironment(
   const fields = type.shape.fields.map(
     ({ name, type }) => [name, { kind: "withField", receiver, name, type }] as const,
   );
-  return { statements: statement.statement.statements, fields };
+  return { block: statement.statement, fields };
 }

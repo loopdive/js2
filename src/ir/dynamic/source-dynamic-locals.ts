@@ -21,9 +21,10 @@
 import { ts } from "../../ts-api.js";
 import type { IdentifierWrite } from "../../shared/binding-writes.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
-import { isInWithBody } from "../../shared/var-declaration-lists.js";
+import { isConstantDeclarationList, isInWithBody } from "../../shared/var-declaration-lists.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
+import { isEntryLexical } from "../functions/entry-lexicals.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
 
 export interface SourceDynamicLocals {
@@ -35,7 +36,8 @@ export interface SourceDynamicLocals {
 
 /**
  * The locals of a program. `initialCarries` answers an initializer, `storeCarries` and `storeRetypes` a store. `solved`
- * is the program's fixpoint: a store may ask the plan of a member read, which rests on what the object's literal stores.
+ * is the program's fixpoint: a store may ask what a function answers, which rests on that function's locals, or the plan
+ * of a member read, which rests on what the object's literal stores.
  */
 export function sourceDynamicLocals(
   checker: ts.TypeChecker,
@@ -47,7 +49,7 @@ export function sourceDynamicLocals(
 ): SourceDynamicLocals {
   // The stores other than the declaration's own. A `const` has none that land (each throws).
   const laterStores = (declaration: ts.VariableDeclaration): readonly IdentifierWrite[] | undefined =>
-    ts.isIdentifier(declaration.name) && (declaration.parent.flags & ts.NodeFlags.Const) === 0
+    ts.isIdentifier(declaration.name) && !isConstantDeclarationList(declaration.parent as ts.VariableDeclarationList)
       ? preparedOtherWrites(checker, declaration.name)
       : [];
   const widens = solved((declaration: ts.VariableDeclaration): boolean => {
@@ -56,6 +58,7 @@ export function sourceDynamicLocals(
     return (
       dynamicCarrier &&
       (isHoistedVar(declaration, checker) ||
+        isEntryLexical(declaration, checker) ||
         // Created with a value the lane has no typed slot for, and stored into again (or its stores are unknown).
         (stores?.length !== 0 && slotlessInitializer(checker, declaration)) ||
         // (#8135) A declaration in a `with` body initializes through the object environment, on the carrier.

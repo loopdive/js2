@@ -148,7 +148,7 @@ function maskCommentsAndTemplates(source) {
 export function staticFixtureSpecifiers(source) {
   const masked = maskCommentsAndTemplates(source);
   const declaration =
-    /(?:^|[;\r\n])\s*(?:import\s+(?!\s*[.(])(?:(?:(?!;).)*?\bfrom\s*)?|export\s+(?:(?!;).)*?\bfrom\s*)(['"])([^'"]*_FIXTURE\.js)\1/gms;
+    /(?:^|[;\r\n])\s*(?:import(?:\s+(?!\s*[.(])|(?=[*{]))(?:(?:(?!;).)*?\bfrom\s*)?|export\s+(?:(?!;).)*?\bfrom\s*)(['"])([^'"]*_FIXTURE\.js)\1/gms;
   const specifiers = [];
   let match;
   while ((match = declaration.exec(masked)) !== null) specifiers.push(match[2]);
@@ -173,7 +173,7 @@ export function dynamicFixtureSpecifiers(source) {
 export function staticRelativeModuleSpecifiers(source) {
   const masked = maskCommentsAndTemplates(source);
   const declaration =
-    /(?:^|[;\r\n])\s*(?:import\s+(?!\s*[.(])(?:(?:(?!;).)*?\bfrom\s*)?|export\s+(?:(?!;).)*?\bfrom\s*)(['"])(\.\.?\/[^'"]+)\1/gms;
+    /(?:^|[;\r\n])\s*(?:import(?:\s+(?!\s*[.(])|(?=[*{]))(?:(?:(?!;).)*?\bfrom\s*)?|export\s+(?:(?!;).)*?\bfrom\s*)(['"])(\.\.?\/[^'"]+)\1/gms;
   const specifiers = [];
   let match;
   while ((match = declaration.exec(masked)) !== null) specifiers.push(match[2]);
