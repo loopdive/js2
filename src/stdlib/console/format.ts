@@ -1,16 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#7172) The line node's console prints for its arguments (`util.format`). `%o` prints as `%O`. */
-import {
-  BUILT_IN_CLASSES,
-  enumerableKeys,
-  getOwnPropertyDescriptor,
-  getPrototypeOf,
-  hasOwn,
-  isInstance,
-} from "./built-ins.js";
+import { enumerableKeys } from "./built-ins.js";
 import { inspect, inspectValue } from "./inspect.js";
 import { numberText, primitiveText } from "./primitive.js";
 import { newPrinter } from "./printer.js";
+import { writesItself } from "./writes-itself.js";
 
 /** What `%d` writes. */
 function numberDirective(value: unknown): string {
@@ -44,19 +38,6 @@ function isCircular(value: unknown, around: readonly unknown[]): boolean {
   if (typeof value !== "object" || value === null) return false;
   if (around.includes(value)) return true;
   return enumerableKeys(value).some((key) => isCircular((value as Record<string, unknown>)[key], [...around, value]));
-}
-
-/** Whether the program says how `value` becomes a string: a method of its own or of a class that is no built-in. */
-function writesItself(value: object): boolean {
-  if (isInstance(value, Error)) return true;
-  for (const key of ["toString", Symbol.toPrimitive]) {
-    let holder: object | null = value;
-    while (holder !== null && !hasOwn.call(holder, key)) holder = getPrototypeOf(holder);
-    if (holder === null) continue;
-    const maker = getOwnPropertyDescriptor(holder, "constructor")?.value;
-    if (holder === value || typeof maker !== "function" || !BUILT_IN_CLASSES.includes(maker.name)) return true;
-  }
-  return false;
 }
 
 function textDirective(value: unknown): string {

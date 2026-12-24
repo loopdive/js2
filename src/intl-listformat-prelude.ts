@@ -24,21 +24,13 @@
  * alone. The caller gates on the host-free targets; JS-host mode keeps the
  * ICU-backed host object.
  */
-import { PositionMap, type CompilerSourceOriginSpan } from "./position-map.js";
+import type { CompilerSourceOriginSpan } from "./position-map.js";
+import { type PreludeResult, withPrelude, withoutPrelude } from "./source-prelude.js";
 import { hostIntlAvailable } from "./target-profile.js";
 import { ts } from "./ts-api.js";
 
 /** The binding every `Intl.ListFormat` access is rewritten to. */
 const LIST_FORMAT_BINDING = "__js2wasm_Intl_ListFormat";
-
-export interface IntlListFormatPreludeResult {
-  /** Transformed source (prelude inserted + accesses rewritten), or the input unchanged. */
-  source: string;
-  /** Output→input position map (identity when nothing was injected). */
-  positionMap: PositionMap;
-  /** True when the prelude was injected. */
-  injected: boolean;
-}
 
 function declaresTopLevelIntl(sf: ts.SourceFile): boolean {
   for (const stmt of sf.statements) {
@@ -78,19 +70,6 @@ function findListFormatAccesses(sf: ts.SourceFile): { start: number; end: number
   return spans;
 }
 
-/** Offset just past the leading directive prologue (`"use strict";`, …). */
-function directivePrologueEnd(sf: ts.SourceFile): number {
-  let end = 0;
-  for (const stmt of sf.statements) {
-    if (ts.isExpressionStatement(stmt) && ts.isStringLiteral(stmt.expression)) {
-      end = stmt.end;
-      continue;
-    }
-    break;
-  }
-  return end;
-}
-
 function preludeOrigins(prelude: string): CompilerSourceOriginSpan[] {
   const sf = ts.createSourceFile("__intl_listformat_prelude__.ts", prelude, ts.ScriptTarget.Latest, true);
   const origins: CompilerSourceOriginSpan[] = [];
@@ -122,8 +101,8 @@ export function applyIntlListFormatPrelude(
   profile: IntlPreludeProfile,
   source: string,
   options: { readonly fileName?: string; readonly allowJs?: boolean },
-): IntlListFormatPreludeResult {
-  if (!servesEnvironment(profile)) return { source, positionMap: PositionMap.identity(), injected: false };
+): PreludeResult {
+  if (!servesEnvironment(profile)) return withoutPrelude(source);
   return injectIntlListFormatPrelude(source, options.fileName ?? (options.allowJs === true ? "input.js" : "input.ts"));
 }
 
@@ -142,15 +121,15 @@ export function applyIntlListFormatPreludeToFiles(
  * `fileName` selects the script kind (a TS file also gets the intrinsic
  * declarations).
  */
-function injectIntlListFormatPrelude(source: string, fileName: string): IntlListFormatPreludeResult {
+function injectIntlListFormatPrelude(source: string, fileName: string): PreludeResult {
   if (!source.includes("ListFormat") || !source.includes("Intl")) {
-    return { source, positionMap: PositionMap.identity(), injected: false };
+    return withoutPrelude(source);
   }
   const scriptKind = /\.[cm]?jsx?$/.test(fileName) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
   const sf = ts.createSourceFile("__intl_listformat_scan__", source, ts.ScriptTarget.Latest, true, scriptKind);
   const accesses = findListFormatAccesses(sf);
   if (accesses.length === 0) {
-    return { source, positionMap: PositionMap.identity(), injected: false };
+    return withoutPrelude(source);
   }
 
   // TS-kind files need ambient signatures for the intrinsics (a JS file
@@ -158,19 +137,8 @@ function injectIntlListFormatPrelude(source: string, fileName: string): IntlList
   // already injected ahead of this one, declares the same four.
   const declare = scriptKind === ts.ScriptKind.TS && !source.includes("declare function __j2w_iter_rec(");
   const prelude = (declare ? ITERATOR_INTRINSIC_DECLARATIONS : "") + INTL_LIST_FORMAT_PRELUDE;
-  const insertAt = directivePrologueEnd(sf);
-  const positionMap = new PositionMap([
-    { origStart: insertAt, origEnd: insertAt, newLength: prelude.length, compilerOrigins: preludeOrigins(prelude) },
-    ...accesses.map((a) => ({ origStart: a.start, origEnd: a.end, newLength: LIST_FORMAT_BINDING.length })),
-  ]);
-
-  // Replace last-first so earlier offsets stay valid, then insert the prelude.
-  let body = source;
-  for (const a of [...accesses].sort((x, y) => y.start - x.start)) {
-    body = body.substring(0, a.start) + LIST_FORMAT_BINDING + body.substring(a.end);
-  }
-  body = body.substring(0, insertAt) + prelude + body.substring(insertAt);
-  return { source: body, positionMap, injected: true };
+  const replacements = accesses.map((access) => ({ ...access, text: LIST_FORMAT_BINDING }));
+  return withPrelude(source, sf, prelude, preludeOrigins(prelude), replacements);
 }
 
 const ITERATOR_INTRINSIC_DECLARATIONS = `
