@@ -54,9 +54,10 @@ Structure:
 
 - **Construct (case 2)**: `arraySpeciesCreate` constructs by `constructThroughProxies`
   (`dynamic-proxy-invocation.ts`, the [[Construct]] that Array.from/of, issue 8684, already use) and reads the species
-  by a new `readProxySpecies` (`dynamic-symbol.ts`) next to `readSpecies`. That folds the
-  `{ ...b, splitKinds: b.answeringProxies.splitKinds }` that `speciesConstructor` (`dynamic-promise-capability.ts`)
-  wrote inline: both callers now share it.
+  by a new `readProxySpecies` (`dynamic-symbol.ts`) next to `readSpecies`: the same read with the `splitKinds` that
+  answers a proxy. `speciesConstructor` (`dynamic-promise-capability.ts`) writes that
+  `{ ...b, splitKinds: b.answeringProxies.splitKinds }` inline; it moves onto `readProxySpecies` once PR 8917, which
+  rewrites that file's imports, has landed (left out here so the two PRs do not conflict).
 - **Define (case 1)**: the species sites define their elements by `createIndexOrThrow` (`dynamic-object-statics.ts`,
   issue 8690's CreateDataPropertyOrThrow through the trap), never by `createIndex`. `dynamic-array-like.ts` gets
   `speciesElement(b, instr)` and an `ElementDefine` that `appendAt` takes, with `createIndex` as its default, so the 17

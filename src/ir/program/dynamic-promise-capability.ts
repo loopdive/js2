@@ -30,7 +30,7 @@ import {
 } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
-import { readProxySpecies } from "./dynamic-symbol.js";
+import { readSpecies } from "./dynamic-symbol.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
 export const PROMISE_ID = realmConstructorId("Promise")!.id;
@@ -208,7 +208,8 @@ export function speciesConstructor(
   const ctor = b.fresh();
   const read = getNamedOf(b, receiver, "constructor", ctor);
   const intrinsic: Arm = (r) => b.realmIntrinsic(defaultId, r);
-  const fromSpecies = readProxySpecies(b, instr, ctor, intrinsic, (species) => (r) => [carried(species, r)]);
+  const answeringProxies = { ...b, splitKinds: b.answeringProxies.splitKinds };
+  const fromSpecies = readSpecies(answeringProxies, instr, ctor, intrinsic, (species) => (r) => [carried(species, r)]);
   const absent = b.holds(instr, ctor, ["undefined"]);
   const object = holdsObject(b, instr, ctor);
   const defined: Arm = (r) => [
