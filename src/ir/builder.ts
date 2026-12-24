@@ -54,6 +54,7 @@ import type { IrCountedStringAppendSiteId } from "./strings/counted-string-appen
 // defaulting to `producer.ts`'s) instead of reaching for the global inside
 // `emitUnbox`, and `emitUnbox`/`emitTagTest` take a neutral `TagId`. `js-tag.ts`
 // is no longer imported: the builder names no ECMAScript partition.
+import { irBool } from "./numeric/boolean-brand.js";
 import { loweringTrace } from "./lowering/lowering-trace.js";
 import { defaultTagDomain } from "./producer.js";
 import type { TagDomain, TagId } from "./tag-domain.js";
@@ -399,7 +400,7 @@ export class IrFunctionBuilder {
    * Wasm validator together reject other operand shapes.
    */
   emitRefIsNull(val: IrValueId): IrValueId {
-    return this.emitUnary("ref.is_null", val, irVal({ kind: "i32" }));
+    return this.emitUnary("ref.is_null", val, irBool());
   }
 
   /**
@@ -502,7 +503,7 @@ export class IrFunctionBuilder {
   }
 
   emitStringEq(lhs: IrValueId, rhs: IrValueId, negate: boolean): IrValueId {
-    const resultType: IrType = { kind: "val", val: { kind: "i32" } };
+    const resultType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "string.eq", lhs, rhs, negate, result, resultType });
     return result;
@@ -637,7 +638,7 @@ export class IrFunctionBuilder {
    * numeric-class test in both backends (slice-3 note 3 in the #2949 issue).
    */
   emitTagTest(value: IrValueId, tagId: TagId): IrValueId {
-    const resultType = irVal({ kind: "i32" });
+    const resultType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "tag.test", value, tagId, result, resultType });
     return result;
@@ -747,7 +748,7 @@ export class IrFunctionBuilder {
         );
       }
     }
-    const resultType: IrType = irVal({ kind: "i32", boolean: true });
+    const resultType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.own_property", receiver, key, test, result, resultType });
     return result;
@@ -806,7 +807,7 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynInstanceOfFunction target ${target.name} is not a source unit (#7106 S3c) (func ${this.id.name})`,
       );
     }
-    const resultType: IrType = irVal({ kind: "i32" });
+    const resultType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.instanceof_fn", value, target, result, resultType });
     return result;
@@ -821,7 +822,7 @@ export class IrFunctionBuilder {
         );
       }
     }
-    const resultType: IrType = irVal({ kind: "i32", boolean: true });
+    const resultType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.instanceof", value, target, result, resultType });
     return result;
@@ -861,7 +862,7 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynTruthy operand ${value} is not dynamic — general truthiness applies only to the boxed-any carrier (#2949 S5.1) (func ${this.id.name})`,
       );
     }
-    const resultType = irVal({ kind: "i32" });
+    const resultType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.truthy", value, result, resultType });
     return result;
@@ -921,7 +922,7 @@ export class IrFunctionBuilder {
         );
       }
     }
-    const resultType: IrType = irVal({ kind: "i32", boolean: true });
+    const resultType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.eq", lhs, rhs, loose: opts.loose, negate: opts.negate, result, resultType });
     return result;
@@ -1410,10 +1411,9 @@ export class IrFunctionBuilder {
   /**
    * (#3144) Emit `class.instanceof` — `value instanceof <targetShape.className>`.
    * `value` must be an `IrType.class` SSA def (non-null class carrier).
-   * Result type: i32 (JS boolean; 0/1).
    */
   emitClassInstanceOf(value: IrValueId, targetShape: IrClassShape): IrValueId {
-    const resultType: IrType = { kind: "val", val: { kind: "i32" } };
+    const resultType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({
       kind: "class.instanceof",
@@ -1998,7 +1998,7 @@ export class IrFunctionBuilder {
 
   /** Read `.done` off an iterator-result object. Returns i32 (bool). */
   emitIterDone(resultObj: IrValueId): IrValueId {
-    const resultType: IrType = irVal({ kind: "i32" });
+    const resultType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "iter.done", resultObj, result, resultType });
     return result;
