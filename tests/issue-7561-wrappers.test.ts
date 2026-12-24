@@ -211,7 +211,7 @@ describe("#7561 — what the slice leaves out refuses by name or aborts", () => 
   ])("observes a changed Number static in %s", agrees, SLOW);
   it.each([
     // (#7354 L0a) Loose equality with a wrapper is IsLooselyEqual over the carrier now (dynamic-comparisons.ts).
-    ["a static of a constructor read", "var p = Number.parseFloat;", "Number.parseFloat is not reachable"],
+    ["a static of a constructor read", "var p = Map.groupBy;", "Map.groupBy is not reachable"],
   ])("refuses %s", async (_label, source, expected) => {
     expect(await refusal(source + CALLS, runnerOptions())).toContain(expected);
   });

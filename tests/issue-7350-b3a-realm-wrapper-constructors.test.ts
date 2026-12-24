@@ -164,8 +164,8 @@ var out = String(absent && descriptor(key).value === 83 && String.hasOwnProperty
   it(
     "still refuses an actual omitted own property",
     async () => {
-      expect(await refusal("var out = Number.parseFloat;", runnerOptions())).toContain(
-        "Number.parseFloat is not reachable on this path yet",
+      expect(await refusal("var out = Map.groupBy;", runnerOptions())).toContain(
+        "Map.groupBy is not reachable on this path yet",
       );
     },
     SLOW,

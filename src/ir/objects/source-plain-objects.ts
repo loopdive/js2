@@ -51,6 +51,7 @@ import {
   type RegExpMatchPart,
 } from "../program/dynamic-value-kinds.js";
 import { ITERATOR_STATICS } from "../../shared/contracts/iterator-members.js";
+import { NUMBER_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 import { parseRegExpLiteralText } from "../../shared/regexp-static.js";
 import {
   nativeObjectStaticCall,
@@ -838,7 +839,7 @@ export function programObjects(
   }
   // With the root held, a conversion of an object without a prototype walks its chain and throws.
   if (rootless) realmFamilies.add("object");
-  reserveImplicitFamilies(realmFamilies, lane, (name) => memberNames.has(name) || methods.reads(name));
+  reserveImplicitFamilies(realmFamilies, lane, { wrappers, memberNames, readsValue: methods.reads });
   if (mathOwnProperties) realmFamilies.add("math");
   reserveObjectFamilies(realmFamilies, realmObjects, memberNames);
   reserveIterators(realmFamilies, methodValues, iteratorKey, namesArrayIterationKind || iteratorKey, {
@@ -939,23 +940,35 @@ function holdWrapper(
   realmFamilies.add("wrapper");
 }
 
+/** What the source names: the wrapper constructors it holds, its members, and the built-ins it reads as values. */
+interface SourceNames {
+  readonly wrappers: ReadonlySet<PrimitiveObjectConstructor>;
+  readonly memberNames: ReadonlySet<string>;
+  readonly readsValue: (name: string) => boolean;
+}
+
 /** What an async function's call reaches. */
 const ASYNC_FUNCTION_FAMILIES: readonly RealmFamily[] = ["generator", "function", "promise", "asyncFunction"];
 
 /**
  * What a program reaches without an expression that makes it: a module namespace of `lane` has a symbol key, (#8415)
  * Array.fromAsync, which a program with Arrays `reads`, runs as a coroutine of its own, and (#8586) a keyed Promise
- * combinator resolves with an object without a prototype, whose conversion throws where the root is held.
+ * combinator resolves with an object without a prototype, whose conversion throws where the root is held. (#8814) `Number`
+ * holds two of the global functions, reached as its member or, once it is a value, by their name.
  */
 function reserveImplicitFamilies(
   realmFamilies: Set<RealmFamily>,
   lane: Pick<ProgramLane, "moduleNamespaces" | "generatorObjects">,
-  reads: (name: string) => boolean,
+  { wrappers, memberNames, readsValue }: SourceNames,
 ): void {
+  const reads = (name: string): boolean => memberNames.has(name) || readsValue(name);
   if (lane.moduleNamespaces) realmFamilies.add("symbol");
   if (lane.generatorObjects && realmFamilies.has("array") && reads("fromAsync"))
     ASYNC_FUNCTION_FAMILIES.forEach((family) => realmFamilies.add(family));
   if (realmFamilies.has("promise") && KEYED_COMBINATORS.some(reads)) realmFamilies.add("keyedPromise").add("object");
+  const reachesOfNumber = (name: string): boolean =>
+    (realmFamilies.has("wrapper") && memberNames.has(name)) || (wrappers.has("Number") && readsValue(name));
+  if (NUMBER_STRING_FUNCTION_NAMES.some(reachesOfNumber)) realmFamilies.add("globalFunction");
 }
 
 /**
