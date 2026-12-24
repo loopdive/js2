@@ -15,7 +15,7 @@ import { builtinMethodChain, conversionMethodTests, receiverKinds } from "./dyna
 import { arrayLikeObject } from "./dynamic-array-like.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
-import { forEachIterated } from "./dynamic-iterator-record.js";
+import { forEachIterated } from "./dynamic-iterated-values.js";
 import {
   TO_OBJECT,
   argumentCount,
@@ -199,7 +199,12 @@ export const heldStringFunction =
     return [...argumentString(b, instr, args[0], string), realmCall(REALM_STRING_FUNCTIONS[name], [string], result)];
   };
 
-const constant =
+/** An arm that answers `undefined`. */
+export const undefinedAnswer =
+  (b: ObjectStaticBuilders, instr: IrInstr): Arm =>
+  (result) => [b.intrinsic(instr, "js.value.undefined", [], result)];
+
+export const constant =
   (answer: boolean) =>
   (result: IrValueId): IrInstr[] => [booleanConst(answer, result)];
 
