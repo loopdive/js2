@@ -389,6 +389,17 @@ module.exports = function (what) {
     expect(runGraphInNode(graph, key)).toBe("true");
   });
 
+  it("links and misses absolute names of modules, in a file that passes require on (#9094)", () => {
+    const root = writeTree({ ...main(`import a from "./a.js";`, `a`), "b.js": "module.exports = 'b';" });
+    const [held, missing] = ["b.js", "none.js"].map((file) => JSON.stringify(join(root, file)));
+    writeFileSync(
+      join(root, "a.js"),
+      `var load = function (name) { try { return require(name); } catch (error) { return error.code; } };\nmodule.exports = [load(${held}), load(${missing})].join();`,
+    );
+    const { graph, key } = graphOf(root, "main.mjs");
+    expect(runGraphInNode(graph, key)).toBe("b,MODULE_NOT_FOUND");
+  });
+
   it("does not fold a process.env name the file stores into", () => {
     const text = "try { process.env.JS2_X = 'on'; } catch (error) {}\nmodule.exports = process.env.JS2_X;";
     const root = writeTree({ ...main(`import a from "./a.js";`, `a`), "a.js": text });

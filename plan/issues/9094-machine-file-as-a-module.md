@@ -26,15 +26,15 @@ module, and the first class of the program is then refused as a Script's (measur
 
 ## Implementation Plan
 
-- `src/cjs-wrapper-names.ts`: `passedSpecifiers` leaves out absolute names. A direct `require("/abs")` still loads its
-  file. A call that does pass such a name to `require` meets the abort of a computed name, as for any name the graph
-  never saw.
-
-- The rewrite writes `import("unsupported: …")` where a CommonJS file needs what no loader provides (a computed
+- `src/cjs-wrapper-names.ts`: `passedSpecifiers` leaves out absolute names without the extension of a module.
+  A direct `require("/abs")` still
+  loads its file. A call that does pass such a name to `require` meets the abort of a computed name, as for any name the
+  graph never saw.
+- The rewrite writes `import("js2-unsupported:…")` where a CommonJS file needs what no loader provides (a computed
   `require`, `require.resolve`, `module.parent`, `__dirname`), because no path lowered `import()`. Since #8894 one does:
   the program went on with a promise, a silent wrong answer (five rows of the #8815 test fail on main for it).
-  `src/shared/contracts/unsupported-call.ts` holds the text and its test, and `isImportCall` leaves such a call out, so
-  the function that holds it is again one the build cannot compile.
+  `src/shared/contracts/unsupported-call.ts` holds the text and its test. `isImportCall` leaves such a call out and the
+  lowering refuses it with what it stands for, so the function that holds it is again one the build cannot compile.
 
 Quality: one condition at the place that collects the names; the rewrite and the lowering share one contract.
 

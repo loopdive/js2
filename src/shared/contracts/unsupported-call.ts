@@ -4,9 +4,10 @@
  * path refuses it always, so a function that holds it is one the build cannot compile (`unlowerableBodies`). It is an
  * `import()` of a scheme no host knows: also a Node that runs the rewritten text never goes on with a value.
  */
-const UNSUPPORTED = "unsupported: ";
+const UNSUPPORTED = "js2-unsupported:";
 
 export const unsupportedCall = (what: string): string => `import(${JSON.stringify(UNSUPPORTED + what)})`;
 
-/** Whether `specifier`, an import call's, is one that `unsupportedCall` wrote. */
-export const isUnsupportedSpecifier = (specifier: string): boolean => specifier.startsWith(UNSUPPORTED);
+/** What the call stands for whose import has the specifier `specifier`, if it is such a call. */
+export const unsupportedUse = (specifier: string): string | undefined =>
+  specifier.startsWith(UNSUPPORTED) ? specifier.slice(UNSUPPORTED.length) : undefined;

@@ -76,6 +76,13 @@ const literalArgument = (call: ts.CallExpression | ts.NewExpression): string | u
   return first && ts.isStringLiteralLike(first) ? first.text : undefined;
 };
 
+/**
+ * (#9094) Whether `specifier` is the absolute name of a file that is not a module's by its extension. A call beside a
+ * computed `require` that holds it (`readFileSync("/usr/bin/ldd")`) reads the file, it does not name a module.
+ */
+const isMachineFile = (specifier: string): boolean =>
+  /^(?:[\\/]|[A-Za-z]:[\\/])/.test(specifier) && !/\.(?:[cm]?js|json)$/.test(specifier);
+
 class WrapperNamesReader implements WrapperNames {
   readonly requires: RequireCall[] = [];
   readonly passedSpecifiers = new Set<string>();
@@ -120,7 +127,7 @@ class WrapperNamesReader implements WrapperNames {
     else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
       const specifier = literalArgument(node);
       const callee = ts.isIdentifier(node.expression) || memberName(node.expression) === "require";
-      if (specifier !== undefined && callee && !specifier.startsWith("/")) this.passedSpecifiers.add(specifier);
+      if (specifier !== undefined && callee && !isMachineFile(specifier)) this.passedSpecifiers.add(specifier);
     }
     ts.forEachChild(node, (child) => this.readUses(child));
   }

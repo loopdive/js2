@@ -7,7 +7,7 @@
  * (`import-call-lowering.ts`). A module the entry imports too has run by then, since an import evaluates in a job.
  */
 import { moduleFile } from "../../shared/contracts/typed-module.js";
-import { isUnsupportedSpecifier } from "../../shared/contracts/unsupported-call.js";
+import { unsupportedUse } from "../../shared/contracts/unsupported-call.js";
 import { requestedType } from "../../shared/requested-module.js";
 import { ts } from "../../ts-api.js";
 import { isLibrarySource } from "../realm-library/program-parts.js";
@@ -17,12 +17,18 @@ import { moduleRequests } from "./module-requests.js";
 
 export type ImportCall = ts.CallExpression & { readonly expression: ts.ImportExpression };
 
-/** (#9094) A call that stands for what the compiler does not give is no import: nothing lowers it. */
-export const isImportCall = (node: ts.Node): node is ImportCall =>
-  ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && !isUnsupportedCall(node);
+const isImportExpression = (node: ts.Node): node is ImportCall =>
+  ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword;
 
-const isUnsupportedCall = ({ arguments: [specifier] }: ts.CallExpression): boolean =>
-  specifier !== undefined && ts.isStringLiteral(specifier) && isUnsupportedSpecifier(specifier.text);
+/** (#9094) What `node` stands for, if it is the call a rewrite writes for something the compiler does not give. */
+export function unsupportedUseAt(node: ts.Node): string | undefined {
+  const specifier = isImportExpression(node) ? node.arguments[0] : undefined;
+  return specifier && ts.isStringLiteral(specifier) ? unsupportedUse(specifier.text) : undefined;
+}
+
+/** Whether `node` is an import, so not such a call. */
+export const isImportCall = (node: ts.Node): node is ImportCall =>
+  isImportExpression(node) && unsupportedUseAt(node) === undefined;
 
 /** A module and each specifier that names it in the source that holds the `import()`. */
 export interface ImportTarget {
