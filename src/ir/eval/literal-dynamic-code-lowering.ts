@@ -16,19 +16,28 @@ import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import {
+  callFunctionObject,
+  functionObjectDynamicValue,
   type FunctionObjectLoweringHost,
-  lowerReceiverCall,
   lowerRealmIntrinsicRead,
   lowerUnresolvableRead,
   throwRealmError,
 } from "../functions/function-object-lowering.js";
 
+/** A `Function` site whose texts the program holds (`literal-dynamic-code.ts`). */
+export interface LiteralFunctionSite {
+  /** The site reads the global `Function` when it runs, and calls what it finds where that is not the built-in. */
+  readonly guarded: boolean;
+  /** The declaration unit per text; `pieces` are the arguments that make it, none where they are the site's own. */
+  readonly candidates: readonly { readonly pieces: readonly string[]; readonly unit: SourceCallableUnit }[];
+}
+
 export interface LiteralDynamicCodeResolver {
-  guardFunctionCall?(site: ts.CallExpression): boolean;
   literalLocalEvalVar?(call: ts.CallExpression): LocalEvalVar | undefined;
   /** The authenticated eval entry for the live bindings read from this caller. */
   literalCallerEval?(
@@ -55,8 +64,8 @@ export interface LiteralDynamicCodeResolver {
    * a static one (`literal-dynamic-code.ts`); undefined when it has none.
    */
   literalSyntaxError?(site: ts.CallExpression | ts.NewExpression): string | undefined;
-  /** (#7487) The declaration unit of this literal `Function` site's source (`literal-dynamic-code.ts`); else none. */
-  literalFunctionUnit?(site: ts.CallExpression | ts.NewExpression): SourceCallableUnit | undefined;
+  /** (#7487) This `Function` site of the relation, if it is one. */
+  literalFunction?(site: ts.CallExpression | ts.NewExpression): LiteralFunctionSite | undefined;
 }
 
 /** The slice of the lowering context a site is lowered in. */
@@ -64,19 +73,22 @@ export interface LiteralDynamicCodeHost extends FunctionValueHost {
   readonly scope: Map<string, ScopeBinding>;
   readonly resolver?: Pick<
     IrFromAstResolver,
-    | "guardFunctionCall"
     | "literalLocalEvalVar"
     | "literalCallerEval"
     | "literalEvalCalledInit"
     | "literalEvalTypeError"
     | "literalSyntaxError"
-    | "literalFunctionUnit"
+    | "literalFunction"
     | "closureCodeStrictness"
   >;
 }
 
 /** A site of the relation, lowered; undefined when the node is none. A `new` is only ever a `Function` site. */
-export function lowerLiteralDynamicCodeSite(site: ts.NewExpression, cx: LiteralDynamicCodeHost): IrValueId | undefined;
+export function lowerLiteralDynamicCodeSite(
+  site: ts.NewExpression,
+  cx: LiteralDynamicCodeHost,
+  host: () => FunctionObjectLoweringHost,
+): IrValueId | undefined;
 export function lowerLiteralDynamicCodeSite(
   site: ts.CallExpression,
   cx: LiteralDynamicCodeHost,
@@ -85,12 +97,12 @@ export function lowerLiteralDynamicCodeSite(
 export function lowerLiteralDynamicCodeSite(
   site: ts.CallExpression | ts.NewExpression,
   cx: LiteralDynamicCodeHost,
-  host?: () => FunctionObjectLoweringHost,
+  host: () => FunctionObjectLoweringHost,
 ): IrValueId | null | undefined {
   // (#7363) The eval's text, a function of the program called with its caller's current parameter values.
-  const callerEval = host && ts.isCallExpression(site) ? cx.resolver?.literalCallerEval?.(site) : undefined;
+  const callerEval = ts.isCallExpression(site) ? cx.resolver?.literalCallerEval?.(site) : undefined;
   if (callerEval) {
-    cx.builder.emitCall(callerEval.callee, callerEval.inputs.map(host!().lowerExpression), callerEval.returnType);
+    cx.builder.emitCall(callerEval.callee, callerEval.inputs.map(host().lowerExpression), callerEval.returnType);
     return null;
   }
   // (#8134, #8141) PerformEval or CreateDynamicFunction rejects the text before running it; the literal arguments
@@ -125,21 +137,61 @@ export function lowerLiteralDynamicCodeSite(
     if (init) return cx.builder.emitCall(init, [], completion ? irDynamic() : null);
     return completion ? cx.builder.emitDynUndefined() : null;
   }
-  // (#7487) CreateDynamicFunction's function object, named "anonymous"; a fresh one each time the site runs.
-  const unit = cx.resolver?.literalFunctionUnit?.(site);
-  if (!unit) return undefined;
-  const create = () => emitSourceCallableObject(cx, unit, "anonymous");
-  if (!host || !ts.isCallExpression(site) || !cx.resolver?.guardFunctionCall?.(site)) return create();
+  const literal = cx.resolver?.literalFunction?.(site);
+  if (!literal) return undefined;
+  return literal.guarded
+    ? lowerGuardedFunctionSite(site, literal, cx, host())
+    : createDynamicFunction(cx, literal.candidates[0]!.unit);
+}
 
-  // A nested call can run repeatedly with different global bindings. Resolve
-  // once, before the arguments, and invoke a replacement with undefined this.
+/** (#7487) CreateDynamicFunction's function object, named "anonymous"; a fresh one each time the site runs. */
+const createDynamicFunction = (cx: LiteralDynamicCodeHost, unit: SourceCallableUnit): IrValueId =>
+  emitSourceCallableObject(cx, unit, "anonymous");
+
+/**
+ * A `Function` site that decides when it runs: the global is read once, before the arguments, and where it is the
+ * realm's built-in and the arguments are a candidate's, the site makes that candidate's function. Anything else is
+ * the ordinary call or construction of what the global holds: of a replacement with undefined `this`, or of the
+ * built-in with a text the program does not hold.
+ */
+function lowerGuardedFunctionSite(
+  site: ts.CallExpression | ts.NewExpression,
+  { candidates }: LiteralFunctionSite,
+  cx: LiteralDynamicCodeHost,
+  host: FunctionObjectLoweringHost,
+): IrValueId {
   const b = cx.builder;
   const target = b.emitDynGlobalObject();
   const key = b.emitCoerceToExternref(b.emitStringConst("Function"));
   const fn = readGlobalProperty(b, "Function", false, target, key);
-  const original = lowerRealmIntrinsicRead("%Function%", b);
-  const match = b.emitDynEq(fn, original, { loose: false, negate: false });
-  return b.emitIfElseValue(match, create, () => lowerReceiverCall(site, fn, b.emitDynUndefined(), host()), irDynamic());
+  const args = (site.arguments ?? []).map((argument) =>
+    functionObjectDynamicValue(host.lowerExpression(argument), argument, host),
+  );
+  const strictlyEqual = (left: IrValueId, right: IrValueId) =>
+    b.emitDynEq(left, right, { loose: false, negate: false });
+  const ordinary = () =>
+    ts.isNewExpression(site)
+      ? b.emitDynConstruct(fn, args)
+      : callFunctionObject(
+          b,
+          fn,
+          b.emitDynUndefined(),
+          args.map((argument) => b.emitCoerceToExternref(argument)),
+        );
+  const make = candidates.reduceRight<() => IrValueId>(
+    (otherwise, { pieces, unit }) =>
+      () => {
+        const matches = pieces.map((text, index) =>
+          strictlyEqual(args[index]!, b.emitBox(b.emitStringConst(text), irDynamic(JS_TAG_IDS.String))),
+        );
+        const create = () => createDynamicFunction(cx, unit);
+        if (!matches.length) return create();
+        const match = matches.reduce((all, one) => b.emitBinary("i32.and", all, one, irBool()));
+        return b.emitIfElseValue(match, create, otherwise, irDynamic());
+      },
+    ordinary,
+  );
+  return b.emitIfElseValue(strictlyEqual(fn, lowerRealmIntrinsicRead("%Function%", b)), make, ordinary, irDynamic());
 }
 
 function callObjectIntrinsic(

@@ -17,7 +17,8 @@
  * - `function` (#7487): a call or `new` of the global `Function` whose arguments are all string literals. Its source
  *   is the one function declaration CreateDynamicFunction parses (§20.2.1.1.1), named
  *   `__js2wasm_dynamic_function_<N>` so that it binds no name user code can see; it is declaration-only, so startup
- *   runs nothing of it.
+ *   runs nothing of it. (#8907) A site whose texts are only known as candidates (`known-function-texts.ts`) has one
+ *   such source per text, each with the arguments it was made of (`pieces`), and compares them when it runs.
  *
  * The Prepared entry adds each qualifying text as the script `<eval:N>.js` or `<function:N>.js`; this module owns the
  * site predicate and the receipt that a site and a script belong together.
@@ -49,6 +50,7 @@ import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive
 import { isStrictContext } from "../../shared/is-strict-function.js";
 import { publishingEvalNames, hasUnmodelledPublishingEval } from "./global-var-eval.js";
 import { precedingStringBinding, readsBeforeAnyCode } from "../analysis/first-evaluation.js";
+import { knownFunctionPieces } from "./known-function-texts.js";
 import { freshWithStore } from "./fresh-with-store.js";
 import { hasOnlyLexicalEvalBindings, mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
 import { mayWriteGlobalKey } from "../realm/builtin-global-binding.js";
@@ -85,6 +87,12 @@ export interface LiteralDynamicCodeSource {
   readonly source: ts.SourceFile;
 }
 
+/** The source of the function a `Function` site makes when its arguments are the strings `pieces`. */
+export interface KnownFunctionSource {
+  readonly pieces: readonly string[];
+  readonly source: ts.SourceFile;
+}
+
 /** What the receipt proves of a program's relation, by site and by source. */
 export interface LiteralDynamicCodeReceipt {
   /** Global function declarations rejected before EvalDeclarationInstantiation creates any binding. */
@@ -99,8 +107,11 @@ export interface LiteralDynamicCodeReceipt {
   readonly syntaxErrorEvalSites: ReadonlySet<ts.CallExpression>;
   /** Each `Function` site whose literal texts CreateDynamicFunction rejects: the site throws a SyntaxError. */
   readonly syntaxErrorFunctionSites: ReadonlySet<ts.CallExpression | ts.NewExpression>;
-  readonly guardedCalls?: Set<ts.CallExpression>;
+  /** The literal `Function` sites that read the global when they run: a receiver may have replaced it by then. */
+  readonly guardedSites?: Set<ts.CallExpression | ts.NewExpression>;
   readonly functionSites: ReadonlyMap<ts.CallExpression | ts.NewExpression, ts.SourceFile>;
+  /** (#8907) The `Function` sites that compare their arguments with candidate texts. Disjoint from `functionSites`. */
+  readonly knownFunctionSites?: ReadonlyMap<ts.CallExpression | ts.NewExpression, readonly KnownFunctionSource[]>;
   readonly sources: ReadonlySet<ts.SourceFile>;
   readonly calledSources: ReadonlySet<ts.SourceFile>;
   readonly completionSources: ReadonlySet<ts.SourceFile>;
@@ -123,7 +134,8 @@ export type LiteralDynamicCodeSites = Pick<LiteralDynamicCodeReceipt, "evalCalls
   Partial<
     Pick<
       LiteralDynamicCodeReceipt,
-      | "guardedCalls"
+      | "guardedSites"
+      | "knownFunctionSites"
       | "typeErrorEvalSites"
       | "isolatedEvalOwners"
       | "callerEvalFunctions"
@@ -149,6 +161,8 @@ export interface LiteralDynamicCodeText {
 
 interface QualifyingSite extends LiteralDynamicCodeText {
   readonly site: ts.CallExpression | ts.NewExpression;
+  /** The arguments the text was made of, where the site's own do not say (`knownFunctionPieces`). */
+  readonly pieces?: readonly string[];
 }
 
 /** Declaration-only sites that need no separate called script. Private
@@ -333,13 +347,8 @@ export function verifyLiteralDynamicCodeSources(
   const standaloneGlobalEval = allowActivation && needsStandaloneGlobalEval(rows ?? [], entry);
   const allowStringBindings =
     allowActivation && sourceFiles.length === (rows?.length ?? 0) + 1 && sourceFiles.includes(entry);
-  const qualifying = new Map(
-    qualifyingSites(entry, isolated, standaloneGlobalEval, allowActivation, allowStringBindings).map((row) => [
-      row.site,
-      row,
-    ]),
-  );
-  if (isolated && qualifying.size !== rows!.length)
+  const qualifying = qualifyingSites(entry, isolated, standaloneGlobalEval, allowActivation, allowStringBindings);
+  if (isolated && qualifying.length !== rows!.length)
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
       "the caller eval receipt must hold every closed eval source",
@@ -347,6 +356,7 @@ export function verifyLiteralDynamicCodeSources(
   const sites = new Set<ts.Node>();
   const evalCalls = new Map<ts.CallExpression, ts.SourceFile>();
   const functionSites = new Map<ts.CallExpression | ts.NewExpression, ts.SourceFile>();
+  const knownFunctionSites = new Map<ts.CallExpression | ts.NewExpression, KnownFunctionSource[]>();
   const sources = new Set<ts.SourceFile>();
   const calledSources = new Set<ts.SourceFile>();
   const completionSources = new Set<ts.SourceFile>();
@@ -361,15 +371,17 @@ export function verifyLiteralDynamicCodeSources(
         `literal ${kind} ${source.fileName}: ${detail}`,
       );
     };
-    if (sites.has(site) || sources.has(source)) refused("a site or a source occurs in two rows");
+    if ((sites.has(site) && !knownFunctionSites.has(site)) || sources.has(source))
+      refused("a site or a source occurs in two rows");
     sites.add(site);
     sources.add(source);
     if (source === entry || !sourceFiles.includes(source) || ts.isExternalModule(source))
       refused("the source is not a script of the program");
     if (site.getSourceFile() !== entry) refused("the site is not in the entry");
-    const expected = qualifying.get(site);
-    if (expected?.kind !== kind) refused(`the site is not a qualifying ${kind} site`);
-    if (expected!.text !== source.text) refused("the source text is not the site's text");
+    const ofSite = qualifying.filter((row) => row.site === site);
+    if (ofSite[0]?.kind !== kind) refused(`the site is not a qualifying ${kind} site`);
+    const expected = ofSite.find(({ text }) => text === source.text);
+    if (!expected) refused("the source text is not the site's text");
     if (kind !== "function") {
       const owner = isCallerEval(kind) ? isolatedEvalOwner(site as ts.CallExpression) : undefined;
       if (owner) isolatedEvalOwners.add(owner);
@@ -393,12 +405,15 @@ export function verifyLiteralDynamicCodeSources(
       }
       if (kind === "lexical-block-eval") lexicalBlockEvalSources.add(source);
       if (kind === "completion-eval") completionSources.add(source);
-    } else functionSites.set(site, source);
+    } else if (expected!.pieces)
+      knownFunctionSites.set(site, [...(knownFunctionSites.get(site) ?? []), { pieces: expected!.pieces, source }]);
+    else functionSites.set(site, source);
   }
   return {
     evalCalls,
-    ...(allowActivation ? { guardedCalls: new Set<ts.CallExpression>() } : {}),
+    ...(allowActivation ? { guardedSites: new Set<ts.CallExpression | ts.NewExpression>() } : {}),
     functionSites,
+    knownFunctionSites,
     sources,
     typeErrorEvalSites: allowActivation ? blockedGlobalFunctions(entry) : new Set(),
     calledSources,
@@ -480,15 +495,13 @@ export function literalDynamicCodeSiteRefusal(
       if (
         written &&
         kind === "function" &&
-        code.guardedCalls &&
-        ts.isCallExpression(site) &&
+        code.guardedSites &&
         code.functionSites.has(site) &&
         ts.isIdentifier(name) &&
         contracts.resolver.isPristineBuiltinGlobal?.(name) === true &&
-        ts.findAncestor(site, ts.isFunctionLike) &&
-        site.arguments.every((arg) => ts.isStringLiteralLike(arg))
+        site.arguments?.every((arg) => constantStringValue(arg) !== undefined)
       ) {
-        code.guardedCalls.add(site);
+        code.guardedSites.add(site);
         continue;
       }
       if (written || !ts.isIdentifier(name) || contracts.resolver.isPristineBuiltinGlobal?.(name) !== true)
@@ -523,7 +536,7 @@ function soleStartupScript(
 ): ts.SourceFile | undefined {
   const texts = new Set<ts.SourceFile>([
     ...code.evalCalls.values(),
-    ...code.functionSites.values(),
+    ...functionSources(code),
     ...[...(code.callerEvalFunctions?.values() ?? [])].map((call) => call.source),
   ]);
   const startup = ownSources(sources).filter((source) => !texts.has(source));
@@ -532,10 +545,25 @@ function soleStartupScript(
 
 /**
  * (#7706) The callee of each site: the `eval` or `Function` reference whose text the program holds as a source, so it
- * runs no code the program's sources do not show.
+ * runs no code the program's sources do not show (a site with candidate texts aborts on any other).
  */
 export function literalDynamicCodeCallees(code: LiteralDynamicCodeSites): ReadonlySet<ts.Node> {
-  return new Set([...literalEvalSites(code), ...literalFunctionSites(code)].map(literalSiteCallee));
+  return new Set(
+    [...literalEvalSites(code), ...literalFunctionSites(code), ...(code.knownFunctionSites?.keys() ?? [])].map(
+      literalSiteCallee,
+    ),
+  );
+}
+
+/** Every source that holds the declaration a `Function` site makes a function of. */
+export function functionSources({
+  functionSites,
+  knownFunctionSites,
+}: Pick<LiteralDynamicCodeSites, "functionSites" | "knownFunctionSites">): readonly ts.SourceFile[] {
+  return [
+    ...functionSites.values(),
+    ...[...(knownFunctionSites?.values() ?? [])].flatMap((known) => known.map(({ source }) => source)),
+  ];
 }
 
 /** The actual global reference, including the right operand of a certified (0, eval) call. */
@@ -555,14 +583,24 @@ export function literalEvalSites(code: LiteralDynamicCodeSites): readonly ts.Cal
   ];
 }
 
-type LiteralFunctionSiteSets = Pick<LiteralDynamicCodeSites, "functionSites" | "syntaxErrorFunctionSites">;
+type LiteralFunctionSiteSets = Pick<
+  LiteralDynamicCodeSites,
+  "functionSites" | "knownFunctionSites" | "syntaxErrorFunctionSites"
+>;
 
-/** (#8141) Whether the node is a literal `Function` site: its pieces are converted when the program is compiled. */
+/**
+ * (#8141) Whether the node is a `Function` site of the relation, which takes its arguments as text itself: converted
+ * when the program is compiled, or compared with the candidate texts.
+ */
 export function isLiteralFunctionSite(
   code: LiteralFunctionSiteSets,
   site: ts.CallExpression | ts.NewExpression,
 ): boolean {
-  return literalFunctionSites(code).includes(site);
+  return (
+    code.functionSites.has(site) ||
+    code.knownFunctionSites?.has(site) === true ||
+    code.syntaxErrorFunctionSites?.has(site) === true
+  );
 }
 
 /** Every literal `Function` site: one that makes a function of its source, one that throws. */
@@ -682,8 +720,25 @@ function qualifyingSites(
     "activation-eval": 0,
     "lexical-eval": 0,
   };
-  const add = (site: QualifyingSite["site"], kind: LiteralDynamicCodeKind, text: string | undefined) => {
-    if (text !== undefined) sites.push({ site, kind, name: literalDynamicCodeFileName(kind, counts[kind]++), text });
+  const add = (
+    site: QualifyingSite["site"],
+    kind: LiteralDynamicCodeKind,
+    text: string | undefined,
+    pieces?: readonly string[],
+  ) => {
+    if (text === undefined) return;
+    sites.push({ site, kind, name: literalDynamicCodeFileName(kind, counts[kind]++), text, ...(pieces && { pieces }) });
+  };
+  const addFunctions = (site: QualifyingSite["site"]) => {
+    if (!calleeIsUnshadowedGlobal(site, "Function")) return;
+    const name = () => `${DYNAMIC_FUNCTION_PREFIX}${counts.function}`;
+    const literal = literalFunctionPieces(site, allowStringBindings);
+    if (literal) return add(site, "function", validFunctionText(literal, name()));
+    if (!allowStringBindings) return;
+    for (const pieces of knownFunctionPieces(site)) {
+      const parsed = functionPieces(pieces);
+      add(site, "function", parsed && validFunctionText(parsed, name()), pieces);
+    }
   };
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
@@ -699,12 +754,7 @@ function qualifyingSites(
         if (constantStringValue(arg) !== undefined) candidates.push(node);
       }
     }
-    if (ts.isCallExpression(node) || ts.isNewExpression(node))
-      add(
-        node,
-        "function",
-        literalFunctionText(node, `${DYNAMIC_FUNCTION_PREFIX}${counts.function}`, allowStringBindings),
-      );
+    if (ts.isCallExpression(node) || ts.isNewExpression(node)) addFunctions(node);
     ts.forEachChild(node, visit);
   };
   visit(file);
@@ -1020,22 +1070,18 @@ function literalFunctionPieces(
     if (text === undefined) return undefined;
     texts.push(text);
   }
+  return functionPieces(texts);
+}
+
+/** The parameters and the body the argument texts of a `Function` site make; undefined where they have no such spelling. */
+function functionPieces(texts: readonly string[]): LiteralFunctionPieces | undefined {
   const parameters = htmlCommentsAsLineComments(texts.slice(0, -1).join(","), false);
   const body = htmlCommentsAsLineComments(texts.at(-1) ?? "", true);
   return parameters === undefined || body === undefined ? undefined : { parameters, body };
 }
 
-/**
- * The source of the function a qualifying `Function` site creates, its declaration named `name`; undefined when the
- * site does not qualify: it has literal pieces and a valid text.
- */
-function literalFunctionText(
-  site: ts.CallExpression | ts.NewExpression,
-  name: string,
-  allowStringBindings: boolean,
-): string | undefined {
-  const pieces = literalFunctionPieces(site, allowStringBindings);
-  if (!pieces) return undefined;
+/** The source of the function that `pieces` make, its declaration named `name`; undefined when it is not a valid one. */
+function validFunctionText(pieces: LiteralFunctionPieces, name: string): string | undefined {
   const text = functionSourceText(name, pieces.parameters, pieces.body);
   return functionTextIsValid(text, name, pieces.parameters) ? text : undefined;
 }

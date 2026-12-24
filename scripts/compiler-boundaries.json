@@ -14148,6 +14148,14 @@
       "nextBoundary": "Move the direct eval caller binding proof with literal eval admission into the frontend."
     },
     {
+      "path": "src/ir/eval/known-function-texts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
       "path": "src/ir/eval/literal-dynamic-code.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
