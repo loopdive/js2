@@ -18,9 +18,9 @@ import { forStatementOf, storageWithin, type LocalDeclaration } from "./shared-b
 type SlotBinding = Extract<ScopeBinding, { kind: "slot" }>;
 
 /** How the body of `loop` stores the head's `name`: a cell only where the body itself writes it. */
-function iterationStorage(loop: ts.ForStatement, name: ts.Identifier, checker: ts.TypeChecker) {
-  const symbol = checker.getSymbolAtLocation(name);
-  return symbol && storageWithin(loop.statement, symbol, checker);
+function iterationStorage(loop: ts.ForStatement, name: ts.Identifier, { checker, resolver }: LaneContext) {
+  const symbol = checker?.getSymbolAtLocation(name);
+  return symbol && storageWithin(loop.statement, symbol, checker!, resolver);
 }
 
 function headNames(loop: ts.ForStatement): readonly ts.Identifier[] {
@@ -35,8 +35,7 @@ function headNames(loop: ts.ForStatement): readonly ts.Identifier[] {
 export function writtenByIteration({ name }: LocalDeclaration, cx: LaneContext): boolean {
   const loop = cx.checker && onPreparedDynamicLane(cx.resolver) ? forStatementOf(name) : undefined;
   return (
-    loop !== undefined &&
-    headNames(loop).some((head) => head === name && iterationStorage(loop, head, cx.checker!) === "cell")
+    loop !== undefined && headNames(loop).some((head) => head === name && iterationStorage(loop, head, cx) === "cell")
   );
 }
 
@@ -58,7 +57,7 @@ export function bindIteration(
   const writeBacks: (() => void)[] = [];
   if (body.checker && onPreparedDynamicLane(body.resolver))
     for (const head of headNames(loop)) {
-      const storage = iterationStorage(loop, head, body.checker);
+      const storage = iterationStorage(loop, head, body);
       const [name, home] = [head.text, body.scope.get(head.text)];
       // A head name nobody writes is bound to its value, which every iteration shares.
       if (storage === undefined || home?.kind !== "slot") continue;

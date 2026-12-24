@@ -24,6 +24,7 @@ import type {
   PreparedIrSourceLocation,
 } from "../program/prepared-contracts.js";
 export type {
+  IntrinsicGap,
   PreparedIrAbiContract,
   PreparedIrAbiEntry,
   PreparedIrAbiSnapshot,
@@ -71,6 +72,7 @@ export type PreparedIrBackendAcceptance = AcceptedPreparedIrProgram | PreparedIr
 
 /** Exact physical body receipts, returned by C's actual emission loop. */
 export interface EmittedPreparedIrProgram {
+  /** Its bodies hold neutral operations (`neutralProgram`), so it has no binary until a backend resolved them. */
   readonly module: WasmModule;
   readonly emittedUnitIds: readonly IrUnitId[];
 }

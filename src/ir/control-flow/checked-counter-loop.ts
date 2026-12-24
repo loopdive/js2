@@ -43,7 +43,11 @@ interface CheckedLoopContext<Binding> extends CounterPlan {
   readonly countedStringAppends?: ReadonlyMap<ts.ForStatement, unknown>;
   readonly planCounters?: (checked: CheckedBounds) => CounterPlan;
   readonly checkedBounds?: CheckedBounds;
-  readonly resolver?: { resolveVec?(type: ValType): IrVecLowering | null };
+  readonly resolver?: {
+    resolveVec?(type: ValType): IrVecLowering | null;
+    /** (#8655) No code sets the `length` of a proven number vector (#8369), so its elements are all in memory. */
+    readonly numberVectors?: { readonly isVector: (name: ts.Identifier) => boolean };
+  };
 }
 
 /**
@@ -96,14 +100,18 @@ export function lowerCheckedCounterLoop<Binding extends NumberBinding, Cx extend
 }
 
 /** What `name` holds, while nothing stores into it. */
-function kindOfName<Binding extends NumberBinding>({ text }: ts.Identifier, cx: CheckedLoopContext<Binding>): NameKind {
-  const binding = cx.scope.get(text);
+function kindOfName<Binding extends NumberBinding>(name: ts.Identifier, cx: CheckedLoopContext<Binding>): NameKind {
+  const binding = cx.scope.get(name.text);
   const held = binding?.asType ?? binding?.type;
-  if (held?.kind === "string") return "string";
+  if (held?.kind === "string") return "short";
   const type = held && asVal(held);
   if (type?.kind === "i32") return "scalar";
   if (type?.kind === "f64") return "number";
   const elements =
     held?.kind === "vec" ? asVal(held.elementType) : type && cx.resolver?.resolveVec?.(type)?.elementValType;
-  return elements?.kind === "f64" || elements?.kind === "i32" ? "numbers" : undefined;
+  if (elements?.kind !== "f64" && elements?.kind !== "i32") return undefined;
+  // On the Prepared path only a proven vector has this type. The other lanes also give it to an annotated `number[]`, whose
+  // `length` the program may set, and have no proof. The type comes first: the proof goes by the text of the name, which
+  // another array may share.
+  return cx.resolver?.numberVectors?.isVector(name) ? "short" : "numbers";
 }

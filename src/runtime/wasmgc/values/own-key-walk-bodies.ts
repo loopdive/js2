@@ -5,12 +5,19 @@
  * the kernel's [[OwnPropertyKeys]] order; neither re-derives the order or the attribute. (#7710) The own-key lists
  * (`realm-array-bodies.ts`) walk it too, reading the attribute only for EnumerableOwnProperties.
  */
-import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
-import { argumentVectorEach, argumentVectorElement, type ArgumentVectorTypes } from "./argument-vector-bodies.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import {
+  argumentVectorEach,
+  argumentVectorElement,
+  argumentVectorLength,
+  type ArgumentVectorTypes,
+} from "./argument-vector-bodies.js";
 import { ordinaryParent, type BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
-import { enumeratedGlobal } from "./builtin-function-property-bodies.js";
+import { abortUnmodelledRow } from "./builtin-function-property-bodies.js";
+import { eachEnumerableGlobalKey, mayHaveUnstoredKey } from "./global-key-bodies.js";
 
 /** The kernel's own-key list and own-property read, and the vector its list is. */
 export interface OwnKeyWalkOperands extends ArgumentVectorTypes {
@@ -37,13 +44,13 @@ export interface OwnKeyWalkLocals {
  */
 export function eachOwnKey(
   d: OwnKeyWalkOperands,
-  object: readonly Instr[],
+  object: readonly NeutralInstr[],
   locals: OwnKeyWalkLocals,
-  body: readonly Instr[],
-  list: readonly Instr[] = [...object, { op: "call", funcIdx: d.ownKeys }],
-): Instr[] {
+  body: readonly NeutralInstr[],
+  list: readonly NeutralInstr[] = [...object, { op: "call", funcIdx: d.ownKeys }],
+): NeutralInstr[] {
   const { keys, index, key, word } = locals;
-  const attribute: Instr[] =
+  const attribute: NeutralInstr[] =
     word === undefined
       ? []
       : [
@@ -70,7 +77,7 @@ export function eachOwnKey(
 
 /** (#7739) A held receiver whose own keys the realm does not hold all of, with its catalog row's named abort. */
 export interface PartialOwnKeyReceiver {
-  readonly receiver: readonly Instr[];
+  readonly receiver: readonly NeutralInstr[];
   readonly abort: FuncHandle;
 }
 
@@ -81,9 +88,9 @@ export interface PartialOwnKeyReceiver {
 export function abortAtPartialReceivers(
   sameValue: FuncHandle,
   receivers: readonly PartialOwnKeyReceiver[],
-  object: readonly Instr[],
-): Instr[] {
-  return receivers.flatMap(({ receiver, abort }): Instr[] => [
+  object: readonly NeutralInstr[],
+): NeutralInstr[] {
+  return receivers.flatMap(({ receiver, abort }): NeutralInstr[] => [
     ...object,
     ...receiver,
     { op: "call", funcIdx: sameValue },
@@ -99,8 +106,8 @@ export function abortAtPartialReceivers(
 export interface ForInKeysOperands extends BuiltinFunctionPrototypeOperands, OwnKeyWalkOperands {
   readonly anyStrTypeIdx: number;
   /**
-   * (#8045) Where an object carries `globalEnumeration` or (#8150) the realm holds a partially materialized prototype:
-   * the kernel's list of its stored keys.
+   * (#8045) Where the realm holds the global object or (#8150) a partially materialized prototype: the kernel's list
+   * of its stored keys.
    */
   readonly storedOwnKeys?: FuncHandle;
 }
@@ -118,18 +125,18 @@ export interface ForInKeysOperands extends BuiltinFunctionPrototypeOperands, Own
  * prototype the kernel has not settled (`ordinaryParent`'s gap) anywhere but at the realm's Object.prototype, whose
  * own properties are user additions only: the specification's are all non-enumerable, and nothing lies beyond it.
  *
- * (#8045) The Script's global object (`globalEnumeration`), as the walked object itself, lists its declared keys,
- * hides its hidden ones, then walks the keys it stores (a created or eval-instantiated property among them). (#8150) So
- * does a partially materialized prototype ({@link shapeLevel}), anywhere on the chain, without declared keys.
+ * (#8045) The global object, as the walked object itself, lists the keys the program declares, then walks the keys it
+ * stores (a created or eval-instantiated property among them) ({@link globalLevel}). (#8150) A partially materialized
+ * prototype, anywhere on the chain, hides the keys it does not store ({@link shapeLevel}).
  */
 export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefinition {
-  const [result, seen, cursor, next, keys, index, key, word, probe, hidden, atGlobal] = [
+  const [result, seen, cursor, next, keys, index, key, word, probe, hidden, walksGlobal] = [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
   ];
-  const get = (local: number): Instr => ({ op: "local.get", index: local });
-  const set = (local: number): Instr => ({ op: "local.set", index: local });
-  const push = (list: number): Instr[] => [get(list), get(key), { op: "call", funcIdx: d.push }];
-  const isSeen: Instr[] = [
+  const get = (local: number): PlainInstr => ({ op: "local.get", index: local });
+  const set = (local: number): PlainInstr => ({ op: "local.set", index: local });
+  const push = (list: number): NeutralInstr[] => [get(list), get(key), { op: "call", funcIdx: d.push }];
+  const isSeen: NeutralInstr[] = [
     { op: "i32.const", value: 0 },
     set(hidden),
     ...argumentVectorEach(d, [get(seen)], probe, 1, [
@@ -138,18 +145,28 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
       { op: "call", funcIdx: d.sameValue },
       { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 1 }, set(hidden)] },
     ]),
+    ...(d.globalObject
+      ? [
+          get(walksGlobal),
+          {
+            op: "if",
+            blockType: { kind: "empty" },
+            then: [...mayHaveUnstoredKey(d.globalObject, key), get(hidden), { op: "i32.or" }, set(hidden)],
+          } satisfies NeutralInstr,
+        ]
+      : []),
     get(hidden),
   ];
   const objectList = shapeLevel(d, { cursor, key }, () => push(seen), [
     get(cursor),
     { op: "call", funcIdx: d.ownKeys },
   ]);
-  const global = globalLevel(d, { result, seen, cursor, key, atGlobal }, push, objectList);
+  const ownKeyList = globalLevel(d, { cursor, keys, index, key, probe, walksGlobal }, () => push(result), objectList);
   // A string key not seen on the way: it hides any later one of its name, and is listed when enumerable.
-  const visit: Instr[] = [
+  const visit: NeutralInstr[] = [
     get(key),
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: d.anyStrTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.is", type: d.anyStrTypeIdx },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -160,7 +177,6 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
           op: "if",
           blockType: { kind: "empty" },
           then: [
-            ...global.storedKey,
             ...push(seen),
             get(word),
             { op: "i32.const", value: flags.enumerable },
@@ -172,7 +188,7 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
     },
   ];
   // A function's [[Prototype]] is the kernel's; an ordinary object's is its link.
-  const link: Instr[] = [
+  const link: NeutralInstr[] = [
     get(cursor),
     { op: "call", funcIdx: d.match },
     {
@@ -188,24 +204,27 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
       ]),
     },
   ];
-  const empty: Instr[] = [get(result), { op: "return" }];
+  const empty: NeutralInstr[] = [get(result), { op: "return" }];
   return {
     locals: [
       ...["result", "seen", "cursor", "next", "keys"].map((name) => ({ name, type: { kind: "externref" } as const })),
       { name: "index", type: { kind: "i32" } },
       { name: "key", type: { kind: "externref" } },
-      ...["word", "probe", "hidden", ...global.locals].map((name) => ({ name, type: { kind: "i32" } as const })),
+      ...["word", "probe", "hidden", ...(d.globalObject ? ["walksGlobal"] : [])].map((name) => ({
+        name,
+        type: { kind: "i32" } as const,
+      })),
     ],
     body: [
       { op: "call", funcIdx: d.initializer },
       { op: "call", funcIdx: d.newVector },
       set(result),
       get(0),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       { op: "if", blockType: { kind: "empty" }, then: empty },
       get(0),
       { op: "global.get", index: d.undefinedGlobal },
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
       { op: "call", funcIdx: d.sameValue },
       { op: "if", blockType: { kind: "empty" }, then: empty },
       // (#7354 O2b convention) Run-time abort, never a wrong answer: a primitive or an unknown carrier is no object
@@ -213,8 +232,8 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
       get(0),
       { op: "call", funcIdx: d.match },
       get(0),
-      { op: "any.convert_extern" },
-      { op: "ref.test", typeIdx: d.objectTypeIdx },
+      { op: "value.to_object" },
+      { op: "object.is", type: d.objectTypeIdx },
       { op: "i32.or" },
       { op: "i32.eqz" },
       { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
@@ -226,10 +245,10 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
         op: "loop",
         blockType: { kind: "empty" },
         body: [
-          ...eachOwnKey(d, [get(cursor)], { keys, index, key, word }, visit, global.ownKeyList),
+          ...eachOwnKey(d, [get(cursor)], { keys, index, key, word }, visit, ownKeyList),
           ...link,
           get(next),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "if", blockType: { kind: "empty" }, then: empty },
           get(next),
           set(cursor),
@@ -250,12 +269,12 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
 function shapeLevel(
   d: ForInKeysOperands,
   { cursor, key }: { readonly cursor: number; readonly key: number },
-  markSeen: () => Instr[],
-  otherwise: readonly Instr[],
-): Instr[] {
-  return d.partialObjectShapes.reduceRight<Instr[]>(
+  markSeen: () => NeutralInstr[],
+  otherwise: readonly NeutralInstr[],
+): NeutralInstr[] {
+  return d.partialObjectShapes.reduceRight<NeutralInstr[]>(
     (rest, { singleton, hiddenKeys, whole }) =>
-      whole
+      whole || singleton === d.globalObject?.object
         ? rest
         : [
             { op: "local.get", index: cursor },
@@ -265,7 +284,7 @@ function shapeLevel(
               op: "if",
               blockType: { kind: "val", type: { kind: "externref" } },
               then: [
-                ...hiddenKeys.flatMap((hidden): Instr[] => [
+                ...hiddenKeys.flatMap((hidden): NeutralInstr[] => [
                   ...structuredClone(hidden),
                   { op: "local.set", index: key },
                   ...markSeen(),
@@ -281,71 +300,60 @@ function shapeLevel(
 }
 
 /**
- * (#8045) The for-in walk's handling of the global object `globalEnumeration` describes, where the realm holds it: the
- * own-key list of the object at `cursor`, which for the global object first lists its declared keys and marks its
- * hidden ones seen, and the abort of a stored array index `key` of the global object, which would precede them. A
- * global object reached as a prototype aborts: its declared keys would skip the seen test. Any other object's list is
- * `objectList`.
+ * (#8045) The own-key list of the object at `cursor` where it is the global object: lists the keys the program declares
+ * in `result` and leaves the storage's keys; else `otherwise`. `walksGlobal` then hides both and the realm's unstored
+ * globals from the rest of the walk. It aborts for a stored array index, which would precede the declared keys, and
+ * for a global object reached as a prototype, whose declared keys would skip the seen test.
  */
 function globalLevel(
   d: ForInKeysOperands,
-  locals: {
-    readonly result: number;
-    readonly seen: number;
-    readonly cursor: number;
-    readonly key: number;
-    readonly atGlobal: number;
-  },
-  push: (list: number) => Instr[],
-  objectList: readonly Instr[],
-): { readonly ownKeyList: Instr[]; readonly storedKey: Instr[]; readonly locals: readonly string[] } {
-  const { result, seen, cursor, key, atGlobal } = locals;
-  const get = (local: number): Instr => ({ op: "local.get", index: local });
-  const ownKeys = (funcIdx: FuncHandle): Instr[] => [get(cursor), { op: "call", funcIdx }];
-  const enumerated = enumeratedGlobal(d);
-  if (!enumerated) return { ownKeyList: [...objectList], storedKey: [], locals: [] };
-  const listed = (names: readonly string[], lists: readonly number[]): Instr[] =>
-    names.flatMap((name) => [...d.text(name), { op: "local.set", index: key }, ...lists.flatMap(push)]);
-  const atLevel = (flag: number): Instr[] => [
-    { op: "i32.const", value: flag },
-    { op: "local.set", index: atGlobal },
+  locals: Readonly<Record<"cursor" | "keys" | "index" | "key" | "probe" | "walksGlobal", number>>,
+  list: () => NeutralInstr[],
+  otherwise: readonly NeutralInstr[],
+): NeutralInstr[] {
+  if (!d.globalObject) return [...otherwise];
+  const { cursor, keys, index, key, probe, walksGlobal } = locals;
+  const get = (local: number): PlainInstr => ({ op: "local.get", index: local });
+  const abort: NeutralInstr = { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] };
+  return [
+    get(cursor),
+    { op: "global.get", index: d.globalObject.object },
+    { op: "call", funcIdx: d.sameValue },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "externref" } },
+      then: [
+        get(cursor),
+        get(0),
+        { op: "call", funcIdx: d.sameValue },
+        { op: "i32.eqz" },
+        abort,
+        ...eachEnumerableGlobalKey(
+          d,
+          { number: probe, part: keys, position: index },
+          abortUnmodelledRow(d, [get(cursor), { op: "value.to_object" }]),
+          (name) => [...name, { op: "local.set", index: key }, ...list()],
+        ),
+        { op: "i32.const", value: 1 },
+        { op: "local.set", index: walksGlobal },
+        get(cursor),
+        { op: "call", funcIdx: d.storedOwnKeys! },
+        { op: "local.tee", index: keys },
+        ...argumentVectorLength(d, []),
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            ...argumentVectorElement(d, [get(keys)], [{ op: "i32.const", value: 0 }]),
+            { op: "call", funcIdx: d.arrayIndex },
+            { op: "i64.const", value: 0n },
+            { op: "i64.ge_s" },
+            abort,
+          ],
+        },
+        get(keys),
+      ],
+      else: [...otherwise],
+    },
   ];
-  return {
-    ownKeyList: [
-      get(cursor),
-      { op: "global.get", index: enumerated.global },
-      { op: "call", funcIdx: d.sameValue },
-      {
-        op: "if",
-        blockType: { kind: "val", type: { kind: "externref" } },
-        then: [
-          get(cursor),
-          get(0),
-          { op: "call", funcIdx: d.sameValue },
-          { op: "i32.eqz" },
-          { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
-          ...listed(enumerated.declared, [seen, result]),
-          ...listed(enumerated.hidden, [seen]),
-          ...atLevel(1),
-          ...ownKeys(d.storedOwnKeys!),
-        ],
-        else: [...atLevel(0), ...objectList],
-      },
-    ],
-    storedKey: [
-      get(atGlobal),
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          get(key),
-          { op: "call", funcIdx: d.arrayIndex },
-          { op: "i64.const", value: 0n },
-          { op: "i64.ge_s" },
-          { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
-        ],
-      },
-    ],
-    locals: ["atGlobal"],
-  };
 }

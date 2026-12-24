@@ -6,8 +6,9 @@
  * `for-of` head and a catch parameter.
  */
 import { ts } from "../../ts-api.js";
-import { hasDynamicScope, identifierValueSymbol } from "../../shared/binding-writes.js";
+import { hasDynamicScope, identifierValueSymbol, identifierWritesOf } from "../../shared/binding-writes.js";
 import { argumentsUsePlan } from "../analysis/ast-scope.js";
+import type { InPlaceResolver } from "./in-place-callback.js";
 import { storesBinding } from "../bindings/const-binding-writes.js";
 
 /** A declaration that binds a local name. */
@@ -15,22 +16,27 @@ export type LocalDeclaration = ts.VariableDeclaration | ts.BindingElement | ts.P
 /** A shared local's storage: a cell, or its value in each closure. */
 export type SharedStorage = "cell" | "copy";
 
-interface SharedSymbols {
-  readonly shared: ReadonlySet<ts.Symbol>;
+interface NamedSymbols {
+  /** Where functions inside name each. */
+  readonly nested: ReadonlyMap<ts.Symbol, readonly ts.Identifier[]>;
   readonly written: ReadonlySet<ts.Symbol>;
 }
 
-const analysed = new WeakMap<ts.Node, SharedSymbols>();
+const analysed = new WeakMap<ts.Node, NamedSymbols>();
 
 /**
  * The storage of `declaration`'s binding, or `undefined` where no function inside uses it. Also `undefined` for a written
  * head of a `for` statement, which each iteration copies (`loop-iteration-bindings.ts`).
  */
-export function sharedStorage(declaration: LocalDeclaration, checker: ts.TypeChecker): SharedStorage | undefined {
+export function sharedStorage(
+  declaration: LocalDeclaration,
+  checker: ts.TypeChecker,
+  resolver: InPlaceResolver | undefined,
+): SharedStorage | undefined {
   const symbol = ts.isIdentifier(declaration.name) ? checker.getSymbolAtLocation(declaration.name) : undefined;
   const owner = ts.findAncestor(declaration.parent, ownsBindings);
   if (symbol === undefined || owner === undefined) return undefined;
-  const storage = storageWithin(owner, symbol, checker);
+  const storage = storageWithin(owner, symbol, checker, resolver);
   if (storage === undefined) return undefined;
   if (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) return "copy";
   // A name declared twice (a `var` of a parameter's) counts as written.
@@ -43,28 +49,60 @@ export function sharedStorage(declaration: LocalDeclaration, checker: ts.TypeChe
 }
 
 /** What `region` alone asks of `symbol`'s storage. A name that `eval` or a `with` body may reach counts as written. */
-export function storageWithin(region: ts.Node, symbol: ts.Symbol, checker: ts.TypeChecker): SharedStorage | undefined {
-  const { shared, written } = sharedSymbols(region, checker);
-  if (!shared.has(symbol)) return undefined;
+export function storageWithin(
+  region: ts.Node,
+  symbol: ts.Symbol,
+  checker: ts.TypeChecker,
+  resolver: InPlaceResolver | undefined,
+): SharedStorage | undefined {
+  const { nested, written } = namedSymbols(region, checker);
+  if (!areCaptures(nested.get(symbol), region, resolver)) return undefined;
   return written.has(symbol) || hasDynamicScope(region) ? "cell" : "copy";
 }
 
-const ownsBindings = (node: ts.Node): boolean => ts.isFunctionLike(node) || ts.isSourceFile(node);
+/**
+ * Whether one of `references`, which functions inside `region` make, is a capture: it is in a function that runs later
+ * than where it stands, not (#8537) only in callbacks put in place of their call.
+ */
+export function areCaptures(
+  references: readonly ts.Identifier[] | undefined,
+  region: ts.Node,
+  resolver: InPlaceResolver | undefined,
+): boolean {
+  const isCapture = (part: ts.Node): boolean =>
+    part !== region &&
+    part.parent !== region &&
+    ((runsLater(part, part.parent) && resolver?.numberVectors?.isInPlace(part.parent) !== true) ||
+      isCapture(part.parent));
+  return references?.some(isCapture) === true;
+}
 
-function sharedSymbols(region: ts.Node, checker: ts.TypeChecker): SharedSymbols {
+const ownsBindings = (node: ts.Node): boolean =>
+  ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node) || ts.isSourceFile(node);
+
+function namedSymbols(region: ts.Node, checker: ts.TypeChecker): NamedSymbols {
   const known = analysed.get(region);
   if (known !== undefined) return known;
-  const [shared, written] = [new Set<ts.Symbol>(), new Set<ts.Symbol>()];
+  const [nested, written] = [new Map<ts.Symbol, ts.Identifier[]>(), new Set<ts.Symbol>()];
   const visit = (node: ts.Node, inside: boolean): void => {
     const symbol = ts.isIdentifier(node) ? identifierValueSymbol(checker, node) : undefined;
     if (symbol !== undefined) {
-      if (inside) shared.add(symbol);
+      if (inside) {
+        const references = nested.get(symbol);
+        if (references === undefined) nested.set(symbol, [node as ts.Identifier]);
+        else references.push(node as ts.Identifier);
+      }
       if (storesBinding(node as ts.Identifier)) written.add(symbol);
+    }
+    // A `var` inside a catch that stores where it stands writes the catch parameter of its name (B.3.4), not the `var`.
+    for (const { target } of identifierWritesOf(node)) {
+      const stored = checker.resolveName(target.text, target, ts.SymbolFlags.Value, false);
+      if (stored !== undefined && stored !== identifierValueSymbol(checker, target)) written.add(stored);
     }
     ts.forEachChild(node, (part) => visit(part, inside || (node !== region && runsLater(part, node))));
   };
   visit(region, false);
-  const symbols = { shared, written };
+  const symbols = { nested, written };
   analysed.set(region, symbols);
   return symbols;
 }

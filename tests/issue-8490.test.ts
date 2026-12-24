@@ -54,6 +54,22 @@ agrees(
 );
 
 agrees(
+  "a generator's round, which reads the cell once more before the update",
+  "function* g() { for (let i = 0; i < 9; i++) { yield () => { i = 9; }; } } let n = 0; for (const f of g()) { n++; f(); } return n;",
+  "function* g() { for (let i = 0; i < 3; i++) { const h = () => { i++; }; h(); yield 1; } } return [...g()].length;",
+  "function* g() { for (let i = 0; i < 5; i++) { const h = () => i++; yield h; h(); } } return [...g()].map((f) => f()).join();",
+  "function* g() { for (let i = 0, e = 9; i < e; i++) { yield () => { e--; }; } } let n = 0; for (const f of g()) { n++; f(); } return n;",
+);
+
+it(
+  "an async function's round",
+  () =>
+    printsAsNode(`(async () => { let log = ""; for (let i = 0; i < 9; i++) { const h = () => { i = 9; }; h(); await 0; log += "x"; } print(log); })();
+(async () => { let n = 0; for (let i = 0; i < 6; i++) { const h = () => i++; await h(); n++; } print(n); })();`),
+  SLOW,
+);
+
+agrees(
   "an accessor and a method",
   "const os = []; for (let i = 0; i < 3; i++) os.push({ get v() { return i; } }); return os[0].v + ',' + os[1].v + ',' + os[2].v;",
   "const os = []; for (let i = 0; i < 4; i++) { const o = { get v() { return i; }, set v(n) { i = n; } }; if (i === 1) o.v = 2; os.push(o); } return os.length + ',' + os[0].v + ',' + os[1].v;",

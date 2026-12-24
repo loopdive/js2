@@ -120,7 +120,7 @@ var out = "ok";`;
 });
 
 // Review r2: the root's conversion methods answer only where the receiver's chain reaches them. A function's `toString`
-// is Function.prototype's (its source text, which a source closure does not carry), nearer than the root's. (#8631) A
+// is Function.prototype's, nearer than the root's: (#8327) a source function's text as it was written. (#8631) A
 // built-in's is a NativeFunction, whose name part is the implementation's choice.
 describe("#7574 — ToPrimitive reads the root's methods only through the receiver's chain", () => {
   it.each([
@@ -136,7 +136,7 @@ describe("#7574 — ToPrimitive reads the root's methods only through the receiv
       "a source function beside a written root toString",
       ID + 'Object.prototype.toString = function () { return "u"; };\nvar out = "" + id(function () {});',
     ],
-  ])("aborts ToString of %s", async (_label, body) => aborts(body), SLOW);
+  ])("answers its source text for ToString of %s", async (_label, body) => agrees(body), SLOW);
 
   it.each([
     [
@@ -180,10 +180,7 @@ describe("#7574 — a written static is the one a call finds", () => {
       "a static written through a parameter, then called",
       'function w(x) { x.defineProperty = function () { return 9; }; }\nw(Object);\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
     ],
-    [
-      "a static written on the global",
-      "Object.values = function () { return 1; };\nvar out = String(Object.values({}));",
-    ],
+    ["a static written on the global", "Object.keys = function () { return 1; };\nvar out = String(Object.keys({}));"],
   ])("agrees with node for %s", async (_label, body) => agrees(body), SLOW);
 });
 

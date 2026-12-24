@@ -143,24 +143,34 @@ export function isSlotFreeI32IdentityLowered(expr: ts.BinaryExpression): boolean
 
 /** `expr` is an integer literal that fits in a signed 32-bit int. */
 export function i32LiteralValue(e: ts.Expression): number | null {
+  const value = numericLiteralValue(e);
+  // Not `-0`: it is observable in JS and an i32 local collapses it to `+0` (the #2789 / #1930-V1 rule).
+  if (value === undefined || !Number.isInteger(value) || Object.is(value, -0)) return null;
+  return value >= I32_MIN && value <= I32_MAX ? value : null;
+}
+
+/** The value of `1.5` or `-1.5`. */
+export function numericLiteralValue(e: ts.Expression): number | undefined {
   const inner = peelExpr(e);
-  if (ts.isNumericLiteral(inner)) {
-    const n = Number(inner.text.replace(/_/g, ""));
-    return Number.isInteger(n) && n >= I32_MIN && n <= I32_MAX ? n : null;
-  }
-  // `-<literal>`: only NON-ZERO, because `-0` is observable in JS and an i32
-  // local collapses it to `+0` (the #2789 / #1930-V1 rule).
-  if (
-    ts.isPrefixUnaryExpression(inner) &&
-    inner.operator === ts.SyntaxKind.MinusToken &&
-    ts.isNumericLiteral(inner.operand)
-  ) {
-    const n = Number(inner.operand.text.replace(/_/g, ""));
-    if (!Number.isInteger(n) || n === 0) return null;
-    const v = -n;
-    return v >= I32_MIN && v <= I32_MAX ? v : null;
-  }
-  return null;
+  if (ts.isNumericLiteral(inner)) return Number(inner.text.replace(/_/g, ""));
+  if (!ts.isPrefixUnaryExpression(inner) || inner.operator !== ts.SyntaxKind.MinusToken) return undefined;
+  return ts.isNumericLiteral(inner.operand) ? -Number(inner.operand.text.replace(/_/g, "")) : undefined;
+}
+
+/** An operand of a sum or a difference that is neither itself. */
+export interface I32SumTerm {
+  readonly value: ts.Expression;
+  readonly subtracted: boolean;
+}
+
+/** The terms of `+` and `-` in evaluation order, any other expression being the one term. i32 arithmetic adds them up modulo 2^32. */
+export function i32SumTerms(e: ts.Expression, subtracted = false): readonly I32SumTerm[] {
+  const value = peelExpr(e);
+  const operator = ts.isBinaryExpression(value) ? value.operatorToken.kind : undefined;
+  const isDifference = operator === ts.SyntaxKind.MinusToken;
+  if (!isDifference && operator !== ts.SyntaxKind.PlusToken) return [{ value, subtracted }];
+  const { left, right } = value as ts.BinaryExpression;
+  return [...i32SumTerms(left, subtracted), ...i32SumTerms(right, subtracted !== isDifference)];
 }
 
 export function isBitwiseToken(k: ts.SyntaxKind): boolean {
@@ -193,8 +203,7 @@ function isComparisonToken(k: ts.SyntaxKind): boolean {
  * i32-exact under an enclosing ToInt32, which is the separate **Q-WRAP**
  * question answered by `isWrapI32Lowerable`.
  */
-export function isCanonI32Lowerable(e: ts.Expression, promoted: IsPromotedI32, depth = 0): boolean {
-  if (depth > 64) return false;
+export function isCanonI32Lowerable(e: ts.Expression, promoted: IsPromotedI32): boolean {
   const inner = peelExpr(e);
   if (i32LiteralValue(inner) !== null) return true;
   if (ts.isIdentifier(inner)) return promoted(inner);
@@ -224,19 +233,8 @@ export function isCanonI32Lowerable(e: ts.Expression, promoted: IsPromotedI32, d
  * `ToInt32(f64.mul(..))` genuinely disagree (legacy guards it with a
  * `|operand| < 2^21` proof; out of scope for #3741).
  */
-export function isWrapI32Lowerable(e: ts.Expression, promoted: IsPromotedI32, depth = 0): boolean {
-  if (depth > 64) return false;
-  const inner = peelExpr(e);
-  if (isCanonI32Lowerable(inner, promoted, depth)) return true;
-  if (ts.isBinaryExpression(inner)) {
-    const k = inner.operatorToken.kind;
-    if (k === ts.SyntaxKind.PlusToken || k === ts.SyntaxKind.MinusToken) {
-      return (
-        isWrapI32Lowerable(inner.left, promoted, depth + 1) && isWrapI32Lowerable(inner.right, promoted, depth + 1)
-      );
-    }
-  }
-  return false;
+export function isWrapI32Lowerable(e: ts.Expression, promoted: IsPromotedI32): boolean {
+  return i32SumTerms(e).every(({ value }) => isCanonI32Lowerable(value, promoted));
 }
 
 // ---------------------------------------------------------------------------
@@ -380,13 +378,20 @@ function isChainedAssignmentLink(node: ts.BinaryExpression): boolean {
   );
 }
 
-/** `x++` whose result value is discarded (statement / for-incrementor). */
-function isDiscardedIncDecPosition(node: ts.Node): boolean {
+/** The value of `node` (`x++`, `x = v`) is discarded: a statement or a for-incrementor. */
+export function isDiscardedValue(node: ts.Node): boolean {
   const p = node.parent;
   if (!p) return false;
   if (ts.isExpressionStatement(p)) return true;
   if (ts.isForStatement(p) && p.incrementor === node) return true;
   return false;
+}
+
+/** Only the truth of the value is used: it is the test of an `if`, a loop or a conditional expression. */
+export function isCondition(value: ts.Expression): boolean {
+  const user = value.parent;
+  if (ts.isForStatement(user) || ts.isConditionalExpression(user)) return user.condition === value;
+  return ts.isIfStatement(user) || ts.isWhileStatement(user) || ts.isDoStatement(user);
 }
 
 /**
@@ -454,7 +459,7 @@ function writeShapesAreLowerable(
       // has emitted for promoted locals since #1120. from-ast only lowers these
       // in result-discarding position (`lowerIncrementDecrement` returns void),
       // so require the same shape here.
-      if (!isDiscardedIncDecPosition(node)) ok = false;
+      if (!isDiscardedValue(node)) ok = false;
     } else if (ts.isIdentifier(node) && node.text === name && isAssignedByPatternOrForOfHead(node)) {
       // (#8113) A pattern element or a for-of step stores a dynamic value, never an exact i32.
       ok = false;

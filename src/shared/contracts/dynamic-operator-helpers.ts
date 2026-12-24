@@ -28,11 +28,39 @@ export const RELATIONAL_OPERATORS = Object.freeze({
 
 export type RelationalOperator = (typeof RELATIONAL_OPERATORS)[keyof typeof RELATIONAL_OPERATORS];
 
-// When both operands are exact int32 values, signed comparison agrees with f64.
-const SIGNED_COMPARISONS = new Map<string, RelationalOperator["sign"] | "i32.eq" | "i32.ne">([
-  ...Object.values(RELATIONAL_OPERATORS).map(({ number, sign }) => [number, sign] as const),
-  ["f64.eq", "i32.eq"],
-  ["f64.ne", "i32.ne"],
-]);
+/**
+ * (#8349, #8377) The ToNumeric operators the front end emits over two carriers where an operand may be a BigInt, by
+ * token: the helper, the operation of two Numbers and the realm's BigInt operation. A Number operation is a binary
+ * `IrBinop`, or the name of the one the legalization builds from an intrinsic; `>>>` has no BigInt operation, a
+ * TypeError.
+ */
+export const NUMERIC_OPERATORS = Object.freeze({
+  "-": Object.freeze({ helper: "__ir_dyn_sub", number: "f64.sub", bigint: "subtract" }),
+  "*": Object.freeze({ helper: "__ir_dyn_mul", number: "f64.mul", bigint: "multiply" }),
+  "/": Object.freeze({ helper: "__ir_dyn_div", number: "f64.div", bigint: "divide" }),
+  "%": Object.freeze({ helper: "__ir_dyn_rem", number: "remainder", bigint: "remainder" }),
+  "**": Object.freeze({ helper: "__ir_dyn_pow", number: "power", bigint: "exponentiate" }),
+  "<<": Object.freeze({ helper: "__ir_dyn_shl", number: "js.shl", bigint: "shiftLeft" }),
+  ">>": Object.freeze({ helper: "__ir_dyn_shr", number: "js.shr_s", bigint: "shiftRight" }),
+  ">>>": Object.freeze({ helper: "__ir_dyn_shr_u", number: "js.shr_u", bigint: null }),
+  "&": Object.freeze({ helper: "__ir_dyn_and", number: "js.bitand", bigint: "and" }),
+  "|": Object.freeze({ helper: "__ir_dyn_or", number: "js.bitor", bigint: "or" }),
+  "^": Object.freeze({ helper: "__ir_dyn_xor", number: "js.bitxor", bigint: "xor" }),
+} as const);
 
-export const signedNumberComparison = (op: string) => SIGNED_COMPARISONS.get(op);
+export type NumericOperator = (typeof NUMERIC_OPERATORS)[keyof typeof NUMERIC_OPERATORS];
+
+/**
+ * (#8377) The ToNumeric operators of one operand, each a {@link NUMERIC_OPERATORS} operator of it and a constant
+ * of its own type: `-v` is `v * -1` (not `0 - v`, a zero's sign), `~v` is `v ^ -1`, `++` and `--` subtract -1 and 1,
+ * and ToNumeric alone, a postfix update's value, is `v * 1`.
+ */
+export const UNARY_NUMERIC_OPERATORS = Object.freeze({
+  negate: Object.freeze({ helper: "__ir_dyn_negate", operator: NUMERIC_OPERATORS["*"], constant: -1 }),
+  complement: Object.freeze({ helper: "__ir_dyn_bitnot", operator: NUMERIC_OPERATORS["^"], constant: -1 }),
+  increment: Object.freeze({ helper: "__ir_dyn_increment", operator: NUMERIC_OPERATORS["-"], constant: -1 }),
+  decrement: Object.freeze({ helper: "__ir_dyn_decrement", operator: NUMERIC_OPERATORS["-"], constant: 1 }),
+  numeric: Object.freeze({ helper: "__ir_dyn_numeric", operator: NUMERIC_OPERATORS["*"], constant: 1 }),
+} as const);
+
+export type UnaryNumericOperator = (typeof UNARY_NUMERIC_OPERATORS)[keyof typeof UNARY_NUMERIC_OPERATORS];

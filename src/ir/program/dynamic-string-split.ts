@@ -4,14 +4,22 @@ import { REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { callbackCall, operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
-import { wellKnownSymbol } from "./dynamic-symbol.js";
-import { methodAbort, ownProtocol, unlessRegExpHeir, unlessSubclassMade } from "./dynamic-regexp-test.js";
+import { realmCall } from "./dynamic-realm-calls.js";
+import {
+  OTHER_PROTOTYPE,
+  methodAbort,
+  ownProtocol,
+  unlessRecompiling,
+  unlessRegExpHeir,
+  unlessSubclassMade,
+} from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { holdsFamily } from "./dynamic-value-kinds.js";
-import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
+import { holdsFamily, mayReplaceSymbolMethod, objectKinds } from "./dynamic-value-kinds.js";
+import { CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { isRealmRegExp } from "./is-regexp.js";
+import { bySymbolMethod } from "./string-symbol-protocol.js";
 
+const METHOD = "String.prototype.split";
 const UNLIMITED = 0xffffffff;
 
 export function split(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
@@ -20,55 +28,18 @@ export function split(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValu
     receiver,
     args: [separator, limit],
   } = call;
-  if (separator === undefined || !b.program.objects.namesSymbol) return ordinarySplit(b, call, result, true);
+  if (separator === undefined || !mayReplaceSymbolMethod(b.program.objects, "split"))
+    return ordinarySplit(b, call, result, true);
   // GetMethod before either ToString(receiver) or ToUint32(limit).
-  // The current algorithm skips the lookup for primitive separators.
-  const [key, method, absent] = [b.fresh(), b.fresh(), b.fresh()];
-  const lookup: Arm = (r) => {
-    const path = unmodelledKeyPath(b, instr, separator, key, false);
-    return [
-      ...wellKnownSymbol(b, "split", key),
-      ...path.instrs,
-      b.branch(
-        path.unmodelled,
-        (s) => b.abort(instr, "String.prototype.split: unknown @@split lookup", s),
-        (s) => wellKnownSymbolGet(b.memberAccess, instr, separator, "split", key, s),
-        r,
-        CARRIER,
-      ),
-    ];
-  };
-  const invoke: Arm = (r) => {
-    const arg = operand(b, instr, limit);
-    return [
-      ...arg.instrs,
-      ...callbackCall(b, instr, "String.prototype.split", method, separator, [receiver, arg.value], r),
-    ];
-  };
-  const present: Arm = (r) =>
-    b.splitKinds(
-      instr,
-      method,
-      (k) => k === "function",
-      invoke,
-      () => (s) => typeErrorAnswer(b, instr, "Symbol.split is not callable", s),
-      r,
-      CARRIER,
-      b.admitted,
-    );
-  return [
-    ...b.splitKinds(
-      instr,
-      separator,
-      (k) => k === "object" || k === "function",
-      lookup,
-      () => (s) => [b.intrinsic(instr, "js.value.undefined", [], s)],
-      method,
-      CARRIER,
-    ),
-    ...b.anyKind(instr, ["undefined", "null"], method, absent),
-    b.branch(absent, (r) => ordinarySplit(b, call, r, false), present, result, CARRIER),
-  ];
+  return bySymbolMethod(
+    b,
+    instr,
+    "split",
+    separator,
+    [receiver, limit],
+    (r) => ordinarySplit(b, call, r, false),
+    result,
+  );
 }
 
 function ordinarySplit(
@@ -109,37 +80,61 @@ function ordinarySplit(
   return [
     ...b.stringOf(instr, receiver, text),
     carried(text, subject),
+    ...(regexp ? checkedBeforeLimit(b, instr, separator!, limit) : []),
     ...splitLimit(b, instr, limit, count),
-    ...(regexp ? regExpSplit(b, instr, separator!, subject, count, plain, result) : plain(result)),
+    ...(regexp ? regExpSplit(b, call, separator!, subject, count, plain, result) : plain(result)),
+  ];
+}
+
+/**
+ * @@split reads the RegExp before it converts the limit, whose code may undo a write: a RegExp whose protocol is not
+ * the realm's by then is the abort. {@link regExpSplit} checks it again.
+ */
+function checkedBeforeLimit(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  separator: IrValueId,
+  limit: IrValueId | undefined,
+): IrInstr[] {
+  if (limit === undefined || objectKinds(b.kinds.kindsOf(limit)).length === 0) return [];
+  const isRegExp = b.fresh();
+  const unsupported = methodAbort(b, instr, METHOD);
+  return [
+    ...isRealmRegExp(b, instr, separator, isRegExp),
+    statementIf(
+      isRegExp,
+      ownProtocol(b, separator, unsupported, (_, r) => [carried(separator, r)], b.fresh()),
+    ),
   ];
 }
 
 /**
  * A separator object's @@split. A realm RegExp runs the realm's splitter where its protocol is %RegExp.prototype%'s
- * ({@link ownProtocol}), and so is its SpeciesConstructor: %RegExp%, whose @@species no program changes (one that
- * names `Symbol` uses live protocol lookup instead); %RegExp.prototype% itself splits on its empty pattern. Any other object inheriting
- * its @@split is the abort; the rest stringify.
+ * ({@link ownProtocol}), and so is its SpeciesConstructor: %RegExp%, whose @@species is the realm's (a program that can
+ * reach `Symbol.species` uses live protocol lookup instead); %RegExp.prototype% itself splits on its empty pattern. Any
+ * other object inheriting its @@split is the abort; the rest stringify.
  */
 function regExpSplit(
   b: ObjectStaticBuilders,
-  instr: IrInstr,
+  { instr, args: [, limit] }: BuiltinCall,
   separator: IrValueId,
   subject: IrValueId,
   count: IrValueId,
   plain: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const unsupported = methodAbort(b, instr, "String.prototype.split");
+  const unsupported = methodAbort(b, instr, METHOD);
   const protocol =
     (then: (flags: IrValueId, result: IrValueId) => IrInstr[]): Arm =>
     (r) =>
       ownProtocol(b, separator, unsupported, then, r);
+  const native: Arm = (r) => [realmCall("js.object.regexp-split", [subject, separator, count], r)];
   const branded = unlessSubclassMade(
     b,
     instr,
     separator,
-    unsupported,
-    protocol((_, s) => [realmCall("js.object.regexp-split", [subject, separator, count], s)]),
+    unsupported(OTHER_PROTOTYPE),
+    protocol((_, r) => unlessRecompiling(b, instr, limit, unsupported, native)(r)),
   );
   // (#8150) %RegExp.prototype% splits on its empty pattern while no write has changed it.
   const intrinsic = identityTest(

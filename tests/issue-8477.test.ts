@@ -156,14 +156,14 @@ it(
 );
 
 it(
-  "refuses an await of such a function's answer",
-  async () => {
-    const awaiting = await compileAfterRpc(
-      "async function u() { let k = 1; function g() { return k; } await g(); }",
-      runnerOptions(),
-    );
-    expect(awaiting.success).toBe(false);
-  },
+  "an async function awaits such a function's answer",
+  () =>
+    printsAsNode(
+      `async function u() { let k = 1; function g() { return k; } print(await g()); }
+u();
+async function v() { const a = await g(); print(a); function g() { return k; } let k = 1; }
+v().then(null, function (e) { print(e.name); });`,
+    ),
   SLOW,
 );
 

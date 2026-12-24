@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import {
   BUILTIN_REALM_INITIALIZED,
@@ -10,7 +10,7 @@ import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-protot
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { entryField, holdsIdentityOnlyObject } from "./builtin-function-property-bodies.js";
-import { i32Const as n, localGet as get, localSet as set } from "./emit-idioms.js";
+import { f64Const, i32Const as n, ifEmpty, localGet as get, localSet as set } from "./emit-idioms.js";
 import { buildExactObjectKeyMatch, buildObjectHintedIndex } from "./object-key-bodies.js";
 import { proveHashedOwnAbsence } from "./hashed-own-absence.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
@@ -24,37 +24,65 @@ export function buildHintedDataGet(
   d: BuiltinFunctionPrototypeOperands,
   entry: number,
   firstLocal: number,
-  foundStatus: () => readonly Instr[],
+  foundStatus: () => readonly NeutralInstr[],
 ): BuiltinFunctionDefinition {
-  const { hashedStringType, stringWrapperType } = d;
+  const { hashedStringType, stringWrapperType, elementKey } = d;
   const [base, key, map, hash] = [firstLocal, firstLocal + 1, firstLocal + 2, firstLocal + 3];
   const occupiedKey = firstLocal + 4;
   const occupiedHash = firstLocal + 5;
   const probe = firstLocal + 6;
-  const miss: Instr = { op: "br_if", depth: 0 };
-  const mask = (): Instr[] => [get(map), { op: "array.len" }, n(1), { op: "i32.sub" }];
-  const objectField = (fieldIdx: number): Instr[] => [
+  const miss: NeutralInstr = { op: "br_if", depth: 0 };
+  const mask = (): NeutralInstr[] => [get(map), { op: "sequence.length" }, n(1), { op: "i32.sub" }];
+  const objectField = (fieldIdx: number): NeutralInstr[] => [
     get(base),
-    { op: "ref.cast", typeIdx: d.objectTypeIdx },
-    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx },
+    { op: "object.as", type: d.objectTypeIdx },
+    { op: "record.get", type: d.objectTypeIdx, field: fieldIdx },
   ];
-  const rejectStringWrapper = (): Instr[] =>
-    stringWrapperType === undefined ? [] : [get(base), { op: "ref.test", typeIdx: stringWrapperType }, miss];
-  const rejectIdentityOnly = (): Instr[] => [
+  const rejectStringWrapper = (): NeutralInstr[] =>
+    stringWrapperType === undefined ? [] : [get(base), { op: "object.is", type: stringWrapperType }, miss];
+  const rejectElement: NeutralInstr[] = d.arrays
+    ? [
+        get(base),
+        { op: "object.is", type: d.arrays.arrayTypeIdx },
+        ifEmpty([
+          get(1),
+          { op: "call", funcIdx: d.arrayIndex },
+          { op: "i64.const", value: 0n },
+          { op: "i64.ge_s" },
+          { op: "br_if", depth: 1 },
+        ]),
+      ]
+    : [];
+  // (#8782) An element key is never in a TypedArray's storage, so its absence there proves nothing.
+  const rejectElementKey = (): NeutralInstr[] =>
+    elementKey === undefined
+      ? []
+      : [
+          get(base),
+          { op: "object.is", type: elementKey.bufferTypeIdx },
+          {
+            op: "if",
+            blockType: { kind: "val", type: { kind: "i32" } },
+            then: [get(0), get(1), { op: "call", funcIdx: elementKey.key }, f64Const(-2), { op: "f64.ne" }],
+            else: [n(0)],
+          },
+          miss,
+        ];
+  const rejectIdentityOnly = (): NeutralInstr[] => [
     ...objectField(OBJECT_FIELD.flags),
     n(BUILTIN_IDENTITY_ONLY_FLAG),
     { op: "i32.and" },
     miss,
   ];
-  const returnHintedData = (): Instr => ({
+  const returnHintedData = (): NeutralInstr => ({
     op: "block",
     blockType: empty,
     body: [
       get(map),
       ...buildObjectHintedIndex(hashedStringType, key, mask()),
-      { op: "array.get", typeIdx: d.mapTypeIdx },
+      { op: "sequence.get", type: d.mapTypeIdx },
       { op: "local.tee", index: entry },
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       miss,
       ...entryField(d, entry, PROP_ENTRY_FIELD.flags),
       n(flags.accessor | flags.tombstone),
@@ -65,31 +93,31 @@ export function buildHintedDataGet(
       miss,
       ...foundStatus(),
       ...entryField(d, entry, PROP_ENTRY_FIELD.value),
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
       { op: "return" },
     ],
   });
-  const ready = (): Instr[] => [
+  const ready = (): NeutralInstr[] => [
     { op: "global.get", index: d.state },
     n(BUILTIN_REALM_INITIALIZED),
     { op: "i32.ne" },
     miss,
   ];
-  const checkedKey = (): Instr[] => [
+  const checkedKey = (): NeutralInstr[] => [
     get(1),
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     { op: "local.tee", index: key },
-    { op: "ref.test", typeIdx: hashedStringType },
+    { op: "object.is", type: hashedStringType },
     { op: "i32.eqz" },
     miss,
   ];
-  const readTable = (): Instr[] => [...objectField(OBJECT_FIELD.props), set(map), returnHintedData()];
+  const readTable = (): NeutralInstr[] => [...objectField(OBJECT_FIELD.props), set(map), returnHintedData()];
   // A hint miss does not establish absence. Only an unoccupied slot after known
   // unequal hashes admits a read from the parent.
-  const requireAbsent = (): Instr[] => [
+  const requireAbsent = (): NeutralInstr[] => [
     get(key),
-    { op: "ref.cast", typeIdx: hashedStringType },
-    { op: "struct.get", typeIdx: hashedStringType, fieldIdx: HASHED_STRING_HASH_FIELD },
+    { op: "object.as", type: hashedStringType },
+    { op: "record.get", type: hashedStringType, field: HASHED_STRING_HASH_FIELD },
     { op: "local.tee", index: hash },
     { op: "i32.eqz" },
     miss,
@@ -97,42 +125,45 @@ export function buildHintedDataGet(
     set(probe),
     proveHashedOwnAbsence(d, { entry, map, hash, occupiedKey, occupiedHash, probe }, 2),
   ];
-  const ordinary: Instr = {
+  const ordinary: NeutralInstr = {
     op: "block",
     blockType: empty,
     body: [
       ...ready(),
       get(0),
-      { op: "any.convert_extern" },
+      { op: "value.to_object" },
       { op: "local.tee", index: base },
-      { op: "ref.test", typeIdx: d.objectTypeIdx },
+      { op: "object.is", type: d.objectTypeIdx },
       { op: "i32.eqz" },
       miss,
       ...checkedKey(),
       ...(holdsIdentityOnlyObject(d) ? rejectIdentityOnly() : []),
       ...readTable(),
-      // A string wrapper might have a virtual own index, even on an empty-table miss.
+      // A string wrapper and an array might have the own index, even on an empty-table miss. Today's callers ask
+      // `js.object.has` first, which moves an array's elements into its table; this Get does not rely on that.
       ...rejectStringWrapper(),
+      ...rejectElement,
+      ...rejectElementKey(),
       ...requireAbsent(),
       ...objectField(OBJECT_FIELD.proto),
       { op: "local.tee", index: base },
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       miss,
       ...rejectStringWrapper(),
       // An identity-only parent may have unknown keys. Accept only a live data hit.
       ...readTable(),
     ],
   };
-  const body: Instr[] = [ordinary];
+  const body: NeutralInstr[] = [ordinary];
   const parent = d.entries[0];
   if (parent?.behavior === "function-prototype") {
     // Source closures store own properties in a bag. Its null prototype is not
     // the closure's implicit Function.prototype, whose bag must be read live.
-    const bag = (typeIdx: number): Instr[] => [
-      { op: "struct.get", typeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
-      { op: "any.convert_extern" },
+    const bag = (typeIdx: number): NeutralInstr[] => [
+      { op: "record.get", type: typeIdx, field: CLOSURE_BAG_FIELD_IDX },
+      { op: "value.to_object" },
       { op: "local.tee", index: base },
-      { op: "ref.test", typeIdx: d.objectTypeIdx },
+      { op: "object.is", type: d.objectTypeIdx },
       { op: "i32.eqz" },
       miss,
       ...rejectIdentityOnly(),
@@ -143,16 +174,16 @@ export function buildHintedDataGet(
       blockType: empty,
       body: [
         get(0),
-        { op: "any.convert_extern" },
+        { op: "value.to_object" },
         { op: "local.tee", index: base },
-        { op: "ref.test", typeIdx: d.rootTypeIdx },
+        { op: "object.is", type: d.rootTypeIdx },
         { op: "i32.eqz" },
         miss,
         ...ready(),
         ...checkedKey(),
         ...branchOnBuiltinMetadata(d, base),
         get(base),
-        { op: "ref.cast", typeIdx: d.rootTypeIdx },
+        { op: "object.as", type: d.rootTypeIdx },
         ...bag(d.rootTypeIdx),
         // (#8121) A generator function's parent is %GeneratorFunction.prototype%, not Function.prototype: the lookup's.
         ...(d.generatorFunctionPrototype !== undefined
@@ -160,7 +191,7 @@ export function buildHintedDataGet(
           : []),
         // (#8167) Nor is a derived class's constructor's, its heritage: the full lookup walks there.
         ...(d.derivedConstructorBag !== undefined
-          ? [get(base), { op: "ref.test", typeIdx: d.derivedConstructorBag } as const, miss]
+          ? [get(base), { op: "object.is", type: d.derivedConstructorBag } as const, miss]
           : []),
         ...requireAbsent(),
         { op: "global.get", index: parent.singleton },

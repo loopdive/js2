@@ -164,8 +164,8 @@ var out = String(absent && descriptor(key).value === 83 && String.hasOwnProperty
   it(
     "still refuses an actual omitted own property",
     async () => {
-      expect(await refusal("var out = String.fromCodePoint;", runnerOptions())).toContain(
-        "String.fromCodePoint is not reachable on this path yet",
+      expect(await refusal("var out = Number.parseFloat;", runnerOptions())).toContain(
+        "Number.parseFloat is not reachable on this path yet",
       );
     },
     SLOW,
@@ -184,23 +184,17 @@ describe("#7350 B3a — what the identity rows lack refuses by name or aborts", 
       ),
     SLOW,
   );
-  // A static read off the pristine constructor: the receiver is the realm's read, so the missing key is known.
-  it.each([
-    ["a static's call", "var p = String.fromCodePoint(65);", "String.fromCodePoint is not reachable on this path yet"],
-    // An `Object` static whose target is the constructor and whose key is a constant: as visible as a member read.
-    [
-      "Object.defineProperty(Number, 'zz', …)",
-      'var r = Object.defineProperty(Number, "zz", {value: 1});',
-      "Number.zz is not reachable on this path yet (#7350 B3bc)",
-    ],
-    [
-      "Object.defineProperties(Boolean, {length, zz})",
-      "var r = Object.defineProperties(Boolean, {length: {value: 1}, zz: {value: 2}});",
-      "Boolean.zz is not reachable on this path yet (#7350 B3bc)",
-    ],
-  ])("refuses %s by name", async (_label, source, expected) => {
-    expect(await refusal(source + CALLS, runnerOptions())).toContain(expected);
-  });
+  it(
+    "calls a static of Number that is the global function",
+    () =>
+      agreesWithNode(
+        'var out = String(Number.parseFloat("1.5x") + Number.parseInt("7", 8));' + CALLS,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
 
   it(
     "an Object static of a key the identity row has still answers",

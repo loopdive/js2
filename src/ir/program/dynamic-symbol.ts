@@ -2,15 +2,15 @@
 /**
  * (#7934) The Symbol family on the dynamic-value legalization: `Symbol(description)` (§20.4.1.1), the well-known
  * symbols read off the realm's `Symbol`, thisSymbolValue's two methods and `description` (§20.4.3), and the guard of
- * an operation whose protocol property (`@@hasInstance`, `@@toStringTag`) the realm does not honour.
+ * an operation whose protocol property (`@@toStringTag`, `@@species`) the realm does not honour.
  * A Symbol's carrier is the realm's
  * (`native-symbol-carrier.ts`): a well-known one is interned by its id, any other is made once with a fresh id, so
  * strict equality and a property key compare them by identity.
  */
 import {
   WELL_KNOWN_SYMBOL_IDS,
-  wellKnownSymbolId,
   wellKnownSymbolName,
+  wellKnownSymbolNamed,
   type WellKnownSymbolName,
 } from "../../runtime/contracts/well-known-symbols.js";
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
@@ -25,16 +25,30 @@ import {
   type RealmConstruction,
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
+import { thisFamilyValue } from "./dynamic-object-constructors.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
-import { holdsFamily, isSymbolKind, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import {
+  MEMBER_ACCESS_ARM,
+  holdsFamily,
+  isSymbolKind,
+  readsSymbolKey,
+  type CarrierKind,
+  type LegalizationProgram,
+  type ProgramObjects,
+  holdsIteratorPrototype,
+} from "./dynamic-value-kinds.js";
+import { ASYNC_ITERATOR_PROTOTYPE_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   COLLECTION_ITERATOR_KINDS,
   FAMILY_PRIMITIVES,
   FUNCTION_PROTOTYPE_ID,
+  SPELLED_SYMBOL_KEYED_VALUES,
+  ITERATOR_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
 } from "./builtin-prototype-keys.js";
-import { BOOLEAN, CARRIER, STRING, carried, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, STRING, carried, nullConst } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 
@@ -58,7 +72,7 @@ export const wellKnownSymbol = (
  * `absentKinds`: the values that leave the operation on its ordinary path.
  */
 export const readSymbolProperty = (
-  b: Pick<ChainBuilders, "anyKind">,
+  b: Pick<ChainBuilders, "anyKind" | "kinds">,
   instr: IrInstr,
   object: IrValueId,
   key: IrValueId,
@@ -66,13 +80,70 @@ export const readSymbolProperty = (
   value: IrValueId,
   absent: IrValueId,
 ): IrInstr[] => [
-  realmCall("js.object.get", [object, key, object], value),
+  objectOperation(b, "get", [object, key, object], value),
   ...b.anyKind(instr, absentKinds, value, absent),
 ];
 
-/** The well-known symbol the member `name` of the realm's `Symbol` is, if it is one. */
-export const wellKnownSymbolNamed = (name: string): WellKnownSymbolName | undefined =>
-  wellKnownSymbolId(name) === undefined ? undefined : (name as WellKnownSymbolName);
+/**
+ * (#8589) GetMethod(`object`, @@`name`)'s read (§7.3.11): the property into `method`, and into `absent` whether it is
+ * `undefined` or `null`, which leave the operation on its ordinary path.
+ */
+export function getMethod(
+  b: Pick<ChainBuilders, "anyKind" | "fresh" | "kinds" | "selectorCall">,
+  instr: IrInstr,
+  object: IrValueId,
+  name: WellKnownSymbolName,
+  method: IrValueId,
+  absent: IrValueId,
+): IrInstr[] {
+  const key = b.fresh();
+  return [
+    ...wellKnownSymbol(b, name, key),
+    ...readSymbolProperty(b, instr, object, key, ["undefined", "null"], method, absent),
+  ];
+}
+
+/** (#8589) Whether a realm of `program` holds the owner of a {@link SPELLED_SYMBOL_KEYED_VALUES} value, by owner. */
+const SPELLED_KEY_OWNER_HELD: ReadonlyMap<
+  string,
+  (program: LegalizationProgram, admitted: readonly CarrierKind[]) => boolean
+> = new Map([
+  // Function.prototype is on every function's chain, so it counts wherever a value may be a function.
+  [FUNCTION_PROTOTYPE_ID, (_program, admitted) => admitted.includes("function")],
+  ["%Array.prototype%", (program) => holdsFamily(program, "array")],
+]);
+
+/**
+ * (#8589) The values only the source's read of their key by name holds (`SPELLED_SYMBOL_KEYED_VALUES`) whose owner a
+ * realm of `program` holds, by symbol, each with its owner: a walk for the key can reach no other.
+ */
+export const heldSpelledValues = (
+  program: LegalizationProgram,
+  admitted: readonly CarrierKind[],
+): ReadonlyMap<WellKnownSymbolName, ReadonlyMap<string, string>> =>
+  new Map(
+    [...SPELLED_SYMBOL_KEYED_VALUES].map(([key, values]) => [
+      key,
+      new Map([...values].filter(([owner]) => SPELLED_KEY_OWNER_HELD.get(owner)!(program, admitted))),
+    ]),
+  );
+
+/**
+ * (#8589) The reads that name each of the `held` values (`heldSpelledValues`) a walk for the key `name` (any
+ * well-known symbol where `undefined`) may find because the source reads its key: the realm holds such a value only
+ * where a use names it, and the source's own read may be in a function the selector refuses.
+ */
+export const readSpelledValues = (
+  b: Pick<ChainBuilders, "realmIntrinsic" | "fresh">,
+  held: ReturnType<typeof heldSpelledValues>,
+  objects: ProgramObjects,
+  name?: WellKnownSymbolName,
+): IrInstr[] =>
+  [...held].flatMap(([key, values]) =>
+    (name ?? key) === key && readsSymbolKey(objects, key)
+      ? [...values.values()].flatMap((id) => b.realmIntrinsic(id, b.fresh()))
+      : [],
+  );
 
 /**
  * The well-known symbol `value` is defined as, if its definition says: the realm's interned one by its constant id
@@ -101,29 +172,36 @@ export function wellKnownSymbolOf(
 
 /**
  * The built-in objects a realm of `program` holds whose own property under a well-known symbol (§20.4.2) the realm
- * leaves out, by symbol: a walk for the key that reaches one unanswered has no exact answer. Function.prototype is on
- * every function's chain, so it counts wherever a value may be a function. (#8119) A default iterator
- * (`DEFAULT_ITERATORS`: Array.prototype's, %TypedArray%.prototype's, %IteratorPrototype%'s) is held wherever the
- * program reads @@iterator, so no walk for that key finds its owner unanswered.
+ * leaves out, by symbol: a walk for the key that reaches one unanswered has no exact answer. (#8119) A default
+ * iterator (`DEFAULT_ITERATORS`: Array.prototype's, %TypedArray%.prototype's, %IteratorPrototype%'s) is held wherever
+ * the program reads @@iterator, so no walk for that key finds its owner unanswered; (#8589) Function.prototype's
+ * @@hasInstance and Array.prototype's @@unscopables only where the source reads the key by name (`readsSymbolKey`) and
+ * the realm holds their owner (`heldSpelledValues`).
  */
 export function unheldSymbolKeyOwners(
   program: LegalizationProgram,
   admitted: readonly CarrierKind[],
 ): ReadonlyMap<WellKnownSymbolName, readonly string[]> {
-  const array = holdsFamily(program, "array") ? ["%Array.prototype%"] : [];
   // (#8129) String.prototype's @@iterator, held with the String iterators.
   const string =
     program.objects.wrappers.has("String") && !holdsFamily(program, "stringIterator") ? ["%String.prototype%"] : [];
   const regexp = holdsFamily(program, "regexp") ? [REGEXP_PROTOTYPE_ID] : [];
+  // (#8565) %IteratorPrototype%'s @@dispose, and (#8386) %AsyncIteratorPrototype%'s @@asyncDispose.
+  const iteratorDispose = holdsIteratorPrototype(program) ? [ITERATOR_PROTOTYPE_ID] : [];
+  const asyncIteratorDispose = holdsFamily(program, "asyncGenerator") ? [ASYNC_ITERATOR_PROTOTYPE_ID] : [];
   // (#8083) Map.prototype's and Set.prototype's @@iterator, (#8126) held with their iterators.
   const iterableCollections =
     holdsFamily(program, "collection") && !holdsFamily(program, "collectionIterator")
       ? COLLECTION_ITERATOR_KINDS.map((name) => `%${name}.prototype%`)
       : [];
+  const unread = [...heldSpelledValues(program, admitted)].map(
+    ([name, values]) => [name, readsSymbolKey(program.objects, name) ? [] : [...values.keys()]] as const,
+  );
   return new Map<WellKnownSymbolName, readonly string[]>([
     ["iterator", [...string, ...iterableCollections]],
-    ["unscopables", array],
-    ["hasInstance", admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : []],
+    ["dispose", iteratorDispose],
+    ["asyncDispose", asyncIteratorDispose],
+    ...unread,
     [
       "toPrimitive",
       [
@@ -131,7 +209,6 @@ export function unheldSymbolKeyOwners(
         ...(holdsFamily(program, "symbol") ? [FAMILY_PRIMITIVES.symbol.prototype] : []),
       ],
     ],
-    ...(["match", "matchAll", "replace", "search"] as const).map((name) => [name, regexp] as const),
   ]);
 }
 
@@ -154,10 +231,7 @@ export function symbolOf(
     {
       absent: (r) => {
         const none = b.fresh();
-        return [
-          { kind: "const", value: { kind: "null", ty: CARRIER }, result: none, resultType: CARRIER },
-          create(none, r),
-        ];
+        return [nullConst(none), create(none, r)];
       },
       present: (value) => (r) => {
         const [text, held] = [b.fresh(), b.fresh()];
@@ -315,35 +389,23 @@ export function symbolDescription(
 }
 
 /**
- * Symbol.prototype's `valueOf` / `toString` called on `receiver` (of `kinds`): thisSymbolValue (a Symbol is itself,
- * any other value the TypeError: no Symbol object exists on this path), then the value or its descriptive string.
+ * Symbol.prototype's `valueOf` / `toString` called on `receiver` (of `kinds`): thisSymbolValue, then the value or its
+ * descriptive string.
  */
 export function symbolMethodAnswer(
-  b: ChainBuilders,
+  b: ObjectStaticBuilders,
   instr: IrInstr,
   name: "toString" | "valueOf",
   receiver: IrValueId,
   kinds: readonly CarrierKind[],
 ): Arm {
-  const answer: Arm =
-    name === "valueOf"
-      ? (r) => [carried(receiver, r)]
-      : (r) => {
-          const text = b.fresh();
-          return [...symbolDescriptiveString(b, instr, receiver, text), carried(text, r)];
-        };
-  return (result) =>
-    b.answeringProxies.kindChain(
-      instr,
-      receiver,
-      result,
-      (kind, r) =>
-        kind === "symbol"
-          ? answer(r)
-          : typeErrorAnswer(b, instr, `Symbol.prototype.${name} requires that 'this' be a Symbol`, r),
-      kinds,
-      CARRIER,
-    );
+  const [symbol, text] = [b.fresh(), b.fresh()];
+  return (r) => [
+    ...thisFamilyValue(b, instr, "symbol", name, receiver, kinds, symbol),
+    ...(name === "valueOf"
+      ? [carried(symbol, r)]
+      : [...symbolDescriptiveString(b, instr, symbol, text), carried(text, r)]),
+  ];
 }
 
 /**
@@ -353,61 +415,28 @@ export function symbolMethodAnswer(
 export const readsSpecies = (b: Pick<ObjectStaticBuilders, "admitted" | "program">): boolean =>
   b.admitted.includes("symbol") || b.program.objects.derivedClasses === true;
 
-/** Get(`ctor`, @@species): `absent` where it is `undefined` or `null`, else `present` of it. */
+/**
+ * Get(`ctor`, @@species): `absent` where it is `undefined` or `null`, else `present` of it. (#8541) A Proxy as the
+ * species is the run-time abort, unless `b` answers proxies: IsConstructor of the other callers' constructions takes none.
+ */
 export const readSpecies =
   (b: ChainBuilders, instr: IrInstr, ctor: IrValueId, absent: Arm, present: (species: IrValueId) => Arm): Arm =>
   (r) => {
-    const [key, species, none] = [b.fresh(), b.fresh(), b.fresh()];
+    const [key, species] = [b.fresh(), b.fresh()];
     return [
       ...wellKnownSymbol(b, "species", key),
-      ...readSymbolProperty(b, instr, ctor, key, ["undefined", "null"], species, none),
-      b.branch(none, absent, present(species), r, CARRIER),
+      objectOperation(b, "get", [ctor, key, ctor], species),
+      ...b.splitKinds(
+        instr,
+        species,
+        (kind) => MEMBER_ACCESS_ARM[kind] === "type-error",
+        absent,
+        () => present(species),
+        r,
+        CARRIER,
+      ),
     ];
   };
-
-/**
- * (#8108) The run-time abort unless Get(`ctor`, @@species) is `ctor` itself: a species constructor's getter answers it
- * where no program redefined the accessor. For %Array%, whose species ArraySpeciesCreate takes for %Array% itself, in a
- * program that holds Symbols and so can redefine it.
- */
-export function requireOwnSpecies(b: ChainBuilders, instr: IrInstr, ctor: IrValueId): IrInstr[] {
-  const [key, species, same] = [b.fresh(), b.fresh(), b.fresh()];
-  return [
-    ...wellKnownSymbol(b, "species", key),
-    realmCall("js.object.get", [ctor, key, ctor], species),
-    b.intrinsic(instr, "js.value.strict_eq", [species, ctor], same),
-    statementIf(same, [], b.abort(instr, "a redefined @@species of a realm constructor", b.fresh())),
-  ];
-}
-
-/**
- * `ordinary`, unless Get(`object`, `@@name`) is neither `undefined` nor `null`: then the run-time abort, since the
- * realm does not honour this protocol property of a program's object (it calls no `@@hasInstance` method and constructs
- * by no `@@species`). The Get is the operation's own first step, so a getter runs where the specification runs it.
- */
-export function unlessSymbolProtocol(
-  b: ChainBuilders,
-  instr: IrInstr,
-  object: IrValueId,
-  name: WellKnownSymbolName,
-  ordinary: Arm,
-  result: IrValueId,
-  resultType: IrType,
-  unread: Arm,
-): IrInstr[] {
-  const [key, method, absent] = [b.fresh(), b.fresh(), b.fresh()];
-  return [
-    ...wellKnownSymbol(b, name, key),
-    ...readSymbolProperty(b, instr, object, key, ["undefined", "null"], method, absent),
-    b.branch(
-      absent,
-      ordinary,
-      (r) => [...b.abort(instr, `an object's @@${name}, which the realm does not honour`, b.fresh()), ...unread(r)],
-      result,
-      resultType,
-    ),
-  ];
-}
 
 /** §7.1.1 GetMethod followed by Call. Only a nullish method permits ordinary conversion. */
 export function exoticToPrimitive(
@@ -420,9 +449,9 @@ export function exoticToPrimitive(
   ordinary: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const [key, method, absent] = [b.fresh(), b.fresh(), b.fresh()];
+  const [method, absent] = [b.fresh(), b.fresh()];
   const convert: Arm = (r) => {
-    const callable = b.fresh();
+    const callable = b.callable(instr, method);
     const invoke: Arm = (dest) => {
       const text = b.fresh(),
         arg = b.fresh(),
@@ -443,13 +472,12 @@ export function exoticToPrimitive(
       ];
     };
     return [
-      b.intrinsic(instr, "js.value.is_function", [method], callable),
-      b.branch(callable, invoke, (v) => typeErrorAnswer(b, instr, "@@toPrimitive is not callable", v), r, CARRIER),
+      ...callable.instrs,
+      b.branch(callable.cond, invoke, (v) => typeErrorAnswer(b, instr, "@@toPrimitive is not callable", v), r, CARRIER),
     ];
   };
   return [
-    ...wellKnownSymbol(b, "toPrimitive", key),
-    ...readSymbolProperty(b, instr, object, key, ["undefined", "null"], method, absent),
+    ...getMethod(b, instr, object, "toPrimitive", method, absent),
     b.branch(absent, ordinary, convert, result, CARRIER),
   ];
 }

@@ -16,10 +16,6 @@ language_feature: closures
 goal: ir-full-coverage
 sprint: current
 related: [7354, 8490, 8477, 8466, 8471, 8348]
-# 2026-12-23 (#8489): `lowerBitwiseOperands`, 16 lines net, taken over word for word from #8471 so that both meet; it
-# belongs beside `lowerBitwiseOperand`, its one callee.
-loc-budget-allow:
-  - src/ir/from-ast.ts
 ---
 
 # #8489 — `let k = 1; const g = () => k; k = 2;`
@@ -99,11 +95,12 @@ Measured on main b8631823f1 against this change, 2026-12-22.
 - 20 million calls of a closure that adds one to the counter: a `let` takes 25 ms, a parameter in the same place 130 ms
   (27 and 133 ms before).
 
-## Bitwise operands (2026-12-23)
+## Merge with main (2026-12-24)
 
-A shared local's value is dynamic, so a function this issue admits could reach `n = (n + g()) | 0` over an int32 counter,
-where the lowering threw out of the compile ("Phase 1 requires matching operand types for '|'"). The cure is the
-`from-ast.ts` part of 3db0eeb7d5 from #8471, `lowerBitwiseOperands`, taken over word for word so that both meet.
+Main puts the callbacks of a number vector's methods in place of their call (#8537): such a callback captures nothing.
+`areCaptures` now stands in `shared-bindings.ts` and both `sharedStorage` and the hoisting of a `var` ask it; main's
+`sharesCell` and `movesIntoCell` are gone, since `bindSharedLocal` binds a shared local before a slot is chosen.
+`lowerBitwiseOperands`, once taken over from #8471 here, is on main.
 
-Still a named abort, with and without this piece: a compound assignment whose left side is no int32 counter any more,
-`let r = 0; for (…) { r = r ^ i; r ^= g(5); }` with `g` answering an object ("compound assign RHS has no numeric carrier").
+A review then found a compile that threw: `catch (e) { var e = 2; const g = () => e; }`. The initializer writes the
+catch parameter (B.3.4), and the analysis counted it for the `var`. Fixed, with test rows.

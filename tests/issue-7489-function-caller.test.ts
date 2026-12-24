@@ -4,16 +4,11 @@
 // `arguments` accessors with %ThrowTypeError% as getter and setter (§10.2.4), and a sloppy plain function owns V8's
 // read-only `caller`, which is `null` here. Where V8 answers a sloppy caller this answers `null`: the value is
 // implementation-defined and §17.1 forbids only a strict function.
+import { FUNCTION_CONSTRUCTOR_KIND as KIND } from "../src/shared/contracts/function-constructor-kind.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { emitFunctionObjectInit } from "../src/ir/functions/function-object-lowering.js";
 import { ts } from "../src/ts-api.js";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  refusal,
-  runPrepared,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -141,21 +136,21 @@ var k = "arguments"; var out = ${caught("f[k]")} + ${caught("f[k] = 1")};`,
   );
 });
 
-describe("#7489 A — refusals that stay", () => {
-  it.each([
-    ["a generator", "function* g() {} var c = g.caller;"],
-    ["an async function", "async function g() {} var c = g.caller;"],
-  ])(
-    "%s still refuses on this path (its own-caller operand is pinned below)",
-    async (_label, source) => {
-      expect(await refusal(source, runnerOptions())).not.toBe("");
-    },
+describe("#7489 A — a generator and (#8330) an async function have no own caller", () => {
+  it.each(["function* g() {}", "async function g() {}"])(
+    "%s: a read and a write throw the TypeError of Function.prototype's accessor",
+    (declaration) =>
+      agreesWithNode(
+        `${declaration}
+var out = ${caught("g.caller")} + ${caught("g.caller = 1")} + String(g.hasOwnProperty("caller"));`,
+        true,
+        runnerOptions(),
+      ),
     SLOW,
   );
 });
 
 describe("#7489 A — js.object.init-function's own-caller operand", () => {
-  // The generator / async programs above refuse before they reach this site, so the operand is pinned here directly.
   const operands = (source: string, strict: boolean | undefined) => {
     const file = ts.createSourceFile("t.js", source, ts.ScriptTarget.ES2020, true);
     const fn = file.statements[0] as ts.FunctionDeclaration;
@@ -180,16 +175,16 @@ describe("#7489 A — js.object.init-function's own-caller operand", () => {
     };
     const resolver = { closureCodeStrictness: () => (strict === undefined ? {} : { functionCodeStrict: strict }) };
     emitFunctionObjectInit(builder as never, id() as never, fn, resolver);
-    return { isConstructor: consts.get(call[3]!), ownsCaller: consts.get(call[4]!) };
+    return { constructorKind: consts.get(call[3]!), ownsCaller: consts.get(call[4]!) };
   };
 
   it.each([
-    ["a sloppy declaration", "function g() {}", false, true, true],
-    ["a strict declaration", "function g() {}", true, true, false],
-    ["a sloppy generator", "function* g() {}", false, false, false],
-    ["a sloppy async function", "async function g() {}", false, false, false],
-  ])("%s", (_label, source, strict, isConstructor, owns) => {
-    expect(operands(source, strict)).toEqual({ isConstructor, ownsCaller: owns });
+    ["a sloppy declaration", "function g() {}", false, KIND.function, true],
+    ["a strict declaration", "function g() {}", true, KIND.function, false],
+    ["a sloppy generator", "function* g() {}", false, KIND.generator, false],
+    ["a sloppy async function", "async function g() {}", false, KIND.none, false],
+  ])("%s", (_label, source, strict, constructorKind, owns) => {
+    expect(operands(source, strict)).toEqual({ constructorKind, ownsCaller: owns });
   });
 
   it("refuses by name without the code's strictness", () => {

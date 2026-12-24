@@ -291,7 +291,7 @@ function isRelationalOperator(op: ts.SyntaxKind): boolean {
 }
 
 /** `- * / % **` — pure ToNumber operators (§13.6, §13.7, §13.8.2). */
-function isNumericArithmeticOperator(op: ts.SyntaxKind): boolean {
+export function isNumericArithmeticOperator(op: ts.SyntaxKind): boolean {
   return (
     op === ts.SyntaxKind.MinusToken ||
     op === ts.SyntaxKind.AsteriskToken ||
@@ -342,6 +342,21 @@ export function isTypedBinaryOperator(op: ts.SyntaxKind): boolean {
  */
 export function isBigIntUnsafeDynamicOperator(op: ts.SyntaxKind): boolean {
   return isTypedBinaryOperator(op) && !isStrictEqualityOperator(op);
+}
+
+/**
+ * (#8349, #8377) The operators the Prepared lane implements over a BigInt operand: every binary one
+ * {@link isBigIntUnsafeDynamicOperator} names and `**`, unary `-` and `~`, and `++` / `--`. Unary `+` is ToNumber,
+ * which a BigInt has none of (#7526).
+ */
+export function isBigIntCarryingOperator(op: ts.SyntaxKind): boolean {
+  return (
+    isTypedBinaryOperator(op) ||
+    op === ts.SyntaxKind.AsteriskAsteriskToken ||
+    op === ts.SyntaxKind.TildeToken ||
+    op === ts.SyntaxKind.PlusPlusToken ||
+    op === ts.SyntaxKind.MinusMinusToken
+  );
 }
 
 /** ToNumber(undefined) is the NaN sentinel and ToNumber(null) is +0: both read as an f64. */
@@ -787,7 +802,8 @@ export function conditionalJoinFamily(whenTrue: OperandFamily, whenFalse: Operan
  * the carrier, a string). An f64 or i32 value — a number, a boolean, a value
  * `void x` — has no box there ("throw val not in slice 9"); the
  * number-boundary projection, where a lane configures it, is the lowering's
- * own earlier arm. An `unknown` family is refused like every other predicate.
+ * own earlier arm, which (#8266) boxes a number and a Boolean. An `unknown`
+ * family is refused like every other predicate.
  */
 export function throwOperandAdmissible(family: OperandFamily): boolean {
   return (

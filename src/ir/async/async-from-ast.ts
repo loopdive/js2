@@ -41,8 +41,8 @@ export function emitPreparedAsyncAwait(
     );
   }
   const actual = builder.valueType(operand);
+  // A program can reach this: a call of an async function without a written result answers the dynamic value (#8330).
   if (!site.operandType || !actual || !irTypeEquals(actual, site.operandType)) {
-    // The site has the checker's type; a function inside a function answers the dynamic value whatever that is.
     throw new IrUnsupportedError(
       "operand-coercion-unsupported",
       "build",

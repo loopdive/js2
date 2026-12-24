@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { BigIntCarrierTypes } from "./bigint-carrier-body.js";
 
 // Parameter 0 is the actual BigInt carrier as externref. The wide carrier's
@@ -16,11 +17,11 @@ const ANY = 1,
   STICKY = 10,
   INDEX = 11;
 
-function magnitudeWord(types: BigIntCarrierTypes, index: Instr[]): Instr[] {
-  return [{ op: "local.get", index: MAG }, ...index, { op: "array.get", typeIdx: types.limbs }];
+function magnitudeWord(types: BigIntCarrierTypes, index: NeutralInstr[]): NeutralInstr[] {
+  return [{ op: "local.get", index: MAG }, ...index, { op: "sequence.get", type: types.limbs }];
 }
 
-function magnitudeBit(types: BigIntCarrierTypes): Instr[] {
+function magnitudeBit(types: BigIntCarrierTypes): NeutralInstr[] {
   return [
     ...magnitudeWord(types, [{ op: "local.get", index: BIT }, { op: "i32.const", value: 5 }, { op: "i32.shr_u" }]),
     { op: "local.get", index: BIT },
@@ -33,7 +34,7 @@ function magnitudeBit(types: BigIntCarrierTypes): Instr[] {
 }
 
 /** Collect the leading 53 bits exactly in i64, leaving BIT at the guard bit. */
-function collectSignificand(types: BigIntCarrierTypes): Instr[] {
+function collectSignificand(types: BigIntCarrierTypes): NeutralInstr[] {
   return [
     { op: "local.get", index: EXPONENT },
     { op: "local.tee", index: BIT },
@@ -64,7 +65,7 @@ function collectSignificand(types: BigIntCarrierTypes): Instr[] {
 }
 
 /** Every discarded bit below the guard participates, including whole low limbs. */
-function collectRoundingBits(types: BigIntCarrierTypes): Instr[] {
+function collectRoundingBits(types: BigIntCarrierTypes): NeutralInstr[] {
   return [
     ...magnitudeBit(types),
     { op: "local.set", index: GUARD },
@@ -110,7 +111,7 @@ function collectRoundingBits(types: BigIntCarrierTypes): Instr[] {
 }
 
 /** One round-to-nearest/ties-even operation, then assemble binary64 bits. */
-function roundedNumber(): Instr[] {
+function roundedNumber(): NeutralInstr[] {
   return [
     { op: "local.get", index: GUARD },
     { op: "local.get", index: STICKY },
@@ -158,19 +159,19 @@ function roundedNumber(): Instr[] {
   ];
 }
 
-function wideNumber(types: BigIntCarrierTypes): Instr[] {
-  const field = (index: number): Instr[] => [
+function wideNumber(types: BigIntCarrierTypes): NeutralInstr[] {
+  const field = (index: number): NeutralInstr[] => [
     { op: "local.get", index: ANY },
-    { op: "ref.cast", typeIdx: types.wide },
-    { op: "struct.get", typeIdx: types.wide, fieldIdx: index },
+    { op: "object.as", type: types.wide },
+    { op: "record.get", type: types.wide, field: index },
   ];
   return [
     ...field(1),
     { op: "local.set", index: SIGN },
     ...field(2),
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "local.tee", index: MAG },
-    { op: "array.len" },
+    { op: "sequence.length" },
     { op: "local.tee", index: LENGTH },
     // Canonical wide magnitudes have no leading zero limb and are outside
     // signed i64. More than 32 limbs therefore has exponent >= 1024.
@@ -221,7 +222,7 @@ function wideNumber(types: BigIntCarrierTypes): Instr[] {
  * exact, including exponent carry/overflow. No floating accumulation or double
  * rounding occurs. BigInt has no negative zero; canonical zero takes i64's +0.
  */
-export function buildBigIntToNumberDefinition(input: BigIntCarrierTypes): { locals: LocalDef[]; body: Instr[] } {
+export function buildBigIntToNumberDefinition(input: BigIntCarrierTypes): { locals: LocalDef[]; body: NeutralInstr[] } {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("BigInt number: invalid layouts");
   const proto = Object.getPrototypeOf(input);
   const fields = Object.getOwnPropertyDescriptors(input);
@@ -252,17 +253,17 @@ export function buildBigIntToNumberDefinition(input: BigIntCarrierTypes): { loca
     ],
     body: [
       { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
+      { op: "value.to_object" },
       { op: "local.tee", index: ANY },
-      { op: "ref.test", typeIdx: types.wide },
+      { op: "object.is", type: types.wide },
       {
         op: "if",
         blockType: { kind: "val", type: { kind: "f64" } },
         then: wideNumber(types),
         else: [
           { op: "local.get", index: ANY },
-          { op: "ref.cast", typeIdx: types.narrow },
-          { op: "struct.get", typeIdx: types.narrow, fieldIdx: 0 },
+          { op: "object.as", type: types.narrow },
+          { op: "record.get", type: types.narrow, field: 0 },
           { op: "f64.convert_i64_s" },
         ],
       },

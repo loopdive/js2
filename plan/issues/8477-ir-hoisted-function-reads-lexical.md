@@ -4,7 +4,7 @@ title: "Prepared IR path: a hoisted function that reads a let or const of the co
 status: done
 assignee: ttraenkler/claude-async
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
 completed: 2026-12-22
 priority: high
 horizon: s
@@ -129,3 +129,6 @@ Tests outside this issue's own file:
 - `tests/issue-8137-ir-generator-yield-try.test.ts`: a generator that reads another clause's binding agrees with node.
 - `tests/issue-8489.test.ts` loses its row "refuses a closure made before the declaration"; the program agrees with
   node now, as a row of `tests/issue-8477.test.ts`. With main merged in, "a number that becomes a string" agrees too.
+
+After the merge of main `f0ad10e963` (2026-12-24): `await g()` for a function in the function runs, since #8330 types the
+answer as the dynamic value.
