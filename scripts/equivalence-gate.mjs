@@ -6,7 +6,8 @@
 // (scripts/equivalence-baseline.json). (#7565) Files run in parallel forks,
 // sized by vitest.config.ts (VITEST_MAX_FORKS, else cores − 1 capped by free
 // RAM); the shard's slowest files are printed so a file that alone outlasts a
-// shard is named in the log.
+// shard is named in the log. (#8912) A shard's files are chosen by the times in
+// scripts/equivalence-times.json, so that all shards take about equally long.
 //
 // Exit non-zero when a test that is NOT in the baseline fails (a genuine
 // regression) — the existing failure backlog does not block every PR. Tests
@@ -46,16 +47,19 @@
 //   SHARD=1/8 node scripts/equivalence-gate.mjs       # run one shard, gate (no floor)
 //   MERGE_PARTIALS_DIR=dir node scripts/equivalence-gate.mjs   # gate merged shard partials
 //   node scripts/equivalence-gate.mjs --update        # rewrite baseline from a full run
+//   node scripts/equivalence-gate.mjs --record-times  # full run that also rewrites scripts/equivalence-times.json
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { balancedShards } from "./lib/balanced-shards.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, "..");
 const BASELINE_PATH = join(REPO_ROOT, "scripts", "equivalence-baseline.json");
+const TIMES_PATH = join(REPO_ROOT, "scripts", "equivalence-times.json");
 const EQUIVALENCE_DIR = join(REPO_ROOT, "tests", "equivalence");
 const REL_PREFIX = "tests/equivalence/";
 
@@ -293,13 +297,27 @@ export function listEquivalenceFiles() {
   return out;
 }
 
+/** The files shard `i/N` runs. */
+export function shardFiles(shard) {
+  const [index, total] = shard.split("/").map(Number);
+  if (!(index >= 1 && index <= total)) throw new Error(`bad SHARD "${shard}" (want i/N)`);
+  return balancedShards(listEquivalenceFiles(), total, JSON.parse(readFileSync(TIMES_PATH, "utf8")))[index - 1];
+}
+
+/** Only files above the default cost matter to the split, so only those are written. */
+function recordTimes(report) {
+  const slow = fileDurations(report).filter(({ seconds }) => seconds >= 5);
+  const times = Object.fromEntries(slow.map(({ file, seconds }) => [file, Math.round(seconds)]));
+  writeFileSync(TIMES_PATH, `${JSON.stringify(times, null, 2)}\n`);
+}
+
 function loadBaseline() {
   if (!existsSync(BASELINE_PATH)) return { knownFailures: [] };
   return JSON.parse(readFileSync(BASELINE_PATH, "utf8"));
 }
 
 /** Run vitest on the equivalence suite (optionally a shard) and summarise the report. */
-function runVitest(shard) {
+function runVitest(shard, record) {
   // An equivalence fork can peak around 1 GB; regular vitest runs keep the
   // repository default fork heap unless they opt in through this env var.
   const forkHeapMb = process.env.EQUIVALENCE_FORK_HEAP_MB || "1024";
@@ -307,13 +325,11 @@ function runVitest(shard) {
   const vitestArgs = [
     "node_modules/vitest/dist/cli.js",
     "run",
-    "tests/equivalence/",
+    ...(shard ? shardFiles(shard) : ["tests/equivalence/"]),
     "--pool=forks",
     "--reporter=json",
     `--outputFile=${outFile}`,
   ];
-  if (shard) vitestArgs.push(`--shard=${shard}`);
-
   const res = spawnSync(process.execPath, vitestArgs, {
     cwd: REPO_ROOT,
     encoding: "utf8",
@@ -332,6 +348,7 @@ function runVitest(shard) {
   }
   const report = JSON.parse(readFileSync(outFile, "utf8"));
   reportSlowestFiles(report);
+  if (record) recordTimes(report);
   const summary = summarizeReport(report, shard ? `shard ${shard}` : "vitest");
   if (shard) summary.shards.push(shard);
   return summary;
@@ -355,12 +372,15 @@ function main(argv, env) {
   // live shard run, or one shard's partial scored via MERGE_PARTIALS_DIR.
   const partial = Boolean(shard);
 
-  if (update && partial) {
-    console.error("equivalence-gate: --update refuses a SHARD run — a partial run is not a measurement of the suite.");
+  const record = argv.includes("--record-times");
+  if ((update || record) && partial) {
+    console.error(
+      "equivalence-gate: --update and --record-times refuse a SHARD run — a partial run is not a measurement of the suite.",
+    );
     return 2;
   }
 
-  const summary = mergeDir ? mergePartials(mergeDir) : runVitest(shard);
+  const summary = mergeDir ? mergePartials(mergeDir) : runVitest(shard, record);
 
   if (shard && !mergeDir && !update && env.PARTIAL_OUT) {
     writeFileSync(env.PARTIAL_OUT, JSON.stringify(toPartial(summary, shard), null, 2));

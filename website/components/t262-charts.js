@@ -764,12 +764,20 @@ function t262ResolveLatestPublishedEdition(rows, referenceDate = new Date()) {
   return publishedRows.at(-1) || rows.at(-1) || null;
 }
 
+/** Caption of an edition scope's score, which adds up every edition up to that one. */
 function t262ConformanceCaptionMain(edition) {
   if (edition === "ES1") return "ECMAScript 1";
-  if (edition === "ES2") return "ECMAScript 2";
-  if (edition === "ES3" || edition === "≤ ES3") return "ECMAScript 3";
-  const match = /^ES(\d+)$/.exec(edition || "");
-  return match ? `ECMAScript ${match[1]}` : "ECMAScript";
+  const match = /(\d+)$/.exec(edition || "");
+  return match ? `All editions up to ES${match[1]}` : "ECMAScript";
+}
+
+/** Says what an edition scope's score adds up, and how the edition does on its own. */
+function t262EditionScopeCopy(label, row) {
+  const sum = `This score adds up every edition up to ${label}.`;
+  if (!(row?.total > 0)) return sum;
+  const percent = ((row.pass / row.total) * 100).toFixed(1);
+  const counts = `${row.pass.toLocaleString("en-US")} of ${row.total.toLocaleString("en-US")}`;
+  return `${sum} ${label} on its own passes ${counts} tests (${percent}%).`;
 }
 
 function t262DisplayEditionLabel(edition) {
@@ -1320,8 +1328,18 @@ class T262EditionTimeline extends HTMLElement {
     if (!hasExplicitLegacyBreakdown && rows[0]?.edition === "ES3 / Core") {
       const firstScope = cumulativeScopes[0];
       if (firstScope) {
-        scopeMap.set("ES1", { ...firstScope, value: "ES1", label: "ES1", captionMain: "ECMAScript 1" });
-        scopeMap.set("ES2", { ...firstScope, value: "ES2", label: "ES2", captionMain: "ECMAScript 2" });
+        scopeMap.set("ES1", {
+          ...firstScope,
+          value: "ES1",
+          label: "ES1",
+          captionMain: t262ConformanceCaptionMain("ES1"),
+        });
+        scopeMap.set("ES2", {
+          ...firstScope,
+          value: "ES2",
+          label: "ES2",
+          captionMain: t262ConformanceCaptionMain("ES2"),
+        });
       }
     }
     const activeStop = editionSliderStops.find((stop) => stop.value === this._currentScope) || null;
@@ -1345,7 +1363,7 @@ class T262EditionTimeline extends HTMLElement {
 
     let displayValue = publishedStop ? t262DisplayEditionLabel(publishedStop.label) : "Unavailable";
     let copy = "Drag to snap to the nearest ECMAScript edition.";
-    let captionMain = publishedStop?.rawEdition ? t262ConformanceCaptionMain(publishedStop.rawEdition) : "ECMAScript";
+    let captionMain = "ECMAScript";
 
     if (this._currentScope === "overall") {
       copy = proposalStop
@@ -1357,7 +1375,10 @@ class T262EditionTimeline extends HTMLElement {
       captionMain = "ECMAScript + proposals";
     } else if (activeStop) {
       displayValue = t262DisplayEditionLabel(activeStop.label);
-      copy = `Showing cumulative conformance through ${t262DisplayEditionLabel(activeStop.label)}.`;
+      copy = t262EditionScopeCopy(
+        activeStop.label,
+        rows.find((row) => row.edition === activeStop.label),
+      );
       captionMain = t262ConformanceCaptionMain(activeStop.value);
     }
 
@@ -1825,6 +1846,8 @@ customElements.define("t262-edition-bars", T262EditionBars);
 export {
   T262_CURRENT_DRAFT_EDITION_YEAR,
   T262_EDITION_SCOPE_RANK,
+  t262ConformanceCaptionMain,
+  t262EditionScopeCopy,
   t262IsEditionScope,
   t262LatestPublishedEditionYear,
   t262NormalizeEditionLabel,
