@@ -445,6 +445,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "search",
   "replace",
   "charCodeAt",
+  "codePointAt",
   "charAt",
   "slice",
   "split",
