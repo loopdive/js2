@@ -88,10 +88,9 @@ describe("#8014 instrumentEntries", () => {
     expect(() => instrumentEntries(wasm(text))).toThrow(reason);
   });
 
-  it("refuses a custom section that addresses code by offset, and drops branch hints", () => {
-    const copy = (kind: string) => instrumentEntries(withCustom(wasm(`(module ${RUN})`), `metadata.code.${kind}`, []));
-    expect(() => copy("trace_inst")).toThrow(/metadata\.code\.\* addresses code by offset/);
-    expect(copy("branch_hint")).toEqual(instrumentEntries(wasm(`(module ${RUN})`)));
+  it("refuses a custom section that addresses code by offset", () => {
+    const binary = withCustom(wasm(`(module ${RUN})`), "metadata.code.branch_hint", []);
+    expect(() => instrumentEntries(binary)).toThrow(/metadata\.code\.\* addresses code by offset/);
   });
 
   it("ignores a name the name section gives a function the module does not have", () => {

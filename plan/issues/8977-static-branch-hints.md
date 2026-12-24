@@ -40,7 +40,8 @@ first.
   need no names and accept imports, whose functions come first in the numbering
   of the hint section.
 - `src/optimize.ts`: after the last wasm-opt round, a profile or contexts are
-  applied as before. Without either, the static hints are applied.
+  applied as before. Without either, the static hints are applied, if the caller
+  asks for them. `requestedOptimization` asks for them on linear memory.
 
 **Rules.** The candidates are those of the experiment. A rule stays only if it
 pays on its own or in combination, on more than Acorn.
@@ -72,8 +73,10 @@ pays on its own or in combination, on more than Acorn.
    never goes on counts only where that block itself ends so. Otherwise a loop
    that is left by `return` would be rare.
 2. The body of a loop, `loop … if (more) { … br $loop } end`, is likely where it
-   holds the only call. Without this rule, rule 4 calls the body of every loop
-   with a call in it rare, and `bench_string` on WasmGC gets 19 % slower.
+   holds the only call. Rule 4 alone would call the body of every loop with a call in
+   it rare, which is wrong in 96 % of the cases. That made `bench_string` on WasmGC
+   19 % slower. On linear memory none of the programs here shows a difference; the
+   rule stays, because the wrong guess is known to be able to hurt.
 3. The comparison with a constant in front of it answers what it usually does. A
    kind (an i32) is the expected one: `i32.eq` is likely. A whole value (an i64 on
    linear memory) is not the exception, null: `i64.eq` is unlikely. `i64.lt_u`
@@ -111,36 +114,36 @@ The first three are worth 1.7 to 3.1 points somewhere, so they stay. The other f
 stay below 1 point each, and are left out. In one run with both sets that costs
 richards on linear memory 1.3 points, the other programs nothing clear.
 
-**Time.** Change of CPU time against the same O4 module without hints, in percent.
-Negative is faster. Median of all process groups, their middle half in square
-brackets, their number in round ones. All programs compile on the Prepared path. x64, Node 25.9.0,
-24 December 2026, shared 4-core box with the other jobs held back. The base of all
-but Acorn is the mean of two lanes with the same bytes.
+**Only linear memory gets them.** Change of CPU time against the same O4 module
+without hints, in percent. Negative is faster. Median of 4 to 8 process groups, their
+middle half in square brackets. x64, Node 25.9.0, 24 December 2026, 23:30 to 24:00
+in Berlin, shared 4-core box with the other jobs held back. The Octane programs are
+built from main with the Acorn stack (PR 8393) and the private values (PR 8631).
 
-| Program | Rules 1, 2, 4 | All rules |
+| Program | Linear memory | WasmGC |
 | --- | ---: | ---: |
-| Acorn, WasmGC | −0.8 [−1.2 … 0.0] (10) | **−0.8** [−1.7 … −0.4] (5) |
-| Acorn, linear | −8.5 [−8.9 … −8.2] (9) | **−15.2** [−15.5 … −15.1] (5) |
-| richards, WasmGC | −3.6 [−4.5 … −2.7] (30) | **−3.1** [−3.9 … −2.1] (6) |
-| richards, linear | −0.9 [−1.3 … 0.5] (18) | **−5.0** [−5.5 … −4.7] (6) |
-| deltablue, WasmGC | −2.2 [−3.8 … −0.9] (30) | **−0.6** [−2.2 … 1.1] (6) |
-| deltablue, linear | −2.8 [−3.4 … −2.1] (18) | **−3.2** [−3.6 … −2.5] (6) |
-| raytrace, WasmGC | −2.8 [−3.4 … −1.7] (18) | **−1.6** [−3.7 … −0.8] (6) |
-| raytrace, linear | −7.6 [−8.6 … −6.8] (18) | **−7.4** [−7.9 … −6.7] (6) |
-| crypto, WasmGC | −1.3 [−2.2 … −0.7] (18) | **−1.2** [−1.6 … −0.3] (6) |
-| crypto, linear | −0.2 [−1.1 … 0.5] (18) | **−2.9** [−3.1 … −2.3] (6) |
-| `bench_string`, WasmGC | −23.1 [−26.1 … −18.4] (18) | **−17.5** [−21.3 … −12.0] (6) |
-| `bench_string`, linear | −0.2 [−1.1 … 0.3] (18) | **−1.3** [−2.1 … −1.2] (6) |
-| `bench_fib`, WasmGC | −1.4 [−2.0 … −0.6] (18) | **−0.2** [−0.9 … 1.0] (6) |
-| `bench_fib`, linear | 1.2 [0.2 … 1.8] (18) | **0.9** [0.5 … 1.1] (6) |
+| Acorn | **−15.4** [−16.0 … −15.1] | −0.4 [−1.4 … 0.0] |
+| richards | **−17.4** [−19.0 … −11.8] | 0.6 [−0.5 … 2.3] |
+| deltablue | **−13.1** [−15.2 … −10.1] | not measured again |
+| raytrace | **−4.4** [−7.2 … −3.2] | 0.4 [−0.6 … 0.5] |
+| crypto | −2.3 [−3.3 … 2.6] | 1.8 [−1.7 … 3.4] |
+| navier-stokes | 2.4 [−1.8 … 3.7] | **3.6** [1.7 … 5.0] |
+| `bench_string` | −0.4 [−0.8 … 0.1] | **−16.7** [−24.4 … −11.9] |
 
-The comparisons and the `br_if` pay on linear memory: Acorn, richards and crypto.
-On WasmGC, where a kind is a `ref.test` and not a comparison, nothing changes that
-the noise does not cover. No program gets slower by more than 1 %.
-Two lanes with the same bytes differ by up to 1 % on average and up to 3 % in one
-run, so a difference below about 2 % says little. Not in the table: splay (same
-bytes differ by up to 30 % on WasmGC, and it traps on linear memory with and
-without hints) and regexp (wasm-opt O4 runs into its 10-minute limit).
+On the main of the afternoon, WasmGC still gained 1 to 3 % on the Octane programs.
+On the main of the evening that is gone, and navier-stokes gets slower: 2.6, 3.6 and
+5.3 % in three runs. There 99 % of the executed hints are right, and hints from a
+count of the real run make it slower, too, by 2.1 % [0.4 … 4.7]. So it is what V8
+makes of the function with the solver's inner loop, and no rule can repair it. Without
+the rule for an arm with the only call, where that arm is the else, navier-stokes loses
+0.9 %, but `bench_string` gains nothing and richards loses 3 %. One small benchmark does not
+pay for 10 % more download, so WasmGC modules stay as they were.
+
+The same change on linear memory was −5.0 % for richards and −3.2 % for deltablue in
+the afternoon. The likely reason is PR 8631: with the private values a type test
+compares with a constant, which is what the rules read.
+
+A build with `prefer: "compact"` gets no hints: they only cost it size.
 
 **How often a rule is right**, over the executed branches (`if` and `br_if`) of the
 seven programs on both backends:
@@ -178,18 +181,14 @@ seven programs on both backends:
 
 | | Hints | Functions | Module before | Section | With gzip | Time to add |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Acorn, WasmGC | 14,193 | 925 | 1,666,272 bytes | 58,502 bytes (3.5 %) | 10.0 % | 51 ms |
 | Acorn, linear | 27,576 | 1,316 | 1,923,713 bytes | 113,265 bytes (5.9 %) | 16.7 % | 60 ms |
 
-The offsets compress badly. The seven programs of `benchmarks/results/loadtime`
-grow by 8.1 to 9.3 % with gzip. The benchmark gate allows 12 %.
+The offsets compress badly. The load-time programs of `benchmarks/results/loadtime`
+are WasmGC modules and do not change.
 
-**Tools that read optimized modules**
-
-- The branch trainer (`tests/dogfood/wasmgc-cold-if.ts`) refused a module with
-  hints. It now drops them first, so an O4 module can still be trained on.
-- The entry census (`scripts/wasm-census/instrument.mjs`) refused every
-  `metadata.code.*` section. It now drops the branch hints and refuses the rest.
+**Tools that read optimized modules.** The branch trainer
+(`tests/dogfood/wasmgc-cold-if.ts`) refused a module with hints. It now drops them
+first, so an O4 module can still be trained on.
 
 **Limits**
 

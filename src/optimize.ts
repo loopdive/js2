@@ -16,6 +16,7 @@
  */
 
 import { inlineHintArgs } from "./inline-hints.js";
+import { buildLimits, type BuildPreference } from "./shared/contracts/build-preference.js";
 import {
   BINARYEN_BASE_FEATURE_FLAGS,
   BINARYEN_COMPACT_IMPORTS_DISABLE_FLAG,
@@ -162,6 +163,8 @@ function wasmOptSupportsCompactImports(n: NonNullable<typeof _nodeImports>, wasm
 export interface OptimizeOptions {
   /** Optimization level: 1 (-O1), 2 (-O2), 3 (-O3), 4 (-O4). Default: 3 */
   level?: 1 | 2 | 3 | 4;
+  /** (#9027) What to prefer where speed costs size. `"compact"` replaces {@link level} by `-Oz`. */
+  prefer?: BuildPreference;
   /** Maximum complete optimizer runs at the same level. Stops on identical bytes or a decline.
    * Positive integer, default 1. Each run has its own timeout and validation. */
   passes?: number;
@@ -173,11 +176,13 @@ export interface OptimizeOptions {
   exceptionHandling?: boolean;
   /** Preserve function names in the optimized binary for profiling. */
   preserveNames?: boolean;
-  /** Optional offline profile for the final optimized Wasm. Preserves function names. Without a profile or contexts
-   * the branch hints come from rules about the code itself (#8977). */
+  /** Optional offline profile for the final optimized Wasm. Preserves function names. */
   wasmBranchProfile?: WasmBranchProfile;
   /** Opcode contexts for standalone Wasm without requiring names. Mutually exclusive with wasmBranchProfile. */
   wasmBranchContexts?: WasmBranchContextProfile;
+  /** (#8977) Without a profile that fits, rules about the code itself give the branch hints. {@link prefer} may leave
+   * them out. Only linear memory gains from them. */
+  staticBranchHints?: boolean;
   /**
    * Wall-clock limit for one `wasm-opt` CLI invocation, in ms (#6742).
    * Default 600000. A caller with its own budget (the npm-compat standalone
@@ -185,6 +190,51 @@ export interface OptimizeOptions {
    * `timedOut: true` instead of an opaque failure.
    */
   timeoutMs?: number;
+}
+
+const COPIED_CALLEE_OPTION = "--flexible-inline-max-function-size";
+
+/** What the compile options ask of Binaryen: nothing without a level or a preference. */
+export function requestedOptimization({
+  prefer,
+  optimize = prefer !== undefined,
+  target,
+}: {
+  readonly optimize?: boolean | 1 | 2 | 3 | 4;
+  readonly prefer?: BuildPreference;
+  readonly target?: string;
+}): Pick<OptimizeOptions, "level" | "prefer" | "staticBranchHints"> | undefined {
+  return optimize
+    ? { level: optimize === true ? 3 : optimize, prefer, staticBranchHints: target === "linear" }
+    : undefined;
+}
+
+/** One `wasm-opt` pipeline: `-O<level>`, or `-Oz` for a compact build. */
+interface OptimizerRun {
+  /** The option, as the command line and the messages name it. */
+  readonly option: string;
+  readonly optimizeLevel: number;
+  readonly shrinkLevel: number;
+  /** {@link BuildLimits.copiedCallee}. */
+  readonly copiedCallee: number;
+}
+
+function optimizerRun({ level = 3, prefer }: OptimizeOptions): OptimizerRun {
+  const { shrinks, copiedCallee } = buildLimits(prefer);
+  return shrinks
+    ? { option: "-Oz", optimizeLevel: 2, shrinkLevel: 2, copiedCallee }
+    : { option: `-O${level}`, optimizeLevel: level, shrinkLevel: 0, copiedCallee };
+}
+
+/**
+ * The `wasm-opt` options of a run, for a command line that also has `others`. Binaryen refuses an option it gets twice,
+ * and `JS2WASM_INLINE_HINTS` may hold the limit already.
+ */
+export function optimizerArgs(options: OptimizeOptions, others: readonly string[] = []): readonly string[] {
+  const { option, copiedCallee } = optimizerRun(options);
+  const isBinaryenDefault = copiedCallee === buildLimits(undefined).copiedCallee;
+  const isTaken = others.some((other) => other.startsWith(COPIED_CALLEE_OPTION));
+  return isBinaryenDefault || isTaken ? [option] : [option, `${COPIED_CALLEE_OPTION}=${copiedCallee}`];
 }
 
 /** Result of {@link optimizeBinaryAsync}. */
@@ -316,11 +366,13 @@ export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeO
   if (profile !== undefined && contexts !== undefined)
     throw new TypeError("wasmBranchProfile and wasmBranchContexts are mutually exclusive");
   const result = await optimizeRounds(binary, options);
-  if (profile === undefined && contexts === undefined) return withStaticBranchHints(result);
+  const withoutProfile = () =>
+    options.staticBranchHints && buildLimits(options.prefer).hintsBranches ? withStaticBranchHints(result) : result;
+  if (profile === undefined && contexts === undefined) return withoutProfile();
 
   // A profile that fits nowhere is no reason to ship less than without one.
   const warn = async (message: string): Promise<OptimizeResult> => ({
-    ...(await withStaticBranchHints(result)),
+    ...(await withoutProfile()),
     warning: result.warning ? result.warning + "\n" + message : message,
   });
   if (!result.optimized) return warn("Wasm branch profile was not applied because no optimizer round succeeded.");
@@ -382,11 +434,12 @@ async function optimizeRounds(binary: Uint8Array, options: OptimizeOptions): Pro
 }
 
 async function optimizeOnce(binary: Uint8Array, options: OptimizeOptions, pass = 1): Promise<OptimizeResult> {
-  const level = options.level ?? 3;
   const gc = options.gc !== false;
   const referenceTypes = options.referenceTypes !== false;
   const exceptionHandling = options.exceptionHandling !== false;
   const preserveNames = options.preserveNames === true || options.wasmBranchProfile !== undefined;
+  // Out here, a preference it does not know reaches the caller; the fallbacks below catch what a backend throws.
+  const run = optimizerRun(options);
 
   // The original binary is presumed valid (it came straight from codegen and
   // is validated by every caller's test harness). If it doesn't validate we
@@ -398,17 +451,7 @@ async function optimizeOnce(binary: Uint8Array, options: OptimizeOptions, pass =
 
   // 1. System / bundled wasm-opt CLI — the correct backend (#1941).
   try {
-    const result = optimizeWithSystemBinary(
-      binary,
-      level,
-      gc,
-      referenceTypes,
-      exceptionHandling,
-      preserveNames,
-      options.timeoutMs ?? WASM_OPT_DEFAULT_TIMEOUT_MS,
-      options.timeoutMs !== undefined,
-      pass,
-    );
+    const result = optimizeWithSystemBinary(binary, { ...options, preserveNames }, run, pass);
     if (result && result.optimized) {
       const validation = validateEmittedBinary(result.binary);
       if (validation.valid) return result;
@@ -434,7 +477,7 @@ async function optimizeOnce(binary: Uint8Array, options: OptimizeOptions, pass =
       const result = optimizeWithBinaryenModule(
         binaryen,
         binary,
-        level,
+        run,
         gc,
         referenceTypes,
         exceptionHandling,
@@ -514,7 +557,7 @@ async function getBinaryenModule(): Promise<any | null> {
 function optimizeWithBinaryenModule(
   binaryen: any,
   binary: Uint8Array,
-  level: number,
+  { optimizeLevel, shrinkLevel, copiedCallee }: OptimizerRun,
   gc: boolean,
   referenceTypes: boolean,
   exceptionHandling: boolean,
@@ -582,11 +625,13 @@ function optimizeWithBinaryenModule(
     // Match the requested optimization level more closely than a bare optimize() call.
     // Binaryen's npm API exposes global optimize/shrink settings that affect mod.optimize().
     if (typeof binaryen.setOptimizeLevel === "function") {
-      binaryen.setOptimizeLevel(level >= 4 ? 3 : level);
+      binaryen.setOptimizeLevel(optimizeLevel >= 4 ? 3 : optimizeLevel);
     }
     if (typeof binaryen.setShrinkLevel === "function") {
-      binaryen.setShrinkLevel(level >= 4 ? 1 : 0);
+      binaryen.setShrinkLevel(optimizeLevel >= 4 ? 1 : shrinkLevel);
     }
+    const previousCopiedCallee = binaryen.getFlexibleInlineMaxSize?.();
+    binaryen.setFlexibleInlineMaxSize?.(copiedCallee);
     if (preserveNames && typeof binaryen.setDebugInfo === "function") {
       binaryen.setDebugInfo(true);
     }
@@ -594,11 +639,12 @@ function optimizeWithBinaryenModule(
     try {
       // Run optimization
       mod.optimize();
-      if (level >= 4) mod.optimize();
+      if (optimizeLevel >= 4) mod.optimize();
       // Keep debug info enabled until emission, so Binaryen writes the name section.
       // The try_table reshape remains confined to the CLI path (#7168).
       return { binary: new Uint8Array(mod.emitBinary()), optimized: true };
     } finally {
+      if (previousCopiedCallee !== undefined) binaryen.setFlexibleInlineMaxSize(previousCopiedCallee);
       if (typeof binaryen.setOptimizeLevel === "function" && previousOptimizeLevel !== undefined) {
         binaryen.setOptimizeLevel(previousOptimizeLevel);
       }
@@ -758,7 +804,7 @@ function reshapeOptimizedTryTables(
   wasmOptPath: string,
   tmpDir: string,
   original: Uint8Array,
-  level: number,
+  { optimizeLevel, shrinkLevel }: OptimizerRun,
   featureFlags: string[],
   preserveNames: boolean,
   timeoutMs: number,
@@ -807,7 +853,12 @@ function reshapeOptimizedTryTables(
     n.writeFileSync(watPath, reshaped);
     // No passes, but keep the final StackIR stage `-O<level>` ends with, which
     // re-assembly would otherwise skip (it is what keeps the size delta small).
-    const stackIr = [`--optimize-level=${level}`, "--generate-stack-ir", "--optimize-stack-ir"];
+    const stackIr = [
+      `--optimize-level=${optimizeLevel}`,
+      ...(shrinkLevel > 0 ? [`--shrink-level=${shrinkLevel}`] : []),
+      "--generate-stack-ir",
+      "--optimize-stack-ir",
+    ];
     n.execFileSync(wasmOptPath, [watPath, "-o", outPath, ...stackIr, ...flags], {
       timeout: assembleBudget,
       stdio: ["ignore", "ignore", "pipe"],
@@ -828,17 +879,14 @@ function reshapeOptimizedTryTables(
 
 function optimizeWithSystemBinary(
   binary: Uint8Array,
-  level: number,
-  gc: boolean,
-  referenceTypes: boolean,
-  exceptionHandling: boolean,
-  preserveNames: boolean,
-  timeoutMs: number,
-  // (#6742) A caller-supplied limit bounds the whole invocation, #4586 retry
-  // included; the 600 s default keeps applying to each run separately.
-  timeoutCoversRetry: boolean,
+  options: OptimizeOptions,
+  run: OptimizerRun,
   pass: number,
 ): OptimizeResult | null {
+  const { preserveNames = false, timeoutMs = WASM_OPT_DEFAULT_TIMEOUT_MS } = options;
+  // (#6742) A caller-supplied limit bounds the whole invocation, #4586 retry
+  // included; the 600 s default keeps applying to each run separately.
+  const timeoutCoversRetry = options.timeoutMs !== undefined;
   const n = getNodeImportsSync();
   if (!n) return null; // Not in Node.js environment (browser)
 
@@ -882,16 +930,13 @@ function optimizeWithSystemBinary(
       inputPath,
       ...hints.pre,
       ...NO_FULL_INLINE_ARGS,
-      `-O${level}`,
+      ...optimizerArgs(options, hints.post),
       "-o",
       outputPath,
       ...featureFlags,
       ...hints.post,
     ];
     if (preserveNames) args.push("-g");
-    void gc;
-    void referenceTypes;
-    void exceptionHandling;
 
     const execOptions = {
       timeout: timeoutMs,
@@ -906,7 +951,7 @@ function optimizeWithSystemBinary(
         wasmOptPath,
         tmpDir,
         binary,
-        level,
+        run,
         [...featureFlags],
         preserveNames,
         timeoutMs,
@@ -931,10 +976,10 @@ function optimizeWithSystemBinary(
       // signature deliberately narrow: every other optimizer failure must
       // remain loud and return the raw binary below.
       const unsupportedFlatten =
-        level === 4 &&
+        run.option === "-O4" &&
         text.includes("Flatten.cpp:") &&
         (text.includes("unexpected expr type") || text.includes("Unsupported instruction for Flatten: try_table"));
-      const unsupportedBrOn = level === 4 && text === "Fatal: Unsupported instruction for Flatten: BrOn";
+      const unsupportedBrOn = run.option === "-O4" && text === "Fatal: Unsupported instruction for Flatten: BrOn";
       if (unsupportedBrOn || unsupportedFlatten) {
         try {
           const retryTimeout = timeoutCoversRetry ? Math.max(1, timeoutMs - (Date.now() - firstRunStarted)) : timeoutMs;
@@ -957,14 +1002,14 @@ function optimizeWithSystemBinary(
       // unoptimized binary into perf measurements twice. stderr is the one
       // channel every harness keeps.
       process.stderr.write(
-        `[optimize] wasm-opt -O${level} FAILED — shipping ${fallback} (${binary.length} bytes). ` +
+        `[optimize] wasm-opt ${run.option} FAILED — shipping ${fallback} (${binary.length} bytes). ` +
           (pass === 1 ? "Perf/size numbers from this build are not comparable to an optimized one. " : "") +
           `Cause: ${text.slice(0, 200).trim()}\n`,
       );
       return {
         binary,
         optimized: false,
-        warning: `wasm-opt -O${level} failed: ${text.slice(0, 800).trim()}`,
+        warning: `wasm-opt ${run.option} failed: ${text.slice(0, 800).trim()}`,
         ...(timedOut ? { timedOut } : {}),
       };
     }

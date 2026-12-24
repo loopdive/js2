@@ -1,6 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
+import {
+  compilePreparedBenchmark,
+  type PreparedBenchmarkOptions,
+  typedEntryProgram,
+} from "../src/benchmarks/prepared-compile.js";
 import { emitBinary } from "../src/emit/binary.js";
 import {
   applyStaticBranchHints,
@@ -192,30 +196,44 @@ function trained(binary: Uint8Array): WasmBranchProfile {
 
 describe("#8977 optimizeBinaryAsync", () => {
   const input = fixture([get, when(call)]);
+  const staticBranchHints = true;
 
-  it("adds static hints to a default build, and a trained profile replaces them", async () => {
+  it("adds static hints, and a trained profile replaces them", async () => {
     await withFakeWasmOpt(copy, async () => {
-      const plain = await optimizeBinaryAsync(input);
+      const plain = await optimizeBinaryAsync(input, { staticBranchHints });
       expect(plain).toMatchObject({ optimized: true, branchHints: 1 });
       expect(plain.warning).toBeUndefined();
       expect(hintsOf(plain.binary)).toEqual([[1, 0]]);
       for (const binary of [input, plain.binary]) {
-        const result = await optimizeBinaryAsync(binary, { wasmBranchProfile: trained(input) });
+        const result = await optimizeBinaryAsync(binary, { staticBranchHints, wasmBranchProfile: trained(input) });
         expect(hintsOf(result.binary)).toEqual([[1, 1]]);
       }
     });
   });
 
+  it.each([
+    ["nobody asks for them", {}],
+    ["the build is a compact one", { staticBranchHints, prefer: "compact" }],
+  ] as const)("adds none where %s, not even for a profile that does not fit", async (_, options) => {
+    const stale = trained(fixture([get, when(work, call)]));
+    for (const profile of [{}, { wasmBranchProfile: stale }]) {
+      const result = await withFakeWasmOpt(copy, () => optimizeBinaryAsync(input, { ...options, ...profile }));
+      expect(result).toMatchObject({ optimized: true, binary: input });
+      expect(result.branchHints).toBeUndefined();
+    }
+  });
+
   it("leaves hints alone that an earlier run left in the module", async () => {
     const { binary } = applyWasmBranchProfile(input, trained(input));
-    const result = await withFakeWasmOpt(copy, () => optimizeBinaryAsync(binary));
+    const result = await withFakeWasmOpt(copy, () => optimizeBinaryAsync(binary, { staticBranchHints }));
     expect(result.binary).toEqual(binary);
     expect(() => applyWasmBranchProfile(binary, trained(input))).toThrow(/already present/);
   });
 
   it("uses the static hints where a trained profile does not fit, and says so", async () => {
     const stale = trained(fixture([get, when(work, call)]));
-    const result = await withFakeWasmOpt(copy, () => optimizeBinaryAsync(input, { wasmBranchProfile: stale }));
+    const options = { staticBranchHints, wasmBranchProfile: stale };
+    const result = await withFakeWasmOpt(copy, () => optimizeBinaryAsync(input, options));
     expect(hintsOf(result.binary)).toEqual([[1, 0]]);
     expect(result.warning).toMatch(/^Wasm branch profile/);
   });
@@ -237,17 +255,17 @@ describe("#8977 optimizeBinaryAsync", () => {
       handwritten([0, 0x20, 0, 0xfd, 0x11, 0xfd, 0xa3, 1, 0x04, 0x40, 0x00, 0x0b, 0x0b]),
     ],
   ])("ships a module as it is, without a warning, when it %s", async (_, binary) => {
-    const result = await withFakeWasmOpt(copy, () => optimizeBinaryAsync(binary));
+    const result = await withFakeWasmOpt(copy, () => optimizeBinaryAsync(binary, { staticBranchHints }));
     expect(result).toEqual({ binary: Uint8Array.from(binary), optimized: true });
   });
 
   it("keeps the module and says nothing when no optimizer round succeeds", async () => {
-    const result = await withFakeWasmOpt("process.exit(1);", () => optimizeBinaryAsync(input));
+    const result = await withFakeWasmOpt("process.exit(1);", () => optimizeBinaryAsync(input, { staticBranchHints }));
     expect(result).toMatchObject({ optimized: false, binary: input });
     expect(result.branchHints).toBeUndefined();
   });
 
-  it.each(["standalone", "linear"] as const)("hints an optimized %s program and keeps its results", async (target) => {
+  it("hints an optimized program on linear memory only, and keeps its results", async () => {
     const program = typedEntryProgram(
       `export function run(n) {
         const seen = [];
@@ -256,10 +274,15 @@ describe("#8977 optimizeBinaryAsync", () => {
       }`,
       [{ name: "run", arity: 1 }],
     );
-    const plain = await compilePreparedBenchmark(program, { target });
-    const hinted = await compilePreparedBenchmark(program, { target, optimizeLevel: 1 });
-    if (!plain.ok || !hinted.ok) throw new Error(JSON.stringify([plain, hinted]));
+    const build = async (options: PreparedBenchmarkOptions) => {
+      const result = await compilePreparedBenchmark(program, options);
+      if (!result.ok) throw new Error(result.error);
+      return result;
+    };
+    const plain = await build({ target: "linear" });
+    const hinted = await build({ target: "linear", optimizeLevel: 1 });
     expect(hinted.branchHints).toBeGreaterThan(0);
+    expect((await build({ target: "standalone", optimizeLevel: 1 })).branchHints).toBeUndefined();
     const [a, b] = [plain, hinted].map(({ binary }) => {
       const { run, __module_init } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource))
         .exports as Record<string, (n?: number) => number>;

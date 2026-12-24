@@ -23,9 +23,6 @@ const REF = 0x64;
 const REF_NULL = 0x63;
 const utf8 = new TextDecoder();
 
-// Optimized modules carry them (#8977). The counters move the code they point to, and the result does not depend on them.
-const BRANCH_HINTS = "metadata.code.branch_hint";
-
 const REFUSALS = [
   [(s) => s.id === SECTION.import, "it has imports; the census instantiates it without any"],
   [(s) => s.id === SECTION.memory, "it already has a memory; the counters need memory 0"],
@@ -40,7 +37,7 @@ const refusal = (reasons) => new Error(`census: cannot instrument this module: $
 
 /** The instrumented copy and every function's index and name (empty when unnamed; names can repeat). */
 export function instrumentEntries(bytes) {
-  const sections = readSections(bytes).filter((s) => s.name !== BRANCH_HINTS);
+  const sections = readSections(bytes);
   const reasons = REFUSALS.filter(([applies]) => sections.some(applies)).map(([, reason]) => reason);
   if (reasons.length > 0) throw refusal(reasons);
   const count = reader(sections.find((s) => s.id === SECTION.function).payload).u32();
