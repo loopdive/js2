@@ -302,7 +302,7 @@ function builtinGlobalFacts(
   // The TS binder can expose a cancelled block function as a global in another Script.
   // Its declaration still belongs to that other Script's block, never this read's scope.
   const hasBinding = (id: ts.Identifier): boolean => {
-    const symbol = checker.getSymbolAtLocation(id);
+    const symbol = identifierValueSymbol(checker, id);
     if (!symbol) return false;
     return (
       !symbol.declarations?.length ||
