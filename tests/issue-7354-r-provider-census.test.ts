@@ -485,7 +485,7 @@ describe("#7354 R — the census refuses what joins nothing", () => {
 
 describe("#7354 D1/T — the census on a dynamic-value program", () => {
   const program =
-    "function id(v: any): any { return v; }\n" +
+    "let held: any = undefined;\nfunction id(v: any): any { held = v; return held; }\n" +
     "export function main(): number { return (id(1) === id(1) ? 1 : 0) + (id(undefined) === undefined ? 2 : 0) + (id(1) ? 4 : 0); }";
   const refusal = async () => {
     const result = await compile(program, options("standalone", "entry.ts"));
@@ -543,7 +543,7 @@ describe("#7354 Ty — the census on typeof comparisons", () => {
   // The number and Boolean `typeof` tag tests bind the native value and Boolean resources' existing predicates;
   // (#7354 Str2 merge) the string test is the dynamic-value resources' own.
   const program =
-    "function id(v: any): any { return v; }\n" +
+    "let held: any = undefined;\nfunction id(v: any): any { held = v; return held; }\n" +
     'export function main(): number { return (typeof id(1) === "number" ? 1 : 0) + (typeof id(true) === "boolean" ? 2 : 0) +' +
     ' (typeof id("a") === "string" ? 4 : 0); }';
   const refusal = async () => {

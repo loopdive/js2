@@ -42,6 +42,7 @@ import type { WasmModule } from "./ir/types.js";
 import type { AbortBodies } from "./ir/control-flow/abort-bodies.js";
 import {
   prepareIrProgramPresentation,
+  preparedBackendOptions,
   beginPreparedPresentationFinalization,
   completePreparedPresentationFinalization,
   preparedPresentationWitView,
@@ -51,13 +52,9 @@ import {
   type IrProgramPresentationGap,
   type PreparedIrPipelinePresentationResult,
 } from "./compiler/ir-program-presentation.js";
-import {
-  freezePreparedIrValue,
-  PreparedIrProgramInvariantError,
-  type PreparedIrBackendOptions,
-} from "./ir/prepared-program/program.js";
+import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
 import type { IrWholeProgramPreparationInput } from "./ir/prepared-program/program-preparation.js";
-import { preparedNumberFormatOptions, preparedPresentationPolicy } from "./compiler/prepared-provider-census.js";
+import { preparedPresentationPolicy } from "./compiler/prepared-provider-census.js";
 import { preparedSourceOptions } from "./compiler/prepared-code-strictness.js";
 import { buildHostImportInventory, summarizeHostImportInventory } from "./host-import-policy.js";
 import { buildCapabilityRequirements, validatePlatformCapabilityRequirements } from "./capability-registry.js";
@@ -789,15 +786,20 @@ export async function applyOptimize(
   options: CompileOptions,
   anchor?: ts.SourceFile,
 ): Promise<CompileResult> {
-  const requested = requestedOptimization(options);
-  if (!requested || !result.success) return result;
+  if (!result.success) return result;
   const warn = (message: string): void => {
     if (anchor) pushSourceAnchoredDiagnostic(result.errors, anchor, message, "warning");
     else result.errors.push({ message, line: 0, column: 0, severity: "warning" });
   };
+  const requested = requestedOptimization(options);
+  if (!requested) {
+    if (options.wasmBranchProfile) warn("Wasm branch profile was not applied because optimize was not requested.");
+    return result;
+  }
   const optResult = await optimizeBinaryAsync(result.binary, {
     ...requested,
     preserveNames: options.preserveDebugNames,
+    wasmBranchProfile: options.wasmBranchProfile,
   });
   if (optResult.optimized) {
     const drift = runtimeRecGroupDrift(optResult.binary, result.runtimeRecGroupFingerprint);
@@ -1212,19 +1214,7 @@ export function runPreparedIrPipelinePresentation(
   if (!multiAst && singleSourceHasHardTypeErrors(entryAst))
     return { kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(failResult(errors)) };
   const target = preparedBackendTarget(targetProfile.target);
-  const backendOptions: PreparedIrBackendOptions = {
-    ...(options.exceptionKindExport === true && target === "standalone" && targetProfile.backend === "wasmgc"
-      ? { exceptionKindExport: true }
-      : {}),
-    backend: targetProfile.backend,
-    target,
-    sharedExceptionTag: options.sharedExceptionTag === true,
-    utf8Storage: options.utf8Storage === true,
-    sourceMap: options.sourceMap === true,
-    moduleName: options.moduleName ?? "module",
-    ...preparedNumberFormatOptions(target),
-    ...(targetProfile.backend === "linear" ? { linear: buildLinearOptions(options, undefined) } : {}),
-  };
+  const backendOptions = preparedBackendOptions(options, targetProfile.backend, target);
   const prepared = prepareIrProgramPresentation({
     preparation: {
       // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names, the modules it may
@@ -1429,7 +1419,7 @@ function finalizePipelineModule(
   let encodingModule = mod;
   let sourceMapJson: string | undefined;
   try {
-    if (input.preparedStartup) encodingModule = lowerPreparedProgram(mod, targetProfile, options.propertyReadProfiling);
+    if (input.preparedStartup) encodingModule = lowerPreparedProgram(mod, targetProfile, options, relocatableObject);
     if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
     } else if (emitSourceMap) {
