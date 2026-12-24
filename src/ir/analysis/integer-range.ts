@@ -3,31 +3,46 @@
 
 import { fitsInt32 } from "./counter-bounds.js";
 
+/** An infinite bound is on the side where the integers may be past the safe ones, and Infinity itself may be there. */
 export interface IntegerRange {
   readonly min: number;
   readonly max: number;
 }
 
 /**
- * The integers from `min` to `max`, as long as they are safe. Past those an f64 result is rounded, and i32 arithmetic,
- * which keeps the value modulo 2^32, would no longer agree with it (`int32ExactRange`). The arithmetic that computed a
- * bound may have made a zero of it that is negative, and a value of the range is not: adding 0 makes it positive.
+ * The integers from `min` to `max`. The arithmetic that computed a bound past the safe integers has rounded it. It may
+ * have made a zero that is negative too, and a value of the range is not: adding 0 makes it positive.
  */
-export function exactRange(min: number, max: number): IntegerRange | undefined {
-  return Number.isSafeInteger(min) && Number.isSafeInteger(max) ? { min: min + 0, max: max + 0 } : undefined;
+export function rangeBetween(min: number, max: number): IntegerRange {
+  const { MIN_SAFE_INTEGER, MAX_SAFE_INTEGER } = Number;
+  return {
+    min: min < MIN_SAFE_INTEGER ? -Infinity : Math.min(min, MAX_SAFE_INTEGER) + 0,
+    max: max > MAX_SAFE_INTEGER ? Infinity : Math.max(max, MIN_SAFE_INTEGER) + 0,
+  };
 }
 
 export function addRanges(left: IntegerRange, right: IntegerRange): IntegerRange | undefined {
-  return exactRange(left.min + right.min, left.max + right.max);
+  if (canCancel(left, right)) return undefined;
+  return rangeBetween(left.min + right.min, left.max + right.max);
 }
 
 export function subtractRanges(left: IntegerRange, right: IntegerRange): IntegerRange | undefined {
-  return exactRange(left.min - right.max, left.max - right.min);
+  return addRanges(left, { min: -right.max, max: -right.min });
 }
 
 export function multiplyRanges(left: IntegerRange, right: IntegerRange): IntegerRange | undefined {
+  if (!safeRange(left) || !safeRange(right)) return undefined;
   const products = [left.min * right.min, left.min * right.max, left.max * right.min, left.max * right.max];
-  return exactRange(Math.min(...products), Math.max(...products));
+  return rangeBetween(Math.min(...products), Math.max(...products));
+}
+
+/** Infinity and -Infinity can meet in the sum, which is NaN then. */
+const canCancel = (left: IntegerRange, right: IntegerRange): boolean =>
+  (left.max === Infinity && right.min === -Infinity) || (left.min === -Infinity && right.max === Infinity);
+
+/** `range` when every integer in it is safe: f64 arithmetic that answers one of them has not rounded it. */
+export function safeRange(range: IntegerRange | undefined): IntegerRange | undefined {
+  return range && Number.isFinite(range.min) && Number.isFinite(range.max) ? range : undefined;
 }
 
 /** `range` when every integer in it is an int32. */

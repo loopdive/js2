@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — dates of the ISO 8601 calendar.
-import { rangeError } from "./intrinsics.js";
-import { abs, floor, min, modulo, sign } from "./mathematical.js";
+import { rangeError } from "../shared/intrinsics.js";
+import { abs, floor, min, modulo, sign } from "../shared/mathematical.js";
 import type { Overflow } from "./options.js";
 import { type TimeRecord, nanosecondsSinceMidnight } from "./time-record.js";
 

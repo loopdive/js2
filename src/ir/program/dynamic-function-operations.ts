@@ -28,7 +28,6 @@ import {
   typeErrorThen,
   vectorOf,
 } from "./dynamic-realm-calls.js";
-import { gap } from "./dynamic-value-gap.js";
 import { BOOLEAN, CARRIER, I32, booleanConst, carried, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import {
   IS_OBJECT,
@@ -443,12 +442,9 @@ function siteVector(b: Builders, args: readonly IrValueId[], result: IrValueId):
 }
 
 /**
- * `v instanceof C` (§13.10.2 InstanceofOperator). `@@hasInstance` is reachable only by naming `Symbol`, which refuses
- * by name unless the realm holds `Symbol` (#7934).
+ * `v instanceof C` (§13.10.2 InstanceofOperator).
  */
 export function dynamicInstanceOf(b: Builders, instr: InstanceOf): IrInstr[] {
-  if (b.program.objects.namesSymbol && !b.admitted.includes("symbol"))
-    gap("instanceof in a program that names 'Symbol'");
   return instanceofOperator(b, instr, instr.value, instr.target, true)(instr.result!);
 }
 
@@ -513,8 +509,8 @@ function instanceofOperator(
 /**
  * Whether InstanceofOperator takes OrdinaryHasInstance: `method` is `absent` or the realm's own. (#8589) The realm holds
  * its own where the source reads `Symbol.hasInstance`, and (#8541) may hold it in a program with proxies, whose shared
- * [[Get]] reads any key; elsewhere only a complete Function.prototype row (an own-key list's) does, and a call of
- * it is the run-time abort of a built-in the realm cannot call.
+ * [[Get]] reads any key, or (#8972) in one that queries every own key of a value, whose Function.prototype row is
+ * complete.
  */
 function ordinaryHasInstanceTest(
   b: Builders,
@@ -522,7 +518,8 @@ function ordinaryHasInstanceTest(
   method: IrValueId,
   absent: IrValueId,
 ): { readonly instrs: readonly IrInstr[]; readonly cond: IrValueId } {
-  if (!readsSymbolKey(b.program.objects, "hasInstance") && !b.admitted.includes("proxy"))
+  const { objects } = b.program;
+  if (!readsSymbolKey(objects, "hasInstance") && !objects.queriesOwnKeys && !b.admitted.includes("proxy"))
     return { instrs: [], cond: absent };
   const realms = identityTest(b, instr, HAS_INSTANCE_ID, method, notInstance);
   const cond = b.fresh();

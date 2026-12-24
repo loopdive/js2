@@ -148,7 +148,9 @@ it("emits and runs a closed numeric-ABI Prepared script with native GC storage",
   );
   expect(result.errors.filter((e) => e.severity !== "warning")).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
-  expect(result.wat).toContain("anyref");
+  // #8871: the last pass types each JavaScript value `eqref`, which every value of a closed module fits.
+  expect(result.wat).toContain("eqref");
+  expect(result.wat).not.toContain("anyref");
   expect(result.wat).not.toMatch(/(?:extern\.convert_any|any\.convert_extern)/);
   const compiled = new WebAssembly.Module(result.binary);
   expect(WebAssembly.Module.imports(compiled)).toEqual([]);

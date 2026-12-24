@@ -156,11 +156,13 @@
         "src/ir/analysis/backend-legality.ts",
         "src/ir/analysis/value-types.ts",
         "src/ir/analysis/slot-ssa.ts",
+        "src/ir/analysis/slot-tests.ts",
         "src/ir/analysis/integer-range.ts",
         "src/ir/analysis/counter-bounds.ts",
         "src/ir/analysis/value-ranges.ts",
         "src/ir/analysis/operator-ranges.ts",
         "src/ir/analysis/range-join.ts",
+        "src/ir/analysis/loop-growth.ts",
         "src/ir/analysis/program-ranges.ts",
         "src/ir/analysis/word-values.ts",
         "src/ir/analysis/word-operations.ts",
@@ -361,6 +363,9 @@
         "src/backend/wasmgc/program/module-boundary.ts",
         "src/backend/wasmgc/program/property-read-profile.ts",
         "src/backend/wasmgc/program/inherited-layout-pair.ts",
+        "src/backend/wasmgc/program/comparable-carriers.ts",
+        "src/backend/wasmgc/program/retype-module.ts",
+        "src/backend/wasmgc/program/type-identities.ts",
         "src/backend/wasmgc/program/internal-gc-carriers.ts",
         "src/backend/wasmgc/program/invocation-context-plan.ts",
         "src/backend/wasmgc/program/invocation-context.ts",
@@ -375,6 +380,11 @@
         "src/backend/wasmgc/program/compact-record-sites.ts",
         "src/backend/wasmgc/program/compact-record-storage.ts",
         "src/backend/wasmgc/program/compact-records.ts",
+        "src/backend/wasmgc/program/record-site-access.ts",
+        "src/backend/wasmgc/program/record-site-cache.ts",
+        "src/backend/wasmgc/program/record-shadowing.ts",
+        "src/backend/wasmgc/program/sloppy-receiver-prologue.ts",
+        "src/backend/wasmgc/program/global-locals.ts",
         "src/backend/wasmgc/program/cursor-guard-proofs.ts",
         "src/backend/wasmgc/program/chained-field-tests.ts",
         "src/backend/wasmgc/program/literal-field-tests.ts",
@@ -460,7 +470,13 @@
     {
       "id": "native-runtime",
       "status": "active",
-      "roots": ["src/runtime/wasmgc", "src/stdlib/date", "src/stdlib/library-function.ts"],
+      "roots": [
+        "src/runtime/wasmgc",
+        "src/stdlib/date",
+        "src/stdlib/library-function.ts",
+        "src/stdlib/number",
+        "src/stdlib/text.ts"
+      ],
       "required": true,
       "entries": [
         "src/runtime/wasmgc/async/microtask-queue-bodies.ts",
@@ -474,6 +490,7 @@
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
+        "src/runtime/wasmgc/values/made-once-body.ts",
         "src/runtime/wasmgc/values/string-literal-bodies.ts",
         "src/runtime/wasmgc/values/error-bodies.ts",
         "src/runtime/wasmgc/values/emit-idioms.ts",
@@ -506,7 +523,7 @@
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/string-repeat-body.ts",
         "src/runtime/wasmgc/values/string-html-escape-body.ts",
-        "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
+        "src/stdlib/number/exact-decimal.ts",
         "src/runtime/wasmgc/values/number-shortest-exponential-body.ts",
         "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
         "src/runtime/wasmgc/values/scan-proven-trivia.ts",
@@ -984,6 +1001,7 @@
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
+        "src/runtime/wasmgc/values/made-once-body.ts",
         "src/runtime/wasmgc/values/string-literal-bodies.ts",
         "src/runtime/wasmgc/values/error-bodies.ts",
         "src/runtime/wasmgc/values/primitive-layouts.ts",
@@ -1084,6 +1102,7 @@
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
+        "src/runtime/wasmgc/values/made-once-body.ts",
         "src/runtime/wasmgc/values/string-literal-bodies.ts",
         "src/runtime/wasmgc/values/error-bodies.ts",
         "src/runtime/wasmgc/values/primitive-layouts.ts",
@@ -1129,6 +1148,7 @@
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
+        "src/runtime/wasmgc/values/made-once-body.ts",
         "src/runtime/wasmgc/values/string-literal-bodies.ts",
         "src/runtime/wasmgc/values/error-bodies.ts",
         "src/runtime/wasmgc/values/primitive-layouts.ts",
@@ -1201,6 +1221,7 @@
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
+        "src/runtime/wasmgc/values/made-once-body.ts",
         "src/runtime/wasmgc/values/string-literal-bodies.ts",
         "src/runtime/wasmgc/values/error-bodies.ts",
         "src/runtime/wasmgc/values/primitive-layouts.ts",
@@ -1253,6 +1274,7 @@
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
+        "src/runtime/wasmgc/values/made-once-body.ts",
         "src/runtime/wasmgc/values/string-literal-bodies.ts",
         "src/runtime/wasmgc/values/error-bodies.ts",
         "src/runtime/wasmgc/values/primitive-layouts.ts",
@@ -1292,6 +1314,7 @@
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
+        "src/runtime/wasmgc/values/made-once-body.ts",
         "src/runtime/wasmgc/values/string-literal-bodies.ts",
         "src/runtime/wasmgc/values/error-bodies.ts",
         "src/runtime/wasmgc/values/primitive-layouts.ts",
@@ -1328,6 +1351,7 @@
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
+        "src/runtime/wasmgc/values/made-once-body.ts",
         "src/runtime/wasmgc/values/string-literal-bodies.ts",
         "src/runtime/wasmgc/values/error-bodies.ts",
         "src/runtime/wasmgc/values/primitive-layouts.ts",
@@ -1383,6 +1407,7 @@
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
+        "src/runtime/wasmgc/values/made-once-body.ts",
         "src/runtime/wasmgc/values/string-literal-bodies.ts",
         "src/runtime/wasmgc/values/error-bodies.ts",
         "src/runtime/wasmgc/values/primitive-layouts.ts",
@@ -1415,6 +1440,7 @@
         "src/runtime/wasmgc/promise/resolution-bodies.ts",
         "src/runtime/wasmgc/promise/thenable-bodies.ts",
         "src/runtime/wasmgc/values/string-layouts.ts",
+        "src/runtime/wasmgc/values/made-once-body.ts",
         "src/runtime/wasmgc/values/string-literal-bodies.ts",
         "src/runtime/wasmgc/values/error-bodies.ts"
       ],
@@ -2157,6 +2183,10 @@
   ],
   "moves": [
     {
+      "from": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
+      "to": "src/stdlib/number/exact-decimal.ts"
+    },
+    {
       "from": "src/codegen/regex-runtime/dsl.ts",
       "to": "src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts"
     },
@@ -2389,6 +2419,14 @@
       "destination": "ir-core",
       "owner": "8346",
       "nextBoundary": "Source-shape predicate and ReferenceError lowering for a call in assignment-target position (#8346); takes its expression lowering from the host, so it splits with from-ast's lowering seams."
+    },
+    {
+      "path": "src/ir/functions/receiverless-calls.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8813",
+      "nextBoundary": "Source census of the calls that pass no receiver and of the functions they reach (#8813); moves with this-binding.ts under frontend/ts."
     },
     {
       "path": "src/ir/functions/this-binding.ts",
@@ -2845,6 +2883,21 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/comparable-carriers.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/retype-module.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/type-identities.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/internal-gc-carriers.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -2911,6 +2964,31 @@
     },
     {
       "path": "src/backend/wasmgc/program/compact-records.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/record-site-access.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/record-site-cache.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/record-shadowing.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/sloppy-receiver-prologue.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/global-locals.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -3220,6 +3298,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/made-once-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-literal-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -3426,6 +3509,11 @@
     },
     {
       "path": "src/shared/contracts/array-from-async-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/dynamic-import-helper.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -12700,6 +12788,14 @@
       "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
     },
     {
+      "path": "src/compiler/early-errors/module-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8894",
+      "nextBoundary": "Early errors of import and export names over the AST (#8894); moves with node-checks.ts, which registers it."
+    },
+    {
       "path": "src/compiler/early-errors/node-checks.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13290,6 +13386,262 @@
       "nextBoundary": "Take the boolean and void proofs of an operand as facts instead of its TS syntax, so the mapping leaves the frontend wrapper."
     },
     {
+      "path": "src/ir/analysis/object-flow/built-ins.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/arrays.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/calls.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/collections.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/constructors.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/objects-and-functions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/primitive-results.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/promises.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/strings.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/constructor-fields.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/clock.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/contexts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/keys.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/numbers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/conversions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/definitions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/engine-properties.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/evaluation.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/functions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/known-types.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/known.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/machine.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/objects.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/operators.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/outside.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/program-flow.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/property-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/sealed-layouts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/source-index.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/statements.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/stores.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/operand-admissibility.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13775,6 +14127,14 @@
       "destination": "frontend-ts",
       "owner": "7838-prepared-classes",
       "nextBoundary": "AST-only tests for the nodes that open a function's scope or a scope for `var` (#8760), shared by the codegen front end, the Annex B rules and the IR's scope analyses; moves with the AST inventory to frontend/ts."
+    },
+    {
+      "path": "src/shared/identifier-positions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "AST-only classifiers of where an identifier stands (#8949), shared by the early errors of a source and of an eval text; moves with class-syntax.ts."
     },
     {
       "path": "src/shared/private-names.ts",
@@ -15177,6 +15537,30 @@
       "nextBoundary": "Pure TypeScript-AST export-graph resolver (ResolveExport over the program's source files, #8093/#8164); depends only on ts-api. Move with the frontend inventory when it is split from ir-core."
     },
     {
+      "path": "src/ir/modules/dynamic-imports.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8894",
+      "nextBoundary": "Which modules the import() calls of a program load, over its source files (#8894). Moves with module-export-resolution.ts when the frontend is split from ir-core."
+    },
+    {
+      "path": "src/ir/modules/import-call-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8894",
+      "nextBoundary": "Lowers import() and lifts its functions (#8894). Only lowerImportCall reads the AST; the lifted functions move to ir-core with the other shared functions (src/ir/objects/shared-functions.ts)."
+    },
+    {
+      "path": "src/ir/modules/import-attributes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8894",
+      "nextBoundary": "Emits the check of import()'s options (#8894) into the lifted function of import-call-lowering.ts; pure IR construction, moves with it."
+    },
+    {
       "path": "src/ir/modules/module-namespace-objects.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -15359,6 +15743,14 @@
       "destination": "ir-passes",
       "owner": "8010",
       "nextBoundary": "Number forwarding uses the mixed IR node aliases and the inliner operand walker. Separate their type closure and intrinsic signature checks before moving to ir-passes."
+    },
+    {
+      "path": "src/ir/passes/library-words.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "8884",
+      "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
     },
     {
       "path": "src/ir/passes/narrow-integers.ts",
@@ -16869,6 +17261,102 @@
       "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
     },
     {
+      "path": "src/stdlib/intl/index.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Intl library source (#8843), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
+    },
+    {
+      "path": "src/stdlib/intl/intrinsics.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Intl library source (#8843), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
+    },
+    {
+      "path": "src/stdlib/intl/language-id.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Intl library source (#8843), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
+    },
+    {
+      "path": "src/stdlib/intl/likely-subtags.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Intl library source (#8843), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
+    },
+    {
+      "path": "src/stdlib/intl/locale-data.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Intl library source (#8843), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
+    },
+    {
+      "path": "src/stdlib/intl/locale-id.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Intl library source (#8843), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
+    },
+    {
+      "path": "src/stdlib/intl/locale-list.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Intl library source (#8843), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
+    },
+    {
+      "path": "src/stdlib/intl/locale.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Intl library source (#8843), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
+    },
+    {
+      "path": "src/stdlib/intl/slots.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Intl library source (#8843), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
+    },
+    {
+      "path": "src/stdlib/intl/subtags.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Intl library source (#8843), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
+    },
+    {
+      "path": "src/stdlib/intl/supported-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Intl library source (#8843), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
+    },
+    {
+      "path": "src/stdlib/intl/table.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Intl library source (#8843), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
+    },
+    {
       "path": "src/stdlib/math.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16981,6 +17469,54 @@
       "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
     },
     {
+      "path": "src/stdlib/shared/ascii.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Helpers of the Temporal (#8375) and Intl (#8843) library sources, compiled into programs and imported by no compiler module. They import nothing outside their directory and move with the libraries."
+    },
+    {
+      "path": "src/stdlib/shared/define-member.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Helpers of the Temporal (#8375) and Intl (#8843) library sources, compiled into programs and imported by no compiler module. They import nothing outside their directory and move with the libraries."
+    },
+    {
+      "path": "src/stdlib/shared/get-option.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Helpers of the Temporal (#8375) and Intl (#8843) library sources, compiled into programs and imported by no compiler module. They import nothing outside their directory and move with the libraries."
+    },
+    {
+      "path": "src/stdlib/shared/intrinsics.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Helpers of the Temporal (#8375) and Intl (#8843) library sources, compiled into programs and imported by no compiler module. They import nothing outside their directory and move with the libraries."
+    },
+    {
+      "path": "src/stdlib/shared/lists.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Helpers of the Temporal (#8375) and Intl (#8843) library sources, compiled into programs and imported by no compiler module. They import nothing outside their directory and move with the libraries."
+    },
+    {
+      "path": "src/stdlib/shared/mathematical.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Helpers of the Temporal (#8375) and Intl (#8843) library sources, compiled into programs and imported by no compiler module. They import nothing outside their directory and move with the libraries."
+    },
+    {
       "path": "src/stdlib/strings.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16994,15 +17530,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
-    },
-    {
-      "path": "src/stdlib/temporal/ascii.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "compiler",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/calendar-date.ts",
@@ -17010,7 +17538,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/calendar-fields.ts",
@@ -17018,7 +17546,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/calendar-id.ts",
@@ -17026,7 +17554,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/create.ts",
@@ -17034,7 +17562,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/duration-balance.ts",
@@ -17042,7 +17570,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/duration-format.ts",
@@ -17050,7 +17578,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/duration-parse.ts",
@@ -17058,7 +17586,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/duration-record.ts",
@@ -17066,7 +17594,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/duration-relative.ts",
@@ -17074,7 +17602,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/duration-round.ts",
@@ -17082,7 +17610,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/duration.ts",
@@ -17090,7 +17618,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/epoch.ts",
@@ -17098,7 +17626,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/index.ts",
@@ -17106,7 +17634,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/instant.ts",
@@ -17114,15 +17642,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
-    },
-    {
-      "path": "src/stdlib/temporal/intrinsics.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "compiler",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/iso-annotations.ts",
@@ -17130,7 +17650,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/iso-calendar.ts",
@@ -17138,7 +17658,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/iso-date-time.ts",
@@ -17146,7 +17666,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/iso-format.ts",
@@ -17154,7 +17674,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/iso-parse.ts",
@@ -17162,7 +17682,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/iso-time-parse.ts",
@@ -17170,7 +17690,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/legacy-date.ts",
@@ -17178,23 +17698,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
-    },
-    {
-      "path": "src/stdlib/temporal/lists.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "compiler",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
-    },
-    {
-      "path": "src/stdlib/temporal/mathematical.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "compiler",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/now.ts",
@@ -17202,7 +17706,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/options.ts",
@@ -17210,7 +17714,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/plain-date.ts",
@@ -17218,7 +17722,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/plain-date-time.ts",
@@ -17226,7 +17730,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/plain-month-day.ts",
@@ -17234,7 +17738,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/plain-time.ts",
@@ -17242,7 +17746,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/plain-year-month.ts",
@@ -17250,7 +17754,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/relative-to.ts",
@@ -17258,7 +17762,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/rounding.ts",
@@ -17266,7 +17770,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/slots.ts",
@@ -17274,7 +17778,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/text-cursor.ts",
@@ -17282,7 +17786,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/time-duration.ts",
@@ -17290,7 +17794,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/time-record.ts",
@@ -17298,7 +17802,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/time-zone.ts",
@@ -17306,7 +17810,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/to-partial-date.ts",
@@ -17314,7 +17818,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/to-temporal-time.ts",
@@ -17322,7 +17826,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/to-temporal-zoned-date-time.ts",
@@ -17330,7 +17834,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/units.ts",
@@ -17338,7 +17842,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/zoned-arithmetic.ts",
@@ -17346,7 +17850,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/zoned-date-time.ts",
@@ -17354,7 +17858,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/temporal/zoned-format.ts",
@@ -17362,7 +17866,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "3518-coordinator",
-      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/standalone-intl-datetimeformat.ts",
@@ -17940,11 +18444,6 @@
     },
     {
       "path": "src/runtime/wasmgc/values/string-affix-body.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -20271,6 +20770,14 @@
       "nextBoundary": "Separate strict Test262 request capture and frontend analysis from prepared-program orchestration and optional legacy API delegation before compiler-layer activation."
     },
     {
+      "path": "src/test262/prepared-importable-modules.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8894",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: replaces an importable module that cannot be linked before the program is compiled (#8894)."
+    },
+    {
       "path": "src/test262/prepared-dead-bindings.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -21272,7 +21779,22 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/stdlib/date/text.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/stdlib/library-function.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/stdlib/number/exact-decimal.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/stdlib/text.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -21382,6 +21904,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-string-code-point.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-string-repeat.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -21456,6 +21983,22 @@
       "destination": "frontend-ts",
       "owner": "7354-prepared-path",
       "nextBoundary": "One evaluator of a key expression's values (#7628); moves with realm-member-writes.ts under frontend/ts. Debt: class-accessor-safety.ts (destination ir-core) imports it for exactPreparedAccessorExpressionKey; ir-core may not import frontend-ts, so that caller's key reading leaves ir-core with the frontend half, and ir-core receives the exact key as a string."
+    },
+    {
+      "path": "src/ir/realm/declared-name-binding.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Syntax rule for what a declaration binds its name to (the declaration half of builtin-global-binding.ts); moves with builtin-global-binding.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/realm/name-writes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Syntax rule for the names a node writes (the write half of builtin-global-binding.ts); moves with builtin-global-binding.ts under frontend/ts."
     },
     {
       "path": "src/ir/realm/realm-member-writes.ts",
@@ -21571,6 +22114,11 @@
       "layer": "ir-analysis"
     },
     {
+      "path": "src/ir/analysis/slot-tests.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
       "path": "src/ir/analysis/integer-range.ts",
       "state": "clean",
       "layer": "ir-analysis"
@@ -21592,6 +22140,11 @@
     },
     {
       "path": "src/ir/analysis/range-join.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/loop-growth.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
@@ -22637,6 +23190,11 @@
       "path": "src/shared/contracts/atomics-methods.ts",
       "state": "clean",
       "layer": "foundation"
+    },
+    {
+      "path": "src/ir/program/dynamic-agent-waiters.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/dynamic-atomics.ts",
