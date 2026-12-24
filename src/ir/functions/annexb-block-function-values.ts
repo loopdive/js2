@@ -18,9 +18,8 @@
  *
  * Refused by name here: a function the dynamic closure route does not take (typed, defaulted or rest parameters), a
  * built-in global's name (the global object already has the property, whose value a read before the block sees), a
- * name whose existing script binding has no dynamic home, duplicate declarations in strict code, a generator or
- * async function, a re-entered block whose binding is observable across entries, and a checker-bound read the var
- * binding does not cover.
+ * name whose existing script binding has no dynamic home, duplicate declarations in strict code, a re-entered
+ * block whose binding is observable across entries, and a checker-bound read the var binding does not cover.
  */
 import { ts } from "../../ts-api.js";
 import { isStrictContext } from "../../shared/is-strict-function.js";
@@ -109,8 +108,6 @@ function refuseUnmodelled(
   for (const entry of functions) {
     const { declaration, scope } = entry;
     const name = declaration.name.text;
-    if (declaration.asteriskToken || ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async)
-      refuse(name, "is a generator or async function");
     if (
       ts.findAncestor(declaration.parent, (node) => ts.isIterationStatement(node, false)) &&
       needsPerEntryBlockHome(entry)

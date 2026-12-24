@@ -56,3 +56,13 @@ IR, where the declared type does not choose the representation.
 Acceptance: the reads above equal Node on `standalone` and `wasi`; the comment
 in `examples/cloudflare-worker/handler.ts` goes away and the handler uses an
 interface; no second struct/dynamic read helper is added.
+
+## Prepared path (2026-12-24)
+
+Decision by the project lead, 2026-12-24: where a declared TypeScript type is wrong at run time, the program behaves as its
+JavaScript does. Nothing is checked or cast at the type.
+
+The Prepared path does that already, because it compiles the JavaScript that a typed module denotes (`stripTypes`):
+`tests/issue-8916-prepared-typed-json.test.ts` reads and writes JSON through interfaces, optional members, arrays and class
+instances (the rows of #8999 among them) as Node does, on WasmGC and linear memory. The ordinary pipeline is unchanged and still
+wrong, so the issue stays open until typed sources take this path.
