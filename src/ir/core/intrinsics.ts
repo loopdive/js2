@@ -293,6 +293,15 @@ export const INTRINSIC_DEFINITIONS: Readonly<Record<IntrinsicId, IntrinsicDefini
 
 const INTRINSIC_ID_SET: ReadonlySet<string> = new Set(INTRINSIC_IDS);
 
+/** Questions about the kind of a value that an ordinary object answers with no. */
+export const KIND_QUESTIONS: ReadonlySet<string> = new Set([
+  "js.value.is_string",
+  "js.value.is_number",
+  "js.value.is_boolean",
+  "js.value.is_function",
+  "js.extern.is_undefined",
+]);
+
 /**
  * (#7354 C2, #7486) The Prepared run-time abort, plain and (in a build that records its sites) naming its site: pure,
  * but never dropped as dead code (`effects.ts`).

@@ -62,7 +62,7 @@ export const TICKS = `var tick = 0;
 function ticks(n) { if (n) Promise.resolve().then(function () { tick++; ticks(n - 1); }); }
 function on(name, promise) {
   promise.then(
-    function (r) { print(tick + " " + name + " " + (typeof r === "object" ? r.value + ":" + r.done : r)); },
+    function (r) { print(tick + " " + name + " " + (Array.isArray(r) ? r.join() : typeof r === "object" ? r.value + ":" + r.done : r)); },
     function (e) { print(tick + " " + name + " threw " + (e && e.name ? e.name : e)); });
 }
 `;

@@ -9,8 +9,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { lengthNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { speciesConstructor } from "./dynamic-promise-capability.js";
-import { getNamed, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { regExpCreate } from "./dynamic-regexp-construction.js";
+import { getNamed } from "./dynamic-realm-calls.js";
 import { NO_EXEC_RESULT, methodAbort, regexpSymbolMethod } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, mayReplaceSymbolMethod, objectKinds } from "./dynamic-value-kinds.js";
@@ -20,7 +19,7 @@ import { flagsString, setLastIndex } from "./regexp-global-match.js";
 import { overSpeciesCopy } from "./regexp-species.js";
 import { createRegExpStringIterator } from "./regexp-string-iterator.js";
 import { argumentString } from "./string-operands.js";
-import { bySymbolMethod } from "./string-symbol-protocol.js";
+import { byPatternMethod, createRegExpOf } from "./string-regexp-protocol.js";
 
 const METHOD = "String.prototype.matchAll";
 
@@ -63,17 +62,15 @@ export function stringMatchAll(b: ObjectStaticBuilders, call: BuiltinCall, resul
     args: [regexp],
   } = call;
   if (!holdsFamily(b.program, "regexpStringIterator")) return methodAbort(b, instr, METHOD)(NO_EXEC_RESULT)(result);
-  const replaceable = mayReplaceSymbolMethod(b.program.objects, "matchAll");
+  const checked = requireGlobal(b, instr, METHOD, regexp);
+  if (mayReplaceSymbolMethod(b.program.objects, "matchAll"))
+    return [...checked, ...byPatternMethod(b, call, "matchAll", result)];
   const created: Arm = (r) => {
     const [subject, made] = [b.fresh(), b.fresh()];
-    const outside = methodAbort(b, instr, METHOD)("with a pattern outside the run-time compiler");
-    const absent: Arm = (s) => typeErrorAnswer(b, instr, "RegExp.prototype[Symbol.matchAll] is not a function", s);
     return [
       ...argumentString(b, instr, receiver, subject),
-      ...regExpCreate(b, instr, regexp, "g", outside)(made),
-      ...(replaceable
-        ? bySymbolMethod(b, instr, "matchAll", made, [subject], absent, r)
-        : matchAll(b, instr, made, subject)(r)),
+      ...createRegExpOf(b, instr, "matchAll", regexp)(made),
+      ...matchAll(b, instr, made, subject)(r),
     ];
   };
   if (regexp === undefined || objectKinds(b.kinds.kindsOf(regexp)).length === 0) return created(result);
@@ -83,9 +80,8 @@ export function stringMatchAll(b: ObjectStaticBuilders, call: BuiltinCall, resul
     return [...argumentString(b, instr, receiver, subject), ...matchAll(b, instr, regexp, subject)(r)];
   };
   return [
-    ...requireGlobal(b, instr, METHOD, regexp),
-    ...(replaceable
-      ? bySymbolMethod(b, instr, "matchAll", regexp, [receiver], created, result)
-      : [...hasDefaultRegExpMatch(b, instr, regexp, inherits), b.branch(inherits, own, created, result, CARRIER)]),
+    ...checked,
+    ...hasDefaultRegExpMatch(b, instr, regexp, inherits),
+    b.branch(inherits, own, created, result, CARRIER),
   ];
 }

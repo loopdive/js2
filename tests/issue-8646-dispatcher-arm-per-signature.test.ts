@@ -21,6 +21,8 @@ async function arms(source: string): Promise<number> {
     skipSemanticDiagnostics: true,
     sourceMap: false,
     emitWat: true,
+    // Else the top-level code runs while compiling, and the module has nothing left of it (#9059).
+    deferTopLevelInit: true,
   });
   if (!result.success) throw new Error(result.errors.map((error) => error.message).join("; "));
   const start = result.wat.indexOf("(func $__call_fn_method_1");

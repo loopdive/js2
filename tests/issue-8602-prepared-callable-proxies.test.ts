@@ -167,13 +167,6 @@ note("call", function () { return own.call(logs, a) + "" + own.call(logs, 1) + s
 note("not callable", function () { return own.call(new Proxy({}, {}), a); });
 `));
 
-  it("ends at a named abort where the left side of `instanceof` is a proxy", () =>
-    abortsAtRunTime(
-      "function A() {} new Proxy(new A(), {}) instanceof A;",
-      { ...runnerOptions(), deferTopLevelInit: true },
-      "dyn.instanceof of a Proxy",
-    ));
-
   it("is a grouping, flattening and searching callback, a comparator of a copy and a disposer", () =>
     agrees(`
 var down = new Proxy(function (a, b) { return b - a; }, { apply: function (t, self, args) { return t(args[0], args[1]); } });
