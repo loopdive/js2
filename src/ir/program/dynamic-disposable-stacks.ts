@@ -1,17 +1,33 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8565) DisposableStack in the dynamic-value legalization. A stack is a realm object branded
- * `REALM_BRAND.disposableStack` that holds whether it is disposed and its capability (`realm-disposable-bodies.ts`),
- * which `dynamic-dispose.ts` makes and disposes: `use` adds a value's own `@@dispose`, `defer` a function without
- * arguments, `adopt` one with the value as its argument.
+ * (#8565) DisposableStack and (#8898) AsyncDisposableStack in the dynamic-value legalization. A stack is a realm object
+ * with a brand of its own (`REALM_BRAND`) that holds whether it is disposed and its capability
+ * (`realm-disposable-bodies.ts`), whose resources `dynamic-dispose.ts` makes:
+ * `use` adds a value's own `@@dispose` or `@@asyncDispose`, `defer` a function without arguments, `adopt` one with the
+ * value as its argument.
  */
-import type { DisposableStackMethod } from "../../shared/contracts/disposable-stacks.js";
-import { DISPOSABLE_STACK } from "../../shared/contracts/disposable-stacks.js";
+import {
+  DISPOSABLE_STACKS,
+  type DisposableStackFamily,
+  type DisposableStackMethod,
+} from "../../shared/contracts/disposable-stacks.js";
+import { IR_DYN_DISPOSE_ASYNC } from "../../shared/contracts/dynamic-disposal-helper.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
-import { addDisposableResource, disposeResources, noResources, resource } from "./dynamic-dispose.js";
+import { orRejected, startSharedCoroutine } from "./dynamic-async-functions.js";
+import {
+  addAsyncDisposableResource,
+  addDisposableResource,
+  asyncCallResource,
+  callResource,
+  disposeResources,
+  noResources,
+  type AddResource,
+  type CallResource,
+  type ResourceOn,
+} from "./dynamic-dispose.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   operand,
@@ -29,18 +45,12 @@ type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId)
 const capabilityOf = (stack: IrValueId, capability: IrValueId): IrInstr =>
   realmCall("js.object.disposable-stack-capability", [stack], capability);
 
-/** The resource whose disposal calls `method` on `self` with `args`, on top of those of `capability`. */
-function addTo(
-  b: ObjectStaticBuilders,
-  capability: IrValueId,
-  method: IrValueId,
-  self: IrValueId,
-  args: readonly IrValueId[] = [],
-): IrInstr[] {
+/** The resource `on` those of `capability`. */
+function addTo(b: ObjectStaticBuilders, capability: IrValueId, on: ResourceOn): IrInstr[] {
   const [previous, resources] = [b.fresh(), b.fresh()];
   return [
     realmCall("js.object.dispose-capability-resources", [capability], previous),
-    ...resource(b, previous, method, self, args, resources),
+    ...on(previous, resources),
     realmCall("js.object.dispose-capability-push", [capability, resources]),
   ];
 }
@@ -56,29 +66,34 @@ function byState(b: ObjectStaticBuilders, stack: IrValueId, disposed: Arm, pendi
   };
 }
 
-/** `then` on a pending stack; a disposed one is the ReferenceError every method but `dispose` throws. */
-const whilePending = (b: ObjectStaticBuilders, { instr, receiver }: BuiltinCall, then: Arm): Arm =>
-  byState(b, receiver, (r) => referenceErrorAnswer(b, instr, "DisposableStack is already disposed", r), then);
+/** `then` on a pending stack `name`; a disposed one is the ReferenceError every method but the disposer throws. */
+const whilePending = (b: ObjectStaticBuilders, name: string, { instr, receiver }: BuiltinCall, then: Arm): Arm =>
+  byState(b, receiver, (r) => referenceErrorAnswer(b, instr, `${name} is already disposed`, r), then);
 
 /**
- * `use(value)`: AddDisposableResource; the answer is `value`. It takes the capability before it reads the method, so a
+ * `use(value)`: `addResource` of `value`, which is the answer. It takes the capability before it reads the method, so a
  * getter that moves the stack leaves the resource with the new one.
  */
-const use: Algorithm = (b, call, result) => {
-  const { instr, receiver, args } = call;
-  const { value, instrs } = operand(b, instr, args[0]);
-  const capability = b.fresh();
-  const pending: Arm = (r) => [
-    capabilityOf(receiver, capability),
-    ...addDisposableResource(b, instr, value, (method) => addTo(b, capability, method, value)),
-    carried(value, r),
-  ];
-  return [...instrs, ...whilePending(b, call, pending)(result)];
-};
+const use =
+  (name: string, addResource: AddResource): Algorithm =>
+  (b, call, result) => {
+    const { instr, receiver, args } = call;
+    const { value, instrs } = operand(b, instr, args[0]);
+    const capability = b.fresh();
+    const pending: Arm = (r) => [
+      capabilityOf(receiver, capability),
+      ...addResource(b, instr, value, (on) => addTo(b, capability, on)),
+      carried(value, r),
+    ];
+    return [...instrs, ...whilePending(b, name, call, pending)(result)];
+  };
 
-/** `defer(onDispose)` and `adopt(value, onDispose)`: a callable whose `this` is `undefined`, with `adopt`'s value. */
+/**
+ * `defer(onDispose)` and `adopt(value, onDispose)`: the resource that `callOf` a callable whose `this` is `undefined`,
+ * with `adopt`'s value.
+ */
 const deferred =
-  (adopts: boolean): Algorithm =>
+  (name: string, callOf: CallResource, adopts: boolean): Algorithm =>
   (b, call, result) => {
     const { instr, receiver, args } = call;
     const absent = operand(b, instr, undefined);
@@ -90,69 +105,108 @@ const deferred =
     const add: Arm = (r) => [
       ...absent.instrs,
       capabilityOf(receiver, capability),
-      ...addTo(b, capability, onDispose.value, absent.value, values),
+      ...addTo(b, capability, callOf(b, onDispose.value, absent.value, values)),
       carried(values[0] ?? absent.value, r),
     ];
     const invalid: Arm = (r) => typeErrorAnswer(b, instr, "The dispose callback is not a function", r);
     const pending: Arm = (r) => [...callable.instrs, b.branch(callable.cond, add, invalid, r, CARRIER)];
-    return [...adopted.flatMap(({ instrs }) => instrs), ...onDispose.instrs, ...whilePending(b, call, pending)(result)];
+    return [
+      ...adopted.flatMap(({ instrs }) => instrs),
+      ...onDispose.instrs,
+      ...whilePending(b, name, call, pending)(result),
+    ];
   };
 
 /** The capability of `stack`, which becomes disposed. */
 const take = (stack: IrValueId, capability: IrValueId): IrInstr =>
   realmCall("js.object.disposable-stack-take", [stack], capability);
 
-/** `dispose()`: a disposed stack stays as it is; a pending one is disposed before its first resource is. */
+/** The resources of the pending `stack`, which becomes disposed before the first of them is. */
+function takeResources(b: ObjectStaticBuilders, stack: IrValueId, resources: IrValueId): IrInstr[] {
+  const capability = b.fresh();
+  return [take(stack, capability), realmCall("js.object.dispose-capability-resources", [capability], resources)];
+}
+
+/** `dispose()`: a disposed stack stays as it is. */
 const dispose: Algorithm = (b, { instr, receiver }, result) => {
   const done: Arm = (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
   const all: Arm = (r) => {
-    const [capability, resources] = [b.fresh(), b.fresh()];
-    return [
-      take(receiver, capability),
-      realmCall("js.object.dispose-capability-resources", [capability], resources),
-      ...disposeResources(b, resources),
-      ...done(r),
-    ];
+    const resources = b.fresh();
+    return [...takeResources(b, receiver, resources), ...disposeResources(b, resources), ...done(r)];
   };
   return byState(b, receiver, done, all)(result);
 };
 
-/** `move()`: a new pending stack with the capability, which leaves this one disposed. */
-const move: Algorithm = (b, call, result) =>
-  whilePending(b, call, (r) => {
-    const capability = b.fresh();
-    return [take(call.receiver, capability), realmCall("js.object.create-disposable-stack", [capability], r)];
-  })(result);
-
-const ALGORITHMS: Readonly<Record<DisposableStackMethod, Algorithm>> = {
-  adopt: deferred(true),
-  defer: deferred(false),
-  dispose,
-  move,
-  use,
+/** `disposeAsync()`: the promise of the coroutine that disposes the resources, none of a disposed stack. */
+const disposeAsync: Algorithm = (b, { instr, receiver }, result) => {
+  const resources = b.fresh();
+  return [
+    ...byState(
+      b,
+      receiver,
+      (r) => [noResources(r)],
+      (r) => takeResources(b, receiver, r),
+    )(resources),
+    ...startSharedCoroutine(b, instr, IR_DYN_DISPOSE_ASYNC, [resources], result),
+  ];
 };
 
-/** DisposableStack.prototype's `name` called on `call`'s receiver, which must be a stack. */
-export const disposableStackMethod = (
+/** `move()`: a new pending stack with the capability, which leaves this one disposed. */
+const move =
+  (family: DisposableStackFamily): Algorithm =>
+  (b, call, result) =>
+    whilePending(b, DISPOSABLE_STACKS[family].name, call, (r) => {
+      const capability = b.fresh();
+      return [take(call.receiver, capability), realmCall(DISPOSABLE_STACKS[family].create, [capability], r)];
+    })(result);
+
+/** The methods that differ between the stacks only in the resources they make. */
+const adding = (family: DisposableStackFamily, addResource: AddResource, callOf: CallResource) => {
+  const { name } = DISPOSABLE_STACKS[family];
+  return {
+    adopt: deferred(name, callOf, true),
+    defer: deferred(name, callOf, false),
+    move: move(family),
+    use: use(name, addResource),
+  };
+};
+
+const ALGORITHMS = {
+  disposableStack: { ...adding("disposableStack", addDisposableResource, callResource), dispose },
+  asyncDisposableStack: {
+    ...adding("asyncDisposableStack", addAsyncDisposableResource, asyncCallResource),
+    disposeAsync,
+  },
+} satisfies {
+  [Family in DisposableStackFamily]: Record<(typeof DISPOSABLE_STACKS)[Family]["methods"][number], Algorithm>;
+};
+
+/**
+ * The method `name` of the prototype of `family`'s stacks called on `call`'s receiver, which must be one; an
+ * incompatible receiver of `disposeAsync` rejects its promise (§27.5.3.3 step 3).
+ */
+export function disposableStackMethod(
   b: ObjectStaticBuilders,
+  family: DisposableStackFamily,
   name: DisposableStackMethod,
   call: BuiltinCall,
   result: IrValueId,
-): IrInstr[] =>
-  requireReceiverBrand(
-    b,
-    call,
-    REALM_BRAND.disposableStack,
-    DISPOSABLE_STACK,
-    name,
-    (r) => ALGORITHMS[name](b, call, r),
-    result,
-  );
+): IrInstr[] {
+  const algorithms: Partial<Record<DisposableStackMethod, Algorithm>> = ALGORITHMS[family];
+  const algorithm: Arm = (r) => algorithms[name]!(b, call, r);
+  const answer: Arm = (r) =>
+    requireReceiverBrand(b, call, REALM_BRAND[family], DISPOSABLE_STACKS[family].name, name, algorithm, r);
+  return name === "disposeAsync" ? orRejected(b, call.instr, answer)(result) : answer(result);
+}
 
-/** `new DisposableStack()`, a pending stack without resources; a call without `new` is a TypeError. */
-export function dynamicDisposableStackConstruction(b: ObjectStaticBuilders, instr: RealmConstruction): IrInstr[] {
-  const withoutNew = requiresNew(b, instr, DISPOSABLE_STACK, instr.result!);
+/** `new` of `family`'s constructor, a pending stack without resources; a call without `new` is a TypeError. */
+export function dynamicDisposableStackConstruction(
+  b: ObjectStaticBuilders,
+  instr: RealmConstruction,
+  family: DisposableStackFamily,
+): IrInstr[] {
+  const withoutNew = requiresNew(b, instr, DISPOSABLE_STACKS[family].name, instr.result!);
   if (withoutNew) return withoutNew;
   const none = b.fresh();
-  return [noResources(none), realmCall("js.object.create-disposable-stack", [none], instr.result!)];
+  return [noResources(none), realmCall(DISPOSABLE_STACKS[family].create, [none], instr.result!)];
 }

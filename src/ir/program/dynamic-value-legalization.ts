@@ -26,7 +26,7 @@ import { dynamicKeyFunctionName, heldSpelledValues, unheldSymbolKeyOwners } from
  * (#7354 T) `null` is the carrier's null reference, as on the ordinary standalone pipeline; `undefined` is the
  * non-null singleton, so the two stay apart under strict equality and the `undefined` probe.
  */
-import { irValueTypes } from "../analysis/value-types.js";
+import { irValueTypes, numberInBox } from "../analysis/value-types.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import {
   dynamicAsyncIteration,
@@ -423,22 +423,6 @@ const withSense = (
     { kind: "unary", op: "i32.eqz", rand: value, result: instr.result, resultType: instr.resultType },
   ];
 };
-
-/** The `f64` that `value` is the box of, if it is one. */
-function numberInBox(
-  value: IrValueId,
-  types: ReturnType<typeof irValueTypes>,
-  definitions: ReadonlyMap<IrValueId, IrInstr>,
-): IrValueId | undefined {
-  const box = definitions.get(value);
-  if (box?.kind !== "box" || box.toType.kind !== "dynamic") return undefined;
-  const type = types.get(box.value);
-  return type?.kind === "val" &&
-    type.val.kind === "f64" &&
-    carrierKindOf(box.value, types, definitions, box.toType.tag) === "number"
-    ? box.value
-    : undefined;
-}
 
 /**
  * The carrier value of `kind` an entry (a box to the dynamic value, (#7354 Fa) the function-value projection) builds
