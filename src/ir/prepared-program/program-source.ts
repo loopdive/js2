@@ -1395,7 +1395,7 @@ function prepareInitializedSources(
   const functions: IrFunction[] = [];
   const derivedUnits: ProgramAbiDerivedUnitRecord[] = [];
   const globalById = new Map<string, IrProgramSourcePreparation["globals"][number]>();
-  const globalByDeclaration = new Map<ts.Declaration, IrProgramSourcePreparation["globals"][number]>();
+  const globalByDeclaration = new Map<ts.Node, IrProgramSourcePreparation["globals"][number]>();
   const signatures = new Map<IrUnitId, IrDirectCallSignature>();
   const bodyResults = new Map<IrUnitId, IrType | null>();
   const delayPlans: NativePromiseDelaySourcePlans = {

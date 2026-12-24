@@ -48,6 +48,7 @@ import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.j
 import type { buildIrPlanningIdentityContext } from "../planning-identity.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
 import { makeModuleInitSynthetic, makeUnitSynthetic } from "../modules/module-init.js";
+import { importMetaDeclaration } from "../modules/import-meta.js";
 import { moduleNamespaceObject } from "../modules/module-namespace-objects.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import {
@@ -104,7 +105,7 @@ export interface SourceUnitLowering {
     readonly binding: ModuleBindingGlobal;
     readonly identity: IrModuleBindingIdentity | FunctionValueGlobal["identity"];
   }[];
-  readonly globalByDeclaration: ReadonlyMap<ts.Declaration, SourceUnitLowering["globals"][number]>;
+  readonly globalByDeclaration: ReadonlyMap<ts.Node, SourceUnitLowering["globals"][number]>;
   readonly postStartupUnits: ReadonlySet<IrUnitId>;
   /** (#8948) Where the program has sealed constructors. */
   readonly sealed?: SealedProgram;
@@ -263,19 +264,22 @@ function lowerUnitOnce(
     const unitId = strictness.ambientThisStrict === false ? identity.unitIdByDeclaration.get(code) : undefined;
     return unitId && sealed?.receivesObject(unitId) ? { ...strictness, ambientThisStrict: true } : strictness;
   };
+  const homeOf = (declaration: ts.Node): ModuleBindingGlobal | undefined => {
+    const global = lowering.globalByDeclaration.get(declaration);
+    return global && unitBinding(global);
+  };
   const resolver: IrFromAstResolver = {
     sourceClosureInvocation: (expression) => lowering.closureInvocations.get(expression),
     sourceClosureCallableParameter: (node) => lowering.closureCallableParameters.has(node),
     resolveModuleBinding: resolveBinding,
     resolveNamespaceExport: (access) => {
       const declaration = lowering.moduleExports.namespaceMember(access);
-      const global =
-        declaration && isResolvedBinding(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
-      return global && unitBinding(global);
+      return declaration && isResolvedBinding(declaration) ? homeOf(declaration) : undefined;
     },
-    declarationHome: (statement) => {
-      const global = lowering.globalByDeclaration.get(statement);
-      return global && unitBinding(global);
+    declarationHome: homeOf,
+    importMetaHome: () => {
+      const declaration = importMetaDeclaration(source);
+      return declaration && homeOf(declaration);
     },
     ownsScriptVarProperty: dynamicContracts.declaresGlobalProperty,
     readsScriptVarProperty: (node) =>
@@ -297,11 +301,7 @@ function lowerUnitOnce(
     // (#7363) This script's: a called eval source makes none, so a call of it never remakes a function object.
     moduleInitFunctionValues: () =>
       lowering.functionValues.filter((value) => value.declaration.getSourceFile() === source),
-    moduleInitNamespaceObject: () =>
-      moduleNamespaceObject(source, lowering.moduleExports, (declaration) => {
-        const global = lowering.globalByDeclaration.get(declaration);
-        return global && unitBinding(global);
-      }),
+    moduleInitNamespaceObject: () => moduleNamespaceObject(source, lowering.moduleExports, homeOf),
     isLexicalEvalBlockFunction: (fn) =>
       lowering.literalCode.lexicalBlockEvalSources.has(fn.getSourceFile()) ||
       lowering.literalCode.publishingEvalSources.has(fn.getSourceFile()),

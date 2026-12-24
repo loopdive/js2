@@ -3,8 +3,8 @@
  * (#8097) The iterator protocol over a program's iterator (§7.4) in the dynamic-value legalization: GetIteratorFromMethod
  * ({@link iteratorFromMethod}), the record of an iterator that is its own (%IteratorPrototype%[@@iterator], {@link
  * selfIterator}), and the loop of IteratorStepValue whose consumer steps close the iterator when they throw
- * ({@link forEachIteratorValue}, IfAbruptCloseIterator). A built-in that iterates asks `iteratorMethodOf`
- * (`dynamic-for-of.ts`), which answers this protocol or the default array iterator's walk over indices.
+ * ({@link forEachIteratorValue}, IfAbruptCloseIterator). A built-in that iterates asks `overIterable`
+ * (`dynamic-iterated-values.ts`), which runs this protocol or the default array iterator's walk over indices.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
