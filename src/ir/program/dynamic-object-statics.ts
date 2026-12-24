@@ -95,8 +95,8 @@ export type ObjectStaticBuilders = ChainBuilders & {
   readonly iterations: Map<IrValueId, IterationSlots>;
   /** `held`: the kinds `value` may hold, where fewer than its own (one arm of a kind chain). */
   readonly stringOf: Conversion;
-  /** ToPropertyKey of a value that is no Symbol, a carrier (`conversionBuilders`). */
-  readonly keyOf: Conversion;
+  /** ToPropertyKey, a carrier: a Symbol, or a string. */
+  readonly propertyKeyOf: Conversion;
   readonly primitivesOf: RealmConstructionBuilders["primitivesOf"];
   readonly toNumber: Conversion;
   /** (#8297) ToPrimitive under a hint (`conversionBuilders`' `primitiveOf`): its steps and the primitive carrier. */
@@ -133,7 +133,7 @@ function keyKeeping(
     value,
     kept,
     (r) => [carried(value, r)],
-    (others) => (r) => b.keyOf(instr, value, r, others),
+    (others) => (r) => b.propertyKeyOf(instr, value, r, others),
     key,
     CARRIER,
   );
@@ -185,9 +185,8 @@ const evaluatedKey = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId,
 function learnEvaluatedKey(b: ObjectStaticBuilders, value: IrValueId, key: IrValueId): void {
   const held = b.kinds.kindsOf(value);
   const primitives = held.filter((kind) => !IS_OBJECT[kind]);
-  b.kinds.learn(key, [
-    ...new Set<CarrierKind>([...primitives, ...(primitives.length < held.length ? propertyKeyKinds(b.admitted) : [])]),
-  ]);
+  const converted = primitives.length < held.length ? propertyKeyKinds(b.admitted) : [];
+  b.kinds.learn(key, [...new Set([...primitives, ...converted])]);
 }
 
 /**
