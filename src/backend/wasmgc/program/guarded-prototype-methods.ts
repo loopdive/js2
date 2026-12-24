@@ -50,7 +50,6 @@ function methodEntries(
   functions: WasmFunction<NeutralInstr>[],
   undefinedGlobal: number,
   append: (t: FuncTypeDef) => number,
-  sameCarrier: (a: TagCarrier, b: TagCarrier) => boolean,
 ) {
   const signatures = new Map<number, number>();
   const pending = new Map<number, () => WasmFunction<NeutralInstr>>();
@@ -91,7 +90,7 @@ function methodEntries(
     return { funcIdx, input, consume };
   }
   /** One entry for every call with these candidates. They get and return JavaScript values. One test of the closure
-   * serves them all, so a candidate with another layout stays with the dispatcher. */
+   * serves them all: a callee with another layout than the first candidate goes to the dispatcher. */
   function resolveSeveral(calls: readonly GuardedCall[]) {
     const { arity, typeIdx, dispatcher, carrier } = calls[0]!;
     const targets = calls.map((call) => call.index).join("_");
@@ -107,12 +106,10 @@ function methodEntries(
         arity,
         dispatcher,
         carrier,
-        calls
-          .filter((call) => sameCarrier(call.carrier, carrier))
-          .map((call) => ({
-            tag: call.index,
-            enter: enterMethod(call, undefinedGlobal, typedEntry(call.plan, false, false)),
-          })),
+        calls.map((call) => ({
+          tag: call.index,
+          enter: enterMethod(call, undefinedGlobal, typedEntry(call.plan, false, false)),
+        })),
       ),
     );
     polymorphic.set(key, funcIdx);
@@ -254,15 +251,10 @@ export function guardSourceEntries<
   const ids = canonicalTypes(types, new Map(), { id: 0 });
   const originals = new Set(ids.slice(0, entries.length));
   if (ids.slice(entries.length).some((id) => originals.has(id))) return mod;
-  const methods = methodEntries(
-    functions,
-    resources.undefinedGlobal,
-    (type) => {
-      types.push(type);
-      return nextType++;
-    },
-    (a, b) => ids[a.type] === ids[b.type],
-  );
+  const methods = methodEntries(functions, resources.undefinedGlobal, (type) => {
+    types.push(type);
+    return nextType++;
+  });
   const cache = new WeakMap<NeutralInstr[], NeutralInstr[]>();
   function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
     const previous = cache.get(ops);

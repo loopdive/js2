@@ -79,3 +79,17 @@ deltablue against main `d85e64513b`, with #9008: 0.930.
 
 Not covered: methods of an object literal assigned to `prototype`, class methods, and functions on a constructor. A predicate
 with several candidates returns a boxed Boolean.
+
+## Independent review (2026-12-24)
+
+By an agent with fresh context, against `e8d994896c` and main `0339183a1d`. No wrong result was found.
+
+| Finding | Smallest program | Answer |
+|---|---|---|
+| `sameCarrier` dropped candidates whose closure has another layout than the first one. No program reaches it (none of 4 written for it and 10 random ones), and a callee of another layout fails the type test anyway | `A.prototype.m = function (p, q) {}`, `B.prototype.m = function* () {}` | removed, with its parameter. Three modules keep their text |
+| At five candidates little is left of the gain | five classes, `all[i % 5].m(i)` | kept: 0.95 to 0.98 of #9008, so the limit of five is where it ends |
+
+Checked besides: the 42 programs by hand and 719 random ones that #9008 lists, with two to five implementations for each name,
+calls with none to four arguments, strict and sloppy `this`, primitives as receivers, getters, own properties and `null` or a
+number in place of the method, `RangeError`s thrown inside, and one function under several names. The order of receiver,
+callee and arguments is node's, also where an argument replaces the method.
