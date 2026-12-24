@@ -29,9 +29,9 @@ import {
 import { identifierIndex } from "../../shared/callee-name-index.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { everyYieldedValue, yieldsOperandOrSum } from "../analysis/carrier-expression.js";
+import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
-import { isBitwiseOperator, isNumericArithmeticOperator } from "../analysis/operand-admissibility.js";
+import { answersNumber } from "../analysis/number-operations.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { TYPED_ARRAY_CONSTRUCTORS, objectPrototypeConversion } from "../program/builtin-prototype-keys.js";
@@ -40,7 +40,7 @@ import { numberMathCallee } from "../realm/math-method-table.js";
 import { prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { type CallsInSight, type NamedFunction, passedArguments } from "./calls-in-sight.js";
 import { returnedExpressions } from "./function-body-shape.js";
-import { SUMS, missingShown } from "./missing-element-uses.js";
+import { missingShown } from "./missing-element-uses.js";
 import { isReadAsMemory, type TypedArrayFlow } from "./typed-array-flow.js";
 
 /**
@@ -66,10 +66,6 @@ export const isDeclaredNumber = ({ type, questionToken }: ts.ParameterDeclaratio
 export const takesProvenType = ({ parent, name, type }: ts.ParameterDeclaration): boolean =>
   ts.isIdentifier(name) && !type && !readsRealmMember(name.text, parent);
 
-const UNSIGNED_SHIFTS: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken,
-  ts.SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken,
-]);
 const NUMBER_ARRAYS: ReadonlySet<string> = new Set(TYPED_ARRAY_CONSTRUCTORS);
 
 /** The parameters of `sources`, all files of the program, that only ever hold a number. `calls` are theirs. */
@@ -92,30 +88,13 @@ export function numberParameters(
       !(declaration && ts.isVariableDeclaration(declaration) && !variableMayBeMore(declaration)) && !isNumber(node)
     );
   });
-  /** A number or `undefined`: ToNumber makes a number of it, and beside a BigInt it throws. */
   const isNumberOrMissing = (value: ts.Expression): boolean =>
     everyYieldedValue(value, (yielded) => !mayBeMore(skipOuterExpressions(yielded)));
 
   const computesNumber = (node: ts.Expression): boolean => {
-    if (ts.isNumericLiteral(node)) return true;
-    if (ts.isPrefixUnaryExpression(node))
-      return node.operator === ts.SyntaxKind.PlusToken
-        ? true
-        : node.operator !== ts.SyntaxKind.ExclamationToken && isNumberOrMissing(node.operand);
-    if (ts.isPostfixUnaryExpression(node)) return isNumberOrMissing(node.operand);
-    if (ts.isBinaryExpression(node)) return binaryIsNumber(node);
     if (ts.isIdentifier(node)) return bindingIsNumber(node);
-    return ts.isCallExpression(node) && callIsNumber(node);
-  };
-  const binaryIsNumber = (node: ts.BinaryExpression): boolean => {
-    const { left, right } = node;
-    const { kind } = node.operatorToken;
-    if (UNSIGNED_SHIFTS.has(kind)) return true;
-    // A BigInt beside a Number throws, so one operand decides.
-    if (isNumericArithmeticOperator(kind) || isBitwiseOperator(kind) || isNumericCompoundAssignment(kind))
-      return isNumberOrMissing(left) || isNumberOrMissing(right);
-    if (SUMS.has(kind)) return isNumberOrMissing(left) && isNumberOrMissing(right);
-    return yieldsOperandOrSum(node) && isNumber(left) && isNumber(right);
+    if (ts.isCallExpression(node)) return callIsNumber(node);
+    return answersNumber(node, { isNumber, isNumberOrMissing });
   };
   const declarationOf = (name: ts.Identifier): ts.Declaration | undefined =>
     identifierValueSymbol(checker, name)?.valueDeclaration;
