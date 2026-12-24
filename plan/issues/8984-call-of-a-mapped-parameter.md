@@ -42,4 +42,8 @@ Acceptance: the 36 files pass; calls, constructions and optional calls agree wit
 
 ## Result (2026-12-24)
 
-All 36 files pass, and the eight programs of `tests/issue-8984-calling-a-mapped-parameter.test.ts` agree with node.
+All 36 files pass, and the nine programs of `tests/issue-8984-calling-a-mapped-parameter.test.ts` agree with node.
+Two of them, the optional call and the construction, already passed.
+
+Still refused, as before: a generator or async function that is nested in such a function and uses the parameter ("a
+generator's frame cannot hold its mappedParameter").

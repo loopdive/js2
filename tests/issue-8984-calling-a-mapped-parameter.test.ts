@@ -13,6 +13,7 @@ it.each([
   ["a call", `(function (g) { [...arguments]; return g(1); })(inc)`],
   ["a call after a write through the object", `(function (g) { arguments[0] = dec; return g(1); })(inc)`],
   ["a call after a write to it", `(function (g) { g = dec; return g(1) + arguments[0](1); })(inc)`],
+  ["a call whose arguments write it", `(function (g) { [...arguments]; return g(g = dec) + "" + g(1); })(String)`],
   [
     "a call in a nested function",
     `(function (g) { [...arguments]; return [1, 2].map(function (x) { return g(x); }).join(); })(inc)`,
