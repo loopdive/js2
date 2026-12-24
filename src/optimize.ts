@@ -318,7 +318,7 @@ export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeO
   const result = await optimizeRounds(binary, options);
   if (profile === undefined && contexts === undefined) return withStaticBranchHints(result);
 
-  // A profile that does not fit is no reason to ship less than without one.
+  // A profile that fits nowhere is no reason to ship less than without one.
   const warn = async (message: string): Promise<OptimizeResult> => ({
     ...(await withStaticBranchHints(result)),
     warning: result.warning ? result.warning + "\n" + message : message,

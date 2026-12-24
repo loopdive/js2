@@ -25,6 +25,7 @@ const raise: Instr[] = [{ op: "throw", tagIdx: 0 }];
 const callValue: Instr = { op: "call_ref", typeIdx: 0 };
 const loop = (body: Instr[]): Instr => ({ op: "loop", blockType: empty, body });
 const goOn: Instr = { op: "br", depth: 1 };
+const goRound: Instr = { op: "br", depth: 0 };
 const when = (then: Instr[], otherwise?: Instr[]): Instr => ({
   op: "if",
   blockType: empty,
@@ -37,7 +38,12 @@ function fixture(body: Instr[], imported = false) {
   const mod = createEmptyModule();
   mod.types.push({ kind: "func", params: [], results: [] }, { kind: "func", params: [i32], results: [i32] });
   mod.tags.push({ name: "error", typeIdx: 0 });
-  if (imported) mod.imports.push({ module: "host", name: "leaf", desc: { kind: "func", typeIdx: 0 } });
+  // Only an imported function takes a place in the numbering of functions.
+  if (imported)
+    mod.imports.push(
+      { module: "host", name: "flag", desc: { kind: "global", type: i32, mutable: false } },
+      { module: "host", name: "leaf", desc: { kind: "func", typeIdx: 0 } },
+    );
   else mod.functions.push({ name: "leaf", typeIdx: 0, locals: [], exported: false, body: [] });
   mod.functions.push({ name: "run", typeIdx: 1, locals: [], exported: true, body: [...body, literal(7)] });
   mod.exports.push({ name: "run", desc: { kind: "func", index: 1 } });
@@ -54,7 +60,7 @@ function hintsOf(binary: Uint8Array) {
   const [payload] = WebAssembly.Module.customSections(module, SECTION);
   if (!payload) return [];
   const bodies = [...emittedFunctionBodies(binary)];
-  const imported = WebAssembly.Module.imports(module).length;
+  const imported = WebAssembly.Module.imports(module).filter(({ kind }) => kind === "function").length;
   const bytes = [...new Uint8Array(payload)];
   const next = () => bytes.shift()!;
   return Array.from({ length: next() }, () => {
@@ -107,27 +113,21 @@ describe("#8977 static branch hints", () => {
 
   const word: Instr[] = [get, { op: "i64.extend_i32_u" }, { op: "i64.const", value: 3n }];
   it.each([
-    ["an i32 with the kind it expects", [get, literal(3), { op: "i32.eq" }], 1],
-    ["an i32 with a kind it does not expect", [get, literal(3), { op: "i32.ne" }], 0],
-    ["an i32 with the last kind of a range", [get, literal(3), { op: "i32.gt_u" }], 0],
-    ["a whole value with an exception", [...word, { op: "i64.eq" }], 0],
-    ["a whole value with the absence of an exception", [...word, { op: "i64.ne" }], 1],
-    ["a whole value with the end of the numbers", [...word, { op: "i64.lt_u" }], 1],
-    ["a reference with null", [{ op: "ref.null", typeIdx: 0 }, { op: "ref.is_null" }], 0],
-  ] satisfies [string, Instr[], number][])("knows the usual answer of a comparison of %s", (_, test, direction) => {
-    expect(directions([...test, when(work, work)])).toEqual([[1, direction]]);
-    // It outranks a call in one arm, not a trap or the body of a loop.
-    expect(directions([...test, when(call, work)])).toEqual([[1, direction]]);
-    expect(directions([...test, when(work, call)])).toEqual([[1, direction]]);
-    expect(directions([...test, when(trap, work)])).toEqual([[1, 0]]);
-    expect(directions([...test, when(work, trap)])).toEqual([[1, 1]]);
-    expect(directions([loop([...test, when([...call, goOn])])])).toEqual([[1, 1]]);
-  });
-
-  it("makes no guess for a comparison of two values", () => {
-    const binary = fixture([get, get, { op: "i32.eq" }, when(work, work)]);
-    expect(applyStaticBranchHints(binary).binary).toBe(binary);
-  });
+    ["a kind", [get, literal(3), { op: "i32.eq" }], 1],
+    ["a whole value", [...word, { op: "i64.eq" }], 0],
+    ["a small number", [...word, { op: "i64.lt_u" }], 1],
+  ] satisfies [string, Instr[], number][])(
+    "knows the usual answer of a comparison of %s with a constant",
+    (_, test, direction) => {
+      expect(directions([...test, when(work, work)])).toEqual([[1, direction]]);
+      // It outranks a call in one arm, not a trap or the body of a loop.
+      expect(directions([...test, when(call, work)])).toEqual([[1, direction]]);
+      expect(directions([...test, when(work, call)])).toEqual([[1, direction]]);
+      expect(directions([...test, when(trap, work)])).toEqual([[1, 0]]);
+      expect(directions([...test, when(work, trap)])).toEqual([[1, 1]]);
+      expect(directions([loop([...test, when([...call, goOn])])])).toEqual([[1, 1]]);
+    },
+  );
 
   it("expects a br_if to leave with the value it carries", () => {
     const found: Instr = { op: "block", blockType: { kind: "val", type: i32 }, body: [get, get] };
@@ -141,8 +141,15 @@ describe("#8977 static branch hints", () => {
 
   it.each([
     ["neither arm stops or calls", [get, when(work, work)]],
+    ["it compares two values", [get, get, { op: "i32.eq" }, when(work, work)]],
+    ["the comparison answers either way", [get, literal(3), { op: "i32.lt_s" }, when(work, work)]],
     ["both arms call", [get, when(call, call)]],
     ["both arms stop", [get, when(trap, raise)]],
+    // `unreachable` behind the end of a block that never goes on is no trap.
+    [
+      "an arm goes round a loop until it returns",
+      [get, when([loop([get, when([literal(7), { op: "return" }]), goRound]), ...trap], work)],
+    ],
     ["the branch is a br_if", [{ op: "block", blockType: empty, body: [get, { op: "br_if", depth: 0 }, ...call] }]],
   ] satisfies [string, Instr[]][])("makes no guess when %s", (_, body) => {
     const binary = fixture(body);
@@ -154,11 +161,19 @@ describe("#8977 static branch hints", () => {
     expect(directions([get, when([get, when(call)], work)])).toEqual([[1, 0, 0]]);
   });
 
+  it.each([
+    ["an if whose arms both stop", when(trap, raise)],
+    ["a block that stops", { op: "block", blockType: empty, body: trap }],
+  ] satisfies [string, Instr][])("sees the end of the function in %s with nothing behind it", (_, inner) => {
+    const flag = inner.op === "if" ? [get] : [];
+    expect(directions([get, when([...flag, inner, ...trap], work)])).toEqual([[1, 0]]);
+  });
+
   it("counts imported functions in the numbering of the section", () => {
     const { binary } = applyStaticBranchHints(fixture([get, when(call)], true));
     expect(hintsOf(binary)).toEqual([[1, 0]]);
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource), {
-      host: { leaf() {} },
+      host: { flag: 1, leaf() {} },
     });
     expect([0, 1].map(exports.run as (flag: number) => number)).toEqual([7, 7]);
   });

@@ -333,6 +333,12 @@ it("round-trips an opt-in profile without a training binary or executing the eva
     expect(unchanged.functions).toBe(0);
   }
 });
+it("trains on a module that already carries hints", () => {
+  const profile = recordBranchProfile(training.bytes, paired);
+  const hinted = applyWasmBranchProfile(training.bytes, profile);
+  expect(hinted.hints).toBeGreaterThan(0);
+  expect(recordBranchProfile(hinted.binary, paired)).toEqual(profile);
+});
 it("rejects malformed, duplicate or unsupported profiles before writing metadata", () => {
   const profile = recordBranchProfile(training.bytes, paired);
   const row = profile.functions[0]!;

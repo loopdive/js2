@@ -9,7 +9,7 @@
       "loadPolicy": "runtime-configurable",
       "defaultSpecifier": "binaryen",
       "reviewedSourceRevision": "ce17bdeb201e017ce593a5450b965e3a364293e2",
-      "contentHash": "aaf740155ce43c6d6f3661575914213553bedb87",
+      "contentHash": "ffa1092bbe33687c8c8ab61ab0c8e61c4db70624",
       "digestAlgorithm": "git-blob-sha1",
       "importer": "src/optimize.ts",
       "resolutionBase": "original-importer",
