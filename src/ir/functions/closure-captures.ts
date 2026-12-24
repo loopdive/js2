@@ -13,6 +13,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { classRecordName } from "../classes/class-record.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
+import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { asVal, irVal, irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy, type IrUnsupportedCode } from "../outcomes.js";
 import { bindInitializedCell, type EntryCell } from "./entry-lexical-cells.js";
@@ -109,6 +110,16 @@ export function bindSharedLocal(
   if (storage === undefined) return false;
   bindLocalAs(storage, name, firstValue(), cx, stringEncoding);
   return true;
+}
+
+/** (#9113) Whether nothing writes the binding `name` declares, so that a write of its text is another binding's. */
+export function onlyNamesakesWritten(name: ts.BindingName, { checker, resolver }: LaneContext): boolean {
+  return (
+    onPreparedDynamicLane(resolver) &&
+    checker !== undefined &&
+    ts.isIdentifier(name) &&
+    !preparedBindingRewritten(checker, name)
+  );
 }
 
 /** Bind `name` to its first `value`, in a new cell or as the value each closure copies. */
