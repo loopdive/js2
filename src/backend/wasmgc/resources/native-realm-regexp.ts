@@ -352,7 +352,7 @@ export function reserveNativeRealmRegExpMatch(
   const { layout, types } = flatten.stringPack;
   const text = types.find((type) => type.typeIndex === layout.nativeStrDataTypeIdx);
   if (!text) throw new Error("native RegExp matcher requires UTF-16 storage");
-  const vm = reserveNativeStaticRegExpVm(tx, key, text, words);
+  const vm = reserveNativeStaticRegExpVm(tx, key, text, words, literals.programs);
   const EXT = { kind: "externref" } as const;
   const I32 = { kind: "i32" } as const;
   const matchSignature = (result: ValType) => ({ params: [EXT, EXT, { kind: "f64" } as const], results: [result] });
