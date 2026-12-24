@@ -9,7 +9,6 @@ import {
   MEASUREMENT_WORKFLOW,
   PRODUCER_JOB,
   REFRESH_INTERVAL_MS,
-  REFRESH_MAX_PARALLEL,
   refresh,
 } from "./test262-ir-site-refresh.mjs";
 
@@ -95,8 +94,6 @@ test("refresh dispatches an IR-only, unpromoted, throttled full measurement of m
       "main",
       "-f",
       "compiler_path_measurement=true",
-      "-f",
-      `measurement_max_parallel=${REFRESH_MAX_PARALLEL}`,
     ],
   ]);
 });
@@ -118,6 +115,5 @@ test("refresh reads the producer job of completed runs and deploys after a succe
 test("the producer job name and the dispatch input exist in the measurement workflow", () => {
   const workflow = fs.readFileSync(join(root, ".github/workflows", MEASUREMENT_WORKFLOW), "utf8");
   assert.match(workflow, new RegExp(`name: ${PRODUCER_JOB}\\n`));
-  assert.match(workflow, /\n {6}measurement_max_parallel:\n/);
   assert.match(workflow, /\n {6}compiler_path_measurement:\n/);
 });

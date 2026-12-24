@@ -221,6 +221,8 @@ jobs:
       cancel-in-progress: false
     strategy:
       fail-fast: false
+      # (#8913) One of these runs follows every merge: leave the runners to the queue.
+      max-parallel: 8
       matrix:
         package: ${{ fromJSON(needs.resolve.outputs.fast_packages) }}
     runs-on: ubuntu-24.04

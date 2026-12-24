@@ -62,8 +62,9 @@ single cause in the IR result of `cbb0964c` for ES2022 (157 of 630 open files).
 
 ## Result (2026-12-24)
 
-- 267 test262 files on the IR path (all 188 with the helper, and every fourth of the others that call `Function`)
-  against the CI result of `cbb0964c`: 114 more pass, none is lost.
+- 259 test262 files on the IR path (all 188 with the helper, and every fourth of the others that call `Function`),
+  this branch with main `94ce923c9` against the CI result of `cbb0964c`: 156 more pass, none is lost. Some of them are
+  main's own progress since `cbb0964c`; before that merge the count was 114.
 - The main causes behind the rest of the 188: a block function in a loop body, and a function value that finds a
   `let` or `const` of a block around it before its declaration (PR 8532).
 - **Not verified by a run:** a replaced global `Function`. A write to that key of the global object aborts on main too

@@ -203,6 +203,7 @@ function methodNameSurvey(families: Set<RealmFamily>) {
       if (name === "split") families.add("array"); // (#8500) its answer
       if (accessesBigIntElement(name)) families.add("bigint");
       if (name === "getPrototypeOf") families.add("object"); // (#8523) its answer may be the root
+      if (name === "waitAsync") families.add("promise"); // (#8846) its answer's `value`
     },
   };
 }
