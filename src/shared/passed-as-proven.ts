@@ -1,0 +1,27 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#8968, #9065) What flows into the parameters and results `checker/declared-types.ts` declares. */
+import type { TypeOracle } from "../checker/oracle.js";
+import { ts } from "../ts-api.js";
+import { outermostParenthesized } from "./binding-writes.js";
+
+/** A type of `withDeclaredTypes`: it has no text. */
+const isProven = (type: ts.TypeNode | undefined): boolean => type !== undefined && type.pos === type.end;
+
+/**
+ * `argument` is what a call passes for a parameter `withDeclaredTypes` declared: the call converts it to that type,
+ * which the parameter cannot tell from the value itself.
+ */
+export function isPassedAsProven(value: ts.Expression, oracle: TypeOracle): boolean {
+  const argument = outermostParenthesized(value);
+  const call = argument.parent;
+  if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression)) return false;
+  const callee = oracle.aliasedValueDeclarationOf(call.expression);
+  if (!callee || !ts.isFunctionDeclaration(callee)) return false;
+  return isProven(callee.parameters[call.arguments.indexOf(argument)]?.type);
+}
+
+/** `value` is returned as a result `withDeclaredTypes` declared: the return converts it, as a call does its argument. */
+export function isReturnedAsProven(value: ts.Expression): boolean {
+  const { parent } = outermostParenthesized(value);
+  return ts.isReturnStatement(parent) && isProven(ts.findAncestor(parent, ts.isFunctionLike)?.type);
+}

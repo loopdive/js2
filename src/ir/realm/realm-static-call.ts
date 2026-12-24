@@ -36,9 +36,10 @@ import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { foldMathExtrema, mathExtremaOf, mathExtremaPlan } from "../../shared/contracts/math-extrema.js";
 import { MATH_RANDOM, mathParameters } from "../../shared/contracts/math-methods.js";
-import type {
-  NumberStringFunctionName,
-  RealmStringFunctionName,
+import {
+  isNumberStringFunctionName,
+  type NumberStringFunctionName,
+  type RealmStringFunctionName,
 } from "../../shared/contracts/realm-string-functions.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { NUMBER_OF_NUMERIC_HELPER } from "../program/dynamic-realm-calls.js";
@@ -298,7 +299,7 @@ export function realmMathPlan(
  * (#8826) `Number.parseInt(…)` or `Number.parseFloat(…)` off the unchanged global `Number`: the member is the global
  * function of its name (§21.1.2.12-13), so the call is that function's.
  */
-function numberStringFunctionCall(
+export function numberStringFunctionCall(
   call: ts.CallExpression,
   foldsBuiltinMember: (identifier: ts.Identifier) => boolean,
 ): NumberStringFunctionName | undefined {
@@ -307,7 +308,7 @@ function numberStringFunctionCall(
   if (callee.expression.text !== "Number" || ts.isOptionalChain(call) || call.arguments.some(ts.isSpreadElement))
     return undefined;
   const { text } = callee.name;
-  return (text === "parseInt" || text === "parseFloat") && foldsBuiltinMember(callee.expression) ? text : undefined;
+  return isNumberStringFunctionName(text) && foldsBuiltinMember(callee.expression) ? text : undefined;
 }
 
 /** A fold of a built-in's member that converts its own arguments and answers a number: `Math`'s, and `Number`'s two. */
