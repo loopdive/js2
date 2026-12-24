@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8635) The steps of the iterator protocol a program's iterations share. Each tests its method against the one of
+ * (#9122) The steps of the iterator protocol the for-of loops, patterns and spreads of a program share. Each tests its method against the one of
  * every kind of iterator the program holds, which is too long to write at every loop, spread and array pattern.
  *
  * - `open`: GetIterator (§7.4.4), whose answer is the vector « iterator, next », or the Number of the family whose
  *   indices are walked in place of an iterator (`FAMILY_CODES`, `dynamic-iterator-record.ts`).
  * - `step`: IteratorStep (§7.4.8), whose answer is the result object, or `undefined` where the iterator is done.
  * - `close`, `close_throw`: IteratorClose (§7.4.11) of a normal and of a throw completion.
+ * A `yield*` shares `open` and the closes. A `for await` (`dynamic-async-iterator-record.ts`) writes its own steps.
  */
 import { sharedFunctionFamily } from "./shared-function-family.js";
 

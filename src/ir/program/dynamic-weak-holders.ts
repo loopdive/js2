@@ -22,15 +22,18 @@ import { requireCallable, requireReceiverBrand } from "./dynamic-builtin-methods
 import { findEntry } from "./dynamic-collection-entries.js";
 import { canBeHeldWeakly, removeEntry } from "./dynamic-collections.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { operand, realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
+import {
+  operand,
+  realmCall,
+  requiresNew,
+  typeErrorAnswer,
+  undefinedAnswer,
+  type RealmConstruction,
+} from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
-
-const undefinedAnswer =
-  (b: ObjectStaticBuilders, instr: IrInstr): Arm =>
-  (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
 
 /** `whole` where `value` can be held weakly (§9.14), else the TypeError `message`, into `result`. */
 function requireWeakValue(

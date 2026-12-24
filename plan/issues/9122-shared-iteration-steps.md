@@ -34,11 +34,14 @@ without the library. #9023 gave each built-in one loop. The loops of the source 
 ## Implementation Plan
 
 - **Structure.** `dynamic-shared-iteration.ts` (new) names one family of shared functions, `open`, `step`, `close` and
-  `close_throw`, beside the ones for collections (#8979) and lists (#9009). The bodies are the code that stood at each site:
-  `dynamic-iterator-protocol.ts` has step and close, `dynamic-iterator-record.ts` has open.
+  `close_throw`, beside the ones for collections (#8979) and lists (#9009). `dynamic-shared-iteration-bodies.ts` (new) has their
+  bodies, which are the code that stood at each site. `dynamic-iterator-pair.ts` (new) has the pair of iterator and `next`, which
+  the helper objects of `Iterator.prototype` used alone before.
 - **Where.** `iteratorStep` and `closeIterator` choose, so every caller has it. A program with fewer than two built-in `next`
   methods keeps its code: there a step is as short as the call.
 - **Not in the loop of a built-in.** The program holds that loop once, and #9023 measured 11 to 16 % for a call in each step.
+- **Not where the kind is known.** Written out, the loop over a short array literal is an eighth faster (three million
+  `for (x of [1, 2])`: 366 to 385 ms, by the call 421 to 422 ms), for 3.5 KB more at the site.
 - `open` answers the pair of iterator and `next`, or a Number where the indices are walked in place of an iterator.
 
 **Correctness:** the observable steps and their order stay. **Quality:** one body per step. **Performance:** no loop of the
@@ -67,4 +70,12 @@ Base is the branch of PR 8892 (a0f996e427), machine quiet, 2026-12-24.
 | `[...set]` | 298, 299 | 282, 273 |
 
 The for-of over an Array is about 9 % slower in this program. Its loop over the indices is the same code; the function around it
-changed. The others are within 3 % or faster.
+changed. The others above are within 3 % or faster. The review measured two more: `yield*` over an Array and a Set takes a third
+of the time (1067 to 353 ms), and `const [a] = own iterator with a return method` is 12 to 20 % slower.
+
+**Limits**
+
+- A `yield*` shares `open` and the closes, but writes its `next`, `throw` and `return` itself: 12.9 KB a site instead of 42.4 KB.
+- A `for await` writes all its steps itself, about 112 KB a site in a program with every kind of iterator. Not changed here.
+- The abort text of a value the program holds no iterator for names the iteration, no longer the built-in: `iteration over a
+  string` instead of `array spread over a string`.

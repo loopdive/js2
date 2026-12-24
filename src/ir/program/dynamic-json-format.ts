@@ -12,7 +12,7 @@ import { INDEX, VALUE, indexLoop, readSlot, writeSlot } from "./dynamic-index-lo
 import { forEachEqual, literal, root, serialize, textOfKind, unwrapped } from "./dynamic-json-stringify.js";
 import type { Format } from "./dynamic-json-text.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { dataObject, operand, realmCall, wrapperKindChain } from "./dynamic-realm-calls.js";
+import { dataObject, operand, realmCall, undefinedAnswer, wrapperKindChain } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
@@ -21,13 +21,9 @@ import { positions } from "./string-positions.js";
 /** The longest gap (§25.5.2 steps 6 and 7). */
 const MAX_GAP = 10;
 
-const undefinedValue =
-  (b: ObjectStaticBuilders, instr: IrInstr): Arm =>
-  (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
-
 /** Step 4.b.ii.4 of the element `value` of a replacer list: the name it gives, or `undefined`. */
 function listedName(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
-  const none = undefinedValue(b, instr);
+  const none = undefinedAnswer(b, instr);
   const isText = (kind: CarrierKind) => kind === "string" || kind === "number";
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     if (isText(kind)) return textOfKind(b, instr, value, kind)(r);
@@ -66,7 +62,7 @@ const propertyList =
         ...listedName(b, instr, element, name),
         writeSlot(pending, name),
         readSlot(count, size),
-        ...undefinedValue(b, instr)(nothing),
+        ...undefinedAnswer(b, instr)(nothing),
         ...forEachEqual(b, instr, list, size, name, [writeSlot(pending, nothing)]),
         readSlot(pending, fresh, CARRIER),
         ...known.instrs,
@@ -86,7 +82,7 @@ const propertyList =
 function readReplacer(b: ObjectStaticBuilders, instr: IrInstr, argument: IrValueId) {
   const [replacer, names, array] = Array.from({ length: 3 }, b.fresh);
   const callable = b.callable(instr, argument);
-  const none = undefinedValue(b, instr);
+  const none = undefinedAnswer(b, instr);
   const list: Arm = (r) => [
     ...isArrayValue(b, instr, argument, array),
     b.branch(array, propertyList(b, instr, argument), none, r, CARRIER),

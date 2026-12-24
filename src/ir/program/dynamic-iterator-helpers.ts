@@ -26,7 +26,7 @@ import {
   type IteratorRecord,
 } from "./dynamic-iterator-protocol.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { operand, passedArgument, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
+import { operand, passedArgument, typeErrorAnswer, undefinedAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, booleanConst, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { joinElement, separatorText } from "./joined-text.js";
@@ -95,10 +95,6 @@ const answers =
     const flag = b.fresh();
     return [booleanConst(value, flag), b.intrinsic(instr, "js.boolean.box", [flag], r)];
   };
-const undefinedAnswer =
-  (b: ObjectStaticBuilders, instr: IrInstr): Arm =>
-  (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
-
 const WHETHER_FOUND: SearchAnswer = { found: answers(true), missed: answers(false) };
 
 /** `includes`: a value SameValueZero to the argument, after the first `skippedElements`, which are not converted. */
