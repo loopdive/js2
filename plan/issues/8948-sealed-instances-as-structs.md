@@ -1,7 +1,8 @@
 ---
 id: 8948
 title: "Instances of sealed constructors are structs with typed fields"
-status: in-progress
+status: done
+completed: 2026-12-24
 created: 2026-12-24
 updated: 2026-12-24
 priority: high
@@ -82,3 +83,49 @@ and of which type (`sealedLayouts`).
 | a getter or setter on a prototype, a prototype that is no object | it runs on the instance |
 | an instance that is a prototype | the chain goes on in ordinary objects |
 | a class, or a function that a helper makes once per call | not lowered yet, or one body for several structs |
+
+## Result (2026-12-24, base d85e64513b)
+
+CPU time of one run in µs, minimum / median, main and this branch alternating in Node 22 on a shared box under load
+(richards and deltablue 4 rounds, the others 2). "O4" is after `wasm-opt -O4`.
+
+| Program | Constructors with a struct | main | structs | main O4 | structs O4 |
+| --- | --- | --- | --- | --- | --- |
+| richards | 9 of 9 | 1308 / 1347 | 769 / 785 | 1158 / 1220 | 715 / 733 |
+| deltablue | all but `Inheriter` (11) | 2247 / 3799 | 1834 / 1931 | 2360 / 2502 | 1855 / 2014 |
+| crypto | 9 of 9 | 183417 / 203712 | 182383 / 217051 | 180401 / 190353 | 184988 / 236738 |
+| splay | 4 of 4 | 1777 / 7513 | 1675 / 2160 | 1583 / 2702 | 1342 / 2536 |
+| raytrace | 2 (`Benchmark`, `BenchmarkSuite`) | 52156 / 58920 | 53072 / 83663 | 47998 / 51456 | 48120 / 80009 |
+
+- Only richards (minimum -41 %, O4 -38 %) and deltablue (-18 %, O4 -21 %) are clear gains. The medians of crypto, splay
+  and raytrace scatter too much for a statement; their minima are level but for splay.
+- Each program passes its own check of the result.
+- The 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes. One of them spells `new` and none gets a
+  struct, so this shows only that programs without a sealed constructor do not change.
+- Acorn compiles to the same bytes as on main; its 23 syntax trees match.
+- The analysis costs compile time in every program of one file that spells `new`: 0.1 to 0.9 s for the five programs,
+  6 s for earley-boyer, 18 s for box2d and 30 s for typescript, the last two with 2 and 0 structs in return.
+
+### Not done
+
+- raytrace: `Class.create` makes every constructor from one function text, which would need a body per struct.
+- Classes; programs of several files or with an `import`.
+- An integer field is an `f64`; a field of a number or nothing, or of several constructors, is dynamic.
+- An array sorted with a comparator, `Map` and `Set`, a thrown instance and an instance read from `next().value` open
+  their constructor.
+- An instance made without a `new` that the facts list, as by `array.constructor = P`, ends the program at its first
+  access.
+- Method calls still go through `__call_fn_method_N` and box their arguments.
+
+## Next: direct calls with typed parameters, `this` and results
+
+- **Facts.** `SealedFacts`: a signature per function, from `flow.functions.activation(fn)` over all contexts, and the
+  target of a call from `sealedLayouts(…).target(call)`. A receiver may still be null, so it is tested first.
+- **Signatures.** `prepareSourceDirectCalls`, `callable-bindings.ts`, `program-source-signatures.ts`: `this`, parameters
+  and results as `class`, nullable reference, `f64`, Boolean or string. `prepareIrProgramAbiEntries` and
+  `physicalSignature` accept them; `sealedClasses` also counts the classes that only a signature names.
+- **Bodies.** `lowerFunctionAstToIr` binds typed parameters, `this` and returns; `proveUnboxedNumberLocal` and the locals
+  keep the type; `receivesObject` and `lowerUnitOnce` choose the typed body.
+- **Sites.** `lowerDynamicMemberCall`, `nativeClosureCall`, `callFunctionObject` and `lowerDynamicConstruct` call the
+  typed body. `provenInstance`, `fromSlot`, `intoSlot` and `valueType` pass a typed instance on without a cast.
+- **Entry.** The function value keeps its dynamic entry, which casts once and calls the typed body.

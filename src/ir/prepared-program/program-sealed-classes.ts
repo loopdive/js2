@@ -9,13 +9,19 @@ import type { PhysicalModuleReservations } from "../../wasm/physical/module-rese
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
 import type { TypeDef } from "../../wasm/model/module-records.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
-import type { IrFunction } from "../core/nodes.js";
+import { forEachInstrDeep, type IrBlock } from "../core/nodes.js";
 import type { IrClassShape, IrType } from "../core/types.js";
-import { forEachPreparedIrInstruction } from "../runtime/prepared-instructions.js";
+import type { PreparedIrFunction } from "../runtime/contracts/prepared.js";
 
-/** Each class the bodies name, a parent before its children, with the first body that names it. */
+const asyncBodies = (fn: PreparedIrFunction): readonly Pick<IrBlock, "instrs">[] =>
+  (fn.asyncRuntime?.states ?? fn.asyncPlan?.states ?? []).map(({ body }) => ({ instrs: body }));
+
+/**
+ * Each class the bodies name, a parent before its children, with the first body that names it. Asked of the draft too,
+ * where a function with an async plan has no runtime states yet.
+ */
 export function sealedClasses(
-  functions: readonly IrFunction[],
+  functions: readonly PreparedIrFunction[],
 ): readonly { readonly shape: IrClassShape; readonly ownerUnitId: IrUnitId }[] {
   const found = new Map<IrClassId, { shape: IrClassShape; ownerUnitId: IrUnitId }>();
   const add = (shape: IrClassShape, ownerUnitId: IrUnitId): void => {
@@ -24,10 +30,12 @@ export function sealedClasses(
     found.set(shape.classId, { shape, ownerUnitId });
   };
   for (const fn of functions)
-    forEachPreparedIrInstruction(fn, (instr) => {
-      if (instr.kind === "class.instanceof") add(instr.targetShape, fn.unitId);
-      else if (instr.resultType?.kind === "class") add(instr.resultType.shape, fn.unitId);
-    });
+    for (const { instrs } of [...fn.blocks, ...asyncBodies(fn)])
+      for (const root of instrs)
+        forEachInstrDeep(root, (instr) => {
+          if (instr.kind === "class.instanceof") add(instr.targetShape, fn.unitId);
+          else if (instr.resultType?.kind === "class") add(instr.resultType.shape, fn.unitId);
+        });
   return [...found.values()];
 }
 

@@ -295,6 +295,25 @@ describe("#8948 instances of sealed constructors", { timeout: 120_000 }, () => {
     );
   });
 
+  it("keeps instances across a yield and an await", async () => {
+    await check(
+      `${POINT}
+function* pair() { yield new P(1, 2); yield new P(5, 3); }
+function P2(v) { this.v = v; }
+P2.prototype.down = function* () { while (this.v > 0) yield this.v--; };
+var later = "";
+async function grow(p) { p.x += await 5; later = "late"; return p.x; }
+function test() {
+  var s = "", p = new P2(3), q = new P(1, 2);
+  for (var each of pair()) s += each.x;
+  for (var k of p.down()) s += k;
+  grow(q);
+  return s + p.v + q.x + later;
+}`,
+      ["P", "P2"],
+    );
+  });
+
   it("ends the program where a receiver is not what the analysis says", async () => {
     structs.areOn = true;
     structs.lies = true;
