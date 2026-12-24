@@ -109,7 +109,8 @@ var out = String(indexed(list));`;
         "__member_set_ignore",
       ]);
       expect(await accessesOf(source, "strict")).toEqual(["__member_set_throw"]);
-      expect(await accessesOf(source, "indexed")).toEqual([]);
+      // (#8954) What is no element of an ordinary object.
+      expect(await accessesOf(source, "indexed")).toEqual(["__member_get"]);
     },
     SLOW,
   );

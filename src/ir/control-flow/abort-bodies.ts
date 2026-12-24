@@ -11,7 +11,10 @@
 // identity, the constructor bit, its strictness), so a program that creates, stores, passes, compares or `typeof`s it
 // sees JavaScript's answer.
 //
-// Who owns a refusal (one rule, `ordinaryOwner`): the innermost function expression or script-level function
+// (#9021) `AbortBodies` is also the retry record of the policy `"throw"` (`unsupported-throws.ts`), whose smaller owners
+// throw an Error. A refusal keeps the node it was raised at, and each policy finds its owner from there (`ownerOf`).
+//
+// Who owns a refusal here (one rule, `ordinaryOwner`): the innermost function expression or script-level function
 // declaration around the refused construct. A refusal inside an arrow, a method, an accessor or a nested declaration
 // belongs to the function around it: those are lowered with their enclosing function, and aborting the enclosing
 // function never runs them either. A refusal with no such owner (top-level code) stays the program's. (#7874) A
@@ -22,6 +25,8 @@
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrFunction } from "../nodes.js";
+import { emitThrowNativeError } from "../realm/throw-reference-error.js";
+import type { AbortAnswer } from "../program/dynamic-value-chains.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import type { IrUnitId } from "../identity.js";
@@ -45,6 +50,17 @@ export interface AbortBodyRow {
 export interface AbortSiteRow {
   readonly name: string;
   readonly detail: string;
+  /** The source function's place, where the policy reports places (`unsupported-throws.ts`). */
+  readonly place?: SourcePlace;
+}
+
+/** A place in the source; a whole file has no line. */
+export interface SourcePlace {
+  readonly file: string;
+  readonly line?: number;
+  readonly column?: number;
+  /** The function around it, where it has a name. */
+  readonly function?: string;
 }
 
 /** The function that owns a refusal raised at `node` (see the header), if any. */
@@ -56,21 +72,19 @@ function ordinaryOwner(node: ts.Node): OrdinaryFunction | undefined {
   return undefined;
 }
 
-const owners = new WeakMap<IrUnsupportedError, OrdinaryFunction>();
+/** Where each refusal was raised: the innermost node that was being lowered or legalized. */
+const origins = new WeakMap<IrUnsupportedError, ts.Node>();
 
 /**
- * `error` with an owner: the one of `node` (raised while lowering or legalizing it), unless a function inside `node`
- * already owns it. Anything but a named refusal passes through untouched: an invariant is never absorbed.
+ * `error` with its origin `node` (raised while lowering or legalizing it), unless a node inside `node` is it already.
+ * Anything but a named refusal passes through untouched: an invariant is never absorbed.
  */
 export function ownRefusal(error: unknown, node: ts.Node | undefined): unknown {
-  if (error instanceof IrUnsupportedError && node !== undefined && !owners.has(error)) {
-    const owner = ordinaryOwner(node);
-    if (owner) owners.set(error, owner);
-  }
+  if (error instanceof IrUnsupportedError && node !== undefined && !origins.has(error)) origins.set(error, node);
   return error;
 }
 
-/** `lower()`, whose named refusal `node` owns (see {@link ownRefusal}). */
+/** `lower()`, whose named refusals originate in `node` (see {@link ownRefusal}). */
 export function owningRefusals<T>(node: ts.Node, lower: () => T): T {
   try {
     return lower();
@@ -79,9 +93,14 @@ export function owningRefusals<T>(node: ts.Node, lower: () => T): T {
   }
 }
 
-/** `builder`'s function (its parameters already added) with the abort as its whole body. */
-export function abortBody(builder: IrFunctionBuilder, closureSubtype?: IrFunction["closureSubtype"]): IrFunction {
+/** `builder`'s function (its parameters already added) with the abort, or the throw of `message`, as its whole body. */
+export function abortBody(
+  builder: IrFunctionBuilder,
+  message: string | undefined,
+  closureSubtype?: IrFunction["closureSubtype"],
+): IrFunction {
   builder.openBlock();
+  if (message !== undefined) emitThrowNativeError(builder, "Error", message);
   builder.terminate({ kind: "unreachable" });
   return builder.finish(closureSubtype);
 }
@@ -92,15 +111,33 @@ export function abortBody(builder: IrFunctionBuilder, closureSubtype?: IrFunctio
  * only a build with this record emits). The caller that switches it on reads both after the compile.
  */
 export class AbortBodies {
-  readonly #refusals = new Map<OrdinaryFunction, IrUnsupportedError>();
-  readonly #rows = new Map<OrdinaryFunction, AbortBodyRow>();
+  /** (#9021) Whether what was refused throws an Error instead, so the realm holds the Error family. */
+  readonly throwsErrors: boolean = false;
+  protected readonly refusals = new Map<ts.Node, IrUnsupportedError>();
+  readonly #rows = new Map<ts.Node, AbortBodyRow>();
   readonly #sites: AbortSiteRow[] = [];
   /** (#7732) The ids of the program's shared sites, by reason. */
   readonly #shared = new Map<string, number>();
 
-  /** `node` gets the abort body. */
+  /** `node` was refused: it gets the abort body. */
   has(node: ts.Node): boolean {
-    return this.#refusals.has(ts.getOriginalNode(node) as OrdinaryFunction);
+    return this.refusals.size > 0 && this.refusals.has(ts.getOriginalNode(node));
+  }
+
+  /** What entering the refused `node` throws; undefined where it aborts (see `unsupported-throws.ts`). */
+  messageOf(_node: ts.Node): string | undefined {
+    return undefined;
+  }
+
+  /** The node that takes a refusal raised at `origin`, in the unit declared by `unitDeclaration`, if any does. */
+  protected ownerOf(origin: ts.Node | undefined, unitDeclaration: ts.Node | undefined): ts.Node | undefined {
+    const owner = (origin && ordinaryOwner(origin)) ?? (unitDeclaration && ordinaryOwner(unitDeclaration));
+    return owner && !this.refusals.has(owner) ? owner : undefined;
+  }
+
+  /** `owner` takes `error`. */
+  protected refuse(owner: ts.Node, error: IrUnsupportedError): void {
+    this.refusals.set(owner, error);
   }
 
   /**
@@ -118,9 +155,9 @@ export class AbortBodies {
         return lower();
       } catch (error) {
         if (!(error instanceof IrUnsupportedError)) throw error;
-        const owner = owners.get(error) ?? (unitDeclaration && ordinaryOwner(unitDeclaration));
-        if (owner === undefined || this.#refusals.has(owner)) throw error;
-        this.#refusals.set(owner, error);
+        const owner = this.ownerOf(origins.get(error), unitDeclaration);
+        if (owner === undefined) throw error;
+        this.refuse(owner, error);
         allocations.truncate(mark);
         this.#sites.length = sites;
         for (const [reason, id] of this.#shared) if (id >= sites) this.#shared.delete(reason);
@@ -131,8 +168,8 @@ export class AbortBodies {
   /** Name the rows of a unit's lowered `functions` that got the abort body. */
   report(functions: readonly IrFunction[], sourceOf: (unit: IrUnitId) => ts.Node | undefined): void {
     for (const fn of functions) {
-      const node = sourceOf(fn.unitId) as OrdinaryFunction | undefined;
-      const refusal = node && this.#refusals.get(node);
+      const node = sourceOf(fn.unitId);
+      const refusal = node && this.refusals.get(node);
       if (!node || !refusal) continue;
       const source = node.getSourceFile();
       const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
@@ -151,11 +188,20 @@ export class AbortBodies {
    * (#7486) The id of a new run-time abort site in `fn` with `reason`, or (#7732) where `shared`, the program's one site
    * with `reason` (named by the function that minted it): an abort every site of an operation kind takes alike.
    */
-  site(fn: IrFunction, reason: string, shared = false): number {
+  site(fn: IrFunction, reason: string, shared = false, source?: ts.Node): AbortAnswer {
     const known = shared ? this.#shared.get(reason) : undefined;
-    if (known !== undefined) return known;
-    const id = this.#sites.push({ name: fn.name, detail: reason }) - 1;
+    const id = known ?? this.#sites.push(this.siteRow(fn, reason, shared ? undefined : source)) - 1;
     if (shared) this.#shared.set(reason, id);
+    return this.answerAt(id, this.#sites[id]!);
+  }
+
+  /** The row of a new site in `fn`, whose body is written in `source`. */
+  protected siteRow(fn: IrFunction, reason: string, _source: ts.Node | undefined): AbortSiteRow {
+    return { name: fn.name, detail: reason };
+  }
+
+  /** What the site `id`, whose row is `_row`, does. */
+  protected answerAt(id: number, _row: AbortSiteRow): AbortAnswer {
     return id;
   }
 
