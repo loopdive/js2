@@ -146,7 +146,7 @@ export interface InternalMethod {
 }
 
 /** `linked` of the prototype of `proxy` where it is an object with a link (`prototype-chain-links.ts`), else `unlinked`. */
-function byLink(
+export function byLink(
   b: ObjectStaticBuilders,
   proxy: IrValueId,
   linked: (prototype: IrValueId) => Arm,

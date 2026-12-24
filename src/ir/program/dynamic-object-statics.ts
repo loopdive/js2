@@ -25,7 +25,7 @@ import {
 import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
 import { withProxies } from "./proxy-dispatch.js";
 import { proxyIntegrity } from "./proxy-integrity.js";
-import { proxyDescriptor, proxyKeyList } from "./proxy-key-lists.js";
+import { proxyDescriptor, proxyKeyList, proxyOwnsProperty } from "./proxy-key-lists.js";
 import { ownKeyListOf, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import { NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
@@ -58,8 +58,7 @@ import { unnamedAccessError } from "./dynamic-property-errors.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
 import { preventExtensionsOf } from "./dynamic-typed-array-resize.js";
 import { linkedObject, linksByProxy } from "./prototype-chain-links.js";
-import { ownsKeyOfKind } from "./proxy-key-lists.js";
-import { ownKeyList, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
+import { ownKeyList, ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
 import {
   computedMemberAccess,
   constantArgumentOf,
@@ -423,6 +422,7 @@ const PROXY_ANSWERS = [
   "getOwnPropertyNames",
   "getOwnPropertySymbols",
   "keys",
+  "hasOwn",
   "freeze",
   "seal",
 ] as const satisfies readonly NativeObjectStatic[];
@@ -480,6 +480,15 @@ function proxyStatic(
     case "freeze":
     case "seal":
       return (r) => [...prevented(r), ...proxyIntegrity(b, instr, proxies, proxy, name === "freeze")];
+    case "hasOwn":
+      return (r) => {
+        const [operand] = operands as readonly [IrValueId];
+        const key = b.fresh();
+        return [
+          ...toPropertyKey(b, instr, operand, key),
+          ...proxyOwnsProperty(b, instr, proxies, proxy, key, false)(r),
+        ];
+      };
     case "getOwnPropertyDescriptor":
       return (r) => {
         // The arguments are padded to the static's `length`, 2.
@@ -696,7 +705,7 @@ function ordinaryObjectStatic(
       );
     case "hasOwn":
       // §20.1.2.13: ToObject(O) throws for `undefined` and `null` before ToPropertyKey(P) converts the key.
-      return b.answeringProxies.splitKinds(
+      return b.splitKinds(
         instr,
         first,
         nullish,
@@ -705,7 +714,7 @@ function ordinaryObjectStatic(
           withKey(second, (key) => {
             const known = constantArgumentOf(b.definitions, second);
             const query = { object: first, key, known, enumerable: false };
-            return b.answeringProxies.kindChain(instr, first, r, ownsKeyOfKind(b, instr, query), kinds, CARRIER);
+            return b.kindChain(instr, first, r, ownPropertyOfKind(b, instr, b.program, query), kinds, CARRIER);
           }),
         result,
         CARRIER,

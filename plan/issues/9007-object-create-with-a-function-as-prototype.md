@@ -69,7 +69,8 @@ function it writes the abort, because a function is not an ordinary object and t
 - `new F` with a function or a proxy as `F.prototype` makes one, too. Before, both stopped the program.
 - `instanceof`, `isPrototypeOf` and `Function.prototype[Symbol.hasInstance]` share one walk (`inheritsFrom`), which asks a
   proxy's [[GetPrototypeOf]]. `isPrototypeOf` had its own copy, now gone.
-- `hasOwnProperty`, `propertyIsEnumerable` and `Object.hasOwn` ask a proxy's [[GetOwnProperty]].
+- `hasOwnProperty`, `propertyIsEnumerable` and `Object.hasOwn` ask a proxy's [[GetOwnProperty]] since #9086, an heir of a
+  function's too.
 - The linked object needs the proxy carrier. A program gets it where its source gives a function as a prototype
   (`src/ir/objects/function-prototypes.ts`): by a function's name or expression, `Function(…)`, `Function.prototype`, or a
   call of `getPrototypeOf`; and where it reads `Object.create` as a value and names `getPrototypeOf`, as esbuild's
