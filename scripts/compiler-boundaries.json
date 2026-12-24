@@ -15183,6 +15183,22 @@
       "nextBoundary": "Move eval declaration and global-receiver proofs into the frontend with prepared Script admission."
     },
     {
+      "path": "src/ir/eval/eval-call-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/ir/dynamic/unsupported-value.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
       "path": "src/ir/eval/isolated-activation-eval.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
