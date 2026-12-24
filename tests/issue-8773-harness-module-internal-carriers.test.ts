@@ -71,7 +71,7 @@ it("keeps the rule for any other export with a reference", () => {
       typeIdx: 0,
       exported: true,
       locals: [],
-      body: [{ op: "local.get", index: 0 }, { op: "any.convert_extern" }, { op: "ref.is_null" }],
+      body: [{ op: "local.get", index: 0 }, { op: "value.to_object" }, { op: "object.is_null" }],
     });
     module.exports.push({ name, desc: { kind: "func", index } });
   }
