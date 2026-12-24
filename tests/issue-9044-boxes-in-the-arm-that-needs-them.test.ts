@@ -61,12 +61,24 @@ function functionOf(instrs: IrInstr[], result: number = OTHER): IrFunction {
   };
 }
 
+const fail = (): IrInstr => ({ kind: "throw", value: OTHER, result: null, resultType: null }) as IrInstr;
+
 const MOVED: readonly (readonly [string, IrInstr[], IrInstr[], number?])[] = [
   ["the else arm", [box(), branch([], [read(BOX, 4)])], [branch([], [box(), read(BOX, 4)])]],
   [
     "the deepest arm with all uses",
     [box(), branch([branch([read(BOX, 4), read(BOX, 5)])])],
     [branch([branch([box(), read(BOX, 4), read(BOX, 5)])])],
+  ],
+  [
+    "the arm around a test whose other side throws",
+    [box(), branch([branch([read(BOX, 4)], [fail()])])],
+    [branch([box(), branch([read(BOX, 4)], [fail()])])],
+  ],
+  [
+    "an arm beside it, inside one whose other side throws",
+    [branch([box(), branch([read(BOX, 4)])], [fail()])],
+    [branch([branch([box(), read(BOX, 4)])], [fail()])],
   ],
   [
     "the arm around two arms that use it",
@@ -101,6 +113,8 @@ const KEPT: readonly (readonly [string, IrInstr[], number?])[] = [
   ["it is used beside the arm", [box(), branch([read(BOX, 4)]), read(BOX, 5)]],
   ["the function returns it", [box(), branch([read(BOX, 4)])], BOX],
   ["a loop would make it again", [box(), loop([branch([read(BOX, 4)])])]],
+  ["the other side throws", [box(), branch([read(BOX, 4)], [fail()])]],
+  ["it stands where it is used, and the other side throws", [branch([box(), read(BOX, 4)], [fail()])]],
 ];
 
 describe("#9044 where the box of a number goes", () => {

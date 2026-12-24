@@ -94,11 +94,21 @@ function locate(ops: readonly IrInstr[], place: Place, boxes: ReadonlyMap<IrValu
   }
 }
 
+/** `target`, or the first place above it, up to `home`, that some run of `home` passes by without a throw. */
+function sparing(target: Place | undefined, home: Place | undefined): Place | undefined {
+  while (target !== home && target?.arm) {
+    const { of, side } = target.arm;
+    if (!of[side === "then" ? "else" : "then"].some(({ kind }) => kind === "throw")) break;
+    target = target.parent;
+  }
+  return target;
+}
+
 /**
  * (#9044) Moves the box of a number into the arm of an `if` that has all its uses. An access `a[i]` takes `i` as a number
  * where `a` is an object with elements, and as a value only on its general path: the frequent path then makes no box.
  * A box reads nothing but its operand, so it can move, and no path makes more of them than before: one that both arms
- * use stays in front of them, and none enters a loop.
+ * use stays in front of them, and none enters a loop. An arm whose other side throws gets none: that saves nothing.
  */
 export function sinkBoxedNumbers(fn: IrFunction): IrFunction {
   if (fn.asyncPlan) return fn;
@@ -107,7 +117,8 @@ export function sinkBoxedNumbers(fn: IrFunction): IrFunction {
   for (const { instrs } of fn.blocks) locate(instrs, { depth: 0 }, boxes);
   const leaving = new Set<IrInstr>();
   const arriving = new Map<If, Record<Side, IrInstr[]>>();
-  for (const { instr, home, target, usesLeft } of boxes.values()) {
+  for (const { instr, home, target: deepest, usesLeft } of boxes.values()) {
+    const target = sparing(deepest, home);
     if (usesLeft > 0 || !target?.arm || target === home) continue;
     const { of, side } = target.arm;
     if (!arriving.has(of)) arriving.set(of, { then: [], else: [] });
