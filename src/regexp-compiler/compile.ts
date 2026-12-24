@@ -125,14 +125,18 @@ class Emitter {
   /**
    * Emit a `CLEAR` at a quantifier-iteration head that resets the body's
    * capture-group slots to -1 (§22.2.2.3.1 RepeatMatcher, #1960). No-op when the
-   * body has no capture groups. The slot range is `[2*lo, 2*hi+1]` for the
-   * group-index span `[lo, hi]`. Lookbehind bodies (reversed) store group spans
+   * body has no capture groups. The body's groups are numbered consecutively,
+   * so the slot range is `[2*lo, 2*hi+1]` for its first and last. Lookbehind bodies (reversed) store group spans
    * the same way, so the same range applies.
    */
   private emitClearForBody(body: ReNode): void {
-    const span = captureSpan(body);
-    if (span === null) return;
-    this.emit(ReOp.CLEAR, 2 * span[0], 2 * span[1] + 1);
+    const groups = captureGroups(body);
+    if (groups.length === 0) return;
+    this.emit(ReOp.CLEAR, 2 * groups[0]!.capIndex, 2 * groups[groups.length - 1]!.capIndex + 1);
+    // A repeated name's alias lies past the numbered groups, beside those of names the body may not hold.
+    for (const alias of new Set(groups.flatMap((group) => group.alias ?? []))) {
+      this.emit(ReOp.CLEAR, 2 * alias, 2 * alias + 1);
+    }
   }
 
   /** Add a class to the class table, return its start offset. */
@@ -431,21 +435,9 @@ class Emitter {
         this.compileNode({ kind: "star", node: node.node, greedy: node.greedy });
         return;
       }
-      case "opt": {
-        // SPLIT body,exit ; body ; exit:   (greedy: body first)
-        const split = this.emit(ReOp.SPLIT, 0, 0);
-        const bodyStart = this.here();
-        this.compileNode(node.node);
-        const exit = this.here();
-        if (node.greedy) {
-          this.patchA(split, bodyStart);
-          this.patchB(split, exit);
-        } else {
-          this.patchA(split, exit);
-          this.patchB(split, bodyStart);
-        }
+      case "opt":
+        this.compileOptional(node.node, node.greedy, 1, false);
         return;
-      }
       case "repeat": {
         this.compileRepeat(node);
         return;
@@ -457,13 +449,37 @@ class Emitter {
         }
         // In a reversed (lookbehind) sub-program sp moves right-to-left, so
         // the END slot is recorded first — capture spans stay [left, right].
-        const first = this.reversed ? 2 * node.capIndex + 1 : 2 * node.capIndex;
-        const second = this.reversed ? 2 * node.capIndex : 2 * node.capIndex + 1;
-        this.emit(ReOp.SAVE, first);
+        const written = node.alias === undefined ? [node.capIndex] : [node.capIndex, node.alias];
+        const [first, second] = this.reversed ? [1, 0] : [0, 1];
+        for (const group of written) this.emit(ReOp.SAVE, 2 * group + first);
         this.compileNode(node.node);
-        this.emit(ReOp.SAVE, second);
+        for (const group of written) this.emit(ReOp.SAVE, 2 * group + second);
         return;
       }
+    }
+  }
+
+  /**
+   * `count` optional iterations of `body`, each `SAVE? sp ; SPLIT body,exit ; CLEAR? ; body ; PROGRESS?` (greedy: body
+   * first). (#8847) Every exit is the end of them all, since an iteration that is not taken ends the loop. RepeatMatcher
+   * step 2.b fails an optional iteration that consumed nothing, so the body tries its next alternative. `follows`: an
+   * iteration came before the first of these; one that follows another clears the body's captures (step 4).
+   */
+  private compileOptional(body: ReNode, greedy: boolean, count: number, follows: boolean): void {
+    const nullable = canMatchEmpty(body);
+    const splits: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const guard = nullable ? this.allocScratch() : -1;
+      if (guard >= 0) this.emit(ReOp.SAVE, guard);
+      splits.push(this.emit(ReOp.SPLIT, this.here() + 1, this.here() + 1));
+      if (follows || i > 0) this.emitClearForBody(body);
+      this.compileNode(body);
+      if (guard >= 0) this.emit(ReOp.PROGRESS, guard);
+    }
+    const exit = this.here();
+    for (const split of splits) {
+      if (greedy) this.patchB(split, exit);
+      else this.patchA(split, exit);
     }
   }
 
@@ -474,16 +490,17 @@ class Emitter {
     if (min > MAX_REPEAT_EXPANSION || (max !== -1 && max > MAX_REPEAT_EXPANSION)) {
       throw new RepeatTooLargeError(`{${min},${max === -1 ? "" : max}} exceeds expansion cap`);
     }
-    // Mandatory copies: node repeated `min` times.
-    for (let i = 0; i < min; i++) this.compileNode(node.node);
+    // Mandatory copies: node repeated `min` times, each after the first with the captures cleared (#8847).
+    for (let i = 0; i < min; i++) {
+      if (i > 0) this.emitClearForBody(node.node);
+      this.compileNode(node.node);
+    }
     if (max === -1) {
       // `{min,}` → after the mandatory copies, a greedy/lazy star.
       this.compileNode({ kind: "star", node: node.node, greedy });
     } else {
       // `{min,max}` → (max-min) optional copies.
-      for (let i = min; i < max; i++) {
-        this.compileNode({ kind: "opt", node: node.node, greedy });
-      }
+      this.compileOptional(node.node, greedy, max - min, min > 0);
     }
   }
 
@@ -562,47 +579,32 @@ export function canMatchEmpty(node: ReNode): boolean {
   }
 }
 
+type CaptureGroup = ReNode & { kind: "group" };
+
 /**
- * Capture-group index span of a subtree (#1960): `[min, max]` of every group's
- * `capIndex` reachable inside `node`, or null when it contains no captures.
- * Used to emit a `CLEAR` at each quantifier-iteration head so stale captures
- * from an earlier iteration don't leak (§22.2.2.3.1 RepeatMatcher). Lookaround
- * bodies are NOT descended into — their captures live in separate sub-programs
- * governed by the lookaround's own atomic attempt, not the outer loop.
+ * The capture groups of a subtree in ascending order (#1960), for the `CLEAR` at a quantifier-iteration head that
+ * keeps an earlier iteration's captures from leaking (§22.2.2.3.1 RepeatMatcher). (#8847) A lookaround's groups are
+ * among them: its body is a sub-program of its own, but what it captured stays set until an iteration clears it.
  */
-export function captureSpan(node: ReNode): [number, number] | null {
-  let lo = Infinity;
-  let hi = -Infinity;
-  const visit = (n: ReNode): void => {
-    switch (n.kind) {
-      case "group":
-        if (n.capIndex >= 0) {
-          if (n.capIndex < lo) lo = n.capIndex;
-          if (n.capIndex > hi) hi = n.capIndex;
-        }
-        visit(n.node);
-        return;
-      case "concat":
-        for (const p of n.parts) visit(p);
-        return;
-      case "alt":
-        for (const o of n.options) visit(o);
-        return;
-      case "star":
-      case "plus":
-      case "opt":
-      case "modGroup":
-      case "repeat":
-        visit(n.node);
-        return;
-      // lookaround: separate sub-program — do not descend.
-      // char/any/udot/class/cpclass/bol/eol/wordBoundary/backref define no groups.
-      default:
-        return;
-    }
-  };
-  visit(node);
-  return hi >= lo ? [lo, hi] : null;
+export function captureGroups(node: ReNode): CaptureGroup[] {
+  switch (node.kind) {
+    case "group":
+      return [...(node.capIndex >= 0 ? [node] : []), ...captureGroups(node.node)];
+    case "concat":
+      return node.parts.flatMap(captureGroups).sort((left, right) => left.capIndex - right.capIndex);
+    case "alt":
+      return node.options.flatMap(captureGroups);
+    case "star":
+    case "plus":
+    case "opt":
+    case "modGroup":
+    case "repeat":
+    case "lookaround":
+      return captureGroups(node.node);
+    // char/any/udot/class/cpclass/bol/eol/wordBoundary/backref define no groups.
+    default:
+      return [];
+  }
 }
 
 /** Thrown when `{n,m}` expansion would blow past the size cap. */
@@ -664,7 +666,7 @@ export function reverseNode(node: ReNode): ReNode {
     case "repeat":
       return { kind: "repeat", node: reverseNode(node.node), min: node.min, max: node.max, greedy: node.greedy };
     case "group":
-      return { kind: "group", node: reverseNode(node.node), capIndex: node.capIndex, name: node.name };
+      return { ...node, node: reverseNode(node.node) };
     case "modGroup":
       return { kind: "modGroup", add: node.add, remove: node.remove, node: reverseNode(node.node) };
     default:
@@ -687,9 +689,9 @@ export function compileParsed(parsed: ParsedRegex, flags: number): CompiledRegex
   const unicode = (flags & (RE_FLAG_U | RE_FLAG_V)) !== 0;
   const nGroups = parsed.numCaptures + 1;
   const em = new Emitter(caseInsensitive, dotAll, multiline, unicode);
-  // Scratch slots for PROGRESS guards (#1959) live after the 2*nGroups capture
-  // slots, so the emitter must know the capture-slot count before lowering.
-  em.setScratchBase(2 * nGroups);
+  // Past the 2*nGroups capture slots come the repeated names' aliases (#8847), then the scratch slots for PROGRESS
+  // guards (#1959), so the emitter must know the capture-slot count before lowering.
+  em.setScratchBase(2 * (nGroups + parsed.numAliases));
   // SAVE 0 (match start)
   em.emit(ReOp.SAVE, 0);
   em.compileNode(parsed.root);
@@ -704,13 +706,14 @@ export function compileParsed(parsed: ParsedRegex, flags: number): CompiledRegex
     prog,
     classTable: em.classTable,
     nGroups,
-    nScratch: em.scratchCount,
+    nScratch: 2 * parsed.numAliases + em.scratchCount,
     flags,
     // #2588 — preserve the parser's name→1-based-index map so the standalone
     // backend can materialise the `groups` result object and resolve
     // `$<name>` substitution. A fresh Map (not the parser's instance) keeps
     // CompiledRegex self-contained.
     groupNames: new Map(parsed.groupNames),
+    nameOfGroup: parsed.nameOfGroup,
   };
 }
 

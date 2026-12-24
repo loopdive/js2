@@ -36,11 +36,9 @@ export function reserveNativeRegExpPatternCompiler(
     readonly words: TypeReservation;
     readonly carrier: TypeReservation;
     readonly flatten: NativeStringFlattenReservations;
-    /** The caller observes an exec result, whose indices array is still unavailable. */
-    readonly refusesUnbuiltMatchParts: boolean;
   },
 ) {
-  const { words, carrier, flatten, refusesUnbuiltMatchParts } = inputs;
+  const { words, carrier, flatten } = inputs;
   const { layout } = flatten.stringPack;
   const state = tx.reserveType(key + ":state", buildRxStateType(words.typeIndex, layout.nativeStrDataTypeIdx));
   const helpers: { token: FunctionReservation; body: () => RxFnBody }[] = [];
@@ -117,7 +115,6 @@ export function reserveNativeRegExpPatternCompiler(
     layout,
     driver,
     flagBits,
-    rejectIndices: refusesUnbuiltMatchParts,
     fill,
     types: Object.freeze([state]),
     functions,
