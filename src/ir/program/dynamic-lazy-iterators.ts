@@ -163,13 +163,16 @@ function helperMethod(
 /** The slots of a {@link HelperStep}, and those it settles in. */
 function stepSlots(b: ObjectStaticBuilders, instr: IrInstr, what: string) {
   const flag = (name: string): number => b.slot(`${what} ${name}`, { kind: "i32" });
-  const [settled, done, value] = [flag("settled"), flag("done"), b.slot(`${what} value`, VALUE)];
-  const end = (answer: IrValueId, ends: boolean): IrInstr[] => {
-    const [last, yes] = [b.fresh(), b.fresh()];
+  const [settled, done, completes] = [flag("settled"), flag("done"), flag("completes")];
+  const value = b.slot(`${what} value`, VALUE);
+  const end = (answer: IrValueId, ends: boolean, last = ends): IrInstr[] => {
+    const [ended, completed, yes] = [b.fresh(), b.fresh(), b.fresh()];
     return [
       writeSlot(value, answer),
-      booleanConst(ends, last),
-      writeSlot(done, last),
+      booleanConst(ends, ended),
+      writeSlot(done, ended),
+      booleanConst(last, completed),
+      writeSlot(completes, completed),
       booleanConst(true, yes),
       writeSlot(settled, yes),
     ];
@@ -181,12 +184,13 @@ function stepSlots(b: ObjectStaticBuilders, instr: IrInstr, what: string) {
     count: b.slot(`${what} count`, INDEX),
     inner: b.slot(`${what} inner`, VALUE),
     settle: (answer) => end(answer, false),
+    settleLast: (answer) => end(answer, false, true),
     finish: () => {
       const absent = b.fresh();
       return [b.intrinsic(instr, "js.value.undefined", [], absent), ...end(absent, true)];
     },
   };
-  return { step, settled, done, value };
+  return { step, settled, done, completes, value };
 }
 
 /** %IteratorHelperPrototype%.next: steps until one settles, then the helper object is suspended, or completed. */
@@ -194,7 +198,7 @@ function helperNext(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueI
   const { instr } = call;
   const run = (resumed: Resumed, what: string) => {
     const { inner, source, kind, count, suspend, complete } = resumed;
-    const { step, settled, done, value } = stepSlots(b, instr, what);
+    const { step, settled, done, completes, value } = stepSlots(b, instr, what);
     const [no, none, before, unsettled, within] = Array.from({ length: 5 }, b.fresh);
     const loop: IrInstr = {
       kind: "while.loop",
@@ -222,13 +226,14 @@ function helperNext(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueI
       loop,
     ];
     const answer: Arm = (r) => {
-      const [following, held, yielded, ended] = Array.from({ length: 4 }, b.fresh);
+      const [following, held, yielded, ended, last] = Array.from({ length: 5 }, b.fresh);
       return [
         readSlot(step.count, following),
         readSlot(step.inner, held, CARRIER),
         readSlot(value, yielded, CARRIER),
         readSlot(done, ended, BOOLEAN),
-        statementIf(ended, [complete], suspend(held, following)),
+        readSlot(completes, last, BOOLEAN),
+        statementIf(last, [complete], suspend(held, following)),
         ...iterResult(b, instr, yielded, ended, r),
       ];
     };
