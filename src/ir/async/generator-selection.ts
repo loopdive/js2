@@ -103,11 +103,7 @@ export const isAsyncFunction = (node: ts.Node): node is AsyncFunction =>
 export const frameKindOf = (node: ts.Node): FrameKind =>
   isAsyncFunction(node) ? "async-function" : hasAsyncModifier(node) ? "async-generator" : "generator";
 
-/**
- * (#8333) Whether an async function's parameter binding can throw (a default's initializer, a pattern's read). Its
- * entry binds before its coroutine starts, so the throw would leave the call where §27.7.5.1 rejects the promise: such
- * a function is refused by name until its binding runs in the coroutine.
- */
+/** (#8333) Whether an async function's parameter binding can throw (a default's initializer, a pattern's read). */
 export const asyncEntryCanThrow = (node: ts.Node): boolean =>
   isAsyncFunction(node) &&
   node.parameters.some((parameter) => parameter.initializer !== undefined || !ts.isIdentifier(parameter.name));

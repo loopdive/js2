@@ -5,8 +5,9 @@
  * (`realm-regexp-replace.ts`), which such a result does not have.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { arrayLikeObject, getIndex } from "./dynamic-array-like.js";
+import { arrayLikeObject } from "./dynamic-array-like.js";
 import { POSITION, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { I32, type Arm } from "./dynamic-value-chains.js";

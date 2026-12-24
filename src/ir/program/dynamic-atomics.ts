@@ -12,12 +12,14 @@ import type { IrBinop, IrInstr, IrValueId } from "../core/nodes.js";
 import { ATOMICS_METHODS, type AtomicsMethod } from "../../shared/contracts/atomics-methods.js";
 import type { Algorithm } from "./builtin-method-algorithms.js";
 import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
-import { arrayLength, getIndex, requireInBounds } from "./dynamic-array-like.js";
+import { arrayLength, requireInBounds } from "./dynamic-array-like.js";
 import { toIndex } from "./dynamic-buffer.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { branded, requireBrand } from "./dynamic-builtin-methods.js";
 import { integerOrInfinity, truncatedNumber } from "./dynamic-number-steps.js";
 import { paddedArguments, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeError, rangeErrorAnswer, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { whereBigIntElement } from "./dynamic-typed-array-content.js";
 import { boxedBoolean, i32Const, type Arm } from "./dynamic-value-chains.js";
 import { CARRIER, F64, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -58,7 +60,7 @@ const isElementType = (b: ObjectStaticBuilders, type: IrValueId, names: readonly
 
 /**
  * ValidateIntegerTypedArray (§25.4.3.1) of `typedArray` for the function `name`, then `whole` of its element type:
- * one of `elements`, else the TypeError.
+ * one of `elements`, else the TypeError. (#8653) A BigInt element, whose arithmetic these steps lack, aborts by name.
  */
 function onIntegerTypedArray(
   b: ObjectStaticBuilders,
@@ -71,11 +73,17 @@ function onIntegerTypedArray(
   const message = `Atomics.${name} called on a value that is no ${elements.join(", ")}`;
   const typed: Arm = (r) => {
     const [type, valid] = [b.fresh(), b.fresh()];
+    const unlisted = whereBigIntElement(
+      b,
+      type,
+      (s) => b.abort(instr, `Atomics.${name} of a BigInt element`, s),
+      (s) => typeErrorAnswer(b, instr, message, s),
+    );
     return [
       ...requireInBounds(b, typedArray),
       realmCall("js.object.typed-array-element", [typedArray], type),
       ...isElementType(b, type, elements)(valid),
-      b.branch(valid, whole(type), (s) => typeErrorAnswer(b, instr, message, s), r, CARRIER),
+      b.branch(valid, whole(type), unlisted, r, CARRIER),
     ];
   };
   return (r) =>

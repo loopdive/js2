@@ -46,8 +46,15 @@
  */
 import { forEachChild, ts } from "../ts-api.js";
 import { isUndeclaredInFile, isUnshadowedGlobalConstant } from "./ambient-intrinsics.js";
-import { isBindingSiteName, isStoreTarget, isTypePosition, skipOuterExpressions } from "./binding-writes.js";
+import {
+  bindingIsUniqueAndNeverWritten,
+  isBindingSiteName,
+  isStoreTarget,
+  isTypePosition,
+  skipOuterExpressions,
+} from "./binding-writes.js";
 import { isDirectEvalCall } from "./body-references-own-this.js";
+import { isProvidedGlobalName } from "./contracts/provided-global-name.js";
 
 export type PatchableIntrinsic = "Array" | "Boolean" | "Function" | "Number" | "Object" | "RegExp" | "String";
 
@@ -56,6 +63,8 @@ interface PrototypeUse {
   readonly mayPatch: Set<PatchableIntrinsic>;
   /** (#7580) Intrinsics a use other than an inert one hands on (an alias, an argument, a stored value). */
   readonly escapes: Set<PatchableIntrinsic>;
+  /** (#8624) What the source does with an intrinsic besides what runs no code of the program ({@link constructorUse}). */
+  readonly constructorMembers: Map<PatchableIntrinsic, Set<string | undefined>>;
   /** Names the source stores into, deletes or defines on anything: `x.call = f`, `String = v`. */
   readonly writtenNames: Set<string>;
   readonly writtenMemberNames: Set<string>;
@@ -68,9 +77,13 @@ interface PrototypeUse {
    * run.
    */
   readonly dynamicCodeReferences: ts.Expression[];
+  /** (#8551) The `globalThis` of each read by a key the source does not spell ({@link isComputedGlobalRead}). */
+  readonly computedGlobalReads: ts.Identifier[];
   /** A member may be installed under a name the source does not spell ({@link installsUnspelledMember}). */
   unspelledWrite: boolean;
-  /** The part of `unspelledWrite` that changes an object which exists, and a removal under such a name. */
+  /** The key of each store `x[e] = v` whose `e` is no constant: the other way to install such a member. */
+  readonly computedStoreKeys: ts.Expression[];
+  /** A member of an object which exists may be written, defined or removed under such a name. */
   unspelledChange: boolean;
   /** Names read, written or called as a member: `x.k`, but for those of `objectIterationStatic`. */
   readonly memberNames: Set<string>;
@@ -140,6 +153,19 @@ export function sourceNamesReflectiveRoute(sourceFile: ts.SourceFile): boolean {
   return prototypeUse(sourceFile).reflective;
 }
 
+/**
+ * (#8624) The members the source reads off the constructor `intrinsic` by name, `undefined` among them if a use of it
+ * may hand it to code of the program ({@link constructorUse}). A member the realm does not define is the program's own, or
+ * one of `Function.prototype`: called there, or as a getter, it sees the constructor as its `this`
+ * (`String.patch = function () { this.prototype.trim = f; }; String.patch()`).
+ */
+export function sourceConstructorMembers(
+  sourceFile: ts.SourceFile,
+  intrinsic: PatchableIntrinsic,
+): ReadonlySet<string | undefined> {
+  return prototypeUse(sourceFile).constructorMembers.get(intrinsic) ?? new Set();
+}
+
 /** Whether the global object escapes, so a global property may be written under a computed name. */
 export function sourceMayWriteGlobalObject(sourceFile: ts.SourceFile): boolean {
   return prototypeUse(sourceFile).globalObjectEscapes;
@@ -191,9 +217,37 @@ export function sourceLetsIntrinsicEscape(sourceFile: ts.SourceFile, intrinsic: 
   return prototypeUse(sourceFile).escapes.has(intrinsic);
 }
 
-/** Whether a member may be installed under a name the source does not spell ({@link installsUnspelledMember}). */
-export function sourceMayWriteUnspelledMember(sourceFile: ts.SourceFile): boolean {
-  return prototypeUse(sourceFile).unspelledWrite;
+/** (#8551) The `globalThis` of each read by a key the source does not spell. The caller checks it is the global. */
+export function sourceComputedGlobalReads(sourceFile: ts.SourceFile): readonly ts.Identifier[] {
+  return prototypeUse(sourceFile).computedGlobalReads;
+}
+
+/**
+ * Whether a member may be installed under a name the source does not spell ({@link installsUnspelledMember}); a store
+ * whose key `isNumber` installs an element.
+ */
+export function sourceMayWriteUnspelledMember(
+  sourceFile: ts.SourceFile,
+  isNumber: (key: ts.Expression) => boolean = () => false,
+): boolean {
+  const { unspelledWrite, computedStoreKeys } = prototypeUse(sourceFile);
+  return unspelledWrite || !computedStoreKeys.every(isNumber);
+}
+
+/**
+ * (#8624) Whether the source gives no object a member named `name`: it names one only to read it, and installs none
+ * under a name it does not spell ({@link sourceMayWriteUnspelledMember}).
+ */
+export function sourceOnlyReadsMember(
+  sourceFile: ts.SourceFile,
+  name: string,
+  isNumber?: (key: ts.Expression) => boolean,
+): boolean {
+  return (
+    !sourceSpellsName(sourceFile, name) &&
+    !sourceWritesMemberNamed(sourceFile, name) &&
+    !sourceMayWriteUnspelledMember(sourceFile, isNumber)
+  );
 }
 
 /** Whether the source spells `name` other than as a member read's name (`"hasOwnProperty"`, `{ hasOwnProperty: f }`). */
@@ -267,12 +321,15 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       writes: new Set(),
       mayPatch: new Set(),
       escapes: new Set(),
+      constructorMembers: new Map(),
       writtenNames: new Set(),
       writtenMemberNames: new Set(),
       reflective: false,
       globalObjectEscapes: false,
       dynamicCodeReferences: [],
+      computedGlobalReads: [],
       unspelledWrite: false,
+      computedStoreKeys: [],
       unspelledChange: false,
       memberNames: new Set(),
       objectIterationStatic: false,
@@ -296,7 +353,20 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
           if (method === undefined) found.mayPatch.add(name as PatchableIntrinsic);
           else callbacks.push({ intrinsic: "String", method });
         }
+        if (PATCHABLE.has(name)) {
+          const intrinsic = name as PatchableIntrinsic;
+          const members = found.constructorMembers.get(intrinsic) ?? new Set<string | undefined>();
+          found.constructorMembers.set(intrinsic, members);
+          constructorUse(reference).forEach((member) => members.add(member));
+        }
         if (GLOBAL_OBJECT_NAMES.has(name) && !isInertIntrinsicUse(reference)) found.globalObjectEscapes = true;
+        if (isComputedGlobalRead(reference)) {
+          found.computedGlobalReads.push(reference);
+          for (const intrinsic of PATCHABLE as ReadonlySet<PatchableIntrinsic>) {
+            found.escapes.add(intrinsic);
+            found.mayPatch.add(intrinsic);
+          }
+        }
         if (DYNAMIC_CODE_NAMES.has(name) && !isPrototypeReadOrOperand(reference))
           found.dynamicCodeReferences.push(reference);
       }
@@ -308,6 +378,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
         if (!ts.isIdentifier(node)) found.writtenMemberNames.add(written);
       }
       found.unspelledWrite ||= installsUnspelledMember(node);
+      if (storesComputedKey(node)) found.computedStoreKeys.push(node.argumentExpression);
       found.unspelledChange ||= changesUnspelledMember(node) || removesUnspelledMember(node);
       if (ts.isPropertyAccessExpression(node)) {
         const ofObject =
@@ -423,6 +494,28 @@ function arrayCallbackMethod(reference: ts.Expression): string | undefined {
     : undefined;
 }
 
+/**
+ * The member a use of the constructor `reference` reads by name; `undefined` for a use that may hand the constructor to
+ * code of the program, and nothing for one that surely does not: a call, `new`, `typeof`, a strict comparison, the right
+ * side of `instanceof`. The left side is an argument of the right one's
+ * `Symbol.hasInstance`, and a loose comparison converts the constructor by its methods.
+ */
+function constructorUse(reference: ts.Expression): readonly (string | undefined)[] {
+  const use = outermost(reference);
+  const user = use.parent;
+  const member = memberOn(reference);
+  if (member) return [referencedName(member)];
+  if (ts.isTypeOfExpression(user)) return [];
+  if ((ts.isCallExpression(user) || ts.isNewExpression(user)) && user.expression === use) return [];
+  if (!ts.isBinaryExpression(user)) return [undefined];
+  const operator = user.operatorToken.kind;
+  const isHarmless =
+    operator === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+    operator === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+    (operator === ts.SyntaxKind.InstanceOfKeyword && user.right === use);
+  return isHarmless ? [] : [undefined];
+}
+
 /** `Function.prototype…`, or a `typeof`, `instanceof` or equality operand: a read that runs no code. */
 function isPrototypeReadOrOperand(reference: ts.Expression): boolean {
   const use = outermost(reference);
@@ -454,6 +547,49 @@ function isOperandUse(user: ts.Node): boolean {
   return (
     ts.isBinaryExpression(user) &&
     (user.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword || EQUALITY_OPERATORS.has(user.operatorToken.kind))
+  );
+}
+
+/** (#8551) The initializer of the module-level `const` `key` names, where the file binds the name only there. */
+function constInitializer(key: ts.Identifier): ts.Expression | undefined {
+  for (const statement of key.getSourceFile().statements) {
+    if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+    const declaration = statement.declarationList.declarations.find(
+      ({ name }) => ts.isIdentifier(name) && name.text === key.text,
+    );
+    if (declaration) return bindingIsUniqueAndNeverWritten(key, declaration) ? declaration.initializer : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * (#8551) `key` spells a name no provided global has, or a Symbol, directly or through a `const`: a program's own slot
+ * on the global object. A key this misjudges (a replaced `Symbol`) gives no wrong answer: the read of a global aborts.
+ */
+function spellsOwnGlobalKey(key: ts.Expression): boolean {
+  const named = skipOuterExpressions(key);
+  const value = (ts.isIdentifier(named) && constInitializer(named)) || named;
+  const k = skipOuterExpressions(value);
+  if (ts.isStringLiteralLike(k)) return !isProvidedGlobalName(k.text);
+  const symbol = ts.isCallExpression(k) ? k.expression : k;
+  const owner = ts.isPropertyAccessExpression(symbol) ? symbol.expression : symbol;
+  return isConstantKey(k) || (owner !== k && ts.isIdentifier(owner) && owner.text === "Symbol");
+}
+
+/**
+ * (#8551) `node` is the `globalThis` of a read by a key the source does not spell (`globalThis[name]`), which may answer
+ * any global: every built-in escapes there without being named. A compound assignment's target is no such read: it aborts.
+ */
+function isComputedGlobalRead(node: ts.Node): node is ts.Identifier {
+  if (!ts.isIdentifier(node) || node.text !== "globalThis") return false;
+  const use = outermost(node);
+  const access = use.parent;
+  return (
+    ts.isElementAccessExpression(access) &&
+    access.expression === use &&
+    !isConstantKey(access.argumentExpression) &&
+    !spellsOwnGlobalKey(access.argumentExpression) &&
+    !isOwnWriteTarget(access)
   );
 }
 
@@ -517,9 +653,9 @@ const DEFINED_KEY: ReadonlyMap<string, number> = new Map([
 const DEFINE_NAMES: ReadonlySet<string> = new Set([...DEFINED_KEY.keys(), "defineProperties"]);
 
 /**
- * A member may be installed under a name the source does not spell:
- *   - a store `x[e] = v` or a computed literal key `{ [e]: v }` whose `e` is no
- *     constant;
+ * A member may be installed under a name the source does not spell, other than by a store `x[e] = v`
+ * ({@link PrototypeUse.computedStoreKeys}):
+ *   - a computed literal key `{ [e]: v }` whose `e` is no constant;
  *   - `defineProperty`, (#8725) `__defineGetter__`, `__defineSetter__` or (#8005) `Reflect.set` called directly (by any
  *     spelling the walk reads: `Object.defineProperty`,
  *     `Object["defineProperty"]`) with a key that is no constant, or reached
@@ -531,7 +667,7 @@ const DEFINE_NAMES: ReadonlySet<string> = new Set([...DEFINED_KEY.keys(), "defin
  *     `JSON.stringify` (assert.js's value formatter).
  */
 function installsUnspelledMember(node: ts.Node): boolean {
-  if (changesUnspelledMember(node)) return true;
+  if (definesUnspelledMember(node)) return true;
   if (ts.isComputedPropertyName(node)) return !isConstantKey(node.expression);
   const name = referencedName(node);
   if (name === undefined || DEFINE_NAMES.has(name) || reflectKeyedWrite(node) === "installs") return false;
@@ -552,16 +688,21 @@ function installsUnspelledMember(node: ts.Node): boolean {
 /** `node` (through wrappers) is the operand of `typeof`. */
 const isTypeofOperand = (node: ts.Expression): boolean => ts.isTypeOfExpression(outermost(node).parent);
 
-/** The first two routes of {@link installsUnspelledMember} but a literal's key: the object exists already. */
-function changesUnspelledMember(node: ts.Node): boolean {
-  if (ts.isElementAccessExpression(node) && isStoreTarget(node)) return !isConstantKey(node.argumentExpression);
+/** The store `x[e] = v` whose `e` is no constant. */
+const storesComputedKey = (node: ts.Node): node is ts.ElementAccessExpression =>
+  ts.isElementAccessExpression(node) && isStoreTarget(node) && !isConstantKey(node.argumentExpression);
+
+/** A member of an object which exists may be written under a name the source does not spell. */
+const changesUnspelledMember = (node: ts.Node): boolean => storesComputedKey(node) || definesUnspelledMember(node);
+
+/** The second route of {@link installsUnspelledMember}: a definition by a key or a map. */
+function definesUnspelledMember(node: ts.Node): boolean {
   const name = referencedName(node);
   if (name === undefined || !(DEFINE_NAMES.has(name) || reflectKeyedWrite(node) === "installs")) return false;
   const use = outermost(node as ts.Expression);
   const call = use.parent;
   if (!ts.isCallExpression(call) || call.expression !== use) return true;
-  const key = call.arguments[DEFINED_KEY.get(name) ?? 1];
-  return name !== "defineProperties" && key !== undefined && !isConstantKey(key);
+  return name !== "defineProperties" && isUnspelledKey(call, DEFINED_KEY.get(name) ?? 1);
 }
 
 /** `delete x[e]` and `Reflect.deleteProperty(x, e)` whose `e` is no constant. */
@@ -569,7 +710,13 @@ function removesUnspelledMember(node: ts.Node): boolean {
   if (ts.isElementAccessExpression(node))
     return ts.isDeleteExpression(outermost(node).parent) && !isConstantKey(node.argumentExpression);
   if (!ts.isCallExpression(node) || reflectKeyedWrite(node.expression) !== "removes") return false;
-  const key = node.arguments[1];
+  return isUnspelledKey(node, 1);
+}
+
+/** The key operand of `call` is no constant, or a spread at or before it may hand in any. */
+function isUnspelledKey(call: ts.CallExpression, index: number): boolean {
+  if (call.arguments.slice(0, index + 1).some(ts.isSpreadElement)) return true;
+  const key = call.arguments[index];
   return key !== undefined && !isConstantKey(key);
 }
 
@@ -676,9 +823,10 @@ function isLegacyWrite(prototype: ts.PropertyAccessExpression): boolean {
 function isPlainMemberRead(prototype: ts.PropertyAccessExpression): boolean {
   const member = memberOn(prototype);
   if (!member) return false;
-  const user = member.parent;
+  const use = outermost(member);
+  const user = use.parent;
   if (ts.isDeleteExpression(user)) return false;
-  if (ts.isCallExpression(user) && user.expression === member) return false;
-  if (ts.isTaggedTemplateExpression(user) && user.tag === member) return false;
+  if (ts.isCallExpression(user) && user.expression === use) return false;
+  if (ts.isTaggedTemplateExpression(user) && user.tag === use) return false;
   return !isStoreTarget(member);
 }

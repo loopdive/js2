@@ -22,13 +22,14 @@ import {
 import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm-string-split.js";
 import { regExpExecResult } from "../../../runtime/wasmgc/values/realm-regexp-result.js";
 import { regExpGlobalBody, regExpReplaceResult } from "../../../runtime/wasmgc/values/realm-regexp-replace.js";
+import { denseArrayOperations } from "./native-dense-arrays.js";
 import type { NativeRealmArrays } from "./native-realm-arrays.js";
 import { reserveNativeStaticRegExpVm } from "./native-regexp-vm.js";
 import type { NativeRegExpPatternCompiler } from "./native-regexp-pattern-compiler.js";
 import { RE_FLAG_D } from "../../../runtime/contracts/regexp-bytecode.js";
 import type { reserveNativeRegExpLiteralResources } from "./native-regexp-literals.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
-import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   FunctionReservation,
@@ -380,7 +381,6 @@ export function reserveNativeRealmRegExpMatch(
     ? tx.reserveFunction(key + ":split", "__realm_regexp_split", matchSignature(EXT))
     : undefined;
   function fill(dependencies: {
-    readonly defineData?: FuncHandle;
     readonly kernel: Parameters<typeof buildSourceObjectSetDefinition>[0] &
       Pick<
         BuiltinFunctionBodyOperands,
@@ -393,8 +393,7 @@ export function reserveNativeRealmRegExpMatch(
     const indexedWords = regexp.construct !== undefined;
     vm.fill(stepCapThrow, indexedWords);
     if (split) {
-      if (!arrays?.indexKey || dependencies.defineData === undefined)
-        throw new Error("native RegExp split requires realm arrays");
+      if (!arrays) throw new Error("native RegExp split requires realm arrays");
       tx.fillFunction(
         split,
         buildStringSplitDefinition(
@@ -402,8 +401,7 @@ export function reserveNativeRealmRegExpMatch(
             strings: layout,
             flatten: flatten.flatten.handle,
             createArray: arrays.create.handle,
-            defineData: dependencies.defineData,
-            indexKey: arrays.indexKey.handle,
+            arrays: denseArrayOperations(arrays.dense),
           },
           {
             object: regexp.carrier.typeIndex,
@@ -428,8 +426,8 @@ export function reserveNativeRealmRegExpMatch(
         ),
       );
     if (exec) {
-      if (!arrays?.indexKey) throw new Error("native RegExp exec requires the realm's arrays");
-      const { create, define, indexKey } = arrays;
+      if (!arrays) throw new Error("native RegExp exec requires the realm's arrays");
+      const { create, define, dense } = arrays;
       tx.fillFunction(
         exec,
         builtinExecBody(kernel, params.length, ({ core, match }, operands, allocate) => [
@@ -443,7 +441,7 @@ export function reserveNativeRealmRegExpMatch(
               boxNumber: kernel.boxNumber,
               createArray: create.handle,
               defineArray: define.handle,
-              indexKey: indexKey.handle,
+              arrays: denseArrayOperations(dense),
               createNull: kernel.createNull,
               defineData: kernel.defineData,
               units: layout.nativeStrDataTypeIdx,

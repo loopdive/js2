@@ -35,7 +35,7 @@ function canonicalKey(b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId, r
   );
 }
 
-/** The entry of the canonical `key` in `collection`: its `index` (-1 for none) and whether it is `present`. */
+/** The entry of the canonical `key` in `collection`: its `index` (negative for none) and whether it is `present`. */
 export function findEntry(b: ObjectStaticBuilders, collection: IrValueId, key: IrValueId, present = b.fresh()) {
   const [index, zero] = [b.fresh(), b.fresh()];
   const instrs: IrInstr[] = [
