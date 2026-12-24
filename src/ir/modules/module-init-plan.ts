@@ -106,6 +106,8 @@ export interface BuildIrModuleInitPlanInput {
   /** (#8718) `IrModuleInitPlan.globalKeys` and `readsUnstoredGlobalKey`; absent: none. */
   readonly globalKeys?: readonly DeclaredGlobalKey[];
   readonly readsUnstoredGlobalKey?: boolean;
+  /** (#8855) The initializer has a prologue (`IrModuleInitPlan.prologue`). */
+  readonly prologue?: boolean;
   /** (#8679) `IrModuleInitPlan.globalNames`; absent: none. */
   readonly globalNames?: IrModuleInitPlan["globalNames"];
   /** (#8862) `IrModuleInitPlan.storesUndefined`. */
@@ -546,9 +548,8 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     // A re-export declaration has no source-local evaluation. Its target
     // binding belongs to the referenced module, so it must not manufacture an
     // executable module-init plan for this source.
-    if (ts.isExportDeclaration(statement)) continue;
-
     if (
+      ts.isExportDeclaration(statement) ||
       ts.isInterfaceDeclaration(statement) ||
       ts.isTypeAliasDeclaration(statement) ||
       ts.isImportDeclaration(statement) ||
@@ -595,6 +596,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     liveSeeds: Object.freeze(liveSeeds),
     evaluations: Object.freeze(evaluations),
     ...(restrictedGlobalConflict ? { restrictedGlobalConflict: true as const } : {}),
+    ...(input.prologue ? { prologue: true as const } : {}),
     ...(input.storesUndefined ? { storesUndefined: true as const } : {}),
     ...(input.importable ? { importable: true as const } : {}),
   };

@@ -680,7 +680,12 @@ import {
 } from "./functions/this-binding.js";
 import { derivedSuperCall, takesDerivedFrame } from "./classes/derived-constructors.js";
 import type { TopLevelThisPlan } from "./functions/this-binding.js";
-import { withLiteralHome, literalSuper } from "./objects/literal-super.js";
+import {
+  lowerSuperReferenceForm,
+  superReference,
+  withLiteralHome,
+  type SuperReferenceHost,
+} from "./objects/super-references.js";
 import {
   emitClassValue,
   isMemberClosure,
@@ -5307,8 +5312,6 @@ function lowerAmbientIntrinsicValue(expr: ts.Identifier, cx: LowerCtx): IrValueI
 function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerExprUnchecked(expr, cx, hint));
-  const fromSuper = literalSuper(cx, expr, lowerDynamicStoreOperand);
-  if (fromSuper !== undefined) return fromSuper;
   if (ts.isParenthesizedExpression(expr)) {
     return lowerExpr(expr.expression, cx, hint);
   }
@@ -7026,8 +7029,6 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
   }
   const intoBuffer = lowerNumberBufferStore(lhs, rhs, numberBufferHost(cx));
   if (intoBuffer !== undefined) return intoBuffer;
-  const fromSuper = literalSuper(cx, lhs, lowerDynamicStoreOperand, { rhs });
-  if (fromSuper !== undefined) return fromSuper;
   if (lhs.questionDotToken) {
     demoteToLegacy(
       "element-store-unsupported",
@@ -7779,10 +7780,6 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   // (#8587) A discarded call enters here directly. It may continue a chain without a `?.` of its own (`o?.f()();`).
   const chain = lowerPreparedOptionalChain(expr, cx);
   if (chain !== undefined) return chain;
-  const fromSuper = expr.questionDotToken
-    ? undefined
-    : literalSuper(cx, peelParensExpr(expr.expression), lowerDynamicStoreOperand, { args: expr.arguments });
-  if (fromSuper !== undefined) return fromSuper;
   const ownPropertyMethod = admittedOwnPropertyCallMethod(expr);
   if (ownPropertyMethod !== undefined) return lowerOwnPropertyMethodCall(expr, ownPropertyMethod, cx);
   if (cx.resolver?.preparedObjectCreateCall?.(expr) === "null") return lowerPreparedObjectCreateNull(expr, cx);
@@ -9068,7 +9065,6 @@ function tryLowerObjectCreateDescriptorMapCall(expr: ts.CallExpression, cx: Lowe
  */
 function lowerStatementMethodCall(expr: ts.CallExpression, callee: ts.PropertyAccessExpression, cx: LowerCtx): void {
   if (lowerPreparedOptionalChain(expr, cx) !== undefined) return;
-  if (callee.expression.kind === ts.SyntaxKind.SuperKeyword) return void lowerCall(expr, cx, true);
   // (#8093) A namespace import's member the call graph planned (`ns.f();`) is a direct call.
   const direct = cx.directCalls?.get(expr);
   if (direct) return void lowerDirectCall(expr, direct, callee.name.text, cx, /* statementPosition */ true);
@@ -10264,8 +10260,6 @@ function lowerPropertyAssignment(expr: ts.BinaryExpression, cx: LowerCtx, receiv
     return withNodeSourceSite(cx, expr, () => lowerPropertyAssignment(expr, cx, receiver));
   }
   const lhs = peelParensExpr(expr.left);
-  const fromSuper = literalSuper(cx, lhs, lowerDynamicStoreOperand, { rhs: expr.right });
-  if (fromSuper !== undefined) return fromSuper;
   // #3000 — private-field write (`this.#x = v`). Same mangling as the read
   // path so the write targets the identical legacy struct slot.
   const fieldName = ts.isPropertyAccessExpression(lhs)
@@ -12918,25 +12912,29 @@ const referenceFormHost = (cx: LowerCtx): ReferenceFormHost => ({
     functionObjects.lowerReceiverCall(expr, callee, thisValue, functionObjectLoweringHost(cx)),
 });
 
-const privateReferenceHost = (cx: LowerCtx): privateElements.PrivateReferenceHost => ({
+const boundReferenceHost = (cx: LowerCtx): privateElements.PrivateReferenceHost & SuperReferenceHost => ({
   ...referenceFormHost(cx),
   builder: cx.builder,
   scope: cx.scope,
+  functionCodeStrict: cx.functionCodeStrict,
 });
 
 /**
- * The form `expr` is of a reference with a lowering of its own: (#8385) to a private name ({@link privateElements}), or
- * to a name the active records resolve ({@link objectEnvironments}).
+ * The form `expr` is of a reference with a lowering of its own: (#8385) to a private name ({@link privateElements}),
+ * (#8901) to a property of `super` ({@link lowerSuperReferenceForm}), or to a name the active records resolve
+ * ({@link objectEnvironments}).
  */
 function lowerResolvedReferenceForm(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
-  const form = privateElements.lowerPrivateReferenceForm(expr, privateReferenceHost(cx));
+  const host = boundReferenceHost(cx);
+  const form = privateElements.lowerPrivateReferenceForm(expr, host) ?? lowerSuperReferenceForm(expr, host);
   if (form !== undefined || !cx.objectEnvironment) return form;
   return objectEnvironments.lowerObjectEnvironmentExpression(expr, cx.objectEnvironment, objectEnvironmentHost(cx));
 }
 
 /** The PutValue of such a reference ({@link lowerResolvedReferenceForm}), resolved now. */
 function resolvedReferencePut(target: ts.Expression, cx: LowerCtx): ((value: IrValueId) => void) | undefined {
-  const reference = privateElements.privateReference(target, privateReferenceHost(cx));
+  const host = boundReferenceHost(cx);
+  const reference = privateElements.privateReference(target, host) ?? superReference(target, host);
   if (reference || !cx.objectEnvironment) return reference?.write;
   return objectEnvironments.objectEnvironmentPut(target, cx.objectEnvironment, objectEnvironmentHost(cx));
 }
@@ -15621,6 +15619,7 @@ function lowerPreparedOptionalChain(expr: ts.Expression, cx: LowerCtx): IrValueI
   const host = (branch: LowerCtx): OptionalChainHost => ({
     ...functionObjectLoweringHost(branch),
     lowerSkippableBody: (lower) => lowerSkippableBody(branch, (inner) => lower(host(inner))),
+    superReference: (callee) => superReference(callee, boundReferenceHost(branch)),
   });
   return lowerOptionalChain(expr, host(cx));
 }

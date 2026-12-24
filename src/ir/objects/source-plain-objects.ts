@@ -62,6 +62,7 @@ import {
   HELD_OBJECT_STATICS,
   isLazyIteratorName,
   PROTOTYPE_METHOD_NAMES,
+  COLLECTION_MEMBER_NAMES,
   VALUE_BUILTIN_NAMES,
   NATIVE_STRING_METHOD_NAMES,
   OBJECT_OF_PRIMITIVE,
@@ -82,6 +83,7 @@ import {
   MAX_BYTE_LENGTH_KEY,
 } from "../program/builtin-prototype-keys.js";
 import { SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
+import { isSuperProperty } from "./super-syntax.js";
 import { ERROR_CAPTURE_STACK_TRACE, ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { wellKnownSymbolNamed, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
@@ -112,19 +114,16 @@ import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-bindi
 import { REGEXP_STRING_METHODS } from "../regexp/regexp-pattern-operands.js";
 import { exactKey, keyValues } from "./key-values.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
-import { renamedBuiltinNames } from "./renamed-builtin-names.js";
+import { renamedBuiltinNames, usesUnspelledMethods } from "./renamed-builtin-names.js";
 
 /** Unlike a normal member call, super passes the resolved value to a different receiver.
  * A computed key may select any method available on the realm root. */
 function retainSuperMethods(
-  access: ts.Node,
   member: string | undefined,
   families: Set<RealmFamily>,
   names: Set<string>,
   values: Set<string>,
 ): void {
-  const owner = ts.findAncestor(access, (node) => ts.isFunctionLike(node) && !ts.isArrowFunction(node));
-  if (!owner || !ts.isObjectLiteralExpression(owner.parent)) return;
   families.add("object");
   for (const name of member === undefined
     ? [...BUILTIN_RUNG_NAMES.methods, ...BUILTIN_RUNG_NAMES.conversions]
@@ -296,9 +295,40 @@ const newTargetCallee = (node: ts.Node): ts.Expression | undefined =>
 const derives = (node: ts.ClassLikeDeclaration): boolean =>
   (classHeritage(node)?.kind ?? ts.SyntaxKind.NullKeyword) !== ts.SyntaxKind.NullKeyword;
 
-/** Whether `node` makes `builtin`'s objects with another prototype: `Reflect.construct(RegExp, …)` is not served. */
-const takesNewTarget = (node: ts.Node, builtin: RealmConstructor): builtin is HeritageConstructor =>
-  isHeritageConstructor(builtin) && (builtin.family !== "regexp" || !ts.isCallExpression(node));
+/**
+ * The realm constructor whose objects `node` may make with another prototype, by the spelling of its
+ * {@link newTargetCallee}: `Map`, `primordials.Map`. `Reflect.construct(RegExp, …)` is not served.
+ */
+function newTargetConstructor(node: ts.Node): HeritageConstructor | undefined {
+  const callee = newTargetCallee(node);
+  const access = callee && (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee));
+  const name = access ? memberKeyOf(callee) : callee;
+  const builtin =
+    name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) ? realmConstructorId(name.text) : undefined;
+  if (builtin === undefined || !isHeritageConstructor(builtin)) return undefined;
+  return builtin.family === "regexp" && ts.isCallExpression(node) ? undefined : builtin;
+}
+
+/**
+ * (#8441, #8593) The realm constructors that make objects with another prototype. (#8976) The callee may be a binding or
+ * a property that holds the built-in under its own name (Node: `const { Map } = primordials`), so its name counts where
+ * the program reads that global anywhere; under another name, the construction is the run-time abort.
+ */
+function newTargetSurvey() {
+  const targets = new Set<HeritageConstructor>();
+  const read = new Set<RealmConstructor>();
+  return {
+    note(node: ts.Node, global: RealmConstructor | undefined) {
+      const target = newTargetConstructor(node);
+      if (target !== undefined) targets.add(target);
+      if (global !== undefined) read.add(global);
+    },
+    held(): Pick<ProgramObjects, "newTargetConstructors"> {
+      const newTargetConstructors = new Set([...targets].filter((ctor) => read.has(ctor)));
+      return newTargetConstructors.size > 0 ? { newTargetConstructors } : {};
+    },
+  };
+}
 
 /** The constructor whose object `node` may make from an argument: a `new`'s, or a {@link newTargetCallee}. */
 const argumentConstructor = (node: ts.Node): ts.Expression | undefined =>
@@ -671,7 +701,7 @@ export function programObjects(
   const symbolKeys = new Set<WellKnownSymbolName>();
   let delegatesYield = false;
   let derivedClasses = false;
-  const newTargetConstructors = new Set<HeritageConstructor>();
+  const newTargets = newTargetSurvey();
   const methodValues = new Set<string>();
   const methods = methodValueSurvey(sourceFiles);
   let computedRead = false;
@@ -738,6 +768,7 @@ export function programObjects(
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
+    newTargets.note(node, ctor);
     namesIterableCollection ||= COLLECTION_ITERATOR_KINDS.some((name) => name === ctor?.name);
     if (ts.isWithStatement(node)) {
       withEnvironment = true;
@@ -779,9 +810,6 @@ export function programObjects(
       delegatesYield ||= isSyncDelegation(node);
     }
     derivedClasses ||= ts.isClassLike(node) && derives(node);
-    const callee = newTargetCallee(node);
-    const builtin = callee && ts.isIdentifier(callee) ? realmRead(callee)?.ctor : undefined;
-    if (builtin && takesNewTarget(node, builtin)) newTargetConstructors.add(builtin);
     const use = ctor && constructorUse(node as ts.Identifier, read?.member);
     if (ctor !== undefined && use !== undefined) {
       if (ctor.family === "wrapper" || ctor.family === "symbol" || ctor.family === "bigint") wrappers.add(ctor.name);
@@ -819,8 +847,8 @@ export function programObjects(
     if (takesConversion(node)) realmFamilies.add("object");
     const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
     const memberKey = memberRead && memberKeyOf(memberRead);
-    if (memberRead?.expression.kind === ts.SyntaxKind.SuperKeyword)
-      retainSuperMethods(memberRead, memberKey?.text, realmFamilies, methodNames.ofPrototypes, methodValues);
+    if (isSuperProperty(node))
+      retainSuperMethods(memberKey?.text, realmFamilies, methodNames.ofPrototypes, methodValues);
     if (memberRead !== undefined && memberKey !== undefined) {
       const member = memberKey.text;
       memberNames.add(member);
@@ -848,8 +876,9 @@ export function programObjects(
   reserveGlobalNames(readsGlobal, realmFamilies, wrappers, methodValues);
   if (listsOwnKeys) {
     realmFamilies.add("array").add("symbol");
-    // (#8805) A method the program may have copied under a name of its own is read as a value.
-    for (const name of renamedBuiltinNames(sourceFiles)) {
+    // A method the program may have copied under a name of its own (#8805), or reaches without a name, is read as a value.
+    const unspelled = realmFamilies.has("collection") && usesUnspelledMethods(sourceFiles);
+    for (const name of [...renamedBuiltinNames(sourceFiles), ...(unspelled ? COLLECTION_MEMBER_NAMES : [])]) {
       methodNames.note(name);
       memberNames.add(name);
       methods.noteRenamed(name);
@@ -928,7 +957,7 @@ export function programObjects(
     ...whereTrue({ rawJson: methodNames.rawJson(), recompilesRegExp: methodNames.recompilesRegExp(), reachesIterator }),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),
-    ...(newTargetConstructors.size > 0 ? { newTargetConstructors } : {}),
+    ...newTargets.held(),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
     namesSymbol,

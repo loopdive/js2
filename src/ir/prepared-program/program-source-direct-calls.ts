@@ -167,13 +167,22 @@ export function prepareSourceDirectCalls(
       if (!member || child !== declaration.name) visit(unit.id, child, member);
     });
   }
-  for (const { ownerUnitId, target } of directCalls.values()) {
-    const declaration =
-      target.binding.kind === "unit" ? identity.declarationByUnitId.get(target.binding.unitId) : undefined;
-    if (!declaration || !ts.isFunctionDeclaration(declaration)) continue;
-    diagnostic.active = ownerUnitId;
-    if (codeStrictness(declaration).ambientThisStrict !== undefined)
-      unsupported(`a direct call of ${target.name} installs no receiver for its 'this'`);
-  }
   return directCalls;
+}
+
+/**
+ * (#8855) The functions that a direct call reaches and that bind their own `this`: the call installs no receiver, so
+ * their bodies are not lowered. No other call reaches one (`requiresBindingCall`).
+ */
+export function receiverlessFunctions(
+  identity: ReturnType<typeof buildIrPlanningIdentityContext>,
+  directCalls: ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan>,
+  { codeStrictness }: Pick<ProgramDynamicContracts, "codeStrictness">,
+): ReadonlySet<ts.Node> {
+  const called = [...directCalls.values()].flatMap(({ target: { binding } }) =>
+    binding.kind === "unit" ? (identity.declarationByUnitId.get(binding.unitId) ?? []) : [],
+  );
+  return new Set(
+    called.filter((node) => ts.isFunctionDeclaration(node) && codeStrictness(node).ambientThisStrict !== undefined),
+  );
 }
