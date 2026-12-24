@@ -36,7 +36,7 @@ export function Number_digitCount(value: number): number {
 `,
 };
 
-/** Stores the groups of four digits of a positive integral `value` in `work`, the lowest first; answers their count. */
+/** Stores the groups of four digits of an integral `value`, 0 or more, in `work`, the lowest first; answers their count. */
 const INTEGER_GROUPS: LibraryFunction = {
   name: "Number_integerGroups",
   params: [TEXT_BUFFER, F64],

@@ -13,8 +13,8 @@ import {
   type LibraryFunction,
   type LibrarySignature,
   type LibraryType,
+  type TextOperation,
 } from "../../../stdlib/library-function.js";
-import type { TextOperation } from "../../../stdlib/text.js";
 import type { FuncHandle, ValType } from "../../../wasm/model/instructions.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";

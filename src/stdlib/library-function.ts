@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { ValType } from "../wasm/model/instructions.js";
-import type { TextOperation } from "./text.js";
 
 export const F64: ValType = { kind: "f64" };
 export const I32: ValType = { kind: "i32" };
@@ -37,6 +36,11 @@ export interface LibraryFunction extends LibrarySource {
 export interface LibraryEntry extends LibraryFunction {
   readonly params: readonly ValType[];
   readonly result: ValType;
+}
+
+/** An operation on a text buffer, which takes the place of its call. An index outside the buffer traps. */
+export interface TextOperation extends LibrarySignature {
+  readonly operation: "new" | "get" | "set" | "copy" | "of";
 }
 
 /** What a library function calls: another one, or an operation on a text that the backend writes. */

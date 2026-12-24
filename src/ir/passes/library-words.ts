@@ -18,7 +18,7 @@ const I32 = irVal({ kind: "i32" });
 /**
  * Passes the int32 numbers that the signatures of a library function (`src/stdlib/`) and of its callees name as i32,
  * where its source has f64: each is widened where it enters the function, and `ToInt32` of it leaves. `narrowIntegers`
- * then computes with the i32, and drops the conversions that meet.
+ * then computes with the i32, without a way through f64.
  */
 export function libraryWords(fn: IrFunction, words: LibraryWords): IrFunction {
   let { valueCount } = fn;

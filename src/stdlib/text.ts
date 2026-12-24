@@ -3,15 +3,10 @@
  * How a library function writes a text (#8884): the operations on the buffer of its code units, whose bodies are the
  * backend's (`native-library-rows.ts`), and the writers that several functions share.
  */
-import { INT32, TEXT, TEXT_BUFFER, type LibraryFunction, type LibrarySignature } from "./library-function.js";
+import { INT32, TEXT, TEXT_BUFFER, type LibraryFunction, type TextOperation } from "./library-function.js";
 
 /** The unit of a text of one character, for a source to name. */
 export const code = (text: string): number => text.charCodeAt(0);
-
-/** An operation on a text buffer, which takes the place of its call. An index outside the buffer traps. */
-export interface TextOperation extends LibrarySignature {
-  readonly operation: "new" | "get" | "set" | "copy" | "of";
-}
 
 /** A buffer of `length` units, all 0. */
 export const TEXT_NEW: TextOperation = {

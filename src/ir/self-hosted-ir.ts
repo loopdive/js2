@@ -210,10 +210,10 @@ function selfHostedFingerprint(def: SelfHostedFuncDef): string {
     paramTypes: def.paramTypes,
     returnType: def.returnType,
     dialect: def.dialect ?? null,
-    words: def.words && { ...def.words, callees: [...def.words.callees] },
+    words: def.words && [def.words.params, def.words.result],
     callees: [...def.calleeTypes.entries()]
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([name, signature]) => ({ name, params: signature.params, returnType: signature.returnType })),
+      .map(([name, { params, returnType }]) => ({ name, params, returnType, words: def.words?.callees.get(name) })),
   });
 }
 

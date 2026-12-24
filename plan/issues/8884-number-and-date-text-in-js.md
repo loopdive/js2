@@ -85,4 +85,5 @@ cache of compiled functions did not tell int32 from f64 signatures, a fraction w
 three copies of a helper, copies of the accessor of the string types, the seven fields of `toISOString`, a third writer of two digits. That version also promised
 that every operand of a bitwise operator is an int32, which the review found undocumented and wrong for `>>>`; since
 #8891 is on main the promise and its half of the pass are gone, and every operator keeps its meaning. Not taken:
-inlining what is left for one caller in the frozen compiler.
+inlining what is left for one caller in the frozen compiler. A second review of the reworked parts found nothing but five
+nits, all fixed.
