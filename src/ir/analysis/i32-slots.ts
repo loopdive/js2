@@ -67,7 +67,7 @@ import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-patter
 import type { IrBinop } from "../nodes.js";
 import { collectI32CoercedLocals } from "./i32-coerced-locals.js";
 import { detectI32LoopVar, type CheckedBounds } from "./loop-counter.js";
-import { numberCompoundBinaryOperator } from "./operand-admissibility.js";
+import { isRelationalOperator, numberCompoundBinaryOperator } from "./operand-admissibility.js";
 
 const I32_MIN = -2147483648;
 const I32_MAX = 2147483647;
@@ -185,15 +185,6 @@ export function isBitwiseToken(k: ts.SyntaxKind): boolean {
   );
 }
 
-function isComparisonToken(k: ts.SyntaxKind): boolean {
-  return (
-    k === ts.SyntaxKind.LessThanToken ||
-    k === ts.SyntaxKind.LessThanEqualsToken ||
-    k === ts.SyntaxKind.GreaterThanToken ||
-    k === ts.SyntaxKind.GreaterThanEqualsToken
-  );
-}
-
 /**
  * Structural mirror of `from-ast.ts`'s `lowerCanonI32`: can this expression be
  * emitted DIRECTLY as an exact i32 value?
@@ -207,17 +198,8 @@ export function isCanonI32Lowerable(e: ts.Expression, promoted: IsPromotedI32): 
   const inner = peelExpr(e);
   if (i32LiteralValue(inner) !== null) return true;
   if (ts.isIdentifier(inner)) return promoted(inner);
-  if (ts.isBinaryExpression(inner)) {
-    const k = inner.operatorToken.kind;
-    // Bitwise (minus `>>>`) always yields an exact int32 regardless of operands.
-    if (isBitwiseToken(k)) return true;
-    // Magnitude comparisons yield an i32 0/1 in every from-ast arm (f64, i32,
-    // string-relational fold, dynamic-relational). `===`/`!==` are deliberately
-    // NOT accepted — legacy's Q-CANON matcher excludes them too, and their
-    // from-ast lowering has externref arms that throw rather than yield i32.
-    if (isComparisonToken(k)) return true;
-  }
-  return false;
+  // Bitwise (minus `>>>`) always yields an exact int32 regardless of operands.
+  return ts.isBinaryExpression(inner) && isBitwiseToken(inner.operatorToken.kind);
 }
 
 /**
@@ -234,7 +216,17 @@ export function isCanonI32Lowerable(e: ts.Expression, promoted: IsPromotedI32): 
  * `|operand| < 2^21` proof; out of scope for #3741).
  */
 export function isWrapI32Lowerable(e: ts.Expression, promoted: IsPromotedI32): boolean {
-  return i32SumTerms(e).every(({ value }) => isCanonI32Lowerable(value, promoted));
+  return i32SumTerms(e).every(({ value }) => isWrapI32Term(value, promoted));
+}
+
+/**
+ * {@link isWrapI32Lowerable} for one term of the sum. (#8941) A comparison is one, not an int32 itself: a slot that
+ * stores its boolean as a number would lose the type, but from-ast lowers it to an i32 0 or 1, which is what ToInt32
+ * makes of it. That does not hold for `===` and `!==`, whose operands may be dynamic values.
+ */
+export function isWrapI32Term(value: ts.Expression, promoted: IsPromotedI32): boolean {
+  if (isCanonI32Lowerable(value, promoted)) return true;
+  return ts.isBinaryExpression(value) && isRelationalOperator(value.operatorToken.kind);
 }
 
 // ---------------------------------------------------------------------------

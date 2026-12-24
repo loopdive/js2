@@ -3,9 +3,11 @@ import { sourceFailsCompileGates } from "../compiler.js";
 import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import { inlinedEvalEdits } from "../ir/eval/inline-eval-text.js";
+import { literalDynamicCodeTexts } from "../ir/eval/literal-dynamic-code.js";
 import { mayWriteGlobalKey, pristineBuiltinGlobal } from "../ir/realm/builtin-global-binding.js";
 import { sourceMayWriteGlobalObject } from "../shared/intrinsic-prototype-writes.js";
 import { applyEdits, markWrittenOver, type WrittenOver } from "../shared/written-over-source.js";
+import { ts } from "../ts-api.js";
 import type { Test262CompileOptions } from "./test262-prepared-entry.js";
 
 interface Graph {
@@ -14,6 +16,15 @@ interface Graph {
   /** What each file written over was, for a later analysis of `files` to mark again. */
   readonly writtenOver: ReadonlyMap<string, WrittenOver>;
 }
+
+/** Whether code of `source`, or of a literal `Function` text in it (`Function("return this")()`), holds the global object. */
+const holdsGlobalObject = (source: ts.SourceFile): boolean =>
+  sourceMayWriteGlobalObject(source) ||
+  literalDynamicCodeTexts(source.fileName, source.text, true).some(
+    ({ kind, name, text }) =>
+      kind === "function" &&
+      sourceMayWriteGlobalObject(ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)),
+  );
 
 /**
  * The graph with its literal eval texts written into their callers (`inline-eval-text.ts`), analyzed again. The texts
@@ -27,9 +38,9 @@ export function withInlinedEvals(
   options: Test262CompileOptions,
 ): Graph {
   const mayReplaceEval = ({ checker, sourceFiles }: MultiTypedAST) =>
-    sourceFiles.some(sourceMayWriteGlobalObject) && mayWriteGlobalKey(checker, sourceFiles, "eval", new Set());
+    sourceFiles.some(holdsGlobalObject) && mayWriteGlobalKey(checker, sourceFiles, "eval", new Set());
   const isBuiltinEval = pristineBuiltinGlobal(ast.checker, ast.sourceFiles);
-  const facts = { isBuiltinEval, observesGlobalObject: ast.sourceFiles.some(sourceMayWriteGlobalObject) };
+  const facts = { isBuiltinEval, observesGlobalObject: ast.sourceFiles.some(holdsGlobalObject) };
   const inlined = { ...files };
   const writtenOver = new Map<string, WrittenOver>();
   for (const source of ast.sourceFiles) {
