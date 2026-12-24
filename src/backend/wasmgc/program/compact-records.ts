@@ -213,8 +213,8 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   const alloc = allocation(mod.functions[source.create]!, mod, d);
   if (!alloc) return old;
   const readers = mapReaders(mod, d);
-  if (!readers?.has(slots.findOwn) || !readers.has(getter) || !readers.has(fused) || !readers.has(source.fresh))
-    return old;
+  if (!readers || ![slots.findOwn, getter, fused].every((reader) => readers.has(reader))) return old;
+  if (source.fresh !== undefined && !readers.has(source.fresh)) return old;
   const types = [...mod.types, tailType(), shapeType(d), recordType(parent, d)];
   const functions = [...mod.functions];
   const expand = functions.length,

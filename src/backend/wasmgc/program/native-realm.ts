@@ -1314,12 +1314,7 @@ export function requireCompletedNativeRuntimeSlots(
   const initFunctions = intrinsicIndices(functionInitializers);
   const prototypeKey = pack?.strings.strings.literals.find((literal) => literal.text === "prototype");
   const records =
-    create !== undefined &&
-    fresh !== undefined &&
-    set !== undefined &&
-    values &&
-    initFunctions.length > 0 &&
-    prototypeKey?.kind === "global"
+    create !== undefined && set !== undefined && values && initFunctions.length > 0 && prototypeKey?.kind === "global"
       ? {
           create,
           fresh,
