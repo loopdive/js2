@@ -20,7 +20,8 @@
  *   follows its later writes (#8163). (#8825) Or whose identifier is a class, where the reader may run between the
  *   class's statement and its default export.
  * - A module that awaits and that another module imports; an `await` in a Script, where it is no keyword.
- * - A namespace member call (`ns.f()`) with no direct-call plan.
+ * - A namespace member call (`ns.f()`) that needs no receiver (`ModuleExports.readsNamespaceObject`) and has no
+ *   direct-call plan.
  * - (#8162) A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`) whose object has no home, or that has an
  *   export with none, or whose exports the reader may read before the exporting module has run, as above.
  */
