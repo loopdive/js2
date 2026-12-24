@@ -28,17 +28,22 @@ import { suspends } from "../analysis/loop-counter.js";
 import { isEqualityOperator, isNumberCompoundAssignOperator } from "../analysis/operand-admissibility.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
-import { holdsIntegers, type IrNumberBuffer, type NumberBufferElement } from "../core/number-buffers.js";
+import {
+  BUFFER_LAYOUTS,
+  holdsIntegers,
+  type IrNumberBuffer,
+  type NumberBufferElement,
+} from "../core/number-buffers.js";
 import { enclosingFunction } from "../functions/function-declaration-values.js";
 import { isUpdate } from "./number-consumers.js";
 
 export interface NumberBufferAccess {
   readonly buffer: IrNumberBuffer;
   /**
-   * What a read of no element answers: `undefined` as the number its user makes of it, a number no element holds (for an
-   * equality of two elements), or the value itself.
+   * What a read of no element answers: the value itself, NaN for a user that makes a number of it, or for an equality
+   * of two elements the number neither can hold.
    */
-  readonly missing: "NaN" | "marker" | "undefined";
+  readonly missing: "undefined" | number;
 }
 
 export interface SourceNumberBuffers {
@@ -186,33 +191,38 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     accessOf: (member) => {
       const buffer = bufferOf(member.expression);
       if (!buffer) return undefined;
-      if (!ts.isElementAccessExpression(member)) return { buffer, missing: "NaN" };
+      if (!ts.isElementAccessExpression(member)) return { buffer, missing: NaN };
       if (answersUndefined(member)) return { buffer, missing: "undefined" };
-      return { buffer, missing: isComparedWithElement(member, bufferOf) ? "marker" : "NaN" };
+      return { buffer, missing: missingMarker(member, bufferOf) ?? NaN };
     },
   };
 }
 
 /** Both reads are of buffers of integers, whose elements leave room for a number that says "missing". */
 export function comparesIntegerElements(
-  { left, right }: ts.BinaryExpression,
+  comparison: ts.BinaryExpression,
   bufferOf: SourceNumberBuffers["bufferOf"],
 ): boolean {
-  return [left, right].every((side) => {
+  return comparedBuffers(comparison, bufferOf).every((buffer) => buffer !== undefined && holdsIntegers(buffer));
+}
+
+function comparedBuffers({ left, right }: ts.BinaryExpression, bufferOf: SourceNumberBuffers["bufferOf"]) {
+  return [left, right].map((side) => {
     const read = skipOuterExpressions(side);
-    const buffer = ts.isElementAccessExpression(read) ? bufferOf(read.expression) : undefined;
-    return buffer !== undefined && holdsIntegers(buffer);
+    return ts.isElementAccessExpression(read) ? bufferOf(read.expression) : undefined;
   });
 }
 
-/** The read is an operand of such a comparison. */
-function isComparedWithElement(read: ts.ElementAccessExpression, bufferOf: SourceNumberBuffers["bufferOf"]): boolean {
+/** Where the read is an operand of such a comparison, the number above every element of both buffers. */
+function missingMarker(
+  read: ts.ElementAccessExpression,
+  bufferOf: SourceNumberBuffers["bufferOf"],
+): number | undefined {
   const user = outermostParenthesized(read).parent;
-  return (
-    ts.isBinaryExpression(user) &&
-    isEqualityOperator(user.operatorToken.kind) &&
-    comparesIntegerElements(user, bufferOf)
-  );
+  if (!ts.isBinaryExpression(user) || !isEqualityOperator(user.operatorToken.kind)) return undefined;
+  if (!comparesIntegerElements(user, bufferOf)) return undefined;
+  const layouts = comparedBuffers(user, bufferOf).map((buffer) => BUFFER_LAYOUTS[buffer!.element]);
+  return layouts.some(({ storage }) => storage === "i32") ? 2 ** 32 : 2 ** 16;
 }
 
 interface Allocation {
