@@ -9,7 +9,8 @@ import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-fun
 
 const SLOW = 300_000;
 
-// Three constructors with one key at two slots, one chain of three prototypes, one method at every level.
+// Three constructors with one key at two slots, one chain of three prototypes, one method at every level. `held` keeps the
+// accessors from being inlined: a copy at each call would be a site of its own, which reads once and remembers nothing.
 const CLASSES = `var out = "";
 function put(v) { out += String(v) + ";"; }
 function A(x, y) { this.x = x; this.y = y; }
@@ -25,11 +26,10 @@ function LinkB() {}
 LinkB.prototype = B.prototype;
 C.prototype = new LinkB();
 C.prototype.name = function () { return "C" + this.x + this.w; };
-function getX(o) { return o.x; }
-function setX(o, v) { o.x = v; return o.x; }
-function name(o) { return o.name(); }
-function deep(o) { return o.deep; }
-function mid(o) { return o.mid; }
+var getX = held(function (o) { return o.x; }), setX = held(function (o, v) { o.x = v; return o.x; });
+var name = held(function (o) { return o.name(); });
+var deep = held(function (o) { return o.deep; }), mid = held(function (o) { return o.mid; });
+function held(f) { return f; }
 function all(o) { put([getX(o), name(o), typeof deep(o), typeof mid(o)].join()); }
 function warm() {
   var each = [new A(1, 2), new B(3, 4, 5), new C(6)];
@@ -83,10 +83,11 @@ all(a); all(new A(7, 8)); all(a);
 Object.setPrototypeOf(a, A.prototype); all(a);
 function far(o) { return o.far; }
 Object.prototype.far = "root"; put(far(c)); put(far(b)); put(far(c));
-var before = deep(c); put(before === deep(c));
+var before = deep(c); put(before === deep(c)); put(deep(new C(1)) === before); put(deep(new C(1)) === before);
 Object.setPrototypeOf(B.prototype, { name: function () { return "other B"; }, deep: 3, far: "near" });
+put(deep(new C(1))); put(deep(new C(1)));
 put(deep(c)); put(deep(c)); put(far(c)); all(b); all(c); all(new B(1, 2, 3)); all(a);
-Reflect.setPrototypeOf(C.prototype, { deep: 4 }); put(deep(c)); put(deep(c)); put(typeof mid(c)); put(far(c));
+Reflect.setPrototypeOf(C.prototype, { deep: 4 }); put(deep(new C(1))); put(deep(c)); put(deep(c)); put(typeof mid(c)); put(far(c));
 Object.setPrototypeOf(C.prototype, B.prototype); put(deep(c)); put(typeof mid(c));`,
   ],
   [

@@ -50,8 +50,9 @@ const ret: NeutralInstr = { op: "return" };
 const i32 = { kind: "i32" } as const;
 
 /**
- * After this many failures in a row a site stops trying, so the original call costs what it did. A fill that succeeds is
- * worth its price also where the shapes alternate: it answers the read, and the record stays compact.
+ * After this many failures in a row a site stops trying, so the original call costs what it did. Where the receiver is a
+ * module variable that holds a record, a read tries both fills and counts twice. A fill that succeeds is worth its price
+ * also where the shapes alternate: it answers the read, and the record stays compact.
  */
 const FAILURES = 32;
 

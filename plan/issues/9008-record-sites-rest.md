@@ -90,3 +90,20 @@ globals. The Wasm instruction that creates an object with default fields would s
   (2,410,338), so the self-parse is the same.
 - `scripts/prepared-byte-identity.mts --from 0 --to 200`: no difference.
 
+## Independent review (2026-12-24)
+
+By an agent with fresh context, against `ab25506cca` and main `0339183a1d`. No wrong result was found.
+
+| Finding | Smallest program | Answer |
+|---|---|---|
+| The rows of `tests/issue-8857-sloppy-record-sites.test.ts` say that one site reads before and after a change. The compiler inlines `getX`, `deep` and the others at each call, so most sites read once and remembered nothing. Without the test of the prototype chain in `sameChain` all rows still passed | `function A() {} A.prototype.k = 1; function B() { this.a = 1; } B.prototype = new A(); function g(o) { return o.k; } g(new B()); B.prototype.k = 2; g(new B());` | fixed: the accessors go through `held`, which keeps them out of line, and two reads of new objects frame each exchange of a prototype. Now a missing count test and a missing parent test each fail a row |
+| "32 failures in a row" is 16 reads where a module variable holds a record: both fills count | `var o = new P(1, 2); function f() { return o.none; }` | comment corrected; no verdict or bench depends on the number |
+| A call site where two shapes alternate fills its cache at each read. Such a program had no records on main if its constructors write two fields | `all[i & 1].m(i)` with `A { x, a }` and `B { b, x }` | accepted: 1.04 to 1.11 of main for a method that adds, 1.13 to 1.17 for one that compares (5 processes, load 8 to 10). With #8878 1.00 to 1.04 and 1.07 to 1.13. `new P(i, 1)` with a read of an absent field takes 0.55, `o.x` of a long-lived object 0.75 |
+| A module in which every receiver is known to be an object holds no records: the passes behind property reads need the shared `property-read-base` helper, which such a module does not have | `function P(x, y) { this.x = x; this.y = y; } P.prototype.q = 1; function one(i) { var o = new P(i, 1); return o.x + o.y; }` | not of this change: main has the same limit, for three fields too. Open |
+
+Checked besides, on the branch of #8878, which contains this one: 42 programs by hand (function `prototype`, `name` and
+`length`, `arguments`, `RegExp.lastIndex`, `String` objects, the global object, accessors, freeze, seal, deleted and regrown
+tables, records as prototypes, up to 40 fields, `Reflect.set` with a receiver, symbols) and 719 random programs that read,
+change and read again, against node. The differences are refusals and run-time aborts that main has too: four programs by hand,
+seven random ones. The second generator (329 of the 719) finds a program for each of these mutations: no count test and no
+parent test in `sameChain`, no prototype test in `readSite`, `emptyShape` in place of `leftShape`.
