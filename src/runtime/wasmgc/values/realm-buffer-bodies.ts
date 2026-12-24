@@ -180,6 +180,9 @@ export const rangeErrorAbove = (
   limit: NeutralInstr[],
   message: string,
 ): NeutralInstr[] => rangeErrorWhere(d, [get(local), ...limit, { op: "f64.convert_i32_s" }, { op: "f64.gt" }], message);
+/** Whether (an i32, not 0) the carrier `carrier` pushes has `brand`. */
+export const carrierHasBrand = (d: CarrierOperands, carrier: NeutralInstr[], brand: RealmBrand): NeutralInstr[] =>
+  testBrand([...carrier, { op: "record.get", type: d.bufferTypeIdx, field: OBJECT_FIELD.flags }], brand);
 /** Whether (an i32) the externref in `local` is a carrier with `brand`. */
 export const isBranded = (d: CarrierOperands, local: number, brand: RealmBrand): NeutralInstr[] =>
   isBrandedObject(d.bufferTypeIdx, [get(local)], brand);
@@ -875,6 +878,7 @@ function slotValue(d: RealmBufferOperands, brand: RealmBrand, slot: BufferSlot, 
     case "detached":
       return boolean(detached(d, [get(carrier)]));
     case "resizable":
+    case "growable":
       return boolean(resizable(d, [get(carrier)]));
     case "maxByteLength":
       return number([

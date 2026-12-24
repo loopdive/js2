@@ -238,3 +238,21 @@ await null; await null; await null;
 const now = () => later.v;
 now();
 export {};
+
+//// layout-namespace
+if (typeof App == "undefined") var App = {};
+if (typeof App.Shapes == "undefined") App.Shapes = {};
+App.Shapes.Dot = function (x) {
+  this.x = x;
+};
+if (typeof App == "undefined") var App = {};
+if (!App.Shapes) App.Shapes = {};
+App.Shapes.Dot.prototype.next = function () {
+  return new App.Shapes.Dot(this.x + 1);
+};
+App.Shapes.Line = function (from) {
+  this.from = from;
+  this.to = from.next();
+};
+var line = new App.Shapes.Line(new App.Shapes.Dot(1));
+[line.to.x, line.from.next().x];

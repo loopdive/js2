@@ -11,16 +11,21 @@ import type {
   PreparedIrSourceLocation,
 } from "./prepared-contracts.js";
 
+type OwnedUnits = Pick<PreparedIrProgramProducerInput, "inventory" | "derivedUnits">;
+
 /** Resolve diagnostics through the existing original/derived ownership records. */
-export function preparedIrProgramOwner(
-  input: Pick<PreparedIrProgramProducerInput, "inventory" | "derivedUnits">,
-  unitId: IrUnitId,
-): PreparedIrProgramOwner | undefined {
-  const derived = input.derivedUnits.find((record) => record.id === unitId);
-  const source = input.inventory.allUnits.find((record) => record.id === unitId);
-  const ownerId = derived?.terminalOwnerId ?? source?.terminalOwnerId ?? unitId;
-  const owner = input.inventory.terminalUnits.find((record) => record.id === ownerId);
-  return owner && ownerAt(input.inventory, owner.id, owner);
+export const preparedIrProgramOwner = (input: OwnedUnits, unitId: IrUnitId): PreparedIrProgramOwner | undefined =>
+  preparedIrProgramOwners(input)(unitId);
+
+/** (#8962) `preparedIrProgramOwner` for a pass that asks about every unit of `input`. */
+export function preparedIrProgramOwners(input: OwnedUnits): (unitId: IrUnitId) => PreparedIrProgramOwner | undefined {
+  const { allUnits, terminalUnits } = input.inventory;
+  const ownerIds = new Map([...allUnits, ...input.derivedUnits].map((unit) => [unit.id, unit.terminalOwnerId]));
+  const terminals = new Map(terminalUnits.map((unit) => [unit.id, unit]));
+  return (unitId) => {
+    const owner = terminals.get(ownerIds.get(unitId) ?? unitId);
+    return owner && ownerAt(input.inventory, owner.id, owner);
+  };
 }
 
 /** `failure` as a Prepared producer's refusal, owned by the terminal unit around `unitId`. */

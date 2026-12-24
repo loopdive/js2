@@ -4,8 +4,8 @@
 // boolean operand beside a number, `null`, `undefined` or the dynamic carrier
 // (ToNumber(true) = 1, ToNumber(false) = 0). The selector and from-ast share
 // one predicate (`booleanReadAsNumber`); from-ast converts the boolean to an
-// f64 before the existing number / carrier arms. `+` and the equalities keep
-// their own rules.
+// f64 before the existing number / carrier arms. `+` does the same except beside
+// the carrier (#8941); the equalities keep their own rules.
 //
 // Each case asserts the result on standalone, WASI and the default gc target
 // against the JS evaluation of the same source.
