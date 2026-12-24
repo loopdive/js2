@@ -183,6 +183,8 @@ export interface BuildIrUnitInventoryOptions {
   readonly initializedWithoutCode?: ReadonlySet<ts.SourceFile>;
   /** (#8825) The class declaration that gives a source a module initializer where no other statement does. */
   readonly evaluatedClass?: (sourceFile: ts.SourceFile) => ts.ClassDeclaration | undefined;
+  /** (#8894) The modules an `import()` may load: each has a module initializer, for its namespace object at least. */
+  readonly importable?: ReadonlySet<ts.SourceFile>;
   /** Pre-transform ordinal anchors for same-span retained source units. */
   readonly canonicalUnitOrdinalAt?: (
     sourceFile: ts.SourceFile,
@@ -764,7 +766,9 @@ class SourceInventoryBuilder {
       startup ??
       firstStaticInitialization ??
       moduleInitExportAssignment(this.sourceFile) ??
-      (this.options.initializedWithoutCode?.has(this.sourceFile) ? this.sourceFile.endOfFileToken : undefined);
+      (this.options.initializedWithoutCode?.has(this.sourceFile) || this.options.importable?.has(this.sourceFile)
+        ? this.sourceFile.endOfFileToken
+        : undefined);
     if (anchor) {
       const terminal = this.addTerminalUnit(
         "module-init",

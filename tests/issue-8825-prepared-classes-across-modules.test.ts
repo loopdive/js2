@@ -112,6 +112,11 @@ const answers = (imports: string, result: string, declarations = "") =>
 describe("#8825 classes across modules on the Prepared path", () => {
   it.each<[string, string, Files]>([
     [
+      "a new.target another module reads",
+      `import { A } from "./a.mjs"; class B extends A {} export function run() { return new B().n; }`,
+      { "a.mjs": `export class A { constructor() { this.n = new.target.name; } }` },
+    ],
+    [
       "a named import: new, instanceof, statics, properties, [[Call]] and the class as a value",
       `import { Point } from "./a.mjs";
 const make = (C, x) => new C(x);

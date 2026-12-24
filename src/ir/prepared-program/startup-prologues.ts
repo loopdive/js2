@@ -13,6 +13,10 @@ import { sourceOwnsModuleInitUnit } from "../modules/module-init.js";
 
 type EvaluatedClass = BuildIrUnitInventoryOptions["evaluatedClass"];
 
+/** Inventory options that say which sources own an initializer without code. */
+export type StartupInventoryOptions = BuildIrUnitInventoryOptions &
+  Required<Pick<BuildIrUnitInventoryOptions, "initializedWithoutCode">>;
+
 /** Whether `source` owns an initializer for code of its own: a statement, or a class that must be evaluated. */
 const runsCode = (source: ts.SourceFile, evaluatedClass: EvaluatedClass): boolean =>
   sourceOwnsModuleInitUnit(source) || evaluatedClass?.(source) !== undefined;
@@ -33,17 +37,18 @@ export const sourcesWithoutCode = (
   );
 
 /**
- * The startup sources, in evaluation order, whose initializer has a prologue. Every initializer installs the program's
- * built-in caller, so one must exist: the first that runs code, else the entry's.
+ * The sources whose initializer has a prologue, and the `idle` ones, which own an initializer without code or prologue.
+ * Every initializer installs the program's built-in caller, so one must exist: that of the first of `startupSources`, in
+ * evaluation order, that runs code, else the entry's.
  */
-export function sourcesWithPrologue(
+export function startupPrologues(
   contracts: Pick<ProgramDynamicContracts, "declarationValues" | "resolver">,
   startupSources: readonly ts.SourceFile[],
   entry: ts.SourceFile,
-  evaluatedClass: EvaluatedClass,
-): ReadonlySet<ts.SourceFile> {
+  { evaluatedClass, initializedWithoutCode }: StartupInventoryOptions,
+): { readonly sources: ReadonlySet<ts.SourceFile>; readonly idle: readonly ts.SourceFile[] } {
   const sources = new Set(contracts.declarationValues.map((declaration) => declaration.getSourceFile()));
   if (contracts.resolver.realmBuiltinCaller?.() === true)
     sources.add(startupSources.find((source) => runsCode(source, evaluatedClass)) ?? entry);
-  return sources;
+  return { sources, idle: [...initializedWithoutCode].filter((source) => !sources.has(source)) };
 }

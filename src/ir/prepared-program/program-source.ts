@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { type DynamicImports, programDynamicImports } from "../modules/dynamic-imports.js";
 import { librariesFirst, ownSources } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { isStaticElement } from "../../shared/class-syntax.js";
@@ -46,7 +47,7 @@ import type { IrProgramCallableBindingRecord } from "../program/callable-binding
 import { buildIrUnitTypeMap } from "../propagate.js";
 import { buildIrModuleInitPlan } from "../modules/module-init-plan.js";
 import { preparedModuleInitPopulations } from "../modules/module-init.js";
-import { sourcesWithPrologue, sourcesWithoutCode } from "./startup-prologues.js";
+import { sourcesWithoutCode, startupPrologues, type StartupInventoryOptions } from "./startup-prologues.js";
 import { createModuleExports } from "../modules/module-export-resolution.js";
 import { moduleRequests } from "../modules/module-requests.js";
 import { refuseEarlyModuleReads } from "../modules/early-module-reads.js";
@@ -1303,18 +1304,20 @@ function finishSourceMapCatalog(
 function sourceInventoryOptions(
   input: IrProgramSourceInput,
   { sources, dependencies }: ReturnType<typeof programLiteralDynamicCode>,
+  { importable }: DynamicImports,
   uninitialized: ReadonlySet<ts.SourceFile>,
-): BuildIrUnitInventoryOptions & Required<Pick<BuildIrUnitInventoryOptions, "initializedWithoutCode">> {
+): StartupInventoryOptions {
   const evaluatedClass = createsFunctionObjects(input.policy) ? classesEvaluatedAlone(input) : undefined;
   return {
     ...input.inventoryOptions,
     requestsModule: moduleRequests(input.checker),
+    importable,
     entrySource: input.entrySource,
     checker: input.checker,
     classValues: createsFunctionObjects(input.policy),
     initializedWithoutCode: sourcesWithoutCode(
       input.policy,
-      input.sourceFiles.filter((file) => !sources.has(file) && !uninitialized.has(file)),
+      input.sourceFiles.filter((file) => ![sources, importable, uninitialized].some((having) => having.has(file))),
       evaluatedClass,
     ),
     evaluatedClass,
@@ -1366,7 +1369,8 @@ function prepareInitializedSources(
   const nativeStringValues = selectNativeStringValueProjection(input);
   const nativeStringOutput = selectNativeStringOutputProjection(input);
   const code = programLiteralDynamicCode(input);
-  const inventoryOptions = sourceInventoryOptions(input, code, uninitialized);
+  const imports = programDynamicImports(input);
+  const inventoryOptions = sourceInventoryOptions(input, code, imports, uninitialized);
   const inventory = buildIrUnitInventory(input.sourceFiles, inventoryOptions);
   if (sourceMapRequest !== undefined) sourceMapPreflightScannerTree(inventory);
   const identity = buildIrPlanningIdentityContext(inventory);
@@ -1376,6 +1380,7 @@ function prepareInitializedSources(
     identity,
     functionObjects: createsFunctionObjects(input.policy),
     dynamicTexts: code.sources,
+    imports,
     carrierExports: input,
     scriptEntry: input.entrySourceGoal === "script" ? input.entrySource : undefined,
   });
@@ -1408,7 +1413,7 @@ function prepareInitializedSources(
       identityContext: identity,
       moduleExports,
     });
-    const startupSources = sourceFiles.filter((source) => !code.sources.has(source));
+    const startupSources = sourceFiles.filter((source) => !code.sources.has(source) && !imports.deferred.has(source));
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
     const readBaseOrigin =
@@ -1416,6 +1421,7 @@ function prepareInitializedSources(
     const readBase = readBaseOrigin && { unitId: createDerivedIrUnitId(readBaseOrigin), name: "__property_read_base" };
     const contractOptions = {
       literalCode: code,
+      imports,
       numberFormatOwner: entryId,
       sharedFunctionFallback: entryOwner?.id ?? inventory.terminalUnits[0]?.id,
       identity,
@@ -1423,14 +1429,8 @@ function prepareInitializedSources(
       moduleExports,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
-    const prologues = sourcesWithPrologue(
-      dynamicContracts,
-      startupSources,
-      input.entrySource,
-      inventoryOptions.evaluatedClass,
-    );
-    const idle = [...inventoryOptions.initializedWithoutCode].filter((source) => !prologues.has(source));
-    if (idle.length > 0) return { kind: "idle-initializers", sources: idle };
+    const prologues = startupPrologues(dynamicContracts, startupSources, input.entrySource, inventoryOptions);
+    if (prologues.idle.length > 0) return { kind: "idle-initializers", sources: prologues.idle };
     const moduleInitStatements = preparedModuleInitPopulations(identity, dynamicContracts.declarationValues);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.
     const refusal = literalDynamicCodeSiteRefusal(code, dynamicContracts, sourceFiles, input.checker);
@@ -1474,8 +1474,12 @@ function prepareInitializedSources(
           declarationValues: dynamicContracts.declarationValues.filter((node) => node.getSourceFile() === sourceFile),
           carrierExports: input,
           evaluatedClass: inventoryOptions.evaluatedClass,
-          readBeforeDefinition: (declaration) => readBeforeDefinition(input.checker, moduleExports, declaration),
-          called: code.calledSources.has(sourceFile),
+          needsTdzSlot: (declaration) =>
+            ts.isSourceFile(declaration)
+              ? imports.deferred.has(declaration)
+              : readBeforeDefinition(input.checker, moduleExports, declaration),
+          called: code.calledSources.has(sourceFile) || imports.deferred.has(sourceFile),
+          importable: imports.importable.has(sourceFile),
           scriptEntry: input.entrySourceGoal === "script" && sourceFile === input.entrySource,
           scriptVarModel: "with-for-in-of-heads",
           scriptVarProperty: scriptVarProperties?.owns,
@@ -1483,7 +1487,7 @@ function prepareInitializedSources(
           repeatsGlobal: dynamicContracts.repeatsGlobal,
           storesUndefined: undefinedStores.has(sourceFile),
           ...dynamicContracts.globalKeyPlan(sourceFile, ambientThisMayBeGlobal),
-          prologue: prologues.has(sourceFile),
+          prologue: prologues.sources.has(sourceFile),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
         }),
       );
@@ -1589,6 +1593,7 @@ function prepareInitializedSources(
           })),
       abortBodies: input.unlowerableBodies,
       literalCode: code,
+      imports,
     };
     refuseUnloweredImports(units, diagnostic);
     refuseEarlyModuleReads(units, diagnostic);
