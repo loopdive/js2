@@ -28,14 +28,14 @@ export const compileOnLibrary = (
 };
 
 /** The stored form. The test entry only presents programs, so a library leaves it as an exception. */
-export async function compileLibrary(source: string): Promise<Uint8Array> {
+export async function compileLibrary(source: string, options?: Partial<Test262CompileOptions>): Promise<Uint8Array> {
   let result: ReturnType<typeof compilePreparedLibrary> | undefined;
   const stop = new Error("the library is compiled");
   const pipeline: Pipeline = (input) => {
     result = compilePreparedLibrary(input);
     throw stop;
   };
-  const compiled = await compile(source, OPTIONS, undefined, undefined, pipeline).catch((error) => {
+  const compiled = await compile(source, { ...OPTIONS, ...options }, undefined, undefined, pipeline).catch((error) => {
     if (error !== stop) throw error;
   });
   if (result?.kind !== "library")
