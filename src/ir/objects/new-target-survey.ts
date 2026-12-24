@@ -1,0 +1,77 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** The realm constructors that a program runs with a newTarget of its own (`dynamic-builtin-construction.ts`). */
+import { classHeritage } from "../../shared/class-syntax.js";
+import { ts } from "../../ts-api.js";
+import {
+  type HeritageConstructor,
+  isHeritageConstructor,
+  type RealmConstructor,
+  realmConstructorId,
+} from "../program/builtin-prototype-keys.js";
+import type { ProgramObjects } from "../program/dynamic-value-kinds.js";
+import { memberKeyOf } from "./key-values.js";
+
+/** (#8593) The target `node` names, where it is spelled `Reflect.construct(target, …)`. */
+function reflectConstructTarget(node: ts.Node): ts.Expression | undefined {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
+  const { expression, name } = node.expression;
+  return ts.isIdentifier(expression) && expression.text === "Reflect" && name.text === "construct"
+    ? node.arguments[0]
+    : undefined;
+}
+
+/** The constructor `node` runs with a newTarget of its own: (#8441) a class heritage, by `super`, or (#8593) that target. */
+export const newTargetCallee = (node: ts.Node): ts.Expression | undefined =>
+  ts.isClassLike(node) ? classHeritage(node) : reflectConstructTarget(node);
+
+/**
+ * The realm constructor whose objects `node` may make with another prototype, by the spelling of its
+ * {@link newTargetCallee}: `Map`, `primordials.Map`. `Reflect.construct(RegExp, …)` is not served.
+ */
+function newTargetConstructor(node: ts.Node): HeritageConstructor | undefined {
+  const callee = newTargetCallee(node);
+  const access = callee && (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee));
+  const name = access ? memberKeyOf(callee) : callee;
+  const builtin =
+    name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) ? realmConstructorId(name.text) : undefined;
+  if (builtin === undefined || !isHeritageConstructor(builtin)) return undefined;
+  return builtin.family === "regexp" && ts.isCallExpression(node) ? undefined : builtin;
+}
+
+/** (#9040) Whether `node` runs a parameter of a function around it: `(Base) => class extends Base {}`. */
+function constructsParameter(node: ts.Node): boolean {
+  const callee = newTargetCallee(node);
+  if (!callee || !ts.isIdentifier(callee)) return false;
+  const declares = (scope: ts.Node) =>
+    ts.isFunctionLike(scope) && scope.parameters.some(({ name }) => ts.isIdentifier(name) && name.text === callee.text);
+  return ts.findAncestor(node.parent, declares) !== undefined;
+}
+
+/**
+ * (#8441, #8593) The realm constructors that make objects with another prototype. (#8976) The callee may be a binding or
+ * a property that holds the built-in under its own name (Node: `const { Map } = primordials`), so its name counts where
+ * the program reads that global anywhere. (#9040) Where a parameter is the callee, each built-in that the program reads
+ * as a value may be it. Under another name still, the construction is the run-time abort.
+ */
+export function newTargetSurvey() {
+  const targets = new Set<HeritageConstructor>();
+  const read = new Set<RealmConstructor>();
+  const values = new Set<HeritageConstructor>();
+  let anyValue = false;
+  return {
+    /** `global` is the realm constructor that `node` reads, `asValue` whether its value goes anywhere. */
+    note(node: ts.Node, global: RealmConstructor | undefined, asValue: boolean) {
+      const target = newTargetConstructor(node);
+      if (target !== undefined) targets.add(target);
+      anyValue ||= constructsParameter(node);
+      if (global === undefined) return;
+      read.add(global);
+      if (asValue && isHeritageConstructor(global)) values.add(global);
+    },
+    held(): Pick<ProgramObjects, "newTargetConstructors"> {
+      const named = [...targets].filter((ctor) => read.has(ctor));
+      const newTargetConstructors = new Set(anyValue ? [...named, ...values] : named);
+      return newTargetConstructors.size > 0 ? { newTargetConstructors } : {};
+    },
+  };
+}

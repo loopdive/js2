@@ -65,7 +65,6 @@ import {
   VALUE_BUILTIN_NAMES,
   NATIVE_STRING_METHOD_NAMES,
   OBJECT_OF_PRIMITIVE,
-  isHeritageConstructor,
   objectPrototypeConversion,
   isNativeStringStatic,
   isTypedArrayFamily,
@@ -75,7 +74,6 @@ import {
   realmObjectOf,
   familiesOfMethodValue,
   heldGlobalFunction,
-  type HeritageConstructor,
   type NativeStringStatic,
   type RealmFamily,
   type RealmObject,
@@ -109,7 +107,8 @@ import { isFunctionLocalDeclaration } from "../functions/function-declaration-va
 import { classHeritage, isClassDefinition } from "../../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
 import { REGEXP_STRING_METHODS } from "../regexp/regexp-pattern-operands.js";
-import { exactKey, keyValues } from "./key-values.js";
+import { exactKey, keyValues, memberKeyOf } from "./key-values.js";
+import { newTargetCallee, newTargetSurvey } from "./new-target-survey.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 import { renamedBuiltinNames, usesUnspelledMethods } from "./renamed-builtin-names.js";
 
@@ -278,57 +277,9 @@ function readsGlobalFunction(node: ts.Node, isPristine: (identifier: ts.Identifi
   return !planned && isPristine(node);
 }
 
-/** (#8593) The target `node` names, where it is spelled `Reflect.construct(target, …)`. */
-function reflectConstructTarget(node: ts.Node): ts.Expression | undefined {
-  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
-  const { expression, name } = node.expression;
-  return ts.isIdentifier(expression) && expression.text === "Reflect" && name.text === "construct"
-    ? node.arguments[0]
-    : undefined;
-}
-
-/** The constructor `node` runs with a newTarget of its own: (#8441) a class heritage, by `super`, or (#8593) that target. */
-const newTargetCallee = (node: ts.Node): ts.Expression | undefined =>
-  ts.isClassLike(node) ? classHeritage(node) : reflectConstructTarget(node);
-
 /** (#8167) Whether the class has a heritage other than `null`. */
 const derives = (node: ts.ClassLikeDeclaration): boolean =>
   (classHeritage(node)?.kind ?? ts.SyntaxKind.NullKeyword) !== ts.SyntaxKind.NullKeyword;
-
-/**
- * The realm constructor whose objects `node` may make with another prototype, by the spelling of its
- * {@link newTargetCallee}: `Map`, `primordials.Map`. `Reflect.construct(RegExp, …)` is not served.
- */
-function newTargetConstructor(node: ts.Node): HeritageConstructor | undefined {
-  const callee = newTargetCallee(node);
-  const access = callee && (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee));
-  const name = access ? memberKeyOf(callee) : callee;
-  const builtin =
-    name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) ? realmConstructorId(name.text) : undefined;
-  if (builtin === undefined || !isHeritageConstructor(builtin)) return undefined;
-  return builtin.family === "regexp" && ts.isCallExpression(node) ? undefined : builtin;
-}
-
-/**
- * (#8441, #8593) The realm constructors that make objects with another prototype. (#8976) The callee may be a binding or
- * a property that holds the built-in under its own name (Node: `const { Map } = primordials`), so its name counts where
- * the program reads that global anywhere; under another name, the construction is the run-time abort.
- */
-function newTargetSurvey() {
-  const targets = new Set<HeritageConstructor>();
-  const read = new Set<RealmConstructor>();
-  return {
-    note(node: ts.Node, global: RealmConstructor | undefined) {
-      const target = newTargetConstructor(node);
-      if (target !== undefined) targets.add(target);
-      if (global !== undefined) read.add(global);
-    },
-    held(): Pick<ProgramObjects, "newTargetConstructors"> {
-      const newTargetConstructors = new Set([...targets].filter((ctor) => read.has(ctor)));
-      return newTargetConstructors.size > 0 ? { newTargetConstructors } : {};
-    },
-  };
-}
 
 /** The constructor whose object `node` may make from an argument: a `new`'s, or a {@link newTargetCallee}. */
 const argumentConstructor = (node: ts.Node): ts.Expression | undefined =>
@@ -455,14 +406,6 @@ function namesLengthOption(node: ts.Node): boolean {
   if (!ts.isIdentifier(node) || node.text !== MAX_BYTE_LENGTH_KEY) return false;
   const access = node.parent;
   return !ts.isPropertyAccessExpression(access) || access.name !== node || isStoreTarget(access);
-}
-
-/** The key `access` names: its property name, or its string literal element key. */
-function memberKeyOf(
-  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
-): ts.MemberName | ts.StringLiteralLike | undefined {
-  if (ts.isPropertyAccessExpression(access)) return access.name;
-  return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression : undefined;
 }
 
 const isIterationKind = (name: string): boolean => ITERATION_KINDS.some((kind) => kind === name);
@@ -749,7 +692,8 @@ export function programObjects(
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
-    newTargets.note(node, ctor);
+    const use = ctor && constructorUse(node as ts.Identifier, read?.member);
+    newTargets.note(node, ctor, use === "value");
     namesIterableCollection ||= COLLECTION_ITERATOR_KINDS.some((name) => name === ctor?.name);
     if (ts.isWithStatement(node)) {
       withEnvironment = true;
@@ -791,7 +735,6 @@ export function programObjects(
       delegatesYield ||= isSyncDelegation(node);
     }
     derivedClasses ||= ts.isClassLike(node) && derives(node);
-    const use = ctor && constructorUse(node as ts.Identifier, read?.member);
     if (ctor !== undefined && use !== undefined) {
       if (ctor.family === "wrapper" || ctor.family === "symbol" || ctor.family === "bigint") wrappers.add(ctor.name);
       if (use === "value" && VALUE_CONSTRUCTORS.includes(ctor)) {

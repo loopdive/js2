@@ -216,3 +216,11 @@ export function union(left: KeyValues, right: KeyValues): KeyValues {
   const out = new Set([...left, ...right]);
   return out.size > CAP ? undefined : out;
 }
+
+/** The key `access` names: its property name, or its string literal element key. */
+export function memberKeyOf(
+  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+): ts.MemberName | ts.StringLiteralLike | undefined {
+  if (ts.isPropertyAccessExpression(access)) return access.name;
+  return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression : undefined;
+}
