@@ -21,6 +21,7 @@
 // handle over a real CodegenContext actually round-trips the value and
 // classifies the tag, in BOTH the gc (fast/standalone) and host strategies.
 
+import { irBool } from "../src/ir/numeric/boolean-brand.js";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
@@ -58,6 +59,7 @@ import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js"
 const identities = createTestIrFunctionIdentityFactory("issue-2949-s5-0-emit-plumbing");
 const F64: IrType = irVal({ kind: "f64" });
 const I32: IrType = irVal({ kind: "i32" });
+const BOOLEAN: IrType = irBool();
 const DYN: IrType = irDynamic();
 
 // ---------------------------------------------------------------------------
@@ -222,10 +224,10 @@ describe("#2949 S5.0 — builder emits verifier-clean box/unbox/tag.test nodes",
       b.openBlock();
       const d = b.emitBox(x, DYN);
       const t = b.emitTagTest(d, tag);
-      expect(b.typeOf(t)).toEqual(I32);
+      expect(b.typeOf(t)).toEqual(BOOLEAN);
       b.terminate({ kind: "return", values: [t] });
       const node = b.finish().blocks[0].instrs[1];
-      expect(node).toMatchObject({ kind: "tag.test", value: d, tagId: tag, resultType: I32 });
+      expect(node).toMatchObject({ kind: "tag.test", value: d, tagId: tag, resultType: BOOLEAN });
     }
   });
 

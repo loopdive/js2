@@ -10,6 +10,7 @@ import {
   createsFunctionObjects,
   nativeDynamicLane,
   programDynamicContracts,
+  sharedFunctionOwners,
   type DynamicSourceInput,
 } from "../dynamic/source-dynamic-contracts.js";
 import {
@@ -1393,7 +1394,7 @@ function prepareInitializedSources(
   const functions: IrFunction[] = [];
   const derivedUnits: ProgramAbiDerivedUnitRecord[] = [];
   const globalById = new Map<string, IrProgramSourcePreparation["globals"][number]>();
-  const globalByDeclaration = new Map<ts.Declaration, IrProgramSourcePreparation["globals"][number]>();
+  const globalByDeclaration = new Map<ts.Node, IrProgramSourcePreparation["globals"][number]>();
   const signatures = new Map<IrUnitId, IrDirectCallSignature>();
   const bodyResults = new Map<IrUnitId, IrType | null>();
   const delayPlans: NativePromiseDelaySourcePlans = {
@@ -1416,16 +1417,15 @@ function prepareInitializedSources(
     const startupSources = sourceFiles.filter((source) => !code.sources.has(source) && !imports.deferred.has(source));
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
-    const readBaseOrigin =
+    const readOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
-    const readBase = readBaseOrigin && { unitId: createDerivedIrUnitId(readBaseOrigin), name: "__property_read_base" };
     const contractOptions = {
       literalCode: code,
       imports,
       numberFormatOwner: entryId,
-      sharedFunctionFallback: entryOwner?.id ?? inventory.terminalUnits[0]?.id,
+      ...sharedFunctionOwners(input.entrySource, startupSources, identity, inventory.terminalUnits, entryOwner?.id),
       identity,
-      propertyReadBase: readBase,
+      propertyReadBase: readOrigin && { unitId: createDerivedIrUnitId(readOrigin), name: "__property_read_base" },
       moduleExports,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
@@ -1608,11 +1608,11 @@ function prepareInitializedSources(
     // Asked before the ToPrimitive lift below, which retargets calls into new function objects: the demand is recorded
     // on the lowered ones.
     const sharedReadBase = dynamicContracts.propertyReadBase?.(functions);
-    if (entryOwner && readBaseOrigin && sharedReadBase) {
+    if (entryOwner && readOrigin && sharedReadBase) {
       diagnostic.active = entryOwner.id;
       functions.push(sharedReadBase);
       derivedUnits.push({
-        ...readBaseOrigin,
+        ...readOrigin,
         id: sharedReadBase.unitId,
         sourceId: entryId,
         terminalOwnerId: entryOwner.id,

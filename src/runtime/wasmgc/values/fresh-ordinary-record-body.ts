@@ -8,10 +8,11 @@ import {
   NATIVE_OBJECT_INITIAL_CAPACITY,
 } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
-import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
+import { localGet as get, localSet as set, i32Const as num } from "./emit-idioms.js";
 
 type Lookup = {
   readonly objectType: TypeHandle;
@@ -26,9 +27,6 @@ type Bindings = Lookup & {
 const slots = FRESH_RECORD_OPERANDS + 1;
 const [object, table, cursor, next, depth] = [slots + 1, slots + 2, slots + 3, slots + 4, slots + 5];
 const empty = { kind: "empty" } as const;
-const get = (index: number): PlainInstr => ({ op: "local.get", index });
-const set = (index: number): PlainInstr => ({ op: "local.set", index });
-const num = (value: number): PlainInstr => ({ op: "i32.const", value });
 const failIf: NeutralInstr = { op: "if", blockType: empty, then: [num(0), { op: "return" }] };
 const field = (d: Pick<Lookup, "objectType">, receiver: number, fieldIdx: number): NeutralInstr[] => [
   get(receiver),
@@ -129,13 +127,35 @@ export function guardRecordPrototypes(
   ];
 }
 
+/** The first insertion stores the canonical key and a data value, with no accessor halves. */
+export function freshOrdinaryDataEntry(
+  typeIdx: TypeHandle,
+  key: readonly NeutralInstr[],
+  value: readonly NeutralInstr[],
+  attributes: number,
+  sequence: number | NeutralInstr,
+): NeutralInstr[] {
+  return [
+    ...key,
+    ...value,
+    num(attributes),
+    typeof sequence === "number" ? num(sequence) : sequence,
+    { op: "object.null", type: flags.noneHeap },
+    { op: "object.null", type: flags.noneHeap },
+    { op: "record.new", type: typeIdx },
+  ];
+}
+
+export function publishFreshTableCount(typeIdx: TypeHandle, receiver: number, count: number): NeutralInstr[] {
+  return [OBJECT_FIELD.count, OBJECT_FIELD.nextSeq].flatMap((fieldIdx): NeutralInstr[] => [
+    get(receiver),
+    num(count),
+    { op: "record.set", type: typeIdx, field: fieldIdx },
+  ]);
+}
+
 function initializeTable(d: Bindings, keys: readonly number[], values: readonly number[]): NeutralInstr[] {
   const mask = NATIVE_OBJECT_INITIAL_CAPACITY - 1;
-  const count = (fieldIdx: number): NeutralInstr[] => [
-    get(object),
-    num(keys.length),
-    { op: "record.set", type: d.objectType, field: fieldIdx },
-  ];
   return [
     ...keys.flatMap((key, sequence): NeutralInstr[] => [
       get(table),
@@ -143,20 +163,16 @@ function initializeTable(d: Bindings, keys: readonly number[], values: readonly 
       ...(sequence === 0 ? [] : [num(sequence * FRESH_RECORD_SLOT_BITS), { op: "i32.shr_u" } as const]),
       num(mask),
       { op: "i32.and" },
-      get(key),
-      { op: "value.to_object" },
-      { op: "object.as", type: COMPARABLE_OBJECT },
-      get(values[sequence]!),
-      { op: "value.to_object" },
-      num(flags.writable | flags.enumerable | flags.configurable),
-      num(sequence),
-      { op: "object.null", type: flags.noneHeap },
-      { op: "object.null", type: flags.noneHeap },
-      { op: "record.new", type: d.entryType },
+      ...freshOrdinaryDataEntry(
+        d.entryType,
+        [get(key), { op: "value.to_object" }, { op: "object.as", type: COMPARABLE_OBJECT }],
+        [get(values[sequence]!), { op: "value.to_object" }],
+        flags.writable | flags.enumerable | flags.configurable,
+        sequence,
+      ),
       { op: "sequence.set", type: d.mapType },
     ]),
-    ...count(OBJECT_FIELD.count),
-    ...count(OBJECT_FIELD.nextSeq),
+    ...publishFreshTableCount(d.objectType, object, keys.length),
   ];
 }
 

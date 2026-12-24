@@ -13,6 +13,9 @@ export const IR_DYN_LE_FN = "__ir_dyn_le";
 export const IR_DYN_GT_FN = "__ir_dyn_gt";
 export const IR_DYN_GE_FN = "__ir_dyn_ge";
 
+/** A difference of two signed i31 values always exceeds the signed i32 minimum. */
+export const I31_DIFFERENCE_MISS = -0x80000000;
+
 /**
  * (#7354 L0a) Each relational operator by its token: the front-end helper over two carriers, the `f64` compare of two
  * numbers and the fold of a string compare's -1/0/1 sign. `a > b` is IsLessThan(b, a) and `a <= b` its negation with

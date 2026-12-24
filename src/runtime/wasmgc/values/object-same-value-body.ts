@@ -1,6 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
-import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import {
+  COMPARABLE_OBJECT,
+  SMALL_INTEGER,
+  type NeutralInstr,
+  type PlainInstr,
+} from "../../../wasm/model/neutral-instructions.js";
 
 /** Actual dependencies of the complete existing SameValue dispatch. No provider is inferred from a signature. */
 export type ObjectSameValueResources = PrimitiveEqualityResources & (BigIntEqualityArm | NoBigIntEqualityArm);
@@ -14,6 +19,10 @@ interface PrimitiveEqualityResources {
    * IsStrictlyEqual's Number::equal (`f64.eq`: `NaN !== NaN`, `+0 === -0`).
    */
   readonly numberEquality?: "number-equal";
+  /** The issued native Number boxing uses i31 for exact signed integers. */
+  readonly i31NumberEquality?: true;
+  /** Reserved native JS object roots, including their declared subtypes. Used only by strict equality. */
+  readonly identityCarriers?: { readonly ordinary: TypeHandle; readonly closure: TypeHandle };
   /** Only the native AnyString provider checks lengths before it needs flat storage. */
   readonly stringInputs?: "any";
   readonly anyStrTypeIdx: TypeHandle;
@@ -37,7 +46,6 @@ interface NoBigIntEqualityArm {
 export function buildObjectSameValueBody(resources: ObjectSameValueResources): NeutralInstr[] {
   const { typeofNumIdx, typeofBoolIdx, unboxNumIdx, unboxBoolIdx, anyStrTypeIdx, strFlattenIdx, strEqualsIdx } =
     resources;
-  const EQ_HEAP = -19; // WasmGC `eq` abstract heap type
 
   // params: a=0, b=1 ; locals: aa=2 (anyref), ba=3 (anyref)
   const get = (index: number): PlainInstr => ({ op: "local.get", index });
@@ -57,9 +65,9 @@ export function buildObjectSameValueBody(resources: ObjectSameValueResources): N
   // The anyref temporaries are materialized before the string and identity comparisons.
   const refEqual = (): NeutralInstr[] => [
     get(2),
-    { op: "object.as", type: EQ_HEAP },
+    { op: "object.as", type: COMPARABLE_OBJECT },
     get(3),
-    { op: "object.as", type: EQ_HEAP },
+    { op: "object.as", type: COMPARABLE_OBJECT },
     { op: "object.same" },
   ];
   const constant = (value: number): PlainInstr => ({ op: "i32.const", value });
@@ -70,22 +78,28 @@ export function buildObjectSameValueBody(resources: ObjectSameValueResources): N
     else: alternate,
   });
   const refIdentityArm: NeutralInstr[] = [
-    ...testRef(2, EQ_HEAP),
-    ...testRef(3, EQ_HEAP),
+    ...testRef(2, COMPARABLE_OBJECT),
+    ...testRef(3, COMPARABLE_OBJECT),
     { op: "i32.and" },
     choose(refEqual(), [constant(0)]),
   ];
   // The native comparator accepts ropes and slices. Check their UTF-16 lengths
   // before requesting the content comparison. Other providers need flat inputs.
   const compareStrings: NeutralInstr[] | undefined =
-    strFlattenIdx !== undefined && strEqualsIdx !== undefined && anyStrTypeIdx >= 0
+    (resources.stringInputs === "any" || strFlattenIdx !== undefined) &&
+    strEqualsIdx !== undefined &&
+    anyStrTypeIdx >= 0
       ? [
           get(2),
           { op: "object.as", type: anyStrTypeIdx },
-          ...(resources.stringInputs === "any" ? [] : [{ op: "call", funcIdx: strFlattenIdx } as const]),
+          ...(resources.stringInputs === "any" || strFlattenIdx === undefined
+            ? []
+            : [{ op: "call", funcIdx: strFlattenIdx } as const]),
           get(3),
           { op: "object.as", type: anyStrTypeIdx },
-          ...(resources.stringInputs === "any" ? [] : [{ op: "call", funcIdx: strFlattenIdx } as const]),
+          ...(resources.stringInputs === "any" || strFlattenIdx === undefined
+            ? []
+            : [{ op: "call", funcIdx: strFlattenIdx } as const]),
           { op: "call", funcIdx: strEqualsIdx },
         ]
       : undefined;
@@ -133,6 +147,23 @@ export function buildObjectSameValueBody(resources: ObjectSameValueResources): N
             ...refEqual(),
             choose([constant(1)], stringEqual),
           ])
+        : []),
+      // Only a pair of i31s is comparable by payload identity. The normal
+      // number comparison still handles mixed boxes, NaN and signed zero.
+      ...(resources.i31NumberEquality
+        ? answerWhen([...testRef(2, SMALL_INTEGER), ...testRef(3, SMALL_INTEGER), { op: "i32.and" }], refEqual())
+        : []),
+      // Objects compare only by identity, even when the right value is from another carrier family.
+      ...(resources.identityCarriers
+        ? family(
+            [
+              ...testRef(2, resources.identityCarriers.ordinary),
+              ...testRef(2, resources.identityCarriers.closure),
+              { op: "i32.or" },
+            ],
+            testRef(3, COMPARABLE_OBJECT),
+            refEqual(),
+          )
         : []),
       ...taggedFamily(typeofNumIdx, numberEqual),
       ...taggedFamily(typeofBoolIdx, boolEqual),
