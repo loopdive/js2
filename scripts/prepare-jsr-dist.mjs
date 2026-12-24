@@ -7,6 +7,7 @@
 
 import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { transform } from "esbuild";
 import ts from "typescript";
 
 const distRoot = resolve("dist");
@@ -18,7 +19,7 @@ const declarationResolutionOptions = {
   moduleResolution: ts.ModuleResolutionKind.Bundler,
 };
 
-function listDeclarationFiles(directory) {
+function listFiles(directory, extension) {
   const files = [];
   const directories = [directory];
   while (directories.length > 0) {
@@ -26,7 +27,7 @@ function listDeclarationFiles(directory) {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
       const path = resolve(current, entry.name);
       if (entry.isDirectory()) directories.push(path);
-      else if (entry.isFile() && path.endsWith(".d.ts")) files.push(path);
+      else if (entry.isFile() && path.endsWith(extension)) files.push(path);
     }
   }
   return files.sort();
@@ -139,7 +140,7 @@ for (const entry of entries) {
   }
 }
 
-const allDeclarations = listDeclarationFiles(distRoot);
+const allDeclarations = listFiles(distRoot, ".d.ts");
 const retainedDeclarations = collectDeclarationClosure();
 for (const path of allDeclarations) {
   if (!retainedDeclarations.has(path)) unlinkSync(path);
@@ -150,6 +151,18 @@ assertRegistrySafeDeclarations(rebuiltClosure);
 console.log(
   `JSR declaration closure: retained ${rebuiltClosure.size.toLocaleString()} / ${allDeclarations.length.toLocaleString()} files; registry-forbidden syntax: none`,
 );
+
+// Vite never strips whitespace from an ES-format library build, so its
+// `minify` leaves indentation and comments in, about a third of the package.
+for (const path of listFiles(distRoot, ".js")) {
+  const { code } = await transform(readFileSync(path, "utf8"), {
+    format: "esm",
+    legalComments: "none",
+    minifyWhitespace: true,
+    target: "node20",
+  });
+  writeFileSync(path, code);
+}
 
 for (const entry of entries) {
   const javascriptPath = resolve(distRoot, `${entry}.js`);

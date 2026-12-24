@@ -126,8 +126,9 @@ export interface SourceUnitLowering {
     | "privateEvalSites"
     | "syntaxErrorEvalSites"
     | "syntaxErrorFunctionSites"
-    | "guardedCalls"
+    | "guardedSites"
     | "functionSites"
+    | "knownFunctionSites"
     | "completionSources"
     | "lexicalBlockEvalSources"
     | "publishingEvalSources"
@@ -312,10 +313,19 @@ function lowerUnitOnce(
       if (ts.isCallExpression(site) && syntaxErrorEvalSites.has(site)) return "Invalid eval source";
       return syntaxErrorFunctionSites.has(site) ? "Invalid function source" : undefined;
     },
-    guardFunctionCall: (site) => lowering.literalCode.guardedCalls?.has(site) === true,
-    literalFunctionUnit: (site) => {
-      const source = lowering.literalCode.functionSites.get(site);
-      return source && sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(source));
+    literalFunction: (site) => {
+      const { functionSites, knownFunctionSites, guardedSites } = lowering.literalCode;
+      const source = functionSites.get(site);
+      const sources = source ? [{ pieces: undefined, source }] : knownFunctionSites?.get(site);
+      return (
+        sources && {
+          guarded: !source || guardedSites?.has(site) === true,
+          candidates: sources.map(({ pieces, source }) => ({
+            pieces,
+            unit: sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(source)),
+          })),
+        }
+      );
     },
     sourceCallableUnit: (declaration) => sourceCallableUnit(identity, lowering.signatures, declaration),
     annexBBlockFunctionHomes: (declaration) => lowering.blockFunctionHomes?.homesOf(declaration),
