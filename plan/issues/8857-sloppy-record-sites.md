@@ -156,6 +156,8 @@ materializer, and the record arms of Get and Set).
 - `tests/issue-7983-compact-records.test.ts`: main's two variants, with the read counts of this change. Its last case failed
   on main too: `mixed` is now copied to its callers, so no site has 259 calls. It now trains on objects from an array,
   which no site cache answers.
+- `tests/issue-8012-prepared-closure-origin.test.ts` replays the planner as in a module with receiver layouts. Without
+  them a constructor of unknown origin also gets a record, so its rows no longer held.
 - New row: an array in a module variable, whose elements leave the dense storage (#8536), and an array as a prototype.
 - An assignment to `__proto__` still ends at the abort on main, so no row tests one against the caches.
 

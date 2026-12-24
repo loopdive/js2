@@ -126,7 +126,7 @@ function measure(mod: WasmModule) {
   const signature = entries[factory.typeIdx]!.definition;
   if (signature.kind !== "func") throw new Error("Missing factory signature");
   const tmp = signature.params.length + factory.locals.length;
-  factory.locals.push({ name: "observed", type: { kind: "anyref" } });
+  factory.locals.push({ name: "observed", type: { kind: "eqref" } });
   const plain = counter(mod, "plainRecords"),
     promoted = counter(mod, "promotedRecords");
   const result = factory.body.findIndex((op) => op.op === "return");
