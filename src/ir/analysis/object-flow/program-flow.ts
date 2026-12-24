@@ -177,8 +177,7 @@ export class ProgramFlow implements Machine {
       if (key === ANY && this.audit?.canLeadAway(key)) found.add(this.#above(type, at));
       const run = (getter: Known): Known => this.call(getter, self ?? only(type), { listed: [] }, at);
       if (typeof type !== "string") type.read(key, run, found, absent);
-      else if (!isPrimitive(type))
-        found.add(this.#elsewhere("property of an object that the file does not create", at));
+      else if (!isPrimitive(type)) found.add(open("property of an object that the file does not create", at));
       else if (type === "string" && key === "length") found.add(INT32);
       else if (type === "string" && (key === INDEX || (typeof key === "string" && isIndexName(key))))
         found.add(join(STRING, absent));
@@ -194,13 +193,7 @@ export class ProgramFlow implements Machine {
   #above(type: Type, at: ts.Node): Known {
     if (typeof type !== "string") return join(type.prototypes, only("null"));
     const owner = PROTOTYPE_OWNERS[type];
-    return owner
-      ? this.builtIns.prototype(owner)
-      : this.#elsewhere("prototype of an object that the file does not create", at);
-  }
-
-  #elsewhere(reason: string, at: ts.Node): Known {
-    return open(reason, at);
+    return owner ? this.builtIns.prototype(owner) : open("prototype of an object that the file does not create", at);
   }
 
   /** What `Object.getPrototypeOf` gives. */
@@ -253,7 +246,7 @@ export class ProgramFlow implements Machine {
     const awaited = (step: Known): Known =>
       isAwaited || delegate ? join(this.settled(step, at), delegate ? step : NONE) : step;
     const sent = { listed: delegate ? [delegate.sent] : [] };
-    const values = [openPart(value)];
+    const values = [value.open ? this.outside.given(openPart(value)) : NONE];
     for (const type of value.types) {
       if (type === "string") values.push(STRING);
       else if (typeof type === "string")
@@ -286,8 +279,8 @@ export class ProgramFlow implements Machine {
     const results = objectsOf(callee).map(({ code }) => code?.call(self, args, at) ?? NONE);
     if (isElsewhere(callee)) {
       const unknown = callee.open ? openPart(callee) : open("result of a function that the file does not create", at);
-      results.push(this.audit ? this.audit.reportCall(callee, self, args, at) : unknown);
       this.outside.call(self, args);
+      results.push(this.outside.given(this.audit ? this.audit.reportCall(callee, self, args, at) : unknown));
     }
     return join(...results);
   }
@@ -301,11 +294,12 @@ export class ProgramFlow implements Machine {
     const results = [...of.types].map((type) => this.call(this.read(only(type), key, at), only(type), args, at));
     if (of.open) {
       this.audit?.reportMethod(of, key, at);
-      results.push(this.call(openPart(of), NONE, args, at));
+      results.push(this.call(this.audit?.propertyOf(of, key) ?? openPart(of), NONE, args, at));
       // It may be an array, a Map or a Set that was handed out, and then it is no function.
       const handedOut: Known = { types: NONE.types, open: { ...of.open, from: of.open.from & ~From.method } };
       for (const owner of key === ANY && this.audit ? ["Array"] : CONTAINERS)
         this.call(this.read(this.builtIns.prototype(owner), key, at), handedOut, args, at);
+      if (this.audit) results.push(this.outside.sharedUnder(INDEX));
     }
     return join(...results);
   }
@@ -318,8 +312,8 @@ export class ProgramFlow implements Machine {
     });
     if (isElsewhere(callee)) {
       const made = open("object that a function outside the file makes", at);
-      results.push(this.audit ? this.audit.reportNew(callee, args, at) : made);
       this.outside.call(NONE, args);
+      results.push(this.outside.given(this.audit ? this.audit.reportNew(callee, args, at) : made));
     }
     return join(...results);
   }

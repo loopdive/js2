@@ -49,6 +49,8 @@ which is not spelled is never `__proto__`.
   object, the host, the module loader, reached through a prototype or an unspelled key, or code. A join keeps all.
 - Where the model does not say, the value counts as reached: it can be anything the language shares. A place that is
   harmless has to say so. A forgotten place costs precision, not the proof.
+- What the file gives to code outside it can come back from there: from any call of an unknown function, as an argument
+  of a function that was handed out, or out of a container.
 - An unspelled key also finds the prototype, the constructor and every built-in function of the object.
 - `this` of a sloppy function called without one is the global object, which is an object like any other.
 - Every store, definition, deletion, freeze and change of prototype reports what it can hit.
@@ -60,7 +62,8 @@ which is not spelled is never `__proto__`.
 - An array method makes its result by the `constructor` the program stored.
 - A bound function gives the right result for a key that is an argument of the bound call.
 - `{ __proto__: null }` has no prototype. `const x = require("m")` is a module of the host.
-- A branch that types decide (`typeof x === "string"` on a number) is not followed.
+- `Array.from` calls with its third argument for `this`; `Promise.withResolvers`, `String.raw`, `toString` of an array,
+  a replaced `exec` and `Symbol.hasInstance` run what the file gives them.
 
 **Findings:** `change` (of a shared object), `code` (runs a text), `pass` (hands such an object to a function that is not
 known), and `use` (a global name or a module, which is no problem by itself). A file without the first three is proven
@@ -72,7 +75,11 @@ or its caller has stored. It shows what that guard would be worth. The guard its
 **Assumptions of the proof:**
 
 - The program does not hand a prototype, or a class of the language, to the file as an argument.
-- Constructors run with `new`, and methods on objects of their class.
+- Constructors run with `new`, and methods on objects of their class: `(0, o.method)()` is not looked at where `o` comes
+  from outside. A callback that is handed out can run with the global object for `this`.
+- A function of the host does not change another module of the host, or a class it is given next to others, as
+  `inherits(F, Array)` does not.
+- The guard also covers keys in patterns, `{ [key]: value } = object`.
 - What a function of the host returns is no object that the language shares.
 - It is about changes: not about reading data, running forever, or what a file does with the network or the disk. For
   those, `use` lists what the file asks for.
@@ -82,11 +89,22 @@ or its caller has stored. It shows what that guard would be worth. The guard its
 
 **Acceptance:**
 
-- [x] Each of about 200 small programs that changes a shared object or runs a text is reported
+- [x] Each of about 310 small programs that changes a shared object or runs a text is reported
 - [x] Programs that only change their own objects are clean
 - [x] No package of the npm corpus is proven clean where Node sees a change
 - [x] The tests of 8869 and 8944 pass unchanged
 - [x] Quality: one recognizer for `typeof` tests, one runner for nested built-ins, no second model of the language
+
+## Review
+
+Two rounds with a reviewer who wrote programs to fool the audit. The first found about 50 that were wrongly clean, the
+second 50 of other kinds; all are tests now. The second round led to the rule that what is given away can come back. There
+was no third round. So `clean` is strong evidence about honest code. It is no security proof against code that is
+written to fool this analysis: only a lockdown at run time gives that.
+
+Not taken from the review: `flow.at` stays, as it only gives a finding its place; the rows of the tables still spell
+their own path, as the calls they share do not know it; `CHANGES_ITS_OBJECT` stays a list, as it is about methods of
+unknown objects, which have no row.
 
 ## Result
 

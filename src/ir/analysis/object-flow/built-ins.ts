@@ -20,6 +20,7 @@ import {
   openPart,
   ownObjects,
   STRING,
+  type Type,
   UNDEFINED,
 } from "./known.js";
 import {
@@ -73,8 +74,14 @@ interface Generator {
   readonly isAsync: boolean;
 }
 
+const pathOf = (type: Type): unknown => (typeof type === "string" ? undefined : type.origin.at);
+
 export class BuiltIns {
   readonly runs: Runs;
+  /** The places whose built-in functions run, each called by the one before. */
+  readonly #running: ts.Node[] = [];
+  /** Those where one of them called another, or itself. */
+  readonly #reentered = new Set<ts.Node>();
   readonly #anyFunctions = new AnyFunctions(this);
   readonly #rows = new Map<string, Row>(
     [ARRAYS, STRINGS, COLLECTIONS, PROMISES, OBJECTS_AND_FUNCTIONS].flatMap((table) => Object.entries(table)),
@@ -186,6 +193,8 @@ export class BuiltIns {
     for (const object of objectsOf(from))
       for (const key of object.names() ?? ([ANY] as const))
         this.machine.store(into, key, this.machine.read(only(object), key, at));
+    if (objectsOf(from).some(({ origin }) => origin.at === GLOBAL_OBJECT))
+      this.machine.store(into, ANY, open("copy of the global names", at));
     if (from.types.has("string")) this.machine.store(into, INDEX, STRING);
     if (from.open) this.machine.store(into, ANY, from);
   }
@@ -219,7 +228,7 @@ export class BuiltIns {
       inherent: (name) => this.#property(path, name),
       unspelled: () => {
         const { audit } = this.machine;
-        if (audit) return audit.canLeadAway(ANY) ? this.#anyProperty(path) : undefined;
+        if (audit) return audit.canLeadAway(ANY) ? this.anyProperty(path) : undefined;
         return NOTHING_OF_ITS_OWN.test(path)
           ? undefined
           : open("built-in property under a key that is not spelled", this.source);
@@ -227,10 +236,8 @@ export class BuiltIns {
     });
   }
 
-  readonly anyProperty = ({ origin }: AbstractObject): Known => this.#anyProperty(origin.at as string);
-
   /** What a key that is not spelled gives: one object stands for all functions that the object at `path` holds. */
-  #anyProperty(path: string): Known {
+  anyProperty(path: string): Known {
     if (path === GLOBAL_OBJECT) return open("global name that is not spelled", this.source);
     if (path.endsWith(ANY_FUNCTION)) return NONE;
     const values = engineProperties(path).filter((name) => engineProperty(path, name) !== "object");
@@ -299,7 +306,7 @@ export class BuiltIns {
     const { self, args, at } = call;
     if (path.endsWith(ANY_FUNCTION)) return this.#anyFunctions.call(path, call);
     if (this.machine.audit && RUNS_TEXT.has(path))
-      return this.#givesGlobalObject(path, call)
+      return this.#givesGlobalObject(call)
         ? this.function(at, "global", { call: () => this.globalObject(at) })
         : this.machine.audit.runText(at);
     const { global } = CALLED_AS_NEW.exec(path)?.groups ?? {};
@@ -327,15 +334,22 @@ export class BuiltIns {
     const { clock } = this.machine;
     return clock.at(
       clock.now,
-      () => this.runs.run(path, call, (each) => this.#result(path, each)),
+      () => {
+        if (this.#running.includes(at)) this.#reentered.add(at);
+        this.#running.push(at);
+        const result = this.runs.run(path, call, (each) => this.#result(path, each));
+        this.#running.pop();
+        return result;
+      },
       clock.isExact && !path.startsWith("Promise."),
     );
   }
 
   /** `Function("return this")`. */
-  #givesGlobalObject(path: string, call: Call): boolean {
-    const [text, ...others] = (call.at as Partial<ts.CallExpression>).arguments ?? [];
-    const isPlain = path === "Function" && others.length === 0 && this.isCalledDirectly(path, call);
+  #givesGlobalObject({ at }: Call): boolean {
+    const { arguments: [text, ...others] = [], expression: callee } = at as Partial<ts.CallExpression>;
+    const types = callee ? [...this.machine.valueAt(callee).types] : [];
+    const isPlain = others.length === 0 && types.length > 0 && types.every((type) => pathOf(type) === "Function");
     return isPlain && text !== undefined && api.isStringLiteralLike(text) && /^return this;?$/.test(text.text.trim());
   }
 
@@ -343,7 +357,7 @@ export class BuiltIns {
   isCalledDirectly(path: string, { at }: Call): boolean {
     const callee = (at as Partial<ts.CallExpression>).expression;
     const { types } = callee ? this.machine.valueAt(callee) : NONE;
-    return [...types].every((type) => typeof type !== "string" && type.origin.at === path);
+    return !this.#reentered.has(at) && types.size > 0 && [...types].every((type) => pathOf(type) === path);
   }
 
   #convert(path: string, self: Known, args: Arguments, at: ts.Node): void {
@@ -366,15 +380,12 @@ export class BuiltIns {
     machine.outside.changed(made, INDEX);
     const given = join(self, argumentsFrom(args, 0), made);
     machine.outside.handOutLoose(given);
-    return open(
-      `result of the built-in ${path}`,
+    const from = machine.audit?.madeOf(
+      path.includes(".prototype.") ? given : join(argumentsFrom(args, 0), made),
       at,
-      machine.audit?.madeOf(
-        path.includes(".prototype.") ? given : join(argumentsFrom(args, 0), made),
-        at,
-        (callbacks, passed) => machine.call(callbacks, machine.outside.anything, passed, at),
-      ),
+      (callbacks, passed) => machine.call(callbacks, machine.outside.anything, passed, at),
     );
+    return join(machine.audit ? made : NONE, open(`result of the built-in ${path}`, at, from));
   }
 
   /** The constructors of the file that `path` makes its result with. */

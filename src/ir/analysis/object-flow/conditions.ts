@@ -47,9 +47,11 @@ export function decided(condition: ts.Expression, valueAt: (node: ts.Expression)
     });
     return isEqual === undefined ? undefined : isEqual !== test.isNegated;
   }
-  if (!api.isBinaryExpression(node)) return common(valueAt(node), truthOf);
-  const { kind } = node.operatorToken;
-  if (kind === SyntaxKind.AmpersandAmpersandToken || kind === SyntaxKind.BarBarToken) {
+  const kind = api.isBinaryExpression(node) ? node.operatorToken.kind : undefined;
+  if (
+    api.isBinaryExpression(node) &&
+    (kind === SyntaxKind.AmpersandAmpersandToken || kind === SyntaxKind.BarBarToken)
+  ) {
     const ends = kind === SyntaxKind.BarBarToken;
     const [left, right] = [each(node.left), each(node.right)];
     if (left === ends || right === ends) return ends;

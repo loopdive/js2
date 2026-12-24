@@ -8,7 +8,7 @@
 // value keeps its provenance.
 import type tsTypes from "typescript";
 import { ts } from "../../../ts-api.js";
-import { From, isNullish, join, keep, type Known, objectsOf, open, openPart } from "./known.js";
+import { From, isNullish, join, keep, type Known, NONE, objectsOf, open } from "./known.js";
 import { ANY, type Arguments, argumentsFrom, type Key } from "./objects.js";
 import { propertyFrom, reachable, RUNS_ITSELF, type Shared, sharedIn } from "./provenance.js";
 
@@ -36,7 +36,7 @@ const CHANGES_ITS_OBJECT =
   /^(__define[GS]etter__|add|clear|copyWithin|delete|fill|pop|push|reverse|set\w*|shift|sort|splice|unshift)$/;
 
 /** Modules that run a text as code. */
-const RUNS_TEXT = /^(node:)?(vm|module|child_process|worker_threads)$|^data:/;
+const RUNS_TEXT = /^(node:)?(vm|module|child_process|worker_threads|inspector(\/promises)?|repl)$|^data:/;
 
 export class Audit {
   readonly #findings = new Map<tsTypes.Node, Map<string, Finding>>();
@@ -54,7 +54,7 @@ export class Audit {
 
   /** What the property `key` of an unknown object is. */
   propertyOf({ open: unknown }: Known, key: Key): Known {
-    if (!unknown) return openPart({ types: new Set() });
+    if (!unknown) return NONE;
     return open(unknown.reason, unknown.at, propertyFrom(unknown.from, key, !this.isKeyGuarded));
   }
 
@@ -105,7 +105,7 @@ export class Audit {
     }
     // Among what a key leads to is `Function`, which gives a function for a text.
     const isText = from & (From.reached | From.code | From.made);
-    const isShared = isRunBy(at) && sharedIn(reachable(argumentsFrom(args, 0)));
+    const isShared = sharedIn(reachable(argumentsFrom(args, 0)));
     return open(
       "result of a function that the file does not create",
       at,
@@ -116,13 +116,17 @@ export class Audit {
   /** What `new` on `callee`, of which nothing is known, gives. */
   reportNew(callee: Known, args: Arguments, at: tsTypes.Node): Known {
     const from = this.#reportRun(callee, { types: new Set() }, args, at);
+    // `new f.constructor("…")` makes a function that runs the text.
+    if (from & From.reached && argumentsFrom(args, 0).types.has("string")) this.#add({ kind: "code", at });
     const isPlain = !(from & (From.reached | From.code | From.made)) || (args.listed.length === 0 && !args.more);
-    return open("object that a function outside the file makes", at, isPlain ? From.given : From.made);
+    const isShared = sharedIn(reachable(argumentsFrom(args, 0)));
+    const own = isPlain ? From.given : From.made;
+    return open("object that a function outside the file makes", at, isShared ? own | From.reached : own);
   }
 
   #reportRun(callee: Known, self: Known, args: Arguments, at: tsTypes.Node): number {
     const from = callee.open?.from ?? From.reached;
-    if (from & From.code || (from & From.made && ts.isCallExpression(at))) this.#add({ kind: "code", at });
+    if (from & (From.code | From.made)) this.#add({ kind: "code", at });
     // The timers of a browser run a text.
     if (from & From.host && isTimer(at) && args.listed[0]?.types.has("string")) this.#add({ kind: "code", at });
     // The caller has the objects of the language anyway: only what works on any object is a tool to change them.
@@ -160,13 +164,11 @@ export class Audit {
   /** `require(…)` or `import(…)`. */
   #load(name: tsTypes.Expression | undefined, at: tsTypes.Node): void {
     this.use(`module ${name?.getText()}`, at);
-    if (name && ts.isStringLiteralLike(name) && RUNS_TEXT.test(name.text)) this.#add({ kind: "code", at });
+    if (!name || !ts.isStringLiteralLike(name) || RUNS_TEXT.test(name.text)) this.#add({ kind: "code", at });
   }
 
   importing(call: tsTypes.CallExpression): void {
-    const [name] = call.arguments;
-    this.#load(name, call);
-    if (!name || !ts.isStringLiteralLike(name)) this.#add({ kind: "code", at: call });
+    this.#load(call.arguments[0], call);
   }
 
   use(name: string, at: tsTypes.Node): void {

@@ -17,6 +17,7 @@ import {
 } from "../known.js";
 import type { Machine } from "../machine.js";
 import { type Accessor, ANY, argument, type Arguments, argumentsFrom, type Key } from "../objects.js";
+import { sharedIn } from "../provenance.js";
 import { asObject, type Call, first, type Row } from "./calls.js";
 
 /** Runs `row` for each key that the second argument can spell. */
@@ -30,7 +31,10 @@ const keysOf = (path: string, call: Call, index: number): readonly Key[] =>
 function property(call: Call, key: Key, self?: Known): Known {
   const { machine } = call.in;
   const all = key === ANY && machine.audit ? objectsOf(first(call)).filter(({ isBuiltIn }) => isBuiltIn) : [];
-  return join(machine.read(first(call), key, call.at, self), ...all.map((object) => call.in.anyProperty(object)));
+  return join(
+    machine.read(first(call), key, call.at, self),
+    ...all.map((object) => call.in.anyProperty(object.origin.at as string)),
+  );
 }
 
 function defineProperty({ at, in: { machine } }: Call, target: Known, key: Key, descriptor: Known): void {
@@ -150,8 +154,10 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
     machine.audit?.handOver(target, at);
     const traps = machine.stored(handler, ANY, at);
     const passed = join(target, open("argument of a trap", at));
-    const { open: unknown, types } = machine.call({ types: traps.types }, handler, { listed: [], more: passed }, at);
-    return { types: new Set(objectsOf({ types })), open: open("proxy", at, unknown?.from ?? From.given).open };
+    const given = machine.call({ types: traps.types }, handler, { listed: [], more: passed }, at);
+    // Any use of the proxy can give what a trap gives, or do what the target does.
+    const isPlain = !sharedIn(given) && objectsOf(target).every(({ code }) => code === undefined);
+    return open("proxy", at, isPlain ? From.given : From.reached);
   },
   FinalizationRegistry: ({ args, at, in: { machine } }) => {
     machine.call(argument(args, 0), machine.outside.anything, { listed: [open("held value", at)] }, at);

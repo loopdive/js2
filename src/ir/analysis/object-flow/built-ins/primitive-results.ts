@@ -23,9 +23,9 @@ export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [
   [
     STRING,
     {
-      "Array.prototype": "join toString toLocaleString",
+      "Array.prototype": "join toLocaleString",
       "Function.prototype": "toString",
-      "Object.prototype": "toString toLocaleString",
+      "Object.prototype": "toString",
       "Error.prototype": "toString",
       "RegExp.prototype": "toString",
       "Number.prototype": "toExponential toFixed toLocaleString toPrecision toString",
@@ -35,7 +35,7 @@ export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [
       "Date.prototype": "toDateString toISOString toLocaleDateString toLocaleString toString toUTCString",
       "String.prototype":
         "charAt concat normalize padEnd padStart repeat slice substr substring toLocaleLowerCase toLocaleUpperCase toLowerCase toString toUpperCase trim trimEnd trimStart valueOf",
-      String: "fromCharCode fromCodePoint raw",
+      String: "fromCharCode fromCodePoint",
       "": "String decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape",
     },
   ],

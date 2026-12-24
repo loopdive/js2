@@ -41,7 +41,7 @@ export const RUNS_ITSELF: ReadonlySet<Key> = new Set<Key>(["call", "apply", "bin
 export function propertyFrom(from: number, key: Key, isAnyKey: boolean): number {
   let result = from & (From.reached | From.code);
   if (from & (From.host | From.loader)) {
-    result |= key === "require" ? From.loader : From.host;
+    result |= key === "require" || key === "getBuiltinModule" ? From.loader : From.host;
     // A class of the host has a prototype of its own.
     if (LEADS_AWAY.has(key) && key !== "prototype") result |= From.reached;
   }

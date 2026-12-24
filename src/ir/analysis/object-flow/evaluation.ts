@@ -19,6 +19,7 @@ import {
   numeric,
   only,
   open,
+  ownObjects,
   STRING,
   type Type,
   UNDEFINED,
@@ -293,7 +294,11 @@ export class Evaluation {
     if (kind === api.SyntaxKind.CommaToken) return b;
     if (convertsOperands(node, a, b)) this.flow.conversions.add(join(a, b));
     if (kind === api.SyntaxKind.InKeyword) this.flow.list(b, "`in`", node);
-    if (kind === api.SyntaxKind.InstanceOfKeyword) this.read(b, ["prototype"], node);
+    if (kind === api.SyntaxKind.InstanceOfKeyword) {
+      this.read(b, ["prototype"], node);
+      // `Symbol.hasInstance`.
+      this.flow.call(only(...ownObjects(this.flow.stored(b, SYMBOL, node))), b, { listed: [a] }, node);
+    }
     if (isTruth(node)) return BOOLEAN;
     const shortCircuit = shortCircuitOperator(node);
     const isPlus = kind === api.SyntaxKind.PlusToken || kind === api.SyntaxKind.PlusEqualsToken;
@@ -345,7 +350,9 @@ export class Evaluation {
     api.isPropertyAccessExpression(node) ? [node.name.text] : this.keysOf(node.argumentExpression);
 
   read(of: Known, keys: readonly Key[], at: ts.Node, self?: Known): Known {
-    return join(...keys.map((key) => this.flow.read(of, key, at, self)));
+    // All symbols are one key, so that another can be there than the one that is read.
+    const absent = this.flow.audit && keys.includes(SYMBOL) ? UNDEFINED : NONE;
+    return join(absent, ...keys.map((key) => this.flow.read(of, key, at, self)));
   }
 
   #call(node: ts.CallExpression): Known {

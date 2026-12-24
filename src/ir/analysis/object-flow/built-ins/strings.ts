@@ -2,7 +2,7 @@
 //
 // (#8869) What the functions of strings and regular expressions give and call.
 import { From, join, type Known, NUMBER, objectsOf, only, open, ownObjects, STRING, UNDEFINED } from "../known.js";
-import { argument, SYMBOL } from "../objects.js";
+import { argument, argumentsFrom, SYMBOL } from "../objects.js";
 import { type Call, first, type Row } from "./calls.js";
 
 /** What the method of a string gives, unless its argument brings a method of its own for it. */
@@ -14,7 +14,11 @@ const unlessDelegated =
     const delegates = objectsOf(first(call)).map((object) => {
       const method = machine.read(only(object), SYMBOL, at);
       const own = object.name === "RegExp" ? only(...ownObjects(method)) : method;
-      return machine.call(own, only(object), { listed: [self, ...args.listed.slice(1)], more: args.more }, at);
+      const exec = only(...ownObjects(machine.stored(only(object), "exec", at)));
+      return join(
+        machine.call(own, only(object), { listed: [self, ...args.listed.slice(1)], more: args.more }, at),
+        machine.call(exec, only(object), { listed: [STRING] }, at),
+      );
     });
     return join(row(call), ...delegates);
   };
@@ -34,5 +38,10 @@ export const STRINGS: Record<string, Row> = {
   "String.prototype.matchAll": unlessDelegated(({ at, in: builtIns }) => builtIns.iterator(at, builtIns.match(at))),
   "String.prototype.replace": unlessDelegated(replace),
   "String.prototype.replaceAll": unlessDelegated(replace),
+  "String.raw": (call) => {
+    call.in.readAll(first(call), call.at);
+    call.in.machine.convert(argumentsFrom(call.args, 1), "part of a text", call.at);
+    return STRING;
+  },
   "RegExp.prototype.exec": matches,
 };
