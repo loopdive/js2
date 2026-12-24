@@ -356,7 +356,10 @@ function lowerUnitOnce(
     // A source that awaits is a module, also without an import or export: a Script that does is refused.
     errorEndsStartup: () =>
       (ts.isExternalModule(source) || suspendsAtAwait(source)) && startupSourcesOf(lowering).includes(source),
-    ...(abortBodies ? { abortedBody: (fn) => abortBodies.has(fn) } : {}),
+    ...(abortBodies && {
+      abortedBody: (fn) => abortBodies.has(fn),
+      refusedCode: (node) => abortBodies.messageOf(node),
+    }),
   };
   const moduleInit = unit.kind === "module-init";
   // (#7840) The module-init also evaluates the class statements; their code is their members', each its own unit's.
@@ -431,7 +434,7 @@ function lowerUnitOnce(
   const functions = dynamicContracts.legalize(
     sourceRoots,
     [lowered.main, ...lowered.lifted],
-    refusalOwners(lowering, abortBodies, lowered.liftedUnitProvenance),
+    refusalOwners(lowering, abortBodies, lowered.liftedUnitProvenance, source),
     (call) =>
       isLiteralFunctionSite(lowering.literalCode, call) ||
       (ts.isCallExpression(call) && dynamicContracts.conversions.preparedConversionCall(call)),
@@ -452,12 +455,16 @@ const refusalOwners = (
   { identity }: SourceUnitLowering,
   abortBodies: AbortBodies | undefined,
   lifted: readonly IrDerivedUnitProvenance[],
-): RefusalOwners => ({
-  declarationOf: (id) => identity.declarationByUnitId.get(id),
-  sourceOf: sourceFunctionOf(identity, lifted),
-  aborted: (fn) => abortBodies?.has(fn) === true,
-  abortSite: (fn, reason, shared) => abortBodies?.site(fn, reason, shared),
-});
+  source?: ts.SourceFile,
+): RefusalOwners => {
+  const sourceOf = sourceFunctionOf(identity, lifted);
+  return {
+    declarationOf: (id) => identity.declarationByUnitId.get(id),
+    sourceOf,
+    aborted: (node) => abortBodies?.has(node) === true,
+    abortSite: (fn, reason, shared) => abortBodies?.site(fn, reason, shared, sourceOf(fn.unitId) ?? source),
+  };
+};
 
 /** Preserve exact original lifted provenance before admitting derived records. */
 export function appendLiftedSourceProvenance(
