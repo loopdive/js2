@@ -45,3 +45,9 @@ there, so a program that only uses an old function stopped. Eight of Node's own 
   writes 0.
 - `tests/issue-8802-node-lib-modules.test.ts` covers the emitter, the order and the output.
 - Quality: no text of Node is written again; the new parts are bindings and two stand-ins of a few lines.
+
+`tests/issue-8549-node-tests-runner.test.ts` hung on main `3c14229844` (its
+`beforeAll` ran out of 300 s without using the CPU): `loadToolchain`
+(`scripts/ir-census/prepared-toolchain.mts`) loaded four modules at once, and
+under Vitest two of them waited for each other in a cycle of imports. It loads
+them one after another now; the four together take 54 s there.
