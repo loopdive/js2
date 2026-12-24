@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { classifyTest262File } from "../scripts/generate-editions.ts";
-import { editionPaths } from "../scripts/test262-edition-scope.ts";
+import { editionScope, scopePaths } from "../scripts/test262-edition-scope.ts";
 
 const header = (yaml: string) => `/*---\n${yaml}\n---*/\n`;
 const roots: string[] = [];
@@ -44,13 +44,13 @@ describe("#8270 harness self-test edition", () => {
   });
 
   it("puts each self-test in the edition of its newest syntax, its includes' syntax counted", () => {
-    expect(editionPaths(root, 5)).toEqual(["test/harness/es5.js"]);
-    expect(editionPaths(root, 2015)).toEqual([
+    expect(scopePaths(root, editionScope("", [5]))).toEqual(["test/harness/es5.js"]);
+    expect(scopePaths(root, editionScope("", [2015]))).toEqual([
       "test/harness/const.js",
       "test/harness/es2015-include.js",
       "test/harness/tagged.js",
     ]);
-    expect(editionPaths(root, 2017)).toEqual(["test/harness/async.js"]);
+    expect(scopePaths(root, editionScope("", [2017]))).toEqual(["test/harness/async.js"]);
   });
 
   it("lets a features line win over syntax", () => {

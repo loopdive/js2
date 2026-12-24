@@ -18,8 +18,6 @@ export const MEASUREMENT_WORKFLOW = "test262-sharded.yml";
 export const DEPLOY_WORKFLOW = "deploy-pages.yml";
 /** The job that uploads a full IR measurement (test262-sharded.yml), as in test262-ir-site-measurements.mjs. */
 export const PRODUCER_JOB = "merge complete IR standalone measurement";
-/** Shard concurrency of a refresh run: half the daily run's 40, so the merge queue keeps runners. */
-export const REFRESH_MAX_PARALLEL = 20;
 /** Project-lead decision of 2026-12-22 (#8636): a measurement holds 20 runners for over an hour and gates no merge. */
 export const REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** Events whose Test262 Sharded run on main can measure the full IR corpus, and how many of each to read. */
@@ -98,8 +96,6 @@ export function refresh({ repository, gh = ghWithRetry, log = console.log }) {
       "main",
       "-f",
       "compiler_path_measurement=true",
-      "-f",
-      `measurement_max_parallel=${REFRESH_MAX_PARALLEL}`,
     ]);
   if (step.action === "deploy") gh(["workflow", "run", DEPLOY_WORKFLOW, "--repo", repository, "--ref", "main"]);
   return step;

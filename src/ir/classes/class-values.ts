@@ -25,6 +25,9 @@ import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
 import type { ModuleInitResolver } from "../modules/module-init-chunk-lowering.js";
 import { endTdz } from "../realm/throw-reference-error.js";
 import { newTargetContract } from "../functions/this-binding.js";
+import { BOOLEAN } from "../program/dynamic-value-types.js";
+import type { CaptureCellContext } from "../functions/closure-captures.js";
+import { initializeEntryLexical } from "../functions/entry-lexical-cells.js";
 import { isClassFrameMethod } from "../async/generator-selection.js";
 import {
   emitSourceCallableObject,
@@ -33,7 +36,7 @@ import {
   type SourceCallableUnit,
 } from "../functions/function-declaration-values.js";
 import { onPreparedDynamicLane, type LaneResolver } from "../functions/function-object-lowering.js";
-import { irDynamic, irVal, type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
+import { irDynamic, type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
 import type { DynamicPatternHost } from "../dynamic/dynamic-binding-pattern.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { objectStaticHelper } from "../program/dynamic-object-statics.js";
@@ -58,7 +61,6 @@ import {
 } from "../../shared/class-syntax.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
-const BOOLEAN = irVal({ kind: "i32", boolean: true });
 
 /**
  * A class member whose code is a unit of its own here: a method, an accessor or the constructor, with a body. (#8336)
@@ -87,10 +89,10 @@ export function isMemberClosure(node: ts.Node): node is ClassMemberDeclaration {
  * A member unit's contract: each parameter the dynamic value, and the result too where the body returns a value
  * (a constructor's object result replaces the new object, `dynamicConstruct`), else none: the trampoline answers
  * `undefined`. A setter has no result whatever it returns: its lowering discards the value ([[Set]] ignores it).
- * (#7844) A constructor that reads `new.target` leads with it (`newTargetContract`). (#8124) A generator method leads
- * with its function object and answers its generator object, (#8364) an async method its promise. (#8167) A derived
- * class's constructor leads with its frame and always answers its completion value, which its trampoline completes
- * (`derived-constructors.ts`).
+ * (#7844) A base class's constructor that reads `new.target` leads with it (`newTargetContract`). (#8124) A generator
+ * method leads with its function object and answers its generator object, (#8364) an async method its promise. (#8167) A
+ * derived class's constructor leads with its frame and always answers its completion value, which its trampoline
+ * completes (`derived-constructors.ts`).
  */
 export function classMemberContract(member: ClassMemberDeclaration, lane: boolean): IrDirectCallSignature {
   const framed = isClassFrameMethod(member);
@@ -113,7 +115,8 @@ export interface ClassValueResolver {
 }
 
 /** The slice of the lowering context a class value is made in: (#8159) its computed keys lower in the class's scope. */
-export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHost<unknown>, "lowerDynamic"> {
+export interface ClassValueHost
+  extends FunctionValueHost, Pick<CaptureCellContext, "scope">, Pick<DynamicPatternHost<unknown>, "lowerDynamic"> {
   /** (#8329) A closure of `member`'s code over the bindings in scope, with `signature`. */
   memberClosure(member: ClassMemberDeclaration, signature: IrClosureSignature): IrValueId;
   /** (#8329) A host over a scope of its own, inside this one. */
@@ -334,16 +337,20 @@ export function defineElement(
 
 /**
  * A class statement on the Prepared lane (BindingClassDeclarationEvaluation, §15.7.15): the class's value, then the
- * initialization of its binding. A top-level statement's is its home, where a read of the binding has one
- * (`declarationsReadAsValues`); (#8329) a nested statement's is the binding of its block. (#8336) The one binding is
- * the class's inner name too, so it is initialized before a static field's initializer runs; a definition that such an
- * initializer aborts leaves it initialized. (#8825) Its TDZ slot, which reads outside the class test, ends only after the
- * definition (`readsInnerClassName`). Off the lane the ordinary pipeline's class arms keep the statement.
+ * initialization of its binding. Off the lane the ordinary pipeline's class arms keep the statement.
+ *
+ * - A top-level statement's binding is its home, where a read of it has one (`declarationsReadAsValues`). (#8825) The
+ *   home's TDZ slot, which reads outside the class test, ends after the definition (`readsInnerClassName`).
+ * - (#8925) A nested statement's is the one its block's entry made for code that names the class earlier; the class's
+ *   inner name is then a binding of its own.
+ * - (#8329) Any other nested statement's is made here and (#8336) is the class's inner name too, so it is initialized
+ *   before a static field's initializer runs; a definition that such an initializer aborts leaves it initialized.
  */
 export function lowerClassDeclaration(statement: ts.ClassDeclaration, cx: ClassValueHost): boolean {
   if (!onPreparedDynamicLane(cx.resolver)) return false;
   if (!ts.isSourceFile(statement.parent)) {
-    defineNamedClass(cx, statement);
+    if (!initializeEntryLexical(statement, () => defineNamedClass(cx.classScope(), statement), cx))
+      defineNamedClass(cx, statement);
     return true;
   }
   const home = cx.resolver!.declarationHome?.(statement);
