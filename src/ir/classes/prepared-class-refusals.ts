@@ -19,6 +19,7 @@
  */
 import { partOf } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
+import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
@@ -248,9 +249,9 @@ function fieldRefusal(field: ts.PropertyDeclaration): string | undefined {
   return keyRefusal(field.name) ?? (field.initializer && initializerRefusal(field.initializer, "a field initializer"));
 }
 
-/** A `using` or `await using` declaration, which no lowering disposes yet. */
+/** A `using` declaration, which no lowering of a static block disposes yet. */
 const declaresResources = (node: ts.Node): boolean =>
-  ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.Using) !== 0;
+  ts.isVariableDeclarationList(node) && isResourceDeclarationList(node);
 
 /** A direct `eval` that may run its text. (#8949) One whose text PerformEval rejects throws the SyntaxError anywhere. */
 const runsEvalText = (node: ts.Node): boolean => isDirectEvalCall(node) && !rejectsLiteralEvalText(node);

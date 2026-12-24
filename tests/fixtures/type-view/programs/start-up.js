@@ -219,3 +219,114 @@ for (var i = 0; i < 2; i++) {
   var eighth = i;
 }
 [fifth, sixth, seventh, eighth];
+
+//// namespace in parts
+if (typeof App == "undefined") var App = {};
+if (typeof App.Shapes == "undefined") App.Shapes = {};
+App.Shapes.Dot = function (x) {
+  this.x = x;
+};
+if (typeof App == "undefined") var App = {};
+if ("undefined" === typeof App.Shapes) {
+  App.Shapes = { lost: true };
+}
+App.Shapes.Dot.prototype.move = function () {
+  return new App.Shapes.Dot(this.x + 1);
+};
+var dot = new App.Shapes.Dot(1).move();
+[dot.x, dot.move, App.Shapes, App.Shapes.lost];
+
+//// namespace that is there already
+var App = {};
+if (!App.parts) App.parts = { first: 1 };
+if (!App.parts) App.parts = { second: 2 };
+App.count = 0;
+if (!App.count) App.count = "none";
+App.later = undefined;
+if (typeof App.later == "undefined") App.later = App.missing;
+[App.parts.first, App.parts.second, App.count, App.later];
+
+//// namespace read before its statement
+function early() {
+  return App;
+}
+var before = early();
+var name = typeof Late;
+if (typeof App == "undefined") var App = { made: before };
+if (!Late) var Late = [early(), readLate()];
+function readLate() {
+  return Late;
+}
+var after = early();
+[before, after, App.made, Late, name];
+
+//// namespace with a parent
+var Base = { shared: { from: "base" } };
+var App = Object.create(Base);
+if (!App.shared) App.shared = { from: 1 };
+var first = App.shared.from;
+delete Base.shared;
+var gone = App.shared;
+var other = { __proto__: { part: 1 } };
+if (typeof other.part == "undefined") other.part = "own";
+Object.setPrototypeOf(other, null);
+[first, gone, other.part];
+
+//// namespace with accessors and locks
+var App = {
+  get part() {
+    return calls++ ? undefined : 1;
+  },
+};
+var calls = 0;
+if (typeof App.part == "undefined") App.part = {};
+var locked = Object.freeze({});
+if (!locked.part) locked.part = {};
+var removed = {};
+if (!removed.part) removed.part = {};
+delete removed.part;
+[App.part, locked.part, removed.part];
+
+//// namespace in one of two objects
+var one = {},
+  two = {};
+var App = Math.random() < 2 ? one : two;
+if (!App.part) App.part = { is: 1 };
+var swapped = {};
+if (!swapped.part) swapped.part = ((swapped = {}), 1);
+[one.part, two.part, swapped.part];
+
+//// polyfill of a global name
+if (typeof JSON == "undefined") var JSON = { stringify: 1 };
+if (!Array) var Array = "none";
+var text = JSON.stringify;
+[text, Array, JSON];
+export {};
+
+//// namespace under __proto__
+var App = {};
+if (!App.__proto__.part) App.__proto__ = { part: 1 };
+if (typeof App.__proto__ == "undefined") App.__proto__ = { part: "s" };
+var Plain = {};
+Plain.__proto__ = { part: 2 };
+[App.part, Plain.part];
+
+//// polyfill of a built-in that not every engine has
+if (typeof Math.f16round == "undefined")
+  Math.f16round = function (x) {
+    return String(x);
+  };
+if (!Array.prototype.at)
+  Array.prototype.at = function (index) {
+    return this[index];
+  };
+var rounded = Math.f16round(1);
+[typeof rounded, [1].at(0)];
+
+//// namespace with a parent that has Infinity
+var Base = {},
+  n = 1 / 0;
+Base[n] = 5;
+var App = { __proto__: Base };
+if (!App.Infinity) App.Infinity = "s";
+[App.Infinity];

@@ -34,9 +34,13 @@ export interface CaptureCellContext {
   readonly resolver?: IrFromAstResolver;
 }
 
-/** The value a slot or local binding holds: a slot's logical type, a local's, or (#7354 L0c) its cell's content. */
+/**
+ * The value a slot, local or (#8984) mapped parameter holds: a slot's logical type, a local's, or (#7354 L0c) its
+ * cell's content.
+ */
 export function heldType(binding: ScopeBinding): IrType | undefined {
   if (binding.kind === "slot") return binding.asType ?? binding.type;
+  if (binding.kind === "mappedParameter") return binding.type;
   if (binding.kind !== "local") return undefined;
   return binding.type.kind === "boxed" ? binding.type.inner : binding.type;
 }
