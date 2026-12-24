@@ -82,6 +82,19 @@ export function registerRequiredSyntaxChecks(on: RegisterCheck): void {
     if (nodeIsParserSynthesizedMissing(expression)) ctx.addError(node, "Expression expected after unary operator");
   });
 
+  // §15.7: a FieldDefinition ends with a semicolon, which only a line terminator or the end of the class inserts (§12.10).
+  on([ts.SyntaxKind.PropertyDeclaration], (ctx, node) => {
+    if (!ts.isClassLike(node.parent)) return;
+    const { text } = ctx.sourceFile;
+    const next = node.parent.members[node.parent.members.indexOf(node as ts.PropertyDeclaration) + 1];
+    if (
+      next &&
+      text[node.end - 1] !== ";" &&
+      !/[\n\r\u2028\u2029]/.test(text.slice(node.end, next.getStart(ctx.sourceFile)))
+    )
+      ctx.addError(next, "';' or a line terminator expected after a class field");
+  });
+
   // A line terminator prevents a postfix update. The next statement can start
   // with ++ or --, but its prefix operator still needs a real operand.
   on([ts.SyntaxKind.PrefixUnaryExpression], (ctx, node) => {
@@ -101,8 +114,16 @@ export function registerRequiredSyntaxChecks(on: RegisterCheck): void {
     ts.SyntaxKind.InstanceOfKeyword,
   ]);
 
+  on([ts.SyntaxKind.PropertyAccessExpression], (ctx, node) => {
+    if (nodeIsParserSynthesizedMissing((node as ts.PropertyAccessExpression).expression))
+      ctx.addError(node, "Expression expected before a property access");
+  });
+
   on([ts.SyntaxKind.BinaryExpression], (ctx, node) => {
-    if (!ts.isBinaryExpression(node) || !nodeIsParserSynthesizedMissing(node.left)) return;
+    if (!ts.isBinaryExpression(node)) return;
+    // `3 + yield 4` parses as `3 +` without its operand and a statement `yield 4`.
+    if (nodeIsParserSynthesizedMissing(node.right)) ctx.addError(node, "Expression expected after binary operator");
+    if (!nodeIsParserSynthesizedMissing(node.left)) return;
     const operator = node.operatorToken.kind;
     if (
       (ts.isExpressionStatement(node.parent) && binaryOnlyExpressionStarts.has(operator)) ||
