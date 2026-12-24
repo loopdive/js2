@@ -22,7 +22,7 @@ import {
 } from "../../program/sealed-layouts.js";
 import { type Access, spelledKey } from "./keys.js";
 import { chainAbove, hasOnePrototype, prototypesOf, whyOpen } from "./instance-layouts.js";
-import { isPrimitive, join, type Known, NONE, objectsOf, UNDEFINED } from "./known.js";
+import { isPrimitive, join, type Known, NONE, objectsOf, type Type, UNDEFINED } from "./known.js";
 import { knownTypes, type KnownTypes } from "./known-types.js";
 import type { AbstractObject } from "./objects.js";
 import { type FunctionNode, hasModifier } from "./source-index.js";
@@ -33,6 +33,8 @@ type Identity = Pick<
 >;
 
 const DYNAMIC: SealedValueType = { kind: "dynamic" };
+
+const isNullish = (type: Type) => type === "null" || type === "undefined";
 
 /** Proves the layouts of a program. Takes about as long as checking its types, so nothing calls it without need. */
 export function sealedLayoutsOf(
@@ -116,10 +118,10 @@ class SealedFile {
 
   #typeOf({ types, open }: Known): SealedValueType {
     if (open) return DYNAMIC;
-    const nullish = [...types].filter((type) => type === "null" || type === "undefined");
-    const kind = this.#kindOf({ types: new Set([...types].filter((type) => !nullish.includes(type))) });
+    const nullish = [...types].filter(isNullish);
+    const kind = this.#kindOf({ types: new Set([...types].filter((type) => !isNullish(type))) });
     if (!kind || nullish.length > 1) return DYNAMIC;
-    const [absent] = nullish as ("null" | "undefined")[];
+    const [absent] = nullish;
     return absent ? { ...kind, absent } : kind;
   }
 
