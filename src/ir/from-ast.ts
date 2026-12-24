@@ -16731,10 +16731,11 @@ function liftSealedBody(
     fn.parameters.forEach((parameter, index) => {
       const { text } = parameter.name as ts.Identifier;
       const content = typed(signature.parameters[index]!);
-      // A string has neither a slot nor a cell: a reassigned one is a dynamic value.
+      // A string has neither a slot nor a cell: a reassigned one is a dynamic value, whose next one can be any.
       const isStored = mutatedLets.has(text) || sharedStorageOf(parameter, cx) === "cell";
-      const value = content || !isStored ? parameters[index]! : boxed(builder, parameters[index]!);
-      const param = { name: text, value, type: builder.typeOf(value) };
+      const isDynamic = !content && isStored;
+      const value = isDynamic ? boxed(builder, parameters[index]!) : parameters[index]!;
+      const param = { name: text, value, type: isDynamic ? irDynamic() : builder.typeOf(value) };
       if (!mutableParameter(parameter, text)) scope.set(text, { kind: "local", value, type: param.type });
       else if (content) scope.set(text, declareSealedLocal(builder, text, content, value));
       else lowerMutableParameterStorage(param, cx, name, scope, builder);
