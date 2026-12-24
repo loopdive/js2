@@ -66,9 +66,7 @@ export function planNativeRealmLiterals(
       ...(requirements.description.globalKeys?.realm ?? []),
       ...nativeSourceObjectLiterals(requirements.description.features),
       // (#7692) The keys the realm left out, where the program asks whether a key names one.
-      ...(unheld
-        ? [...unheld.anyReceiver, ...unheld.boundFunction, ...unheld.objects.flatMap(({ keys }) => keys)]
-        : []),
+      ...(unheld ? [...unheld.error, ...unheld.boundFunction, ...unheld.objects.flatMap(({ keys }) => keys)] : []),
       // (#7354 A1) The array define's messages, where the realm holds arrays.
       ...(heldRows.some((row) => row.array) ? REALM_ARRAY_LITERALS : []),
       // (#7932) The buffer bodies' messages, where the realm holds the buffer family.
