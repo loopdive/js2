@@ -3,7 +3,14 @@ import {
   CLOSURE_BAG_FIELD_IDX as BAG,
   CLOSURE_CAPTURE_FIELD_BASE as HEADER,
 } from "../../../runtime/wasmgc/values/closure-layouts.js";
-import { localGet as get, localSet as set, i32Const as n } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import {
+  localGet as get,
+  localSet as set,
+  i32Const as n,
+  objectAs,
+  objectIs,
+  recordGet,
+} from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -21,17 +28,10 @@ const miss: NeutralInstr = { op: "br_if", depth: 0 };
 const eqz: NeutralInstr = { op: "i32.eqz" };
 const local = (o: NeutralInstr | undefined, k: number) => o?.op === "local.get" && o.index === k;
 const reject = (o: NeutralInstr | undefined) => o?.op === "br_if" && o.depth === 0;
-const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
-const test = (typeIdx: number): NeutralInstr => ({ op: "object.is", type: typeIdx });
-const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
-  op: "record.get",
-  type: typeIdx,
-  field: fieldIdx,
-});
 
 // Every native initializer writes the mutable closure bag. No caller may reuse an existing closure as the first
 // argument. Inspect the complete straight-line suffix. An initializer with a sixth operand takes a text: the method's
-// identity or (#8327) the function's source.
+// identity or (#8327) the function's source, a literal, which a call builds if it is long.
 function fresh(ops: NeutralInstr[], i: number, takesText: boolean) {
   const name = i - (takesText ? 5 : 4);
   if (
@@ -39,7 +39,7 @@ function fresh(ops: NeutralInstr[], i: number, takesText: boolean) {
     ops[name + 1]?.op !== "f64.const" ||
     ops[name + 2]?.op !== "i32.const" ||
     ops[name + 3]?.op !== "i32.const" ||
-    (takesText && ops[name + 4]?.op !== "global.get")
+    (takesText && !["global.get", "call"].includes(ops[name + 4]!.op))
   )
     return;
   const last = ops[name - 1],
@@ -259,24 +259,24 @@ export function cursorMethodTags(mod: PhysicalModuleStorage<NeutralInstr>, slots
         ? []
         : ([
             expected,
-            test(slots.hashedString),
+            objectIs(slots.hashedString),
             eqz,
             miss,
             expected,
-            cast(slots.hashedString),
+            objectAs(slots.hashedString),
             { op: "global.get", index: literal },
-            cast(slots.hashedString),
+            objectAs(slots.hashedString),
             { op: "object.same" },
             eqz,
             miss,
           ] as NeutralInstr[])),
       get(value),
-      test(tag.type),
+      objectIs(tag.type),
       eqz,
       miss,
       get(value),
-      cast(tag.type),
-      field(tag.type, tag.field),
+      objectAs(tag.type),
+      recordGet(tag.type, tag.field),
       n(tag.tag),
       { op: "i32.ne" },
       miss,

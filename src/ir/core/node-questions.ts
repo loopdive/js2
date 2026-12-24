@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What several passes ask about an instruction or a function. */
+import { bufferFields } from "./instruction-fields.js";
 import {
   forEachInstrDeep,
   type IrBranch,
@@ -13,6 +14,11 @@ import type { IrType } from "./types.js";
 /** The symbol of an intrinsic-bound call. */
 export function calledIntrinsic(instr: IrInstr): string | undefined {
   return instr.kind === "call" && instr.target.binding.kind === "intrinsic" ? instr.target.binding.symbol : undefined;
+}
+
+/** Whether an instruction of its kind runs instructions of its own. */
+export function hasNestedBuffers(instr: IrInstr): boolean {
+  return bufferFields(instr.kind).length > 0;
 }
 
 /** A generator or an async function: it may stop and go on later, and its locals live in its frame. */

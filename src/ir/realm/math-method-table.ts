@@ -1,11 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The ambient `Math` methods the IR lowers to semantic intrinsics, shared by selection, call-graph closure and the AST→IR builder. */
 import { mathExtremaOf } from "../../shared/contracts/math-extrema.js";
-import {
-  NUMERIC_MATH_METHODS,
-  REALM_MATH_ALGORITHMS,
-  type MathLibraryState,
-} from "../../shared/contracts/math-methods.js";
+import { NUMERIC_MATH_METHODS, REALM_MATH_ALGORITHMS } from "../../shared/contracts/math-methods.js";
 import { ts } from "../../ts-api.js";
 import type { IntrinsicId } from "../intrinsics.js";
 import type { IrIntrinsicBackendComposite, IrIntrinsicBackendSequence } from "../nodes.js";
@@ -26,7 +22,7 @@ export type IrMathMethodPlan =
       readonly intrinsic: IntrinsicId;
       readonly composite: IrIntrinsicBackendComposite;
     }
-  | { readonly arity: 1 | 2; readonly intrinsic: IntrinsicId; readonly library: MathLibraryState };
+  | { readonly arity: 1 | 2; readonly intrinsic: IntrinsicId };
 
 /**
  * Math surface shared by selection, call-graph closure, and the AST→IR builder;
@@ -81,12 +77,12 @@ export function spelledMathCallee(call: ts.CallExpression): ReturnType<typeof ma
   return call.questionDotToken || call.arguments.some(ts.isSpreadElement) ? undefined : mathCallee(call.expression);
 }
 
-const EXACT_METHODS: ReadonlySet<string> = new Set(REALM_MATH_ALGORITHMS);
+const DIRECT_METHODS: ReadonlySet<string> = new Set(REALM_MATH_ALGORITHMS);
 
-/** (#8832) `member` is the callee of a Math call whose direct form takes these arguments and is exact on every input. */
-export function isExactMathCallee(member: ts.PropertyAccessExpression): boolean {
+/** (#8832) `member` is the callee of a Math call whose direct form takes these arguments. */
+export function isDirectMathCallee(member: ts.PropertyAccessExpression): boolean {
   const call = member.parent;
   if (!ts.isCallExpression(call) || call.expression !== member) return false;
   const callee = spelledMathCallee(call);
-  return callee !== undefined && EXACT_METHODS.has(callee.method);
+  return callee !== undefined && DIRECT_METHODS.has(callee.method);
 }

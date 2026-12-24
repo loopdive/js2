@@ -24,7 +24,6 @@ import type {
   PreparedIrSourceLocation,
 } from "../program/prepared-contracts.js";
 export type {
-  IntrinsicGap,
   PreparedIrAbiContract,
   PreparedIrAbiEntry,
   PreparedIrAbiSnapshot,
@@ -46,6 +45,8 @@ export interface PreparedIrBackendOptions {
   readonly utf8Storage: boolean;
   readonly sourceMap: boolean;
   readonly moduleName: string;
+  readonly mapTruthinessSites?: true;
+  readonly mapCallTargetSites?: true;
   /** Explicitly resolved by the caller; never read from the environment during emission. */
   readonly stringConcatEmptyIdentity?: boolean;
   readonly numberFormat?: Readonly<{ integerBeforeScratch: boolean }>;

@@ -51,3 +51,6 @@ Node 22.24, WasmGC, standalone, 2026-12-24, on top of #9030, #9036 and #8954, lo
 An agent with fresh context found no wrong result: switch, labels, nested `try`, generators, closures and async functions
 agree with node. Fixed after it: a use cost the square of its nesting depth, boxes for one arm the square of their number, an
 arm was named by its list, which two arms can share, and an empty arm took no box.
+
+An arm whose other side throws gets no box: moving it there saves nothing, and `new C(n)` keeps the shape that the
+shortcut for constructing compact records recognizes (`tests/issue-8084-guarded-record-construction.test.ts`).
