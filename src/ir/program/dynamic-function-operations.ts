@@ -361,7 +361,6 @@ const constructorBit =
  * (#7979) §28.1.2 Reflect.construct(target, argumentsList, newTarget) after its operands: IsConstructor(target), then
  * IsConstructor(newTarget) where one is passed, then `withList`'s CreateListFromArrayLike and [[Construct]] of the
  * target over that list. A bound constructor substitutes its target only for a matching newTarget.
- * (#8593) `builtin` constructs a target that is no source function.
  */
 export function reflectConstruct(
   b: Builders,
@@ -369,18 +368,18 @@ export function reflectConstruct(
   target: IrValueId,
   newTarget: IrValueId | undefined,
   withList: (then: (list: IrValueId) => Arm) => Arm,
-  builtin: BuiltinConstruct,
+  construct: ListConstruct,
   result: IrValueId,
 ): IrInstr[] {
   b.kinds.learn(result, b.objects);
   const typeError = notConstructor(b, instr);
-  const construct = withList((list) => constructList(b, instr, target, list, newTarget ?? target, builtin));
-  const checked = newTarget === undefined ? construct : whereConstructor(b, instr, newTarget, construct, typeError);
+  const constructed = withList((list) => construct(target, list, newTarget ?? target));
+  const checked = newTarget === undefined ? constructed : whereConstructor(b, instr, newTarget, constructed, typeError);
   return whereConstructor(b, instr, target, checked, typeError)(result);
 }
 
 /** Construct(target, list, newTarget) of a target that is no source function, over its unbound operands. */
-export type BuiltinConstruct = (target: IrValueId, list: IrValueId, newTarget: IrValueId) => Arm;
+export type ListConstruct = (target: IrValueId, list: IrValueId, newTarget: IrValueId) => Arm;
 
 /**
  * [[Construct]] of `target` with the arguments `list`, after the checks of both constructors; `builtin` answers a
@@ -394,7 +393,7 @@ export function constructList(
   target: IrValueId,
   list: IrValueId,
   newTarget: IrValueId,
-  builtin: BuiltinConstruct,
+  builtin: ListConstruct,
   {
     nonConstructor,
     readPrototype,
@@ -426,7 +425,7 @@ function boundConstruct(
   callee: IrValueId,
   nonConstructor: Arm,
 ): Arm {
-  const refused: BuiltinConstruct = () => (r) => b.abort(instr, "new on a bound built-in function", r);
+  const refused: ListConstruct = () => (r) => b.abort(instr, "new on a bound built-in function", r);
   return (r) => {
     const site = b.fresh();
     return [

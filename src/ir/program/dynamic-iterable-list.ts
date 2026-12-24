@@ -1,0 +1,65 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * IterableToList (§7.4.15): the values an iterable yields as a fresh Array, all of them read before the first is used.
+ *
+ * (#9009) Reading an iterable asks every kind and iterator the program holds, which is too long to write in each
+ * construction that lists one (an AggregateError's errors, a TypedArray's source), and those stand in turn in every
+ * general `new`. So the program writes it once, as a shared function ({@link listedOrItself}).
+ */
+import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { emptyArray } from "./dynamic-array-like.js";
+import { byIterableKind, iteratorMethodOf, notIterable, type ValueLoop } from "./dynamic-for-of.js";
+import { createIndex } from "./dynamic-index-operations.js";
+import { forEachIterated } from "./dynamic-iterator-record.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import type { Arm } from "./dynamic-value-chains.js";
+import { sharesConverting, type CarrierKind } from "./dynamic-value-kinds.js";
+import { CARRIER, carried } from "./dynamic-value-types.js";
+import { sharedCall } from "./shared-function-family.js";
+import { ITERABLE_LIST_HELPER } from "./to-primitive-variants.js";
+
+type Call = Extract<IrInstr, { kind: "call" }>;
+
+/** The list of the values `values` yields. */
+export const listOf =
+  (b: ObjectStaticBuilders) =>
+  (values: ValueLoop): Arm =>
+  (result) => [...emptyArray(b, result), ...values((value, index) => [createIndex(result, index, value)])];
+
+const sharesList = (b: ObjectStaticBuilders, value: IrValueId): boolean =>
+  // One of a known kind leaves a loop shorter than the shared function, which the site writes.
+  sharesConverting(b.program) && b.kinds.kindsOf(value).length > 1;
+
+const sharedList = (instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr =>
+  sharedCall(instr, ITERABLE_LIST_HELPER, [value], result, CARRIER);
+
+/** The list, for `what`, of the object `value` of the kind `kind` where it has an `@@iterator`, else `value` itself. */
+const listed = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, kind: CarrierKind, what: string): Arm =>
+  iteratorMethodOf(b, instr, value, kind, what, listOf(b), (r) => [carried(value, r)]);
+
+/** The body of the shared function: {@link listed} of a value of any kind. */
+export function iterableListFunction(b: ObjectStaticBuilders, call: Call): IrInstr[] {
+  const [value] = call.args as [IrValueId];
+  const what = "a list of values";
+  return byIterableKind(b, call, value, what, (kind) => listed(b, call, value, kind, what))(call.result!);
+}
+
+/** {@link listed}, by the shared function where the program has it. */
+export const listedOrItself = (...at: Parameters<typeof listed>): Arm => {
+  const [b, instr, value] = at;
+  return sharesList(b, value) ? (r) => [sharedList(instr, value, r)] : listed(...at);
+};
+
+/** The list of `value` for `what`, where one that is not iterable is GetIterator's TypeError. */
+export function listOfIterable(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, what: string): Arm {
+  if (!sharesList(b, value)) return listOf(b)((step) => forEachIterated(b, instr, value, what, step));
+  // A list is always a new Array, so the value itself is the answer for one without `@@iterator`.
+  return (r) => {
+    const [list, itself] = [b.fresh(), b.fresh()];
+    return [
+      sharedList(instr, value, list),
+      b.intrinsic(instr, "js.value.strict_eq", [list, value], itself),
+      b.branch(itself, notIterable(b, instr), (s) => [carried(list, s)], r, CARRIER),
+    ];
+  };
+}
