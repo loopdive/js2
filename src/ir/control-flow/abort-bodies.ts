@@ -39,6 +39,7 @@ import { IrUnsupportedError } from "../outcomes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
 import { nearestKnownUnit } from "../../shared/contracts/identity-values.js";
+import { unsupportedReason } from "../../shared/unsupported-directive.js";
 
 type OrdinaryFunction = ts.FunctionExpression | ts.FunctionDeclaration;
 
@@ -110,6 +111,13 @@ function holdsIntrinsic(fn: IrFunction, intrinsic: IntrinsicId): boolean {
         held ||= i.kind === "intrinsic" && i.id === intrinsic;
       });
   return held;
+}
+
+/** (#9063) Refuse the body of `fn` where the source itself says that it stands for something unsupported. */
+export function refuseUnsupportedBody(fn: ts.FunctionLikeDeclaration): void {
+  const reason = unsupportedReason(fn.body);
+  if (reason)
+    throw ownRefusal(new IrUnsupportedError("body-shape-rejected", "build", `ir/abort-bodies: ${reason}`), fn);
 }
 
 /** `builder`'s function (its parameters already added) with the abort, or the throw of `message`, as its whole body. */

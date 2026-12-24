@@ -14,6 +14,7 @@
 
 import { type UnsupportedUse, type WrapperNames, wrapperNames } from "./cjs-wrapper-names.js";
 import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
+import { unsupportedBody } from "./shared/unsupported-directive.js";
 import { ts } from "./ts-api.js";
 
 interface TextEdit {
@@ -39,8 +40,8 @@ function freshName(source: ts.SourceFile, base: string): string {
 
 /**
  * Functions that end the program, by what they stand for: a caught error would let the program go on with an answer
- * Node does not give. `import()` has no lowering on the Prepared path, so its function is one that aborts and that a
- * build names (`ir/control-flow/abort-bodies.ts`). The caller, not the message, says which file it was.
+ * Node does not give. The Prepared path refuses the body (`shared/unsupported-directive.ts`), and a build names the
+ * function (`ir/control-flow/abort-bodies.ts`). The caller, not the message, says which file it was.
  */
 class Aborts {
   readonly functions = new Map<string, string>();
@@ -50,7 +51,7 @@ class Aborts {
   /** The name of the function for `what`. */
   name(what: string): string {
     const name = freshName(this.source, `__cjs_unsupported_${what.replace(/\W+/g, "_")}`);
-    this.functions.set(name, `function ${name}() {\n  return import(${JSON.stringify(`unsupported: ${what}`)});\n}\n`);
+    this.functions.set(name, `function ${name}() ${unsupportedBody(what)}\n`);
     return name;
   }
 

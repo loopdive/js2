@@ -76,7 +76,7 @@ import {
   type NumberBufferResolver,
 } from "./arrays/number-buffer-lowering.js";
 import { vectorNumberForUser, type VectorNumberResolver } from "./dynamic/vector-number-uses.js";
-import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
+import { abortBody, owningRefusals, refuseUnsupportedBody } from "./control-flow/abort-bodies.js";
 import { endsRefused, lowerOrThrow, throwsRefused } from "./control-flow/unsupported-throws.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { int32ExactRange, staticRangeContextOf } from "./analysis/static-numeric-range.js";
@@ -2254,8 +2254,7 @@ export function lowerFunctionAstToIr(
     const selfV = builder.addParam("__self", options.selfParam.type);
     scope.set("this", { kind: "local", value: selfV, type: options.selfParam.type });
   }
-  // #1372 — track binding-pattern params + their SSA values for the post-
-  // openBlock destructure preamble.
+  // #1372 — binding-pattern params and their SSA values, destructured after openBlock.
   const parameterValues: IrValueId[] = [];
   const pendingDestructures: { pattern: ts.BindingPattern; value: IrValueId }[] = [];
   const pendingMutableParams: { name: string; type: IrType; value: IrValueId }[] = [];
@@ -2296,6 +2295,7 @@ export function lowerFunctionAstToIr(
   }
   if (options.resolver?.abortedBody?.(fn))
     return { main: abortBody(builder, options.resolver.refusedCode?.(fn)), lifted: [], liftedUnitProvenance: [] };
+  refuseUnsupportedBody(fn);
   builder.openBlock();
 
   // A parameter that is reassigned reads through mutable storage like a reassigned `let`: seed one slot from the

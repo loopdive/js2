@@ -8323,6 +8323,14 @@
       "nextBoundary": "Pure TypeScript-AST recognizer; moves with the frontend inventory split."
     },
     {
+      "path": "src/shared/unsupported-directive.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9063",
+      "nextBoundary": "The writer moves with the CommonJS loader; the reader becomes a frontend fact of the function."
+    },
+    {
       "path": "src/shared/use-strict-directive.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

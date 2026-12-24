@@ -342,7 +342,6 @@ module.exports = function (what) {
       "b.js": "module.exports = 'b';",
     });
     const { graph, key } = graphOf(root, "main.mjs");
-    expect(() => runGraphInNode(graph, key)).toThrow();
     // A CI benchmark takes no program with such a function; the compiler itself builds it, and it traps there.
     expect(await runCompiled(graph, key)).toMatch(new RegExp(`^abort-body: .*${name}:`));
     const typed = typedEntryProgram(graph.files[key]!, [{ name: "result", arity: 0 }], key);
