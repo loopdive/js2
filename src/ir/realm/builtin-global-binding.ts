@@ -26,7 +26,6 @@ import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-dec
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import {
-  isExpandoSymbol,
   isNonReferenceName,
   occurrenceIsWriteTarget,
   outermostParenthesized,
@@ -260,13 +259,9 @@ function builtinGlobalFacts(
   // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,
   // which `no-user` accepts. An `undefined` without a symbol is in a `with` body, whose object may hold the name.
   const noUser = makeIrAmbientBindingPredicate(checker, "no-user", repeated);
-  // (#8762) A write `globalThis.k = v` makes `globalThis` an expando, which binds nothing.
-  const undeclaredByLib = (identifier: ts.Identifier): boolean => {
-    const symbol = checker.getSymbolAtLocation(identifier);
-    return identifier.text === "globalThis"
-      ? noUser(identifier) || (symbol !== undefined && isExpandoSymbol(symbol))
-      : identifier.text === "undefined" && symbol !== undefined && noUser(identifier);
-  };
+  const undeclaredByLib = (identifier: ts.Identifier) =>
+    identifier.text === "globalThis" ||
+    (identifier.text === "undefined" && checker.getSymbolAtLocation(identifier) !== undefined);
   // The checker does not resolve a name to the var an Annex B block function makes in its function. What a script's
   // global scope binds is `rebound`, or a repeated `var X;` that binds nothing (#7672).
   const readsLocal = (identifier: ts.Identifier): boolean =>
@@ -275,7 +270,7 @@ function builtinGlobalFacts(
     !live.has(identifier.text) &&
     !rebound.has(identifier.text) &&
     !readsLocal(identifier) &&
-    (libOnly(identifier) || undeclaredByLib(identifier));
+    (libOnly(identifier) || (undeclaredByLib(identifier) && noUser(identifier)));
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
   const createIsBuiltin = !escaped.has("Object") && !written.has("Object") && createCallees.every(pristine);
   const { writtenKeys, writesArraysByKey, ambiguousGlobalReads, unspelledReadKeys } = realmMemberFacts(

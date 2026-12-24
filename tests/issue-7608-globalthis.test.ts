@@ -34,13 +34,6 @@ describe("#7608 — globalThis is the global object", () => {
     SLOW,
   );
 
-  // (#8762)
-  it(
-    "takes a write of a member through it by name",
-    () => agreesWithNode("globalThis.x = 1; var out = 'w' + globalThis.x;", true, runnerOptions(), freshRealmOut),
-    SLOW,
-  );
-
   it(
     "keeps a source binding of the name",
     () => agreesWithNode("var globalThis = 1; var out = typeof globalThis;", true, runnerOptions(), freshRealmOut),
@@ -96,11 +89,21 @@ describe("#7608 — globalThis is the global object", () => {
   );
 
   it(
-    "refuses a write of the name",
+    "refuses a write of the name by name",
     async () =>
       expect(await refusal("globalThis = 1; var out = 'w';", runnerOptions())).toContain(
         'assignment to undeclared identifier "globalThis"',
       ),
+    SLOW,
+  );
+
+  it.each([
+    "globalThis.x = 1; var out = 'w';",
+    "globalThis.x = 1; var out = String(globalThis.x) + ('x' in globalThis);",
+    "globalThis.f = function () { return 2; }; var out = String(globalThis.f());",
+  ])(
+    "(#9014) stores a member through it: %s",
+    (source) => agreesWithNode(source, true, runnerOptions(), freshRealmOut),
     SLOW,
   );
 });

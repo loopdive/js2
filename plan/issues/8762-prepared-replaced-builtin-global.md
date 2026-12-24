@@ -66,8 +66,8 @@ global object does not hold it as a property.
   A built-in the program writes and declares nowhere joins `stored`. It is then `live`, because the write may reach it.
 - `unboundProgramGlobal` answers "global-object" for a live name although a write of it exists: the write goes to the
   property the read asks for.
-- A top-level `globalThis.k = v` makes the checker give `globalThis` a symbol of its own (a JS expando). It binds
-  nothing, so the name stays the global object: the existing `isExpandoSymbol` answers that.
+- A top-level `globalThis.k = v` makes the checker give `globalThis` a symbol of its own (a JS expando). #9014 accepts
+  it on main, so nothing is needed here.
 - The object tag of `Object.prototype.toString.call(v)` is folded for any `Object` no source binds. It asks for a live
   name too, else it would ignore the replacement.
 - Reused: the set, the plan field and the lowering of #8679. No new plan field, instruction or runtime function.
@@ -85,7 +85,7 @@ Own runs of 2026-12-24, Prepared path:
   - 111 test262 files that write a global by a member, or are in the `global` and `global-code` directories: none lost.
   - 35 programs that replace a built-in, against node: none agrees on main, 29 do now, the other six stop (below).
   - The 805 programs of `scripts/prepared-byte-identity.mts`: the same output as without the change.
-- Six tests of #7608, #8754 and #8806 expected such a program to stop. They compare with node now.
+- Tests of #8754 and #8806 expected such a program to stop. They compare with node now.
 
 ## Still open
 
