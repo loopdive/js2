@@ -47,7 +47,7 @@ such property keeps its bytes. Quality: the names the partition knows stand in o
 - camelcase: 3 of 3 sample calls are Node's (none before).
 - `tests/issue-9081-regexp-named-properties.test.ts`: camelcase's patterns, and seven properties at every tenth bound of
   their tables, plain, negated and inside a negated class.
-- `scripts/prepared-byte-identity.mts`: BYTES
+- `scripts/prepared-byte-identity.mts`: all 805 outcomes are those of main (3aa693d774, 2026-12-24).
 
 - Cost: a spelled property adds its table wherever the program links the run-time compiler, also when only a literal
   uses it: 5.7 kB for `Alpha` (111,077 to 116,794 bytes in the review's program). Aliases share one table. The compiler
