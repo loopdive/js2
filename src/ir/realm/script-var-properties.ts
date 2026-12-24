@@ -142,7 +142,8 @@ export function scriptVarProperties({
         const name = ts.isIdentifier(node) ? node : skipOuterExpressions(node.left);
         if (
           ts.isIdentifier(name) &&
-          !excludedGlobalKey(name.text) &&
+          // (#9100) Outside every function, where the checker has no symbol for it, `arguments` is a name as any other.
+          (name.text === "arguments" || !excludedGlobalKey(name.text)) &&
           name.getSourceFile() === script &&
           // A block function's var binding exists before the write, though the checker has no symbol for it here.
           !annexBWritesScriptBinding(script, name.text) &&

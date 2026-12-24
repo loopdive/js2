@@ -209,16 +209,17 @@ describe("#7562 — arguments.length", () => {
     ["an object destructuring target", "function f() { ({ n: arguments.length } = { n: 5 }); }", "other"],
     ["a spread destructuring target", "function f() { [...arguments.length] = [5]; }", "other"],
     ["a for-of destructuring head", "function f() { for ([arguments.length] of [[5]]); }", "other"],
-    // Annex B.3.3: once the block has run, the sloppy block function replaces the binding (node: `f(1, 2)` is 0).
+    // (#9100) B.3.2.1 step 2.a.ii keeps a block function from replacing the object (test262's
+    // block-decl-func-skip-arguments.js; node replaces it).
     [
       "a function with a block function named `arguments`",
       "function f() { { function arguments() {} } return arguments.length; }",
-      "none",
+      "length",
     ],
     [
       "a function with a nested block function named `arguments`",
       "function f(a) { if (a) { function arguments() {} } return arguments.length; }",
-      "none",
+      "length",
     ],
   ])("`arguments.length` in %s", (_label, source, use) => {
     expect(useOfF(source)).toBe(use);
@@ -271,7 +272,6 @@ describe("#7562 — first-class arguments with zero formals", () => {
     "(a){(function(){eval('a=5');})();return arguments;}",
     "(){arguments=1;return ()=>arguments;}",
     "(){(eval)('arguments=1');return arguments;}",
-    "(){with({}){return arguments;}}",
   ])("keeps a binding needing a parameter map, dynamic lookup or capture outside this representation (%s)", (body) => {
     const source = ts.createSourceFile(
       "excluded.js",

@@ -263,9 +263,9 @@ function initializerRefusal(code: ts.Node, where: string): string | undefined {
 
 /**
  * (#7844) What a member unit's body lowering (`lowerFunctionAstToIr`) refuses, refused here first so the unit is never
- * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), an `arguments` use outside a
- * constructor's, an accessor's, an ordinary method's or a sync generator method's entry frame (`arguments-object.ts`),
- * and a direct `eval` that may run its text ({@link runsEvalText}).
+ * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), an `arguments` use whose object its
+ * entry does not build (`mappedArgumentNames`: one beside a direct `eval`), and a direct `eval` that may run its text
+ * ({@link runsEvalText}).
  */
 function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   const parameter = entryBindingRefusal(member.parameters, member.body!);
