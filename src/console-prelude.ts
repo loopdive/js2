@@ -7,7 +7,14 @@
 import { isTested, mayPrintObjects } from "./compiler/console-uses.js";
 import type { CompilerSourceOriginSpan } from "./position-map.js";
 import { CONSOLE_METHOD_NAMES } from "./shared/contracts/console-output.js";
-import { type PreludeResult, type Replacement, withPrelude, withoutPrelude } from "./source-prelude.js";
+import {
+  type PreludeResult,
+  type Replacement,
+  declaresOneOf,
+  parseSource,
+  withPrelude,
+  withoutPrelude,
+} from "./source-prelude.js";
 import { ORDINARY_CONSOLE } from "./stdlib/generated/console-library.js";
 import type { CompileTargetProfile } from "./target-profile.js";
 import { ts } from "./ts-api.js";
@@ -15,7 +22,11 @@ import { ts } from "./ts-api.js";
 const FORMAT = "__js2wasm_console_format";
 const PRELUDE = `\nconst ${FORMAT} = (() => {\n${ORDINARY_CONSOLE}return format;\n})();\n`;
 const ORIGINS: CompilerSourceOriginSpan[] = [
-  { start: 1, end: PRELUDE.length - 1, origin: { producer: "console-prelude", role: "console-format" } },
+  {
+    start: 1,
+    end: PRELUDE.length - 1,
+    origin: { producer: "console-prelude", role: "console-format" },
+  },
 ];
 
 /** What the library calls by name: a file that declares one of these has its own. */
@@ -34,18 +45,10 @@ export function needsConsolePrelude(
 
 export function applyConsolePrelude(source: string, fileName: string): PreludeResult {
   if (!source.includes("console")) return withoutPrelude(source);
-  const kind = /\.[cm]?jsx?$/.test(fileName)
-    ? ts.ScriptKind.JSX
-    : /x$/.test(fileName)
-      ? ts.ScriptKind.TSX
-      : ts.ScriptKind.TS;
-  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, kind);
+  const sf = parseSource(source, fileName);
   const replacements = replacesGlobals(sf) ? [] : printedArguments(sf);
   return replacements.length === 0 ? withoutPrelude(source) : withPrelude(source, sf, PRELUDE, ORIGINS, replacements);
 }
-
-export const applyConsolePreludeToFiles = (files: Record<string, string>): Record<string, string> =>
-  Object.fromEntries(Object.entries(files).map(([name, source]) => [name, applyConsolePrelude(source, name).source]));
 
 /** `console.log` and its like. */
 const isConsoleMethod = (node: ts.Node): node is ts.PropertyAccessExpression =>
@@ -55,26 +58,13 @@ const isConsoleMethod = (node: ts.Node): node is ts.PropertyAccessExpression =>
   CONSOLE_METHOD_NAMES.has(node.name.text);
 
 /** Whether `sf` declares one of the library's globals or gives the console a method of its own. */
-function replacesGlobals(sf: ts.SourceFile): boolean {
-  const visit = (node: ts.Node): boolean => {
-    const { name } = node as ts.NamedDeclaration;
-    if (name !== undefined && ts.isIdentifier(name) && LIBRARY_GLOBALS.has(name.text) && declaresVariable(node))
-      return true;
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-      if (isConsoleMethod(node.left)) return true;
-    return ts.forEachChild(node, visit) ?? false;
-  };
-  return visit(sf);
-}
+const replacesGlobals = (sf: ts.SourceFile): boolean => declaresOneOf(sf, LIBRARY_GLOBALS) || assignsMethod(sf);
 
-const declaresVariable = (node: ts.Node): boolean =>
-  ts.isVariableDeclaration(node) ||
-  ts.isParameter(node) ||
-  ts.isBindingElement(node) ||
-  ts.isFunctionDeclaration(node) ||
-  ts.isClassDeclaration(node) ||
-  ts.isImportSpecifier(node) ||
-  ts.isImportClause(node);
+const assignsMethod = (node: ts.Node): boolean =>
+  (ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    isConsoleMethod(node.left)) ||
+  (ts.forEachChild(node, assignsMethod) ?? false);
 
 /** Hands the arguments of each console call to the library, and a method that is a value a function that does so. */
 function printedArguments(sf: ts.SourceFile): Replacement[] {

@@ -54,6 +54,9 @@ and call host APIs from the compiled code, stay on 0.71.0 or use the branch
   longer to compile.
 - Under WASI, `console.log("caught: " + e.message)` and other text that is known only
   at run time print the text instead of `[object]`.
+- Under WASI, `new Promise((r) => setTimeout(r, ms))` settles, `await` at top level
+  waits, and an unhandled rejection prints its error and ends the program with exit
+  code 1. The program went on or ended silently.
 - `Object.keys`, `for…in` and spread see the properties of an object that is typed
   with an `interface` and passed on as `any`.
 
@@ -91,7 +94,8 @@ full run of 2026-12-24 at `cbb0964c`
 - **`eval` and `new Function` with a string built at run time** need a provider
   module that the package does not contain. Such a module does not instantiate
   with `{}`.
-- `Intl` is limited to `Intl.ListFormat`. `setTimeout` still needs a host import.
+- `Intl` is limited to `Intl.ListFormat`. `setTimeout` works under WASI;
+  without a system interface it still needs a host import.
 - `--target linear` supports a small part of the language. The faster linear
   memory backend in the repository is not part of the package yet.
 

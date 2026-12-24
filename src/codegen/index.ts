@@ -591,11 +591,10 @@ import {
   ensureTimerHeap,
   exportDrainMicrotasksIfRegistered,
   exportPromiseBoundaryIfRegistered,
-  getDrainFuncIdxForWasiStart,
-  getRunLoopFuncIdxForWasiStart,
   shiftAsyncSideChannelFuncIdxs,
 } from "./async-scheduler.js";
-import { ensureUnhandledRejectionReporter } from "./unhandled-rejection.js";
+import { buildEventLoopOfStart } from "./event-loop.js";
+import { fillUnhandledRejectionReporter } from "./unhandled-rejection.js";
 import { buildTargetTaggedTry } from "../ir/try-table.js";
 import { inLiveShiftRange } from "../emit/resolve-layout.js"; // (#1916 S3) stable handles never shift
 import { RUNTIME_RECGROUP_TYPE_NAMES } from "../emit/canonical-recgroup.js"; // (#5383 S2k) frozen link ABI roots
@@ -5481,7 +5480,7 @@ export function generateModule(
     }
     // WASI target: register linear memory, bump pointer global, and WASI imports
     if (ctx.wasi) {
-      registerWasiImports(ctx, ast.sourceFile);
+      registerWasiImports(ctx, [ast.sourceFile]);
       // #1886 — pre-pass: classify which `Uint8Array` buffers are pure I/O
       // (never escape the GC heap) so they can be backed by linear memory with
       // zero-copy fd_read/fd_write. Side-effect free; codegen consumers are
@@ -7441,13 +7440,7 @@ function addWasiStartExport(ctx: CodegenContext): void {
     ensureWasiStartExnPrinter(ctx);
   }
 
-  // (#2958) Pre-emit the unhandled-rejection reporter (a no-op unless the native
-  // $Promise carrier registered its tracking substrate AND fd_write/proc_exit
-  // exist). Emitting it here — before any funcidx below is computed — keeps the
-  // index space stable, mirroring the exn-printer discipline above. `_start`
-  // calls it at the tail (after the drain/run-loop), so a still-unhandled
-  // rejection is reported to stderr and the program exits nonzero.
-  const unhandledReporterIdx = ctx.wasi ? ensureUnhandledRejectionReporter(ctx) : -1;
+  if (ctx.wasi) fillUnhandledRejectionReporter(ctx); // (#2958)
 
   // Choose the WASI program entry that `_start` wraps.
   //
@@ -7505,30 +7498,7 @@ function addWasiStartExport(ctx: CodegenContext): void {
     const startFuncIdx = ctx.numImportFuncs + ctx.mod.functions.length;
     const body: Instr[] = [{ op: "call", funcIdx: targetIdx }];
 
-    // #2632 Phase 1 — drive the event-loop reactor after the entry function
-    // returns. When the timer heap was registered, `__run_event_loop`
-    // SUPERSEDES the one-shot drain: it drains microtasks AND fires timers in a
-    // loop until no pending handles remain (and it calls `__drain_microtasks`
-    // itself, so we must NOT also emit the bare drain). When no timer heap was
-    // registered, fall back to the #1326c one-shot drain — byte-identical to
-    // the prior behaviour for every program that uses no timers.
-    const runLoopFuncIdx = getRunLoopFuncIdxForWasiStart(ctx);
-    if (runLoopFuncIdx !== null) {
-      body.push({ op: "call", funcIdx: runLoopFuncIdx });
-    } else {
-      const drainFuncIdx = getDrainFuncIdxForWasiStart(ctx);
-      if (drainFuncIdx !== null) {
-        body.push({ op: "call", funcIdx: drainFuncIdx });
-      }
-    }
-
-    // (#2958) After the microtask/event-loop drain has fully quiesced, surface
-    // any promise that rejected without ever getting a handler (Node parity:
-    // report to stderr + exit nonzero). No-op function body when nothing was
-    // tracked; only emitted at all when the reporter exists.
-    if (unhandledReporterIdx >= 0) {
-      body.push({ op: "call", funcIdx: unhandledReporterIdx });
-    }
+    body.push(...buildEventLoopOfStart(ctx)); // (#2632)
 
     // (#2968) If the uncaught-exception printer was emitted (throwing WASI
     // module), wrap the entry call + reactor drain in `try` / `catch $exc`.
@@ -9688,7 +9658,7 @@ export function generateMultiModule(multiAst: MultiTypedAST, options?: CodegenOp
     initializeIrProgramCallableBindingGraph(ctx, multiAst, irPlanningIdentityContext);
     // WASI target: register linear memory, bump pointer global, and WASI imports
     if (ctx.wasi) {
-      registerWasiImports(ctx, multiAst.entryFile);
+      registerWasiImports(ctx, multiAst.sourceFiles);
     }
     // $AnyValue struct type is now registered lazily via ensureAnyValueType()
 

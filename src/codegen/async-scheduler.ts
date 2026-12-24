@@ -57,6 +57,7 @@ import { CARRIER_BAG_HAS } from "./carrier-bag-visibility.js";
 // (#2958, extracted for #3102) The unhandled-rejection substrate lives in its own
 // module; the inline hooks in this file (settle-body note, Promise.reject mint)
 // call these two. `ensureUnhandledRejectionReporter` is imported by index.ts.
+import { registerEventLoop } from "./event-loop.js";
 import { ensureUnhandledRejectionTracking, buildNoteUnhandledRejection } from "./unhandled-rejection.js";
 import {
   buildPromiseRejectionEvent,
@@ -283,6 +284,8 @@ export interface AsyncSchedulerState {
    * node whose promise is `p` as handled, so the reporter skips it. -1 until registered.
    */
   markRejectionHandledFuncIdx: number;
+  /** Func idx of `__report_unhandled_rejections()` (unhandled-rejection.ts). -1 until registered. */
+  reportUnhandledFuncIdx: number;
 
   // ── (#2903) native `Promise.prototype.finally` runtime (§27.2.5.3) ──────
   /** `$__finally_restore_caps { chained (ref $Promise), value externref, isReject i32 }` typeIdx. -1 until registered. */
@@ -321,8 +324,10 @@ export interface AsyncSchedulerState {
   timerCancelFuncIdx: number;
   /** Func idx of `__timer_peek_deadline() -> i64` (i64 max when none pending). -1 until registered. */
   timerPeekDeadlineFuncIdx: number;
-  /** Func idx of `__timer_fire_due(nowNs i64)` — fires all due timers, re-arms intervals. -1 until registered. */
+  /** Func idx of `__timer_fire_due(nowNs i64)` — fires the first due timer, re-arms an interval. -1 until registered. */
   timerFireDueFuncIdx: number;
+  /** Func idx of `__event_loop_turn() -> i32` (event-loop.ts). -1 until registered. */
+  eventLoopTurnFuncIdx: number;
   /** Func idx of `__run_event_loop()` — the reactor driver. -1 until registered. */
   runLoopFuncIdx: number;
   /** Func idx of the monotonic-now reader `__rl_now_ns() -> i64` (CLOCK_MONOTONIC). -1 until registered. */
@@ -397,6 +402,7 @@ export function getOrInitState(ctx: CodegenContextWithScheduler): AsyncScheduler
       unhandledNodeTypeIdx: -1,
       unhandledHeadGlobalIdx: -1,
       markRejectionHandledFuncIdx: -1,
+      reportUnhandledFuncIdx: -1,
       finallyRestoreCapsTypeIdx: -1,
       finallyRestoreSettleFuncIdx: -1,
       finallyRestoreRejectFuncIdx: -1,
@@ -415,6 +421,7 @@ export function getOrInitState(ctx: CodegenContextWithScheduler): AsyncScheduler
       timerCancelFuncIdx: -1,
       timerPeekDeadlineFuncIdx: -1,
       timerFireDueFuncIdx: -1,
+      eventLoopTurnFuncIdx: -1,
       runLoopFuncIdx: -1,
       runLoopNowFuncIdx: -1,
       timerHeapRegistered: false,
@@ -2117,18 +2124,7 @@ export function ensureTimerHeap(ctx: CodegenContext): void {
     ctx.funcMap.set("__rl_poll_fd0_or_clock", state.pollFd0OrClockFuncIdx);
   }
 
-  // The run loop references __wasi_sleep_ms by funcIdx; it was registered
-  // earlier in the deferred-helper phase (needsPollOneoff). Resolve now.
-  const sleepMsIdx = ctx.funcMap.get("__wasi_sleep_ms");
-  state.runLoopFuncIdx = mintDefinedFunc(ctx);
-  pushDefinedFunc(ctx, state.runLoopFuncIdx, {
-    name: "__run_event_loop",
-    typeIdx: addFuncType(ctx, [], [], "$__run_event_loop_type"),
-    locals: buildRunLoopLocals(state),
-    body: buildRunLoopBody(state, sleepMsIdx),
-    exported: false,
-  });
-  ctx.funcMap.set("__run_event_loop", state.runLoopFuncIdx);
+  registerEventLoop(ctx, state);
 
   state.timerHeapRegistered = true;
 }
@@ -2420,7 +2416,7 @@ function buildTimerPeekLocals(): import("../ir/types.js").LocalDef[] {
   ];
 }
 
-const I64_MAX = 0x7fffffffffffffffn;
+export const I64_MAX = 0x7fffffffffffffffn;
 
 function buildTimerPeekBody(state: AsyncSchedulerState, i64ArrIdx: number, i32ArrIdx: number): Instr[] {
   // Linear scan of live (non-cancelled) timers; return the minimum deadline,
@@ -2516,16 +2512,9 @@ function buildTimerFireBody(
   i32ArrIdx: number,
   externArrIdx: number,
 ): Instr[] {
-  // Param 0 = nowNs (i64). Single pass over [0,count): every live timer whose
-  // deadline <= now fires once. A one-shot is then marked cancelled; an
-  // interval is re-armed (deadline += period) so it can fire again on a later
-  // tick. Re-arming in place keeps the id stable for clearInterval.
-  //
-  // A callback that schedules a NEW timer appends past `count`; we snapshot
-  // count at entry implicitly by reading the global each iteration but only
-  // process indices < the count observed at loop test — newly added timers
-  // (index >= old count) are picked up by the next run-loop tick, matching
-  // Node (a timer scheduled inside a timer callback runs on a later turn).
+  // Param 0 = nowNs (i64). Runs the first live timer whose deadline <= now; the event loop passes the earliest
+  // deadline and drains the microtasks before it fires the next. A one-shot is first marked cancelled; an interval is
+  // re-armed in place (deadline += period), which keeps its id for clearInterval.
   const nowNs = 0;
   const i = 1;
   const fn = 2;
@@ -2636,6 +2625,7 @@ function buildTimerFireBody(
                     { op: "ref.cast", typeIdx: mtFuncTypeIdx },
                     { op: "call_ref", typeIdx: mtFuncTypeIdx },
                     { op: "drop" },
+                    { op: "return" },
                   ],
                 },
               ],
@@ -2676,211 +2666,6 @@ function buildRunLoopNowBody(clockIdx: number | undefined): Instr[] {
     { op: "i32.load", align: 2, offset: 0 },
     { op: "i64.extend_i32_u" },
     { op: "i64.or" },
-  ];
-}
-
-function buildRunLoopLocals(state: AsyncSchedulerState): import("../ir/types.js").LocalDef[] {
-  const locals: import("../ir/types.js").LocalDef[] = [
-    { name: "$now", type: { kind: "i64" } },
-    { name: "$next", type: { kind: "i64" } },
-    { name: "$waitMs", type: { kind: "i64" } },
-  ];
-  if (state.stdinReactor) {
-    // $pending: i32 — 1 while any timer OR the fd0 subscription is still live.
-    locals.push({ name: "$pending", type: { kind: "i32" } });
-  }
-  return locals;
-}
-
-function buildRunLoopBody(state: AsyncSchedulerState, sleepMsIdx: number | undefined): Instr[] {
-  if (state.stdinReactor) return buildRunLoopBodyWithFdReactor(state);
-
-  const now = 0;
-  const next = 1;
-  const waitMs = 2;
-
-  // Each tick:
-  //   drain microtasks → now = clock → fire due timers (which may enqueue more
-  //   microtasks / timers) → drain again → next = peek_deadline.
-  //   if next == i64_max: no pending timers → exit.
-  //   else: waitMs = ceil((next-now)/1e6); if waitMs > 0 sleep that long; loop.
-  // The post-fire drain settles any Promise reactions a timer callback queued
-  // before we decide whether to block, so a `setTimeout(()=>p.then(...))`
-  // chain runs its microtasks promptly.
-  const tickBody: Instr[] = [
-    { op: "call", funcIdx: state.drainFuncIdx },
-    { op: "call", funcIdx: state.runLoopNowFuncIdx },
-    { op: "local.set", index: now },
-    { op: "local.get", index: now },
-    { op: "call", funcIdx: state.timerFireDueFuncIdx },
-    { op: "call", funcIdx: state.drainFuncIdx },
-
-    // next = peek
-    { op: "call", funcIdx: state.timerPeekDeadlineFuncIdx },
-    { op: "local.set", index: next },
-
-    // if next == I64_MAX → no pending handles → break out of the loop.
-    { op: "local.get", index: next },
-    { op: "i64.const", value: I64_MAX },
-    { op: "i64.eq" },
-    { op: "br_if", depth: 1 },
-
-    // waitMs = (next - now) / 1e6 ; clamp negative to 0.
-    { op: "local.get", index: next },
-    { op: "call", funcIdx: state.runLoopNowFuncIdx },
-    { op: "i64.sub" },
-    { op: "local.set", index: waitMs },
-    { op: "local.get", index: waitMs },
-    { op: "i64.const", value: 0n },
-    { op: "i64.gt_s" },
-    {
-      op: "if",
-      blockType: { kind: "empty" } as any,
-      then:
-        sleepMsIdx === undefined
-          ? []
-          : [
-              // ms = (ns + 999_999) / 1_000_000 (round up so we never wake early)
-              { op: "local.get", index: waitMs },
-              { op: "i64.const", value: 999999n },
-              { op: "i64.add" },
-              { op: "i64.const", value: 1000000n },
-              { op: "i64.div_s" },
-              { op: "i32.wrap_i64" },
-              { op: "call", funcIdx: sleepMsIdx },
-            ],
-    },
-    // continue looping.
-    { op: "br", depth: 0 },
-  ];
-
-  return [
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: tickBody,
-        },
-      ],
-    },
-  ];
-}
-
-/**
- * #2632 Phase 2 — the fd-readiness reactor variant of the run loop. Waits on
- * "fd0-readable OR the nearest timer deadline" (multi-subscription poll) and
- * drains fd0 into the internal stdin buffer each tick, until no timers AND no
- * fd0 subscription remain. Used only when `state.stdinReactor` is set.
- *
- * Each tick:
- *   drain microtasks
- *   now = clock
- *   if fd0 active: set fd0 non-blocking (once); drain available bytes (fd_read);
- *                  a 0-byte read at a readable fd is EOF → drop the subscription
- *   fire due timers (a timer callback may consume the buffered bytes / read more)
- *   drain microtasks
- *   next = peek_deadline
- *   pending = (next != I64_MAX) || fd0 active
- *   if !pending: break
- *   poll_fd0_or_clock(next, now)   ;; block on fd0-readable OR the nearest deadline
- *   loop
- */
-function buildRunLoopBodyWithFdReactor(state: AsyncSchedulerState): Instr[] {
-  const now = 0;
-  const next = 1;
-  // $waitMs (2) is unused in the fd-reactor path (poll computes the timeout
-  // internally) but kept in the locals list for a stable layout.
-  const pending = 3;
-
-  const tickBody: Instr[] = [
-    { op: "call", funcIdx: state.drainFuncIdx },
-    { op: "call", funcIdx: state.runLoopNowFuncIdx },
-    { op: "local.set", index: now },
-
-    // Drain fd0 into the internal stdin buffer if the subscription is live.
-    {
-      op: "global.get",
-      index: state.stdinFdActiveGlobalIdx,
-    },
-    {
-      op: "if",
-      blockType: { kind: "empty" } as any,
-      then: [{ op: "call", funcIdx: state.stdinDrainFuncIdx }, { op: "drop" }],
-    },
-
-    // #2632 Phase 3 — invoke the process.stdin Readable pump hook (if any), as
-    // LOOP WORK (after the drain, NOT synchronously inside poll_oneoff). The pump
-    // moves buffered bytes into the stream and dispatches 'readable'/'data'/'end'
-    // callbacks. Skipped (byte-identical to Phase 2) when no reader is registered.
-    ...(state.stdinReaderHookGlobalIdx >= 0
-      ? ([
-          { op: "global.get", index: state.stdinReaderHookGlobalIdx },
-          { op: "ref.is_null" },
-          {
-            op: "if",
-            blockType: { kind: "empty" } as any,
-            then: [],
-            else: [
-              // pump(captures=Readable instance, value=null)
-              { op: "global.get", index: state.stdinReaderCapGlobalIdx },
-              { op: "ref.null.extern" },
-              { op: "global.get", index: state.stdinReaderHookGlobalIdx },
-              { op: "ref.as_non_null" },
-              { op: "call_ref", typeIdx: state.microtaskFuncTypeIdx },
-              { op: "drop" },
-            ],
-          },
-        ] satisfies Instr[])
-      : []),
-
-    // Fire due timers (callbacks may read the buffered stdin bytes), then drain.
-    { op: "local.get", index: now },
-    { op: "call", funcIdx: state.timerFireDueFuncIdx },
-    { op: "call", funcIdx: state.drainFuncIdx },
-
-    // next = peek
-    { op: "call", funcIdx: state.timerPeekDeadlineFuncIdx },
-    { op: "local.set", index: next },
-
-    // pending = (next != I64_MAX) | fd0_active
-    { op: "local.get", index: next },
-    { op: "i64.const", value: I64_MAX },
-    { op: "i64.ne" },
-    { op: "global.get", index: state.stdinFdActiveGlobalIdx },
-    { op: "i32.or" },
-    { op: "local.set", index: pending },
-
-    // if !pending → no timers and no fd subscription → exit.
-    { op: "local.get", index: pending },
-    { op: "i32.eqz" },
-    { op: "br_if", depth: 1 },
-
-    // Block on fd0-readable OR the nearest timer deadline. The result (1 if
-    // fd0 readable) is dropped; the next iteration's drain reads whatever is
-    // ready and fires whichever timer is now due.
-    { op: "local.get", index: next },
-    { op: "call", funcIdx: state.runLoopNowFuncIdx },
-    { op: "call", funcIdx: state.pollFd0OrClockFuncIdx },
-    { op: "drop" },
-
-    { op: "br", depth: 0 },
-  ];
-
-  return [
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: tickBody,
-        },
-      ],
-    },
   ];
 }
 
@@ -3482,18 +3267,6 @@ export function emitTimerCallbackWrapper(ctx: CodegenContext, info: ClosureInfo)
   });
   ctx.funcMap.set(wrapperName, funcIdx);
   return funcIdx;
-}
-
-/**
- * #2632 — Run-loop hook for WASI `_start`. Returns the funcIdx of
- * `__run_event_loop` when the timer heap was registered (the loop supersedes
- * the one-shot drain — it drains microtasks itself), else `null` so the caller
- * falls back to the bare drain.
- */
-export function getRunLoopFuncIdxForWasiStart(ctx: CodegenContext): number | null {
-  const state = (ctx as CodegenContextWithScheduler).asyncScheduler;
-  if (!state || !state.timerHeapRegistered || state.runLoopFuncIdx === -1) return null;
-  return state.runLoopFuncIdx;
 }
 
 /**
@@ -4524,6 +4297,8 @@ const ASYNC_SCHEDULER_FUNC_IDX_KEYS = [
   "timerCancelFuncIdx",
   "timerPeekDeadlineFuncIdx",
   "timerFireDueFuncIdx",
+  "eventLoopTurnFuncIdx",
+  "reportUnhandledFuncIdx",
   "runLoopFuncIdx",
   "runLoopNowFuncIdx",
   "stdinDrainFuncIdx",
