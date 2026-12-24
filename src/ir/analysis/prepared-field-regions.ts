@@ -1,0 +1,404 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+
+import { IR_CLOSURE_RECEIVER } from "../core/closure-invocation-callables.js";
+import type { IrBlockId, IrFunction, IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
+import type { IrType } from "../core/types.js";
+import { blockSuccessors, rawPredecessorCounts } from "./dominance.js";
+
+export interface PreparedFieldAccess {
+  readonly instruction: IrInstrCall;
+  readonly owner: IrValueId;
+  readonly key: string;
+  readonly kind: "read" | "write";
+  /** A batch contributes only on the else edge of its exact miss test. */
+  readonly success?: Extract<IrInstr, { kind: "if" | "if.stmt" }>;
+  /** Caller SSA value after this access on its checked data path. */
+  readonly currentValue?: IrValueId;
+}
+
+/** All properties are conditional on live, ordinary own data checks.
+ * Every store also requires writability. Test each owner only when its SSA
+ * definition has executed. On any failure resume at the outstanding access;
+ * never replay a preceding store or enter a later region with stale facts. */
+export interface PreparedFieldRegion {
+  readonly block: IrBlockId;
+  readonly end: number;
+  readonly accesses: readonly PreparedFieldAccess[];
+}
+
+interface FieldTransfer {
+  readonly owner: IrValueId;
+  readonly before: readonly PreparedFieldAccess[];
+  /** The already evaluated method is a live data read on this edge.
+   * It may be inherited. A getter returning the same target proves nothing. */
+  readonly methodLookup?: PreparedFieldAccess;
+}
+
+export interface PreparedFieldCarry extends FieldTransfer {
+  readonly prefix: readonly PreparedFieldAccess[];
+  /** Exact same receiver and key, conditional on every listed access and
+   * method resolution taking its checked data path. */
+  readonly sharedFields: readonly {
+    readonly source: PreparedFieldAccess;
+    readonly use: PreparedFieldAccess;
+    readonly value?: IrValueId;
+  }[];
+}
+
+function named<S extends string>(
+  i: IrInstr | undefined,
+  name: S,
+): i is IrInstrCall & { target: { binding: { kind: "intrinsic"; symbol: S } } } {
+  return i?.kind === "call" && i.target.binding.kind === "intrinsic" && i.target.binding.symbol === name;
+}
+
+function transparent(op: IrInstr) {
+  switch (op.kind) {
+    case "const":
+    case "string.const":
+    case "coerce.to_externref":
+    case "binary":
+    case "unary":
+    case "slot.read":
+    case "slot.write":
+    case "select":
+      return true;
+    case "intrinsic":
+      return (
+        !op.provider &&
+        (op.id === "js.value.undefined" ||
+          op.id === "js.value.to_boolean" ||
+          op.id === "js.value.strict_eq" ||
+          op.id === "js.boolean.box" ||
+          op.id === "js.number.box")
+      );
+    default:
+      return false;
+  }
+}
+
+// Treat the standard normalization diamond as part of the Get only on
+// its exact ordinary arm. The diagnostic/primitive path stays untouched.
+export function preparedNormalizedRead(ops: readonly IrInstr[], i: number) {
+  const check = ops[i],
+    arm = ops[i + 1],
+    read = ops[i + 2];
+  if (
+    !named(check, "js.object.is-ordinary-carrier") ||
+    check.args.length !== 1 ||
+    arm?.kind !== "if" ||
+    arm.cond !== check.result ||
+    arm.then.length !== 1 ||
+    !named(read, "js.object.get") ||
+    read.args.length !== 3
+  )
+    return;
+  const alias = arm.then[0]!;
+  if (
+    alias.kind !== "coerce.to_externref" ||
+    alias.value !== check.args[0] ||
+    alias.result !== arm.thenValue ||
+    arm.result !== read.args[0] ||
+    check.args[0] !== read.args[2]
+  )
+    return;
+  return { check, branch: arm, read };
+}
+
+function dataBatch(ops: readonly IrInstr[], i: number) {
+  const call = ops[i],
+    missed = ops[i + 1],
+    success = ops[i + 2];
+  if (
+    call?.kind !== "call" ||
+    call.result == null ||
+    missed?.kind !== "unary" ||
+    missed.rand !== call.result ||
+    (success?.kind !== "if" && success?.kind !== "if.stmt") ||
+    success.cond !== missed.result
+  )
+    return;
+  if (named(call, "js.object.try-copy-four-own-data")) {
+    if (call.args.length !== 9 || missed.op !== "i32.eqz" || success.kind !== "if.stmt" || success.else.length) return;
+    return { call, success, kind: "copy-four" as const };
+  }
+  if (missed.op !== "ref.is_null" || success.kind !== "if" || success.else.length !== 1) return;
+  const value = success.else[0]!;
+  if (value.kind !== "coerce.to_externref" || value.value !== call.result || value.result !== success.elseValue) return;
+  if (named(call, "js.object.try-copy-own-data") && call.args.length === 3)
+    return { call, success, kind: "copy" as const };
+  if (named(call, "js.object.try-replace-data-pair") && call.args.length === 5)
+    return { call, success, kind: "replace" as const };
+}
+
+// A candidate is local to one taken branch, not a continuation proof.
+// Authenticate literal reads also inside a short-circuit arm, where there
+// is no top-level region. No preceding user code may run on this arm.
+function initialRead(ops: readonly IrInstr[], owner: IrValueId) {
+  const [key, cast, direct] = ops;
+  if (key?.kind !== "string.const" || cast?.kind !== "coerce.to_externref" || cast.value !== key.result) return;
+  const normalized = preparedNormalizedRead(ops, 2)?.read;
+  const read =
+    normalized ??
+    (named(direct, "js.object.get") && direct.args.length === 3 && direct.args[0] === owner ? direct : undefined);
+  if (!read || read.result == null || read.args[1] !== cast.result || read.args[2] !== owner) return;
+  return { key: key.value, value: read.result, end: normalized ? 5 : 3 };
+}
+
+function strictComparison(op: IrInstr | undefined) {
+  if (op?.kind === "intrinsic" && !op.provider && op.id === "js.value.strict_eq" && op.args.length === 2) return op;
+}
+
+function firstConditionalKey(ops: readonly IrInstr[], receiver: IrValueId) {
+  // The condition only inspects an existing argument/value. Never hoist
+  // the Get out of this arm or treat subsequent reads as unconditional.
+  const truth = ops[1];
+  if (truth?.kind !== "intrinsic" || truth.provider || truth.id !== "js.value.to_boolean" || truth.args.length !== 1)
+    return;
+  const negation = ops[2];
+  const invert = negation?.kind === "unary" && negation.op === "i32.eqz" && negation.rand === truth.result;
+  const branch = ops[invert ? 3 : 2];
+  if (branch?.kind !== "if" || branch.cond !== (invert ? negation.result : truth.result)) return;
+  return initialRead(branch.then, receiver)?.key;
+}
+
+function takenMethod(ops: readonly IrInstr[], owner: IrValueId) {
+  const method = initialRead(ops, owner);
+  if (!method) return;
+  let at = method.end;
+  // Only direct externref copies of the original receiver and method.
+  const copy = (value: IrValueId) => {
+    const op = ops[at];
+    if (op?.kind !== "coerce.to_externref" || op.value !== value || op.result == null) return value;
+    at++;
+    return op.result;
+  };
+  const receiver = copy(owner);
+  const target = copy(method.value);
+  const next = ops[at];
+  let call = next;
+  if (next?.kind === "const" && next.value.kind === "i32") {
+    // The selector obtains a held realm value, not a JS property. It can
+    // ensure realm initialization: keep it in place, require an initialized
+    // realm and a live cell at consumption. Never cross the builtin arm.
+    const held = ops[at + 1],
+      compare = strictComparison(ops[at + 2]),
+      branch = ops[at + 3];
+    if (
+      !named(held, "js.object.intrinsic") ||
+      held.args.length !== 1 ||
+      held.args[0] !== next.result ||
+      !compare ||
+      compare.args[0] !== target ||
+      compare.args[1] !== held.result ||
+      branch?.kind !== "if" ||
+      branch.cond !== compare.result ||
+      branch.else.length !== 1 ||
+      branch.else[0]?.result !== branch.elseValue
+    )
+      return;
+    call = branch.else[0];
+  }
+  if (call?.kind === "call" && call.prototypeMethod && call.args[0] === receiver && call.args[1] === target)
+    return call;
+}
+
+function conditionalSources(
+  fn: IrFunction,
+  regions: readonly PreparedFieldRegion[],
+  types: ReadonlyMap<IrValueId, IrType>,
+) {
+  const sources = new Map<IrInstrCall, string>();
+  let counts: Int32Array | undefined;
+  for (const region of regions) {
+    const block = fn.blocks[region.block];
+    if (!block || block.id !== region.block || region.end !== block.instrs.length) continue;
+    const branch = block.terminator;
+    if (branch.kind !== "br_if") continue;
+    const comparison = strictComparison(block.instrs.at(-1));
+    const source = region.accesses.at(-1);
+    if (
+      !comparison ||
+      comparison.result !== branch.condition ||
+      !source ||
+      !named(source.instruction, "js.object.get") ||
+      source.instruction !== block.instrs.at(-2) ||
+      source.instruction.result == null ||
+      !comparison.args.includes(source.instruction.result)
+    )
+      continue;
+    const owner = source.instruction.args[2]!;
+    const type = types.get(owner);
+    if (type?.kind !== "val" || type.val.kind !== "externref") continue;
+    const id = branch.ifTrue.target;
+    const successor = fn.blocks[id];
+    // This comparison must dominate the exact call. Reject joins including
+    // a second incoming backedge and the implicit edge to the entry block.
+    if (
+      !successor ||
+      successor.id !== id ||
+      successor === fn.blocks[0] ||
+      (counts ??= rawPredecessorCounts(fn))[id] !== 1
+    )
+      continue;
+    const call = takenMethod(successor.instrs, owner);
+    if (call) sources.set(call, source.key);
+  }
+  return sources;
+}
+
+export function preparedFieldRegions(fn: IrFunction, types: ReadonlyMap<IrValueId, IrType>) {
+  const regions: PreparedFieldRegion[] = [];
+  const transfers = new Map<IrInstrCall, FieldTransfer>();
+  const prefix: PreparedFieldAccess[] = [];
+  const entry = fn.blocks[0];
+  if (!entry || fn.asyncPlan || fn.funcKind === "generator" || fn.funcKind === "async")
+    return {
+      regions,
+      transfers,
+      prefix,
+      conditionalSources: new Map<IrInstrCall, string>(),
+      conditionalKey: undefined,
+    };
+  const first = entry.instrs[0];
+  const receiver = named(first, IR_CLOSURE_RECEIVER) && first.args.length === 0 ? first.result : undefined;
+  const reachable = new Set<number>([entry.id]);
+  const blocks = new Map<number, typeof entry>(fn.blocks.map((b) => [b.id, b]));
+  for (const id of reachable) {
+    const block = blocks.get(id);
+    if (!block) continue;
+    for (const successor of blockSuccessors(block)) reachable.add(successor);
+    // A block entry is a new region. This is safe even on joins and
+    // backedges: no predecessor's successful check is assumed to dominate.
+    const literals = new Map<IrValueId, string>();
+    const aliases = new Map<IrValueId, IrValueId>();
+    const origin = (v: IrValueId) => aliases.get(v) ?? v;
+    let accesses: PreparedFieldAccess[] = [];
+    let atEntry = block === entry;
+    const ops = block.instrs;
+    function flush(end: number) {
+      if (accesses.length) regions.push({ block: block!.id, end, accesses });
+      accesses = [];
+      atEntry = false;
+    }
+    function access(
+      instruction: IrInstrCall,
+      owner: IrValueId,
+      key: string,
+      kind: "read" | "write",
+      success?: PreparedFieldAccess["success"],
+      knownValue?: IrValueId,
+    ) {
+      const currentValue = success
+        ? knownValue
+        : kind === "read"
+          ? (instruction.result ?? undefined)
+          : instruction.args[2];
+      const item: PreparedFieldAccess = { instruction, owner, key, kind, success, currentValue };
+      accesses.push(item);
+      if (owner !== receiver) atEntry = false;
+      if (atEntry) prefix.push(item);
+    }
+    const keyOf = (value: IrValueId) => literals.get(origin(value));
+    for (let i = 0; i < ops.length; i++) {
+      const op = ops[i]!;
+      if (i === 0 && block === entry && receiver != null) continue;
+      if (op.kind === "string.const" && op.result !== null) literals.set(op.result, op.value);
+      if (op.kind === "coerce.to_externref" && op.result !== null) {
+        const type = types.get(op.value);
+        const text = literals.get(op.value);
+        if (text !== undefined) literals.set(op.result, text);
+        if (type?.kind === "val" && type.val.kind === "externref") aliases.set(op.result, origin(op.value));
+      }
+      if (transparent(op)) continue;
+      const read = preparedNormalizedRead(ops, i)?.read;
+      const get =
+        read ?? (named(op, "js.object.get") && op.args.length === 3 && op.args[0] === op.args[2] ? op : undefined);
+      if (get) {
+        const key = keyOf(get.args[1]!);
+        if (key !== undefined) {
+          access(get, origin(get.args[2]!), key, "read");
+          if (read) i += 2;
+          continue;
+        }
+      }
+      if (named(op, "js.object.set") && op.args.length === 4 && op.args[0] === op.args[3]) {
+        const key = keyOf(op.args[1]!);
+        if (key !== undefined) {
+          access(op, origin(op.args[0]!), key, "write");
+          continue;
+        }
+      }
+      const batch = dataBatch(ops, i);
+      if (batch) {
+        const { call, success, kind } = batch;
+        const owner = origin(call.args[0]!);
+        const keys = call.args.slice(1, kind === "replace" ? 3 : undefined).map(keyOf);
+        if (keys.every((key): key is string => key !== undefined) && new Set(keys).size === keys.length) {
+          for (let slot = 0; slot < keys.length; slot += 2) {
+            const first = keys[slot]!,
+              second = keys[slot + 1]!;
+            const value = kind === "copy" || kind === "replace" ? call.result! : undefined;
+            access(call, owner, first, "read", success, value);
+            if (kind === "replace") access(call, owner, first, "write", success, call.args[3]!);
+            // Pass an explicit unknown for copies that do not return their values.
+            access(call, owner, second, "write", success, kind === "replace" ? call.args[4]! : value);
+          }
+          i += 2;
+          continue;
+        }
+      }
+      if (op.kind === "call" && op.prototypeMethod && op.args.length >= 2 && accesses.length) {
+        const owner = origin(op.args[0]!);
+        const method = origin(op.args[1]!);
+        const methodLookup = accesses.find(
+          (access) =>
+            access.owner === owner &&
+            access.instruction.result === method &&
+            named(access.instruction, "js.object.get"),
+        );
+        // If a real method read sits inside this region, any field fact from
+        // before it is conditional on the live data edge of that read.
+        const before = accesses.filter((access) => access !== methodLookup);
+        if (methodLookup || before.some((access) => access.owner === owner))
+          transfers.set(op, { owner, before, methodLookup });
+      }
+      flush(i);
+    }
+    flush(ops.length);
+  }
+  return {
+    regions,
+    transfers,
+    prefix,
+    conditionalSources: conditionalSources(fn, regions, types),
+    conditionalKey: receiver == null ? undefined : firstConditionalKey(entry.instrs, receiver),
+  };
+}
+
+export function preparedFieldCarry(
+  transfer: FieldTransfer | undefined,
+  prefix: readonly PreparedFieldAccess[],
+): PreparedFieldCarry | undefined {
+  if (!transfer || !prefix.length) return;
+  const fields = new Map<string, { source: PreparedFieldAccess; value?: IrValueId }>();
+  for (const access of transfer.before) {
+    if (access.owner === transfer.owner) {
+      fields.set(access.key, { source: access, value: access.currentValue });
+    } else if (access.kind === "write") {
+      // A checked store through a possibly aliased SSA owner leaves the
+      // descriptor and rights intact but may replace the value at this key.
+      const previous = fields.get(access.key);
+      if (previous) fields.set(access.key, { source: previous.source });
+    }
+  }
+  const sharedFields: PreparedFieldCarry["sharedFields"][number][] = [];
+  for (const use of prefix) {
+    const field = fields.get(use.key);
+    if (field) {
+      sharedFields.push({ source: field.source, use, ...(use.kind === "read" && { value: field.value }) });
+      fields.delete(use.key);
+    }
+  }
+  return { ...transfer, prefix, sharedFields };
+}

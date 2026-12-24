@@ -21,7 +21,7 @@ import {
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const options = {
   wholeProgram: Object.freeze({ kind: "prepared-program-required" as const, version: 1 as const }),
@@ -227,7 +227,6 @@ async function runs(source: string, settings: Test262CompileOptions = options): 
     return "threw";
   }
 }
-const NOT_PRISTINE = "ir/from-ast: Function literal: the global Function is not pristine (#7487) in <module-init>";
 const SKIP_SEMANTIC = SETTINGS[1][1];
 
 describe("#7487 — a pristine site evaluates to a fresh function object", () => {
@@ -267,12 +266,14 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
   });
 
   it.each([
-    ["an assignment", "Function = function () {};"],
-    ["a compound assignment", 'Function += "";'],
-    ["a destructuring target", "[Function] = [0];"],
-  ])("refuses by name when the program has %s", async (_label, rest) => {
+    ["an assignment", "assignment", "Function = function () {};"],
+    ["a compound assignment", "compound assign", 'Function += "";'],
+    ["a destructuring target", "assignment", "[Function] = [0];"],
+  ])("refuses by name when the program has %s", async (_label, what, rest) => {
     const source = `Function("return 1");\n${rest}`;
-    expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NOT_PRISTINE]);
+    expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([
+      `ir/from-ast: ${what} to undeclared identifier "Function" in <module-init>`,
+    ]);
   });
 
   // (#8762) The global object holds the built-in, so a Script's site asks it when it runs.
@@ -302,23 +303,35 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
     for (const [, settings] of SETTINGS) expect(await runs(source, settings)).toBe("ran");
   });
 
+  // (#9132) Every site asks the global object for its constructor when it runs, so a write before it counts.
+  const AFTER = 'var out; try { out = typeof Function("return 1"); } catch (error) { out = error.name; }';
   it.each([
-    ["a computed assignment", 'var key = "Func" + "tion"; g[key] = function() {};'],
     ["deletion", 'delete g["Function"];'],
     ["a getter", 'Object.defineProperty(g, "Function", { get: function() { return 1; } });'],
-    ["an aliased Object.assign", "var assign = Object.assign; assign(g, { Function: function() {} });"],
     ["an aliased Reflect.set", 'var set = Reflect.set; set(g, "Function", function() {});'],
-    ["an unknown eval source", 'var input = "this.Function = 1"; (0, eval)(input);'],
-    ["a write inside a literal body", 'Function("x", "x.Function = 1")(g);'],
-  ])("refuses a possible write through the escaped receiver: %s", async (_label, write) => {
-    const source = `function getReceiver() { return this; } var g = getReceiver(); ${write} Function("return 1");`;
-    expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NOT_PRISTINE]);
+  ])("a site after a write through the escaped receiver calls what the name holds: %s", (_label, write) =>
+    agreesWithNode(`var g = this; ${write} ${AFTER}`, true, runnerOptions(), freshRealmOut),
+  );
+
+  // The realm has no object for such a write yet: it ends the program by name, before the site.
+  it.each([
+    ["a computed assignment", 'var g = this; var key = "Func" + "tion"; g[key] = function() {};'],
+    ["an aliased Object.assign", "var g = this; var assign = Object.assign; assign(g, { Function: function() {} });"],
+    ["a write inside a literal body", 'var g = this; Function("x", "x.Function = 1")(g);'],
+    [
+      "a write through another site's result",
+      'var key = "Func" + "tion"; var g = Function("return this")(); g[key] = function() {};',
+    ],
+  ])("aborts at a write to a computed name of the global object: %s", async (_label, write) => {
+    const frame = await abortsAtRunTime(`${write} ${AFTER}`, runnerOptions(), undefined, freshRealmOut);
+    expect(frame).toBe("native-realm:builtins:unmodelled:%GlobalObject%");
   });
 
-  it("checks a write through the result after the first constructor lookup", async () => {
-    // (#7980) The key's `var` runs first: a site that is the program's first evaluation reads the built-in.
-    const source = 'var key = "Func" + "tion"; var g = Function("return this")(); g[key] = function() {}';
-    expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NOT_PRISTINE]);
+  it("refuses an unknown eval source beside a site", async () => {
+    const source = 'var input = "this.Function = 1"; (0, eval)(input); Function("return 1");';
+    expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([
+      "ir/from-ast: eval statement has no eval provider in <module-init>",
+    ]);
   });
 
   it("makes an eval site refuse when a dynamic body lets its own `this` escape", async () => {

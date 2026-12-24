@@ -19,6 +19,10 @@ import {
   localSet as set,
   localSlotTable,
   localTee as tee,
+  recordGet as field,
+  objectNull as nil,
+  nullableRef as nullable,
+  recordSet as store,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { guardOrdinaryObject } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import { OBJECT_FIELD as O, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
@@ -29,16 +33,7 @@ import {
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
-import {
-  field,
-  loadValue,
-  nil,
-  nullable,
-  recordSlots,
-  shapeKey,
-  store,
-  type RecordLayout,
-} from "./compact-record-storage.js";
+import { loadValue, recordSlots, shapeKey, type RecordLayout } from "./compact-record-storage.js";
 
 /** Prototypes that a cached inherited read can pass before it reaches the holder. */
 const PASSED = 2;

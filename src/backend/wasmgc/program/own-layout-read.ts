@@ -2,15 +2,9 @@
 
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as descriptor } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
-import {
-  localGet as get,
-  localSet as set,
-  localTee as tee,
-  i32Const as n,
-} from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { localGet as get, localTee as tee, i32Const as n } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { HelperLookup } from "./receiver-helper-lookup.js";
-import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 // Only fuse an adjacent non-null and descriptor check. No operation between
 // the raw lookup and the second check can mutate the descriptor or run JS.
@@ -45,32 +39,16 @@ export function descriptorUse(ops: NeutralInstr[], start: number, entry: number)
 
 // Re-resolve a stale entry before assigning the original destination. It may alias the input.
 export function readOwnLayout(
-  base: NeutralInstr,
   slots: NativeReceiverSlots,
-  lookup: HelperLookup,
   slot: number,
   view: number,
   cell: number,
-  reuse: boolean,
   fallback: NeutralInstr[],
   use: ReturnType<typeof descriptorUse>,
+  initializedView = false,
 ): NeutralInstr {
   const empty = { kind: "empty" } as const;
   const miss: NeutralInstr = { op: "br_if", depth: 0 };
-  const init: NeutralInstr[] = reuse
-    ? []
-    : [
-        { op: "object.null", type: slots.propMap },
-        set(view),
-        base,
-        { op: "object.is", type: lookup.receiver },
-        { op: "i32.eqz" },
-        miss,
-        base,
-        { op: "object.as", type: lookup.receiver },
-        { op: "record.get", type: lookup.receiver, field: lookup.resolved },
-        set(view),
-      ];
   // With no consumer guard an absent cell is a valid result. Only a tombstone needs a fresh lookup.
   const check: NeutralInstr[] = use
     ? [miss, get(cell), ...use.check, miss, get(cell), use.save]
@@ -97,13 +75,10 @@ export function readOwnLayout(
         op: "block",
         blockType: empty,
         body: [
-          ...init,
-          get(view),
-          { op: "object.is_null" },
-          miss,
+          ...(initializedView ? [] : [get(view), { op: "object.is_null" } as const, miss]),
           get(view),
           n(slot),
-          { op: "sequence.get", type: slots.propMap },
+          { op: "sequence.get", type: receiverViewType(slots) },
           tee(cell),
           { op: "object.is_null" },
           ...check,

@@ -20,7 +20,8 @@ import {
   visitor,
   type Helper,
 } from "./dynamic-iterator-helper-calls.js";
-import { overRecord, recordIn, stepBelow, withValue, type HelperStep } from "./dynamic-iterator-helper-object.js";
+import { overRecord, stepBelow, withValue, type HelperStep } from "./dynamic-iterator-helper-object.js";
+import { recordIn } from "./dynamic-iterator-pair.js";
 import { closeIterator, closingOnThrow } from "./dynamic-iterator-protocol.js";
 import { truncatedNumber } from "./dynamic-number-steps.js";
 import { argumentOf, operand } from "./dynamic-realm-calls.js";

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * Whether an object is on the [[Prototype]] chain of another: OrdinaryHasInstance's step 6 (`instanceof`) and
- * Object.prototype.isPrototypeOf. An ordinary object's chain ((#7354 G1) an error's included) is the realm's to walk; a
+ * Object.prototype.isPrototypeOf; and (#9116) the walk by [[GetPrototypeOf]] itself. An ordinary object's chain ((#7354 G1) an error's included) is the realm's to walk; a
  * function's holds built-in prototypes alone; (#9082) a proxy's is walked by its [[GetPrototypeOf]].
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -18,7 +18,7 @@ import { objectOperation, sharedObjectOperation } from "./dynamic-object-operati
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
-import { IS_OBJECT, holdsFamily, isOrdinaryObject, objectKinds } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, holdsFamily, isOrdinaryObject, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-types.js";
 
 type InheritanceBuilders = ChainBuilders & Pick<ObjectStaticBuilders, "program">;
@@ -41,48 +41,59 @@ export const inheritsFrom =
       BOOLEAN,
     );
 
-/** {@link inheritsFrom} of a proxy: the walk by [[GetPrototypeOf]] up to the first object that is none. */
-export function proxyInherits(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, prototype: IrValueId): Arm {
-  const objects = objectKinds(b.admitted);
+/**
+ * The walk from `start`, an object or a nullish value, by [[GetPrototypeOf]] while the visited value is of `kinds` and `goesOn` with its
+ * prototype; `end` is the value it stops at.
+ */
+export function prototypeWalk(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  start: IrValueId,
+  kinds: readonly CarrierKind[],
+  goesOn: (next: IrValueId) => Arm = () => (r) => [booleanConst(true, r)],
+): { readonly instrs: IrInstr[]; readonly end: IrValueId } {
   const cursor = b.slot("prototype chain", VALUE);
-  const [visited, reached] = [slotValue(b, cursor, objects), slotValue(b, cursor, [...objects, "null"])];
-  const [is, proceed, found] = [b.fresh(), b.fresh(), b.fresh()];
+  const reachable = [...objectKinds(b.admitted), "null"] as const;
+  const [visited, reached] = [slotValue(b, cursor, reachable), slotValue(b, cursor, reachable)];
+  const [is, proceed] = [b.fresh(), b.fresh()];
   const step: Arm = (r) => {
-    const [next, same] = [b.fresh(), b.fresh()];
-    return [
-      objectOperation(b, "get-prototype-of", [visited.value], next),
-      writeSlot(cursor, next),
-      realmCall("js.object.same-value", [next, prototype], same),
-      { kind: "unary", op: "i32.eqz", rand: same, result: r, resultType: BOOLEAN },
-    ];
+    const next = b.fresh();
+    return [objectOperation(b, "get-prototype-of", [visited.value], next), writeSlot(cursor, next), ...goesOn(next)(r)];
   };
   const walk: IrInstr = {
     kind: "while.loop",
-    cond: [
-      visited.read,
-      ...b.kindTest(instr, "proxy", visited.value, is, BOOLEAN),
-      b.branch(is, step, no, proceed, BOOLEAN),
-    ],
+    cond: [visited.read, ...b.anyKind(instr, kinds, visited.value, is), b.branch(is, step, no, proceed, BOOLEAN)],
     condValue: proceed,
     body: [],
     result: null,
     resultType: null,
   };
+  return { instrs: [writeSlot(cursor, start), walk, reached.read], end: reached.value };
+}
+
+/** {@link inheritsFrom} of a proxy: the walk by [[GetPrototypeOf]] up to the first object that is none. */
+export function proxyInherits(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, prototype: IrValueId): Arm {
+  const found = b.fresh();
+  const { instrs, end } = prototypeWalk(b, instr, proxy, ["proxy"], (next) => (r) => {
+    const same = b.fresh();
+    return [
+      realmCall("js.object.same-value", [next, prototype], same),
+      { kind: "unary", op: "i32.eqz", rand: same, result: r, resultType: BOOLEAN },
+    ];
+  });
   const above: Arm = (r) =>
     b.answeringProxies.splitKinds(
       instr,
-      reached.value,
+      end,
       (kind) => kind === "null",
       no,
-      () => inheritsFrom(b, instr, reached.value, prototype),
+      () => inheritsFrom(b, instr, end, prototype),
       r,
       BOOLEAN,
     );
   return (r) => [
-    writeSlot(cursor, proxy),
-    walk,
-    reached.read,
-    realmCall("js.object.same-value", [reached.value, prototype], found),
+    ...instrs,
+    realmCall("js.object.same-value", [end, prototype], found),
     b.branch(found, (s) => [booleanConst(true, s)], above, r, BOOLEAN),
   ];
 }
