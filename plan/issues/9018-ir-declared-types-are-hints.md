@@ -45,18 +45,16 @@ A TypeScript file is compiled as the JavaScript file TypeScript would emit for i
 - The imports and exports tsc leaves out go too. #8828 has the rule already (`module-requests.ts`), which moves from
   `src/ir/modules/` to `src/shared/` because the checker asks it as well.
 - `src/checker/host-functions.ts` (new): the types of the functions the entry module exports are the interface the host
-  calls. A function of numbers and Booleans that the program itself calls gets a typed entry for the host,
+  calls. A function of numbers and Booleans gets a typed entry for the host,
   `function f$host(x: number): number { return +f(+x); }`, exported as `f`. Other exported functions keep their types.
 - Kept as well: the conversions of fixed-width number types (#8930).
 - The nodes get the flag of a JavaScript file. The IR has the rules for such declarations already, for example for
   `let x;` that gets its value later.
 - Diagnostics still come from the program as written.
-- `numberParameters` (#8886) answers the functions as well whose result it already proves to be a number. Without that a
-  recursive function is `any` for the checker, and `fib(25)` takes 2.5 times as long. This helps plain JavaScript too.
+- The results of recursive functions, which the checker calls `any`, come from the proof of #9065 (`provenTypes`).
 
 Acceptance: programs with wrong types answer what Node answers, on both backends; the programs that compile today still
-do; numeric programs are as fast as with trusted types. Quality: one place builds the edited program, and no IR change
-but the added answer of the number proof.
+do; numeric programs are as fast as with trusted types. Quality: one place builds the edited program, and no IR change.
 
 ## Result
 
