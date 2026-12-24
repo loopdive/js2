@@ -19,8 +19,9 @@ import {
   sourceRunsDynamicCode,
 } from "../../../shared/intrinsic-prototype-writes.js";
 import { isStrictContext } from "../../../shared/is-strict-function.js";
-import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
+import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
+import { isStoredByTopStatement } from "./store-where-missing.js";
 
 export type FunctionNode = ts.FunctionLikeDeclaration;
 export type Binding = ts.VariableDeclaration | ts.ParameterDeclaration | ts.BindingElement;
@@ -156,7 +157,7 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
     if (!isVarDeclarationList(list)) return false;
     return api.isIdentifier(declaration.name) && api.findAncestor(declaration, api.isFunctionLike)
       ? isHoistedVar(declaration, checker)
-      : !isTopLevelStatementDeclaration(declaration);
+      : !isStoredByTopStatement(declaration);
   };
 
   const importsFiles = source.statements.some(

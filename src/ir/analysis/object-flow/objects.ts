@@ -6,7 +6,7 @@ import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
 import type { Fields, Start } from "./constructor-fields.js";
 import { join, type Known, NONE, objectsOf, type Open, openPart, type Type, UNDEFINED } from "./known.js";
 
-import { PropertyValues } from "./property-values.js";
+import { type Certainty, PropertyValues } from "./property-values.js";
 
 /** Counts every value that arrives at a place it had not reached: the analysis is done when a round adds none. */
 export class Growth {
@@ -224,9 +224,9 @@ export class AbstractObject {
     this.#start = names;
   }
 
-  /** The statement that runs now stores the property, where `isCertain`: in this object and in no other. */
-  settle(name: string, isCertain: boolean): void {
-    if (this.#properties.settle(name, isCertain)) this.progress.growth.count++;
+  /** What the statement that runs now makes certain of the property: nothing where it may store in another object. */
+  settle(name: string, certainty: Certainty | false): void {
+    if (this.#properties.settle(name, certainty)) this.progress.growth.count++;
   }
 
   remove(key: Key): void {
@@ -300,10 +300,14 @@ export class AbstractObject {
     return ![...this.chain()].some((above) => above !== this && above.isFixed(name));
   }
 
-  /** A statement has stored it, which nothing can have kept from doing so. */
+  /** A statement has seen to it that the object itself has the property, which nothing can have kept from doing so. */
   #isSettled(name: string): boolean {
-    const isRefused = [...this.chain()].some((each) => each.isFixed(name));
-    return this.#properties.isSettled(name) && this.shape.inherent?.(name) === undefined && !isRefused;
+    const certainty = this.#properties.certainty(name);
+    if (!certainty || this.shape.inherent?.(name) !== undefined) return false;
+    // Where a prototype has it, it is not missing in the object either.
+    const isFound = (each: AbstractObject): boolean =>
+      certainty === "present" && (each.prototypes.open !== undefined || (each !== this && each.offers(name)));
+    return ![...this.chain()].some((each) => each.isFixed(name) || isFound(each));
   }
 
   isRemoved(name: string): boolean {
