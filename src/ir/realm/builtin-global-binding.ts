@@ -50,7 +50,7 @@ import {
   realmGlobalMayHold,
   realmObjectOf,
 } from "../program/builtin-prototype-keys.js";
-import { globalNamesByKey, otherRealmNames } from "./global-names-by-key.js";
+import { globalNamesByKey } from "./global-names-by-key.js";
 import { libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
 
 /**
@@ -240,7 +240,7 @@ function builtinGlobalFacts(
     sourceFiles,
     repeated,
   );
-  const own = globalNamesByKey(sourceFiles);
+  const { byKey: own, otherRealm } = globalNamesByKey(sourceFiles);
   const live = new Set<string>();
   const escaped = new Set([...found.escaped, ...own]);
   // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,
@@ -341,7 +341,9 @@ function builtinGlobalFacts(
       );
     },
     mayReadComputedKey: (name) => unspelledReadKeys?.has(name) !== false,
-    globalNames: { stored: new Set([...own, ...otherRealmNames(sourceFiles)]), live },
+    // (#8781) Another realm's names are only stored: no bare name reads them, and every member write of the program's
+    // own global object, which could change one, stops (`js.object.set`), so none is live or escaped.
+    globalNames: { stored: new Set([...own, ...otherRealm]), live },
   };
   byRepeated.set(repeated, facts);
   return facts;

@@ -13,7 +13,7 @@ import type {
 } from "../../../wasm/physical/module-reservations.js";
 import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import { FUNCTION_PROTOTYPE_ID, OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { realmErrorThrow } from "./native-realm-error-throw.js";
 import { OWN_KEY_LISTS, type OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import { builtinTypeError, readBuiltinRealmGlobal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
@@ -24,6 +24,7 @@ import {
   type RealmArrayOperands,
 } from "../../../runtime/wasmgc/values/realm-array-bodies.js";
 import type { PartialOwnKeyReceiver } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
+import type { RealmCopySlots } from "../../../wasm/model/module-records.js";
 import {
   heldPrototype,
   nativeBuiltinFunctionOperands,
@@ -204,20 +205,9 @@ export function fillNativeIndexKeys(
     );
 }
 
-/**
- * (#7739) The receivers among the held rows `ids` (`partialOwnNames` or `partialOwnKeys`), the realm root included,
- * each with its row's named abort.
- */
-export function nativePartialOwnKeyReceivers(
-  d: ReturnType<typeof nativeBuiltinFunctionOperands>,
-  kernel: NativeBuiltinFunctionReservations,
-  ids: readonly string[],
-): PartialOwnKeyReceiver[] {
-  const abort = (id: string): FuncHandle => {
-    const row = kernel.unmodelled?.rows.find((candidate) => candidate.id === id);
-    if (!row) throw new Error("native realm arrays: partial own-key receiver lacks its named abort " + id);
-    return row.abort.handle;
-  };
+/** The realm's held receivers, the realm root included, each with its row's named abort where the realm has one. */
+function heldReceivers(d: ReturnType<typeof nativeBuiltinFunctionOperands>, kernel: NativeBuiltinFunctionReservations) {
+  const abort = (id: string) => kernel.unmodelled?.rows.find((candidate) => candidate.id === id)?.abort.handle;
   return [
     { id: OBJECT_PROTOTYPE_ID, receiver: [{ op: "global.get", index: d.objectPrototype }] as NeutralInstr[] },
     ...d.objects.map(({ id, global }) => ({ id, receiver: [{ op: "global.get", index: global }] as NeutralInstr[] })),
@@ -225,22 +215,77 @@ export function nativePartialOwnKeyReceivers(
       id,
       receiver: [{ op: "global.get", index: singleton }, { op: "value.from_object" }] as NeutralInstr[],
     })),
-  ]
+  ].map(({ id, receiver }) => ({ id, receiver, abort: abort(id) }));
+}
+
+/** (#7739) The receivers among the held rows `ids` (`partialOwnNames` or `partialOwnKeys`), each with its named abort. */
+function nativePartialOwnKeyReceivers(
+  d: ReturnType<typeof nativeBuiltinFunctionOperands>,
+  kernel: NativeBuiltinFunctionReservations,
+  ids: readonly string[],
+): PartialOwnKeyReceiver[] {
+  return heldReceivers(d, kernel)
     .filter(({ id }) => ids.includes(id))
-    .map(({ id, receiver }) => ({ receiver, abort: abort(id) }));
+    .map(({ id, receiver, abort }) => {
+      if (abort === undefined)
+        throw new Error("native realm arrays: partial own-key receiver lacks its named abort " + id);
+      return { receiver, abort };
+    });
 }
 
 type Requests = NativeBuiltinFunctionReservations["requests"];
+type PartialReceiverRow = OwnKeyListContract | "js.object.set-integrity" | "js.object.test-integrity";
 /**
- * The held receivers whose own keys of an own-key list's kind (`OWN_KEY_LISTS`) the realm does not hold all of.
- * Omitted catalog keys are non-enumerable: an enumerable list refuses none.
+ * The rows that refuse a partial receiver, their parameter 0, before they walk its own keys, each with the held
+ * receivers whose own keys of the row's kind (`OWN_KEY_LISTS`) the realm does not hold all of. Omitted catalog keys
+ * are non-enumerable: an enumerable list refuses none.
  */
-const OWN_KEY_LIST_PARTIALS: Readonly<Record<OwnKeyListContract, (requests: Requests) => readonly string[]>> = {
+const PARTIAL_RECEIVER_ROWS: Readonly<Record<PartialReceiverRow, (requests: Requests) => readonly string[]>> = {
   "js.object.own-names": (requests) => requests.partialOwnNames,
   "js.object.own-enumerable-names": () => [],
   "js.object.own-symbols": (requests) => requests.partialOwnKeys,
   "js.object.own-keys": (requests) => requests.partialOwnKeys,
+  "js.object.set-integrity": (requests) => requests.partialOwnKeys,
+  "js.object.test-integrity": (requests) => requests.partialOwnKeys,
 };
+/** The partial receivers the row `feature` of {@link PARTIAL_RECEIVER_ROWS} refuses. */
+export const nativeRowPartialReceivers = (
+  d: ReturnType<typeof nativeBuiltinFunctionOperands>,
+  kernel: NativeBuiltinFunctionReservations,
+  feature: PartialReceiverRow,
+): PartialOwnKeyReceiver[] => nativePartialOwnKeyReceivers(d, kernel, PARTIAL_RECEIVER_ROWS[feature](kernel.requests));
+const refusesPartialReceivers = (feature: string): feature is PartialReceiverRow => feature in PARTIAL_RECEIVER_ROWS;
+
+/**
+ * (#8781) The prototypes the front end refuses by identity before it lists their own keys (`PARTIAL_PROTOTYPES`,
+ * `ir/program/own-property-guards.ts`): it knows the program's realm's only.
+ */
+const FRONT_END_PARTIALS: readonly string[] = [OBJECT_PROTOTYPE_ID, FUNCTION_PROTOTYPE_ID];
+
+/**
+ * (#8781) The receivers each of `rows` that refuses a partial receiver must refuse where they are another realm's: its
+ * own, and the front end's for a list that is not of the enumerable keys. A receiver without a row of its own has no
+ * `abort`.
+ */
+export function nativePartialReceiverRefusals(
+  tx: PhysicalModuleReservations,
+  kernel: NativeBuiltinFunctionReservations,
+  rows: readonly { readonly feature: string; readonly token: FunctionReservation }[],
+): RealmCopySlots["refusals"] {
+  const d = nativeBuiltinFunctionOperands(tx, kernel);
+  const held = heldReceivers(d, kernel);
+  const refusing = rows.flatMap(({ feature, token }) => {
+    if (!refusesPartialReceivers(feature)) return [];
+    const listed =
+      feature in OWN_KEY_LISTS && OWN_KEY_LISTS[feature as OwnKeyListContract].keys !== "enumerable-strings";
+    const ids = [...PARTIAL_RECEIVER_ROWS[feature](kernel.requests), ...(listed ? FRONT_END_PARTIALS : [])];
+    const receivers = held.flatMap(({ id, receiver, abort }) =>
+      ids.includes(id) ? [{ receiver, ...(abort !== undefined && { abort }) }] : [],
+    );
+    return receivers.length > 0 ? [{ handle: token.handle, receivers }] : [];
+  });
+  return { sameValue: d.sameValue, rows: refusing };
+}
 
 /**
  * The body of an own-key list `contract` (`OWN_KEY_LISTS`), whose keys are of the kind its row names. Materialize keys
@@ -256,7 +301,7 @@ export function nativeRealmOwnKeyListDefinition(
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   return buildOwnKeyListDefinition({
     ...d,
-    partialReceivers: nativePartialOwnKeyReceivers(d, kernel, OWN_KEY_LIST_PARTIALS[contract](kernel.requests)),
+    partialReceivers: nativeRowPartialReceivers(d, kernel, contract),
     ownKeys: kernel.functions.ownKeys.handle,
     ownDescriptor: kernel.functions.ownDescriptor.handle,
     keys: OWN_KEY_LISTS[contract].keys,

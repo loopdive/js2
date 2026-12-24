@@ -24,10 +24,13 @@ import type {
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { BUILTIN_FUNCTION_REALM_FIELD } from "../../../runtime/wasmgc/values/builtin-function-layouts.js";
+import { abortAtPartialReceivers } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import {
   nativeBuiltinFunctionReservationInventory,
+  nativeRealmCopyGlobalKeys,
   type NativeBuiltinFunctionReservations,
 } from "../resources/native-builtin-functions.js";
+import { nativePartialReceiverRefusals } from "../resources/native-realm-arrays.js";
 
 /** The kernel's [[Call]] and [[Construct]] of a built-in function, its parameter 0: they run in the built-in's realm. */
 const ROUTED_ROLES = ["callVector", "construct", "method0", "method1", "method2", "method3"] as const;
@@ -39,10 +42,12 @@ const ROUTED_ROLES = ["callVector", "construct", "method0", "method1", "method2"
 export function realmCopySlots(
   tx: PhysicalModuleReservations,
   kernel: NativeBuiltinFunctionReservations,
+  rows: Parameters<typeof nativePartialReceiverRefusals>[2],
   entry: FunctionReservation,
   count: number,
   routed: RealmCopySlots["routed"],
 ): RealmCopySlots {
+  const globalKeys = nativeRealmCopyGlobalKeys(tx, kernel);
   return {
     count,
     globals: nativeBuiltinFunctionReservationInventory(tx, kernel).globals.map((global) => tx.physicalIndex(global)),
@@ -52,8 +57,15 @@ export function realmCopySlots(
     entry: entry.handle,
     realmOfType: kernel.functions.match.object.typeIdx,
     match: kernel.functions.match.handle,
-    ...(kernel.unmodelled ? { unmodelled: kernel.unmodelled.dispatch.handle } : {}),
+    ...(kernel.unmodelled && {
+      unmodelled: {
+        dispatch: kernel.unmodelled.dispatch.handle,
+        stops: kernel.unmodelled.rows.map(({ abort }) => abort.handle),
+      },
+    }),
     routed: [...ROUTED_ROLES.map((role) => ({ handle: kernel.functions[role].handle, callee: 0 })), ...routed],
+    refusals: nativePartialReceiverRefusals(tx, kernel, rows),
+    ...(globalKeys && { globalKeys }),
   };
 }
 
@@ -64,6 +76,8 @@ interface Realm {
   readonly functions: ReadonlyMap<number, number>;
   readonly identity: number;
   readonly state: number;
+  /** A body of the module's own realm, as the copy's. */
+  readonly rename: (body: NeutralInstr[]) => NeutralInstr[];
 }
 
 const I32: ValType = { kind: "i32" };
@@ -75,12 +89,18 @@ const RETURN: NeutralInstr = { op: "return" };
 const UNREACHABLE: NeutralInstr = { op: "unreachable" };
 /** The stop of a call of the realm entry past the realms the Script makes: a trap's innermost frame names it. */
 const PAST_THE_COPIES = "realm-copies:create-realm-past-the-copies";
+/** The stop of a function that refuses another realm's receiver that its own realm has no named stop for. */
+const ANOTHER_REALMS_PARTIAL_RECEIVER = "realm-copies:partial-receiver-of-another-realm";
 /** A shared stop's body that falls through where it does not stop. */
 const withoutFinalStop = (body: NeutralInstr[]): NeutralInstr[] => {
   if (body.at(-1)?.op !== "unreachable") throw new Error("realm copies: a shared stop's body does not end in its stop");
   return body.slice(0, -1);
 };
 const I32_GT: NeutralInstr = { op: "i32.gt_s" };
+/**
+ * The function an instruction calls or takes as a value. Not `record.new`'s `sourceClosure.target`: metadata of the
+ * closure's method (`guarded-prototype-methods.ts` reads its `method`), which no body calls, so a copy keeps it.
+ */
 const calleeOf = (op: NeutralInstr): number | undefined =>
   op.op === "call" || op.op === "return_call" ? op.funcIdx : op.op === "function.value" ? op.function : undefined;
 const globalOf = (op: NeutralInstr): number | undefined =>
@@ -96,17 +116,18 @@ export function copyRealms<M extends RealmModule>(mod: M): M {
   const held = heldFunctions(mod, slots, space.position);
   refuseUnbodiedReferences(mod, slots, new Set(held), space.position);
   const keeps = new Set(
-    [slots.entry, slots.match, ...(slots.unmodelled === undefined ? [] : [slots.unmodelled])]
+    [slots.entry, slots.match, ...(slots.unmodelled === undefined ? [] : [slots.unmodelled.dispatch])]
       .concat(slots.routed.map(({ handle }) => handle))
       .map(space.position),
   );
   const realms = Array.from({ length: slots.count }, (_, index) => copyRealm(space, slots, held, keeps, index + 1));
   const dispatch = dispatcher(space, held, realms);
   dispatch.share(slots.match);
-  if (slots.unmodelled !== undefined) dispatch.shareStop(slots.unmodelled);
+  if (slots.unmodelled !== undefined) dispatch.shareStop(slots.unmodelled.dispatch);
   const realmOf = space.add(realmOfFunction(mod, slots, realms));
   for (const { handle, callee } of slots.routed) dispatch.route(handle, [get(callee), call(realmOf)]);
   dispatch.count(slots.entry);
+  refuseEveryRealm(space, realms, slots.refusals);
   const { functions, globals, declaredFuncRefs } = space;
   return { ...mod, realmCopies: undefined, functions, globals, declaredFuncRefs };
 }
@@ -146,6 +167,8 @@ function moduleSpace(mod: Module) {
     declaredFuncRefs: [...mod.declaredFuncRefs],
     /** A function's position among the module's own. */
     position: (handle: number): number => physicalFunctionIndex(mod, handle) - offset,
+    /** A function's absolute index. */
+    index: (handle: number): number => physicalFunctionIndex(mod, handle),
     nextFunction: (): number => offset + functions.length,
     nextGlobal: (): number => globalOffset + globals.length,
     original: (g: number) => mod.globals[g - globalOffset]!,
@@ -175,7 +198,8 @@ function copyRealm(
   const rename = renamer(space.position, functions, keeps, globals);
   for (const g of slots.globals) {
     const original = space.original(g);
-    space.globals.push({ ...original, name: original.name + suffix, init: rename(original.init) });
+    const init = g === slots.globalKeys?.global ? [...slots.globalKeys.init] : original.init;
+    space.globals.push({ ...original, name: original.name + suffix, init: rename(init) });
   }
   for (const f of held) {
     const original = space.mod.functions[f]!;
@@ -185,7 +209,45 @@ function copyRealm(
     const copy = functions.get(space.position(handle));
     if (copy !== undefined) space.declaredFuncRefs.push(copy);
   }
-  return { functions, identity: globals.get(slots.realm)!, state: globals.get(slots.state)! };
+  return { functions, identity: globals.get(slots.realm)!, state: globals.get(slots.state)!, rename };
+}
+
+/**
+ * Has each realm's version of each refusing function (the module's own, and each copy that holds it) refuse every
+ * other realm's receivers; one without a named stop of its realm stops in a function named for it.
+ */
+function refuseEveryRealm(
+  space: ModuleSpace,
+  realms: readonly Realm[],
+  { sameValue, rows }: RealmCopySlots["refusals"],
+) {
+  let stop: number | undefined;
+  const stopOf = (): number =>
+    (stop ??= space.add({
+      name: ANOTHER_REALMS_PARTIAL_RECEIVER,
+      typeIdx: voidType(space.mod),
+      exported: false,
+      locals: [],
+      body: [UNREACHABLE],
+    }));
+  for (const { handle, receivers } of rows) {
+    const f = space.position(handle);
+    const refusals = [undefined, ...realms].map((realm) =>
+      abortAtPartialReceivers(
+        sameValue,
+        receivers.map(({ receiver, abort }) => ({
+          receiver: realm ? realm.rename([...receiver]) : [...receiver],
+          abort: abort === undefined ? stopOf() : (realm?.functions.get(space.position(abort)) ?? abort),
+        })),
+        [get(0)],
+      ),
+    );
+    const versions = [space.index(handle), ...realms.map(({ functions }) => functions.get(f))];
+    versions.forEach((index, own) => {
+      if (index !== undefined)
+        space.rewrite(index, (body) => [...refusals.filter((_, realm) => realm !== own).flat(), ...body]);
+    });
+  }
 }
 
 /** The bodies of the functions that keep their index and answer for every realm. */
@@ -280,13 +342,13 @@ function dispatcher(space: ModuleSpace, held: readonly number[], realms: readonl
 
 /**
  * The positions of the functions a copy holds: those the entry and the routed functions reach, through calls and
- * function references, that reach a global of the realm.
+ * function references, that reach a global or a named stop of the realm.
  */
 function heldFunctions(mod: Module, slots: RealmCopySlots, position: (handle: number) => number) {
   const realmGlobals = new Set(slots.globals);
   const callers = mod.functions.map((): number[] => []);
   const callees = mod.functions.map(() => new Set<number>());
-  const reaches = new Set<number>();
+  const reaches = new Set((slots.unmodelled?.stops ?? []).map(position));
   mod.functions.forEach((fn, f) =>
     walkInstructionDag(fn.body, (op) => {
       const callee = calleeOf(op);
@@ -341,6 +403,17 @@ function functionSignatures(mod: Module) {
     if (t.kind !== "func") throw new Error("realm copies: a function without a function type");
     return t;
   };
+}
+
+/** The type of the module's functions of no parameter and no result. */
+function voidType(mod: Module): number {
+  const signature = functionSignatures(mod);
+  const fn = mod.functions.find(({ typeIdx }) => {
+    const { params, results } = signature(typeIdx);
+    return params.length === 0 && results.length === 0;
+  });
+  if (!fn) throw new Error("realm copies: a module without a function of no parameter and no result");
+  return fn.typeIdx;
 }
 
 /** `(value) -> realm`: 1 to n for a built-in function of a copy, by its [[Realm]], else 0. */

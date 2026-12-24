@@ -1193,7 +1193,7 @@ function realmCopies(
   const routed = functions.flatMap(({ unitId, realmOfParameter: callee }) =>
     callee === undefined ? [] : [{ handle: slots.get(unitId)!.handle, callee }],
   );
-  return realmCopySlots(reservations, inventory.kernel, entry.token, count, routed);
+  return realmCopySlots(reservations, inventory.kernel, inventory.sourceObjects, entry.token, count, routed);
 }
 
 function materializePhysicalProgram(

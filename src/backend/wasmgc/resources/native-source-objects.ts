@@ -175,7 +175,7 @@ import {
   buildHasBrandDefinition,
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import {
-  nativePartialOwnKeyReceivers,
+  nativeRowPartialReceivers,
   nativeRealmOwnKeyListDefinition,
   type NativeIndexKeys,
   type NativeRealmArrays,
@@ -383,13 +383,17 @@ function objectStaticOperands(
     typeError: (message) => builtinTypeError(d, key(message)),
   };
 }
-function objectIntegrityOperands(dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
+function objectIntegrityOperands(
+  dependencies: NativeSourceObjectDependencies,
+  tx: PhysicalModuleReservations,
+  feature: "js.object.set-integrity" | "js.object.test-integrity",
+) {
   const { kernel } = dependencies;
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   return {
     ...objectStaticOperands(dependencies, tx, d),
     sameValue: d.sameValue,
-    partialReceivers: nativePartialOwnKeyReceivers(d, kernel, kernel.requests.partialOwnKeys),
+    partialReceivers: nativeRowPartialReceivers(d, kernel, feature),
   };
 }
 function sourceFunctionInit(
@@ -1120,7 +1124,7 @@ const ROWS = {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: (dependencies, tx) =>
       buildSetIntegrityDefinition({
-        ...objectIntegrityOperands(dependencies, tx),
+        ...objectIntegrityOperands(dependencies, tx, "js.object.set-integrity"),
         preventExtensions: dependencies.kernel.functions.preventExtensions.handle,
         defineAttributes: dependencies.kernel.functions.defineAttributes.handle,
       }),
@@ -1129,7 +1133,7 @@ const ROWS = {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: (dependencies, tx) =>
       buildTestIntegrityDefinition({
-        ...objectIntegrityOperands(dependencies, tx),
+        ...objectIntegrityOperands(dependencies, tx, "js.object.test-integrity"),
         isExtensible: dependencies.kernel.functions.isExtensible.handle,
       }),
   },

@@ -46,9 +46,9 @@ export function realmCopyCount(file: ts.SourceFile): number {
 }
 
 /**
- * Whether the program makes realms. Its built-ins are then reached through a copy's global object by name, as through
- * `globalThis[name]`: the program holds each one (`source-dynamic-contracts.ts`), and each as a value
- * (`source-plain-objects.ts`).
+ * Whether the program makes realms. Its built-ins are then reached through a copy's global object by name: its realm
+ * stores those it reads as members of another object (`globalNamesByKey`'s `otherRealm`), and holds the constructors
+ * and methods it calls or constructs as values (`methodValueSurvey`, `source-plain-objects.ts`).
  */
 export const makesRealms = (sourceFiles: readonly ts.SourceFile[]): boolean =>
   sourceFiles.some((file) => realmCopyCount(file) > 0);

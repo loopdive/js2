@@ -18,6 +18,23 @@ const PRELUDE = readFileSync(new URL("../scripts/test262-fyi-runtime.js", import
 const inTwoRealms = (body: string): string =>
   String(new Function("__js2wasm_create_realm", `${body}\nreturn out;`)(() => runInNewContext("globalThis")));
 
+/** The innermost frames of the trap that ends `body` after the prelude. */
+async function stopOf(body: string): Promise<readonly string[]> {
+  const { exports } = instantiatePreparedArtifact(
+    await compileAfterRpc(`${PRELUDE}\n${body}`, runnerOptions()),
+  ).instance;
+  try {
+    (exports.__module_init as () => void)();
+  } catch (error) {
+    return wasmErrorSite(error).frames.slice(0, 2);
+  }
+  return ["no stop"];
+}
+
+const OTHER = "var other = $262.createRealm().global;\nvar out = '';\n";
+/** The innermost frame of another realm's global object's stop. */
+const OTHER_GLOBAL_OBJECT = "native-realm:builtins:unmodelled:%GlobalObject%:realm-1";
+
 describe("#8781 a second realm on the Prepared path", () => {
   it(
     "answers its own built-ins, errors and getters, and shares the symbol registry",
@@ -82,9 +99,53 @@ out += ";" + [[] instanceof other.Array, other.Array.of(1) instanceof Array].joi
         trap = error;
       }
       expect(wasmErrorSite(trap).frames.slice(0, 2)).toEqual([
-        "native-realm:builtins:unmodelled:%GlobalObject%",
+        OTHER_GLOBAL_OBJECT,
         "native-realm:builtins:unmodelled:realm-1",
       ]);
+    },
+    SLOW,
+  );
+
+  it(
+    "keeps the Script's declarations off a copy's global object",
+    async () => {
+      // A fresh realm's global object has no enumerable property (§19). Not node's answer: in a worker started with
+      // `--expose-gc` each context has an enumerable `gc`.
+      await agreesWithNode(
+        `${PRELUDE}\n${OTHER}var names = [];\nfor (var k in other) names.push(k);\nout = Object.keys(other).join() + ";" + names.join();`,
+        true,
+        runnerOptions(),
+        () => ";",
+      );
+    },
+    SLOW,
+  );
+
+  it(
+    "stops where another realm's object may lack a key, and at a name the realm does not store",
+    async () => {
+      const stops: readonly (readonly [string, string])[] = [
+        ["out = Object.getOwnPropertyNames(other).length;", OTHER_GLOBAL_OBJECT],
+        ["out = typeof Object.getOwnPropertyDescriptor(other, 'out');", OTHER_GLOBAL_OBJECT],
+        ["Object.defineProperty(other, 'out', { value: 1 });", OTHER_GLOBAL_OBJECT],
+        ["out = Object.keys(Object.assign({}, other)).length;", OTHER_GLOBAL_OBJECT],
+        [
+          "out = Object.getOwnPropertyNames(other.Array.prototype).length;",
+          "native-realm:builtins:unmodelled:%Array.prototype%:realm-1",
+        ],
+        [
+          "out = Object.getOwnPropertyNames(other.Object.prototype).length;",
+          "realm-copies:partial-receiver-of-another-realm",
+        ],
+        [
+          "out = other.Object.getOwnPropertyNames(Object.prototype).length;",
+          "realm-copies:partial-receiver-of-another-realm",
+        ],
+        // (#8781) Names the source reads in a way the survey of member names misses are not stored.
+        ["out = typeof other['Ma' + 'p'];", OTHER_GLOBAL_OBJECT],
+        ["with (other) out = typeof Map;", OTHER_GLOBAL_OBJECT],
+      ];
+      for (const [body, frame] of stops) expect([body, (await stopOf(OTHER + body))[0]]).toEqual([body, frame]);
     },
     SLOW,
   );

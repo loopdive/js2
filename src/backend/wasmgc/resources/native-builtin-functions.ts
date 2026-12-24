@@ -909,21 +909,45 @@ const heldGlobalNames = (requirements: NativeBuiltinFunctionRequirements): reado
   globalObjectProperties(requirements).flatMap(({ key, writable }) =>
     writable && typeof key === "string" && !requirements.globalKeys!.live.includes(key) ? [key] : [],
   );
+/** The global object's key table; `scripts`: whether it lists the keys the program's Scripts declare. */
+function globalKeysInit(
+  tx: PhysicalModuleReservations,
+  requests: NativeBuiltinFunctionRequests,
+  text: (name: string) => NeutralInstr[],
+  scripts: boolean,
+): NeutralInstr[] {
+  const { layout } = nativeBuiltinFunctionRequestDependencies(tx, requests).arguments;
+  const globalKeys = requests.requirements.globalKeys!;
+  const stored = new Set(globalObjectProperties(requests.requirements).map(({ key }) => key));
+  const realm = globalKeys.realm?.filter((name) => !stored.has(name));
+  const declared = scripts ? globalKeys.declared : [];
+  return globalKeyTable(layout, { ...globalKeys, declared, realm }, heldGlobalNames(requests.requirements), text);
+}
 function fillGlobalKeys(
   tx: PhysicalModuleReservations,
   { requests }: NativeBuiltinFunctionReservations,
   { state, table }: NonNullable<NativeBuiltinFunctionReservations["globalKeys"]>,
   d: BuiltinFunctionPrototypeOperands,
 ): void {
-  const { layout } = nativeBuiltinFunctionRequestDependencies(tx, requests).arguments;
-  const { globalKeys } = requests.requirements;
-  const stored = new Set(globalObjectProperties(requests.requirements).map(({ key }) => key));
-  const realm = globalKeys!.realm?.filter((name) => !stored.has(name));
-  tx.fillGlobal(
-    table,
-    globalKeyTable(layout, { ...globalKeys!, realm }, heldGlobalNames(requests.requirements), d.text),
-  );
+  tx.fillGlobal(table, globalKeysInit(tx, requests, d.text, true));
   tx.fillFunction(state, buildGlobalKeyStateDefinition(d));
+}
+/**
+ * (#8781) The key table of a copy of the realm (`program/realm-copies.ts`), with the global holding the realm's own:
+ * the Scripts run in the program's realm, so no copy's global object has a key they declare.
+ */
+export function nativeRealmCopyGlobalKeys(
+  tx: PhysicalModuleReservations,
+  pack: NativeBuiltinFunctionReservations,
+): { readonly global: number; readonly init: NeutralInstr[] } | undefined {
+  current(tx, pack);
+  if (!pack.globalKeys) return undefined;
+  const { strings } = nativeBuiltinFunctionRequestDependencies(tx, pack.requests);
+  const text = (name: string): NeutralInstr[] => [
+    ...nativeStringLiteralInstrs(tx, strings, name),
+    { op: "value.from_object" },
+  ];
+  return { global: tx.physicalIndex(pack.globalKeys.table), init: globalKeysInit(tx, pack.requests, text, false) };
 }
 export function fillNativeBuiltinFunctionResources(
   tx: PhysicalModuleReservations,

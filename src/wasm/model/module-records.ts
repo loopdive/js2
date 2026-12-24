@@ -2,6 +2,7 @@
 
 import type { RecordRole } from "./record-roles.js";
 import type { FuncHandle, TypeHandle, ValType, LocalDef, Instr } from "./instructions.js";
+import type { NeutralInstr } from "./neutral-instructions.js";
 
 export type TypeDef = FuncTypeDef | StructTypeDef | ArrayTypeDef | RecGroupDef | SubTypeDef;
 
@@ -124,10 +125,27 @@ export interface RealmCopySlots {
   readonly realmOfType: TypeHandle;
   /** The built-in `match`, which answers for a value of any realm: the first realm's nonzero answer. */
   readonly match: FuncHandle;
-  /** The dispatch of the unmodelled rows, which stops for a value of any realm: the first realm's stop. */
-  readonly unmodelled?: FuncHandle;
+  /**
+   * The dispatch of the unmodelled rows, which stops for a value of any realm: the first realm's stop. Each realm has
+   * its own of the rows' stops, so a trap's innermost frame names the realm.
+   */
+  readonly unmodelled?: { readonly dispatch: FuncHandle; readonly stops: readonly FuncHandle[] };
   /** Functions that run in the realm of their parameter `callee`, where it is a built-in function. */
   readonly routed: readonly { readonly handle: FuncHandle; readonly callee: number }[];
+  /**
+   * Functions that refuse some of the realm's held objects in their parameter 0 (SameValue `sameValue`), each with
+   * the receivers it must refuse where they are another realm's: a held object is one realm's, so each realm's
+   * function refuses every other realm's too. `abort`: the receiver's named stop, where the realm has one.
+   */
+  readonly refusals: {
+    readonly sameValue: FuncHandle;
+    readonly rows: readonly {
+      readonly handle: FuncHandle;
+      readonly receivers: readonly { readonly receiver: readonly NeutralInstr[]; readonly abort?: FuncHandle }[];
+    }[];
+  };
+  /** The global object's key table, and a copy's: the realm's keys, none that the program's Scripts declare. */
+  readonly globalKeys?: { readonly global: number; readonly init: readonly NeutralInstr[] };
 }
 
 /** `I`: what the bodies are written in, `NeutralInstr` before the backend lowers a Prepared program. */
