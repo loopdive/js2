@@ -358,6 +358,7 @@ export function createCodegenContext(
     pendingMethodTrampolines: [],
     needsToUint32: false,
     classDeclarationMap: new Map(),
+    declaredRecordNames: new Set(),
     compiledClassBodies: new Set(),
     wrapperNumberTypeIdx: -1,
     wrapperStringTypeIdx: -1,

@@ -32,6 +32,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { discoverFixtureGraph, hasPinnedNamespaceSelfModuleImport } from "../test262-fixture-graph.mjs";
+import { preparedJobOptions } from "../test262-prepared-request.mjs";
 import { drainAndCaptureNativeStdout } from "../test262-native-drain.mjs";
 import { asyncRowVerdict } from "../test262-runtime-verdict.mjs";
 import { childLoop, errorText, runPool } from "./pool.mts";
@@ -81,13 +82,15 @@ function compileAsWorker(tools: Toolchain, file: string, body: string, assembled
     Object.keys(graph.fixtureFiles).length > 0 ||
     graph.requiresEntrySelfImportGraph === true ||
     hasPinnedNamespaceSelfModuleImport(graph.entryFile, body);
-  if (!ownGraph) return tools.entry.compile(assembled, options(meta));
-  const { fileName: _, ...graphOptions } = options(meta);
-  return tools.entry.compileMulti(
-    { ...graph.fixtureFiles, [graph.entryFile]: assembled },
-    graph.entryFile,
-    graphOptions,
-  );
+  const own = options(meta);
+  const { importableModules, fileName } = preparedJobOptions({ ...own, ...graph }, ownGraph);
+  if (!ownGraph)
+    return tools.entry.compile(assembled, { ...own, importableModules, fileName: fileName ?? own.fileName });
+  const { fileName: _, ...graphOptions } = own;
+  return tools.entry.compileMulti({ ...graph.fixtureFiles, [graph.entryFile]: assembled }, graph.entryFile, {
+    ...graphOptions,
+    importableModules,
+  });
 }
 
 async function measureFile(tools: Toolchain, file: string, standIn: boolean): Promise<object> {
