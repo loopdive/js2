@@ -46,6 +46,7 @@ import {
   type NameBinding,
 } from "./realm-member-writes.js";
 import {
+  HELD_GLOBALS,
   REALM_GLOBAL_NAMES,
   inheritedGlobalKey,
   realmConstructorId,
@@ -214,7 +215,8 @@ interface BuiltinGlobalFacts {
 
 /**
  * (#8679) The built-in globals stored on the global object for the keys the source spells beside it
- * (`global-names-by-key.ts`), and those of them a bare reference reads from that object, since code may write the key.
+ * (`global-names-by-key.ts`) or (#8762) because it writes them (`globalThis.Symbol = …`), and those of them a bare
+ * reference reads from that object, since code may write the key.
  */
 export interface GlobalNamesByKey {
   readonly stored: ReadonlySet<string>;
@@ -249,7 +251,10 @@ function builtinGlobalFacts(
     repeated,
     callsInSight(checker, sourceFiles),
   );
-  const stored = globalNamesByKey(sourceFiles);
+  // (#8762) A built-in the program replaces by a write is an ordinary property too. A declared one has its own home.
+  const isReplaced = (name: string): boolean =>
+    HELD_GLOBALS.has(name) && ![...declarations.values()].some((names) => names.has(name));
+  const stored = new Set([...globalNamesByKey(sourceFiles), ...[...rebound].filter(isReplaced)]);
   const live = new Set<string>();
   const escaped = new Set([...found.escaped, ...stored]);
   // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,
@@ -322,13 +327,15 @@ function builtinGlobalFacts(
         const file = identifier.getSourceFile();
         const inherited = inheritedGlobalKey(name);
         const unbound =
-          !visible.has(name) &&
           (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
           !(lexicalEvalSources?.has(file) && declarations.get(file)?.has(name)) &&
-          (inherited || live.has(name) || !realmGlobalMayHold(name)) &&
-          // (#7978, #8403) A name the realm does not hold (`realmGlobalMayHold` above) is unbound where only the lib
-          // declares it: a provided global the realm leaves out (`Float16Array`), or a host's (`document`).
-          (!hasBinding(identifier) || libOnly(identifier)) &&
+          // (#8762) A live name's write goes to the property the read asks for.
+          (live.has(name) ||
+            (!visible.has(name) &&
+              (inherited || !realmGlobalMayHold(name)) &&
+              // (#7978, #8403) A name the realm does not hold (`realmGlobalMayHold` above) is unbound where only the lib
+              // declares it: a provided global the realm leaves out (`Float16Array`), or a host's (`document`).
+              (!hasBinding(identifier) || libOnly(identifier)))) &&
           sourceFiles.includes(file);
         if (!unbound) return undefined;
         const unwritten =
