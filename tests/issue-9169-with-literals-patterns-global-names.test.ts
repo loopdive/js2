@@ -18,6 +18,11 @@ describe("#9169 a closure of a with body", () => {
        var p = { get g() { return this.b + a; }, b: 10, set g(v) { a = v; }, ["m" + a]() { return super.toString === Object.prototype.toString ? a : 0; } }; }
        out += p.g; p.g = 3; out += o.a + p.m1();`,
     ],
+    [
+      "strict code writes no name that nothing holds",
+      `var out = ""; this.y = 1; with ({ x: 1 }) { var p = { m() { "use strict"; z = 2; }, n() { "use strict"; y = x = 3; return x + y; } }; }
+       try { p.m(); } catch (e) { out = e.name; } out += typeof z + p.n() + this.y;`,
+    ],
   ])("%s", { timeout: 120_000 }, agrees);
 });
 

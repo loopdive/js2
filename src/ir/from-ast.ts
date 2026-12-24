@@ -3836,7 +3836,7 @@ function typeErrorMaker(cx: LowerCtx): TypeErrorMaker {
   return functionObjects.onPreparedDynamicLane(cx.resolver) ? REALM_TYPE_ERROR : "__new_TypeError";
 }
 
-/** Resolves where a leaf's value goes, before the value is read (§14.3.3), and answers the store. */
+/** Resolves where a leaf's value goes and answers the store. The dynamic walk reads the value in between (§14.3.3). */
 type LeafBinder = (leaf: BindingLeaf) => (value: IrValueId) => void;
 
 /** A leaf binds as its declaration binds a name, a redeclaration demoting like one. */
@@ -3851,10 +3851,9 @@ function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
 }
 
 /** (#8115) A leaf whose name is hoisted already (a `var` pattern of a loop head or a `with` body) assigns the binding. */
-const hoistedLeafBinder =
-  (cx: LowerCtx): LeafBinder =>
-  (leaf) =>
-    assignmentTargetReference(leaf.name, cx);
+function hoistedLeafBinder(cx: LowerCtx): LeafBinder {
+  return (leaf) => assignmentTargetReference(leaf.name, cx);
+}
 
 /** (#7106 S5) A module-init `var` leaf writes its own `__mod_<name>` slot, boxed into a dynamic one. */
 function moduleLeafBinder(cx: LowerCtx): LeafBinder {

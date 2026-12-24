@@ -261,24 +261,25 @@ export function putObjectEnvironmentValue<Scope>(
   value: IrValueId,
   host: ObjectEnvironmentHost<Scope>,
 ): void {
-  const { builder } = host;
+  const { builder, strict } = host;
+  /** Strict code throws a ReferenceError where `object` lost the property, or the global object has none (§6.2.5.6). */
+  const set = (object: IrValueId, present: IrValueId | undefined): void => {
+    if (strict && present !== undefined)
+      builder.emitIfStmt({
+        cond: builder.emitUnary("i32.eqz", present, irBool()),
+        then: builder.collectBodyInstrs(() => lowerUnresolvableRead(ref.name.text, builder)),
+        else: [],
+      });
+    builder.emitDynMemberSet(object, ref.key, value, !strict);
+  };
   builder.emitIfStmt({
     cond: ref.inRecord,
-    then: builder.collectBodyInstrs(() => {
-      // SetMutableBinding performs the second HasProperty even in sloppy code (observable on a Proxy).
-      const present = emitPreparedHasProperty(builder, ref.base, ref.key);
-      if (host.strict)
-        builder.emitIfStmt({
-          cond: builder.emitUnary("i32.eqz", present, irBool()),
-          then: builder.collectBodyInstrs(() => lowerUnresolvableRead(ref.name.text, builder)),
-          else: [],
-        });
-      builder.emitDynMemberSet(ref.base, ref.key, value, !host.strict);
-    }),
+    // SetMutableBinding performs the second HasProperty even in sloppy code (observable on a Proxy).
+    then: builder.collectBodyInstrs(() => set(ref.base, emitPreparedHasProperty(builder, ref.base, ref.key))),
     else: builder.collectBodyInstrs(() => {
       const global = globalObjectOf(ref, host);
       if (global === undefined) host.put(ref.name, value, ref.past);
-      else builder.emitDynMemberSet(global, ref.key, value, true);
+      else set(global, strict ? emitPreparedHasProperty(builder, global, ref.key) : undefined);
     }),
   });
 }
