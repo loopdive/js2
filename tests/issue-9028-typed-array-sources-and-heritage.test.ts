@@ -46,6 +46,20 @@ var out = [Uint8Array, Float64Array, Int16Array].map(function (Base) {
 }).join("|");`,
   ],
   [
+    "a held BigInt64Array as heritage, a derived newTarget, and buffers detached while set reads its source",
+    `${REPORT}
+function extend(Base) { return class extends Base {}; }
+var Big = extend(BigInt64Array), Bytes = extend(Uint8Array), Other = extend(Uint8Array);
+var made = Reflect.construct(Bytes, [2], Other);
+function detaching(key) {
+  var u = new Uint8Array(2), source = { length: 1, 0: 1 };
+  Object.defineProperty(source, key, { get: function () { u.buffer.transfer(); return 1; } });
+  return attempt(function () { u.set(source); return u.length; });
+}
+var out = [attempt(function () { return new Big([1n, 2n]); }), attempt(function () { return new Big([1]); }),
+  made instanceof Other, made instanceof Bytes, made.length, detaching("length"), detaching("0")].join("|");`,
+  ],
+  [
     "a class extends one of several classes and constructors",
     `${REPORT}
 class Own { constructor(n) { this.length = n; } }

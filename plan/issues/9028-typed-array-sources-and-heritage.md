@@ -34,7 +34,8 @@ Two causes keep seven ES2020 and ES2022 test262 files open (CI run of `cbb0964c`
    TypedArray constructor, where the program holds that family. Both use one `typedArrayTest`, and the constructions per
    named TypedArray constructor go away, so `constructed` has no case for them.
 
-Acceptance: the forms agree with node; no test262 file is lost; programs without these forms keep their bytes.
+Acceptance: the forms agree with node; no test262 file is lost; programs without a TypedArray or without a class
+heritage keep their bytes; one test for a TypedArray constructor and one place that says which constructors are named.
 
 ## Result
 
@@ -44,4 +45,7 @@ Measured on 2026-12-24, IR path, standalone, on the branch of #8994:
   run) and none is lost.
 - The 805 programs of `scripts/prepared-byte-identity.mts` have the same bytes as before.
 - `tests/issue-9028-typed-array-sources-and-heritage.test.ts` compares the forms with node.
-- Still a named stop: `set("34")` and `set(5)` in a program that makes no such wrapper object.
+- Cost: a program with both a derived class and a TypedArray holds the TypedArray construction once more, also where
+  every heritage is spelled. `class B extends A` beside `new Uint8Array(2)`: 107,952 to 112,592 bytes, not optimized.
+- Still a named stop: `set("34")` and `set(5)` in a program that makes no such wrapper object; `extends` of
+  %TypedArray% itself; a newTarget whose `prototype` is no object.

@@ -20,7 +20,7 @@ import {
   OBJECT_PROTOTYPE_ID,
   isTypedArrayFamily,
   realmConstructorId,
-  type HeritageConstructor,
+  type NamedConstructor,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import { argumentArray } from "./dynamic-array-like.js";
@@ -68,16 +68,10 @@ interface Operands {
 
 const OBJECT = realmConstructorId("Object") as NamedConstructor;
 
-type NamedConstructor = RealmConstructor<Exclude<HeritageConstructor["family"], "typedArray" | "bigintArray">>;
-
-/**
- * The realm constructors the program names as a class heritage or as the target of a `Reflect.construct`, but for the
- * TypedArray constructors: any value may be one of those ({@link typedArrayTest}).
- */
-const namedConstructors = (b: ObjectStaticBuilders): NamedConstructor[] =>
-  [...(b.program.objects.newTargetConstructors ?? [])].filter(
-    (ctor): ctor is NamedConstructor => !isTypedArrayFamily(ctor.family),
-  );
+/** The realm constructors the program names as a class heritage or as the target of a `Reflect.construct`. */
+const namedConstructors = (b: ObjectStaticBuilders): NamedConstructor[] => [
+  ...(b.program.objects.newTargetConstructors ?? []),
+];
 
 /** Whether `callee` is a TypedArray constructor, and its object with the [[Prototype]] `prototype` finds. */
 const typedArrayTest = (
@@ -89,8 +83,8 @@ const typedArrayTest = (
     answer(withArguments(b, list, 3, (args) => construct(args, beforeAll(prototype)))),
   );
 
-/** Whether a `super(…)` may run a realm constructor: one the program names as a heritage, or a TypedArray's. */
-export const mayExtendBuiltin = ({ program }: Pick<ObjectStaticBuilders, "program">): boolean =>
+/** Whether a `super(…)` may run a realm constructor: one of the {@link namedConstructors}, or a TypedArray's. */
+export const mayExtendBuiltin = ({ program }: ObjectStaticBuilders): boolean =>
   program.objects.newTargetConstructors !== undefined || holdsFamily(program, "typedArray");
 
 /** The parents' identity tests of a `super(…)`. */

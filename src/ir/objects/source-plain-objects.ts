@@ -74,7 +74,7 @@ import {
   realmObjectOf,
   familiesOfMethodValue,
   heldGlobalFunction,
-  type HeritageConstructor,
+  type NamedConstructor,
   type NativeStringStatic,
   type RealmFamily,
   type RealmObject,
@@ -295,8 +295,10 @@ const derives = (node: ts.ClassLikeDeclaration): boolean =>
   (classHeritage(node)?.kind ?? ts.SyntaxKind.NullKeyword) !== ts.SyntaxKind.NullKeyword;
 
 /** Whether `node` makes `builtin`'s objects with another prototype: `Reflect.construct(RegExp, …)` is not served. */
-const takesNewTarget = (node: ts.Node, builtin: RealmConstructor): builtin is HeritageConstructor =>
-  isHeritageConstructor(builtin) && (builtin.family !== "regexp" || !ts.isCallExpression(node));
+const takesNewTarget = (node: ts.Node, builtin: RealmConstructor): builtin is NamedConstructor =>
+  isHeritageConstructor(builtin) &&
+  !isTypedArrayFamily(builtin.family) &&
+  (builtin.family !== "regexp" || !ts.isCallExpression(node));
 
 /** The constructor whose object `node` may make from an argument: a `new`'s, or a {@link newTargetCallee}. */
 const argumentConstructor = (node: ts.Node): ts.Expression | undefined =>
@@ -648,7 +650,7 @@ export function programObjects(
   const symbolKeys = new Set<WellKnownSymbolName>();
   let delegatesYield = false;
   let derivedClasses = false;
-  const newTargetConstructors = new Set<HeritageConstructor>();
+  const newTargetConstructors = new Set<NamedConstructor>();
   const methodValues = new Set<string>();
   const methods = methodValueSurvey(sourceFiles);
   let computedRead = false;

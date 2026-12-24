@@ -25,7 +25,7 @@ import {
   REALM_OBJECT_ROWS,
   isFamilyPrimitive,
   type FamilyPrimitive,
-  type HeritageConstructor,
+  type NamedConstructor,
   type RealmFamily,
 } from "./builtin-prototype-keys.js";
 import { REALM_STRING_FUNCTIONS } from "./realm-string-function-contracts.js";
@@ -150,6 +150,15 @@ export const IS_OBJECT: Readonly<Record<CarrierKind, boolean>> = {
 export const objectKinds = (kinds: readonly CarrierKind[]): readonly CarrierKind[] =>
   kinds.filter((kind) => IS_OBJECT[kind]);
 
+/** The kinds ToObject (§7.1.18) answers for a value of one of `kinds`: a primitive's wrapper is an ordinary object. */
+export const toObjectKinds = (kinds: readonly CarrierKind[]): readonly CarrierKind[] => [
+  ...new Set(
+    kinds
+      .filter((kind) => kind !== "undefined" && kind !== "null")
+      .map((kind): CarrierKind => (IS_OBJECT[kind] ? kind : "object")),
+  ),
+];
+
 /**
  * How ToNumber (§7.1.4) answers each kind: the primitive unboxer (a number its payload, a Boolean 0/1, `undefined`
  * NaN, `null` 0), or (O2b) an object's ToPrimitive, whose string reads as a number. (F1b) A function's is its
@@ -264,9 +273,10 @@ export interface ProgramObjects {
   readonly rawJson?: true;
   /**
    * The realm constructors whose object may take another constructor's `prototype`: (#8441) those a class names as its
-   * heritage, whose object a `super(…)` makes, and (#8593) those a `Reflect.construct` names as its target.
+   * heritage, whose object a `super(…)` makes, and (#8593) those a `Reflect.construct` names as its target. (#9028)
+   * But for the TypedArray constructors, which any program that holds the family constructs so.
    */
-  readonly newTargetConstructors?: ReadonlySet<HeritageConstructor>;
+  readonly newTargetConstructors?: ReadonlySet<NamedConstructor>;
   readonly mathOwnProperties?: boolean;
   /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
   readonly mutableObjectStatics?: boolean;

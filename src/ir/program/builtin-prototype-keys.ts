@@ -505,6 +505,8 @@ export const REGEXP_ID = realmConstructorId("RegExp")!.id;
 export type HeritageConstructor = RealmConstructor<Exclude<keyof RealmFamilyNames, "function" | "proxy">>;
 export const isHeritageConstructor = (ctor: RealmConstructor): ctor is HeritageConstructor =>
   ctor.family !== "function" && ctor.family !== "proxy";
+/** (#9028) One that code constructs with another newTarget only where the source names it: any value may be a TypedArray's. */
+export type NamedConstructor = RealmConstructor<Exclude<HeritageConstructor["family"], "typedArray" | "bigintArray">>;
 
 const REALM_CONSTRUCTORS_BY_ID: ReadonlyMap<string, RealmConstructor> = new Map(
   [...REALM_CONSTRUCTORS.values()].map((ctor) => [ctor.id, ctor]),

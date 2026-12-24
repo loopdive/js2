@@ -17,7 +17,7 @@ import { requireSameContentType } from "./dynamic-typed-array-content.js";
 import { copyElements, copyThroughClone, whereAny } from "./dynamic-typed-array-elements.js";
 import { moveWithin } from "./dynamic-typed-array-resize.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
+import { isOrdinaryObject, toObjectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
 /**
@@ -87,7 +87,7 @@ export const typedArraySet =
         // Before the source's `length`, whose getter may resize or detach the receiver's buffer (§23.2.3.26.2 step 3).
         arrayLength(receiver, targetLength),
         ...arrayLikeObject(b, instr, source, kinds, "%TypedArray%.prototype.set source", undefined, object),
-        ...fromObject(object, [...new Set(kinds.map((kind) => (IS_OBJECT[kind] ? kind : "object")))])(s),
+        ...fromObject(object, toObjectKinds(kinds))(s),
       ];
     };
     // ToIntegerOrInfinity, not ToIndex: an offset past 2^53 - 1 is the RangeError only after the source's length is read.
