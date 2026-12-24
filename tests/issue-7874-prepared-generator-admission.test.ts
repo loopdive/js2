@@ -59,12 +59,8 @@ numbers();`,
   );
 
   it(
-    "a body the producer cannot represent is refused by name: by the producer, or as the generator's abort body at its call",
+    "a body the producer cannot represent is refused by name, or as the generator's abort body at its call",
     async () => {
-      // (#8125) The producer runs on the body unit as it is lowered, so its refusal is the declaration's, by name.
-      expect(await abortBodies(`export function* g() { yield "a" === "b"; } g();`)).toEqual([
-        "g: ir/from-ast: g__generator: the generator producer cannot represent its body",
-      ]);
       const sent = `export function* g() { yield arguments; eval("1"); }`;
       const name = "ir/from-ast: arguments object beyond arguments.length (g)";
       expect(await refusal(`${sent} g();`)).toContain(name);

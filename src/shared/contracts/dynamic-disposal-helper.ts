@@ -17,10 +17,21 @@ export const IR_DYN_RESOURCES_DISPOSE_THROW = "__ir_dyn_resources_dispose_throw"
 export const IR_DYN_ASYNC_RESOURCE_ADD = "__ir_dyn_async_resource_add";
 export const IR_DYN_SUPPRESSED_ERROR = "__ir_dyn_suppressed_error";
 
+/** (#8898) AsyncDisposableStack.prototype.disposeAsync's coroutine, from the resources it disposes. */
+export const IR_DYN_DISPOSE_ASYNC = "__ir_dyn_dispose_async";
+
 /**
- * Where the argument vector of a resource holds what; a resource of `DisposableStack` holds its method's arguments after
- * `previous`. An async one is `null` at `awaits`, a sync one ends before it. `drops` is `null` but where the method is a
+ * Where the argument vector of a resource holds what. A sync one holds its method's arguments after `previous`; only a
+ * `DisposableStack`'s has any. An async one is `null` at `awaits`, and its arguments follow `drops`, which is `null` but where the method is a
  * `@@dispose` that stands in for a missing `@@asyncDispose`, whose answer is dropped (GetDisposeMethod). `method` is
  * `null` where an `await using` found `null` or `undefined`.
  */
-export const RESOURCE = { method: 0, self: 1, previous: 2, arguments: 3, awaits: 3, drops: 4 } as const;
+export const RESOURCE = {
+  method: 0,
+  self: 1,
+  previous: 2,
+  arguments: 3,
+  awaits: 3,
+  drops: 4,
+  asyncArguments: 5,
+} as const;
