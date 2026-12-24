@@ -549,10 +549,10 @@ it("keeps live values and enumeration order through profiled reads and materiali
   const training = await run(body, { mode: "instrument" });
   const profile = collectPropertyReadProfile(training.instance);
   expect(profile.moduleSha256).toBe(regular.digest);
-  // Only mixed has 258 calls. Ordinary data and the materialized record hit; the final accessor must take the complete
-  // read. The compact record never reaches the call: the site itself answers (#8857).
-  const mixed = profile.sites.findIndex(([calls]) => calls === 258);
-  expect(profile.sites[mixed]).toEqual([258, 257]);
+  // Only the site of mixed has 256 calls, all of the ordinary object. The site answers a compact record itself (#8857),
+  // and a materialized one takes the complete read of `__missed_read` (#9008).
+  const mixed = profile.sites.findIndex(([calls]) => calls === 256);
+  expect(profile.sites[mixed]).toEqual([256, 256]);
   expect(hotOwnDataSites(profile, regular.digest).has(mixed)).toBe(true);
   const optimized = await run(body, { mode: "use", profile });
   expect(optimized.digest).not.toBe(regular.digest);
