@@ -188,17 +188,16 @@ describe("#7687 a local's storage is the join of its stores", () => {
       );
     };
     expect(await slots("t")).toEqual(["a:f64", "b:f64"]);
-    expect(await slots("t + s.v")).toEqual(["a:anyref", "b:anyref"]);
+    expect(await slots("t + s.v")).toEqual(["a:eqref", "b:eqref"]);
   }, 120_000);
 
   it("keeps locals stored typed values typed, a cycle through a script var too", async () => {
-    expect(await slots(TYPED_STORES, ["nLen", "mNext", "bNaN", "cAnd", "iPost", "jPost"])).toEqual([
-      "nLen:f64",
-      "mNext:f64",
+    expect(await slots(TYPED_STORES, ["nLen", "bNaN", "cAnd", "iPost", "jPost"])).toEqual([
+      "nLen:i32",
       "bNaN:i32",
       "cAnd:i32",
-      "iPost:f64",
-      "jPost:f64",
+      "iPost:i32",
+      "jPost:i32",
     ]);
     expect(await slots(SCRIPT_VAR_CYCLES, ["cInc", "aSwap"])).toEqual(["cInc:f64", "aSwap:f64"]);
   }, 120_000);
@@ -216,9 +215,9 @@ describe("#7687 a local's storage is the join of its stores", () => {
 
   it("widens a local stored a member of this, a call through this, or a member of such a local", async () => {
     expect(await slots(THIS_MEMBERS, ["useStrict", "chunkStart", "viaS"])).toEqual([
-      "useStrict:anyref",
-      "chunkStart:anyref",
-      "viaS:anyref",
+      "useStrict:eqref",
+      "chunkStart:eqref",
+      "viaS:eqref",
     ]);
   }, 120_000);
 

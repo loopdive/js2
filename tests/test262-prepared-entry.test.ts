@@ -72,7 +72,8 @@ describe("Test262 strict prepared entry", () => {
       expect(input.multiAst).toBe(ast);
       expect(input.entryAst.program).toBe(ast.program);
       expect(input.entryAst.checker).toBe(ast.checker);
-      expect(input.userSourceFiles).toBe(ast.sourceFiles);
+      expect(input.userSourceFiles).toHaveLength(ast.sourceFiles.length);
+      ast.sourceFiles.forEach((source, index) => expect(input.userSourceFiles[index]).toBe(source));
       expect(ast.syntacticDiagnostics).toEqual([]);
       expect(ast.diagnostics).toEqual([]);
       expect(input.sourcesContent.size).toBe(3);

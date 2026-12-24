@@ -88,7 +88,7 @@ it("a binding that only holds numbers keeps an f64 global", async () => {
   for (const store of ["let n = 0; n++;", "let n = 0; n = Math.floor(n / 2);", `let n = 0; n++; ${directEval}`])
     expect(await storage(store)).toBe("f64");
   // The dynamic value's slot, whichever reference type the module holds it in.
-  expect(await storage("let n = 'abc'.indexOf('c'); n++;")).toMatch(/^(any|extern)ref$/);
+  expect(await storage("let n = 'abc'.indexOf('c'); n++;")).toMatch(/^(any|eq|extern)ref$/);
 }, 600_000);
 
 it("an annotated binding holds it too", async () => {

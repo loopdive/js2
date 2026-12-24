@@ -254,7 +254,7 @@ describe("#7354 R — the census refuses what joins nothing", () => {
 
   // (#7354 O1) The realm's functions are support receipts like any other: each joins the realm's own completed slot,
   // by index and key, exactly once. (The unaltered realm program presents: `issue-7354-o-objects.test.ts`.)
-  const realmProgram = "function f(){ var o = { a: 1 }; return o.a; } if (f() !== 1) throw 1;";
+  const realmProgram = "function f(k){ var o = { a: 1 }; o[k] = 2; return o.b; } if (f('b') !== 2) throw 1;";
   const realmFunctions = (emitted: EmittedPreparedIrProgram) => emittedNativeRealmSlots(emitted)!.functions;
   it.each([
     [
@@ -830,7 +830,7 @@ describe("#7354 Str — the census on a typed string program", () => {
       role("output", "concat"),
       role("string-equality", "equals"),
     ],
-    ["two literal globals", role("literal-global", "u16:a"), role("literal-global", "u16:bc")],
+    ["two literal globals", role("literal-global", "u16:a"), role("literal-global", "u16:bcd")],
   ])("refuses a native setup that exchanges role and name of %s", async (_, left, right) => {
     census.setup = exchange(left, right);
     expect(await refusal()).toContain(RUNTIME_DEMAND);

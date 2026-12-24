@@ -187,12 +187,6 @@ describe("#7354 H — the dynamic home of a script var", () => {
     [
       // Each script's module-init stores `undefined` into its own globals; a script that runs first would read null.
       ["declared in one of two scripts", ["var u; u = 1;", "var v; v = 2;"], NO_HOME],
-      // The value of a dynamic home flowing into a typed position.
-      [
-        "stored into a typed local",
-        "var e = f(); var x = 1; function f() { return x; } function k() { var t = 0; t = x; return t; } k();",
-        'assignment to "t" (f64) got dynamic',
-      ],
       // (#7564) `Math.abs(x)` converts the dynamic home now (below).
       // (#7354 Str2-c) `x + 1` on the dynamic home runs now (below).
       // (#7354 T) `x || 0` runs now (below).
@@ -362,6 +356,10 @@ describe("#7354 H — the dynamic home of a script var", () => {
     [
       "a read before its initializer",
       "function f(): number { return x; } if (f() !== undefined) throw 1; var x: number = 1;",
+    ],
+    [
+      "a store into a local of numbers",
+      "var e = f(); var x: number = 1; function f() { return x; } function k() { var t = 0; t = x; return t; } if (k() !== 1) throw 1;",
     ],
     [
       "a pass to a number parameter",
