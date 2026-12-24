@@ -159,7 +159,11 @@
         "src/ir/analysis/integer-range.ts",
         "src/ir/analysis/counter-bounds.ts",
         "src/ir/analysis/value-ranges.ts",
-        "src/ir/analysis/induction.ts",
+        "src/ir/analysis/operator-ranges.ts",
+        "src/ir/analysis/range-join.ts",
+        "src/ir/analysis/program-ranges.ts",
+        "src/ir/analysis/word-values.ts",
+        "src/ir/analysis/word-operations.ts",
         "src/ir/analysis/affine-index.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts"
@@ -3372,6 +3376,11 @@
     },
     {
       "path": "src/shared/contracts/dynamic-operator-helpers.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/number-comparisons.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -15315,28 +15324,12 @@
       "nextBoundary": "Number forwarding uses the mixed IR node aliases and the inliner operand walker. Separate their type closure and intrinsic signature checks before moving to ir-passes."
     },
     {
-      "path": "src/ir/passes/forward-int32-words.ts",
+      "path": "src/ir/passes/narrow-integers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-passes",
-      "owner": "8851",
-      "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
-    },
-    {
-      "path": "src/ir/passes/narrow-bitwise-results.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-passes",
-      "owner": "8011",
-      "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
-    },
-    {
-      "path": "src/ir/passes/narrow-counters.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-passes",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Counter narrowing still rewrites the mixed src/ir/nodes.ts aliases; move it to ir-passes once it reads only src/ir/core/nodes.ts."
+      "owner": "8891",
+      "nextBoundary": "The pass takes the operand renaming of inline-small.ts, which reads the mixed src/ir/nodes.ts aliases. Move that renaming to the core node module first."
     },
     {
       "path": "src/ir/passes/unroll-and-jam.ts",
@@ -21472,7 +21465,27 @@
       "layer": "ir-analysis"
     },
     {
-      "path": "src/ir/analysis/induction.ts",
+      "path": "src/ir/analysis/operator-ranges.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/range-join.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/program-ranges.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/word-values.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/word-operations.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
