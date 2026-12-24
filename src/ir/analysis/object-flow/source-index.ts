@@ -19,9 +19,10 @@ import {
   sourceRunsDynamicCode,
 } from "../../../shared/intrinsic-prototype-writes.js";
 import { isStrictContext } from "../../../shared/is-strict-function.js";
-import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
+import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
-import { isStoredByTopStatement } from "./store-where-missing.js";
+import { topStatementOf } from "./clock.js";
+import { storeWhereMissing } from "./store-where-missing.js";
 
 export type FunctionNode = ts.FunctionLikeDeclaration;
 export type Binding = ts.VariableDeclaration | ts.ParameterDeclaration | ts.BindingElement;
@@ -124,6 +125,13 @@ function mayWriteArguments(node: ts.Identifier): boolean {
   if (api.isElementAccessExpression(parent) && parent.expression === node) return isStoreTarget(parent);
   const callee = api.isCallExpression(parent) ? parent.expression : undefined;
   return !(callee && api.isPropertyAccessExpression(callee) && /^(call|apply)$/.test(callee.name.text));
+}
+
+/** A statement at the top of the file declares the `var`, which holds its value or an earlier one after that. */
+export function isStoredByTopStatement(variable: ts.VariableDeclaration): boolean {
+  return (
+    isTopLevelStatementDeclaration(variable) || storeWhereMissing(topStatementOf(variable))?.target === variable.name
+  );
 }
 
 export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {

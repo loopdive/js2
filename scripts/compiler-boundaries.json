@@ -8203,6 +8203,14 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
+      "path": "src/shared/typeof-comparison.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Pure TypeScript-AST recognizer; moves with the frontend inventory split."
+    },
+    {
       "path": "src/shared/use-strict-directive.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

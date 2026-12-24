@@ -41,7 +41,7 @@ export class Stores {
     const into = this.#storedIn(node);
     this.evaluation.flow.store(into, node.name.text, value);
     const certainty = certaintyOf(node);
-    if (!certainty) return;
+    if (!certainty || node.name.text === "__proto__") return;
     const [object, ...others] = objectsOf(into);
     const isCertain = object?.origin.isOnlyOne === true && into.types.size === 1 && !into.open;
     for (const each of [object, ...others]) each?.settle(node.name.text, isCertain && certainty);
@@ -121,7 +121,7 @@ export class Stores {
   }
 }
 
-/** What a statement at the top of the file that does nothing but store in `target` and other places makes certain. */
+/** What a statement at the top of the file makes certain: one that does nothing but store, or does so where `target` is missing. */
 function certaintyOf(target: ts.Node): Certainty | undefined {
   if (storeWhereMissing(topStatementOf(target))?.target === target) return "present";
   let { parent } = target;

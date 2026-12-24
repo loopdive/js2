@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8944) What the properties of one object hold, and since when. A statement at the top of the file that stores a
-// property replaces what earlier statements stored, for all code that can only run after it.
+// property replaces what earlier statements stored, for all code that can only run after it. One
+// that stores it only where it is missing leaves them, but the property is there.
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
 import type { Known } from "./known.js";
 import type { Cell } from "./objects.js";

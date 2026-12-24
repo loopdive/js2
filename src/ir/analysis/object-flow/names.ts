@@ -10,8 +10,7 @@ import { runsApart } from "./contexts.js";
 import { join, type Known, NONE, open, UNDEFINED } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
-import { type indexSource, isBinding } from "./source-index.js";
-import { isStoredByTopStatement } from "./store-where-missing.js";
+import { type indexSource, isBinding, isStoredByTopStatement } from "./source-index.js";
 
 const isVar = ({ parent }: ts.VariableDeclaration): boolean =>
   api.isVariableDeclarationList(parent) && isVarDeclarationList(parent);

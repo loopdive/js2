@@ -302,3 +302,31 @@ if (!Array) var Array = "none";
 var text = JSON.stringify;
 [text, Array, JSON];
 export {};
+
+//// namespace under __proto__
+var App = {};
+if (!App.__proto__.part) App.__proto__ = { part: 1 };
+if (typeof App.__proto__ == "undefined") App.__proto__ = { part: "s" };
+var Plain = {};
+Plain.__proto__ = { part: 2 };
+[App.part, Plain.part];
+
+//// polyfill of a built-in that not every engine has
+if (typeof Math.f16round == "undefined")
+  Math.f16round = function (x) {
+    return String(x);
+  };
+if (!Array.prototype.at)
+  Array.prototype.at = function (index) {
+    return this[index];
+  };
+var rounded = Math.f16round(1);
+[typeof rounded, [1].at(0)];
+
+//// namespace with a parent that has Infinity
+var Base = {},
+  n = 1 / 0;
+Base[n] = 5;
+var App = { __proto__: Base };
+if (!App.Infinity) App.Infinity = "s";
+[App.Infinity];

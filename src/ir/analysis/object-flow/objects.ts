@@ -275,7 +275,8 @@ export class AbstractObject {
   /** Whether an object that inherits from this one can find something here under `name`. */
   offers(name: string): boolean {
     const isStored = this.#properties.get(name) !== undefined || this.isFixed(name);
-    const others = this.#others.types.size > 0 || this.#others.open !== undefined;
+    const unspelled = isIndexName(name) ? [this.#others, this.elements] : [this.#others];
+    const others = unspelled.some(({ types, open }) => types.size > 0 || open !== undefined);
     return isStored || others || this.shape.inherent?.(name) !== undefined;
   }
 
@@ -304,7 +305,7 @@ export class AbstractObject {
   #isSettled(name: string): boolean {
     const certainty = this.#properties.certainty(name);
     if (!certainty || this.shape.inherent?.(name) !== undefined) return false;
-    // Where a prototype has it, it is not missing in the object either.
+    // A condition that finds the value of a prototype keeps the statement from storing one in the object itself.
     const isFound = (each: AbstractObject): boolean =>
       certainty === "present" && (each.prototypes.open !== undefined || (each !== this && each.offers(name)));
     return ![...this.chain()].some((each) => each.isFixed(name) || isFound(each));

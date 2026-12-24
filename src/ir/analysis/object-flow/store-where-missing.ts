@@ -4,10 +4,10 @@
 // `A.b` is there for all code after it, and where an earlier statement has seen to that, the store never runs.
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
-import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
+import { typeofComparison } from "../../../shared/typeof-comparison.js";
+import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
-import { topStatementOf } from "./clock.js";
-import { canBeFalsy, type Known } from "./known.js";
+import { canBeFalsy, isPrimitive, type Known, type Type } from "./known.js";
 
 export interface StoreWhereMissing {
   /** The name or the property in the condition. */
@@ -28,22 +28,19 @@ export function storeWhereMissing(statement: ts.Node): StoreWhereMissing | undef
 
 /** `!A.b` or `typeof A.b == "undefined"`. */
 function testOf(condition: ts.Expression): Pick<StoreWhereMissing, "tested" | "canRun"> | undefined {
-  if (api.isPrefixUnaryExpression(condition) && condition.operator === api.SyntaxKind.ExclamationToken)
-    return {
-      tested: skipOuterExpressions(condition.operand),
-      canRun: ({ types, open }) => open !== undefined || [...types].some(canBeFalsy),
-    };
-  if (!api.isBinaryExpression(condition) || !isEquality(condition.operatorToken.kind)) return undefined;
-  const [left, right] = [condition.left, condition.right].map(skipOuterExpressions) as [ts.Expression, ts.Expression];
-  if (!api.isTypeOfExpression(left) || !api.isStringLiteralLike(right) || right.text !== "undefined") return undefined;
+  const isNot = api.isPrefixUnaryExpression(condition) && condition.operator === api.SyntaxKind.ExclamationToken;
+  const comparison = typeofComparison(condition);
+  const isUndefined = comparison?.tag === "undefined" && !comparison.isNegated;
+  if (!isNot && !isUndefined) return undefined;
+  const isMissing = (type: Type): boolean => (isNot ? canBeFalsy(type) : type === "undefined") || isOfEngine(type);
   return {
-    tested: skipOuterExpressions(left.expression),
-    canRun: ({ types, open }) => open !== undefined || types.has("undefined"),
+    tested: skipOuterExpressions(isNot ? condition.operand : comparison!.operand),
+    canRun: ({ types, open }) => open !== undefined || [...types].some(isMissing),
   };
 }
 
-const isEquality = (kind: ts.SyntaxKind): boolean =>
-  kind === api.SyntaxKind.EqualsEqualsToken || kind === api.SyntaxKind.EqualsEqualsEqualsToken;
+/** An older engine may lack it, as polyfills expect. */
+const isOfEngine = (type: Type): boolean => (typeof type === "string" ? !isPrimitive(type) : type.isBuiltIn);
 
 /** Where the only statement of the branch stores. */
 function targetOf(branch: ts.Statement): StoreWhereMissing["target"] | undefined {
@@ -65,11 +62,4 @@ function pathOf(node: ts.Node): string | undefined {
   if (!api.isPropertyAccessExpression(node) || node.questionDotToken) return undefined;
   const above = pathOf(skipOuterExpressions(node.expression));
   return above === undefined ? undefined : `${above}.${node.name.text}`;
-}
-
-/** A statement at the top of the file declares the `var`, which holds its value or an earlier one after that. */
-export function isStoredByTopStatement(variable: ts.VariableDeclaration): boolean {
-  return (
-    isTopLevelStatementDeclaration(variable) || storeWhereMissing(topStatementOf(variable))?.target === variable.name
-  );
 }
