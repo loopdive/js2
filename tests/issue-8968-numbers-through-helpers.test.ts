@@ -98,9 +98,9 @@ const HIDDEN: Readonly<Record<string, NumberProgram>> = {
   "an arrow function answers its name": ["const name = () => 'define' + 'Property';", "return use({}[name()]);"],
   "a call passes its name": ["function get(o, k) { return o[k]; }", "return use(get({}, 'define' + 'Property'));"],
   "a conditional chooses its name": ["", "let i = 1; i += 0; return use({}[i > 0 ? 'define' + 'Property' : 'x']);"],
-  "a missing key stored its name": [
+  "a var before its value stored its name": [
     DATA,
-    "let i = 9; i += 0; X[X[i]] = 'define' + 'Property'; const k = X[X[i]]; return use({}[k]);",
+    "X[X[9]] = 'define' + 'Property'; const k = X[early]; var early = 1; return use({}[k]);",
   ],
   "a missing key finds it on a new prototype": [
     DATA,
@@ -177,9 +177,6 @@ describe("what the analysis answers", () => {
     const harmless = [module + use, body].map((text) => text.replaceAll("'define'", "'x'")) as [string, string];
     expect(mathIsDirect(harmless)).toBe(!/__pro|proto/i.test(body));
   });
-  it.each(Object.entries(REPLACED))("Math may be replaced where %s", (_name, program) => {
-    expect(mathIsDirect(program)).toBe(false);
-  });
   it.each(Object.entries(ELEMENTS))("a parameter is a number that takes %s", (_name, program) => {
     expect(provenParameters(program)).toEqual(expect.arrayContaining([expect.stringMatching(/^[av]$/)]));
   });
@@ -201,6 +198,23 @@ describe.each(BACKENDS)("numbers through helpers on %s", (backend) => {
     const module = `${DATA}function ask(v, w = ${value}) { return ${answer}; }`;
     await compare([module, "X[2] = 6; let i = 9; i += 0; return ask(X[i]) * 10 + ask(X[2]);"]);
   });
+  it.each([
+    [
+      "a switch that breaks out of a clause",
+      "function pick(k) { switch (k) { case 0: return Math.trunc(2.5); default: if (k > 5) break; return Math.trunc(k / 2); } }\nfunction show(v) { return v === undefined ? 1 : 2; }",
+      "return show(pick(9)) * 10 + show(pick(3));",
+    ],
+    [
+      "an array spread behind a number",
+      "function sum(a, b) { return a + b; }",
+      "const rest = [2]; return sum(Math.trunc(5.5), ...rest);",
+    ],
+    [
+      "an array spread behind an element",
+      `${DATA}function f(v, w) { return v * 2; }`,
+      "X[2] = 6; const rest = [2]; return f(X[2], ...rest);",
+    ],
+  ])("%s", (_name, module, body) => compare([module, body]));
   it.each(["function f(p) { p.undefined = 1; return p.undefined; }", "function f(p) { return delete p.undefined; }"])(
     "a property called undefined: %s",
     (module) => compare([module, "return f({ undefined: 3 });"]),

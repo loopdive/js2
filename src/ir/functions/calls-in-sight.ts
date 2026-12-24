@@ -61,7 +61,7 @@ function readsArguments(node: ts.Node): boolean {
   );
 }
 
-/** The arguments every call passes for `parameter`, or `undefined` where one passes none or may pass another. */
+/** The arguments every call passes for `parameter`, or `undefined` where one passes none or spreads an array. */
 export function passedArguments(
   parameter: ts.ParameterDeclaration,
   calls: CallsInSight,
@@ -70,7 +70,6 @@ export function passedArguments(
   const index = (fn as NamedFunction).parameters.indexOf(parameter);
   const passes = calls.get(fn)?.map((call) => call.arguments);
   if (!passes?.length || initializer) return undefined;
-  const isPassed = (args: readonly ts.Expression[]): boolean =>
-    index < args.length && !args.slice(0, index + 1).some(ts.isSpreadElement);
+  const isPassed = (args: readonly ts.Expression[]): boolean => index < args.length && !args.some(ts.isSpreadElement);
   return passes.every(isPassed) ? passes.map((args) => args[index]!) : undefined;
 }

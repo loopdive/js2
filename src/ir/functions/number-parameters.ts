@@ -28,15 +28,13 @@ import { forEachChild, ts } from "../../ts-api.js";
 import { everyYieldedValue, yieldsOperandOrSum } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { isBitwiseOperator, isNumericArithmeticOperator } from "../analysis/operand-admissibility.js";
-import { isAsyncFunction } from "../async/generator-selection.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { TYPED_ARRAY_CONSTRUCTORS, objectPrototypeConversion } from "../program/builtin-prototype-keys.js";
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import { numberMathCallee } from "../realm/math-method-table.js";
 import { type NamedFunction, callsInSight, passedArguments } from "./calls-in-sight.js";
-import { functionBodyAlwaysTerminates } from "./function-body-shape.js";
-import { everyReturn } from "./function-returns.js";
+import { returnedExpressions } from "./function-body-shape.js";
 import { SUMS, missingShown } from "./missing-element-uses.js";
 
 /**
@@ -155,12 +153,7 @@ export function numberParameters(
     const callee = ts.isIdentifier(call.expression) ? declarationOf(call.expression) : undefined;
     return callee !== undefined && calls.has(callee) && !resultMayBeOther(callee as NamedFunction);
   };
-  const resultMayBeOther = solved(
-    (fn: NamedFunction): boolean =>
-      isAsyncFunction(fn) ||
-      !functionBodyAlwaysTerminates(fn.body) ||
-      !everyReturn(fn.body, (value) => value !== undefined && isNumber(value)),
-  );
+  const resultMayBeOther = solved((fn: NamedFunction): boolean => returnedExpressions(fn)?.every(isNumber) !== true);
   const showsMissing = missingShown({
     solved,
     calls,

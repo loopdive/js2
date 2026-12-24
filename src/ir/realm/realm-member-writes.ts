@@ -28,7 +28,7 @@ import { isStaticElement } from "../../shared/class-syntax.js";
 import {
   exactKey,
   keyValues,
-  ONE_ELEMENT,
+  ONE_SOME_NUMBER,
   union,
   widen,
   type BuiltinKnowledge,
@@ -334,7 +334,7 @@ export function nameKeyValues(
     ...builtins,
     values: ({ text }) => read(known.values, text),
     results: ({ text }) => read(known.results, text),
-    missingElement: () => union(ONE_ELEMENT, read(known.values, MISSING_ELEMENT)),
+    elements: () => union(ONE_SOME_NUMBER, read(known.values, MISSING_ELEMENT)),
   });
   const queue = new Set<StoredName>();
   for (const [name, records] of bindings) {

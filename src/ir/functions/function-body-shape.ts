@@ -96,14 +96,15 @@ function blockLastStatementTerminates(block: ts.Block): boolean {
  *      do — reused verbatim from `thenArmTerminates`, the same helper the
  *      early-return rewrite uses) or is EMPTY, in which case it falls
  *      through to the next clause and that clause carries the obligation.
- *      The LAST clause therefore may not be empty, and a clause ending in
- *      `break` is (correctly) not terminating: `break` exits the switch,
- *      which is exactly the fall-out this analysis rejects.
+ *      The LAST clause therefore may not be empty, and no clause may hold
+ *      a `break` of this switch anywhere: it exits the switch, which is
+ *      exactly the fall-out this analysis rejects.
  */
 export function switchAllPathsTerminate(stmt: ts.SwitchStatement): boolean {
   const clauses = stmt.caseBlock.clauses;
   if (clauses.length === 0) return false; // `switch (x) {}` — pure fall-out
   if (!clauses.some((clause) => ts.isDefaultClause(clause))) return false;
+  if (clauses.some((clause) => clause.statements.some(breaksOut))) return false;
   for (let i = 0; i < clauses.length; i++) {
     const body = clauses[i]!.statements;
     if (body.length === 0) {
@@ -115,6 +116,13 @@ export function switchAllPathsTerminate(stmt: ts.SwitchStatement): boolean {
     if (!thenArmTerminates(body[body.length - 1]!)) return false;
   }
   return true;
+}
+
+/** (#8968) A `break` in `node` leaves the switch around it. One with a label leaves a statement that is no tail switch. */
+function breaksOut(node: ts.Node): boolean {
+  if (ts.isBreakStatement(node)) return node.label === undefined;
+  if (ts.isSwitchStatement(node) || ts.isIterationStatement(node, false)) return false;
+  return !ts.isFunctionLike(node) && !ts.isClassLike(node) && ts.forEachChild(node, breaksOut) === true;
 }
 
 /**

@@ -39,7 +39,7 @@ small helper functions bring, counted by compiling all of them:
 | Step | Where |
 |---|---|
 | the evaluator bounds a `Math` call, a call of the program's functions (what they return), a conditional, and a parameter (what every call passes) | `keyValues` in `src/ir/objects/key-values.ts`, in the one fixpoint of `nameKeyValues` |
-| `X[k]` with a missing `k` answers what the program stored under such a key, not any value | `MISSING_ELEMENT` in `src/ir/realm/realm-member-writes.ts` |
+| `X[k]` answers a number, or what the program stored in a typed array under a key that may be missing | `MISSING_ELEMENT` in `src/ir/realm/realm-member-writes.ts` |
 | a variable called `values` or `entries` is no mention of `Object.values` | `isOwnBinding`, same file |
 | which functions have all their calls in sight becomes a module of its own, asked by both proofs | `src/ir/functions/calls-in-sight.ts`, out of `number-parameters.ts` |
 | a parameter is a number if every call passes a number, or an element of a typed array where every use applies ToNumber | `src/ir/functions/number-parameters.ts` |
@@ -84,5 +84,15 @@ A review with fresh context rejected the first version. Each finding is fixed an
 | the tests of a replaced `Math` passed for another reason | split names, each with a control row whose name is harmless |
 | two copies of the Math check, a long closure, a mode by object identity | `numberMathCallee`, `missing-element-uses.ts`, an optional argument |
 
-Rebutted: `number-consumers.ts` stays separate, since it asks about one value of the typed program; both share
+A second review of the corrected version found, each fixed with a test as well:
+
+| Finding | Fix |
+|---|---|
+| a `break` before the end of a `case` was missed, so a function that may end without a value counted as one that returns a number | `switchAllPathsTerminate` rejects any `break` of its switch |
+| `f(1.5, ...rest)` no longer compiled | a call that spreads an array passes nothing known |
+| a `var` before its value was no missing key | every read of a typed array includes what a missing key may have stored; `MAY_BE_MISSING` is gone |
+| the analysis row of the spelled writers proved nothing; `resultMayBeOther` repeated `returnedExpressions` | row removed (their answers are still compared), helper used |
+
+Rebutted: a function of 1,000 parameters takes 6 s and a sum of 600 terms as an argument overflows the stack (1,200 did
+before); no program comes near either. `number-consumers.ts` stays separate, since it asks about one value of the typed program; both share
 `isNumericReaderOperator`.

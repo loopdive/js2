@@ -10,11 +10,9 @@ import { skipOuterExpressions } from "../../shared/binding-writes.js";
 
 /** Any Number or BigInt. */
 const SOME_NUMBER = Symbol("some number");
-/** The same, or `undefined`, whose arithmetic is NaN. As a key it is a name of its own. */
-const MAY_BE_MISSING = Symbol("some number or undefined");
 /** Any string longer than the longest name asked for: concatenation only grows it, so it never becomes one. */
 const LONG_STRING = Symbol("long string");
-export type KeyValue = string | number | typeof SOME_NUMBER | typeof MAY_BE_MISSING | typeof LONG_STRING;
+export type KeyValue = string | number | typeof SOME_NUMBER | typeof LONG_STRING;
 /** The values, or `undefined` for any value. */
 export type KeyValues = ReadonlySet<KeyValue> | undefined;
 
@@ -23,7 +21,7 @@ const CAP = 64;
 /**
  * `"getOwnPropertyDescriptors".length`, the longest name a caller asks for. The names asked for also contain none of
  * the texts `undefined`, `NaN`, `function`, `class` and `[object`: so the domain may leave out the value a `var` holds before its
- * initializer runs (`undefined`, or the realm's global property of that name), whose text or sum contains one of them,
+ * initializer runs (`undefined`, or the realm's global property of that name) and the element a typed array lacks, whose text or sum contains one of them,
  * and no operator of the domain removes text. A caller that asks for a new name has to check both for it: at most this
  * long, and none of those texts in it.
  */
@@ -57,10 +55,7 @@ const COMPOUND: ReadonlyMap<ts.SyntaxKind, ts.SyntaxKind> = new Map([
   [ts.SyntaxKind.CaretEqualsToken, ts.SyntaxKind.CaretToken],
 ]);
 
-const ONE_SOME_NUMBER: KeyValues = new Set([SOME_NUMBER]);
-
-/** What a typed array answers for a number: an element, or `undefined`. */
-export const ONE_ELEMENT: KeyValues = new Set([MAY_BE_MISSING]);
+export const ONE_SOME_NUMBER: KeyValues = new Set([SOME_NUMBER]);
 
 const isText = (value: KeyValue): boolean => typeof value === "string" || value === LONG_STRING;
 
@@ -68,7 +63,7 @@ const isText = (value: KeyValue): boolean => typeof value === "string" || value 
 function plus(left: KeyValue, right: KeyValue): KeyValue | undefined {
   if (typeof left === "number" && typeof right === "number") return left + right;
   if (!isText(left) && !isText(right)) return SOME_NUMBER;
-  if ([left, right].some((value) => value === SOME_NUMBER || value === MAY_BE_MISSING)) return undefined;
+  if (left === SOME_NUMBER || right === SOME_NUMBER) return undefined;
   if (left === LONG_STRING || right === LONG_STRING) return LONG_STRING;
   return String(left) + String(right);
 }
@@ -150,8 +145,8 @@ export interface BuiltinKnowledge {
 /** What is known of the names in a key. */
 export interface NameKnowledge extends BuiltinKnowledge {
   readonly values: (name: ts.Identifier) => KeyValues;
-  /** What a typed array answers for a key that may be a number and may be missing. */
-  readonly missingElement?: () => KeyValues;
+  /** What a typed array answers for a number, or for `undefined`, which the domain leaves out of a key's values. */
+  readonly elements?: () => KeyValues;
   /** What a call of the name answers. */
   readonly results?: (callee: ts.Identifier) => KeyValues;
 }
@@ -180,7 +175,7 @@ export function keyValues(expression: ts.Expression, names?: NameKnowledge): Key
     if (!ts.isIdentifier(array) || !names?.isTypedArray?.(array)) return undefined;
     const key = values(node.argumentExpression);
     if (!key || [...key].some(isText)) return undefined;
-    return key.has(MAY_BE_MISSING) ? names.missingElement?.() : ONE_ELEMENT;
+    return names.elements?.();
   }
   if (ts.isTemplateExpression(node)) {
     let text: KeyValues = new Set([node.head.text]);

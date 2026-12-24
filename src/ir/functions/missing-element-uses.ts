@@ -47,9 +47,9 @@ export function missingShown(program: MissingElementProgram): (parameter: ts.Par
   const isConvertedArgument = (call: ts.CallExpression, argument: ts.Expression): boolean => {
     if (isMathCall(call)) return true;
     const callee = ts.isIdentifier(call.expression) ? declarationOf(call.expression) : undefined;
-    const index = call.arguments.indexOf(argument);
-    if (!callee || !calls.has(callee) || call.arguments.slice(0, index).some(ts.isSpreadElement)) return false;
-    const taker = (callee as NamedFunction).parameters[index];
+    if (!callee || !calls.has(callee)) return false;
+    const taker = (callee as NamedFunction).parameters[call.arguments.indexOf(argument)];
+    // Such a parameter has no call that spreads an array.
     return taker !== undefined && isNumberParameter(taker) && !showsMissing(taker);
   };
   return showsMissing;
