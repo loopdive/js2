@@ -31,6 +31,8 @@ import {
   dynamicAsyncIteratorAnswer,
   dynamicAsyncIteratorCall,
   dynamicAsyncIteratorOpen,
+  dynamicAsyncIteratorOrArrayLike,
+  dynamicIterationArrayLike,
   dynamicIteratorLacksMethod,
   dynamicSyncIteratorCall,
 } from "./dynamic-async-iterator-record.js";
@@ -39,6 +41,8 @@ import {
   IR_DYN_ASYNC_ITERATOR_ANSWER,
   IR_DYN_ASYNC_ITERATOR_CALL,
   IR_DYN_ASYNC_ITERATOR_OPEN,
+  IR_DYN_ASYNC_ITERATOR_OR_ARRAY_LIKE,
+  IR_DYN_ITERATION_ARRAY_LIKE,
   IR_DYN_ITERATOR_LACKS_METHOD,
   IR_DYN_SYNC_ITERATOR_CALL,
 } from "../../shared/contracts/dynamic-async-iteration-helper.js";
@@ -188,6 +192,20 @@ import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from 
 import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { drainJobs } from "./dynamic-promise-jobs.js";
+import {
+  IR_DYN_ARRAY_FROM_CREATE,
+  IR_DYN_ARRAY_FROM_DEFINE,
+  IR_DYN_ARRAY_FROM_GET,
+  IR_DYN_ARRAY_FROM_MAPS,
+  IR_DYN_ARRAY_FROM_SET_LENGTH,
+} from "../../shared/contracts/array-from-async-helper.js";
+import {
+  arrayFromCreate,
+  arrayFromDefine,
+  arrayFromGet,
+  arrayFromMaps,
+  arrayFromSetLength,
+} from "./dynamic-array-from-async.js";
 import { asyncFunction, asyncFunctionRejected, asyncFunctionStart, asyncOutcome } from "./dynamic-async-functions.js";
 import { asyncGeneratorFunction, asyncGeneratorStart } from "./dynamic-async-generator-objects.js";
 import {
@@ -312,7 +330,9 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_ITERATOR_CLOSE_THROW, dynamicIteratorCloseThrow],
   [IR_DYN_ITERATOR_DELEGATE, dynamicIteratorDelegate],
   [IR_DYN_ASYNC_ITERATOR_OPEN, dynamicAsyncIteratorOpen],
+  [IR_DYN_ASYNC_ITERATOR_OR_ARRAY_LIKE, dynamicAsyncIteratorOrArrayLike],
   [IR_DYN_ASYNC_ITERATION, dynamicAsyncIteration],
+  [IR_DYN_ITERATION_ARRAY_LIKE, dynamicIterationArrayLike],
   [IR_DYN_ASYNC_ITERATOR_CALL, dynamicAsyncIteratorCall],
   [IR_DYN_ASYNC_ITERATOR_ANSWER, dynamicAsyncIteratorAnswer],
   [IR_DYN_SYNC_ITERATOR_CALL, dynamicSyncIteratorCall],
@@ -325,6 +345,11 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
   [IR_DYN_ASYNC_FUNCTION, asyncFunction],
   [IR_DYN_ASYNC_START, asyncFunctionStart],
+  [IR_DYN_ARRAY_FROM_MAPS, arrayFromMaps],
+  [IR_DYN_ARRAY_FROM_CREATE, arrayFromCreate],
+  [IR_DYN_ARRAY_FROM_GET, arrayFromGet],
+  [IR_DYN_ARRAY_FROM_DEFINE, arrayFromDefine],
+  [IR_DYN_ARRAY_FROM_SET_LENGTH, arrayFromSetLength],
   [IR_DYN_ASYNC_REJECTED, asyncFunctionRejected],
   [IR_DYN_ASYNC_GENERATOR_START, asyncGeneratorStart],
   [IR_DYN_ASYNC_GENERATOR_FUNCTION, asyncGeneratorFunction],

@@ -328,11 +328,14 @@ export function chainBuilders(
     if (resultType === BOOLEAN) return booleanConst(false, result);
     return resultType.kind === "val" && resultType.val.kind === "f64" ? numberConst(0, result) : i32Const(0, result);
   };
-  /** (#8039) {@link abort}, its unread answer of `resultType` into `result`. */
+  /**
+   * (#8039) {@link abort}, its unread answer of `resultType` into `result`. (#8415) A scalar one leaves the abort's own
+   * answer unread, as a carrier: a generator's frame cannot hold the text.
+   */
   const abortAs = (instr: IrInstr, reason: string, result: IrValueId, resultType: IrType): IrInstr[] => {
     if (resultType.kind === "string") return abortText(instr, reason, result);
     if (resultType.kind !== "val" || resultType.val.kind === "externref") return abort(instr, reason, result);
-    return [...abortText(instr, reason, fresh()), unreadAnswer(instr, result, resultType)];
+    return [...abort(instr, reason, fresh()), unreadAnswer(instr, result, resultType)];
   };
   /**
    * (#8039) The abort of an operation whose site does not answer a proxy: a site answers one only where it says so

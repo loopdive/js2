@@ -2029,8 +2029,9 @@ function producerPolicyOptions(options: Pick<AstToIrOptions, "stringNumericCoerc
 }
 
 /**
- * The entry of a function that answers the object over its frame, from its parameters' binding on. (#8124) A class method receives its function object; a
- * declaration reads its module home.
+ * The entry of a function that answers the object over its frame, from its parameters' binding on. (#8124) A class
+ * method receives its function object; a generator declaration reads its module home. (#8330) An async one needs none:
+ * its coroutine starts from no function object, and its body reads its own name as any other binding.
  */
 function lowerFrameFunction(
   fn: ts.Node,
@@ -2041,7 +2042,11 @@ function lowerFrameFunction(
   cx: LowerCtx,
 ): void {
   generatorClosures.bindFrameEntry(fn, cx.builder, bindEntry);
-  const self = functionObject ?? lowerResolvedModuleBindingRead(cx.funcName, generatorHome(home, cx.funcName), cx);
+  const self =
+    functionObject ??
+    (isAsyncFunction(fn)
+      ? cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)
+      : lowerResolvedModuleBindingRead(cx.funcName, generatorHome(home, cx.funcName), cx));
   lowerGeneratorClosureStart((body) => lowerStatementList(statements, body), undefined, self, cx, frameKindOf(fn));
 }
 
@@ -2077,7 +2082,14 @@ export function lowerFunctionAstToIr(
 
   // #1370 Phase B: only a function or a method can be a generator.
   const isGenerator = (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) && !!fn.asteriskToken;
-  const answersFrame = isGenerator || isClassFrameMethod(fn);
+  // (#8330) An async declaration whose contract answers its promise object (the native lane) is a coroutine: its
+  // entry binds, and its body is its body unit's, as a generator's.
+  const isCoroutine =
+    ts.isFunctionDeclaration(fn) &&
+    isAsyncFunction(fn) &&
+    options.lowersGeneratorFunctions === true &&
+    options.returnTypeOverride?.kind === "dynamic";
+  const answersFrame = isGenerator || isCoroutine || isClassFrameMethod(fn);
 
   const isCtor = options.constructorInitClassShape !== undefined; // the `_init` ABI
   const preparedLane = functionObjects.onPreparedDynamicLane(options.resolver); // (#7840) a plain-body constructor
@@ -2100,7 +2112,7 @@ export function lowerFunctionAstToIr(
   // `unwrapPromiseType`); the #1796 call-site consumption contract owns the
   // Promise wrap for thenable consumers. Async METHODS are out of C-1 scope
   // (the selector never claims them), so the declaration-only check is safe.
-  const isAsync = ts.isFunctionDeclaration(fn) && isAsyncFunction(fn);
+  const isAsync = ts.isFunctionDeclaration(fn) && isAsyncFunction(fn) && !answersFrame;
   const declaredReturnTypeNode =
     ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn) || ts.isGetAccessorDeclaration(fn)
       ? effectiveIrReturnTypeNode(fn)
@@ -2304,7 +2316,7 @@ export function lowerFunctionAstToIr(
   const { i32Slots, emptyArrayInference } = planI32ArrayElements(
     fn,
     mutatedLets,
-    isGenerator,
+    answersFrame,
     options.oracle ?? (options.checker ? checkerOracleOf(options.checker) : undefined),
   );
   const cx: LowerCtx = {

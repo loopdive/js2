@@ -194,6 +194,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array%",
       // (#8083) Array.from and Array.of, in §23.1.2 order
       "%Array.from%",
+      "%Array.fromAsync%",
       "%Array.isArray%",
       "%Array.of%",
       // (#8512) Array.prototype.at, shift and unshift

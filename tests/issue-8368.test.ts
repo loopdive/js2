@@ -25,6 +25,13 @@ print(f instanceof Function); print(f instanceof A); print((function () {}) inst
 );
 
 agrees(
+  "a declaration has it too, bound or not, and a constructor's parent is held",
+  `async function f(a = 1) { return a; } var P = Object.getPrototypeOf(async () => 1);
+print(Object.getPrototypeOf(f) === P); print(Object.prototype.toString.call(f)); print(Object.getPrototypeOf(f.bind(null)) === P);
+print(Object.getPrototypeOf(f).constructor.name); print(f instanceof f.constructor); f().then(print);`,
+);
+
+agrees(
   "@@toStringTag read by its symbol",
   `var f = async function () {}; print(f[Symbol.toStringTag]); var g = async () => 1; print(g[Symbol.toStringTag]);`,
 );
