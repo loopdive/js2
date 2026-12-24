@@ -99,10 +99,11 @@ export class ProgramFlow implements Machine {
 
   objectAt(at: ts.Node | string, role: string, shape: Shape): AbstractObject {
     const site = this.#site(at);
+    const context = typeof at === "string" ? undefined : this.contexts.at(at);
     if (!this.#objects.has(site)) this.#objects.set(site, new Map());
     const roles = this.#objects.get(site)!;
     if (!roles.has(role))
-      roles.set(role, new AbstractObject({ at, site, isOnlyOne: this.#onlyOne(at, role) }, shape, this));
+      roles.set(role, new AbstractObject({ at, site, context, isOnlyOne: this.#onlyOne(at, role) }, shape, this));
     const object = roles.get(role)!;
     object.born = Math.min(object.born, this.clock.now);
     if (shape.prototype)

@@ -7,7 +7,6 @@ import { importCallHelper } from "../../shared/contracts/dynamic-import-helper.j
 import { moduleTypeOf } from "../../shared/contracts/typed-module.js";
 import { type DynamicImports, isImportCall } from "../modules/dynamic-imports.js";
 import { type ImportCallPlan, liftDynamicImport } from "../modules/import-call-lowering.js";
-import type { SealedSites } from "../classes/sealed-instances.js";
 import type { SealedProgram } from "../classes/sealed-program.js";
 import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import {
@@ -158,14 +157,15 @@ type LoweredSourceUnit = {
 
 /** (#8948) What the lowering asks in a program with sealed constructors. */
 function sealedResolver(
-  sealedSites: SealedSites,
+  { sites: sealedSites, bodiesOf: sealedBodiesOf, changesType }: SealedProgram,
   closureCodeStrictness: CodeStrictness,
   { localNeedsDynamicCarrier }: Pick<IrFromAstResolver, "localNeedsDynamicCarrier">,
 ): Partial<IrFromAstResolver> {
   return {
     sealedSites,
+    sealedBodiesOf,
     closureCodeStrictness,
-    localNeedsDynamicCarrier: (local) => localNeedsDynamicCarrier?.(local) === true || sealedSites.changesType(local),
+    localNeedsDynamicCarrier: (local) => localNeedsDynamicCarrier?.(local) === true || changesType(local),
   };
 }
 
@@ -382,7 +382,7 @@ function lowerUnitOnce(
     },
     ...family?.resolver,
     ...dynamicContracts.resolver,
-    ...(sealed && sealedResolver(sealed.sites, codeStrictness, dynamicContracts.resolver)),
+    ...(sealed && sealedResolver(sealed, codeStrictness, dynamicContracts.resolver)),
     endsStartup: () => source === startupSourcesOf(lowering).at(-1),
     // A source that awaits is a module, also without an import or export: a Script that does is refused.
     errorEndsStartup: () =>

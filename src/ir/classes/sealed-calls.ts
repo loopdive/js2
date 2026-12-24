@@ -6,6 +6,7 @@
  * with the dynamic contract of every other one, which takes the values out of their dynamic form and calls the body.
  */
 import type { ts } from "../../ts-api.js";
+import type { IrFunctionIdentity } from "../../shared/contracts/ir-identity.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
 import type { IrValueId } from "../core/nodes.js";
@@ -14,8 +15,11 @@ import type { IrFuncRef } from "../core/value-references.js";
 import { hasTailCall, isReturnedCall } from "../functions/function-returns.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { functionAround } from "./general-uses.js";
-import type { SealedCall, SealedCallable, SealedFunction, SealedTarget } from "./sealed-callables.js";
-import type { SealedConstructor } from "./sealed-facts.js";
+import type { SealedCallable } from "./sealed-callables.js";
+import type { SealedConstructor } from "./sealed-constructors.js";
+import type { SealedFacts } from "./sealed-facts.js";
+import type { SealedCall, SealedTarget } from "./sealed-invocations.js";
+import type { Access } from "./sealed-places.js";
 import type { ReferenceStorage, SealedShapes, SlotStorage } from "./sealed-shapes.js";
 import { fromContent, intoContent, isInstance } from "./sealed-values.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
@@ -40,97 +44,128 @@ export const resultTypesOf = ({ result }: SealedSignature): readonly IrType[] =>
 const givenBy = (builder: IrFunctionBuilder, { result }: SealedSignature, content: IrValueId | null): IrValueId =>
   result ? fromContent(builder, content!, result) : builder.emitDynUndefined(JS_TAG_IDS.Undefined);
 
-/** What the call site's lowering supplies, in the order in which the call needs it. */
-export interface SealedCallSource {
-  receiver(): IrValueId;
-  /** The [[Get]] of the method on a receiver that has none, which throws. */
-  readMethod(receiver: IrValueId): void;
-  argument(source: ts.Expression): IrValueId;
-  /** Throws what a call of undefined does. */
-  throwNotCallable(): IrValueId;
+/** A function that direct calls run, as the compiled code has it. */
+export interface SealedBody {
+  readonly callable: SealedCallable;
+  readonly signature: SealedSignature;
+  readonly identity: IrFunctionIdentity;
 }
 
-export interface SealedCallSites {
-  /** The types of `fn`'s body, where it has one of its own. */
-  signatureOf(fn: ts.Node): SealedSignature | undefined;
-  /** The call's result, where the function it runs is known. */
-  lower(call: ts.CallExpression, builder: IrFunctionBuilder, source: SealedCallSource): IrValueId | undefined;
-}
+export type SealedBodies = ReadonlyMap<SealedCallable, SealedBody>;
 
-export function sealedCallSites(
-  calls: ReadonlyMap<ts.CallExpression, SealedCall>,
-  { of, storageOf }: SealedShapes,
-  targetOf: (fn: SealedFunction) => IrFuncRef,
+/** The body of each function that a direct call or `new` of the program runs. */
+export function sealedBodies(
+  facts: SealedFacts,
+  { storageOf }: SealedShapes,
+  identityOf: (callable: SealedCallable) => IrFunctionIdentity,
   isStrict: (code: ts.FunctionLikeDeclaration) => boolean,
-): SealedCallSites {
+): SealedBodies {
   const passed = (type: FieldType): SlotStorage => {
     const storage = storageOf(type);
     return storage.kind === "dynamic" ? DYNAMIC : storage;
   };
   // §15.10: strict code gives up its frame for a call it returns. A result that changed its form would need the frame.
-  const kept = new Set<SealedCallable>();
-  for (const [call, { targets }] of calls) {
-    const isTail = isReturnedCall(call) && isStrictAround(call, isStrict);
-    for (const { callable } of targets)
-      if (isTail || hasTailCall(callable.fn, isStrict(callable.fn))) kept.add(callable);
-  }
-  const signatures = new Map<ts.Node, SealedSignature>();
-  for (const { targets } of calls.values())
-    for (const { callable } of targets) {
-      const { fn, self, parameters, result } = callable;
-      signatures.set(fn, {
-        self: self && passed(self),
-        parameters: parameters.map(passed),
-        result: kept.has(callable) ? DYNAMIC : result && passed(result),
-      });
-    }
-  const isOneOf = (builder: IrFunctionBuilder, value: IrValueId, makers: readonly SealedConstructor[]): IrValueId => {
-    const [first, ...others] = makers.map((maker) => () => isInstance(builder, value, of.get(maker)!.shape));
-    return others.reduce(
-      (found, test) => builder.emitIfElseValue(found, () => found, test, builder.typeOf(found)),
-      first!(),
-    );
+  const kept = new Set([...facts.bodies.keys()].filter(({ fn }) => hasTailCall(fn, isStrict(fn))));
+  for (const { calls } of new Set([facts, ...facts.bodies.values()]))
+    for (const [call, { targets }] of calls)
+      if (isReturnedCall(call) && isStrictAround(call, isStrict))
+        for (const { callable } of targets) kept.add(callable);
+  const bodyOf = (callable: SealedCallable): SealedBody => {
+    const { self, parameters, result } = callable;
+    const signature = {
+      self: self && passed(self),
+      parameters: parameters.map(passed),
+      result: kept.has(callable) ? DYNAMIC : result && passed(result),
+    };
+    return { callable, signature, identity: identityOf(callable) };
   };
-  return {
-    signatureOf: (fn) => signatures.get(fn),
-    lower(call, builder, source) {
-      const known = calls.get(call);
-      if (!known) return undefined;
-      const receiver = source.receiver();
-      if (known.mayBeNullish) {
-        const cond = emitNullishTest(builder, receiver);
-        builder.emitIfStmt({
-          cond,
-          then: builder.collectBodyInstrs(() => source.readMethod(receiver)),
-          else: [],
-        });
-      }
-      const given = call.arguments.map(source.argument);
-      const run = ({ callable }: SealedTarget): IrValueId => {
-        const signature = signatures.get(callable.fn)!;
-        const args = signature.parameters.map((storage, index) =>
-          intoContent(builder, given[index] ?? builder.emitDynUndefined(JS_TAG_IDS.Undefined), storage),
-        );
-        if (signature.self) args.unshift(intoContent(builder, receiver, signature.self));
-        return givenBy(builder, signature, callBody(builder, targetOf(callable.fn), args, signature));
-      };
-      const [first, ...others] = known.targets;
-      if (others.length === 0 && !known.mayLackMethod) return run(first!);
-      const result = commonStorage(known.targets.map(({ callable }) => signatures.get(callable.fn)!.result));
-      const from = (index: number): IrValueId => {
-        const target = known.targets[index];
-        if (!target) return intoContent(builder, source.throwNotCallable(), result);
-        const own = () => intoContent(builder, run(target), result);
-        if (index === others.length && !known.mayLackMethod) return own();
-        return builder.emitIfElseValue(
-          isOneOf(builder, receiver, target.receivers),
-          own,
-          () => from(index + 1),
-          result.type,
-        );
-      };
-      return fromContent(builder, from(0), result);
-    },
+  return new Map([...facts.bodies.keys()].map((callable) => [callable, bodyOf(callable)]));
+}
+
+/** Calls the body with a site's values. An argument that the call lacks is undefined, and one too many is dropped. */
+export function runBody(
+  builder: IrFunctionBuilder,
+  { signature, identity }: SealedBody,
+  self: IrValueId | undefined,
+  given: readonly IrValueId[],
+): IrValueId {
+  const args = signature.parameters.map((storage, index) =>
+    intoContent(builder, given[index] ?? builder.emitDynUndefined(JS_TAG_IDS.Undefined), storage),
+  );
+  if (signature.self) args.unshift(intoContent(builder, self!, signature.self));
+  return givenBy(builder, signature, callBody(builder, irUnitFuncRef(identity), args, signature));
+}
+
+/** What the call site's lowering supplies. */
+export interface SealedCallSource {
+  /** The dynamic value of an expression. */
+  value(source: ts.Expression): IrValueId;
+  /** The [[Get]] of the method on a receiver that has none, which throws. */
+  readMethod(access: Access, receiver: IrValueId): void;
+  /** Throws what a call of undefined does. */
+  throwNotCallable(): IrValueId;
+}
+
+/** Lowers a call whose function is known, or gives undefined where it is not. */
+export type SealedCallLowering = (
+  call: ts.CallExpression,
+  builder: IrFunctionBuilder,
+  source: SealedCallSource,
+) => IrValueId | undefined;
+
+/** The inputs of a body, which its code can hand on as its `arguments`. */
+const ownArguments = new WeakMap<IrFunctionBuilder, readonly IrValueId[]>();
+
+/** Whether the value is an instance of one of the constructors. */
+export function isOneOf(
+  builder: IrFunctionBuilder,
+  value: IrValueId,
+  makers: readonly SealedConstructor[],
+  { of }: SealedShapes,
+): IrValueId {
+  const [first, ...others] = makers.map((maker) => () => isInstance(builder, value, of.get(maker)!.shape));
+  return others.reduce(
+    (found, test) => builder.emitIfElseValue(found, () => found, test, builder.typeOf(found)),
+    first!(),
+  );
+}
+
+export function sealedCallLowering(
+  calls: ReadonlyMap<ts.CallExpression, SealedCall>,
+  shapes: SealedShapes,
+  bodies: SealedBodies,
+): SealedCallLowering {
+  return (call, builder, source) => {
+    const known = calls.get(call);
+    // Only a body has its arguments at hand, and not the code of the function object, which runs for other calls.
+    const own = ownArguments.get(builder);
+    if (!known || (known.args === "own" && !own)) return undefined;
+    const { access } = known;
+    const receiver = access && source.value(access.expression);
+    if (known.mayBeNullish) {
+      const cond = emitNullishTest(builder, receiver!);
+      const then = builder.collectBodyInstrs(() => source.readMethod(access!, receiver!));
+      builder.emitIfStmt({ cond, then, else: [] });
+    }
+    const self = known.self && known.self === access?.expression ? receiver : known.self && source.value(known.self);
+    const given = known.args === "own" ? own! : known.args.map(source.value);
+    const run = ({ callable }: SealedTarget): IrValueId => runBody(builder, bodies.get(callable)!, self, given);
+    const [first, ...others] = known.targets;
+    if (others.length === 0 && !known.mayLackMethod) return run(first!);
+    const result = commonStorage(known.targets.map(({ callable }) => bodies.get(callable)!.signature.result));
+    const from = (index: number): IrValueId => {
+      const target = known.targets[index];
+      if (!target) return intoContent(builder, source.throwNotCallable(), result);
+      const ofTarget = () => intoContent(builder, run(target), result);
+      if (index === others.length && !known.mayLackMethod) return ofTarget();
+      return builder.emitIfElseValue(
+        isOneOf(builder, receiver!, target.receivers, shapes),
+        ofTarget,
+        () => from(index + 1),
+        result.type,
+      );
+    };
+    return fromContent(builder, from(0), result);
   };
 }
 
@@ -172,7 +207,10 @@ export function callFromEntry(
   return intoContent(builder, value, DYNAMIC);
 }
 
-/** Binds the body's inputs as the values its code reads, and makes its returns give the result's type. */
+/**
+ * Binds the body's inputs as the values its code reads, and makes its returns give the result's type. The parameters
+ * can be more than the function names: the others are those it hands on.
+ */
 export function enterSealedBody(
   builder: IrFunctionBuilder,
   signature: SealedSignature,
@@ -181,5 +219,7 @@ export function enterSealedBody(
   const values = inputsOf(signature).map((storage, index) => fromContent(builder, inputs[index]!, storage));
   const { result } = signature;
   builder.convertReturns((value) => (result && value !== null ? intoContent(builder, value, result) : null));
-  return signature.self ? { self: values[0], parameters: values.slice(1) } : { self: undefined, parameters: values };
+  const [self, parameters] = signature.self ? [values[0], values.slice(1)] : [undefined, values];
+  ownArguments.set(builder, parameters);
+  return { self, parameters };
 }

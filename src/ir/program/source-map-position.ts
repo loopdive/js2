@@ -8,7 +8,7 @@ import type {
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { ProgramAbiDerivedUnitRecord } from "./abi.js";
 import type { SourcePos } from "../../wasm/model/instructions.js";
-import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
+import { createDerivedIrUnitId, isLiftedBodyRole } from "../../shared/contracts/identity-values.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 
 export interface IrSourceMapPositionInput {
@@ -336,7 +336,7 @@ function captureGrants(
     const donorId = id(row.donorUnitId);
     const target = derived.get(unitId);
     const donor = units.get(donorId);
-    if (!target || target.role !== "lifted-closure" || !donor || !kinds.has(donor.kind) || grants.has(unitId))
+    if (!target || !isLiftedBodyRole(target.role) || !donor || !kinds.has(donor.kind) || grants.has(unitId))
       invalid("derived donor grant identity/role mismatch");
     if (
       target.sourceId !== donor.sourceId ||

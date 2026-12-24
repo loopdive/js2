@@ -57,11 +57,6 @@ describe("#8948 uses that keep a constructor from having a struct", { timeout: 1
     ["another object as its result", "function N(x) { this.x = x; if (x === 1) return { x: 9 }; }", "new N(1).x"],
     ["a primitive prototype", `${N} N.prototype = 1;`, "(new N(1) instanceof Object)"],
     ["an instance as a prototype", `${N} function M() {} var seven = new N(7); M.prototype = seven;`, "new M().x"],
-    [
-      "one function for several constructors",
-      "function make() { return function N(x) { this.x = x; }; } var N = make(), O = make();",
-      "[new N(1).x, new O('s').x]",
-    ],
   ])("makes no structs of a constructor with %s", async (what, declaration, value) => {
     await check(
       `${POINT}${declaration} function test() { var n = new N(3), p = new P(1, 2); return n.x + " " + ${value} + p.who() + p.x; }`,

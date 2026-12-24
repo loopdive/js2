@@ -15,8 +15,10 @@ import type { IrGlobalRef } from "../core/value-references.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
-import type { SealedCallSites } from "./sealed-calls.js";
-import type { SealedAccess, SealedConstructor, SealedFacts } from "./sealed-facts.js";
+import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
+import { runBody, type SealedBodies, type SealedCallLowering, sealedCallLowering } from "./sealed-calls.js";
+import type { SealedConstructor } from "./sealed-constructors.js";
+import type { SealedAccess, SealedView } from "./sealed-facts.js";
 import { localStorage } from "./sealed-locals.js";
 import {
   boxed,
@@ -68,31 +70,72 @@ export interface SealedHomes {
   inherited(maker: SealedConstructor, key: string): IrGlobalRef | undefined;
 }
 
-/** The value `home` keeps, which the first use reads. */
-function kept(builder: IrFunctionBuilder, home: IrGlobalRef, read: () => IrValueId): IrValueId {
+/** The value `home` keeps, which the first use makes. Until then the global is null or undefined. */
+function kept(
+  builder: IrFunctionBuilder,
+  home: IrGlobalRef,
+  make: () => IrValueId,
+  isThere: (value: IrValueId) => IrValueId = (value) =>
+    builder.emitDynEq(value, builder.emitDynUndefined(), { loose: true, negate: true }),
+): IrValueId {
   const value = builder.emitGlobalGet(home, irDynamic());
-  // Until the module's top-level code starts, the global is null, and then undefined.
-  const isEmpty = builder.emitDynEq(value, builder.emitDynUndefined(), { loose: true, negate: false });
-  const readOnce = () => {
-    const first = read();
+  const makeOnce = () => {
+    const first = make();
     builder.emitGlobalSet(home, first);
     return first;
   };
-  return builder.emitIfElseValue(isEmpty, readOnce, () => value, irDynamic());
+  return builder.emitIfElseValue(isThere(value), () => value, makeOnce, irDynamic());
 }
 
-/** What `new F(…)` needs: F's shape and, where F has one `prototype` for good, its global. */
+/**
+ * What `new F(…)` needs: F's shape and, where F has one `prototype` for good, its global. Where instances start with
+ * values of the prototype, the global holds an instance that none of the program's code gets, for the others to copy:
+ * a sealed layout has no field whose value on the prototype changes after the first instance (`sealed-layouts.ts`).
+ */
 export interface SealedConstructionSite extends SealedShape {
   readonly prototypeHome?: IrGlobalRef;
+  /** Runs F's code on the instance, where a direct call can. */
+  readonly run?: (builder: IrFunctionBuilder, instance: IrValueId, given: readonly IrValueId[]) => IrValueId;
+  /** With `run`: whether F itself is needed only for its `prototype`. */
+  readonly isSteady: boolean;
+  readonly mayReturnInstance: boolean;
 }
+
+/** What `new` gives: `instance`, unless the constructor's `result` is another one. */
+export const constructedBy = (
+  builder: IrFunctionBuilder,
+  { shape, mayReturnInstance }: SealedConstructionSite,
+  instance: IrValueId,
+  result: IrValueId,
+): IrValueId =>
+  mayReturnInstance
+    ? builder.emitIfElseValue(
+        isInstance(builder, result, shape),
+        () => result,
+        () => instance,
+        irDynamic(),
+      )
+    : instance;
 
 /** `new F(…)`: the instance before the constructor's body runs on it. `readPrototype` is the [[Get]] of F.prototype. */
 export function allocateSealedInstance(
   builder: IrFunctionBuilder,
-  { shape, slots, prototypeHome }: SealedConstructionSite,
+  site: SealedConstructionSite,
   readPrototype: () => IrValueId,
 ): IrValueId {
-  const prototype = prototypeHome ? kept(builder, prototypeHome, readPrototype) : readPrototype();
+  const { shape, slots, prototypeHome } = site;
+  if (!prototypeHome) return firstInstance(builder, site, readPrototype());
+  if (![...slots.values()].some(({ field }) => field.isInherited))
+    return firstInstance(builder, site, kept(builder, prototypeHome, readPrototype));
+  const make = () => firstInstance(builder, site, readPrototype());
+  const isThere = (value: IrValueId) => builder.emitClassInstanceOf(value, shape);
+  const model = instanceOf(builder, kept(builder, prototypeHome, make, isThere), shape);
+  const contents = shape.fields.map(({ name, type }) => builder.emitClassGet(model, name, type));
+  return builder.emitBox(builder.emitClassNew(shape, contents), irDynamic());
+}
+
+/** An instance with what it finds on `prototype`. */
+function firstInstance(builder: IrFunctionBuilder, { shape, slots }: SealedShape, prototype: IrValueId): IrValueId {
   const inherited = (key: string) => builder.emitDynMemberGet(prototype, namedKey(builder, key));
   const contents = [...slots.values()].map((slot) => initialContent(builder, slot, inherited));
   return builder.emitBox(
@@ -255,11 +298,12 @@ const prototypeSlot = (builder: IrFunctionBuilder, value: IrValueId, header: IrC
 
 /** What the lowering of one source asks about its sites. */
 export interface SealedSites {
-  readonly calls: SealedCallSites;
+  readonly call: SealedCallLowering;
+  readonly addend: SealedAddendLowering;
   member(access: ts.Node): SealedMember | undefined;
   /** The primitive type that every value of `expr` has by the facts, also where the checker says `any`. */
   primitiveOf(expr: ts.Expression): Primitive | undefined;
-  constantOf: SealedFacts["constantOf"];
+  constantOf: SealedView["constantOf"];
   /** Whether every value of `expr` is an int32, and none is -0. */
   isInt32(expr: ts.Expression): boolean;
   /** Whether the local starts with a value of one proven type and later gets another, so only the dynamic value fits. */
@@ -288,14 +332,15 @@ const primitiveOf = ({ kind, nullable }: FieldType): Primitive | undefined => {
 };
 
 export function sealedSites(
-  facts: SealedFacts,
+  facts: SealedView,
   shapes: SealedShapes,
   homes: SealedHomes,
-  calls: SealedCallSites,
+  bodies: SealedBodies,
 ): SealedSites {
   const { accesses, constructions } = facts;
   return {
-    calls,
+    call: sealedCallLowering(facts.calls, shapes, bodies),
+    addend: sealedAddendLowering(facts.addends, shapes, bodies),
     member(node) {
       const access = accesses.get(node);
       return access && new SealedMember(access, shapes, homes);
@@ -312,8 +357,14 @@ export function sealedSites(
     },
     localStorage: (local) => localStorage(local, facts, shapes),
     construction(node) {
-      const maker = constructions.get(node);
-      return maker && { ...shapes.of.get(maker)!, prototypeHome: homes.prototype(maker) };
+      const known = constructions.get(node);
+      if (!known) return undefined;
+      const { maker, callable, isSteady, mayReturnInstance } = known;
+      const body = callable && bodies.get(callable)!;
+      const run: SealedConstructionSite["run"] =
+        body && ((builder, instance, given) => runBody(builder, body, instance, given));
+      const prototypeHome = homes.prototype(maker);
+      return { ...shapes.of.get(maker)!, prototypeHome, run, isSteady, mayReturnInstance };
     },
     isInstanceOf(builder, value, target, readPrototype) {
       const { header } = shapes;

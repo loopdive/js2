@@ -16,11 +16,15 @@ import { indexSource, isBinding, isFunction, type Solved } from "./source-index.
 
 export interface KnownTypes {
   readonly flow: ProgramFlow;
+  /** What an expression, a name or a function has over all contexts; inside `flow.contexts.within`, in that one. */
   expression(node: ts.Expression): Known;
-  /** What a name is bound to, or what a function returns. */
   declared(node: Solved): Known;
   /** The initializer that gives the variable the only value it ever gets. A read before it finds undefined. */
   onlyValue(name: ts.Identifier): ts.Expression | undefined;
+  /** What the file declares the name with. */
+  declarationOf(name: ts.Identifier): ts.Declaration | undefined;
+  /** Whether there is one binding of the declaration, which all code of the file can reach. */
+  isAtTop(declaration: ts.Declaration): boolean;
 }
 
 export interface Assumptions {
@@ -100,7 +104,7 @@ export function knownTypesWhile(
   }
   return {
     flow,
-    expression: (node) => evaluation.valueOf(node),
+    expression: (node) => evaluation.valueHere(node),
     declared: (node) => {
       const declared = (): Known | undefined => {
         if (isFunction(node)) return flow.functions.isReached(node) ? flow.functions.resultOf(node) : undefined;
@@ -108,6 +112,11 @@ export function knownTypesWhile(
       };
       return join(...flow.contexts.each(node, declared).map((known) => known ?? NONE));
     },
+    declarationOf(name) {
+      const symbol = evaluation.symbolOf(name);
+      return symbol && evaluation.isOwn(symbol) ? symbol.valueDeclaration : undefined;
+    },
+    isAtTop: index.isAtTop,
     onlyValue(name) {
       const symbol = identifierValueSymbol(checker, name);
       const declaration = symbol?.valueDeclaration;

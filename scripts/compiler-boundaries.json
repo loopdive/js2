@@ -2703,6 +2703,38 @@
       "nextBoundary": "The typed bodies and entries of sealed programs (#9045); moves with sealed-instances.ts."
     },
     {
+      "path": "src/ir/classes/sealed-addends.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9117",
+      "nextBoundary": "Instances as operands of `+` (#9117); moves with sealed-calls.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-constructors.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9117",
+      "nextBoundary": "The constructors with structs, by function object, and what they keep (#9117); moves with sealed-facts.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-invocations.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9117",
+      "nextBoundary": "The forms of a call that runs one known function (#9117); moves with sealed-facts.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-places.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9117",
+      "nextBoundary": "Which nodes of a source or a body the sealed facts are asked for (#9117); moves with sealed-facts.ts."
+    },
+    {
       "path": "src/ir/classes/sealed-locals.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13777,6 +13809,14 @@
       "destination": "frontend-ts",
       "owner": "8944",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/steady.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9117",
+      "nextBoundary": "Object flow over the source, before lowering (#9117); moves with program-source.ts under frontend/ts."
     },
     {
       "path": "src/ir/analysis/object-flow/statements.ts",

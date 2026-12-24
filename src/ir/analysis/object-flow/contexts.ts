@@ -86,8 +86,9 @@ export class Contexts {
     return true;
   }
 
-  /** What `get` gives for `node` in each context it can run in. */
+  /** What `get` gives for `node` in each context it can run in: within one that has it, only there. */
   each<T>(node: ts.Node, get: () => T): T[] {
+    if (this.at(node) || (this.#current && this.#current.fn === node)) return [get()];
     const contexts: (Context | undefined)[] = [undefined];
     if (this.#ofFunction.size > 0)
       for (let outer = node; outer; outer = outer.parent)

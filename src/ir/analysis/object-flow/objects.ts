@@ -3,6 +3,7 @@
 // (#8869) The objects a file creates, one for each place that creates them, and what is stored in their properties.
 import type ts from "typescript";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
+import type { Context } from "./contexts.js";
 import { bothFields, type Fields, type Start } from "./constructor-fields.js";
 import { join, type Known, NONE, objectsOf, type Open, openPart, type Type, UNDEFINED } from "./known.js";
 
@@ -108,6 +109,8 @@ export interface Origin {
   readonly at: ts.Node | string;
   /** The same, told apart by context. */
   readonly site: object | string;
+  /** The call of start-up code that the creating code belongs to, where it is told apart by it. */
+  readonly context?: Context;
   /** The code that creates it runs once. */
   isOnlyOne(): boolean;
 }

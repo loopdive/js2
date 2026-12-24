@@ -228,6 +228,7 @@ import { evaluateConstantCondition } from "../shared/constant-condition.js";
 import type { IrClassInstanceInitializer } from "./classes/class-instance-initializers.js";
 import { liftFunction } from "./functions/lifted-helper-function.js";
 import type { SealedFunction } from "./classes/sealed-callables.js";
+import type { SealedProgram } from "./classes/sealed-program.js";
 import {
   callFromEntry,
   enterSealedBody,
@@ -1334,6 +1335,7 @@ export interface IrFromAstResolver
   /** (#7773, #7713) The primordial `Symbol` the program cannot replace (`source-program-facts.ts`). */
   isolatedSymbolBinding?(identifier: ts.Identifier): boolean;
   readonly sealedSites?: SealedSites; // (#8948) `classes/sealed-instances.ts`, where the program has sealed constructors
+  readonly sealedBodiesOf?: SealedProgram["bodiesOf"];
   heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
   holdsBigInts?(): boolean; // (#8349) the program holds the realm's BigInt family
   readonly mayBeBigInt?: MayBeBigInt; // (#8378) where it does: whether an operand may be a BigInt
@@ -7831,6 +7833,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   // (#8587) A discarded call enters here directly. It may continue a chain without a `?.` of its own (`o?.f()();`).
   const chain = lowerPreparedOptionalChain(expr, cx);
   if (chain !== undefined) return chain;
+  const sealed = functionObjects.lowerSealedCall(expr, functionObjectLoweringHost(cx));
+  if (sealed !== undefined) return sealed;
   const ownPropertyMethod = admittedOwnPropertyCallMethod(expr);
   if (ownPropertyMethod !== undefined) return lowerOwnPropertyMethodCall(expr, ownPropertyMethod, cx);
   if (cx.resolver?.preparedObjectCreateCall?.(expr) === "null") return lowerPreparedObjectCreateNull(expr, cx);
@@ -9166,6 +9170,8 @@ function lowerMethodCallWithSourcePlan(
 ): IrValueId | null {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerMethodCallWithSourcePlan(expr, cx, statementPosition));
+  const sealed = functionObjects.lowerSealedCall(expr, functionObjectLoweringHost(cx));
+  if (sealed !== undefined) return sealed;
   if (!ts.isPropertyAccessExpression(expr.expression)) {
     demoteToLegacy("method-call-unsupported", `ir/from-ast: malformed method call in ${cx.funcName}`);
   }
@@ -15494,8 +15500,10 @@ function lowerBinaryOperands(
     }
     return provenNumber(operand, lowerExpr(operand, cx, irVal({ kind: "f64" })), cx);
   };
-  const lhs = lower(expr.left, additiveProofs?.[1]);
-  const rhs = lower(expr.right, additiveProofs?.[0]);
+  const added = (operand: ts.Expression, value: IrValueId): IrValueId =>
+    cx.resolver?.sealedSites?.addend(operand, cx.builder, value) ?? value;
+  const operands = [lower(expr.left, additiveProofs?.[1]), lower(expr.right, additiveProofs?.[0])] as const;
+  const [lhs, rhs] = [added(expr.left, operands[0]), added(expr.right, operands[1])];
   const leftWrapper = primitiveWrapperConstruction(expr.left, cx) !== undefined;
   const rightWrapper = primitiveWrapperConstruction(expr.right, cx) !== undefined;
   if (!leftWrapper && !rightWrapper)
@@ -16538,16 +16546,22 @@ function lowerClosureExpressionWithSignature(
   const { types: captureFieldTypes, values: captureArgs } = captureArguments(captures, cx);
 
   // (#9045) The body that direct calls reach has its own types and is no closure's: an entry of its own calls it.
-  const sealed = cx.resolver?.sealedSites?.calls.signatureOf(expr);
+  const { shared: sealed, apart = [] } = cx.resolver?.sealedBodiesOf?.(expr) ?? {};
   // Lift body: the lifted function takes (__self: IrType.closure, ...sig.params) and reads captures via `closure.cap`.
   const lifted = owningRefusals(expr, () =>
     sealed
-      ? liftSealedBody(liftedIdentity, expr as SealedFunction, sealed, cx, exact)
+      ? liftSealedBody(liftedIdentity, expr as SealedFunction, sealed.signature, cx, exact)
       : liftClosureBody(liftedIdentity, expr, signature, captures, captureFieldTypes, cx, exact),
   );
   cx.lifted.push(lifted);
   recordSourceMapDerived(cx, liftedIdentity, expr);
-  const entry = sealed ? liftSealedEntry(liftedTarget, signature, sealed, cx, exact) : liftedTarget;
+  for (const { identity, signature: own, sites } of apart) {
+    recordLiftedUnitProvenance(identity, cx);
+    const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: sites } };
+    cx.lifted.push(owningRefusals(expr, () => liftSealedBody(identity, expr as SealedFunction, own, inner, exact)));
+    recordSourceMapDerived(cx, identity, expr);
+  }
+  const entry = sealed ? liftSealedEntry(liftedTarget, signature, sealed.signature, cx, exact) : liftedTarget;
 
   const closure = cx.builder.emitClosureNew(entry, signature, captureFieldTypes, captureArgs, {
     ...(functionObjects.onPreparedDynamicLane(cx.resolver) && { prototypeMethod: prototypeMethodCandidate(expr) }),

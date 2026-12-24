@@ -2,7 +2,12 @@
 
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
-import { allocateSealedInstance, type SealedSites } from "../classes/sealed-instances.js";
+import {
+  allocateSealedInstance,
+  constructedBy,
+  type SealedConstructionSite,
+  type SealedSites,
+} from "../classes/sealed-instances.js";
 import {
   isNativeNumberDecimalFormatMethod,
   NATIVE_REALM_CATALOG,
@@ -540,23 +545,9 @@ export function dynamicStoreOperand(
  * Prepared lane constructs over the collected Array (`dynamic-reflect.ts`) and the ordinary pipeline refuses.
  */
 export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObjectLoweringHost): IrValueId {
-  const callee = concreteIntoDynamic(cx.lowerExpression(expr.expression), expr.expression, cx);
-  if (cx.builder.typeOf(callee).kind !== "dynamic") {
-    throw new IrUnsupportedError(
-      "constructor-resolution-unsupported",
-      "build",
-      `ir/from-ast: dynamic construct callee "${expr.expression.getText()}" lost its carrier (${cx.funcName})`,
-    );
-  }
   const sealed = cx.sealedSites?.construction(expr);
-  if (sealed) {
-    let instance!: IrValueId;
-    // §10.2.2 step 5: the prototype is read, and the object made, after the arguments.
-    const make = () =>
-      (instance = allocateSealedInstance(cx.builder, sealed, () => namedMemberRead(cx.builder, callee, "prototype")));
-    nativeClosureCall(callee, make, expr.arguments ?? [], cx);
-    return instance;
-  }
+  if (sealed) return constructSealed(expr, sealed, cx);
+  const callee = constructCallee(expr, cx);
   const lower = (argument: ts.Expression) =>
     dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "construct argument");
   const args = expr.arguments ?? [];
@@ -570,6 +561,49 @@ export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObject
   }
   const { array } = accumulateArray(cx.builder, args, lower);
   return cx.builder.emitCall(irRuntimeFuncRef(CONSTRUCT_SPREAD_HELPER), [callee, array], irDynamic())!;
+}
+
+function constructCallee(expr: ts.NewExpression, cx: FunctionObjectLoweringHost): IrValueId {
+  const callee = concreteIntoDynamic(cx.lowerExpression(expr.expression), expr.expression, cx);
+  if (cx.builder.typeOf(callee).kind === "dynamic") return callee;
+  throw new IrUnsupportedError(
+    "constructor-resolution-unsupported",
+    "build",
+    `ir/from-ast: dynamic construct callee "${expr.expression.getText()}" lost its carrier (${cx.funcName})`,
+  );
+}
+
+/** (#8948) `new F(…)` of a sealed constructor. (#9117) A direct call runs F's code where it can. */
+function constructSealed(
+  expr: ts.NewExpression,
+  site: SealedConstructionSite,
+  cx: FunctionObjectLoweringHost,
+): IrValueId {
+  const { builder } = cx;
+  const args = expr.arguments ?? [];
+  const early = site.isSteady ? undefined : constructCallee(expr, cx);
+  // §10.2.2 step 5: the prototype is read, and the object made, after the arguments.
+  const make = () =>
+    allocateSealedInstance(builder, site, () =>
+      namedMemberRead(builder, early ?? constructCallee(expr, cx), "prototype"),
+    );
+  if (site.run) {
+    const given = args.map((argument) => functionObjectDynamicValue(cx.lowerExpression(argument), argument, cx));
+    const instance = make();
+    return constructedBy(builder, site, instance, site.run(builder, instance, given));
+  }
+  let instance!: IrValueId;
+  const result = nativeClosureCall(early!, () => (instance = make()), args, cx);
+  return constructedBy(builder, site, instance, result);
+}
+
+/** (#9045) A call whose function the facts know, or undefined where they do not. */
+export function lowerSealedCall(expr: ts.CallExpression, cx: FunctionObjectLoweringHost): IrValueId | undefined {
+  return cx.sealedSites?.call(expr, cx.builder, {
+    value: (source) => functionObjectDynamicValue(cx.lowerExpression(source), source, cx),
+    readMethod: (access, receiver) => void dynamicMemberRead(access, receiver, cx),
+    throwNotCallable: () => throwRealmError("%TypeError%", "Value is not callable", cx.builder),
+  });
 }
 
 /**
@@ -632,15 +666,9 @@ export function lowerDynamicMemberCall(
     "optional/spread function-object member call is unsupported",
     cx,
   );
-  const lowerObject = () => functionObjectDynamicValue(lowerReceiver(), access.expression, cx);
-  const direct = cx.sealedSites?.calls.lower(expr, cx.builder, {
-    receiver: lowerObject,
-    readMethod: (object) => void dynamicMemberRead(access, object, cx),
-    argument: (argument) => functionObjectDynamicValue(cx.lowerExpression(argument), argument, cx),
-    throwNotCallable: () => throwRealmError("%TypeError%", "Value is not callable", cx.builder),
-  });
-  if (direct !== undefined) return direct;
-  const receiver = createsFunctionObjects(cx) ? lowerObject() : lowerReceiver();
+  const receiver = createsFunctionObjects(cx)
+    ? functionObjectDynamicValue(lowerReceiver(), access.expression, cx)
+    : lowerReceiver();
   const callee = dynamicMemberRead(access, receiver, cx);
   if (!createsFunctionObjects(cx))
     return applyDynamicCallee(callee, receiver, expr.arguments, notCallable("Value is not callable"), cx);

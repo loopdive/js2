@@ -18,7 +18,7 @@ import {
 } from "../core/types.js";
 import { createDerivedIrClassId } from "../identity.js";
 import type { Field, FieldType, SealedLayout } from "../analysis/object-flow/sealed-layouts.js";
-import type { SealedConstructor } from "./sealed-facts.js";
+import type { SealedConstructor } from "./sealed-constructors.js";
 
 /** The header's one slot. No field slot has this name: theirs start with a dot. */
 export const PROTOTYPE_SLOT = "[[Prototype]]";
@@ -119,7 +119,7 @@ export function sealedShapes(
   unitOf: (maker: SealedConstructor) => IrUnitId,
 ): SealedShapes {
   const classIdOf = (role: "sealed-header" | "sealed-instance", maker: SealedConstructor): IrClassId =>
-    createDerivedIrClassId({ parentId: unitOf(maker), role, ordinal: 0 });
+    createDerivedIrClassId({ parentId: unitOf(maker), role, ordinal: maker.ordinal });
   const header = shapeOf(classIdOf("sealed-header", constructors[0]!), "SealedInstance", [HEADER]);
   const classIds = new Map(constructors.map((maker) => [maker.layout, classIdOf("sealed-instance", maker)]));
   const targets = new Map(constructors.map((maker) => [maker.layout, () => shapes.get(maker)!]));

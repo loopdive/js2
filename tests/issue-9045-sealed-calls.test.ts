@@ -87,7 +87,7 @@ describe("#9045 direct calls on instances of sealed constructors", { timeout: 12
       `${POINT} function test() { var p = new P(1, 2), q = new P(3, 4), f = P.prototype.dot, b = P.prototype.dot.bind(p);
         return [p.dot(q), f.call(p, q), f.apply(q, [q]), b(q), P.prototype.dot.length, typeof f,
           p.dot === f, [q, p].map(P.prototype.dot, p).join("/")].join(); }`,
-      ["p.dot"],
+      ["f.call", "p.dot"],
     );
   });
 
@@ -200,13 +200,13 @@ describe("#9045 direct calls on instances of sealed constructors", { timeout: 12
     );
   });
 
-  it("leaves getters, arguments, eval-like uses and closures of a call to the generic call", async () => {
+  it("leaves getters, arguments and eval-like uses to the generic call", async () => {
     await check(
       `${POINT} P.prototype.count = function () { return arguments.length; };
       P.prototype.dflt = function (a, b) { return (function () { return a + b; })(); };
       Object.defineProperty(P.prototype, "got", { get: function () { return function () { return 4; }; } });
       function test() { var p = new P(1, 2), k = "sum"; return [p.count(1, 2), p.dflt(1, 2), p[k](), p["sum"]()].join(); }`,
-      [],
+      ["p.dflt"],
     );
     await check(
       `${POINT} P.prototype.count = function () { return arguments.length; };

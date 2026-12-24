@@ -44,10 +44,12 @@ export interface Refusal {
 export interface SealedLayouts {
   /** One for each kind of object; a function that a helper makes once per call can have several. */
   readonly all: readonly (SealedLayout | Refusal)[];
+  /** The same, by what stands for the instances of a constructor. */
+  readonly ofInstance: ReadonlyMap<AbstractObject, SealedLayout | Refusal>;
   /** The one function of the file that a call runs. */
   target(call: ts.CallExpression): ts.Node | undefined;
   /** The one function of the file that `value` is. */
-  functionOf(value: Known): ts.Node | undefined;
+  functionOf(value: Known): AbstractObject | undefined;
   typeOf(expression: ts.Expression): FieldType;
   typeOfValue(value: Known): FieldType;
 }
@@ -130,16 +132,16 @@ export function sealedLayouts(known: KnownTypes): SealedLayouts {
   }
   for (const fill of pending) fill();
 
-  const functionOf = (callee: Known): ts.Node | undefined => {
+  const functionOf = (callee: Known): AbstractObject | undefined => {
     const fn = callee.open || callee.types.size !== 1 ? undefined : objectsOf(callee)[0];
     // The iterator of a generator function comes from there too, with methods of its own.
     const isDeclared = fn !== undefined && !fn.isBuiltIn && flow.madeWith(fn, "function") === fn;
-    return isDeclared ? (fn.origin.at as ts.Node) : undefined;
+    return isDeclared ? fn : undefined;
   };
-  const all = [...layouts.values()];
   return {
-    all,
-    target: ({ expression }) => functionOf(known.expression(expression)),
+    all: [...layouts.values()],
+    ofInstance: layouts,
+    target: ({ expression }) => functionOf(known.expression(expression))?.origin.at as ts.Node | undefined,
     functionOf,
     typeOf: (expression) => typeOf(known.expression(expression)),
     typeOfValue: typeOf,

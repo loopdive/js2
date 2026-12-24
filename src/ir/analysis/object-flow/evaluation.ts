@@ -61,7 +61,8 @@ export class Evaluation {
   readonly definitions: Definitions;
   readonly statements: Statements;
   readonly stores: Stores;
-  readonly #values = new Map<ts.Node, Cell>();
+  /** By expression, over all contexts, and by its copy in each. */
+  readonly #values = new Map<object, Cell>();
   /** The keys a `for … in` steps through, one at a time. */
   readonly constants = new Map<ts.Symbol, string>();
   place: Place = {};
@@ -86,6 +87,12 @@ export class Evaluation {
 
   /** What the walked code gave `node`: nothing where no value reaches it. */
   readonly valueOf = (node: ts.Expression): Known => this.#values.get(skipOuterExpressions(node)) ?? NONE;
+
+  /** The same in the current context alone, where the code belongs to it. */
+  valueHere(outer: ts.Expression): Known {
+    const node = skipOuterExpressions(outer);
+    return this.#values.get(this.flow.contexts.copy(node, node)) ?? NONE;
+  }
 
   /** One round over all code that is reached so far. */
   round(functions: readonly ts.Node[]): void {
@@ -146,8 +153,10 @@ export class Evaluation {
 
   #record(node: ts.Expression, given: Known): Known {
     const value = this.refine(node, given);
-    if (!this.#values.has(node)) this.#values.set(node, this.flow.cell());
-    this.#values.get(node)!.add(value);
+    for (const key of new Set([node, this.flow.contexts.copy(node, node)])) {
+      if (!this.#values.has(key)) this.#values.set(key, this.flow.cell());
+      this.#values.get(key)!.add(value);
+    }
     return value;
   }
 
@@ -263,7 +272,8 @@ export class Evaluation {
     }
     const [a, b] = [this.expression(left), this.expression(right)];
     if (kind === api.SyntaxKind.CommaToken) return b;
-    if (convertsOperands(node, a, b)) this.flow.conversions.add(join(a, b));
+    if (kind === api.SyntaxKind.PlusToken) this.flow.conversions.addAddends(join(a, b));
+    else if (convertsOperands(node, a, b)) this.flow.conversions.add(join(a, b));
     if (kind === api.SyntaxKind.InKeyword) this.flow.list(b, "`in`", node);
     if (kind === api.SyntaxKind.InstanceOfKeyword) this.read(b, ["prototype"], node);
     if (isTruth(node)) return BOOLEAN;

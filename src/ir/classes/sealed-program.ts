@@ -4,7 +4,12 @@
  * each source, and a global for what no instance can see change: the `prototype` of a constructor that has the same one
  * in every `new`, and the one function that a method's key always finds. Only the first use looks it up.
  */
-import type { IrBindingId, IrUnitId } from "../../shared/contracts/ir-identity.js";
+import type {
+  IrBindingId,
+  IrFunctionIdentity,
+  IrLiftedFunctionArtifactIdentity,
+  IrUnitId,
+} from "../../shared/contracts/ir-identity.js";
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { knownTypesWhile } from "../analysis/object-flow/known-types.js";
@@ -15,20 +20,38 @@ import type { ProgramDynamicContracts } from "../dynamic/source-dynamic-contract
 import { irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
-import { createIrBindingId } from "../identity-values.js";
+import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
-import { irUnitFuncRef } from "../callable-bindings.js";
-import { sealedCallSites } from "./sealed-calls.js";
-import { type SealedConstructor, type SealedFacts, sealedFacts } from "./sealed-facts.js";
+import type { SealedCallable } from "./sealed-callables.js";
+import { type SealedBody, sealedBodies } from "./sealed-calls.js";
+import type { SealedConstructor } from "./sealed-constructors.js";
+import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
 import { type SealedHomes, sealedSites, type SealedSites } from "./sealed-instances.js";
 import { sealedShapes } from "./sealed-shapes.js";
 
 export interface SealedProgram {
   readonly sites: SealedSites;
+  /** The bodies of the functions with the text of `fn` that direct calls run, where there are any. */
+  bodiesOf(fn: ts.Node): SealedTextBodies | undefined;
+  /** Whether the local starts with a value of one proven type and later gets another, so only the dynamic value fits. */
+  changesType(local: ts.VariableDeclaration): boolean;
   /** Whether every call of the function has an object as `this`, which binds as it is in sloppy code too. */
   receivesObject(unitId: IrUnitId): boolean;
+}
+
+/** The body of a function that a helper makes for one of its calls, and what its places are lowered with. */
+export interface SealedBodyApart extends SealedBody {
+  readonly identity: IrLiftedFunctionArtifactIdentity;
+  readonly sites: SealedSites;
+}
+
+export interface SealedTextBodies {
+  /** The one for every call, also of the function object. */
+  readonly shared: SealedBody | undefined;
+  /** Those that only direct calls reach. */
+  readonly apart: readonly SealedBodyApart[];
 }
 
 /** The program's storage, to which the prototypes' globals are added. */
@@ -90,7 +113,7 @@ export function prepareSealedProgram(
         maker,
         new Map(
           keys.flatMap((key) => {
-            const home = addHome(unitOf(maker), key, identity, storage);
+            const home = addHome(unitOf(maker), maker, key, identity, storage);
             return home ? [[key, home] as const] : [];
           }),
         ),
@@ -101,12 +124,21 @@ export function prepareSealedProgram(
     inherited: (maker, key) => homes.get(maker)?.get(`prototype.${key}`),
   };
   const shapes = sealedShapes(facts.constructors, unitOf);
-  const targetOf = (fn: ts.Node) => {
-    const unitId = identity.unitIdByDeclaration.get(fn)!;
-    return irUnitFuncRef({ unitId, name: identity.unitByUnitId.get(unitId)!.displayName });
-  };
+  const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict);
+  const sitesOf = (view: SealedView): SealedSites => sealedSites(view, shapes, sealedHomes, bodies);
+  const sites = sitesOf(facts);
+  const byText = new Map<ts.Node, SealedTextBodies>();
+  for (const [callable, body] of bodies) {
+    const { shared, apart } = byText.get(callable.fn) ?? { shared: undefined, apart: [] };
+    const { isApart } = callable;
+    const own = isApart ? [{ ...body, sites: sitesOf(facts.bodies.get(callable)!) } as SealedBodyApart] : [];
+    byText.set(callable.fn, { shared: isApart ? shared : body, apart: [...apart, ...own] });
+  }
+  const everySites = [sites, ...[...byText.values()].flatMap(({ apart }) => apart.map((body) => body.sites))];
   return {
-    sites: sealedSites(facts, shapes, sealedHomes, sealedCallSites(facts.calls, shapes, targetOf, isStrict)),
+    sites,
+    bodiesOf: (fn) => byText.get(fn),
+    changesType: (local) => everySites.some((each) => each.changesType(local)),
     receivesObject: (unitId) => {
       const declaration = identity.declarationByUnitId.get(unitId);
       return declaration !== undefined && facts.receivesObject(declaration);
@@ -114,9 +146,31 @@ export function prepareSealedProgram(
   };
 }
 
+/** The unit of each body: that of the function's text, and one derived from it for each that only direct calls run. */
+function bodyIdentities(
+  { bodies }: SealedFacts,
+  { unitIdByDeclaration, unitByUnitId }: IrPlanningIdentityContext,
+): (callable: SealedCallable) => IrFunctionIdentity {
+  const apart = new Map<ts.Node, SealedCallable[]>();
+  for (const callable of bodies.keys())
+    if (callable.isApart) apart.set(callable.fn, [...(apart.get(callable.fn) ?? []), callable]);
+  return (callable) => {
+    const parentId = unitIdByDeclaration.get(callable.fn)!;
+    const { displayName } = unitByUnitId.get(parentId)!;
+    if (!callable.isApart) return { unitId: parentId, name: displayName };
+    const provenance = { parentId, role: "sealed-body", ordinal: apart.get(callable.fn)!.indexOf(callable) } as const;
+    return {
+      unitId: createDerivedIrUnitId(provenance),
+      name: `${displayName}__of_call_${provenance.ordinal}`,
+      ...provenance,
+    };
+  };
+}
+
 /** Adds the global among the `var`s of the constructor's source, whose module-init owns it. */
 function addHome(
   unitId: IrUnitId,
+  { ordinal }: SealedConstructor,
   key: string,
   identity: Pick<IrPlanningIdentityContext, "unitByUnitId" | "declarationByUnitId">,
   { startup, globalById }: SealedProgramStorage,
@@ -126,7 +180,8 @@ function addHome(
   const plan = startup[row];
   if (!unit || !plan?.executable || !plan.unitId) return undefined;
   const name = `${unit.displayName}.${key}`;
-  const bindingId = createIrBindingId({ ownerId: unit.id, domain: "global", role: `sealed:${key}` });
+  const role = `sealed:${key}`;
+  const bindingId = createIrBindingId({ ownerId: unit.id, domain: "global", role, ordinal });
   const home = moduleInitDynamicHome(plan.unitId, unit.sourceId, bindingId, name, { type: irDynamic(), mutable: true });
   const { pos, end } = identity.declarationByUnitId.get(unit.id)!;
   const binding: IrModuleInitPlan["bindings"][number] = {

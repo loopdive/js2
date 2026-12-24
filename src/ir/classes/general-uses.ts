@@ -53,13 +53,19 @@ function hasInnerPattern(pattern: ts.Expression): boolean {
 
 export interface GeneralUses {
   has(object: AbstractObject): boolean;
+  /** Whether it is an instance that `+` converts, which `has` does not count. */
+  isAddend(object: AbstractObject): boolean;
 }
 
 export function generalUses(source: ts.SourceFile, known: KnownTypes): GeneralUses {
   const uses = new Uses(known);
   uses.ofObjects();
   uses.visit(source);
-  return { has: (object) => uses.areAll || uses.found.has(object) };
+  const { addends } = known.flow.conversions;
+  return {
+    has: (object) => uses.areAll || uses.found.has(object),
+    isAddend: (object) => addends.has(object),
+  };
 }
 
 class Uses {
@@ -84,7 +90,7 @@ class Uses {
       this.#add(object.prototypes);
       if (object.name === PROMISE || object.name === "AsyncGenerator") this.#add(object.held());
     }
-    this.#add(only(...flow.conversions.reached()));
+    this.#add(only(...flow.conversions.reached((object) => flow.madeWith(object, "instance") === object)));
   }
 
   readonly visit = (node: ts.Node): void => {

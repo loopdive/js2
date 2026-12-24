@@ -17,8 +17,17 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((source, known) => {
   const real = sealedFacts(source, known);
   if (structs.claims === "none") return { ...real, constructors: [] };
   structs.names = real.constructors.map(({ layout }) => layout.name).sort();
-  if (structs.claims === "no-calls") return { ...real, calls: new Map() };
-  structs.calls = [...new Set([...real.calls.keys()].map(({ expression }) => expression.getText()))].sort();
+  if (structs.claims === "no-calls") {
+    const constructions = new Map(
+      [...real.constructions].map(([node, each]) => [node, { ...each, callable: undefined, isSteady: false }]),
+    );
+    // `+` on a struct has no other way than its direct call.
+    const needed = new Set([...real.addends.values()].flat().map(({ callable }) => callable));
+    const bodies = new Map([...real.bodies].filter(([callable]) => needed.has(callable)));
+    return { ...real, calls: new Map(), constructions, bodies };
+  }
+  const calls = [real, ...real.bodies.values()].flatMap((view) => [...view.calls.keys()]);
+  structs.calls = [...new Set(calls.map(({ expression }) => expression.getText()))].sort();
   if (structs.claims === "real") return real;
   const accesses = new Map([...real.accesses].map(([node, access]) => [node, { ...access, hasOtherReceivers: false }]));
   return { ...real, accesses };

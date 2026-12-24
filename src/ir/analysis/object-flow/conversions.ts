@@ -47,18 +47,33 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
 
 export class Conversions {
   readonly #roots: Cell;
+  readonly #addends: Cell;
 
   constructor(private readonly flow: ProgramFlow) {
     this.#roots = new Cell(flow.growth);
+    this.#addends = new Cell(flow.growth);
   }
 
   add(values: Known): void {
     this.#roots.add(values);
   }
 
-  /** What is converted, with all that a built-in could take out of it: what it holds, and what its functions give. */
-  reached(): ReadonlySet<AbstractObject> {
+  /** (#9117) The operands of `+`, which runs their own `toString` or `valueOf` and takes nothing else out of them. */
+  addAddends(values: Known): void {
+    this.#addends.add(values);
+  }
+
+  get addends(): ReadonlySet<AbstractObject> {
+    return new Set(objectsOf(this.#addends));
+  }
+
+  /**
+   * What is converted, with all that a built-in could take out of it: what it holds, and what its functions give.
+   * `isApart`: leaves out such an object as long as only `+` converts it.
+   */
+  reached(isApart: (object: AbstractObject) => boolean = () => false): ReadonlySet<AbstractObject> {
     const found = new Set(objectsOf(join(this.#roots, this.flow.thrown)));
+    for (const object of this.addends) if (!isApart(object)) found.add(object);
     for (const object of found)
       if (!object.isBuiltIn)
         for (const held of objectsOf(join(object.held(), this.#resultsOf(object)))) found.add(held);
@@ -68,6 +83,7 @@ export class Conversions {
   #resultsOf({ origin: { at } }: AbstractObject): Known {
     if (typeof at === "string" || !isFunction(at)) return NONE;
     const { contexts, functions } = this.flow;
-    return join(...contexts.each(at, () => (functions.isReached(at) ? functions.activation(at).result : NONE)));
+    const resultHere = (): Known => (functions.isReached(at) ? functions.activation(at).result : NONE);
+    return join(...contexts.within(undefined, () => contexts.each(at, resultHere)));
   }
 }

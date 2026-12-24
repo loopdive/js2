@@ -1,107 +1,128 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9045) The functions of a program with sealed constructors whose every call the analysis knows, with what reaches
- * them over all of these calls, and the calls that run one of them for certain: a method that every receiver finds on
- * its prototypes, where it was before the first instance and stays.
+ * (#9045) The functions of a program with sealed constructors that can have a body of their own for direct calls, with
+ * what reaches them over all of their calls. (#9117) A function object that a helper makes for each of its calls has a
+ * body for each: one text is then several functions, told apart by the call.
  */
+import { identifierWritesOf } from "../../shared/binding-writes.js";
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
+import { isInside } from "../analysis/loop-shape.js";
+import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isNullish, join, type Known } from "../analysis/object-flow/known.js";
+import { join, type Known, only } from "../analysis/object-flow/known.js";
+import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
-import type { SealedAccess, SealedConstructor } from "./sealed-facts.js";
+import type { SealedCall } from "./sealed-invocations.js";
 
 export type SealedFunction = ts.FunctionExpression & { readonly body: ts.Block };
 
 /** What a function gets and gives, over all its calls. */
 export interface SealedCallable {
   readonly fn: SealedFunction;
+  /** The call of a helper that made the function, where the function is told apart from the others with its text. */
+  readonly context: Context | undefined;
+  /**
+   * Whether only direct calls run the body, and the function object keeps one of its own: other functions have the same
+   * text, or it hands on more arguments than it names, which the function object has to look for.
+   */
+  readonly isApart: boolean;
   /** Its `this`, where its code reads it: an object in every call. */
   readonly self: FieldType | undefined;
+  /** Those it names, and after them the arguments without a name that it hands on. */
   readonly parameters: readonly FieldType[];
   /** Undefined where the function gives no value. */
   readonly result: FieldType | undefined;
 }
 
-/** The function that the instances of some of the receivers run. */
-export interface SealedTarget {
-  readonly receivers: readonly SealedConstructor[];
-  readonly callable: SealedCallable;
-}
+export type Callables = (made: AbstractObject) => SealedCallable | undefined;
 
-export interface SealedCall {
-  /** At least one. Each receiver is in one of them, or finds undefined or null under the key. */
-  readonly targets: readonly SealedTarget[];
-  /** Whether there are receivers without the method, on which the call throws. */
-  readonly mayLackMethod: boolean;
-  /** The access of the method on its receiver. */
-  readonly access: ts.PropertyAccessExpression | ts.ElementAccessExpression;
-  readonly mayBeNullish: boolean;
-}
-
-export function sealedCalls(
-  calls: readonly ts.CallExpression[],
+/** `callAt`: the direct call that `call` is in the current context. */
+export function sealedCallables(
   known: KnownTypes,
-  layouts: Pick<SealedLayouts, "typeOfValue">,
-  accesses: ReadonlyMap<ts.Node, SealedAccess>,
-  methodOf: (maker: SealedConstructor, key: string) => ts.Node | "none" | undefined,
+  { typeOfValue }: Pick<SealedLayouts, "typeOfValue">,
   receivesObject: (fn: ts.Node) => boolean,
-): ReadonlyMap<ts.CallExpression, SealedCall> {
-  const callables = new Map<ts.Node, SealedCallable | undefined>();
-  const callableOf = (fn: ts.Node): SealedCallable | undefined => {
-    if (!callables.has(fn)) callables.set(fn, isTypable(fn) ? describe(fn) : undefined);
-    return callables.get(fn);
+  callAt: (call: ts.CallExpression) => SealedCall | undefined,
+): Callables {
+  const { contexts, functions } = known.flow;
+  const found = new Map<AbstractObject, SealedCallable | undefined>();
+
+  /** What the function hands on with `f.apply(…, arguments)`, or undefined where it uses `arguments` otherwise. */
+  const handedOn = (fn: SealedFunction): readonly Known[] | undefined => {
+    const uses = ownNodesOf(fn.body, isArguments);
+    if (uses.length === 0) return [];
+    // In sloppy code a store in a parameter shows in `arguments`.
+    const names = new Set(fn.parameters.map(({ name }) => (name as ts.Identifier).text));
+    if (nodesOf(fn.body, (node) => identifierWritesOf(node).some(({ target }) => names.has(target.text))).length > 0)
+      return undefined;
+    const calls = uses.map(({ parent }) => (api.isCallExpression(parent) ? callAt(parent) : undefined));
+    if (!calls.every((call) => call?.args === "own")) return undefined;
+    const { listed, more } = known.flow.spread(only(functions.activation(fn).all), fn);
+    const taken = calls.flatMap((call) => call!.targets.map(({ callable }) => callable.parameters.length));
+    return more ? undefined : listed.slice(0, Math.max(...taken));
   };
-  const describe = (fn: SealedFunction): SealedCallable | undefined => {
-    const readsThis = contains(fn.body, (node) => node.kind === api.SyntaxKind.ThisKeyword);
-    if (readsThis && !receivesObject(fn)) return undefined;
-    const { contexts, functions } = known.flow;
+
+  const describe = (fn: SealedFunction, context: Context | undefined): SealedCallable | undefined => {
+    if (readsThis(fn) && !receivesObject(fn)) return undefined;
+    const passed = handedOn(fn);
+    if (!passed) return undefined;
+    const isApart = context !== undefined || passed.length > fn.parameters.length;
+    if (isApart && makesFunctions(fn)) return undefined;
     const self = (): Known => join(...contexts.each(fn, () => functions.activation(fn).self));
     const result = known.declared(fn);
     const isNothing = !result.open && result.types.size === 1 && result.types.has("undefined");
+    const named = fn.parameters.map((parameter) => known.declared(parameter));
     return {
       fn,
-      self: readsThis ? layouts.typeOfValue(self()) : undefined,
-      parameters: fn.parameters.map((parameter) => layouts.typeOfValue(known.declared(parameter))),
-      result: isNothing ? undefined : layouts.typeOfValue(result),
+      context,
+      isApart,
+      self: readsThis(fn) ? typeOfValue(self()) : undefined,
+      parameters: [...named, ...passed.slice(named.length)].map(typeOfValue),
+      result: isNothing ? undefined : typeOfValue(result),
     };
   };
-  /** What a call runs whose every receiver keeps its method, or nothing where one is not known. */
-  const targetsOf = ({
-    key,
-    receivers,
-    hasOtherReceivers,
-  }: SealedAccess): Pick<SealedCall, "targets" | "mayLackMethod"> | undefined => {
-    if (hasOtherReceivers || !receivers.every(({ keptKeys }) => keptKeys.has(key))) return undefined;
-    const byFunction = new Map<ts.Node | "none" | undefined, SealedConstructor[]>();
-    for (const maker of receivers) {
-      const fn = methodOf(maker, key);
-      byFunction.set(fn, [...(byFunction.get(fn) ?? []), maker]);
-    }
-    const mayLackMethod = byFunction.delete("none");
-    const targets = [...byFunction].flatMap(([fn, makers]) => {
-      const callable = fn && fn !== "none" && callableOf(fn);
-      return callable ? [{ receivers: makers, callable }] : [];
-    });
-    return targets.length > 0 && targets.length === byFunction.size ? { targets, mayLackMethod } : undefined;
+
+  return (made) => {
+    if (found.has(made)) return found.get(made);
+    found.set(made, undefined); // for a function that hands its arguments on to itself
+    const { context } = made.origin;
+    const fn = made.origin.at as ts.Node;
+    if (isTypable(fn, known))
+      found.set(
+        made,
+        contexts.within(context, () => describe(fn, context)),
+      );
+    return found.get(made);
   };
-  const found = new Map<ts.CallExpression, SealedCall>();
-  for (const call of calls) {
-    const { expression } = call;
-    if (!api.isPropertyAccessExpression(expression) && !api.isElementAccessExpression(expression)) continue;
-    if (call.questionDotToken || expression.questionDotToken || call.arguments.some(api.isSpreadElement)) continue;
-    const access = accesses.get(expression);
-    const run = access && targetsOf(access);
-    if (run) found.set(call, { ...run, access: expression, mayBeNullish: access.mayBeNullish });
-  }
-  return found;
 }
+
+/** Whether the function has a body for direct calls whatever other functions have: it does not use its `arguments`. */
+export function hasPlainBody(
+  made: AbstractObject,
+  known: KnownTypes,
+  receivesObject: (fn: ts.Node) => boolean,
+): boolean {
+  const { context } = made.origin;
+  const fn = made.origin.at as ts.Node;
+  if (!isTypable(fn, known) || ownNodesOf(fn.body, isArguments).length > 0) return false;
+  const isBound = (): boolean => !readsThis(fn) || receivesObject(fn);
+  return !(context && makesFunctions(fn)) && known.flow.contexts.within(context, isBound);
+}
+
+const readsThis = (fn: SealedFunction): boolean =>
+  ownNodesOf(fn.body, (node) => node.kind === api.SyntaxKind.ThisKeyword).length > 0;
+
+/** Whether the code holds a function or class, which each of several bodies with this text would have to make. */
+const makesFunctions = ({ body }: SealedFunction): boolean =>
+  nodesOf(body, (node) => api.isFunctionLike(node) || api.isClassLike(node)).length > 0;
+
+const isArguments = (node: ts.Node): boolean => api.isIdentifier(node) && node.text === "arguments";
 
 /**
  * Whether the function's body can be one of its own: it takes its parameters as they come, closes over nothing but the
  * top level's names, and does not look at how it was called.
  */
-function isTypable(fn: ts.Node): fn is SealedFunction {
+function isTypable(fn: ts.Node, known: KnownTypes): fn is SealedFunction {
   return (
     api.isFunctionExpression(fn) &&
     !fn.name &&
@@ -110,24 +131,38 @@ function isTypable(fn: ts.Node): fn is SealedFunction {
     fn.parameters.every(
       ({ name, initializer, dotDotDotToken }) => api.isIdentifier(name) && !initializer && !dotDotDotToken,
     ) &&
-    isAtTopLevel(fn) &&
-    !contains(fn.body, looksAtItsCall)
+    ownNodesOf(fn.body, looksAtItsCall).length === 0 &&
+    nodesOf(fn.body, (node) => api.isIdentifier(node) && isFromAround(node, fn, known)).length === 0
   );
 }
 
-function isAtTopLevel(fn: ts.Node): boolean {
-  for (let at = fn.parent; !api.isSourceFile(at); at = at.parent)
-    if (api.isFunctionLike(at) || api.isClassLike(at) || api.isBlock(at) || api.isIterationStatement(at, false))
-      return false;
-  return true;
+/** Whether the name is bound outside the function by code that can run more than once, or only for a part of the file. */
+function isFromAround(name: ts.Identifier, fn: ts.Node, known: KnownTypes): boolean {
+  const declaration = known.declarationOf(name);
+  if (!declaration || isInside(declaration, fn)) return false;
+  const isOwnName = api.isFunctionExpression(declaration) || api.isClassExpression(declaration);
+  const isCaught = api.findAncestor(declaration, api.isCatchClause) !== undefined;
+  return isOwnName || isCaught || !known.isAtTop(declaration);
 }
 
 const looksAtItsCall = (node: ts.Node): boolean =>
-  api.isMetaProperty(node) || (api.isIdentifier(node) && (node.text === "arguments" || node.text === "eval"));
+  api.isMetaProperty(node) || (api.isIdentifier(node) && node.text === "eval");
 
-/** Whether the code itself or an arrow function in it, which shares its `this`, holds such a node. */
-function contains(code: ts.Node, isSuch: (node: ts.Node) => boolean): boolean {
-  if (isSuch(code)) return true;
-  const isApart = api.isFunctionLike(code) && !api.isArrowFunction(code);
-  return !isApart && api.forEachChild(code, (child) => contains(child, isSuch)) === true;
+/** Every such node in the code, but none behind a node that `isApart`. */
+function nodesOf(
+  code: ts.Node,
+  isSuch: (node: ts.Node) => boolean,
+  isApart: (node: ts.Node) => boolean = () => false,
+): ts.Node[] {
+  const found: ts.Node[] = [];
+  const visit = (node: ts.Node): void => {
+    if (isSuch(node)) found.push(node);
+    if (!isApart(node)) api.forEachChild(node, visit);
+  };
+  visit(code);
+  return found;
 }
+
+/** The same in the code itself and in the arrow functions in it, which share its `this` and its `arguments`. */
+const ownNodesOf = (code: ts.Node, isSuch: (node: ts.Node) => boolean): ts.Node[] =>
+  nodesOf(code, isSuch, (node) => api.isFunctionLike(node) && !api.isArrowFunction(node));

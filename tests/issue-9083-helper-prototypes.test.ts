@@ -79,17 +79,17 @@ const CHANGES: Record<string, [setup: string, direct: readonly string[], after?:
   "a prototype set in a callback": [`${INHERIT} [B].forEach(function (c) { inherit(c, A); });`, ["a.get", "a.name"]],
   "a method stored through an alias": [
     `${INHERIT} inherit(B, A); var p = A.prototype;`,
-    ["a.name", "b.name"],
+    ALL,
     "function swap() { p.get = function () { return 'alias'; }; } new B(1).get(); swap();",
   ],
   "a computed key": [
     `${INHERIT} inherit(B, A); var k = "g" + "et";`,
-    [],
+    ["b.name"],
     "new B(1).get(); A.prototype[k] = function () { return 'key'; };",
   ],
   "a getter": [
     `${INHERIT} inherit(B, A); Object.defineProperty(B.prototype, "get", { get: function () { return function () { return "got"; }; } });`,
-    ["a.get", "a.name"],
+    ["a.get", "a.name", "b.name"],
   ],
   "a second call of the helper": [
     `${INHERIT} function C() {} C.prototype.get = function () { return "C"; }; inherit(B, A); var b0 = new B(1); inherit(B, C);`,
@@ -136,8 +136,7 @@ const CHANGES: Record<string, [setup: string, direct: readonly string[], after?:
   ],
   "a helper that is given its result": [
     `function set(c, p) { c.prototype = Object.create(p); return { get: function () { return "last"; } }; } B.prototype = set(B, A.prototype);`,
-    // The function is made in a helper, so it has no typed body.
-    ["a.get", "a.name", "b.name"],
+    ALL,
   ],
   "Object.create called as a callback": [
     `var made = [A.prototype, {}].map(Object.create); B.prototype = made[0]; made[1].get = function () { return "one of two"; };`,
@@ -145,7 +144,7 @@ const CHANGES: Record<string, [setup: string, direct: readonly string[], after?:
   ],
   "Object.setPrototypeOf": [
     `${INHERIT} inherit(B, A); Object.setPrototypeOf(B.prototype, { get: function () { return "set"; } });`,
-    ["a.get", "a.name"],
+    ["a.get", "a.name", "b.name"],
   ],
   "a function that is called where it stands": [
     `(function (c) { c.prototype = Object.create(A.prototype); })(B);`,
@@ -153,7 +152,7 @@ const CHANGES: Record<string, [setup: string, direct: readonly string[], after?:
   ],
   "a deleted method": [
     `${INHERIT} inherit(B, A); B.prototype.get = function () { return "own"; }; delete B.prototype.get;`,
-    ["a.get", "a.name"],
+    ["a.get", "a.name", "b.name"],
   ],
   "a method stored where it is missing": [
     `${INHERIT} inherit(B, A); if (!B.prototype.get) B.prototype.get = function () { return "never"; };`,
