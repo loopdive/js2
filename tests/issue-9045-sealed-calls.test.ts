@@ -269,10 +269,11 @@ describe("#9045 direct calls on instances of sealed constructors", { timeout: 12
     await check(
       `function C(s) { this.s = s; }
       C.prototype.own = function (p) { var before = p; p = this.s; return before + p; };
+      C.prototype.sum = function (p) { p = "x" + p; return p; };
       C.prototype.inner = function (p) { [1].forEach(function () { p = "z"; }); return p + this.s; };
       C.prototype.both = function (p) { [1].forEach(function () { p += "z"; }); p += this.s; return p; };
-      function test() { var c = new C("q"); return [c.own("a"), c.inner("b"), c.both("c")].join(); }`,
-      ["c.own", "c.inner", "c.both"],
+      function test() { var c = new C("q"); return [c.own("a"), c.sum("b"), c.inner("c"), c.both("d")].join(); }`,
+      ["c.own", "c.sum", "c.inner", "c.both"],
     );
   });
 
