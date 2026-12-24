@@ -45,6 +45,7 @@ errors; the String iterator keeps its bytes. Quality: one place that knows the s
 - `scripts/prepared-byte-identity.mts`: all 805 outcomes are those of main (28a1e72926 against 34d871efcf, 2026-12-23).
 - Speed, a loop over 12,500 code units, 200 times, best of 7: `codePointAt` 148 ms, `charCodeAt` 137 ms on the same route.
   On this path a `string` annotation changes neither: both calls take the dynamic route.
+- npm corpus: string-width 0/3 before, 3/3 after (2026-12-23).
 - Left: `at`, `padStart`, `padEnd`, `normalize`, `replaceAll`, `matchAll` and the well-formed pair have no algorithm yet;
   `replaceAll` and `matchAll` have open PRs.
 - `normalize`, analysed only: the legacy compiler has the algorithm (`src/codegen/normalize-native.ts`) and generated
