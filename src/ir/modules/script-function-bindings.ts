@@ -19,9 +19,9 @@
  * `ownsEvalVar`, program-source's `propertyBackedDeclaration`, all `publishingEvalSources`), whose store that route
  * lowers, and `scriptVarProperties` owns no `var` of a function's name (`moduleDeclares`).
  */
-import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lists.js";
+import { isUntypedTopLevelVar } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
-import { moduleBindingLexicalFlags, moduleInitBindings } from "./module-init-vars.js";
+import { moduleInitBindings } from "./module-init-vars.js";
 
 interface ScriptFunctionBinding {
   /** The bodied top-level declarations of the name, in source order. */
@@ -48,13 +48,7 @@ function scriptFunctionBindings(source: ts.SourceFile): ReadonlyMap<string, Scri
     for (const bound of moduleInitBindings(statement, "with-for-in-of-heads")) {
       if (!("name" in bound) || !functions.has(bound.name.text)) continue;
       const { name, declaration } = bound;
-      if (
-        ts.isVariableDeclaration(declaration) &&
-        !declaration.type &&
-        !moduleBindingLexicalFlags(declaration) &&
-        isTopLevelStatementDeclaration(declaration)
-      )
-        listUnder(vars, name.text, declaration);
+      if (isUntypedTopLevelVar(declaration)) listUnder(vars, name.text, declaration);
       else unshared.add(name.text);
     }
   const bindings = new Map(
@@ -84,6 +78,15 @@ function bindingOf(declaration: ts.FunctionDeclaration): ScriptFunctionBinding |
 export function liveFunctionDeclaration(declaration: ts.FunctionDeclaration): ts.FunctionDeclaration {
   const functions = bindingOf(declaration)?.functions;
   return functions?.includes(declaration) ? functions.at(-1)! : declaration;
+}
+
+/** (#8897) By name, the live declaration of each binding of the Script that no `var` shares. */
+export function functionsAloneInBinding(script: ts.SourceFile): ReadonlyMap<string, ts.FunctionDeclaration> {
+  return new Map(
+    [...scriptFunctionBindings(script)].flatMap(([name, { functions, vars }]) =>
+      vars?.length === 0 ? [[name, functions.at(-1)!] as const] : [],
+    ),
+  );
 }
 
 /** Another top-level function declaration of the Script shares `declaration`'s binding. */

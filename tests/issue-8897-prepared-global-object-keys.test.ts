@@ -67,7 +67,7 @@ var out = [d.value === own, d.writable, d.enumerable, d.configurable && typeof p
   );
 });
 
-describe("#8897 `with (globalThis)` and a called sloppy function", () => {
+describe("#8897 `with (globalThis)`", () => {
   agreeing({
     "vars, functions and writes": `var v = 1; function f() { return v; } with (globalThis) { v = 2; out += v + f(); } out += v;`,
     "names @@unscopables hides": `var v = 1; function f() { return 3; } let count = 0;
@@ -75,8 +75,41 @@ globalThis[Symbol.unscopables] = { v: true, f: true };
 var ref = function (x) { with (globalThis) { count++; out += v + f(); } var v = x; with (globalThis) { out += v; v = 20; } out += v + "," + globalThis.v; };
 ref(10); out += count;`,
     "a lexical name is no property": `let l = 1; with (globalThis) { out += l; l = 2; } out += l;`,
-    "an own key a called function creates": `(function () { this._a = false; var _a = true; function cb() { return this._a; } out += [1].some(cb); })();`,
   });
+});
+
+describe("#8897 a built-in's name the Script declares", () => {
+  // The names of a call's arguments beside the global object may only be text to it.
+  agreeing({
+    "a `var` of a string function's name": `var escape = 7; function rec(o, s) { return s; } out += rec(this, "escape") + escape;`,
+    "a `var` beside a declared alias": `var g = this; var Map = 7; function rec(o, s) { return s; } out += rec(g, "Map") + Map;`,
+    "a local of an alias's name": `var o = this; function rec(o, s) { return s; } function t() { var o = {}; return rec(o, "Promise"); }
+var Promise = 7; out += t() + Promise;`,
+    "a `var` without a value, which leaves the built-in": `var Map; out += Object.getOwnPropertyDescriptor(this, "Map").value === Map;`,
+    "a function's own function, which leaves the built-in": `function t() { function Map() { return "m"; } return Map(); }
+out += t() + (Object.getOwnPropertyDescriptor(this, "Map").value === Map);`,
+  });
+
+  // The property is the Script's function, which this path does not store: never the built-in's answer.
+  it.each([
+    [
+      "beside `globalThis`",
+      `function unescape() {} out += Object.getOwnPropertyDescriptor(globalThis, "unescape").enumerable;`,
+    ],
+    ["beside `this`", `function Map() {} out += Object.getOwnPropertyDescriptor(this, "Map").enumerable;`],
+    ["beside an alias", `var g = this; function Map() {} out += Object.getOwnPropertyDescriptor(g, "Map").enumerable;`],
+    [
+      "read by a computed key",
+      `function escape() { return "mine"; } function rd(o, k) { return o[k]; } var h = rd; out += rd(this, "escape")("a b");`,
+    ],
+  ])(
+    "aborts for a function %s",
+    async (_label, body) =>
+      expect(await abortsAtRunTime(`var out = "";\n${body}`, runnerOptions(), undefined, scriptRealmOut)).toContain(
+        "%GlobalObject%",
+      ),
+    SLOW,
+  );
 });
 
 describe("#8897 what still aborts", () => {

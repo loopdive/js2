@@ -45,13 +45,14 @@ import {
   type NameBinding,
 } from "./realm-member-writes.js";
 import {
+  HELD_GLOBALS,
   REALM_GLOBAL_NAMES,
   inheritedGlobalKey,
   realmConstructorId,
   realmGlobalMayHold,
   realmObjectOf,
 } from "../program/builtin-prototype-keys.js";
-import { globalNamesByKey } from "./global-names-by-key.js";
+import { argumentKeys, namesBesideGlobalObject } from "./global-names-by-key.js";
 import { libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
 
 /**
@@ -248,7 +249,14 @@ function builtinGlobalFacts(
     repeated,
     callsInSight(checker, sourceFiles),
   );
-  const stored = globalNamesByKey(sourceFiles);
+  // (#8897) The property of a name the Script declares is the declaration's, not the built-in's.
+  const declaredByScript = (name: string): boolean =>
+    [...declarations].some(([file, names]) => !isModuleSourceFile(file) && names.has(name));
+  const stored = new Set(
+    [...namesBesideGlobalObject(checker, sourceFiles, HELD_GLOBALS, argumentKeys)].filter(
+      (name) => !declaredByScript(name),
+    ),
+  );
   const live = new Set<string>();
   const escaped = new Set([...found.escaped, ...stored]);
   // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,
@@ -406,9 +414,13 @@ export function mayReadComputedKey(
   return builtinGlobalFacts(checker, sourceFiles).mayReadComputedKey;
 }
 
-/** (#8679) The {@link GlobalNamesByKey} of the program's own sources. */
-export function programGlobalNames(checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[]): GlobalNamesByKey {
-  return builtinGlobalFacts(checker, ownSources(sourceFiles)).globalNames;
+/** (#8679) The {@link GlobalNamesByKey} of the program's own sources; a declaration in `repeated` declares nothing. */
+export function programGlobalNames(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  repeated: RepeatedGlobals,
+): GlobalNamesByKey {
+  return builtinGlobalFacts(checker, ownSources(sourceFiles), repeated).globalNames;
 }
 
 /** Whether code in the closed program could write this property of the global object through a receiver alias. */

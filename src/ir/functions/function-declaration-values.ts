@@ -369,8 +369,9 @@ export function globalFunctionBindings(
   sourceId: IrSourceId,
   values: readonly ValueDeclaration[],
   firstOrdinal: number,
-  owns: (declaration: ts.FunctionDeclaration) => boolean = () => false,
+  owns: ((declaration: ts.FunctionDeclaration) => boolean) | undefined,
 ): IrModuleInitBindingIntent[] {
+  if (!owns) return [];
   const functions = values.filter(ts.isFunctionDeclaration).filter(owns);
   return declarationValueBindings(sourceFile, sourceId, functions, firstOrdinal).map(globalObjectBinding);
 }

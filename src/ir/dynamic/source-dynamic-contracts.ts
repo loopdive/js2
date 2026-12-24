@@ -749,7 +749,7 @@ export function programDynamicContracts(
   const ownsGlobalObject =
     nativeDynamicLane(policy) && ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || scriptReceiverWrites);
   const globalProperties: ReadonlySet<ts.FunctionDeclaration> =
-    ownsGlobalObject && isScript && functionObjects ? scriptFunctionProperties(entry, own) : new Set();
+    ownsGlobalObject && isScript && functionObjects ? scriptFunctionProperties(checker, entry, own) : new Set();
   const { declarationValues, undefinedReceiver, receivesGlobalObject } = declarationReceivers(input, policy, {
     startupSources,
     beside,
@@ -764,7 +764,7 @@ export function programDynamicContracts(
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
   const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
   const { globals, isolatedSymbolBinding } = absent;
-  const globalNames = programGlobalNames(checker, sourceFiles);
+  const globalNames = programGlobalNames(checker, sourceFiles, repeatedGlobals);
   const conversions = programConversions(checker, sourceFiles, globals.isPristineGlobal);
   const topLevelThis = planTopLevelThis(sourceGoal, undefinedReceiver);
   const evalGlobalNames = publishedNames(literalCode);
@@ -1234,8 +1234,8 @@ function landsInCarrier(
 /**
  * Refuses by the name of a script `var` that binds a global of the realm: (#7354 G1) a bare one the realm serves, which
  * the top level owns, or (#8718) the early read of any, which its function owns. (#8373) And a `var` of a name in
- * `unbacked`, the libraries' globals where no script variable is a property, (#8679) or of a built-in the global object
- * stores for a key: the `var`'s home and the property are one binding, unless the `var` leaves a value no code writes.
+ * `unbacked`, the libraries' globals where no script variable is a property, (#8679) or one without a value of a
+ * built-in the global object stores for a key code may write: the `var`'s home and the property are one binding.
  */
 function varOfRealmGlobalRefusal(
   startupSources: readonly ts.SourceFile[],
@@ -1243,15 +1243,13 @@ function varOfRealmGlobalRefusal(
   sources: readonly ts.SourceFile[],
   repeated: RepeatedGlobals,
   unbacked: readonly string[],
-  { stored, live }: GlobalNamesByKey,
+  { live }: GlobalNamesByKey,
 ): (...unit: Parameters<ReturnType<typeof earlyGlobalVarReads>>) => void {
   const scripts = startupSources.filter((source) => goalOf(source) !== "module");
   const earlyRead = earlyGlobalVarReads(scripts, sources, repeated);
-  const bindsStored = ({ text, parent }: ts.Identifier): boolean =>
-    stored.has(text) && (live.has(text) || !repeated.has(parent));
   const propertyVar = scripts
     .flatMap(scriptVarEntries)
-    .find(({ name }) => unbacked.includes(name.text) || bindsStored(name));
+    .find(({ name }) => unbacked.includes(name.text) || live.has(name.text));
   return (declaration, aborted) => {
     const bare = declaration ? undefined : (scriptVarOfRealmGlobal(sources, repeated) ?? propertyVar)?.name;
     const name = bare ?? earlyRead(declaration, aborted);

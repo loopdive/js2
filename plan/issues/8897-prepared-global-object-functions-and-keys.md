@@ -49,6 +49,15 @@ built-ins, #8143 for `var`s, #8213 for the number functions. This change makes t
 | `with (globalThis)` | `script-var-properties.ts` |
 | a built-in without [[Construct]] as an array's species is the TypeError, not the abort | `dynamic-array-species.ts` |
 
+**Names the Script declares.** The object stores no built-in for a name a Script declaration may bind (function, `var`
+with a value, `let`, `class`): its property is the declaration's. A `var X;` without a value leaves the built-in. An alias
+of the object is found by its binding, not its text. An access that reaches such a key aborts by name (`verify(this, "Map")`
+beside `function Map(){}`; main answered it with the built-in's attributes); a program that only passes the name as text runs.
+
+**Two scans stay.** Which functions are properties is asked before the receivers of the calls and the realm's pristine names
+are known, and the scan for `var`s (`script-var-properties.ts`) needs both; so they do not share one walk or one
+`with (globalThis)` test.
+
 **The old code.** `src/codegen/global-function-bindings.ts` (#4394: a Script's functions seeded on the global object at
 the top of module-init) has the same model. No code was copied: it emits Wasm directly. The old seeding stores a copy
 of the function; here the property is the binding.
@@ -78,8 +87,12 @@ Measured on 2026-12-24 with the Test262 runner (IR path, standalone), per file. 
 | gap without `$262.createRealm()`, 72 files | 23 pass | 60 pass, none lost |
 | guard, 120 files | 120 pass | 120 pass |
 
-The 805 programs of `scripts/prepared-byte-identity.mts` have the same answer on both trees: 762 the same bytes, 42 the
+The 805 programs of `scripts/prepared-byte-identity.mts` have the same answer on both trees: 769 the same bytes, 35 the
 same refusal, 1 the same error.
+
+**Speed.** `fib(32)` as a Script function, median of 7 runs in Node, 2026-12-24: 84.1 ms on this tree, 84.3 ms on main, the
+same bytes. With `Object.getOwnPropertyDescriptor(this, "fib")` in the program it takes 152.7 ms, since each call reads the
+property; main aborts for that program.
 
 The 37 files: 18 `unscopables-with*`, 6 `prop-desc` of the string functions, 5 `create-species-non-ctor`, 4
 `asyncHelpers-*`, 3 `getOwnPropertyDescriptor/15.2.3.3-4-9` to `-11`, `decl-func`.
@@ -100,5 +113,7 @@ The other 99 call `$262.createRealm()`: they need a second realm.
 
 - `tests/issue-8897-prepared-global-object-keys.test.ts`, each program against Node's answer.
 - Tests that pinned the old aborts now expect Node's answer or spell the object differently: #7608, #8572, #8679.
+- #8679's three rows of a `var` with a value named like a stored built-in expect the abort at the access, no longer a refusal
+  of the program.
 - Not from this change: five cases of `issue-8301-guarded-function-binding`, one of `issue-7354-str2-to-string` and one of
   `issue-7354-g1-refusals-and-aborts` fail the same way on main 9b3145dd9c.

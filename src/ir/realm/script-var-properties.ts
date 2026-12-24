@@ -11,7 +11,7 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { isProvidedGlobalName } from "../../shared/always-undefined-binding.js";
-import { isModuleInitVarList, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
+import { isModuleInitVarList, isUntypedTopLevelVar, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/destructuring-pattern-shape.js";
 import { ts } from "../../ts-api.js";
 import { evalMayDeclareAround, readsGlobalThisObject } from "./builtin-global-binding.js";
@@ -222,7 +222,7 @@ export function scriptVarProperties({
           isProvidedGlobalName(name.text) ||
           REALM_GLOBAL_NAMES.has(name.text) ||
           name.text === "globalThis" ||
-          !isTopLevelVar(declaration) ||
+          !isUntypedTopLevelVar(declaration) ||
           moduleDeclares(script, name.text, true) ||
           annexBWritesScriptBinding(script, name.text) ||
           !symbol?.declarations?.includes(declaration)
@@ -343,17 +343,6 @@ export function scriptVarProperties({
     readsUnstoredKey: (receiverMayEscape: boolean): boolean =>
       readsUnstoredKey || (receiverMayEscape && receiverProperties.size > 0),
   };
-}
-
-/** Whether `node` is a declarator without a type of a `var` statement at its source's top level. */
-function isTopLevelVar(node: ts.Node): boolean {
-  return (
-    ts.isVariableDeclaration(node) &&
-    isModuleInitVarList(node.parent, "with-for-in-of-heads") &&
-    ts.isVariableStatement(node.parent.parent) &&
-    ts.isSourceFile(node.parent.parent.parent) &&
-    !node.type
-  );
 }
 
 export function excludedGlobalKey(name: string): boolean {
