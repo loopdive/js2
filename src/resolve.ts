@@ -2,13 +2,26 @@
 import * as path from "path";
 import { ts } from "./ts-api.js";
 import type { CompileOptions } from "./index.js";
-import type { ProjectModuleResolutions } from "./checker/multi-file-paths.js";
 import { rewriteCjsRequire } from "./cjs-rewrite.js";
-import { foldStandaloneProcessEnvBranches } from "./cjs-standalone-env-fold.js";
+import { foldStandaloneProcessEnv, foldStandaloneProcessEnvBranches } from "./cjs-standalone-env-fold.js";
 import { hoistStandaloneNestedRequires } from "./cjs-standalone-nested-require.js";
 import { getDefaultEnvironment } from "./env.js";
 import { resolveConsumerDrivenImports } from "./resolve/consumer-driven-barrels.js";
+import {
+  importSpecifier,
+  jsdocImportSpecifiers,
+  parseModule,
+  staticRequireSpecifiers,
+} from "./resolve/module-specifiers.js";
 import { requestedCompileTarget } from "./target-profile.js";
+
+export { type KeyedProjectGraph, keyedProjectGraph } from "./resolve/keyed-project-graph.js";
+
+interface PackageScope {
+  readonly directory: string;
+  /** What the manifest's JSON holds: null, or a value whose members may have any type. */
+  readonly manifest: { readonly imports?: unknown; readonly type?: unknown } | null;
+}
 
 export interface ModuleResolutionDiagnostic {
   message: string;
@@ -51,6 +64,8 @@ export class ModuleResolver {
    * the static graph, see `cjs-standalone-nested-require.ts`).
    */
   readonly foldSource: (source: string, filePath: string) => string;
+  /** Every `process.env` read folded, for the graph that links `require` calls itself (`cjs-loader-graph.ts`). */
+  readonly foldEnvironment: (source: string) => string;
   /**
    * (#6855) Resolve a bare specifier on an ESM `import` edge through the
    * package's `exports` map, as Node's ESM loader does. Standalone only: the
@@ -73,6 +88,7 @@ export class ModuleResolver {
     const define = options?.define;
     const target = requestedCompileTarget(options);
     this.esmPackageExports = target === "standalone";
+    this.foldEnvironment = (source) => foldStandaloneProcessEnv(source, define);
     this.foldSource =
       target === "standalone"
         ? (source, filePath) =>
@@ -289,6 +305,24 @@ export class ModuleResolver {
       this.recordResolvedImport(resolutionContainingFile, specifier, resolved);
     }
     return resolved;
+  }
+
+  /** The file Node's own `require(specifier)` loads in `containingFile`; null for a built-in, an addon, an external or a miss. */
+  resolveRequire(specifier: string, containingFile: string): string | null {
+    const requireFrom = getDefaultEnvironment().module?.createRequire;
+    if (!requireFrom || this.isExternal(specifier)) return null;
+    try {
+      const target = requireFrom(containingFile).resolve(specifier);
+      return path.isAbsolute(target) && !target.endsWith(".node") ? this.canonicalize(target) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The `type` of the package `filePath` belongs to, which tells Node how to load its `.js` files. */
+  packageType(filePath: string): string | undefined {
+    const type = this.packageScope(filePath)?.manifest?.type;
+    return typeof type === "string" ? type : undefined;
   }
 
   private recordResolvedImport(containingFile: string, specifier: string, resolved: string): void {
@@ -562,15 +596,9 @@ export class ModuleResolver {
    * caller then falls through to ordinary resolution.
    */
   private resolveSubpathImport(specifier: string, containingFile: string): string | null {
-    const scopeDir = this.nearestPackageScope(containingFile);
-    if (scopeDir === null) return null;
-    let manifest: unknown;
-    try {
-      manifest = JSON.parse(getFs()!.readFileSync(path.join(scopeDir, "package.json"), "utf-8"));
-    } catch {
-      return null;
-    }
-    const imports = (manifest as { imports?: unknown } | null)?.imports;
+    const scope = this.packageScope(containingFile);
+    if (scope === null) return null;
+    const imports = scope.manifest?.imports;
     if (typeof imports !== "object" || imports === null || Array.isArray(imports)) return null;
     const target = matchSubpathImports(imports as Record<string, unknown>, specifier);
     if (target === null) return null;
@@ -579,15 +607,28 @@ export class ModuleResolver {
     if (!target.startsWith("./") && !target.startsWith("../")) {
       return target.startsWith("#") ? null : this.resolve(target, containingFile);
     }
-    return this.probeImplementationPath(scopeDir, target.replace(/^\.\//, ""), ["", ".js", ".mjs", ".cjs", ".ts"]);
+    return this.probeImplementationPath(scope.directory, target.replace(/^\.\//, ""), [
+      "",
+      ".js",
+      ".mjs",
+      ".cjs",
+      ".ts",
+    ]);
   }
 
-  /** Directory of the nearest `package.json` at or above `containingFile`, if any. */
-  private nearestPackageScope(containingFile: string): string | null {
+  /** The nearest `package.json` at or above `containingFile`, if there is one that can be parsed. */
+  private packageScope(containingFile: string): PackageScope | null {
     let dir = path.dirname(containingFile);
     const root = path.parse(dir).root;
     for (;;) {
-      if (this.tryStatFile(path.join(dir, "package.json"))) return dir;
+      const file = path.join(dir, "package.json");
+      if (this.tryStatFile(file)) {
+        try {
+          return { directory: dir, manifest: JSON.parse(getFs()!.readFileSync(file, "utf-8")) };
+        } catch {
+          return null;
+        }
+      }
       const parent = path.dirname(dir);
       if (dir === root || parent === dir) return null;
       dir = parent;
@@ -773,19 +814,6 @@ export function resolveAllImports(entryFile: string, resolver: ModuleResolver): 
     const esmEdge = rewritten === content ? "esm-import" : undefined;
     content = rewritten;
 
-    // Parse to find import specifiers
-    const sf = ts.createSourceFile(
-      canonicalPath,
-      content,
-      ts.ScriptTarget.Latest,
-      true,
-      canonicalPath.endsWith(".tsx")
-        ? ts.ScriptKind.TSX
-        : /\.[cm]?js$/.test(canonicalPath)
-          ? ts.ScriptKind.JS
-          : ts.ScriptKind.TS,
-    );
-
     // Visit dependencies first (post-order DFS) so their content lands
     // in `resolved` before this file's content. This produces a true
     // topological order: deps before importers, entry last.
@@ -793,55 +821,12 @@ export function resolveAllImports(entryFile: string, resolver: ModuleResolver): 
       const resolvedPath = resolver.resolve(specifier, canonicalPath, edge);
       if (resolvedPath) visit(resolvedPath);
     };
-    for (const stmt of sf.statements) {
-      if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
-        resolveAndVisit(stmt.moduleSpecifier.text, esmEdge);
-      }
-      // Also handle export ... from "..."
-      if (ts.isExportDeclaration(stmt) && stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)) {
-        resolveAndVisit(stmt.moduleSpecifier.text, esmEdge);
-      }
-
-      // Some CommonJS bindings wrap a static require call, e.g.
-      // `const debug = require("debug")("namespace")`. That shape cannot be
-      // rewritten into a semantics-equivalent import declaration, but its
-      // package edge is still static and must participate in resolution.
-      if (ts.isVariableStatement(stmt)) {
-        const scanRequire = (node: ts.Node): void => {
-          if (
-            ts.isCallExpression(node) &&
-            ts.isIdentifier(node.expression) &&
-            node.expression.text === "require" &&
-            node.arguments.length === 1 &&
-            (ts.isStringLiteral(node.arguments[0]) || ts.isNoSubstitutionTemplateLiteral(node.arguments[0]))
-          ) {
-            resolveAndVisit(node.arguments[0].text);
-            return;
-          }
-          ts.forEachChild(node, scanRequire);
-        };
-        for (const declaration of stmt.declarationList.declarations) {
-          if (declaration.initializer) scanRequire(declaration.initializer);
-        }
-      }
+    for (const stmt of parseModule(canonicalPath, content).statements) {
+      const specifier = importSpecifier(stmt);
+      if (specifier !== undefined) resolveAndVisit(specifier, esmEdge);
+      for (const required of staticRequireSpecifiers(stmt)) resolveAndVisit(required);
     }
-
-    // TypeScript's JSDoc imports are checker-visible module edges but are not
-    // ordinary ImportDeclarations. ESLint uses both `import("...")` typedefs
-    // and the `@import { T } from "..."` form for declaration-only packages.
-    const jsdocSpecifiers = new Set<string>();
-    const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, content);
-    for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
-      if (token !== ts.SyntaxKind.SingleLineCommentTrivia && token !== ts.SyntaxKind.MultiLineCommentTrivia) continue;
-      const comment = scanner.getTokenText();
-      for (const match of comment.matchAll(/\bimport\s*\(\s*["']([^"']+)["']\s*\)/g)) {
-        jsdocSpecifiers.add(match[1]);
-      }
-      for (const match of comment.matchAll(/@import[^\r\n]*?\bfrom\s+["']([^"']+)["']/g)) {
-        jsdocSpecifiers.add(match[1]);
-      }
-    }
-    for (const specifier of jsdocSpecifiers) resolveAndVisit(specifier);
+    for (const specifier of jsdocImportSpecifiers(content)) resolveAndVisit(specifier);
 
     visited.add(canonicalPath);
     onStack.delete(canonicalPath);
@@ -850,46 +835,4 @@ export function resolveAllImports(entryFile: string, resolver: ModuleResolver): 
 
   visit(path.resolve(entryFile));
   return resolved;
-}
-
-/** A resolved import graph in the shape the multi-file compilers take (see `keyedProjectGraph`). */
-export interface KeyedProjectGraph {
-  /** Each file's source, keyed by its path from the root directory (`./`-prefixed unless it starts with a dot). */
-  readonly files: Record<string, string>;
-  /** Canonical file path to its key in `files`. */
-  readonly fileKeys: Map<string, string>;
-  /** Importer key to specifier to target key, as the resolver found each import on disk. */
-  readonly projectResolutions: ProjectModuleResolutions;
-}
-
-/**
- * Key `resolveAllImports`' graph for the multi-file compilers, with the exact importer → specifier → target edges
- * found against the physical filesystem. The virtual checker cannot reconstruct bare-specifier or pnpm resolution
- * from flattened in-memory file names (#3654), so a compile of `files` needs `projectResolutions` too.
- */
-export function keyedProjectGraph(
-  allFiles: ReadonlyMap<string, string>,
-  rootDir: string,
-  resolver: ModuleResolver,
-): KeyedProjectGraph {
-  const files: Record<string, string> = {};
-  const fileKeys = new Map<string, string>();
-  for (const [filePath, content] of allFiles) {
-    const relPath = path.relative(rootDir, filePath);
-    const key = relPath.startsWith(".") ? relPath : `./${relPath}`;
-    files[key] = content;
-    fileKeys.set(resolver.canonicalize(filePath), key);
-  }
-  const projectResolutions: ProjectModuleResolutions = {};
-  for (const filePath of allFiles.keys()) {
-    const importerKey = fileKeys.get(resolver.canonicalize(filePath));
-    if (!importerKey) continue;
-    const resolutions: Record<string, string> = {};
-    for (const [specifier, targetPath] of resolver.getResolvedImports(filePath)) {
-      const targetKey = fileKeys.get(resolver.canonicalize(targetPath));
-      if (targetKey) resolutions[specifier] = targetKey;
-    }
-    if (Object.keys(resolutions).length > 0) projectResolutions[importerKey] = resolutions;
-  }
-  return { files, fileKeys, projectResolutions };
 }

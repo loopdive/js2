@@ -4,8 +4,9 @@
 import { rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "../../src/index.ts";
+import { ModuleResolver } from "../../src/index.ts";
 import { typedEntryProgram } from "../../src/benchmarks/prepared-compile.ts";
+import { resolveCjsLoaderGraph } from "../../src/resolve/cjs-loader-graph.ts";
 import {
   NPM_COMPAT_PERF_BENCHMARK_EXPORT,
   NPM_COMPAT_PERF_LANE_ARITY,
@@ -18,10 +19,10 @@ export function packageDriverProgram(packageFileName, packageSource, driver, exp
 }
 
 /**
- * The package graph a generated driver imports, resolved from disk as `compileProject` resolves it (standalone: ESM
- * `exports` maps, the CJS rewrite, the `process.env` fold) and keyed with its import edges (`keyedProjectGraph`), so a
- * bare specifier such as `import { twice } from "dep"` reaches the file the resolver found. The driver sits behind the
- * typed TS entry under its own key.
+ * The package graph a generated driver imports, resolved from disk (standalone: ESM `exports` maps, the `process.env`
+ * fold), with every CommonJS file loaded as Node loads it (`resolveCjsLoaderGraph`) and keyed with its import edges, so
+ * a bare specifier such as `import { twice } from "dep"` reaches the file the resolver found. The driver sits behind
+ * the typed TS entry under its own key.
  */
 export function resolvedDriverProgram(root, lane, driver) {
   // The process id keeps two concurrent runs on one package install from overwriting each other's driver.
@@ -30,10 +31,9 @@ export function resolvedDriverProgram(root, lane, driver) {
   try {
     const resolver = new ModuleResolver(root, { allowJs: true, target: "standalone" });
     const entry = resolver.canonicalize(driverPath);
-    const graph = resolveAllImports(entry, resolver);
+    const { files, fileKeys, projectResolutions } = resolveCjsLoaderGraph(entry, dirname(entry), resolver);
     const [unresolved] = resolver.getDiagnostics();
     if (unresolved) throw new Error(`${unresolved.file}:${unresolved.line}: ${unresolved.message}`);
-    const { files, fileKeys, projectResolutions } = keyedProjectGraph(graph, dirname(entry), resolver);
     // The driver is a dot file in the root, so its key is its file name and the typed entry imports it as such.
     const driverKey = fileKeys.get(entry);
     const typed = typedEntryProgram(
