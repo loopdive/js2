@@ -130,6 +130,11 @@ export interface IrLowerResolver {
    * collection pass — that's a selector bug.
    */
   resolveClass?(shape: IrClassShape): IrClassLowering | null;
+  /**
+   * (#8948) The struct of a class whose `class.new` only allocates, with a value for each field, and whose instances
+   * are told apart by the struct alone. A resolver has either this or {@link resolveClass}.
+   */
+  resolveClassRecord?(shape: IrClassShape): IrObjectStructLowering;
   /** Resolve one source/unit-qualified fnctor against finalized ABI state. */
   resolveFnctor?(shape: import("../fnctor-abi.js").IrFnctorShape): IrFnctorLowering | null;
   /** Exact semantic-to-physical parameter refinement for a prepared owner. */

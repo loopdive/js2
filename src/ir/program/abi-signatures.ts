@@ -23,9 +23,11 @@ export function preparedIrDataKey(data: unknown): string {
       return { kind: "support-ref", key: preparedIrTypeKey(typed as IrType) };
     }
     if (typed.kind === "class") {
-      if (!typed.shape || typeof typed.shape.classId !== "string")
+      // A class type names its shape, and the binding of a type reference to a class names the identity itself.
+      const { classId } = typed.shape ?? (value as { readonly classId?: unknown });
+      if (typeof classId !== "string")
         throw new PreparedIrProgramInvariantError("invalid-prepared-data", "class type lacks its declared identity");
-      return { kind: "class", classId: typed.shape.classId };
+      return { kind: "class", classId };
     }
     if (active.has(value))
       throw new PreparedIrProgramInvariantError(

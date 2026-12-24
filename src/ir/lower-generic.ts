@@ -177,6 +177,10 @@ export function projectIrFunctionSignatureWithConverter<S, Slot>(
   };
 }
 
+/** A type whose Wasm carrier only the resolver knows, so a null of it is lowered on that carrier. */
+const hasResolvedCarrier = (type: IrType): boolean =>
+  type.kind === "vec" || type.kind === "dynamic" || (type.kind === "val" && type.typeRef !== undefined);
+
 /**
  * #1584 (a0-tail): the real lowering, generic over the emitter sink `S`. With
  * `S = Instr[]` (WasmGC, the default) the emitted stream is byte-identical to
@@ -1114,7 +1118,7 @@ export function lowerIrFunctionBody<S, Slot>(
         // otherwise fully lowerable.
         // (#7106) A `dynamic` null resolves the same way, to the lane's carrier.
         const nullCarrierType =
-          instr.value.kind === "null" && (instr.resultType?.kind === "vec" || instr.resultType?.kind === "dynamic")
+          instr.value.kind === "null" && instr.resultType && hasResolvedCarrier(instr.resultType)
             ? ({ kind: "val", val: lowerIrTypeToValType(instr.resultType, resolver, func.name) } as IrType)
             : null;
         emitter.emitConst(nullCarrierType ? { ...instr, resultType: nullCarrierType } : instr, func.name, out);

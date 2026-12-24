@@ -1,0 +1,169 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8948) The objects that a program uses in a way the struct of a sealed instance does not answer. The analysis
+ * (`analysis/object-flow/sealed-layouts.ts`) follows these uses, so its layouts hold for them too; but they look a
+ * property up without an access that spells it (`then`, `Symbol.iterator`, `toString`), or run a getter.
+ */
+import type { ts } from "../../ts-api.js";
+import { ts as api } from "../../ts-api.js";
+import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
+import type { KnownTypes } from "../analysis/object-flow/known-types.js";
+import { isPrimitive, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
+import { type AbstractObject, isIndexName, SYMBOL } from "../analysis/object-flow/objects.js";
+
+type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
+
+/** The key that an access of an instance spells; none for an index, a private name, a computed key or `__proto__`. */
+export function spelledKey(node: Access): string | undefined {
+  const key = api.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
+  const isSpelled =
+    api.isStringLiteralLike(key) || (key === (node as ts.PropertyAccessExpression).name && api.isIdentifier(key));
+  return !isSpelled || key.text === "__proto__" || isIndexName(key.text) ? undefined : key.text;
+}
+
+/** The function whose `this` and `new.target` the code at `node` means. */
+export function functionAround(node: ts.Node): ts.Node | undefined {
+  let at = node.parent;
+  while (at && (!api.isFunctionLike(at) || api.isArrowFunction(at))) at = at.parent;
+  return at;
+}
+
+/** Built-in functions that look at their arguments, although the analysis has no objection to that. */
+const LOOKS_INTO =
+  /^Array\.isArray$|^Array\.prototype\.concat$|^(Weak)?(Map|Set)$|^Object\.prototype\.(isPrototypeOf|toString|valueOf)$/;
+const CALL_OR_APPLY = /^Function\.prototype\.(call|apply)$/;
+
+const pathsOf = (known: Known): string[] =>
+  objectsOf(known).flatMap(({ origin, isBuiltIn }) => (isBuiltIn ? [String(origin.at)] : []));
+const looksInto = (known: Known): boolean => pathsOf(known).some((path) => LOOKS_INTO.test(path));
+
+const isPatternLiteral = (node: ts.Node): boolean =>
+  api.isObjectLiteralExpression(node) || api.isArrayLiteralExpression(node);
+
+/** Whether an assignment pattern holds another one, whose value no expression has. */
+function hasInnerPattern(pattern: ts.Expression): boolean {
+  const parts = api.isObjectLiteralExpression(pattern)
+    ? pattern.properties.flatMap((part) => (api.isPropertyAssignment(part) ? [part.initializer] : []))
+    : api.isArrayLiteralExpression(pattern)
+      ? pattern.elements.map((part) => (api.isSpreadElement(part) ? part.expression : part))
+      : [];
+  return parts.some((part) => isPatternLiteral(api.isBinaryExpression(part) ? part.left : skipOuterExpressions(part)));
+}
+
+export interface GeneralUses {
+  has(object: AbstractObject): boolean;
+}
+
+export function generalUses(source: ts.SourceFile, known: KnownTypes): GeneralUses {
+  const uses = new Uses(known);
+  uses.ofObjects();
+  uses.visit(source);
+  return { has: (object) => uses.areAll || uses.found.has(object) };
+}
+
+class Uses {
+  readonly found = new Set<AbstractObject>();
+  /** Something is used so whose value the analysis does not give at a place of its own. */
+  areAll = false;
+
+  constructor(private readonly known: KnownTypes) {}
+
+  #add(value: Known): void {
+    for (const object of objectsOf(value)) this.found.add(object);
+  }
+
+  #addAt(node: ts.Expression | undefined): void {
+    if (node) this.#add(this.known.expression(node));
+  }
+
+  /** Uses that show in the objects and not in the code: a prototype, a settled value and a conversion. */
+  ofObjects(): void {
+    const { flow } = this.known;
+    for (const object of flow.objects()) {
+      this.#add(object.prototypes);
+      if (object.name === PROMISE || object.name === "AsyncGenerator") this.#add(object.held());
+    }
+    this.#add(only(...flow.conversions.reached()));
+  }
+
+  readonly visit = (node: ts.Node): void => {
+    if (api.isPropertyAccessExpression(node) || api.isElementAccessExpression(node)) this.#access(node);
+    else if (api.isBinaryExpression(node)) this.#binary(node);
+    else if (api.isCallExpression(node) || api.isNewExpression(node)) this.#call(node);
+    else if (api.isForOfStatement(node)) {
+      this.#addAt(node.expression);
+      const { awaitModifier, initializer } = node;
+      this.areAll ||= awaitModifier !== undefined || isPatternLiteral(initializer);
+    } else if (api.isSpreadElement(node) || api.isAwaitExpression(node)) this.#addAt(node.expression);
+    else if (api.isYieldExpression(node) && node.asteriskToken) this.#addAt(node.expression);
+    else if (api.isObjectBindingPattern(node) || api.isArrayBindingPattern(node)) this.#pattern(node);
+    api.forEachChild(node, this.visit);
+  };
+
+  #access(node: Access): void {
+    // A store through `super` goes into `this`.
+    if (node.expression.kind === api.SyntaxKind.SuperKeyword) this.#add(this.#selfAt(node));
+    else if (spelledKey(node) === undefined) this.#addAt(node.expression);
+  }
+
+  #selfAt(node: ts.Node): Known {
+    const fn = functionAround(node);
+    if (!fn) return only();
+    const { contexts, functions } = this.known.flow;
+    const selves = contexts.each(fn, () => functions.activation(fn).self);
+    return only(...selves.flatMap(objectsOf));
+  }
+
+  #binary({ left, right, operatorToken: { kind } }: ts.BinaryExpression): void {
+    if (kind === api.SyntaxKind.EqualsToken && isPatternLiteral(left)) {
+      this.#addAt(right);
+      this.areAll ||= hasInnerPattern(left);
+    }
+    if (kind === api.SyntaxKind.InstanceOfKeyword && !this.#comparesPrototypes(this.known.expression(right)))
+      this.#addAt(left);
+  }
+
+  /** Whether `instanceof` compares with the function's own `prototype`, and runs no `Symbol.hasInstance`. */
+  #comparesPrototypes({ types, open }: Known): boolean {
+    const { flow } = this.known;
+    const isPlain = (object: AbstractObject): boolean =>
+      (object.isBuiltIn || flow.madeWith(object, "function") === object) &&
+      [...object.chain()].every((above) => above.names()?.includes(SYMBOL) === false);
+    return !open && [...types].every((type) => (typeof type === "string" ? isPrimitive(type) : isPlain(type)));
+  }
+
+  #pattern(node: ts.BindingPattern): void {
+    const { parent } = node;
+    if (api.isParameter(parent)) {
+      const { contexts, functions } = this.known.flow;
+      const index = parent.parent.parameters.indexOf(parent);
+      contexts.each(parent.parent, () => this.#add(functions.activation(parent.parent).parameters[index]!));
+      this.#addAt(parent.initializer);
+    } else if (api.isVariableDeclaration(parent) && parent.initializer) this.#addAt(parent.initializer);
+    else this.areAll = true;
+  }
+
+  #call(node: ts.CallExpression | ts.NewExpression): void {
+    const callee = skipOuterExpressions(node.expression);
+    const args = (node.arguments ?? []).map((argument) =>
+      this.known.expression(api.isSpreadElement(argument) ? argument.expression : argument),
+    );
+    if (callee.kind === api.SyntaxKind.ImportKeyword) args.forEach((value) => this.#add(value));
+    const called = this.known.expression(callee);
+    const paths = pathsOf(called);
+    if (paths.length === 0 && !called.open) return;
+    const self = api.isPropertyAccessExpression(callee) || api.isElementAccessExpression(callee);
+    const receiver = self ? this.known.expression(callee.expression) : only();
+    this.#add(receiver);
+    // What a built-in calls back gets values that no expression has.
+    this.areAll ||= args.some(looksInto) || (paths.includes("Function.prototype.bind") && looksInto(receiver));
+    const isPassedOn = paths.some((path) => CALL_OR_APPLY.test(path)) && pathsOf(receiver).length > 0;
+    if (isPassedOn && args[0]) this.#add(args[0]);
+    if (!looksInto(called) && !(isPassedOn && looksInto(receiver))) return;
+    for (const value of args) {
+      this.#add(value);
+      for (const object of objectsOf(value)) if (object.isIterable) this.#add(object.held());
+    }
+  }
+}

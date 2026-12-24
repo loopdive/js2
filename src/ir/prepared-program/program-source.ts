@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { type DynamicImports, programDynamicImports } from "../modules/dynamic-imports.js";
+import { prepareSealedProgram } from "../classes/sealed-program.js";
 import { librariesFirst, ownSources } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { isStaticElement } from "../../shared/class-syntax.js";
@@ -1503,6 +1504,9 @@ export function prepareIrProgramSources(
     );
     for (const global of blockFunctionHomes?.globals ?? [])
       globalById.set(global.binding.globalRef.binding.bindingId, global);
+    const onlySpelledGlobals = sourceMapRequest !== undefined;
+    const storage = { startup, globals: globalById, onlySpelledGlobals };
+    const sealed = prepareSealedProgram(own, input.checker, identity, storage);
     const globals = [...globalById.values()];
     const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles, identity, diagnostic);
     const closureCallableParameters = new Set(
@@ -1533,6 +1537,7 @@ export function prepareIrProgramSources(
       globals,
       globalByDeclaration,
       postStartupUnits,
+      sealed,
       moduleInitStatements,
       moduleExports,
       exportedUnits,

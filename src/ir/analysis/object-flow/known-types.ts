@@ -20,15 +20,24 @@ export interface KnownTypes {
   declared(node: Solved): Known;
 }
 
+export interface Assumptions {
+  readonly proven?: (node: ts.Node) => string | undefined;
+  readonly isCompiled?: boolean;
+}
+
 /** The compiler holds the value as such a type for a reason of its own where the file shows another one. */
 export const contradicts = (type: string, { types, open }: Known): boolean =>
   !open && types.size > 0 && isPrimitive(type) && !types.has(type) && !(type === "number" && types.has("int32"));
 
-/** `proven`: the type that something else proves for a node, without TypeScript's types and without annotations. */
+/**
+ * `proven`: the type that something else proves for a node, without TypeScript's types and without annotations.
+ * (#8948) `isCompiled`: the file is compiled as a program of its own, so nobody calls a function that it neither calls
+ * nor exports, as others may in a library, and what it exports as a function can only be called.
+ */
 export function knownTypes(
   source: ts.SourceFile,
   checker: ts.TypeChecker,
-  proven?: (node: ts.Node) => string | undefined,
+  { proven, isCompiled = false }: Assumptions = {},
 ): KnownTypes {
   const index = indexSource(source, checker);
   const refine = (node: ts.Node, value: Known): Known => {
@@ -39,10 +48,15 @@ export function knownTypes(
     if (isPrimitive(held)) return only(held);
     return value.open ? { types: new Set([...value.types, held]) } : value;
   };
-  const evaluation = new Evaluation(source, checker, refine, (flow) => new Names(flow, checker, index, refine));
+  const evaluation = new Evaluation(
+    source,
+    checker,
+    refine,
+    (flow) => new Names(flow, checker, index, refine, isCompiled),
+  );
   const { flow, names } = evaluation;
   const functions = index.nodes.filter(isFunction);
-  const isLibrary = api.isExternalModule(source) && index.hasExports;
+  const isLibrary = !isCompiled && api.isExternalModule(source) && index.hasExports;
   const settle = (): void => {
     for (let before = -1; before !== flow.growth.count; ) {
       before = flow.growth.count;

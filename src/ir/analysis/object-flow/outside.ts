@@ -8,7 +8,7 @@
 // So an open value can be any object that was handed out. One object stands for all of them: what the file does to an
 // open value happens to it, and each object that was handed out has its properties too.
 import type ts from "typescript";
-import { join, type Known, NONE, OBJECT, objectsOf, only, open } from "./known.js";
+import { join, type Known, NONE, OBJECT, objectsOf, only, open, UNDEFINED } from "./known.js";
 import {
   AbstractObject,
   ANY,
@@ -59,6 +59,8 @@ export class Outside {
   /** The first moment at which it can be used from outside. */
   readonly #since = new Map<AbstractObject, number>();
   readonly #touched = new Set<AbstractObject>();
+  /** Functions that code outside the file calls, and that it can do nothing else with. */
+  readonly #exported = new Set<AbstractObject>();
   /** Functions that the language calls by name, and those of them that not only a conversion does. */
   readonly #unseen = new Set<AbstractObject>();
   readonly #unspelled = new Set<AbstractObject>();
@@ -130,6 +132,13 @@ export class Outside {
     }
   }
 
+  /** (#8948) What a compiled program exports: a function there is called with values, and has no properties. */
+  export(values: Known): void {
+    const functions = objectsOf(values).filter((object) => object.code !== undefined && !object.code.isClass);
+    this.handOut({ types: new Set(objectsOf(values).filter((object) => !functions.includes(object))) });
+    for (const object of functions) this.#give(object, this.#exported, () => this.#exported.add(object));
+  }
+
   /** The language itself may call the functions, as it does `toString`; what they give stays in the file. */
   callUnseen(functions: Known, key: Key): void {
     for (const object of objectsOf(functions)) {
@@ -155,6 +164,9 @@ export class Outside {
       if (!this.#unspelled.has(object) && !self.open && !objectsOf(self).some(canConvert)) return;
       this.touch(object.code!.call(self, { listed: [], more: this.anything }, this.source));
     });
+    runEach(this.#exported, ({ code }) =>
+      this.handOut(code!.call(UNDEFINED, { listed: [], more: this.anything }, this.source)),
+    );
     runEach(this.#handedOut.keys(), (object) => this.#use(object, holdersOf(object)));
   }
 

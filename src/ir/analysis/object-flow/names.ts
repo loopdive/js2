@@ -31,6 +31,7 @@ export class Names {
     private readonly checker: ts.TypeChecker,
     private readonly index: ReturnType<typeof indexSource>,
     private readonly refine: (node: ts.Node, value: Known) => Known,
+    private readonly isCompiled: boolean,
   ) {
     for (const declaration of index.declarations) {
       const { name } = declaration;
@@ -62,7 +63,10 @@ export class Names {
     if (!symbol) return;
     this.#cell(symbol).add(value);
     const since = this.#hidden.get(symbol);
-    if (since !== undefined) this.flow.clock.at(since, () => this.flow.outside.handOut(value));
+    const { clock, outside } = this.flow;
+    if (since === undefined) return;
+    const isExport = this.isCompiled && since === AFTER_THE_FILE;
+    clock.at(since, () => (isExport ? outside.export(value) : outside.handOut(value)));
   }
 
   read(symbol: ts.Symbol | undefined, at: ts.Identifier): Known {
