@@ -27,11 +27,13 @@ import {
   irClosureVectorReference,
 } from "../core/closure-invocation-callables.js";
 import { throwRealmError } from "../functions/function-object-lowering.js";
-import { hasSpread, spreadArgumentList } from "../functions/spread-arguments.js";
+import { hasSpreadArgument } from "../functions/counted-arguments.js";
+import { spreadArgumentList } from "../functions/spread-arguments.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitRecord, recordSlot, setRecordSlot } from "../objects/realm-record.js";
 import { isDerivedConstructor } from "../../shared/class-syntax.js";
+import { NEW_TARGET } from "../../shared/new-target-reads.js";
 import { instanceInitializerName, runInitializer } from "./class-initializer-units.js";
 import { classRecordName } from "./class-record.js";
 import type { ClassValueResolver } from "./class-values.js";
@@ -42,12 +44,11 @@ const EXTERNAL = irVal({ kind: "externref" });
 const NUMBER = irVal({ kind: "f64" });
 
 /**
- * The scope names of a derived constructor's frame: its heritage, the object `new` made, its new.target, and the record
- * of its `this` binding (`realm-record.ts`).
+ * The scope names of a derived constructor's frame: its heritage, the object `new` made, its {@link NEW_TARGET}, and
+ * the record of its `this` binding (`realm-record.ts`).
  */
 const HERITAGE = "super";
 const NEW_OBJECT = "super.object";
-const FRAME_TARGET = "super.new.target";
 const THIS_RECORD = "super.this";
 const THIS_SLOT = "this";
 
@@ -55,7 +56,7 @@ const THIS_SLOT = "this";
 const FRAME = [
   [HERITAGE, "__heritage"],
   [NEW_OBJECT, "__new_object"],
-  [FRAME_TARGET, "__new_target"],
+  [NEW_TARGET, "__new_target"],
   [THIS_RECORD, "__this"],
 ] as const;
 
@@ -99,8 +100,8 @@ export function derivedThisRead(builder: IrFunctionBuilder, record: IrValueId): 
 export type FrameScope = ReadonlyMap<string, { readonly kind: string; readonly value?: IrValueId }>;
 
 interface DerivedConstructorHost {
-  readonly scope: FrameScope;
   readonly builder: IrFunctionBuilder;
+  readonly scope: FrameScope;
   readonly resolver?: ClassValueResolver;
 }
 
@@ -111,13 +112,13 @@ interface DerivedConstructorHost {
  */
 export function derivedSuperCall(
   expr: ts.CallExpression,
-  { scope, builder, resolver }: DerivedConstructorHost,
+  { builder, scope, resolver }: DerivedConstructorHost,
   lowerArgument: (argument: ts.Expression) => IrValueId,
 ): IrValueId | undefined {
   const frame = FRAME.map(([name]) => scope.get(name)?.value);
   if (frame.includes(undefined)) return undefined;
   const [heritage, object, newTarget, record] = frame as [IrValueId, IrValueId, IrValueId, IrValueId];
-  const args = hasSpread(expr.arguments)
+  const args = hasSpreadArgument(expr)
     ? spreadArgumentList(builder, expr.arguments, lowerArgument)
     : argumentVector(
         builder,

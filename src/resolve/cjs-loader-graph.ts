@@ -1,0 +1,214 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8815) The module graph of an entry file with Node's CommonJS semantics: every CommonJS and JSON file is an ES
+// module that loads it on demand (`src/cjs-module-loader.ts`). `resolveAllImports` rewrites `require` to an `import`
+// instead; the ordinary pipeline keeps that.
+//
+// Every module is in the graph, also one that only a call may load. Where ES module evaluation gives Node's load order
+// anyway, a file is evaluated as a module (`cjs-load-order.ts`). An ES module that CommonJS requires is evaluated
+// with its importers, before the `require` runs: ES modules have no lazy evaluation.
+
+import { cjsExportNames } from "../cjs-export-names.js";
+import {
+  commonJsFacade,
+  cycleLoader,
+  esModuleInterop,
+  esModuleLoader,
+  evaluatedCommonJs,
+  jsonAsCommonJs,
+  loadedCommonJs,
+  requiredSpecifiers,
+} from "../cjs-module-loader.js";
+import { wrapperNames } from "../cjs-wrapper-names.js";
+import { getDefaultEnvironment } from "../env.js";
+import type { ModuleResolver } from "../resolve.js";
+import { ts } from "../ts-api.js";
+import { leadingCode } from "./cjs-leading-code.js";
+import { type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
+import { type KeyedProjectGraph, keyedProjectGraph } from "./keyed-project-graph.js";
+import { directExportNames, importSpecifier, parseModule } from "./module-specifiers.js";
+
+/** The specifier under which a module made for a file imports that file. */
+const SELF = "cjs:self";
+/** The specifier under which a file of a `require` cycle imports the module that stands for it there. */
+const CYCLE = "cjs:cycle";
+
+interface LoadedFile extends LoadedModule {
+  readonly loads: { target: string; leading: boolean }[];
+  isTimeless: boolean;
+  /** Specifier to module, as `projectResolutions` holds it. */
+  readonly imports: Map<string, string>;
+  /** What the file requires and the graph has. */
+  readonly linked: Set<string>;
+}
+
+class CjsLoaderGraph {
+  /** Every module, those made for a file included, after what it imports. */
+  readonly files = new Map<string, string>();
+  private readonly imports = new Map<string, ReadonlyMap<string, string>>();
+  private readonly loaded = new Map<string, LoadedFile | undefined>();
+  private readonly visited = new Map<string, LoadedFile>();
+  /** The files whose imports are being visited: a `require` of one closes a cycle. */
+  private readonly open = new Set<string>();
+
+  constructor(private readonly resolver: ModuleResolver) {}
+
+  readonly canonicalize = (filePath: string): string => this.resolver.canonicalize(filePath);
+  readonly getResolvedImports = (filePath: string): ReadonlyMap<string, string> =>
+    this.imports.get(filePath) ?? new Map();
+
+  /** Adds the graph of `entry`; the module that evaluates it, undefined for a file that cannot be read. */
+  build(entry: string): string | undefined {
+    const module = this.importTarget(entry);
+    if (module === undefined) return undefined;
+    const inOrder = modulesLoadedInOrder(entry, this.visited);
+    const entryIsEsModule = !this.visited.get(entry)!.isCommonJs;
+    for (const [filePath, { source, isCommonJs, imports, linked }] of this.visited) {
+      if (!isCommonJs) continue;
+      const links = { linked, entryIsEsModule };
+      const text = inOrder.has(filePath)
+        ? evaluatedCommonJs(source, links)
+        : loadedCommonJs(source, links, imports.has(CYCLE) ? CYCLE : undefined);
+      this.files.set(filePath, text);
+    }
+    return module;
+  }
+
+  /** The module that `import … from` the file reaches. */
+  private importTarget(filePath: string): string | undefined {
+    const file = this.visit(filePath);
+    if (!file?.isCommonJs) return file && filePath;
+    return this.addModule(`${filePath}.__import.js`, filePath, () => commonJsFacade(SELF, this.exportNames(filePath)));
+  }
+
+  /** The module whose loader `require` of the file calls. */
+  private requireTarget(filePath: string): string | undefined {
+    const file = this.visit(filePath);
+    if (!file) return undefined;
+    if (file.isCommonJs) return this.open.has(filePath) ? this.cycleTarget(file) : filePath;
+    const names = new Set(file.source.statements.flatMap((statement) => [...directExportNames(statement)]));
+    const module =
+      names.has("default") && !names.has("__esModule")
+        ? this.addModule(`${filePath}.__interop.js`, filePath, () => esModuleInterop(SELF))
+        : filePath;
+    return this.addModule(`${filePath}.__require.js`, module, () => esModuleLoader(SELF, names.has("module.exports")));
+  }
+
+  private cycleTarget({ source, imports }: LoadedFile): string {
+    const module = `${source.fileName}.__cycle.js`;
+    this.files.set(module, cycleLoader);
+    imports.set(CYCLE, module);
+    return module;
+  }
+
+  /** A module made for another, `target`, which it imports as {@link SELF}. */
+  private addModule(filePath: string, target: string, text: () => string): string {
+    if (!this.files.has(filePath)) {
+      this.files.set(filePath, text());
+      this.imports.set(filePath, new Map([[SELF, target]]));
+    }
+    return filePath;
+  }
+
+  /** Adds the file after what it imports; a file reached again on the way there is left to the visit under way. */
+  private visit(filePath: string): LoadedFile | undefined {
+    const file = this.load(filePath);
+    if (!file || this.visited.has(filePath)) return file;
+    this.visited.set(filePath, file);
+    this.open.add(filePath);
+    if (file.isCommonJs) this.linkRequires(filePath, file);
+    else this.linkImports(filePath, file);
+    this.open.delete(filePath);
+    this.imports.set(filePath, file.imports);
+    this.files.set(filePath, file.source.text);
+    return file;
+  }
+
+  private linkImports(filePath: string, { source, imports, loads }: LoadedFile): void {
+    for (const statement of source.statements) {
+      const specifier = importSpecifier(statement);
+      const target = specifier === undefined ? null : this.resolver.resolve(specifier, filePath, "esm-import");
+      const module = target === null ? undefined : this.importTarget(target);
+      if (module === undefined) continue;
+      imports.set(specifier!, module);
+      loads.push({ target: target!, leading: true });
+    }
+  }
+
+  private linkRequires(filePath: string, file: LoadedFile): void {
+    const { source, imports, linked, loads } = file;
+    const targets = new Map<string, string>();
+    for (const specifier of requiredSpecifiers(wrapperNames(source))) {
+      const target = this.resolver.resolveRequire(specifier, filePath);
+      if (target !== null && this.load(target)) targets.set(specifier, target);
+    }
+    const leading = leadingCode(source, (specifier) => targets.has(specifier));
+    file.isTimeless = leading.isWholeFile;
+    // The leading ones first: ES modules are evaluated in the order of their imports.
+    for (const specifier of new Set([...leading.specifiers, ...targets.keys()])) {
+      const target = targets.get(specifier)!;
+      imports.set(specifier, this.requireTarget(target)!);
+      linked.add(specifier);
+      loads.push({ target, leading: leading.specifiers.has(specifier) });
+    }
+  }
+
+  private load(filePath: string): LoadedFile | undefined {
+    if (!this.loaded.has(filePath)) {
+      const source = this.read(filePath);
+      const isCommonJs = source !== undefined && this.isCommonJs(filePath, source);
+      this.loaded.set(
+        filePath,
+        source && { source, isCommonJs, loads: [], isTimeless: false, imports: new Map(), linked: new Set() },
+      );
+    }
+    return this.loaded.get(filePath);
+  }
+
+  private read(filePath: string): ts.SourceFile | undefined {
+    let text: string;
+    try {
+      text = getDefaultEnvironment().fs!.readFileSync(filePath, "utf-8");
+    } catch {
+      return undefined;
+    }
+    return parseModule(
+      filePath,
+      filePath.endsWith(".json") ? jsonAsCommonJs(text) : this.resolver.foldEnvironment(text),
+    );
+  }
+
+  /** As Node tells them apart; a TypeScript file keeps its `import`s and is an ES module here. */
+  private isCommonJs(filePath: string, source: ts.SourceFile): boolean {
+    if (/\.(mjs|[cm]?tsx?)$/.test(filePath)) return false;
+    if (/\.(cjs|json)$/.test(filePath)) return true;
+    return !ts.isExternalModule(source) && this.resolver.packageType(filePath) !== "module";
+  }
+
+  private exportNames(filePath: string, seen = new Set<string>()): ReadonlySet<string> {
+    const file = seen.has(filePath) ? undefined : this.load(filePath);
+    seen.add(filePath);
+    // Node looks for no names in JSON, also where a file re-exports it.
+    if (!file?.isCommonJs || filePath.endsWith(".json")) return new Set();
+    const { names, reexports } = cjsExportNames(file.source);
+    const all = new Set(names);
+    for (const specifier of reexports) {
+      const target = this.resolver.resolveRequire(specifier, filePath);
+      if (target !== null) for (const name of this.exportNames(target, seen)) all.add(name);
+    }
+    return all;
+  }
+}
+
+/**
+ * The graph `entryFile` imports, keyed as {@link keyedProjectGraph} keys it. `fileKeys` takes the entry to the module
+ * that evaluates it, which for a CommonJS entry is the one that loads it.
+ */
+export function resolveCjsLoaderGraph(entryFile: string, rootDir: string, resolver: ModuleResolver): KeyedProjectGraph {
+  const entry = resolver.canonicalize(entryFile);
+  const modules = new CjsLoaderGraph(resolver);
+  const entryModule = modules.build(entry);
+  const graph = keyedProjectGraph(modules.files, rootDir, modules);
+  if (entryModule !== undefined) graph.fileKeys.set(entry, graph.fileKeys.get(entryModule)!);
+  return graph;
+}

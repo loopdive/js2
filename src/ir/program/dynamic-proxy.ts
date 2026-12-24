@@ -38,6 +38,7 @@ import {
 import { ordinarySet, setOnOther } from "./dynamic-ordinary-set.js";
 import { ordinarySetPrototype, unsupportedChange } from "./dynamic-set-prototype.js";
 import { VALUE, readSlot, slotValue, writeSlot } from "./dynamic-index-loop.js";
+import { preventExtensionsOf } from "./dynamic-typed-array-resize.js";
 import {
   computedMemberAccess,
   type MemberAccessBuilders,
@@ -47,7 +48,7 @@ import {
 } from "./dynamic-member-access.js";
 import {
   objectOperation,
-  objectOperationHelper,
+  SHARED_OBJECT_OPERATION,
   objectOperationType,
   type ObjectOperands,
   type ObjectOperation,
@@ -642,10 +643,10 @@ const ORDINARY_OPERATIONS: InternalMethods = {
  * (#8541) The bodies of the shared object operations (`dynamic-object-operations.ts`), by helper symbol: a proxy's
  * internal method, else the realm's.
  */
-export const OBJECT_OPERATION_ALGORITHMS = (Object.keys(PROXY_OPERATIONS) as ObjectOperation[]).map(
+export const OBJECT_OPERATION_ALGORITHMS = SHARED_OBJECT_OPERATION.members.map(
   <O extends ObjectOperation>(operation: O) =>
     [
-      objectOperationHelper(operation),
+      SHARED_OBJECT_OPERATION.helperOf(operation),
       (b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] => {
         const operands = instr.args as ObjectOperands<O>;
         return byProxy(
@@ -791,7 +792,7 @@ const preventExtensions: ObjectTrapMethods["preventExtensions"] = (b, instr) => 
       },
       result,
     ),
-  forward: (target) => (r) => [realmCall("js.object.prevent-extensions", [target], r)],
+  forward: (target) => preventExtensionsOf(b, target),
 });
 
 /**

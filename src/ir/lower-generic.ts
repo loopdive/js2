@@ -106,6 +106,7 @@ import { emitGeneratorInstr } from "./lowering/generator-instructions.js";
 import { emitIntrinsicInstr } from "./lowering/intrinsic-instructions.js";
 import { emitObjectInstr } from "./lowering/object-instructions.js";
 import { lowerIrTypeToValType } from "./lowering/value-types.js";
+import { emitBufferInstr } from "./lowering/buffer-instructions.js";
 import { emitVecInstr } from "./lowering/vec-instructions.js";
 
 /**
@@ -572,7 +573,7 @@ export function lowerIrFunctionBody<S, Slot>(
             const ek = emissionIdx[k];
             if (ek === NEVER || ek > e) continue; // executes after our tree (or never) — def order preserved
             if (!effectsConflict(fx, effectsOf(instrs[k], fxCache))) continue;
-            // Same tree: operands mostly emit before consumers. Asked last, since the answer walks the tree.
+            // Same tree: operands emit before consumers, unless one reads before them. Asked last, since the answer walks the tree.
             if (ek === e && canRunInside(fx, instrs[k]) && treeConsumes(k, r)) continue;
             anchored = true;
             break;
@@ -1245,6 +1246,10 @@ export function lowerIrFunctionBody<S, Slot>(
       case "vec.set_length":
       case "vec.new_fixed":
         emitVecInstr(instr, bodyContext, out);
+        return;
+      case "buffer.get":
+      case "buffer.set":
+        emitBufferInstr(instr, bodyContext, out);
         return;
       case "gen.push":
       case "gen.epilogue":

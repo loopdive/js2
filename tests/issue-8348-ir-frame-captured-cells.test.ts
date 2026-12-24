@@ -3,10 +3,10 @@
 // #8348 — a captured binding's cell and a closure in a generator body on the Prepared path. The native frame holds
 // scalars only, so the body keeps such a reference as its externref view and each helper that reads it derives the
 // reference again (`coerce.from_externref`): the cell is the one the enclosing function, the other instances and the
-// inner closures share. A capture no capture field can carry (a per-iteration `let`) refuses by name.
+// inner closures share.
 import { describe, expect, it } from "vitest";
 
-import { abortBodies, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 240_000;
 const all = `function all(it) { var s = ""; for (var v of it) s += v + ","; return s; }
@@ -123,18 +123,15 @@ out += "|" + [new C().m(3).next().value, s.next().value, s.next().value].join();
   );
 
   it(
-    "a per-iteration let captured in a generator body refuses by name: the generator's call is the abort",
-    async () => {
-      const program = `var fs = [];
+    "a per-iteration let captured in a generator body",
+    () =>
+      agreesWithNode(
+        `var fs = [];
 var g = function* () { for (let i = 0; i < 3; i++) { fs.push(function () { return i; }); yield i; } };
-var out = typeof g;`;
-      await agreesWithNode(program, true, runnerOptions());
-      expect(await abortBodies(program, runnerOptions())).toEqual([
-        expect.stringMatching(
-          /^(<module-init>__closure_\d+): ir\/from-ast: closure inside \1__generator captures non-local binding "i": a slot or nested function has no capture field$/,
-        ),
-      ]);
-    },
+var out = [...g()].join() + "|" + fs.map(function (f) { return f(); }).join();`,
+        true,
+        runnerOptions(),
+      ),
     SLOW,
   );
 });

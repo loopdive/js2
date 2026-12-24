@@ -345,8 +345,6 @@ print("sync");`),
 );
 
 it.each([
-  // (#8386) The rules of a public async method hold for a private one.
-  ["an async private method's pattern", "class C { async #m({ a }) {} }\nnew C();", "parameter binding can throw"],
   [
     "a private name in a computed key",
     "class C { #m() {} static [#m in {}] = 1; }",
