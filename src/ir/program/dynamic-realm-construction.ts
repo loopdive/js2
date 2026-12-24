@@ -17,6 +17,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { Allocation, RealmConstruction } from "./dynamic-realm-calls.js";
 import { dynamicProxyConstruction } from "./dynamic-proxy.js";
 import { dynamicPromiseConstruction } from "./dynamic-promise.js";
+import { abstractIterator } from "./dynamic-iterator-constructor.js";
 import { dynamicRegExpConstruction } from "./dynamic-regexp-construction.js";
 import { dynamicSymbolConstruction } from "./dynamic-symbol.js";
 import { dynamicTypedArrayConstruction } from "./dynamic-typed-array.js";
@@ -73,5 +74,7 @@ export function dynamicRealmConstruction(
     case "disposableStack":
     case "asyncDisposableStack":
       return dynamicDisposableStackConstruction(b, instr, ctor.family);
+    case "iterator":
+      return abstractIterator(b, instr)(instr.result!);
   }
 }
