@@ -64,16 +64,19 @@ in turn, median of the ratios of 40 rounds):
 
 | Program (wasm.fyi) | before | now | Module before | now |
 | --- | --- | --- | --- | --- |
-| btree-index | 2.46 | 2.29 | 83,689 B | 83,590 B |
-| lz77-codec | 1.12 | 0.96 | 30,973 B | 30,943 B |
-| sha256-merkle | 0.73 | 0.73 | 4,732 B | 4,660 B |
-| raytracer | 0.67 | 0.68 | 4,324 B | 4,313 B |
-| nbody-sim | 1.23 | 1.23 | 65,694 B | 65,694 B |
-| expr-eval | 21.5 | 21.0 | 77,098 B | 77,061 B |
+| btree-index | 2.56 | 2.41 | 83,689 B | 83,672 B |
+| lz77-codec | 1.32 | 1.18 | 30,973 B | 30,943 B |
+| sha256-merkle | 0.84 | 0.85 | 4,732 B | 4,732 B |
+| raytracer | 0.70 | 0.70 | 4,324 B | 4,313 B |
+| nbody-sim | 1.04 | 1.04 | 65,694 B | 65,694 B |
+| expr-eval | 20.5 | 20.4 | 77,098 B | 77,061 B |
 
-Measured as above, both versions from the same checkout, with and without the pass. A difference below 0.03 is noise.
+Measured as above, both versions from the same checkout, with and without the pass. A difference below 0.03 is noise. The
+table under "Problem" is an earlier run on the same machine: the ratios of one run compare with each other, not with those
+of another.
 
-FUZZLINE
+Random programs with such conditions, side effects, exceptions, jumps and `try`: 2,000 functions, each on both backends,
+all answers as in Node. A condition of 700 operands takes 3.7 s to compile instead of 1.6 s.
 
 ## Tests
 
