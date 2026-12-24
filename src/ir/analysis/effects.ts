@@ -12,35 +12,20 @@
 //     did the scheduler's output preserve program order for conflicting ops?
 //   - future consumers: the #2135 capability table and the #2856 selector
 //     arms may consult effect facets; neither imports this file's consumers
-//     (this stays a dependency-free `src/ir/` leaf, like `capability.ts`).
+//     (this imports only the IR core and its own two tables).
 //
-// Why this file exists (#2134): "what effects does instruction kind K have"
-// used to be encoded twice with OPPOSITE failure polarities — the scheduler's
-// `SchedFx` table (formerly private to lower.ts, #1982) defaults a new kind
-// to a FULL BARRIER (safe: never re-orderable until classified), while DCE's
-// `isSideEffecting` blocklist defaulted a new kind to "not side-effecting"
-// (dangerous: silently droppable). Centralizing both here — next to each
-// other, with a cross-table drift tripwire test (`tests/issue-2134.test.ts`)
-// — makes the polarity gap visible and gives new instruction kinds ONE place
-// to declare their effects. The TS `never` exhaustiveness check in
-// `effectsOf` makes an unclassified new kind a compile error.
+// One table (`ownEffectsOf`) answers all of them (#9052): a new instruction kind is a compile error there (`never`),
+// and a full barrier that is always kept until it is classified. What the runtime operations behind a `call` do is in
+// `runtime-operations.ts`.
 //
 // Slots are Wasm locals of the current function: nothing but `slot.write`
 // (and the loop headers that own dedicated slot indices) can modify them —
 // calls cannot reach another function's locals, and mutable closure captures
 // go through refcells. That keeps slot conflicts precise per index, which
 // matters because `slot.read` is by far the most common deferred read.
-//
-// KNOWN DIVERGENCE (documented, not yet resolved — #2134 slice 3):
-// `extern.regex` is DCE-kept (`isSideEffecting` → true: `RegExp_new` may
-// throw on bad pattern syntax) but scheduler-PURE (`effectsOf` → no flags:
-// re-ordering a fresh-allocation is treated as unobservable). A throw is an
-// observable control effect, so the scheduler classification is arguably too
-// permissive for a program that relies on the throw's position; changing it
-// alters emission for regex-using functions and therefore needs its own
-// equivalence-proven slice, not the slice-1 byte-identical move.
 
-import { forEachInstrDeep, forEachNestedBuffer, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { forEachNestedBuffer, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { hasNestedBuffers } from "../core/node-questions.js";
 import { RUN_TIME_ABORT_INTRINSICS } from "../core/intrinsics.js";
 import {
   bufferMemory,
@@ -53,6 +38,7 @@ import {
   touchesMemory,
   type IrMemory,
 } from "./memory-kinds.js";
+import { runtimeOperation } from "./runtime-operations.js";
 
 /**
  * Per-instruction effect summary. (#1982 introduced this as `SchedFx`,
@@ -66,6 +52,8 @@ export interface IrEffects {
   writes: IrMemory;
   /** Throw / await / async completion / jump: a barrier for everything that touches memory, and never dropped. */
   control: boolean;
+  /** May throw or end the program: kept, and in order with what the code that catches it can see. */
+  throws: boolean;
   /** Creates an object with an identity of its own, so that a second one cannot stand for the first. */
   creates: boolean;
   /** Touches statically-unknown slots (raw.wasm may local.set; gen.* use func-level slots). */
@@ -88,6 +76,7 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
       fx.reads = joinMemory(fx.reads, s.reads);
       fx.writes = joinMemory(fx.writes, s.writes);
       fx.control ||= s.control;
+      fx.throws ||= s.throws;
       fx.creates ||= s.creates;
       fx.allSlots ||= s.allSlots;
       for (const x of s.readSlots) fx.readSlots.add(x);
@@ -118,6 +107,7 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     reads: NO_MEMORY,
     writes: NO_MEMORY,
     control: false,
+    throws: false,
     creates: false,
     allSlots: false,
     readSlots: new Set(),
@@ -128,7 +118,6 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     // string content ops. Re-ordering these is unobservable.
     case "const":
     case "string.const":
-    case "intrinsic":
     case "binary":
     case "unary":
     case "select":
@@ -150,12 +139,20 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     case "string.char_at":
     case "string.char_code_at":
       break;
+    case "intrinsic":
+      fx.throws = RUN_TIME_ABORT_INTRINSICS.has(instr.id);
+      break;
+    case "string.repeat": // a negative or an infinite count
+      fx.throws = true;
+      break;
     case "object.new":
     case "vec.new_fixed": // #1804 — fresh vec allocation, pure (like object.new)
     case "refcell.new":
     case "closure.new":
-    case "extern.regex": // NOTE: DCE-kept (may throw) — see KNOWN DIVERGENCE above.
       fx.creates = true;
+      break;
+    case "extern.regex": // `RegExp_new` throws for a bad pattern
+      fx.creates = fx.throws = true;
       break;
     case "global.get":
       fx.reads = memoryOf(globalMemory(instr.target));
@@ -214,7 +211,12 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
       break;
     // Call-like: may read AND write arbitrary heap state. `extern.prop` can
     // trigger a host getter; iterator ops advance host iterator state.
-    case "call":
+    case "call": {
+      const operation = runtimeOperation(instr);
+      if (operation) Object.assign(fx, operation);
+      else fx.reads = fx.writes = "any";
+      break;
+    }
     case "class.call":
     case "class.super_init": // #3000-E — runs parent `_init` (writes parent fields on self)
     case "class.super_call": // #3000-E — static-dispatched parent method (arbitrary heap effect)
@@ -227,10 +229,6 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     case "dyn.construct":
     // #7106 S1e — reads and clears the __argc/__extras_argv protocol globals.
     case "dyn.arguments_length":
-    // #7106 S3c — reads the receiver protocol global; runs no user code.
-    case "dyn.current_this":
-    // #7106 — reads the realm's global object; runs no user code.
-    case "dyn.global_object":
     // #7106 S3c — reads F.prototype (lazily materialised) and walks the chain.
     case "dyn.instanceof_fn":
     // #7106 — the generic runtime operator: reads `target.prototype` (an
@@ -256,14 +254,19 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     case "dyn.to_number":
     case "iter.new":
     case "iter.next":
-    case "iter.done":
-    case "iter.value":
     case "iter.return":
       fx.reads = fx.writes = "any";
       break;
+    // Reads of memory without a name, which run no user code: the receiver protocol global (#7106 S3c), the realm's
+    // global object (#7106), the result record of an iterator step.
+    case "dyn.current_this":
+    case "dyn.global_object":
+    case "iter.done":
+    case "iter.value":
+      fx.reads = "any";
+      break;
     // Control that touches no memory: never re-ordered with an access to memory, never dropped.
     case "throw":
-    case "string.repeat": // throws for a negative or an infinite count
     case "br.label":
     case "early.return":
       fx.control = true;
@@ -337,6 +340,11 @@ export function writesMemory(fx: IrEffects): boolean {
 
 /** No observable effects at all — freely re-orderable and droppable. */
 export function effectsArePure(fx: IrEffects): boolean {
+  return !fx.throws && touchesNothing(fx);
+}
+
+/** Neither memory, slots nor control. It may still throw, or end the program. */
+export function touchesNothing(fx: IrEffects): boolean {
   return (
     !touchesMemory(fx.reads) &&
     !writesMemory(fx) &&
@@ -347,15 +355,21 @@ export function effectsArePure(fx: IrEffects): boolean {
   );
 }
 
-/** Whether it must stay on its side of a throw, a jump or a suspension. */
+/** Whether it must stay on its side of a jump, a suspension or a `throw`. */
 function isOrderedWithControl(fx: IrEffects): boolean {
-  return fx.control || writesMemory(fx) || touchesMemory(fx.reads);
+  return fx.control || fx.throws || writesMemory(fx) || touchesMemory(fx.reads);
+}
+
+/** Whether it must stay on its side of an instruction that may throw: a catch sees what was written before. */
+function isOrderedWithThrows(fx: IrEffects): boolean {
+  return fx.throws || writesMemory(fx) || fx.allSlots || fx.writeSlots.size > 0;
 }
 
 /** May re-ordering `a` across `b` change observable behavior? */
 export function effectsConflict(a: IrEffects, b: IrEffects): boolean {
   if (memoryOverlaps(a.writes, joinMemory(b.reads, b.writes)) || memoryOverlaps(b.writes, a.reads)) return true;
   if ((a.control && isOrderedWithControl(b)) || (b.control && isOrderedWithControl(a))) return true;
+  if ((a.throws && isOrderedWithThrows(b)) || (b.throws && isOrderedWithThrows(a))) return true;
   const aTouchesSlots = a.allSlots || a.readSlots.size > 0 || a.writeSlots.size > 0;
   const bTouchesSlots = b.allSlots || b.readSlots.size > 0 || b.writeSlots.size > 0;
   if (a.allSlots && bTouchesSlots) return true;
@@ -484,216 +498,15 @@ export function verifyEmissionSchedule(
   return out;
 }
 
-/** (#7354 O1) The Prepared run-time abort (the legalization's `abort` builder). */
-const isRunTimeAbort = (i: IrInstr): boolean => i.kind === "intrinsic" && RUN_TIME_ABORT_INTRINSICS.has(i.id);
-
 /**
- * DCE facet: side-effecting instructions are always kept regardless of use
- * count. (#2134 slice 1: moved VERBATIM from `passes/dead-code.ts` — an
- * explicit hand-audited list, deliberately NOT derived from `effectsOf` yet.
- * Today's list carries policy quirks (e.g. `slot.read` is always-keep for the
- * for-of body's load/use pattern; a dead `object.get` whose read could trap
- * IS droppable) whose honest table-derivation needs per-quirk equivalence
- * proofs — #2134 slice 3.)
- *
- * - `raw.wasm` — opaque Wasm ops with unknown effects (spec #1167a mandates
- *    this stays live).
- * - `call` — conservatively treated as having side effects. Purity analysis
- *    is a later pass.
- * - `global.set` — writes observable state.
- *
- * (#7359) The kind list must follow `effectsOf`: every listed leaf kind is one `effectsOf` classifies as writing
- * (heap or a slot) or control, except the documented divergence `extern.regex`; the listed
- * statement-level control kinds are kept whatever their buffers hold. A new kind is classified in `effectsOf`
- * first; a buffer-bearing kind not listed here is judged by `effectsOf` of its buffers (the clause at the end).
+ * Whether an instruction runs even if nothing reads its result, and so keeps its operands. Its effects say so
+ * (`effectsOf`, the nested buffers included); a read may go, also one that would trap. A statement that runs nested
+ * buffers stays whatever they hold, because the values they use are found through it.
  */
 export function isSideEffecting(i: IrInstr, cache: Map<IrInstr, IrEffects> = new Map()): boolean {
-  const listed =
-    i.kind === "raw.wasm" ||
-    i.kind === "call" ||
-    i.kind === "global.set" ||
-    // Slice 3 (#1169c): closure.call may invoke a body with arbitrary
-    // effects (mutates ref cells, sets globals, calls other functions).
-    // Conservatively keep it live regardless of result use count.
-    i.kind === "closure.call" ||
-    // refcell.set writes observable state through the cell ref.
-    // refcell.new is pure (allocates a fresh struct), so leave it
-    // out — DCE may strip it when its result is dead.
-    i.kind === "refcell.set" ||
-    // object.set mutates the struct (slice 2 didn't add this, but is
-    // currently void-result so the existing `result === null → keep`
-    // catches it; explicit listing is a no-op for now).
-    i.kind === "object.set" ||
-    // Slice 4 (#1169d): class.call invokes a method body with potentially
-    // arbitrary effects. class.set mutates the instance. class.new calls
-    // a constructor (which may run side-effecting user code, e.g.
-    // `this.x = computeAndLogX()`). Conservatively keep all three live.
-    i.kind === "class.call" ||
-    i.kind === "class.set" ||
-    i.kind === "class.new" ||
-    i.kind === "fnctor.new" ||
-    i.kind === "dyn.construct" || // #7106 S3a — the constructor body runs for its effects
-    // #3000-E: super(...) runs the parent `_init` (writes parent fields on self);
-    // super.method() invokes the parent method body — both arbitrary effects, and
-    // super_init is void-result so DCE MUST keep it (and its operands) live via
-    // this predicate, not the `result === null` path (which keeps the instr but
-    // does NOT seed its operand uses — that dropped `super(<const>)`'s arg, #3000-E).
-    i.kind === "class.super_init" ||
-    i.kind === "class.super_call" ||
-    // (#3144): a static method call runs an arbitrary user body; keep live.
-    i.kind === "class.static_call" ||
-    // Slice 6 (#1169e): slot.write and forof.vec are statement-level
-    // side effects — the loop's body executes for every element.
-    // slot.read is pure (load a Wasm local) but always-keep to avoid
-    // breaking the for-of body's load/use pattern.
-    i.kind === "slot.write" ||
-    // Void element writes must retain their operand definitions, not only the operation.
-    i.kind === "buffer.set" ||
-    i.kind === "vec.set" ||
-    i.kind === "vec.set_length" ||
-    // #3795: strict dynamic [[Set]] is void-result but its three carrier
-    // operands must seed DCE liveness. The generic null-result keep rule
-    // preserves only the instruction itself, not the definitions it uses.
-    i.kind === "dyn.member_set" ||
-    // (#7354 O1) The Prepared run-time abort (the legalization's `abort` builder): reordering it among pure
-    // instructions is harmless, so its effect facet stays pure, but it must run even where nothing reads its text, or
-    // an operation the realm cannot do (a define, a link) would silently be skipped. (#7486) Kept live, its site id
-    // operand is too.
-    isRunTimeAbort(i) ||
-    // #6921: ToNumber (§7.1.4 → ToPrimitive) and loose `==` with an Object
-    // operand (§7.2.14 steps 10-11) run user `valueOf`/`toString` and may
-    // throw, so an unused result must still execute. Strict `dyn.eq`
-    // (§7.2.15) is observation-free and stays droppable.
-    i.kind === "dyn.to_number" ||
-    (i.kind === "dyn.eq" && i.loose) ||
-    // (#7269) The value-producing dyn ops `effectsOf` already calls
-    // call-like, because they run user code or mutate protocol state that an
-    // unused result does not undo. Each must still execute:
-    //   - `dyn.own_property` and `dyn.member_get` run ToPropertyKey on the
-    //     key, Proxy traps and getters;
-    //   - `dyn.instanceof` reads `target.prototype` (an accessor may run) and
-    //     throws for a non-callable target;
-    //   - `dyn.instanceof_fn` walks the value's prototype chain, where a
-    //     Proxy trap may run;
-    //   - `dyn.arguments_length` consumes and clears the published `__argc`.
-    // `dyn.current_this` and `dyn.global_object` only read, and stay droppable.
-    i.kind === "dyn.own_property" ||
-    i.kind === "dyn.member_get" ||
-    i.kind === "dyn.instanceof" ||
-    i.kind === "dyn.instanceof_fn" ||
-    i.kind === "dyn.arguments_length" ||
-    i.kind === "forof.vec" ||
-    // Slice 6 part 3 (#1182): host-iterator protocol ops mutate iterator
-    // state (advance pointer, dispose). DCE must not eliminate them
-    // even when their results are unused — a `iter.next` whose value is
-    // dropped still has the side effect of advancing the iterator.
-    // forof.iter is statement-level (result: null) and is kept by the
-    // generic null-result rule, but the explicit listing makes the
-    // intent obvious.
-    i.kind === "iter.new" ||
-    i.kind === "iter.next" ||
-    i.kind === "iter.return" ||
-    i.kind === "forof.iter" ||
-    // Slice 7a (#1169f): gen.push pushes a value onto the eager
-    // generator buffer (observable through __gen_next). gen.epilogue
-    // calls __create_generator with the buffer and is materially
-    // referenced as the function's return value — but DCE's
-    // propagation only flows through `result`-bearing instrs, so
-    // explicitly pinning here is the simplest correctness rule.
-    // Without this, DCE would consider gen.push's `value` operand
-    // dead and strip the const that produces it, leaving a stale
-    // SSA reference that the verifier rejects.
-    i.kind === "gen.push" ||
-    i.kind === "gen.epilogue" ||
-    // Slice 7b (#1169f): gen.yieldStar drains every value from the
-    // inner iterable onto the buffer — observable through __gen_next
-    // downstream. Pin for the same reason as gen.push: the operand
-    // (`inner`) must stay live, but DCE's propagation only flows
-    // through `result`-bearing instrs.
-    i.kind === "gen.yieldStar" ||
-    // #2951: gen.setReturn stashes the generator's terminal return value on
-    // the buffer (observable through the terminal `{value, done:true}`).
-    // Pin for the same reason as gen.push: its `value` operand must stay
-    // live even though the instr is result-less.
-    i.kind === "gen.setReturn" ||
-    // Slice 6 part 4 (#1183): forof.string is statement-level (result:
-    // null) so the generic null-result rule already keeps it; explicit
-    // listing for clarity.
-    i.kind === "forof.string" ||
-    // Slice 9 (#1169h): throw / try are statement-level side effects
-    // (control flow). DCE must always preserve them.
-    i.kind === "throw" ||
-    i.kind === "try" ||
-    // Slice 12 (#1280): while.loop / for.loop are statement-level control
-    // flow (result: null). They must always run AND their cond/body/update
-    // buffers must be use-walked so a value referenced only inside the loop
-    // stays live. They are seeded here (not merely kept by the null-result
-    // rule) so `collectUses(_, { deep: true })` runs over their buffers.
-    // (#1922 — fixes the ordinary `while (i < limit)` IR demotion.)
-    i.kind === "while.loop" ||
-    i.kind === "for.loop" ||
-    i.kind === "loop.param" || // its loop names a value for each of them
-    // #2952 slice 2 — br.label is a control transfer (must always run);
-    // if.stmt is statement-level control flow whose arm buffers must be
-    // use-walked so values referenced only inside an arm stay live (same
-    // rationale as while.loop / for.loop above).
-    i.kind === "br.label" ||
-    i.kind === "if.stmt" ||
-    // #2952 slice 4 — labeled.block / switch are statement-level control
-    // flow whose clause buffers must be use-walked (same as if.stmt).
-    i.kind === "labeled.block" ||
-    i.kind === "switch" ||
-    // Slice 10 (#1169i): extern class ops invoke host imports with
-    // arbitrary side effects. Conservatively keep all five live so DCE
-    // never strips a `RegExp_new` or `Uint8Array_set` whose result is
-    // unused but whose execution is observable.
-    i.kind === "extern.new" ||
-    i.kind === "extern.call" ||
-    i.kind === "extern.propSet" ||
-    // extern.prop is a getter call — most are pure but some (Date.now,
-    // Map.size after concurrent mutation) reflect external state. Keep
-    // conservatively until a purity analysis distinguishes them.
-    i.kind === "extern.prop" ||
-    // extern.regex calls RegExp_new which is morally pure (allocates
-    // a fresh value), but it may throw on bad pattern syntax — keep
-    // the side-effect of the throw observable to user code.
-    i.kind === "extern.regex" ||
-    // `String.prototype.repeat` validates ToIntegerOrInfinity and may throw
-    // for negative/+Infinity counts. Keep an unused result and anchor it as a
-    // full control barrier until separately verified non-throwing evidence
-    // exists on the instruction.
-    i.kind === "string.repeat" ||
-    // (#1373 Phase B) Async / await IR nodes are control-flow with
-    // observable suspension / Promise side effects. DCE must always
-    // preserve them. Phase C lowering (CPS transform) does not change
-    // this — even unused-result awaits need to suspend.
-    i.kind === "await" ||
-    i.kind === "async.return" ||
-    i.kind === "async.throw" ||
-    // (#2856) early.return is a control transfer — never droppable.
-    // (if.stmt is already seeded above with br.label, #2952 s2.)
-    i.kind === "early.return";
-  if (listed) return true;
-  // (#7359) An instruction that runs nested buffers is as side-effecting as what it runs, and `effectsOf` is the
-  // one authority on what that is: it is kept when its buffers write memory or a slot, throw or jump; buffers
-  // that only read go with an unused result. The statement-level control kinds listed above stay kept
-  // whatever their buffers hold; this rule keeps a value `if` (`a && f();`, an unread `c ? f() : 0`), which DCE and
-  // the lowerer used to drop with the call in its arm. `cache` is the caller's `effectsOf` cache, so a nested chain
-  // is classified once, not once per level.
-  let runsBuffers = false;
-  forEachNestedBuffer(i, () => {
-    runsBuffers = true;
-  });
-  if (!runsBuffers) return false;
   const fx = effectsOf(i, cache);
-  if (writesMemory(fx) || fx.control || fx.writeSlots.size > 0) return true;
-  // (#7352 r2) The run-time abort keeps what runs it, as it keeps itself: an unread `o.m()` whose arms are only pure
-  // tests and the abort must still end the program there.
-  let aborts = false;
-  forEachInstrDeep(i, (nested) => {
-    aborts ||= isRunTimeAbort(nested);
-  });
-  return aborts;
+  if (writesMemory(fx) || fx.control || fx.throws || fx.allSlots || fx.writeSlots.size > 0) return true;
+  return i.result === null && hasNestedBuffers(i);
 }
 
 /**

@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 
 import { ModuleResolver } from "../../src/index.ts";
 import { typedEntryProgram } from "../../src/benchmarks/prepared-compile.ts";
+import { runtimeInputDriver } from "../../tests/dogfood/acorn-runtime-input.mjs";
 import { resolveCjsLoaderGraph } from "../../src/resolve/cjs-loader-graph.ts";
 import {
   NPM_COMPAT_PERF_BENCHMARK_EXPORT,
@@ -16,6 +17,21 @@ import {
 export function packageDriverProgram(packageFileName, packageSource, driver, exports) {
   const typed = typedEntryProgram(driver, exports);
   return { ...typed, files: { [packageFileName]: packageSource, ...typed.files } };
+}
+
+/** Compile Acorn as the parser. Its input is loaded only after instantiation. */
+export function acornDriverProgram(parserSource) {
+  const driver = `import { parse } from "./acorn.mjs";
+${runtimeInputDriver}
+export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations: number): number {
+  var options = { ecmaVersion: 2022, sourceType: "module" };
+  var checksum = 0;
+  for (var index = 0; index < iterations; index++) {
+    checksum += Number(parse(runtimeInputBuffer.source, options).body.length);
+  }
+  return checksum;
+}`;
+  return { files: { "acorn.mjs": parserSource, "driver.ts": driver }, entry: "driver.ts" };
 }
 
 /**

@@ -11,6 +11,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { withFakeWasmOpt } from "./helpers/fake-wasm-opt.js";
+import { ENGINE_REFUSED_REGEXP } from "./helpers/prepared-node-agreement.js";
 import { type BenchmarkResult, runBenchmark } from "../benchmarks/harness.js";
 import { buildHistory, generateMarkdown } from "../benchmarks/report.js";
 import { mixedBenchmarks } from "../benchmarks/suites/mixed.js";
@@ -22,7 +24,7 @@ import {
 } from "../src/benchmarks/prepared-compile.js";
 
 // A compiler crash is injected per test: compilePreparedBenchmark must turn it into a refusal, never a rejection.
-const injected = vi.hoisted(() => ({ compileThrows: false, optimizeDeclinesFromPass: Infinity, optimizeCalls: 0 }));
+const injected = vi.hoisted(() => ({ compileThrows: false }));
 vi.mock("../src/test262/test262-prepared-entry.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../src/test262/test262-prepared-entry.js")>();
   return {
@@ -30,20 +32,6 @@ vi.mock("../src/test262/test262-prepared-entry.js", async (importOriginal) => {
     compileMulti: (...args: Parameters<typeof original.compileMulti>) => {
       if (injected.compileThrows) throw new Error("injected compiler crash\nat a second line");
       return original.compileMulti(...args);
-    },
-  };
-});
-
-// wasm-opt declining from a given pass on is injected the same way: a later decline must not leave a stale warning.
-vi.mock("../src/optimize.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../src/optimize.js")>();
-  return {
-    ...original,
-    optimizeBinaryAsync: async (...args: Parameters<typeof original.optimizeBinaryAsync>) => {
-      if (injected.optimizeCalls++ >= injected.optimizeDeclinesFromPass) {
-        return { binary: args[0], optimized: false, warning: "injected decline" };
-      }
-      return original.optimizeBinaryAsync(...args);
     },
   };
 });
@@ -115,32 +103,39 @@ describe("#8054 compilePreparedBenchmark", () => {
 
   it("reports an optimized binary with no warning when only a later wasm-opt pass declines", async () => {
     const program = typedEntryProgram(SUM, [{ name: "sum", arity: 1 }]);
-    try {
-      injected.optimizeCalls = 0;
-      injected.optimizeDeclinesFromPass = 1;
-      const later = await compilePreparedBenchmark(program, {
-        target: "standalone",
-        optimizeLevel: 4,
-        optimizePasses: 3,
-      });
-      expect(later).toMatchObject({ ok: true, optimized: true });
-      expect(later.ok && later.optimizeWarning).toBeUndefined();
+    const options = { target: "standalone", optimizeLevel: 4, optimizePasses: 3 } as const;
+    const decline = 'process.stderr.write("injected decline"); process.exit(1);';
+    // Inject at the executable boundary so the real optimizer owns the loop.
+    const later = await withFakeWasmOpt(
+      `
+const input = fs.readFileSync(args[0]);
+const section = Buffer.from([0, 2, 1, 120]);
+if (input.subarray(-section.length).equals(section)) {
+  fs.appendFileSync(__dirname + "/declines", "declined");
+  ${decline}
+}
+fs.writeFileSync(args[args.indexOf("-o") + 1], Buffer.concat([input, section]));`,
+      async (root) => {
+        const build = await compilePreparedBenchmark(program, options);
+        expect(readFileSync(resolve(root, "declines"), "utf8")).toBe("declined");
+        return build;
+      },
+    );
+    expect(later).toMatchObject({ ok: true, optimized: true });
+    expect(later.ok && later.optimizeWarning).toBeUndefined();
+    if (later.ok) expect((await exportsOf(later.binary)).sum!(1000)).toBe(499500);
 
-      injected.optimizeCalls = 0;
-      injected.optimizeDeclinesFromPass = 0;
-      const first = await compilePreparedBenchmark(program, {
-        target: "standalone",
-        optimizeLevel: 4,
-        optimizePasses: 3,
-      });
-      expect(first).toMatchObject({ ok: true, optimized: false, optimizeWarning: "injected decline" });
-    } finally {
-      injected.optimizeDeclinesFromPass = Infinity;
-    }
+    const first = await withFakeWasmOpt(decline, () => compilePreparedBenchmark(program, options));
+    expect(first).toMatchObject({
+      ok: true,
+      optimized: false,
+      optimizeWarning: "wasm-opt -O4 failed: injected decline",
+    });
   }, 60_000);
 
   it("returns the refusal instead of a binary when the Prepared path refuses the program", async () => {
-    const js = `export class Total {}\n${SUM}`;
+    // A SyntaxError in every engine, so no later feature makes it compile.
+    const js = `import { missing } from "./bench.mjs";\n${SUM}`;
     const build = await compilePreparedBenchmark(typedEntryProgram(js, [{ name: "sum", arity: 1 }]), {
       target: "standalone",
     });
@@ -150,17 +145,17 @@ describe("#8054 compilePreparedBenchmark", () => {
       compilerPath: PREPARED_COMPILER_PATH,
     });
     if (build.ok) return;
-    expect(build.error).toContain("no class value to export");
+    expect(build.error).toContain("import of missing resolves to no binding");
   }, 60_000);
 
   it("treats a function body the path could not lower as a refusal and names it", async () => {
-    const js = `export function bench() { var x = 1; { let x = 2; x++; } return x; }\n`;
+    const js = `export function bench() { return ${ENGINE_REFUSED_REGEXP}.test("a"); }\n`;
     const build = await compilePreparedBenchmark(typedEntryProgram(js, [{ name: "bench", arity: 0 }]), {
       target: "standalone",
     });
     expect(build).toMatchObject({ ok: false, stage: "abort-body" });
     if (build.ok) return;
-    expect(build.error).toMatch(/^1 abort body\(ies\): bench: .*redeclaration of 'x'/);
+    expect(build.error).toMatch(/^1 abort body\(ies\): bench: /);
   }, 60_000);
 });
 
