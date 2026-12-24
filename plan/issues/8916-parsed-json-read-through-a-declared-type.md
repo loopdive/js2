@@ -88,3 +88,13 @@ disk; the program's type errors stay; types that no parsed value reaches keep th
   that also has the fixed-width types of #8930 is left as it was.
 - Found on the way, not fixed: a destructured constructor parameter of untyped data is 0
   (`class A { side: number; constructor({ side }: any) { this.side = side; } }`), on main too.
+
+## Prepared path (2026-12-24)
+
+Decision by the project lead, 2026-12-24: where a declared TypeScript type is wrong at run time, the program behaves as its
+JavaScript does. Nothing is checked or cast at the type.
+
+The Prepared path does that already, because it compiles the JavaScript that a typed module denotes (`stripTypes`):
+`tests/issue-8916-prepared-typed-json.test.ts` reads and writes JSON through interfaces, optional members, arrays and class
+instances (the rows of #8999 among them) as Node does, on WasmGC and linear memory. The ordinary pipeline has
+its own section above.
