@@ -111,6 +111,8 @@ function addPurityError(errors: IrAsyncPlanVerifyError[], path: string, message:
 
 function verifyPureData(value: unknown, errors: IrAsyncPlanVerifyError[]): void {
   const active = new Set<object>();
+  /** (#9115) A type that names its class: the backend resolves the name, and its index is a placeholder. */
+  const namesItsClass = (record: Record<string, unknown>): boolean => record.kind === "val" && "typeRef" in record;
   const visit = (candidate: unknown, path: string): void => {
     if (candidate === null || typeof candidate === "string" || typeof candidate === "boolean") return;
     if (typeof candidate === "number") {
@@ -148,6 +150,7 @@ function verifyPureData(value: unknown, errors: IrAsyncPlanVerifyError[]): void 
       addPurityError(errors, path, "contains a TypeScript AST node");
     }
     for (const key of Object.keys(record)) {
+      if (key === "val" && namesItsClass(record)) continue;
       const childPath = `${path}.${key}`;
       if (
         key === "emit" ||

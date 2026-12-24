@@ -6,6 +6,7 @@
  * That second array exists only after a write under such a key.
  */
 import ts from "typescript";
+import { emitIsExactIndex } from "../arrays/array-element-lowering.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { emitNullishTest } from "../control-flow/logical-select.js";
@@ -35,8 +36,7 @@ const when = (builder: IrFunctionBuilder, cond: IrValueId, then: () => void, orE
 function indexBelow(builder: IrFunctionBuilder, key: IrValueId, end: (index: IrValueId) => IrValueId) {
   const index = builder.emitUnary("i32.trunc_sat_f64_s", key, I32);
   if (builder.wordOf(key) !== undefined) return { index, isBelow: end(index) };
-  const isExact = builder.emitBinary("f64.eq", builder.emitUnary("f64.convert_i32_s", index, F64), key, I32);
-  return { index, isBelow: builder.emitBinary("i32.and", isExact, end(index), I32) };
+  return { index, isBelow: builder.emitBinary("i32.and", emitIsExactIndex(index, key, builder), end(index), I32) };
 }
 
 const setElement = (builder: IrFunctionBuilder, elements: IrValueId, index: IrValueId, content: IrValueId): void => {

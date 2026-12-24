@@ -148,11 +148,12 @@ export class Names {
 
   /**
    * (#9115) A name that neither the file, the language nor its environment declares: where the file is the whole program
-   * and creates no such global either, a read throws and gives no value.
+   * and creates no such global either, a read throws, unless the global object inherits it from `Object.prototype`.
    */
   undeclared(symbol: ts.Symbol | undefined, at: ts.Identifier): Known {
-    const isAbsent = this.isCompiled && symbol === undefined && !this.flow.mayBeStoredAnywhere(at.text);
-    return isAbsent ? NONE : open("global or imported name", at);
+    const { flow } = this;
+    if (!this.isCompiled || symbol !== undefined) return open("global or imported name", at);
+    return flow.stored(join(flow.outside.anyObject, flow.builtIns.prototype("Object")), at.text, at);
   }
 
   isGlobalWritten = (name: string): boolean => this.#globalWrites.has(name);
