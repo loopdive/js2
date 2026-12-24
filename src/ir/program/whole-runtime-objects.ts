@@ -74,6 +74,7 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   delegatesYield: true,
   derivedClasses: true,
   rawJson: true,
+  schedulesAgents: true,
   mathOwnProperties: true,
   mutableObjectStatics: true,
   globalObject: true,

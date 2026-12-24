@@ -3,7 +3,7 @@
  * (#8552) The property operations that take an integer index as an f64 (`js.object.get-index` and its siblings): the
  * index becomes its key, then the function of the general operation answers, so every kind of object keeps the one
  * implementation it has. (#8536) A dense array answers first for its elements and the place behind the last one, then
- * (#8946) a filling one for its elements.
+ * (#8946) a filling one for its elements, and (#9036) then a TypedArray for its own (`realm-typed-array-access.ts`).
  */
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import type { IndexOperation } from "../../../shared/contracts/index-operations.js";
@@ -47,10 +47,12 @@ export function buildIndexOperationDefinition(
     general,
     arrays,
   }: { readonly numberKey: FuncHandle; readonly general: FuncHandle; readonly arrays?: DenseArrayOperations },
-): { locals: LocalDef[]; body: NeutralInstr[] } {
+): { locals: LocalDef[]; body: NeutralInstr[]; ordinaryHits: number } {
   const dense = arrays && denseIndexOperation(operation, arrays);
   return {
     locals: dense?.locals ?? [],
+    // A dense array is no TypedArray.
+    ordinaryHits: dense?.body.length ?? 0,
     body: [
       ...(dense?.body ?? []),
       get(OBJECT),

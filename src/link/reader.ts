@@ -8,6 +8,10 @@
  * sections.
  */
 
+import { WasmEncoder } from "../emit/encoder.js";
+import { ByteReader, type Limits } from "./byte-reader.js";
+import { copyConstantExpression } from "./instructions.js";
+
 // ── Public types ──────────────────────────────────────────────────
 
 export interface ParsedObject {
@@ -22,6 +26,9 @@ export interface ParsedObject {
   elements: ElementEntry[];
   tags: TagEntry[];
   code: CodeEntry[];
+  data: DataEntry[];
+  /** Function that runs when the module is instantiated. */
+  start?: number;
   symbols: SymbolInfo[];
   relocations: Map<string, RelocEntry[]>;
 }
@@ -49,15 +56,16 @@ export interface FunctionEntry {
   typeIdx: number;
 }
 
-export interface TableEntry {
+export interface TableEntry extends Limits {
   elementType: number;
-  min: number;
-  max?: number;
 }
 
-export interface MemoryEntry {
-  min: number;
-  max?: number;
+export type MemoryEntry = Limits;
+
+/** An active segment has a memory and an offset, a passive one has neither. */
+export interface DataEntry {
+  target?: { memory: number; offsetExpr: Uint8Array };
+  bytes: Uint8Array;
 }
 
 export interface GlobalEntry {
@@ -196,74 +204,8 @@ const SECTION_START = 8;
 const SECTION_ELEMENT = 9;
 const SECTION_CODE = 10;
 const SECTION_DATA = 11;
+const SECTION_DATA_COUNT = 12;
 const SECTION_TAG = 13;
-
-// ── Reader helper ─────────────────────────────────────────────────
-
-class ByteReader {
-  public pos: number;
-  public readonly data: Uint8Array;
-  constructor(data: Uint8Array, offset = 0) {
-    this.data = data;
-    this.pos = offset;
-  }
-
-  get remaining(): number {
-    return this.data.length - this.pos;
-  }
-
-  byte(): number {
-    if (this.pos >= this.data.length) {
-      throw new Error(`Unexpected end of data at offset ${this.pos}`);
-    }
-    return this.data[this.pos++]!;
-  }
-
-  bytes(n: number): Uint8Array {
-    if (this.pos + n > this.data.length) {
-      throw new Error(`Unexpected end of data: need ${n} bytes at offset ${this.pos}`);
-    }
-    const slice = this.data.slice(this.pos, this.pos + n);
-    this.pos += n;
-    return slice;
-  }
-
-  /** Read unsigned LEB128 */
-  u32(): number {
-    let result = 0;
-    let shift = 0;
-    let b: number;
-    do {
-      b = this.byte();
-      result |= (b & 0x7f) << shift;
-      shift += 7;
-    } while (b & 0x80);
-    return result >>> 0;
-  }
-
-  /** Read signed LEB128 (32-bit) */
-  i32(): number {
-    let result = 0;
-    let shift = 0;
-    let b: number;
-    do {
-      b = this.byte();
-      result |= (b & 0x7f) << shift;
-      shift += 7;
-    } while (b & 0x80);
-    if (shift < 32 && (b & 0x40) !== 0) {
-      result |= -(1 << shift);
-    }
-    return result;
-  }
-
-  /** Read UTF-8 name (length-prefixed) */
-  name(): string {
-    const len = this.u32();
-    const bytes = this.bytes(len);
-    return new TextDecoder().decode(bytes);
-  }
-}
 
 // ── Main parser ───────────────────────────────────────────────────
 
@@ -294,6 +236,7 @@ export function parseObject(name: string, bytes: Uint8Array): ParsedObject {
     elements: [],
     tags: [],
     code: [],
+    data: [],
     symbols: [],
     relocations: new Map(),
   };
@@ -329,8 +272,7 @@ export function parseObject(name: string, bytes: Uint8Array): ParsedObject {
         parseExportSection(r, sectionEnd, result);
         break;
       case SECTION_START:
-        // Skip start section
-        r.pos = sectionEnd;
+        result.start = r.u32();
         break;
       case SECTION_ELEMENT:
         parseElementSection(r, sectionEnd, result);
@@ -339,22 +281,18 @@ export function parseObject(name: string, bytes: Uint8Array): ParsedObject {
         parseCodeSection(r, sectionEnd, result);
         break;
       case SECTION_DATA:
-        // Skip data section (not needed for our linking)
-        r.pos = sectionEnd;
+        parseDataSection(r, result);
         break;
       case SECTION_TAG:
         parseTagSection(r, sectionEnd, result);
         break;
-      default:
-        // Skip unknown sections
-        r.pos = sectionEnd;
+      case SECTION_DATA_COUNT:
+        r.u32(); // the same count as in the data section
         break;
+      default:
+        throw new Error(`Unsupported section ${sectionId} in "${name}"`);
     }
-
-    // Ensure we consumed exactly the section bytes
-    if (r.pos !== sectionEnd) {
-      r.pos = sectionEnd;
-    }
+    if (r.pos !== sectionEnd) throw new Error(`Section ${sectionId} in "${name}" does not end where it says`);
   }
 
   return result;
@@ -386,12 +324,12 @@ function parseTypeSection(r: ByteReader, _end: number, obj: ParsedObject): void 
     const paramCount = r.u32();
     const params: number[] = [];
     for (let j = 0; j < paramCount; j++) {
-      params.push(r.byte());
+      params.push(r.valueType());
     }
     const resultCount = r.u32();
     const results: number[] = [];
     for (let j = 0; j < resultCount; j++) {
-      results.push(r.byte());
+      results.push(r.valueType());
     }
     obj.types.push({ params, results });
   }
@@ -410,26 +348,14 @@ function parseImportSection(r: ByteReader, _end: number, obj: ParsedObject): voi
         entry.typeIdx = r.u32();
         break;
       case 1: // table
-        entry.tableElementType = r.byte();
-        {
-          const hasMax = r.byte();
-          entry.tableMin = r.u32();
-          if (hasMax) {
-            entry.tableMax = r.u32();
-          }
-        }
+        entry.tableElementType = r.valueType();
+        ({ min: entry.tableMin, max: entry.tableMax } = r.limits());
         break;
       case 2: // memory
-        {
-          const hasMax = r.byte();
-          entry.memoryMin = r.u32();
-          if (hasMax) {
-            entry.memoryMax = r.u32();
-          }
-        }
+        ({ min: entry.memoryMin, max: entry.memoryMax } = r.limits());
         break;
       case 3: // global
-        entry.globalType = r.byte();
+        entry.globalType = r.valueType();
         entry.globalMutable = r.byte() !== 0;
         break;
       case 4: // tag
@@ -454,36 +380,21 @@ function parseFunctionSection(r: ByteReader, _end: number, obj: ParsedObject): v
 function parseTableSection(r: ByteReader, _end: number, obj: ParsedObject): void {
   const count = r.u32();
   for (let i = 0; i < count; i++) {
-    const elementType = r.byte();
-    const hasMax = r.byte();
-    const min = r.u32();
-    const max = hasMax ? r.u32() : undefined;
-    obj.tables.push({ elementType, min, max });
+    obj.tables.push({ elementType: r.valueType(), ...r.limits() });
   }
 }
 
 function parseMemorySection(r: ByteReader, _end: number, obj: ParsedObject): void {
   const count = r.u32();
-  for (let i = 0; i < count; i++) {
-    const hasMax = r.byte();
-    const min = r.u32();
-    const max = hasMax ? r.u32() : undefined;
-    obj.memories.push({ min, max });
-  }
+  for (let i = 0; i < count; i++) obj.memories.push(r.limits());
 }
 
 function parseGlobalSection(r: ByteReader, _end: number, obj: ParsedObject): void {
   const count = r.u32();
   for (let i = 0; i < count; i++) {
-    const type = r.byte();
+    const type = r.valueType();
     const mutable = r.byte() !== 0;
-    // Read init expr until 0x0b (end)
-    const initStart = r.pos;
-    while (r.byte() !== 0x0b) {
-      // scan for end opcode
-    }
-    const init = r.data.slice(initStart, r.pos);
-    obj.globals.push({ type, mutable, init });
+    obj.globals.push({ type, mutable, init: constantExpression(r) });
   }
 }
 
@@ -535,11 +446,7 @@ function parseElementSection(r: ByteReader, _end: number, obj: ParsedObject): vo
 
     let offsetExpr: Uint8Array | null = null;
     if (isActive) {
-      const offsetStart = r.pos;
-      while (r.byte() !== 0x0b) {
-        // scan to the terminating `end` (0x0b) of the offset const-expr
-      }
-      offsetExpr = r.data.slice(offsetStart, r.pos);
+      offsetExpr = constantExpression(r);
     }
 
     let kindByte: number | null = null;
@@ -555,9 +462,7 @@ function parseElementSection(r: ByteReader, _end: number, obj: ParsedObject): vo
       // they can be re-emitted unchanged. Each expr is terminated by 0x0b.
       const exprStart = r.pos;
       for (let j = 0; j < elemCount; j++) {
-        while (r.byte() !== 0x0b) {
-          // scan to this expression's terminating `end`
-        }
+        constantExpression(r);
       }
       elemExprs = r.data.slice(exprStart, r.pos);
     } else {
@@ -598,7 +503,7 @@ function parseCodeSection(r: ByteReader, _end: number, obj: ParsedObject): void 
     const locals: { count: number; type: number }[] = [];
     for (let j = 0; j < localDeclCount; j++) {
       const lcount = r.u32();
-      const ltype = r.byte();
+      const ltype = r.valueType();
       locals.push({ count: lcount, type: ltype });
     }
 
@@ -608,6 +513,29 @@ function parseCodeSection(r: ByteReader, _end: number, obj: ParsedObject): void 
 
     obj.code.push({ locals, body });
   }
+}
+
+const ACTIVE_WITH_MEMORY = 2;
+const PASSIVE = 1;
+
+function parseDataSection(r: ByteReader, obj: ParsedObject): void {
+  const count = r.u32();
+  for (let i = 0; i < count; i++) {
+    const flags = r.u32();
+    if (flags > ACTIVE_WITH_MEMORY) throw new Error(`Unsupported data segment ${flags}`);
+    const target =
+      flags === PASSIVE
+        ? undefined
+        : { memory: flags === ACTIVE_WITH_MEMORY ? r.u32() : 0, offsetExpr: constantExpression(r) };
+    obj.data.push({ target, bytes: r.bytes(r.u32()) });
+  }
+}
+
+/** The bytes of a constant expression with its `end`. */
+function constantExpression(r: ByteReader): Uint8Array {
+  const start = r.pos;
+  copyConstantExpression(r, new WasmEncoder(), (_space, index) => index);
+  return r.data.slice(start, r.pos);
 }
 
 function parseTagSection(r: ByteReader, _end: number, obj: ParsedObject): void {
