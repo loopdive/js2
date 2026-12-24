@@ -64,10 +64,27 @@ Geometric mean over all 198 programs, time divided by V8's (lower is better), sa
 
 | Backend | before | after |
 |---|---|---|
-| WasmGC | 6.45x | 3.60x |
-| Linear memory | 6.75x | 4.02x |
+| WasmGC | 6.45x | 3.7x |
+| Linear memory | 6.75x | 4.0x |
 
 Programs with an array that stays a general object: 59 before, 25 after.
 
 Left for later: a key that is a parameter (`hasDom(node, bit)`), a key computed from a number that may be NaN, and arrays
 passed to helper functions.
+
+## Checks
+
+- All 198 glorp programs give the expected result on both backends.
+- 805 programs of the byte-identity corpus: no difference from the base.
+- About 300 random programs whose arrays are memory of numbers, and some 1,300 other ones, agree with Node.
+- Each proof broken on purpose fails tests of `issue-8993-missing-keys.test.ts`.
+
+## Review
+
+One review by an agent with fresh context, verdict NO on correctness and quality. Fixed, each with a test: NaN stored into
+a typed array made from a literal, a `var` in a class static block, a stored value that is no number, and an inherited
+property that no store made (also wrong before). Tests that proved nothing were rewritten, the two walks over yielded
+values and the duplicate predicate folded into the shared ones, and the property's lowering taken out of `elementOf`.
+
+Not fixed: `s = X[k] += 1` for a parameter `s` aborts, as `s = X[1] += 1` does on main; more programs reach it now. The
+fixes had no second review.
