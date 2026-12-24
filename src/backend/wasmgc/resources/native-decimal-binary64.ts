@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8959) The one conversion of a decimal to a double: StringToNumber, `parseFloat` and `JSON.parse` share it. `fast`
- * answers nearly every decimal (`decimal-fast-binary64.ts`), `fromSpan` every one from its text
- * (`decimal-to-binary64.ts`).
+ * (#8959) The one conversion of a decimal to a double: `fromSpan` answers every decimal from its text
+ * (`decimal-to-binary64.ts`), which is all `JSON.parse` calls. For StringToNumber and `parseFloat`, `fast` answers nearly
+ * every one first (`decimal-fast-binary64.ts`).
  */
 import {
   buildDecimalFastDefinition,

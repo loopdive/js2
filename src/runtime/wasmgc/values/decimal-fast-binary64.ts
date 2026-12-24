@@ -10,8 +10,16 @@
  */
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { ArrayTypeDef } from "../../../wasm/model/module-records.js";
-import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { DecimalScale } from "./decimal-scale-bodies.js";
+import {
+  i32Const as word,
+  i64Const as wide,
+  ifEmpty as when,
+  localGet as get,
+  localSet as set,
+  localTee as tee,
+} from "./emit-idioms.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
 /** The table: 5^0 … 5^26, exact, then the leading 64 bits of 10^(27q), rounded, from 10^-351 to 10^297. */
@@ -34,10 +42,10 @@ const bitLength = (value: bigint): number => value.toString(2).length;
 /** The leading 64 bits of 10^power, rounded to nearest. */
 function leadingBits(power: number): bigint {
   const scale = 10n ** BigInt(Math.abs(power));
-  // 128 quotient bits or more leave the rounding of the first 64 to the exact remainder's sticky bit.
-  const wide = power >= 0 ? scale << 128n : (1n << BigInt(bitLength(scale) + 128)) / scale;
-  const dropped = BigInt(bitLength(wide) - 64);
-  return (wide + (1n << (dropped - 1n))) >> dropped;
+  // At least 128 bits of the quotient: cutting off its remainder does not change how the first 64 round.
+  const digits = power >= 0 ? scale << 128n : (1n << BigInt(bitLength(scale) + 128)) / scale;
+  const dropped = BigInt(bitLength(digits) - 64);
+  return (digits + (1n << (dropped - 1n))) >> dropped;
 }
 
 export const buildDecimalPowersArrayType = (): ArrayTypeDef => ({
@@ -60,18 +68,6 @@ export function buildDecimalPowersInitializer(type: number): NeutralInstr[] {
 
 const I32: ValType = { kind: "i32" };
 const I64: ValType = { kind: "i64" };
-const get = (index: number): PlainInstr => ({ op: "local.get", index });
-const set = (index: number): PlainInstr => ({ op: "local.set", index });
-const tee = (index: number): PlainInstr => ({ op: "local.tee", index });
-const word = (value: number): PlainInstr => ({ op: "i32.const", value });
-const wide = (value: bigint): PlainInstr => ({ op: "i64.const", value });
-const when = (then: NeutralInstr[], otherwise?: NeutralInstr[]): NeutralInstr => ({
-  op: "if",
-  blockType: { kind: "empty" },
-  then,
-  ...(otherwise ? { else: otherwise } : {}),
-});
-
 /** `(i64, i64) -> i64`: the high 64 bits of the unsigned product. */
 export function buildMultiplyHighDefinition(): SourceObjectDefinition {
   const [a, b, middle] = [0, 1, 2];
@@ -116,19 +112,60 @@ export interface DecimalFastBindings {
   readonly multiplyHigh: number;
 }
 
-/** `(mantissa: i64, exponent: i32) -> f64`; the mantissa is at most 10 · {@link DECIMAL_MANTISSA_LIMIT}. */
-export function buildDecimalFastDefinition(d: DecimalFastBindings): SourceObjectDefinition {
-  const [mantissa, exponent, index, shift, binary, product, rest] = [0, 1, 2, 3, 4, 5, 6];
-  const power = (at: NeutralInstr[]): NeutralInstr[] => [
-    { op: "global.get", index: d.powersGlobal },
-    ...at,
-    { op: "sequence.get", type: d.powersType },
+/** The locals of `fast`. */
+const [mantissa, exponent, index, small, binary, product, rest] = [0, 1, 2, 3, 4, 5, 6];
+const UNKNOWN: NeutralInstr[] = [{ op: "f64.const", value: NaN }, { op: "return" }];
+
+const power = (d: DecimalFastBindings, at: NeutralInstr[]): NeutralInstr[] => [
+  { op: "global.get", index: d.powersGlobal },
+  ...at,
+  { op: "sequence.get", type: d.powersType },
+];
+
+/** Returns where mantissa and 5^|exponent| are exact doubles: one rounded operation, and the exact factor 2^exponent. */
+function exactOperation(d: DecimalFastBindings): NeutralInstr[] {
+  const operands = (at: NeutralInstr[]): NeutralInstr[] => [
+    get(mantissa),
+    { op: "f64.convert_i64_u" },
+    ...power(d, at),
+    { op: "f64.convert_i64_u" },
   ];
-  const unknown: NeutralInstr[] = [{ op: "f64.const", value: NaN }, { op: "return" }];
-  /** The double 5^`at`, exact up to {@link EXACT_POWER}. */
-  const exactPower = (at: NeutralInstr[]): NeutralInstr[] => [...power(at), { op: "f64.convert_i64_u" }];
-  const exactMantissa: NeutralInstr[] = [get(mantissa), { op: "f64.convert_i64_u" }];
-  /** product · 2^64 → product, its top bit set again, with `binary` its exponent. */
+  return [
+    get(mantissa),
+    wide(1n << 53n),
+    { op: "i64.le_u" },
+    get(exponent),
+    word(EXACT_POWER),
+    { op: "i32.add" },
+    word(2 * EXACT_POWER),
+    { op: "i32.le_u" },
+    { op: "i32.and" },
+    when([
+      get(exponent),
+      word(0),
+      { op: "i32.ge_s" },
+      {
+        op: "if",
+        blockType: { kind: "val", type: { kind: "f64" } },
+        then: [...operands([get(exponent)]), { op: "f64.mul" }],
+        else: [...operands([word(0), get(exponent), { op: "i32.sub" }]), { op: "f64.div" }],
+      },
+      get(exponent),
+      word(1023),
+      { op: "i32.add" },
+      { op: "i64.extend_i32_u" },
+      wide(52n),
+      { op: "i64.shl" },
+      { op: "f64.reinterpret_i64" },
+      { op: "f64.mul" },
+      { op: "return" },
+    ]),
+  ];
+}
+
+/** Leaves the leading 64 bits of the number in `product`, their unit 2^`binary`. */
+function leadingProduct(d: DecimalFastBindings): NeutralInstr[] {
+  /** The high half of the two operands' product, its top bit set again. */
   const multiplied: NeutralInstr[] = [
     { op: "call", funcIdx: d.multiplyHigh },
     tee(product),
@@ -145,10 +182,108 @@ export function buildDecimalFastDefinition(d: DecimalFastBindings): SourceObject
       set(binary),
     ]),
   ];
+  return [
+    get(exponent),
+    word(-LEAST_POWER),
+    { op: "i32.add" },
+    set(index),
+    // The mantissa, its top bit set, times the small power's leading bits.
+    get(mantissa),
+    get(mantissa),
+    { op: "i64.clz" },
+    { op: "i64.shl" },
+    ...power(d, [get(index), word(SMALL_POWERS), { op: "i32.rem_u" }, tee(small)]),
+    tee(product),
+    get(product),
+    { op: "i64.clz" },
+    { op: "i64.shl" },
+    word(64),
+    get(small),
+    { op: "i32.add" },
+    get(mantissa),
+    { op: "i64.clz" },
+    get(product),
+    { op: "i64.clz" },
+    { op: "i64.add" },
+    { op: "i32.wrap_i64" },
+    { op: "i32.sub" },
+    set(binary),
+    ...multiplied,
+    // Times the large power, 10^p with p = exponent − small: its leading bits stand for 2^(⌊p·log2 10⌋ − 63).
+    get(product),
+    ...power(d, [get(index), word(SMALL_POWERS), { op: "i32.div_u" }, word(SMALL_POWERS), { op: "i32.add" }]),
+    get(binary),
+    get(exponent),
+    get(small),
+    { op: "i32.sub" },
+    word(217706),
+    { op: "i32.mul" },
+    word(16),
+    { op: "i32.shr_s" },
+    { op: "i32.add" },
+    word(1),
+    { op: "i32.add" },
+    set(binary),
+    ...multiplied,
+  ];
+}
+
+/** The bound of the product's error. */
+const UNCERTAINTY: NeutralInstr[] = [
+  word(PRODUCT_ERROR),
+  word(LOST_DIGITS_ERROR),
+  get(mantissa),
+  wide(DECIMAL_MANTISSA_LIMIT),
+  { op: "i64.lt_u" },
+  { op: "select" },
+];
+
+/** The double nearest to `product` · 2^`binary`, where the error cannot change it. */
+const ROUNDED: NeutralInstr[] = [
+  // A subnormal or too large value is the exact conversion's.
+  get(binary),
+  word(1022 + 63),
+  { op: "i32.add" },
+  tee(binary),
+  word(2045),
+  { op: "i32.gt_u" },
+  when(UNKNOWN),
+  get(product),
+  { op: "i32.wrap_i64" },
+  word(2047),
+  { op: "i32.and" },
+  tee(rest),
+  word(1024),
+  { op: "i32.sub" },
+  ...UNCERTAINTY,
+  { op: "i32.add" },
+  ...UNCERTAINTY,
+  word(1),
+  { op: "i32.shl" },
+  { op: "i32.le_u" },
+  when(UNKNOWN),
+  get(binary),
+  { op: "i64.extend_i32_u" },
+  wide(52n),
+  { op: "i64.shl" },
+  get(product),
+  wide(11n),
+  { op: "i64.shr_u" },
+  { op: "i64.add" },
+  get(rest),
+  word(1024),
+  { op: "i32.gt_u" },
+  { op: "i64.extend_i32_u" },
+  { op: "i64.add" },
+  { op: "f64.reinterpret_i64" },
+];
+
+/** `(mantissa: i64, exponent: i32) -> f64`; the mantissa is at most 10 · {@link DECIMAL_MANTISSA_LIMIT}. */
+export function buildDecimalFastDefinition(d: DecimalFastBindings): SourceObjectDefinition {
   return {
     locals: [
       { name: "index", type: I32 },
-      { name: "shift", type: I32 },
+      { name: "small", type: I32 },
       { name: "binary", type: I32 },
       { name: "product", type: I64 },
       { name: "rest", type: I32 },
@@ -157,133 +292,18 @@ export function buildDecimalFastDefinition(d: DecimalFastBindings): SourceObject
       get(mantissa),
       { op: "i64.eqz" },
       when([{ op: "f64.const", value: 0 }, { op: "return" }]),
-      // One rounded operation with 5^|exponent|; the factor 2^exponent is exact.
-      get(mantissa),
-      wide(1n << 53n),
-      { op: "i64.le_u" },
-      get(exponent),
-      word(EXACT_POWER),
-      { op: "i32.add" },
-      word(2 * EXACT_POWER),
-      { op: "i32.le_u" },
-      { op: "i32.and" },
-      when([
-        get(exponent),
-        word(0),
-        { op: "i32.ge_s" },
-        {
-          op: "if",
-          blockType: { kind: "val", type: { kind: "f64" } },
-          then: [...exactMantissa, ...exactPower([get(exponent)]), { op: "f64.mul" }],
-          else: [...exactMantissa, ...exactPower([word(0), get(exponent), { op: "i32.sub" }]), { op: "f64.div" }],
-        },
-        get(exponent),
-        word(1023),
-        { op: "i32.add" },
-        { op: "i64.extend_i32_u" },
-        wide(52n),
-        { op: "i64.shl" },
-        { op: "f64.reinterpret_i64" },
-        { op: "f64.mul" },
-        { op: "return" },
-      ]),
+      ...exactOperation(d),
       get(exponent),
       word(-LEAST_EXPONENT),
       { op: "i32.add" },
       word(GREATEST_EXPONENT - LEAST_EXPONENT),
       { op: "i32.gt_u" },
-      when(unknown),
-      // The mantissa, its top bit set, times the small power's leading bits.
-      get(exponent),
-      word(-LEAST_POWER),
-      { op: "i32.add" },
-      set(index),
-      get(mantissa),
-      get(mantissa),
-      { op: "i64.clz" },
-      { op: "i64.shl" },
-      ...power([get(index), word(SMALL_POWERS), { op: "i32.rem_u" }, tee(shift)]),
-      tee(product),
-      get(product),
-      { op: "i64.clz" },
-      { op: "i64.shl" },
-      word(64),
-      get(shift),
-      { op: "i32.add" },
-      get(mantissa),
-      { op: "i64.clz" },
-      get(product),
-      { op: "i64.clz" },
-      { op: "i64.add" },
-      { op: "i32.wrap_i64" },
-      { op: "i32.sub" },
-      set(binary),
-      ...multiplied,
-      // Times the large power, 10^p with p = exponent − r: its leading bits stand for 2^(⌊p·log2 10⌋ − 63).
-      get(product),
-      ...power([get(index), word(SMALL_POWERS), { op: "i32.div_u" }, word(SMALL_POWERS), { op: "i32.add" }]),
-      get(binary),
-      get(exponent),
-      get(shift),
-      { op: "i32.sub" },
-      word(217706),
-      { op: "i32.mul" },
-      word(16),
-      { op: "i32.shr_s" },
-      { op: "i32.add" },
-      word(1),
-      { op: "i32.add" },
-      set(binary),
-      ...multiplied,
-      // A subnormal or too large value is the exact conversion's.
-      get(binary),
-      word(1022 + 63),
-      { op: "i32.add" },
-      tee(binary),
-      word(2045),
-      { op: "i32.gt_u" },
-      when(unknown),
-      get(product),
-      { op: "i32.wrap_i64" },
-      word(2047),
-      { op: "i32.and" },
-      tee(rest),
-      word(1024),
-      { op: "i32.sub" },
-      ...uncertainty(mantissa),
-      { op: "i32.add" },
-      ...uncertainty(mantissa),
-      word(1),
-      { op: "i32.shl" },
-      { op: "i32.le_u" },
-      when(unknown),
-      get(binary),
-      { op: "i64.extend_i32_u" },
-      wide(52n),
-      { op: "i64.shl" },
-      get(product),
-      wide(11n),
-      { op: "i64.shr_u" },
-      { op: "i64.add" },
-      get(rest),
-      word(1024),
-      { op: "i32.gt_u" },
-      { op: "i64.extend_i32_u" },
-      { op: "i64.add" },
-      { op: "f64.reinterpret_i64" },
+      when(UNKNOWN),
+      ...leadingProduct(d),
+      ...ROUNDED,
     ],
   };
 }
-
-/** The bound of the product's error. */
-const uncertainty = (mantissa: number): NeutralInstr[] => [
-  word(PRODUCT_ERROR),
-  word(LOST_DIGITS_ERROR),
-  get(mantissa),
-  wide(DECIMAL_MANTISSA_LIMIT),
-  { op: "i64.lt_u" },
-  { op: "select" },
-];
 
 /** The correctly rounded scale: `fast`, and where it answers NaN, `fromSpan` over the decimal's text. */
 export const scaleCorrectlyRounded =

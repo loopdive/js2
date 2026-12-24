@@ -2,6 +2,7 @@
 
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { ArrayTypeDef } from "../../../wasm/model/module-records.js";
+
 /** The locals of a scanned decimal, `sign · mant · 10^(expSign·exp + intDrop − fracCount)`, with its text's span. */
 export interface ScannedDecimalLocals {
   readonly data: number;
@@ -38,6 +39,8 @@ export interface DecimalPowerResources {
  * table stops here and anything beyond is reached by the staged loop below.
  */
 export const POW10_TABLE_MAX = 308;
+/** (#8959) Steps past 10^±308 after which every mantissa below 2^63 is Infinity or zero. */
+const RESIDUE_STEPS = 64;
 export function buildDecimalPowerArrayType(): ArrayTypeDef {
   return { kind: "array", name: "Pow10TableF64", element: { kind: "f64" }, mutable: false };
 }
@@ -199,6 +202,12 @@ export function buildApplyDecimalExp(
         { op: "local.get", index: L_EXP },
         { op: "i32.const", value: POW10_TABLE_MAX },
         { op: "i32.sub" },
+        { op: "local.tee", index: L_EXP },
+        { op: "i32.const", value: RESIDUE_STEPS },
+        { op: "local.get", index: L_EXP },
+        { op: "i32.const", value: RESIDUE_STEPS },
+        { op: "i32.lt_s" },
+        { op: "select" },
         { op: "local.set", index: L_EXP },
         ...emitApplyExpResult(L_TEXP, L_EXP, L_RESULT),
       ],

@@ -69,7 +69,7 @@ it(
   "keeps the prefix grammar of parseFloat and the whole grammar of Number",
   async () => {
     await agrees(`
-var texts = ["1e", "1e+", "1e-", "1.5e", "1.5x", " 12e0 ", "3.25e2.5", "-1e-", "+.5", ".5.5", "5.", ".", "", "e5", "1 2",
+var texts = ["1e", "1e+", "1e-", "1.5e", "1.5x", " 12e0 ", "3.25e2.5", "-1e-", "+.5", ".5.5", "5.", ".", "+", "-", " - ", "+0", "-0x1", "", "e5", "1 2",
   "12345678901234567890e", "12345678901234567890.5x", "9007199254740993e+x"];
 for (var i = 0; i < texts.length; i++) { add(Number(texts[i])); add(parseFloat(texts[i])); }`);
   },
