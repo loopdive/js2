@@ -12,8 +12,10 @@ import { runInNewContext } from "node:vm";
 afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 600_000;
-/** Members of ECMA-262 2026 (and Temporal's `toTemporalInstant`) that a supported Node may not have. */
+/** Members of ECMA-262 2026 (and `toTemporalInstant` of Temporal, `allKeyed` of await-dictionary) that a supported Node may not have. */
 const NEWER = [
+  // (#9039) %IteratorPrototype%'s, of the proposals on searching, joining and chunking an iterator.
+  ...["chunks", "includes", "join", "windows"],
   ...["escape", "f16round", "fromBase64", "fromHex", "getFloat16", "getOrInsert", "getOrInsertComputed", "setFloat16"],
   ...[
     "setFromBase64",

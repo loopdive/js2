@@ -16,6 +16,7 @@ import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { INDEX, VALUE, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { UNPINNED_KEY, unlessUnpinned } from "./dynamic-member-access.js";
+import { getV, primitiveBase } from "./dynamic-member-reads.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   callbackCall,
@@ -27,7 +28,7 @@ import {
   wrapperKindChain,
 } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, type CarrierKind } from "./dynamic-value-kinds.js";
+import { holdsFamily, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, STRING, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import {
@@ -89,16 +90,17 @@ export function root(b: ObjectStaticBuilders) {
 }
 
 /**
- * Step 2 of Str: `value`, or where it is an object with a callable `toJSON`, that method's answer for `key`. The one
- * built-in `toJSON`, `Date.prototype`'s, is known by identity where the program holds Dates: the realm's function
- * object has no body the dispatcher could call, so it is the named run-time abort.
+ * Step 2 of Str: `value`, or where it is an object or (#9046) a BigInt with a callable `toJSON`, that method's answer
+ * for `key`. The one built-in `toJSON`, `Date.prototype`'s, is known by identity where the program holds Dates: the
+ * realm's function object has no body the dispatcher could call, so it is the named run-time abort.
  */
 function throughToJson(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, key: IrValueId): Step {
-  const object = holdsObject(b, instr, value);
-  if (object.known === false) return { instrs: [], value };
   const [method, converted] = [b.fresh(), b.fresh()];
   const callable = b.callable(instr, method);
   const read = getNamed(b, value, "toJSON", method);
+  const readsBigInt = b.admitted.includes("bigint") && primitiveBase(b.memberAccess, "bigint") !== undefined;
+  const reads = b.holds(instr, value, [...objectKinds(b.admitted), ...(readsBigInt ? (["bigint"] as const) : [])]);
+  if (reads.known === false) return { instrs: [], value };
   const itself: Arm = (r) => [carried(value, r)];
   const source: Arm = (r) => callbackCall(b, instr, METHOD, method, value, [key], r);
   const date = () =>
@@ -108,11 +110,11 @@ function throughToJson(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId
   const invoke = builtinMethodChain(b, holdsFamily(b.program, "date") ? [date] : [], source, CARRIER);
   const called: Arm = (r) => [
     ...read.instrs,
-    read.get,
+    ...(readsBigInt ? getV(b, instr, value, { key: read.key, name: "toJSON" }, ["bigint"], method) : [read.get]),
     ...callable.instrs,
     b.branch(callable.cond, invoke, itself, r, CARRIER),
   ];
-  return { value: converted, instrs: [...object.instrs, b.branch(object.cond, called, itself, converted, CARRIER)] };
+  return { value: converted, instrs: [...reads.instrs, b.branch(reads.cond, called, itself, converted, CARRIER)] };
 }
 
 /** (#8628) Step 3 of Str: ReplacerFunction's answer for `key` and `value`, called on the `holder`; `value` without one. */

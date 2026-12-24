@@ -9,7 +9,7 @@
  * `private-element-bodies.ts`). The static ones only the class itself has, so the record holds the class for them.
  *
  * Neither is a property of any object, and no program value reaches the record, so no property access,
- * `Reflect.ownKeys` or Proxy trap observes them, and a frozen object can still be given them.
+ * `Reflect.ownKeys` or Proxy trap observes them. (#9046) An object that is not extensible takes no more of them.
  */
 import { ts } from "../../ts-api.js";
 import {
@@ -71,7 +71,7 @@ function findPrivateMethod(
 
 /**
  * PrivateMethodOrAccessorAdd (§7.3.29) of the instance private methods and accessors to `receiver`, an externref: a
- * TypeError where it has them already, as when a base constructor returns it twice.
+ * TypeError where it has them already, as when a base constructor returns it twice, or is not extensible.
  */
 export function addPrivateMethods(b: IrFunctionBuilder, receiver: IrValueId, record: IrValueId): void {
   const operands = [receiver, b.emitCoerceToExternref(record)];
@@ -79,7 +79,7 @@ export function addPrivateMethods(b: IrFunctionBuilder, receiver: IrValueId, rec
   emitThrowTypeErrorIf(
     b,
     b.emitUnary("i32.eqz", added, irBool()),
-    "Cannot initialize private methods of a class twice on the same object",
+    "Cannot add private methods to an object that has them already or is not extensible",
     REALM_TYPE_ERROR,
   );
 }
