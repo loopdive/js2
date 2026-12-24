@@ -57,7 +57,7 @@ out = out.join();`,
 function* three() { yield 1; yield 2; yield 3; }
 var closed = 0, broken = { [Symbol.iterator]() { return { next() { throw new RangeError("n"); }, return() { closed++; } }; } };
 var sources = [[1, 2], new Set([4, 5]), new Map([[1, 2]]).values(), three(), new Uint8Array([7, 8]),
-  { length: 2, 0: 5, 1: 6 }, {}, undefined, null, 5, true, function (a, b) {}, broken, new Proxy([1, 2], {})];
+  { length: 2, 0: 5, 1: 6 }, {}, undefined, null, 5, NaN, true, function (a, b) {}, broken, new Proxy([1, 2], {})];
 var out = [];
 for (var i = 0; i < sources.length; i++) {
   var errors = outcome(function () { return new AggregateError(sources[i], "m").errors.join("+"); });

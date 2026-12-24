@@ -11,7 +11,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND, type BigIntArrayConstructor, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
 import { lengthOfArrayLike, requireInBounds } from "./dynamic-array-like.js";
-import { type PropertyName } from "./dynamic-index-operations.js";
+import type { PropertyName } from "./dynamic-index-operations.js";
 import { branded, builtinMethodChain, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { toIndex, viewedBufferBrands } from "./dynamic-buffer.js";
 import { listedOrItself } from "./dynamic-iterable-list.js";

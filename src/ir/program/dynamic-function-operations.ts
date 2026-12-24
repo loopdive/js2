@@ -359,8 +359,8 @@ const constructorBit =
 
 /**
  * (#7979) §28.1.2 Reflect.construct(target, argumentsList, newTarget) after its operands: IsConstructor(target), then
- * IsConstructor(newTarget) where one is passed, then `withList`'s CreateListFromArrayLike and [[Construct]] of the
- * target over that list. A bound constructor substitutes its target only for a matching newTarget.
+ * IsConstructor(newTarget) where one is passed, then `withList`'s CreateListFromArrayLike and `construct`, the
+ * [[Construct]] of the target over that list ({@link constructList}). A bound constructor substitutes its target only for a matching newTarget.
  */
 export function reflectConstruct(
   b: Builders,
@@ -378,7 +378,7 @@ export function reflectConstruct(
   return whereConstructor(b, instr, target, checked, typeError)(result);
 }
 
-/** Construct(target, list, newTarget) of a target that is no source function, over its unbound operands. */
+/** Construct(target, list, newTarget) over operands that passed their checks. */
 export type ListConstruct = (target: IrValueId, list: IrValueId, newTarget: IrValueId) => Arm;
 
 /**

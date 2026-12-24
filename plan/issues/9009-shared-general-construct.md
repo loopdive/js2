@@ -1,10 +1,11 @@
 ---
 id: 9009
 title: "Prepared IR path: the general construction is written once per program, and two searches are no longer quadratic"
-status: in-progress
+status: done
 assignee: ttraenkler/claude-node-path
 created: 2026-12-24
 updated: 2026-12-24
+completed: 2026-12-24
 priority: high
 horizon: s
 feasibility: medium
@@ -60,5 +61,6 @@ Acceptance:
 - `util`: 4,136,520 IR instructions become 1,351,732 together with the shared own-key code of PR 8849 (2,422,083 with
   that one alone), and the program compiles in about 6 minutes instead of 12 to more than 25 (4 cores, other work running).
 - All 805 programs of `scripts/prepared-byte-identity.mts` compile to the same bytes as before.
+- An abort inside the shared list names "a list of values", no longer the construction that asked for it.
 - `Reflect.construct` of a held built-in still ends in the run-time abort where the program names it neither as a target
   nor as a heritage. That is the rule of #8593 and unchanged.

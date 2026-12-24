@@ -12,6 +12,7 @@ import { byIterableKind, iteratorMethodOf, notIterable, type ValueLoop } from ".
 import { createIndex } from "./dynamic-index-operations.js";
 import { forEachIterated } from "./dynamic-iterator-record.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { sharesConverting, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
@@ -45,20 +46,23 @@ export function iterableListFunction(b: ObjectStaticBuilders, call: Call): IrIns
 }
 
 /** {@link listed}, by the shared function where the program has it. */
-export const listedOrItself = (...at: Parameters<typeof listed>): Arm => {
-  const [b, instr, value] = at;
-  return sharesList(b, value) ? (r) => [sharedList(instr, value, r)] : listed(...at);
-};
+export const listedOrItself = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  kind: CarrierKind,
+  what: string,
+): Arm => (sharesList(b, value) ? (r) => [sharedList(instr, value, r)] : listed(b, instr, value, kind, what));
 
 /** The list of `value` for `what`, where one that is not iterable is GetIterator's TypeError. */
 export function listOfIterable(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, what: string): Arm {
   if (!sharesList(b, value)) return listOf(b)((step) => forEachIterated(b, instr, value, what, step));
-  // A list is always a new Array, so the value itself is the answer for one without `@@iterator`.
+  // A list is always a new Array, so the value itself, also NaN, is the answer for one without `@@iterator`.
   return (r) => {
     const [list, itself] = [b.fresh(), b.fresh()];
     return [
       sharedList(instr, value, list),
-      b.intrinsic(instr, "js.value.strict_eq", [list, value], itself),
+      realmCall("js.object.same-value", [list, value], itself),
       b.branch(itself, notIterable(b, instr), (s) => [carried(list, s)], r, CARRIER),
     ];
   };
