@@ -33,7 +33,7 @@ function isCollection(
       entries.push(text);
     };
     each.call(value, visit);
-    if (size > MAX_ENTRIES) entries.push(`... ${more(size - MAX_ENTRIES, "item")}`);
+    if (size > MAX_ENTRIES) entries.push(more(size - MAX_ENTRIES, "item"));
     return entries;
   };
   return true;

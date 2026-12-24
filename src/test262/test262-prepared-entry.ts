@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { consoleLibrary, needsConsoleLibrary } from "../compiler/console-library.js";
+import { consoleLibrary } from "../compiler/console-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
   demandedLibraries,
@@ -622,9 +622,9 @@ function present(
       : [];
   const result = compileWith(demanded);
   // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library.
-  const abortSites = results.get(result)?.abortSites ?? [];
-  if (options.allowJs !== true || !needsConsoleLibrary(abortSites, analyzedAst)) return result;
-  const inspecting = compileWith([...demanded, consoleLibrary(analyzedAst.sourceFiles)]);
+  const inspection = options.allowJs ? consoleLibrary(results.get(result)?.abortSites ?? [], analyzedAst) : undefined;
+  if (inspection === undefined) return result;
+  const inspecting = compileWith([...demanded, inspection]);
   return inspecting.success ? inspecting : result;
 }
 /** What `present` was asked, for each graph it compiles. */

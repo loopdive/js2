@@ -22,7 +22,7 @@ export function primitiveText(value: unknown, indentation = 0): string {
   switch (typeof value) {
     case "string": {
       const shown = value.slice(0, MAX_TEXT);
-      const rest = value.length > MAX_TEXT ? `... ${more(value.length - MAX_TEXT, "character")}` : "";
+      const rest = value.length > MAX_TEXT ? more(value.length - MAX_TEXT, "character") : "";
       const isLong = shown.length > 16 && shown.length > LINE - indentation - 4;
       return (isLong ? longText(shown, indentation) : quoteText(shown)) + rest;
     }

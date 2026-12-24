@@ -16,6 +16,12 @@ export function className(value: object): string | null {
   return `${typeof value === "function" ? "Function" : "Object"} <${name ?? "[Object: null prototype] {}"}>`;
 }
 
+/** `text`, which is all there is to write of an object of the class `kind`, behind the names that it does not say. */
+export function namedText(name: string | null, tag: string, kind: string, text: string): string {
+  const prefix = classPrefix(name, tag, kind);
+  return prefix === `${kind} ` ? text : prefix + text;
+}
+
 /** What stands before the opening bracket, with a space behind it. `tag` is the object's @@toStringTag, or "". */
 export function classPrefix(name: string | null, tag: string, fallback: string, size = ""): string {
   const tagged = tag === "" ? "" : `[${tag}] `;

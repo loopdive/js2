@@ -40,7 +40,7 @@ KINDS.push(
   },
   (inspected) => {
     const { value, name, tag, shape } = inspected;
-    if (!isInstance(value, ArrayBuffer)) return false;
+    if (!isInstance(value, ArrayBuffer) && tag !== "SharedArrayBuffer") return false;
     shape.open = `${classPrefix(name, tag, "ArrayBuffer")}{`;
     shape.entries = (level) => [bytesText(value as ArrayBuffer), accessorText(inspected, "byteLength", level)];
     return true;

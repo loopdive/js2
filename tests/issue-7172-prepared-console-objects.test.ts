@@ -58,6 +58,7 @@ const KINDS = [
   `noStack(new Error("boom")), noStack(new TypeError("t")), noStack(new MyError("m"))`,
   `{ e: noStack(new Error("in")) }, noStack(Object.assign(new Error("k"), { code: "E1" }))`,
   `noStack(new Error("c", { cause: 7 }))`,
+  `new SharedArrayBuffer(2), new (class N extends Number {})(1)`,
   `new WeakMap(), (function* () {})(), Math`,
   `new (class Foo extends Map {})([[1, 2]]), new (class Bar extends Array {})()`,
 ];
@@ -69,6 +70,7 @@ const FORMATS = [
   `"%s %s %s %s", Symbol("q"), 12n, null, undefined`,
   `"%x %s", "a"`,
   `"%c styled", "color:red"`,
+  `"%i %j %j", [5], undefined, circular`,
 ];
 /** What only the realm's own console methods print: the library hands these through. */
 const PRIMITIVES = [`Symbol("x"), 10n, null, undefined, -0`, ``, `""`, `"a", 1, true`];
@@ -118,6 +120,13 @@ console.log("100%", 5);
 console.log(["a", { b: null }]);`,
 };
 
+function printedBy(binary: Uint8Array): string {
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource));
+  const length = (exports.__stdout_prepare as () => number)();
+  const char = exports.__stdout_char as (at: number) => number;
+  return String.fromCharCode(...Array.from({ length }, (_, at) => char(at)));
+}
+
 it.each([
   ["objects", "standalone"],
   ["collections", "standalone"],
@@ -130,12 +139,9 @@ it.each([
     const source = PROGRAMS[name];
     const build = await compilePreparedBenchmark({ files: { "main.mjs": source }, entry: "main.mjs" }, { target });
     if (!build.ok) throw new Error(build.error);
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(build.binary as BufferSource));
-    const length = (exports.__stdout_prepare as () => number)();
-    const char = exports.__stdout_char as (at: number) => number;
     const lines: string[] = [];
     new Function("console", source)({ log: (...args: unknown[]) => lines.push(`${format(...args)}\n`) });
-    expect(String.fromCharCode(...Array.from({ length }, (_, at) => char(at)))).toBe(lines.join(""));
+    expect(printedBy(build.binary)).toBe(lines.join(""));
   },
   240_000,
 );
@@ -157,12 +163,27 @@ it.each([
 it.each([
   `const v = JSON.parse("[1]"); console.log(v);`,
   `console.log("%d", 1);`,
+  `const fmt = "%d items"; console.log(fmt, 3);`,
+  `console.log(...["%d", 1]);`,
+  `let last = null; function f() { last = { a: 1 }; } f(); console.log(last);`,
+  `const s = { user: null }; s.user = { name: "x" }; console.log(s.user);`,
   `const { log } = console;`,
   `globalThis["console"].log([]);`,
   `[1].forEach(console.log);`,
 ])("sees that a program may print an object: %s", (source) => {
   expect(mayPrint(source)).toBe(true);
 });
+
+it("runs the modules of a program in their order", async () => {
+  await yieldToRpc();
+  const files = {
+    "main.mjs": `import { o } from "./b.mjs"; const p = (v) => console.log(v); p("main"); p(o);`,
+    "b.mjs": `export const o = { a: 1 }; console.log("b");`,
+  };
+  const build = await compilePreparedBenchmark({ files, entry: "main.mjs" }, { target: "standalone" });
+  if (!build.ok) throw new Error(build.error);
+  expect(printedBy(build.binary)).toBe("b\nmain\n{ a: 1 }\n");
+}, 240_000);
 
 it("leaves a program that prints only primitive values as it was", async () => {
   await yieldToRpc();

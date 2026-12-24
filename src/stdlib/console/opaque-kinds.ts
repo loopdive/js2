@@ -6,9 +6,11 @@
 import { classPrefix } from "./class-name.js";
 import { KINDS } from "./printer.js";
 
+const TAGS = ["Promise", "WeakMap", "WeakSet", "Map Iterator", "Set Iterator"];
+
 KINDS.push(({ name, tag, shape }) => {
-  if (tag !== "Promise" && tag !== "WeakMap" && tag !== "WeakSet") return false;
-  shape.open = `${classPrefix(name, tag, tag)}{`;
+  if (!TAGS.includes(tag)) return false;
+  shape.open = tag.endsWith("Iterator") ? `[${tag}] {` : `${classPrefix(name, tag, tag)}{`;
   shape.entries = () => [tag === "Promise" ? "<state unknown>" : "<items unknown>"];
   return true;
 });

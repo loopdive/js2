@@ -12,13 +12,15 @@ import { className, classPrefix } from "./class-name.js";
 import { functionText } from "./function-text.js";
 import { MAX_ENTRIES, bracketed, inColumns } from "./layout.js";
 import { primitiveText } from "./primitive.js";
-import { type Inspected, KINDS, type Printer, type Shape, nested, newPrinter, standsAlone } from "./printer.js";
+import { type Inspected, KINDS, type Printer, nested, newPrinter, newShape, standsAlone } from "./printer.js";
 import { escapeText, isPlainName, more, quoteText } from "./text.js";
+
+const isIndex = (key: string): boolean => String(Number(key) >>> 0) === key && key !== "4294967295";
 
 /** The enumerable own properties, without the elements of a list. */
 export function shownKeys(value: object, withoutIndices: boolean): PropertyKey[] {
   const keys: PropertyKey[] = [];
-  for (const key of enumerableKeys(value)) if (!withoutIndices || String(Number(key) >>> 0) !== key) keys.push(key);
+  for (const key of enumerableKeys(value)) if (!withoutIndices || !isIndex(key)) keys.push(key);
   for (const key of getOwnPropertySymbols(value)) if (isEnumerable.call(value, key)) keys.push(key);
   return keys;
 }
@@ -37,10 +39,11 @@ export function inspectValue(printer: Printer, value: unknown, level: number): s
   return `[Circular *${printer.circular.indexOf(value) + 1}]`;
 }
 
-function propertyValue(printer: Printer, { value, get, set }: PropertyDescriptor, level: number): string {
+function propertyValue(printer: Printer, descriptor: PropertyDescriptor, level: number): string {
+  if (hasOwn.call(descriptor, "value")) return nested(printer, 2, () => inspectValue(printer, descriptor.value, level));
+  const { get, set } = descriptor;
   if (get !== undefined) return set !== undefined ? "[Getter/Setter]" : "[Getter]";
-  if (set !== undefined) return "[Setter]";
-  return nested(printer, 2, () => inspectValue(printer, value, level));
+  return set !== undefined ? "[Setter]" : "undefined";
 }
 
 function keyText(key: PropertyKey, isShown: boolean): string {
@@ -71,7 +74,7 @@ function arrayEntries(printer: Printer, array: readonly unknown[], level: number
     while (index < array.length && !hasOwn.call(array, index)) index++;
     entries.push(`<${index - start} empty item${index - start > 1 ? "s" : ""}>`);
   }
-  if (index < array.length) entries.push(`... ${more(array.length - index, "item")}`);
+  if (index < array.length) entries.push(more(array.length - index, "item"));
   return entries;
 }
 
@@ -112,9 +115,9 @@ function inspectObject(printer: Printer, value: object, level: number): string {
   const name = className(value);
   const ownTag: unknown = (value as Record<symbol, unknown>)[Symbol.toStringTag];
   const tag = typeof ownTag !== "string" || isEnumerable.call(value, Symbol.toStringTag) ? "" : ownTag;
-  const shape: Shape = { base: "", open: "{", close: "}" };
+  const shape = newShape();
   describe({ printer, value, name, tag, shape });
-  const keys = shape.keys ?? shownKeys(value, shape.isList === true);
+  const keys = shape.keys ?? shownKeys(value, shape.isList);
   if (keys.length === 0 && shape.entries === undefined)
     return shape.standsAlone ? shape.base : `${shape.open}${shape.close}`;
   if (level > printer.depth) {

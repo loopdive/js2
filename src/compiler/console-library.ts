@@ -22,43 +22,45 @@ import { ts } from "../ts-api.js";
 import { mayPrintObjects } from "./console-uses.js";
 import type { RealmLibrarySupply } from "./realm-library-supply.js";
 
-/** Whether an analysed program, compiled to `sites`, may print what the realm's own console methods do not. */
-export const needsConsoleLibrary = (sites: readonly AbortSiteRow[], { sourceFiles, checker }: MultiTypedAST): boolean =>
+const mayPrintMore = (sites: readonly AbortSiteRow[], { sourceFiles, checker }: MultiTypedAST): boolean =>
   sites.some(({ detail }) => detail.startsWith(CONSOLE_ABORT_PREFIX)) &&
   mayPrintObjects(ownSources(sourceFiles), checker);
 
-/** Each optional part, by the names without which a program makes no object of its kinds. */
-const PARTS: readonly (readonly [string, RegExp])[] = [
-  [CONSOLE_COLLECTIONS, /^(Map|Set)$/],
-  [CONSOLE_DATES, /^Date$/],
-  [CONSOLE_REGEXPS, /^RegExp$/],
-  [CONSOLE_BINARIES, /^(.+Array|(Shared)?ArrayBuffer|DataView|TextEncoder)$/],
+/** A node that spells one of `names` in code or in a text, which may be code of its own. */
+const spells =
+  (names: RegExp) =>
+  (node: ts.Node): boolean =>
+    ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)
+      ? node.text.split(/\W+/).some((word) => names.test(word))
+      : false;
+
+const isWrapperClass = (node: ts.Expression): boolean => /^(Number|String|Boolean|Object)$/.test(node.getText());
+
+/** `new Number(1)`, `Object(1)`, `class N extends Number {}`. */
+const makesWrapper = (node: ts.Node): boolean =>
+  ts.isNewExpression(node) || ts.isCallExpression(node)
+    ? isWrapperClass(node.expression) && node.arguments?.length !== 0
+    : ts.isExpressionWithTypeArguments(node) && isWrapperClass(node.expression);
+
+/** Each optional part, by the nodes without one of which a program makes no object of its kinds. */
+const PARTS: readonly (readonly [text: string, isNeededBy: (node: ts.Node) => boolean])[] = [
+  [CONSOLE_COLLECTIONS, spells(/^(Map|Set)$/)],
+  [CONSOLE_DATES, spells(/^Date$/)],
+  [CONSOLE_REGEXPS, (node) => ts.isRegularExpressionLiteral(node) || spells(/^RegExp$/)(node)],
+  [CONSOLE_BINARIES, spells(/^(.+Array|(Shared)?ArrayBuffer|DataView|TextEncoder)$/)],
+  [CONSOLE_WRAPPERS, makesWrapper],
 ];
 
-/** The names in the code of `sources`, also as strings. A RegExp literal names `RegExp`, a wrapper's making `new Object`. */
-function namesIn(sources: readonly ts.SourceFile[]): ReadonlySet<string> {
-  const names = new Set<string>();
-  const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) names.add(node.text);
-    else if (ts.isRegularExpressionLiteral(node)) names.add("RegExp");
-    else if (makesWrapper(node)) names.add("new Object");
-    ts.forEachChild(node, visit);
-  };
-  sources.forEach(visit);
-  return names;
+function holds(sources: readonly ts.SourceFile[], isSought: (node: ts.Node) => boolean): boolean {
+  const visit = (node: ts.Node): boolean => isSought(node) || (ts.forEachChild(node, visit) ?? false);
+  return sources.some(visit);
 }
 
-/** `new Number(1)`, `Object(1)`. */
-const makesWrapper = (node: ts.Node): boolean =>
-  ((ts.isNewExpression(node) && /^(Number|String|Boolean|Object)$/.test(node.expression.getText())) ||
-    (ts.isCallExpression(node) && node.expression.getText() === "Object")) &&
-  node.arguments?.length !== 0;
-
-/** The library for the program of `sources`. */
-export function consoleLibrary(sources: readonly ts.SourceFile[]): RealmLibrarySupply {
-  const names = namesIn(ownSources(sources));
-  const parts = PARTS.filter(([, name]) => [...names].some((used) => name.test(used))).map(([text]) => text);
-  if (names.has("new Object")) parts.push(CONSOLE_WRAPPERS);
+/** The library for an analysed program that was compiled to `sites`; undefined where that prints all it can print. */
+export function consoleLibrary(sites: readonly AbortSiteRow[], ast: MultiTypedAST): RealmLibrarySupply | undefined {
+  if (!mayPrintMore(sites, ast)) return undefined;
+  const sources = ownSources(ast.sourceFiles);
+  const parts = PARTS.filter(([, isNeededBy]) => holds(sources, isNeededBy)).map(([text]) => text);
   return {
     library: { name: "console", globals: [], members: CONSOLE_METHODS },
     kind: "source",

@@ -167,6 +167,8 @@ export interface BuildIrUnitInventoryOptions {
   readonly compilerOriginAt?: (sourceFile: ts.SourceFile, offset: number) => CompilerSourceOrigin | undefined;
   /** Exact dependency edges when a compiler driver already resolved the graph. */
   readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
+  /** (#8373) Sources that run before all others, besides what each of those depends on. */
+  readonly startupSources?: readonly ts.SourceFile[];
   /** (#8828) Order the sources as startup evaluates them (`moduleEvaluationOrder`) by these requests, not by name. */
   readonly requestsModule?: RequestsModule;
   /** Optional checker used to resolve module edges before the syntactic fallback. */
@@ -459,7 +461,11 @@ function orderSourceKeys<T extends { sourceFile: ts.SourceFile; sourceKey: strin
   const lexical = [...keyed].sort(compareSource);
   const byKey = new Map(lexical.map((source) => [source.sourceKey, source]));
   const bySourceFile = new Map(lexical.map((source) => [source.sourceFile, source]));
-  const requested = (source: T): readonly T[] => sourceDependencies(source, byKey, bySourceFile, options);
+  const first = (options.startupSources ?? []).map((file) => bySourceFile.get(file)!);
+  const requested = (source: T): readonly T[] => {
+    const dependencies = sourceDependencies(source, byKey, bySourceFile, options);
+    return first.length === 0 || first.includes(source) ? dependencies : [...first, ...dependencies];
+  };
   if (options.requestsModule) return moduleEvaluationOrder(lexical, requested);
   const edges = new Map(lexical.map((source) => [source, [...requested(source)].sort(compareSource)]));
   const indices = new Map<T, number>();

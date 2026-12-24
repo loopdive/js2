@@ -96,7 +96,7 @@ concern, no backend arm.
 
 ### Result
 
-- `tests/issue-7172-prepared-console-objects.test.ts`: all 41 argument lists
+- `tests/issue-7172-prepared-console-objects.test.ts`: all 43 argument lists
   print as in node when node runs the library; samples of them on standalone
   and linear memory. A local comparison of 64 compiled cases differed only in
   `%o`, which prints as `%O` on purpose.
@@ -104,4 +104,10 @@ concern, no backend arm.
   instead of 1 s and grows from 46 kB to 519 kB (338 kB after `wasm-opt -Oz`,
   90 kB of that gzipped).
 - Not covered: a Promise prints `<state unknown>`, `%o` has no hidden
-  members, and `eval` text that alone names `console` still stops.
+  members, a Map or Set iterator shows `<items unknown>`, and `eval` text that
+  alone names `console` still stops. So does a program whose object the checker
+  takes for a number or string, or whose `%` directive is in text that is only
+  known at run time. The library reads some built-ins (`Array.prototype.push`)
+  when it prints, so a program that replaces one of those changes its output.
+- Libraries now also join programs of several files: `startupSources` of the
+  unit inventory runs them first and keeps the modules' own import order.

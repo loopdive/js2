@@ -85,5 +85,5 @@ export function textWidth(text: string): number {
   return width;
 }
 
-/** `more(2, "item")` is "2 more items". */
-export const more = (count: number, what: string): string => `${count} more ${what}${count > 1 ? "s" : ""}`;
+/** `more(2, "item")` is "... 2 more items". */
+export const more = (count: number, what: string): string => `... ${count} more ${what}${count > 1 ? "s" : ""}`;

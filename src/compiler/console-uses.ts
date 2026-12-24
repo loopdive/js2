@@ -27,10 +27,15 @@ function printsPrimitives(name: ts.Expression, checker: ts.TypeChecker): boolean
   if (!CONSOLE_METHOD_NAMES.has(method.name.text) || isTested(method)) return true;
   const call = method.parent;
   if (!ts.isCallExpression(call) || call.expression !== method) return false;
-  const [first] = call.arguments;
-  const formats = call.arguments.length > 1 && first !== undefined && first.getText().includes("%");
-  return !formats && call.arguments.every((value) => isPrimitive(checker.getTypeAtLocation(value)));
+  const [first, ...rest] = call.arguments;
+  if (first === undefined) return true;
+  const formats = rest.length > 0 && isFormat(checker.getTypeAtLocation(first));
+  return !formats && call.arguments.every((value) => isPrimitive(value, checker));
 }
+
+/** Whether a string of this type is known to hold a directive. */
+const isFormat = (type: ts.Type): boolean =>
+  type.isUnion() ? type.types.some(isFormat) : type.isStringLiteral() && type.value.includes("%");
 
 /** `typeof v`, `!v`, `v && …`, `if (v)`, `v;`: the value itself goes nowhere. */
 function isTested(value: ts.Expression): boolean {
@@ -47,9 +52,14 @@ const PRIMITIVE =
   ts.TypeFlags.NumberLike |
   ts.TypeFlags.BigIntLike |
   ts.TypeFlags.BooleanLike |
-  ts.TypeFlags.ESSymbolLike |
-  ts.TypeFlags.Null |
-  ts.TypeFlags.VoidLike;
+  ts.TypeFlags.ESSymbolLike;
+const ABSENT = ts.TypeFlags.Null | ts.TypeFlags.VoidLike;
 
-const isPrimitive = (type: ts.Type): boolean =>
-  type.isUnion() ? type.types.every(isPrimitive) : (type.flags & PRIMITIVE) !== 0;
+/** A variable that is only `null` or `undefined` to the checker gets its object where the checker does not look. */
+function isPrimitive(value: ts.Expression, checker: ts.TypeChecker): boolean {
+  if (value.kind === ts.SyntaxKind.NullKeyword) return true;
+  if (ts.isSpreadElement(value)) return false;
+  const type = checker.getTypeAtLocation(value);
+  const members = type.isUnion() ? type.types : [type];
+  return members.every(({ flags }) => flags & (PRIMITIVE | ABSENT)) && members.some(({ flags }) => flags & PRIMITIVE);
+}
