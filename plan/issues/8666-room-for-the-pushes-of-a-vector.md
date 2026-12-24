@@ -263,6 +263,7 @@ that failed before:
 2. **Compile time grew with the square of the program.** For each name of the module the rule read all statements in front of its
    declaration again, for each vector. 2,000 constants and 80 vectors: 695 ms before this issue, 22,215 ms with it, 709 ms now. Each
    statement is a question of the shared fixpoint, settled once. A test counts how often a name is looked up.
+   Two shapes with very many vectors or very deep loops still cost more than before: #8889.
 3. **The memory tests had gone blind.** Since #8513 and #8531 a call gives its memory back when nothing it made outlives it, so
    the tests passed with any rule. The failing calls now store an object that outlives them, 1,500 times. With a rule that always
    says "yes" all seven trap on linear memory.

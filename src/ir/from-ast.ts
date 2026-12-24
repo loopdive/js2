@@ -605,6 +605,7 @@ import {
 import {
   asVal,
   closureSignatureEquals,
+  IN_BOUNDS,
   irDynamic,
   irTypeEquals,
   irVal,
@@ -4400,8 +4401,7 @@ function fieldReader(source: IrValueId, cx: LowerCtx): (key: string) => IrValueI
 }
 
 /**
- * A vec source reads a leaf's index with `vec.get`, which traps out of bounds
- * — the same semantics as legacy's array path (an unchecked `array.get`).
+ * A vec source reads a leaf's index with `vec.get`, and never says `IN_BOUNDS` (#8665): outside it traps, like legacy.
  * Anything else (string, externref, class) demotes to legacy.
  */
 function elementReader(source: IrValueId, cx: LowerCtx): (index: number) => IrValueId {
@@ -6901,7 +6901,7 @@ function emitElementWrite(
   cx: LowerCtx,
 ): void {
   if (slot.proven) {
-    cx.builder.emitVecSet(recv, slot.index, value);
+    cx.builder.emitVecSet(recv, slot.index, value, IN_BOUNDS);
     return;
   }
   const provider =
@@ -7194,7 +7194,7 @@ function lowerElementCompound(
   );
   // (3) READ — strictly before the RHS.
   const oldValue = slot.proven
-    ? cx.builder.emitVecGet(recv, slot.index, resolvedVec.elementType)
+    ? cx.builder.emitVecGet(recv, slot.index, resolvedVec.elementType, IN_BOUNDS)
     : emitSafeVecGet(recv, slot.index, vec.elementValType, cx);
   if (asVal(cx.builder.typeOf(oldValue))?.kind !== "f64") {
     throw new IrUnsupportedError(
@@ -7251,7 +7251,7 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
     if (hint.kind === "dynamic" && asVal(recvType.elementType)?.kind === "f64") {
       return emitUndefinedAwareVecGet(recv, index, { proven, narrowedI32: false }, cx);
     }
-    if (proven) return cx.builder.emitVecGet(recv, index, recvType.elementType);
+    if (proven) return cx.builder.emitVecGet(recv, index, recvType.elementType, IN_BOUNDS);
     // No backend default lookup: retain the existing numeric NaN / externref
     // null out-of-bounds carriers using the layout-free vector element type.
     return emitSafeVecGet(recv, index, asVal(recvType.elementType)!, { builder: cx.builder, funcName: cx.funcName });
@@ -7336,7 +7336,7 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
       }
       // FAST path — proven in-bounds (counted-loop proof) → unchecked read.
       if (proven) {
-        const raw = cx.builder.emitVecGet(recv, idxI32, elemIr);
+        const raw = cx.builder.emitVecGet(recv, idxI32, elemIr, IN_BOUNDS);
         return narrowedI32 ? cx.builder.emitUnary("f64.convert_i32_s", raw, IR_F64) : raw;
       }
       if (elemIr.kind === "string") {

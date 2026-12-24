@@ -1104,6 +1104,18 @@ export interface IrInstrVecLen extends IrInstrBase {
   readonly vec: IrValueId;
   readonly integer?: true; // Certified internal counted-loop length stays physical i32.
 }
+/** What the maker of a `vec.get` or `vec.set` says about its index. */
+export interface IrVecAccess {
+  /**
+   * (#8665) The index surely names an element here: a test around the instruction, or a proof, says so. A backend may
+   * leave out its own test, and then reads or overwrites foreign memory if this is wrong. Without it an access outside
+   * the data traps. The tests and proofs compare with `length`, so they need a vector whose data is never shorter than
+   * that: a number vector (#8369), but not an array of the ordinary pipeline, where `a.length = 100` only sets `length`.
+   */
+  readonly inBounds?: true;
+}
+export const IN_BOUNDS: IrVecAccess = Object.freeze({ inBounds: true });
+
 /**
  * Index into a vec struct's data array. `index` must be an SSA value of
  * IrType `irVal({ kind: "i32" })` (f64-to-i32 conversion happens at the
@@ -1114,7 +1126,7 @@ export interface IrInstrVecLen extends IrInstrBase {
  *
  * Lowering: `<emit vec>; struct.get $vec data; <emit index>; array.get $arr`.
  */
-export interface IrInstrVecGet extends IrInstrBase {
+export interface IrInstrVecGet extends IrInstrBase, IrVecAccess {
   readonly kind: "vec.get";
   readonly vec: IrValueId;
   readonly index: IrValueId;
@@ -1124,9 +1136,9 @@ export interface IrInstrVecGet extends IrInstrBase {
  * Mutate one already-allocated dense-vector element. The index is i32 and the
  * value must match the vector element type. Bounds/growth policy stays
  * explicit in surrounding IR; this terminal instruction performs one planned
- * in-bounds store.
+ * store.
  */
-export interface IrInstrVecSet extends IrInstrBase {
+export interface IrInstrVecSet extends IrInstrBase, IrVecAccess {
   readonly kind: "vec.set";
   readonly vec: IrValueId;
   readonly index: IrValueId;

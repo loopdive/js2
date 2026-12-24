@@ -19,7 +19,7 @@ import {
   lowerInPlaceCallback,
   lowerProvenNumber,
 } from "../lowering/in-place-callback-lowering.js";
-import { type IrLabelId, irDynamic, irVal, irVec, type IrType, type IrValueId } from "../nodes.js";
+import { IN_BOUNDS, type IrLabelId, irDynamic, irVal, irVec, type IrType, type IrValueId } from "../nodes.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIf } from "../realm/throw-type-error.js";
@@ -101,7 +101,7 @@ const lowerPop: Lowering = (call) => {
   return elementUnless(b.emitUnary("i32.eqz", length, I32), call, () => {
     const last = b.emitBinary("i32.sub", length, i32(b, 1), I32);
     b.emitVecSetLength(vector, last);
-    return b.emitVecGet(vector, last, F64);
+    return b.emitVecGet(vector, last, F64, IN_BOUNDS);
   });
 };
 
@@ -127,7 +127,7 @@ const lowerForEach: Lowering = (call) => {
 const lowerMap: Lowering = (call) => {
   const { b } = call;
   const mapped = copy(call);
-  visit(call, (element, index, place) => b.emitVecSet(mapped, place, call.answer(element, index)));
+  visit(call, (element, index, place) => b.emitVecSet(mapped, place, call.answer(element, index), IN_BOUNDS));
   return mapped;
 };
 
@@ -139,7 +139,7 @@ const lowerFilter: Lowering = (call) => {
   visit(call, (element, index) =>
     when(b, call.answer(element, index), () => {
       const place = b.emitSlotRead(count);
-      b.emitVecSet(chosen, place, element);
+      b.emitVecSet(chosen, place, element, IN_BOUNDS);
       b.emitSlotWrite(count, b.emitBinary("i32.add", place, i32(b, 1), I32));
     }),
   );
@@ -149,7 +149,7 @@ const lowerFilter: Lowering = (call) => {
 
 const lowerFind: Lowering = (call) => {
   const { place, atEnd } = search(call, (truth) => truth);
-  return elementUnless(atEnd, call, () => call.b.emitVecGet(call.vector, place, F64));
+  return elementUnless(atEnd, call, () => call.b.emitVecGet(call.vector, place, F64, IN_BOUNDS));
 };
 
 const lowerSome: Lowering = (call) => call.b.emitUnary("i32.eqz", search(call, (truth) => truth).atEnd, irBool());
@@ -164,7 +164,7 @@ const lowerReduce: Lowering = (call) => {
     const isEmpty = b.emitUnary("i32.eqz", b.emitVecLenI32(vector), I32);
     emitThrowTypeErrorIf(b, isEmpty, "Reduce of empty array with no initial value", REALM_TYPE_ERROR);
   }
-  b.emitSlotWrite(result, first ?? b.emitVecGet(vector, i32(b, 0), F64));
+  b.emitSlotWrite(result, first ?? b.emitVecGet(vector, i32(b, 0), F64, IN_BOUNDS));
   visit(
     call,
     (element, index) => b.emitSlotWrite(result, call.answer(b.emitSlotRead(result), element, index)),
@@ -224,7 +224,7 @@ function visit(
 ): { readonly slot: number; readonly length: IrValueId } {
   const length = b.emitVecLenI32(vector);
   const slot = placeLoop(b, i32(b, start), length, (place, loop) =>
-    body(b.emitVecGet(vector, place, F64), b.emitUnary("f64.convert_i32_s", place, F64), place, loop),
+    body(b.emitVecGet(vector, place, F64, IN_BOUNDS), b.emitUnary("f64.convert_i32_s", place, F64), place, loop),
   );
   return { slot, length };
 }

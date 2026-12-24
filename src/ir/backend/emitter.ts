@@ -116,14 +116,14 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
    * about what is on the stack between the two calls.
    */
   emitVecDataPtr(layout: VecLayout, out: S): void;
-  /** data-region handle + i32 index on stack -> element value. */
-  emitElemGet(layout: VecLayout, out: S): void;
+  /** data-region handle + i32 index on stack -> element value. `inBounds`: see `IrVecAccess`. */
+  emitElemGet(layout: VecLayout, out: S, inBounds?: true): void;
   /**
    * data-region handle + i32 index + element value on stack -> in-place store.
    * `valueScratchLocal` is an element-typed local available to backends whose
    * address calculation must temporarily move the topmost value.
    */
-  emitElemSet(layout: VecLayout, valueScratchLocal: number, out: S): void;
+  emitElemSet(layout: VecLayout, valueScratchLocal: number, out: S, inBounds?: true): void;
   /**
    * (#8886) The array of a number buffer + i32 index on stack -> element, zero-extended from a packed one. A backend
    * without number buffers has neither method.

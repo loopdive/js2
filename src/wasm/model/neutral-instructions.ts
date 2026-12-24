@@ -83,8 +83,8 @@ export const NO_OBJECT = -15;
 export interface ElementAccess {
   op: "sequence.get" | "sequence.get_unsigned" | "sequence.set";
   type: TypeHandle;
-  /** The code around the access compared the index with the length: linear memory needs no check of its own. */
-  inRange?: true;
+  /** The program has made sure that the index names an element, so a backend that would have to test it does not. */
+  inBounds?: true;
 }
 
 export type ObjectOperation =

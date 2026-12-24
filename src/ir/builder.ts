@@ -38,6 +38,7 @@ import {
   IrUnop,
   IrValueId,
   IrValueIdAllocator,
+  IrVecAccess,
   irFnctor,
   irTypeEquals,
 } from "./nodes.js";
@@ -1785,19 +1786,20 @@ export class IrFunctionBuilder {
    * Index into a vec's data array. `indexI32` MUST be an i32-typed SSA value
    * (not f64). `elemType` is the element's IrType, and the result carries it.
    */
-  emitVecGet(vec: IrValueId, indexI32: IrValueId, elemType: IrType): IrValueId {
+  emitVecGet(vec: IrValueId, indexI32: IrValueId, elemType: IrType, access: IrVecAccess = {}): IrValueId {
     const result = this.freshValue(elemType);
-    this.pushInstr({ kind: "vec.get", vec, index: indexI32, result, resultType: elemType });
+    this.pushInstr({ kind: "vec.get", vec, index: indexI32, ...access, result, resultType: elemType });
     return result;
   }
 
   /** Store one value into a planned dense-vector element. */
-  emitVecSet(vec: IrValueId, indexI32: IrValueId, newValue: IrValueId): void {
+  emitVecSet(vec: IrValueId, indexI32: IrValueId, newValue: IrValueId, access: IrVecAccess = {}): void {
     this.pushInstr({
       kind: "vec.set",
       vec,
       index: indexI32,
       newValue,
+      ...access,
       result: null,
       resultType: null,
     });
