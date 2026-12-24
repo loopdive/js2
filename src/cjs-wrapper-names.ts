@@ -40,7 +40,10 @@ export interface WrapperNames {
   readonly requires: readonly RequireCall[];
   /** `require` is a value or is called with a computed name, so it can be called with any name. */
   readonly passesRequire: boolean;
-  /** With `passesRequire`: the names in calls that may be calls of that value. */
+  /**
+   * With `passesRequire`: the names in calls that may be calls of that value. (#9094) An absolute one is a file of the
+   * machine, which such a call reads or runs (`readFileSync("/usr/bin/ldd")`): no module of the program.
+   */
   readonly passedSpecifiers: ReadonlySet<string>;
   /** `require` is left in the text, if only in `typeof require`. */
   readonly keepsRequire: boolean;
@@ -117,7 +120,7 @@ class WrapperNamesReader implements WrapperNames {
     else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
       const specifier = literalArgument(node);
       const callee = ts.isIdentifier(node.expression) || memberName(node.expression) === "require";
-      if (specifier !== undefined && callee) this.passedSpecifiers.add(specifier);
+      if (specifier !== undefined && callee && !specifier.startsWith("/")) this.passedSpecifiers.add(specifier);
     }
     ts.forEachChild(node, (child) => this.readUses(child));
   }

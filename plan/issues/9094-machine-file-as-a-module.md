@@ -1,0 +1,39 @@
+---
+id: 9094
+title: "A package that reads /usr/bin/ldd compiles it as a CommonJS module"
+status: done
+created: 2026-12-24
+updated: 2026-12-24
+completed: 2026-12-24
+priority: high
+feasibility: easy
+reasoning_effort: low
+task_type: bug
+area: resolver
+language_feature: commonjs
+goal: npm-library-support
+related: [8815, 9063]
+---
+
+# #9094 — `/usr/bin/ldd` as a module of jest
+
+## Problem
+
+A file that passes `require` on, or calls it with a computed name, may load any name that one of its calls holds
+(#8815), so the graph holds each of them that names a file. unrs-resolver calls `readFileSync("/usr/bin/ldd", "utf-8")`
+next to a computed `require`: the shell script became a "module" of jest. Its text parses to something that is no ES
+module, and the first class of the program is then refused as a Script's (measured with jest, 2026-12-24).
+
+## Implementation Plan
+
+- `src/cjs-wrapper-names.ts`: `passedSpecifiers` leaves out absolute names. A direct `require("/abs")` still loads its
+  file. A call that does pass such a name to `require` meets the abort of a computed name, as for any name the graph
+  never saw.
+
+Quality: one condition at the place that collects the names.
+
+Acceptance: the row in `tests/issue-8815-cjs-loader-graph.test.ts`; jest gets past its first class.
+
+## Result
+
+As planned.
