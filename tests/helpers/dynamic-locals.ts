@@ -5,17 +5,16 @@ import { compile, type Test262CompileOptions } from "../../src/test262/test262-p
 import * as sharedLocals from "../../src/wasm/physical/shared-locals.js";
 import { yieldToRpc } from "./prepared-node-agreement.js";
 
-/** (#7682) The dynamic carrier as a closed module emits it: `projectClosedEqref` narrows its `anyref`. */
-export const DYNAMIC_LOCAL = "eqref";
-
 /** (#9059) Keeps the bodies that only the start calls: the module runs its top level itself. The test restores the mock. */
 export const keepStartCode = () => vi.spyOn(startup, "evaluateStartup").mockImplementation((mod) => mod);
 
 /**
- * `name:type` for the locals of `source` that have one of `names`, in the order of the module. (#8757) Read before
- * locals share a slot, which has the name of the first one. The test restores the mocks.
+ * Those of `names` that are locals of `source` on the dynamic carrier, in the order of the module. A typed one may have
+ * no local at all, so this says nothing about it. (#7682) The carrier is `eqref` in a closed module, where
+ * `projectClosedEqref` narrows its `anyref`. (#8757) Read before locals share a slot, which has the name of the first
+ * one. The test restores the mocks.
  */
-export async function localTypes(
+export async function dynamicLocals(
   source: string,
   names: readonly string[],
   options: Test262CompileOptions,
@@ -24,7 +23,7 @@ export async function localTypes(
   keepStartCode();
   await yieldToRpc();
   const { wat = "" } = await compile(source, { ...options, emitWat: true });
-  return [...wat.matchAll(/\(local \$\$slot_(\w+) (\w+)\)/g)].flatMap(([, name, type]) =>
-    names.includes(name!) ? [`${name}:${type}`] : [],
-  );
+  return [...wat.matchAll(/\(local \$\$slot_(\w+) eqref\)/g)]
+    .map(([, name]) => name!)
+    .filter((name) => names.includes(name));
 }

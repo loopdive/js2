@@ -162,17 +162,6 @@ export function takeNewTarget(builder: IrFunctionBuilder, self: IrValueId): IrVa
   return builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_TAKE_NEW_TARGET), [own], irDynamic())!;
 }
 
-/**
- * (#7687) A `this` that `bindEntryThis` binds, the dynamic receiver: a function declaration's or function
- * expression's own, or one an arrow inherits from it. A class member's is its typed `__self`; an object-literal
- * method's or accessor's, and the script's, are not claimed here.
- */
-export function isAmbientThis(node: ts.Expression): boolean {
-  if (node.kind !== ts.SyntaxKind.ThisKeyword) return false;
-  const binder = ts.findAncestor(node, (ancestor) => isReceiverBindingFunction(ancestor) || ts.isClassLike(ancestor));
-  return binder !== undefined && (ts.isFunctionExpression(binder) || ts.isFunctionDeclaration(binder));
-}
-
 export type TopLevelThisPlan = (node: ts.Node) => "script" | "module" | "undetermined" | undefined;
 
 export type SourceGoalPlan = (source: ts.SourceFile) => "script" | "module" | "undetermined";
