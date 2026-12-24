@@ -38,6 +38,8 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
   ) => IrInstr;
   /** Where the program creates function values: IsCallable(`value`). */
   readonly isCallable: ((value: IrValueId) => { readonly instrs: IrInstr[]; readonly cond: IrValueId }) | undefined;
+  /** Get(the object, `key`), its method. */
+  readonly get: (key: IrValueId, method: IrValueId) => IrInstr;
   /** Whether the carrier `value` holds a primitive (none of the program's object kinds), into `result`. */
   readonly isPrimitive: (value: IrValueId, result: IrValueId) => IrInstr[];
   /** (#8338) The abort of a function without a `toString`, where the realm's root holds none either. */
@@ -63,13 +65,14 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
    * `object`, a carrier string into `result`, or the run-time abort where its chain may not end at the root.
    */
   readonly rootToString?: (object: IrValueId, result: IrValueId) => IrInstr[];
-  /** Where the program holds Dates: whether `object` is one (its brand), into the i32 `result`. */
-  readonly isDate?: (object: IrValueId, result: IrValueId) => IrInstr[];
+  /** Where the program holds Dates: whether the object is one (its brand), or a proxy of one, into the i32 `result`. */
+  readonly isDate?: (result: IrValueId) => IrInstr[];
 }
 
 /**
- * OrdinaryToPrimitive of the once-evaluated `object` (an ordinary object, or (F1b) a function value) under `variant`:
- * the primitive, a carrier value, into `result`, or a TypeError.
+ * OrdinaryToPrimitive of the once-evaluated `object` (an ordinary object, (F1b) a function value or (#9103) a proxy,
+ * where the root holds its conversion methods) under `variant`: the primitive, a carrier value, into `result`, or a
+ * TypeError.
  */
 export function ordinaryToPrimitive(
   b: ToPrimitiveBuilders,
@@ -98,7 +101,7 @@ export function ordinaryToPrimitive(
     const named = text(name, key);
     // Only a `toString` the realm lacks has an answer of its own; an absent method is skipped like any non-callable
     // one. A root that holds its `toString` leaves an object's chain none to lack.
-    if (name !== "toString" || (b.functionMethod && kind === "object")) return [...named, ...method(r)];
+    if (name !== "toString" || (b.functionMethod && kind !== "function")) return [...named, ...method(r)];
     if (b.functionMethod) return [...named, ...b.functionMethod(object, key, method)(r)];
     const held = b.fresh();
     const absent = kind === "object" ? rootToString : b.functionWithoutToString;
@@ -106,10 +109,10 @@ export function ordinaryToPrimitive(
   };
   // (#8297) A Date answers the default hint as String (ES5 §8.12.8, §21.4.4.45 Date.prototype[@@toPrimitive]), any
   // other object as Number.
-  if (hint !== "default" || kind !== "object" || !b.isDate) return step(order(hint === "string"), 0, result);
+  if (hint !== "default" || kind === "function" || !b.isDate) return step(order(hint === "string"), 0, result);
   const date = b.fresh();
   return [
-    ...b.isDate(object, date),
+    ...b.isDate(date),
     b.branch(
       date,
       (r) => step(order(true), 0, r),
@@ -150,7 +153,7 @@ function callIfCallable(
   const call = builtinMethodChain(b, b.builtins(name, method, object), dispatch, b.carrier);
   const skip = (r: IrValueId): IrInstr[] => [carried(object, r)];
   return [
-    realmCall("js.object.get", [object, key, object], method),
+    b.get(key, method),
     ...callable.instrs,
     b.branch(callable.cond, call, skip, value, b.carrier),
     ...b.isPrimitive(value, primitive),

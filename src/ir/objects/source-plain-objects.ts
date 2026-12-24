@@ -583,7 +583,8 @@ const IMPLIED_FAMILIES: readonly (readonly [family: RealmFamily, ...implied: Rea
   ["atomics", "typedArray"], // every function validates one
   ["sharedBuffer", "buffer"],
   ["typedArray", "buffer", "array"],
-  ["proxy", "array", "symbol"], // [[Call]] and [[Construct]] trap argument lists; a protocol's key, as @@species
+  // [[Call]] and [[Construct]] trap argument lists; a protocol's key, as @@species; the conversion methods it forwards to
+  ["proxy", "array", "symbol", "object"],
 ];
 
 /** A live global function value (`parseInt` not called) needs the function carrier even when no constructor is named. */

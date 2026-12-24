@@ -35,7 +35,7 @@ import type { SharedFunction } from "./shared-function-family.js";
 export type ToPrimitiveHint = "string" | "number" | "default" | "order";
 
 export interface ToPrimitiveVariant {
-  readonly receiver: "object" | "function";
+  readonly receiver: "object" | "function" | "proxy";
   readonly hint: ToPrimitiveHint;
 }
 
@@ -47,6 +47,9 @@ const VARIANTS: readonly ToPrimitiveVariant[] = [
   { receiver: "function", hint: "number" },
   { receiver: "function", hint: "default" },
   { receiver: "function", hint: "order" },
+  { receiver: "proxy", hint: "string" },
+  { receiver: "proxy", hint: "number" },
+  { receiver: "proxy", hint: "default" },
 ];
 
 /** The hint a program's own conversion method is asked with under `hint`. */
@@ -59,7 +62,8 @@ export const askedHint = (hint: ToPrimitiveHint) => (hint === "order" ? "number"
 export function toPrimitiveVariant(kind: CarrierKind, hint: ToPrimitiveHint, hintsDefault = false): ToPrimitiveVariant {
   if (kind === "function") return { receiver: "function", hint };
   const asked = askedHint(hint);
-  return { receiver: "object", hint: !hintsDefault && asked === "default" ? "number" : asked };
+  const receiver = kind === "proxy" ? "proxy" : "object";
+  return { receiver, hint: !hintsDefault && asked === "default" ? "number" : asked };
 }
 
 /** The name of a variant's function. */

@@ -13,6 +13,7 @@
 import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import type { ToPrimitiveVariant } from "./to-primitive-variants.js";
 import { objectToLocaleString, type BuiltinCall } from "./builtin-method-algorithms.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { IR_CLOSURE_BOUND } from "../core/closure-invocation-callables.js";
@@ -334,7 +335,7 @@ function objectPrototypeMethodTest(
     name === "toString"
       ? receiverTagAnswer(b, program, instr, receiver, thisKinds(b, call))
       : (r) =>
-          b.kindChain(
+          b.answeringProxies.kindChain(
             instr,
             receiver,
             r,
@@ -362,7 +363,7 @@ export interface ConversionCall {
   readonly radix?: RadixArgument;
   readonly detached?: boolean;
   /** (#7746) OrdinaryToPrimitive's call: `this` is the object it converts, of this kind alone. */
-  readonly converting?: "object" | "function";
+  readonly converting?: ToPrimitiveVariant["receiver"];
 }
 /**
  * The kinds a method test reads `call`'s receiver as. By default that is every kind the receiver's value may hold
