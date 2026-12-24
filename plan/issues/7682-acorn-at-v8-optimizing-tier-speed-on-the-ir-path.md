@@ -90,3 +90,16 @@ line; ids are allocated then.
 Rule for every child: its plan carries a measurement on current main with date
 and head, and its PR reports the Acorn ratio before and after once child 0
 has landed.
+
+## What the passes cost at compile time
+
+Measured on 2026-12-24 with the compiler bundles of main `494cd6c78` and of this
+stack: 14 test262 files, each compiled three times in one process, CPU time per
+file. The first round takes 13 to 18 % longer than on main (3.8 s against
+4.3 s), the third one 5 to 10 %. Two thirds of the difference are
+`carryLocalReferenceFacts`, which copies its three maps at every branch. Copying
+them at the first write instead is the next step to take there. The shared
+instruction walkers no longer allocate for an instruction without nested lists,
+which saved 2 to 3 %.
+
+[Prepared optimization roadmap](../design/7682-prepared-optimization-roadmap.md)

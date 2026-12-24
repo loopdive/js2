@@ -41,7 +41,7 @@ import { normalizeScriptHtmlLikeComments } from "../compiler/html-like-comments.
 import { STANDALONE_SOURCE_ANALYSIS } from "../compiler/prepared-source-analysis.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
-import { type UnsupportedCode, UnsupportedThrows } from "../ir/control-flow/unsupported-throws.js";
+import { type LocatePlace, type UnsupportedCode, UnsupportedThrows } from "../ir/control-flow/unsupported-throws.js";
 
 type DeadBindingElision = typeof elideDeadBindings;
 type UnlowerableBodies = "abort" | "refuse" | "throw";
@@ -532,6 +532,7 @@ function present(
   singleSource = false,
   elide: DeadBindingElision = elideDeadBindings,
   unlowerableBodies: UnlowerableBodies = options.unsupportedCode ?? "abort",
+  located?: LocatePlace,
 ): CompileResult {
   const importable = importableNames(options.importableModules);
   const exactFiles = sourceGraph({ ...files, ...options.importableModules }, entryFile);
@@ -613,7 +614,7 @@ function present(
       "prepared-reserved-dynamic-function-prefix",
       "identifier uses the reserved dynamic-function prefix",
     );
-  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval, importable };
+  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, located, isolatedEval, importable };
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
   const compileWith = (supplies: readonly RealmLibrarySupply[]): CompileResult => {
     libraries = supplies;
@@ -642,6 +643,7 @@ interface PresentRequest {
   readonly singleSource: boolean;
   readonly profile: ReturnType<typeof resolveCompileTargetProfile>;
   readonly unlowerableBodies: UnlowerableBodies;
+  readonly located?: LocatePlace;
   /** The modules only an `import()` loads. */
   readonly importable: ReadonlySet<string>;
   /** The discovery's `allowActivation`: pairing numbers the entry's sites by the same rules. */
@@ -664,7 +666,7 @@ function withoutSloppyDuplicateParameters(ast: MultiTypedAST, rows: readonly Lit
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
-  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval, importable }: PresentRequest,
+  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, located, isolatedEval, importable }: PresentRequest,
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
@@ -701,7 +703,7 @@ function presentAnalyzed(
   const importableModules = ast.sourceFiles.filter(({ fileName }) => importable.has(normalizeMultiFileName(fileName)));
   const errors: CompileError[] = [];
   // This entry measures how far the path reaches: a body it cannot lower aborts when run instead of refusing all.
-  const throws = unlowerableBodies === "throw" ? new UnsupportedThrows() : undefined;
+  const throws = unlowerableBodies === "throw" ? new UnsupportedThrows(located) : undefined;
   const abortBodies = throws ?? (unlowerableBodies === "abort" ? new AbortBodies() : undefined);
   const outcome = runPreparedIrPipelinePresentation(
     {
@@ -837,13 +839,15 @@ export async function compile(
   const file = captured.fileName ?? "input.ts";
   return present({ [file]: source }, file, captured, true, elide, unlowerableBodies);
 }
+/** `located`: the user's places in what `unsupportedCode` throws and lists. No option, because options are data only. */
 export async function compileMulti(
   files: Record<string, string>,
   entryFile: string,
   options?: Test262CompileOptions,
+  located?: LocatePlace,
 ): Promise<CompileResult> {
   if (!selected(options)) return legacy.compileMulti(files, entryFile, options);
-  return present(files, entryFile, strictOptions(undefined, options));
+  return present(files, entryFile, strictOptions(undefined, options), false, undefined, undefined, located);
 }
 /** Strict calls reanalyze the complete graph; no stale per-unit preparation is reused. */
 export function createIncrementalCompiler(defaultOptions?: Test262CompileOptions): {

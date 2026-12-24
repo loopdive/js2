@@ -258,9 +258,7 @@ describe("#7354 R — the census refuses what joins nothing", () => {
 
   // (#7354 O1) The realm's functions are support receipts like any other: each joins the realm's own completed slot,
   // by index and key, exactly once. (The unaltered realm program presents: `issue-7354-o-objects.test.ts`.)
-  // Its key is not known when compiling, so the object stays.
-  const realmProgram =
-    "function f(k){ var o = {}; o[k] = 1; return o[k]; } if (f(String(Math.random())) !== 1) throw 1;";
+  const realmProgram = "function f(o, k){ return o[k]; } if (f({ a: 1 }, 'a') !== 1) throw 1;";
   const realmFunctions = (emitted: EmittedPreparedIrProgram) => emittedNativeRealmSlots(emitted)!.functions;
   it.each([
     [
@@ -340,11 +338,11 @@ describe("#7354 R — the census refuses what joins nothing", () => {
     ],
     [
       "a native global's declared type",
-      named("__pow10_f64", (row) => (row.space === "global" ? { ...row, valueType: f64 } : row)),
+      named("__decimal_powers", (row) => (row.space === "global" ? { ...row, valueType: f64 } : row)),
     ],
     [
       "a native global's declared mutability",
-      named("__pow10_f64", (row) => (row.space === "global" ? { ...row, mutable: !row.mutable } : row)),
+      named("__decimal_powers", (row) => (row.space === "global" ? { ...row, mutable: !row.mutable } : row)),
     ],
     [
       "the runtime-bound function's declared name",
@@ -491,7 +489,7 @@ describe("#7354 R — the census refuses what joins nothing", () => {
 
 describe("#7354 D1/T — the census on a dynamic-value program", () => {
   const program =
-    "function id(v: any): any { return v; }\n" +
+    "let held: any = undefined;\nfunction id(v: any): any { held = v; return held; }\n" +
     "export function main(): number { return (id(1) === id(1) ? 1 : 0) + (id(undefined) === undefined ? 2 : 0) + (id(1) ? 4 : 0); }";
   const refusal = async () => {
     const result = await compile(program, options("standalone", "entry.ts"));
@@ -549,7 +547,7 @@ describe("#7354 Ty — the census on typeof comparisons", () => {
   // The number and Boolean `typeof` tag tests bind the native value and Boolean resources' existing predicates;
   // (#7354 Str2 merge) the string test is the dynamic-value resources' own.
   const program =
-    "function id(v: any): any { return v; }\n" +
+    "let held: any = undefined;\nfunction id(v: any): any { held = v; return held; }\n" +
     'export function main(): number { return (typeof id(1) === "number" ? 1 : 0) + (typeof id(true) === "boolean" ? 2 : 0) +' +
     ' (typeof id("a") === "string" ? 4 : 0); }';
   const refusal = async () => {
@@ -637,7 +635,8 @@ describe("#7354 Str — the census on a typed string program", () => {
   const program =
     "function cat(a: string, b: string): string { return a + b; }\n" +
     "function eq(a: string, b: string): boolean { return a === b; }\n" +
-    "export function main(k: number): number { const s = cat(k > 0 ? 'a' : 'd', 'bc'); return (s.length === 3 ? 1 : 0) + (eq(s, 'abc') ? 2 : 0); }";
+    "let swap = false; export function flip(): void { swap = !swap; }\n" +
+    "export function main(): number { const s = cat(swap ? 'bc' : 'a', swap ? 'a' : 'bc'); return (s.length === 3 ? 1 : 0) + (eq(s, 'abc') ? 2 : 0); }";
   const refusal = async () => {
     const result = await compile(program, options("standalone", "entry.ts"));
     expect(result.success).toBe(false);
@@ -650,7 +649,7 @@ describe("#7354 Str — the census on a typed string program", () => {
     ({ ...setup, resources: { ...setup.resources, declarations: setup.resources.declarations.map(alter) } }) as never;
 
   it("presents the unaltered program", async () => {
-    expect(((await present(program, "entry.ts")).main as (k: number) => number)(1)).toBe(3);
+    expect(((await present(program, "entry.ts")).main as () => number)()).toBe(3);
   });
 
   // Each string provider joins the executable occurrences that demand it, both ways and with multiplicity.
@@ -909,6 +908,6 @@ describe("#7354 Str — the census on a typed string program", () => {
         ...setup,
         resources: { ...setup.resources, reservationSteps: [...setup.resources.reservationSteps].reverse() },
       }) as never;
-    expect(((await present(program, "entry.ts")).main as (k: number) => number)(1)).toBe(3);
+    expect(((await present(program, "entry.ts")).main as () => number)()).toBe(3);
   });
 });

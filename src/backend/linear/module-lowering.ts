@@ -29,7 +29,7 @@ import { constant, StaticImage } from "./static-image.js";
 import { TypeTests } from "./type-tests.js";
 
 /** What the module begins with. */
-export interface LinearStart {
+interface LinearStart {
   /** Runs its top-level code now (#9024). */
   readonly start?: StartModule;
   /** See {@link StaticImage}. */

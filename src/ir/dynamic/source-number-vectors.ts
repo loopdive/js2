@@ -161,7 +161,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     isInitializedLocal,
     otherWrites,
     findsElement: (read) => (groupOf(read.expression) === undefined ? buffers.hasElement(read) : findsElement(read)),
-    holdsNaN: (array) => buffers.holdsNaN(array),
+    mayHoldNonFinite: (array) => buffers.mayHoldNonFinite(array),
   });
   const elements = vectorElements({ oracle, groupOf, bodyOf, solved, mayBeMissing });
   const { namesElement, findsElement, hasElement, isGapless, roomOf } = elements;

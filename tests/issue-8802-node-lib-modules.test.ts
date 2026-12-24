@@ -9,7 +9,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import vm from "node:vm";
-import { afterEach, describe, expect, it } from "vitest";
+import { types as nodeTypes } from "node:util";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gapKind } from "../scripts/ir-census/gap-kind.mjs";
 import { commonJsProgram, type RequireTarget } from "../scripts/node-lib/commonjs.mts";
 import { libraryFacts, NodeLibrary } from "../scripts/node-lib/lib-source.mts";
@@ -197,7 +198,7 @@ describe("#8802 Node's modules behind js2's loader", () => {
   it.each([
     ["a module outside the program", "() => require('internal/lazy')", "the module 'internal/lazy'"],
     ["a binding js2 lacks", "() => internalBinding('nope')", "internalBinding('nope')"],
-    ["a function of a binding", "internalBinding('util').getProxyDetails", "internalBinding('util').getProxyDetails"],
+    ["a function of a binding", "internalBinding('util').getCallSites", "internalBinding('util').getCallSites"],
     ["a value of a binding", "() => internalBinding('constants').zlib", "internalBinding('constants').zlib"],
     ["a value of process", "() => process.version", "process.version"],
     ["an assignment to process", "() => { process.exitCode = 1; }", "process.exitCode"],
@@ -209,6 +210,31 @@ describe("#8802 Node's modules behind js2's loader", () => {
     expect(gaps).toEqual([]);
     expect(() => ask()).toThrow(`js2 does not provide ${name}`);
     expect(gaps).toEqual([name]);
+  });
+
+  it("puts js2's own file in the place of one that needs more than there is", () => {
+    const files = {
+      a: `const { isURL } = require("internal/url"); module.exports = [isURL({}), isURL({ href: "h", protocol: "p" })];`,
+      b: `module.exports = require("internal/url").URL;`,
+      "internal/url": `internalBinding("nope"); require("nowhere");`,
+    };
+    expect(missingParts(library(files), "a")).toEqual([]);
+    expect(load(files, "a").require("a")).toEqual([false, true]);
+    const { gaps, require } = load(files, "b");
+    expect(() => require("b")).toThrow("js2 does not provide internal/url.URL");
+    expect(gaps).toEqual(["internal/url.URL"]);
+  });
+
+  it("holds what a module of the program loads at its first use, and starts `debuglog` as Node does", () => {
+    const files = {
+      "a/strict": `module.exports = require("util").equal();`,
+      util: `exports.equal = () => require("internal/util/comparisons").equal;`,
+      "internal/util/comparisons": `exports.equal = require("internal/util/debuglog").enabled();`,
+      "internal/util/debuglog": `let on; exports.initializeDebugEnv = (v) => { on = v; }; exports.enabled = () => String(on);`,
+    };
+    expect(load(files, "a/strict").require("a/strict")).toBe("undefined");
+    const { "internal/util/comparisons": _comparisons, ...without } = files;
+    expect(missingParts(library(without), "a/strict")).toEqual(["internal/util/comparisons"]);
   });
 
   it("does not build a module that would read an undefined member or option", () => {
@@ -225,6 +251,44 @@ describe("#8802 Node's modules behind js2's loader", () => {
 
 describe("#8802 js2's bindings", () => {
   const binding = (name: string) => load({ a: `module.exports = internalBinding('${name}');` }, "a").require("a");
+
+  // js2's own two functions, as Node can answer them.
+  const { isPromise, isProxy } = nodeTypes;
+  beforeEach(() => {
+    vi.stubGlobal("__js2wasm_has_slot", (value: unknown, slot: string) =>
+      slot === "promise" ? isPromise(value) : slot === "proxy" && isProxy(value),
+    );
+    vi.stubGlobal("__js2wasm_slot", (value: { slots?: Record<string, unknown> }, slot: string) => value.slots?.[slot]);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("tells the kind of a function, a namespace object and a promise", async () => {
+    const types = binding("types");
+    // Vitest hands a test a copy of a namespace object.
+    const importModuleDynamically = vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER;
+    const namespace = await vm.runInThisContext("import('node:path')", { importModuleDynamically });
+    const functions = [() => 0, async () => 0, function* () {}, async function* () {}, (async () => 0).bind(null)];
+    expect(functions.map(types.isAsyncFunction)).toEqual([false, true, false, true, false]);
+    expect(functions.map(types.isGeneratorFunction)).toEqual([false, false, true, true, false]);
+    const objects = [namespace, { __proto__: null }, {}, 1];
+    expect(objects.map(types.isModuleNamespaceObject)).toEqual([true, false, false, false]);
+    expect([Promise.resolve(), Object.create(Promise.prototype)].map(types.isPromise)).toEqual([true, false]);
+  });
+
+  it("gives the details of proxies and promises as Node's C++ does", () => {
+    const { getProxyDetails, getPromiseDetails } = binding("util");
+    // The slots of the stubbed `__js2wasm_slot` come through the proxy from its target.
+    const proxy = (slots: object) => new Proxy({ slots }, {});
+    expect(getProxyDetails({}, true)).toBe(undefined);
+    expect(getProxyDetails(proxy({ proxyTarget: "t", proxyHandler: "h" }))).toEqual(["t", "h"]);
+    expect(getProxyDetails(proxy({ proxyTarget: "t", proxyHandler: "h" }), false)).toBe("t");
+    expect(getProxyDetails(proxy({ proxyTarget: "t" }), true)).toEqual([null, null]);
+    expect(getProxyDetails(proxy({ proxyTarget: "t" }), false)).toBe(null);
+    const promise = (slots: object) => Object.assign(Promise.resolve(), { slots });
+    expect(getPromiseDetails(1)).toBe(undefined);
+    expect(getPromiseDetails(promise({ promiseState: 0, promiseResult: "r" }))).toEqual([0]);
+    expect(getPromiseDetails(promise({ promiseState: 2, promiseResult: "r" }))).toEqual([2, "r"]);
+  });
 
   it("tells objects by their internal slots", () => {
     const types = binding("types");

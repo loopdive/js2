@@ -43,6 +43,9 @@ and call host APIs from the compiled code, stay on 0.71.0 or use the branch
   programs, its modules are larger, and typed arrays and recursive number
   functions run 8 to 9 times slower than on the default path.
   [`docs/cli.md`](docs/cli.md) lists what it does not do yet.
+- **Code that path cannot compile throws a clear error** with the reason and the
+  place in your source when it is reached, and the compile lists it as a warning.
+  [`docs/cli.md`](docs/cli.md) names the cases where the message does not arrive.
 
 ### Fixed: wrong results
 
@@ -55,7 +58,9 @@ and call host APIs from the compiled code, stay on 0.71.0 or use the branch
 - `Math.pow`, `**`, `Math.sin`, `Math.cos` and `Math.tan` follow V8's algorithms.
 - An optional number that is missing is `undefined` with `-O2` and `-O3` too. In
   some programs it became `NaN`.
-- Parsed JSON read through an `interface` has its values. Arrays of objects
+- Parsed JSON read through an `interface` answers as in JavaScript, also where the
+  type is wrong: a missing member is `undefined`, `null` stays `null`, and
+  `JSON.stringify` keeps members that the type does not name. Arrays of objects
   trapped, and optional numbers were `NaN`.
 - `Object.keys`, `for…in` and spread see the properties of an object that is typed
   with an `interface` and passed on as `any`.
@@ -120,11 +125,11 @@ full run of 2026-12-24 at `cbb0964c`
   module that the package does not contain. Such a module does not instantiate
   with `{}`.
 - `Intl` is limited to `Intl.ListFormat`.
-- **Timers do not work.** With `standalone`, `setTimeout` needs a host import. With
+- **Timers do not work on the default path.** With `standalone`, `setTimeout` needs a host import. With
   `wasi`, a program that waits for `new Promise((r) => setTimeout(r, ms))` ends
   without an error and without the rest of its output
   ([issue 8917](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8917-wasi-timer-with-promise-resolver)).
-  With `ir: true`, `setTimeout` is not defined.
+  With `ir: true`, timers run in the right order, but no real time passes.
 - With `--target wasi` a module is a program: its exports do not take or return
   strings, arrays or objects.
 - `--target linear` supports a small part of the language on the default path. With

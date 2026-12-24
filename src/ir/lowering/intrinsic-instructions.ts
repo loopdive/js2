@@ -50,7 +50,14 @@ function emitPreparedIntrinsic<S>(
     emitComposite(instr.provider.operation, out);
     return;
   }
-  emitter.emitCall(resolver.resolveFunc(instr.provider.target), out);
+  const handle = resolver.resolveFunc(instr.provider.target);
+  if (instr.id === "js.value.to_boolean" && resolver.truthProfileUnit !== undefined && Array.isArray(out))
+    (out as LoweredInstr[]).push({
+      op: "call",
+      funcIdx: handle,
+      truthProfile: { unitId: resolver.truthProfileUnit, value: instr.args[0]! },
+    });
+  else emitter.emitCall(handle, out);
 }
 
 export function emitIntrinsicInstr<S>(

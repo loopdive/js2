@@ -9,7 +9,7 @@ import type { Loop, NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/mod
 import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
 import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
 import type { AllocatingCode } from "./allocating-code.js";
-import { isNeverNull } from "./declared-types.js";
+import { withNull } from "./declared-types.js";
 import { call, get, I32, i64, op, set, when } from "./emit.js";
 import { liveAtLoops } from "./live-variables.js";
 import { LocalFacts, outcomeOf, type State } from "./local-facts.js";
@@ -69,7 +69,7 @@ export function lowerFunction(module: FunctionModule, fn: NeutralBody): { locals
 class FunctionLowering implements FunctionLocals {
   readonly #module: FunctionModule;
   readonly #fn: NeutralBody;
-  /** The declared type of every parameter and local. */
+  /** The declared type of every parameter and local. A local starts as null: that it no longer is, only a fact says. */
   readonly #locals: ValType[];
   readonly #scratches = new Map<string, number>();
   readonly facts = new LocalFacts();
@@ -79,11 +79,9 @@ class FunctionLowering implements FunctionLocals {
   #live: ReturnType<typeof liveAtLoops> | undefined;
 
   constructor(module: FunctionModule, fn: NeutralBody) {
-    if (fn.locals.some(({ type }) => isNeverNull(type)))
-      throw new Error("linear backend: a variable starts as null, which its type excludes");
     this.#module = module;
     this.#fn = fn;
-    this.#locals = [...fn.signature.params, ...fn.locals.map((local) => local.type)];
+    this.#locals = [...fn.signature.params, ...fn.locals.map((local) => withNull(local.type))];
     this.#labels = [{ types: fn.signature.results, states: [] }];
     this.#objects = new ObjectLowering(module, this);
   }
@@ -345,6 +343,19 @@ class FunctionLowering implements FunctionLocals {
         const left = types.length ? [] : this.#leave(instr.depth);
         stack.emit(left.length ? [when([...left, { op: "br", depth: instr.depth + 1 }])] : [instr]);
         return true;
+      }
+      case "br_on_non_null": {
+        // The branch takes the reference along; behind it nothing is left of the null.
+        const held = this.#locals.push(withNull(this.#label(instr.depth).types.at(-1)!)) - 1;
+        const steps: NeutralInstr[] = [
+          { op: "local.tee", index: held },
+          { op: "local.get", index: held },
+          { op: "object.is_null" },
+          { op: "i32.eqz" },
+          { op: "br_if", depth: instr.depth },
+          { op: "drop" },
+        ];
+        return steps.every((step) => this.#instruction(step, stack));
       }
       case "br":
         this.#popAll(stack, this.#label(instr.depth).types);

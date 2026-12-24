@@ -32,6 +32,7 @@ import { ensureSpecExternrefToStringProvider } from "./coercion-engine.js";
 import {
   buildDecimalPowerArrayType,
   buildDecimalPowerArrayInitializer,
+  scaleByPowerTable,
 } from "../runtime/wasmgc/values/decimal-scale-bodies.js";
 import {
   buildStringToNumberPrelude,
@@ -205,6 +206,9 @@ export function emitNativeParseNumber(ctx: CodegenContext, which: Set<string>): 
 
 registerEmitNativeParseNumber(emitNativeParseNumber);
 
+const powerTableScale = (ctx: CodegenContext) =>
+  scaleByPowerTable({ globalIndex: ensurePow10TableGlobal(ctx), arrayTypeIndex: ctx.pow10ArrTypeIdx as number });
+
 /**
  * Native `Number(string)` — ECMA-262 §7.1.4.1 StringToNumber. Signature
  * `(externref) -> f64`. Differs from `parseFloat` (§19.2.4) in three ways:
@@ -227,12 +231,7 @@ function emitStrToNumber(ctx: CodegenContext, flattenIdx: number): void {
   const layout = nativeStringLayoutOf(ctx);
   const body: Instr[] = [
     ...neutralToGc(buildStringToNumberPrelude(layout, flattenIdx)),
-    ...neutralToGc(
-      buildStringToNumberResult({
-        globalIndex: ensurePow10TableGlobal(ctx),
-        arrayTypeIndex: ctx.pow10ArrTypeIdx as number,
-      }),
-    ),
+    ...neutralToGc(buildStringToNumberResult(powerTableScale(ctx))),
   ];
   pushDefinedFunc(ctx, funcIdx, {
     name: "__str_to_number",
@@ -256,7 +255,7 @@ function emitParseFloat(ctx: CodegenContext, flattenIdx: number, strTypeIdx: num
     nativeStrTypeIdx: strTypeIdx,
     nativeStrDataTypeIdx: strDataTypeIdx,
     flatString: (argLocal) => gcFragment(externToFlat(ctx, flattenIdx, argLocal)),
-    powerResources: { globalIndex: ensurePow10TableGlobal(ctx), arrayTypeIndex: ctx.pow10ArrTypeIdx as number },
+    scale: powerTableScale(ctx),
   });
   pushDefinedFunc(ctx, funcIdx, {
     name: "parseFloat",
