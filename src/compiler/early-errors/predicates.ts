@@ -5,8 +5,12 @@
 // is individually unit-testable. None of these mutate shared state — they are
 // pure functions of the AST.
 import { ts, forEachChild } from "../../ts-api.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
 import { isResourceDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+
+/** Text that holds a LineTerminator (§12.3). */
+export const LINE_TERMINATOR = /[\n\r\u2028\u2029]/;
 
 export const STRICT_RESERVED_WORDS = new Set([
   "implements",
@@ -51,10 +55,24 @@ export function findInnermostNodeAtPosition(node: ts.Node, position: number): ts
  */
 // Strictness of a node is a pure function of its ancestor chain, and the
 // per-node walk was ~20% of detectEarlyErrors CPU (#4431) — four checks call
-// this on every Identifier/literal. Memoize per node: walk up only until a
-// cached ancestor or a terminal (SourceFile/class/strict function), then
-// backfill the whole visited chain, so repeated queries are O(1) amortized.
+// this on every Identifier/literal. Memoize: walk up only until a cached
+// ancestor or a terminal (SourceFile/class/strict function), then store the
+// answer along the visited chain (`rememberChain`), so a repeated query is O(1).
 const strictModeCache = new WeakMap<ts.Node, boolean>();
+
+/** A walk ends after about this many steps below a stored answer. */
+const REMEMBERED_STRIDE = 8;
+
+/**
+ * Stores the answer of a walk up `chain` for some of its ancestors: every few levels, never for the node asked about,
+ * and for a source or function, whose own test reads its directives. (#8981) V8 hashes the keys of a `WeakMap` to 21
+ * bits: with an entry per node of a large source, two million and more, each `set` probes most of the table.
+ */
+function rememberChain(cache: WeakMap<ts.Node, boolean>, chain: readonly ts.Node[], answer: boolean): void {
+  for (let i = chain.length - REMEMBERED_STRIDE; i > 0; i -= REMEMBERED_STRIDE) cache.set(chain[i]!, answer);
+  const top = chain.at(-1);
+  if (top && (ts.isSourceFile(top) || isFunctionScopeBoundary(top))) cache.set(top, answer);
+}
 
 /**
  * (#6491 round 2) Source files the caller has told us are MODULE goal.
@@ -141,19 +159,8 @@ export function isStrictMode(node: ts.Node): boolean {
       break;
     }
     if (
-      (ts.isFunctionDeclaration(current) ||
-        ts.isFunctionExpression(current) ||
-        ts.isArrowFunction(current) ||
-        ts.isMethodDeclaration(current) ||
-        // (#6491 r2) An accessor has a FunctionBody like any other method, so
-        // its own `"use strict"` prologue makes its body strict code (§11.2.2,
-        // ContainsUseStrict of a FunctionBody). Omitting the two accessor kinds
-        // meant `({ get x() { "use strict"; public = 42; } })` was analysed as
-        // sloppy and every strict rule inside an accessor was unreachable
-        // (`expressions/object/{getter,setter}-body-strict-inside.js`).
-        ts.isGetAccessorDeclaration(current) ||
-        ts.isSetAccessorDeclaration(current) ||
-        ts.isConstructorDeclaration(current)) &&
+      // (#6491 r2) An accessor's own `"use strict"` prologue counts as any other function's (§11.2.2, ContainsUseStrict).
+      isFunctionScopeBoundary(current) &&
       current.body &&
       ts.isBlock(current.body) &&
       hasUseStrictDirective(current.body.statements)
@@ -165,7 +172,7 @@ export function isStrictMode(node: ts.Node): boolean {
     current = current.parent;
   }
   const final = result ?? false;
-  for (const n of chain) strictModeCache.set(n, final);
+  rememberChain(strictModeCache, chain, final);
   return final;
 }
 
@@ -307,12 +314,22 @@ export function isUsingDeclarationStatement(node: ts.Node): node is ts.VariableS
 // They are memoized with the strictModeCache pattern from #4431, with one
 // difference: the walk starts at `node.parent`, so the cache is keyed by the
 // ANCESTOR the walk starts from and holds "the answer for a walk beginning at
-// this node (inclusive)". The terminal node is part of the backfilled chain —
-// its own answer is the terminal value — while the queried node itself is not
-// a key, since its answer is the value stored for its parent.
+// this node (inclusive)". The queried node itself is not
+// part of the walk, since its answer is the value of its parent.
 const insideClassStaticBlockCache = new WeakMap<ts.Node, boolean>();
 const insideAsyncFunctionCache = new WeakMap<ts.Node, boolean>();
 const insideGeneratorFunctionCache = new WeakMap<ts.Node, boolean>();
+
+/**
+ * (#9062) `node`, or the outermost class or object element whose computed name evaluates it: the name is code of what
+ * holds the element, not of the element's function (§15.4), so an enclosing function is looked for from here.
+ */
+export function outsideElementNames(node: ts.Node): ts.Node {
+  let site = node;
+  for (let current = node.parent; current && !isFunctionScopeBoundary(current); current = current.parent)
+    if (ts.isComputedPropertyName(current)) site = current = current.parent;
+  return site;
+}
 
 /** Check if a node is inside a class static initializer block. */
 export function isInsideClassStaticBlock(node: ts.Node): boolean {
@@ -333,38 +350,22 @@ export function isInsideClassStaticBlock(node: ts.Node): boolean {
     // ALL function boundaries stop the search, including arrow functions.
     // ES spec: ContainsAwait returns false for ArrowFunction, meaning
     // `await` as an identifier inside an arrow within a static block is valid.
-    if (
-      ts.isFunctionDeclaration(current) ||
-      ts.isFunctionExpression(current) ||
-      ts.isArrowFunction(current) ||
-      ts.isMethodDeclaration(current) ||
-      ts.isConstructorDeclaration(current) ||
-      ts.isGetAccessorDeclaration(current) ||
-      ts.isSetAccessorDeclaration(current)
-    ) {
+    if (isFunctionScopeBoundary(current)) {
       result = false;
       break;
     }
     current = current.parent;
   }
   const final = result ?? false;
-  for (const n of chain) insideClassStaticBlockCache.set(n, final);
+  rememberChain(insideClassStaticBlockCache, chain, final);
   return final;
 }
 
-/** Check if a node is inside any function (for return statement validation). */
+/** Check if a node is inside any function, async or not. */
 export function isInsideFunction(node: ts.Node): boolean {
   let current: ts.Node | undefined = node.parent;
   while (current) {
-    if (
-      ts.isFunctionDeclaration(current) ||
-      ts.isFunctionExpression(current) ||
-      ts.isArrowFunction(current) ||
-      ts.isMethodDeclaration(current) ||
-      ts.isConstructorDeclaration(current) ||
-      ts.isGetAccessorDeclaration(current) ||
-      ts.isSetAccessorDeclaration(current)
-    ) {
+    if (isFunctionScopeBoundary(current)) {
       return true;
     }
     current = current.parent;
@@ -425,33 +426,10 @@ export function hasNewTargetEnvironment(node: ts.Node): boolean {
 }
 
 /**
- * Check if a node is inside any function (sync or async, including arrow, method, etc.)
- * Used to detect AwaitExpression in non-async function (a SyntaxError in module context).
- */
-export function isInsideAnyFunction(node: ts.Node): boolean {
-  let current: ts.Node | undefined = node.parent;
-  while (current) {
-    if (
-      ts.isFunctionDeclaration(current) ||
-      ts.isFunctionExpression(current) ||
-      ts.isArrowFunction(current) ||
-      ts.isMethodDeclaration(current) ||
-      ts.isConstructorDeclaration(current) ||
-      ts.isGetAccessorDeclaration(current) ||
-      ts.isSetAccessorDeclaration(current)
-    ) {
-      return true;
-    }
-    current = current.parent;
-  }
-  return false;
-}
-
-/**
  * Returns true if the node is inside a function that is itself inside another function
  * (i.e., the function depth is >= 2 from SourceFile).
  *
- * Used instead of isInsideAnyFunction for the await-in-non-async-function check because
+ * Used instead of isInsideFunction for the await-in-non-async-function check because
  * the test262 runner wraps all module code in `export function test() { ... }`.
  * Top-level-await tests have `await` directly inside test() (depth 1) — these should
  * not be flagged. Negative tests like `function fn() { await 0; }` have `await` inside
@@ -461,15 +439,7 @@ export function isInsideNestedFunction(node: ts.Node): boolean {
   let current: ts.Node | undefined = node.parent;
   let depth = 0;
   while (current) {
-    if (
-      ts.isFunctionDeclaration(current) ||
-      ts.isFunctionExpression(current) ||
-      ts.isArrowFunction(current) ||
-      ts.isMethodDeclaration(current) ||
-      ts.isConstructorDeclaration(current) ||
-      ts.isGetAccessorDeclaration(current) ||
-      ts.isSetAccessorDeclaration(current)
-    ) {
+    if (isFunctionScopeBoundary(current)) {
       depth++;
       if (depth >= 2) return true;
     }
@@ -824,7 +794,7 @@ export function isInsideAsyncFunction(node: ts.Node): boolean {
     current = current.parent;
   }
   const final = result ?? false;
-  for (const n of chain) insideAsyncFunctionCache.set(n, final);
+  rememberChain(insideAsyncFunctionCache, chain, final);
   return final;
 }
 
@@ -862,7 +832,7 @@ export function isInsideGeneratorFunction(node: ts.Node): boolean {
     current = current.parent;
   }
   const final = result ?? false;
-  for (const n of chain) insideGeneratorFunctionCache.set(n, final);
+  rememberChain(insideGeneratorFunctionCache, chain, final);
   return final;
 }
 

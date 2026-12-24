@@ -6,7 +6,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { IrInstr, IrValueId } from "../src/ir/nodes.js";
 import { legalizeFreshOrdinaryRecordWrites } from "../src/ir/program/dynamic-fresh-ordinary-record.js";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -59,12 +59,13 @@ try { new T(); } catch (e) { log.push(e.constructor.name); }
 var out = log.join();`,
   ],
   [
-    "a frozen object and a Proxy take a private field, without a trap",
+    "a Proxy takes a private field without a trap, and a frozen object keeps and writes its own",
     `var traps = 0, r = [];
 class B { constructor(o) { return o; } }
 class C extends B { #x = 2; static g(o) { return o.#x; } static s(o) { o.#x = 5; return o.#x; } }
-var frozen = Object.freeze({});
+var frozen = {};
 new C(frozen);
+Object.freeze(frozen);
 r.push(C.g(frozen), C.s(frozen));
 var p = new Proxy({}, new Proxy({}, { get() { traps += 1; } }));
 new C(p);
@@ -202,11 +203,6 @@ f(3).then((v) => print(v));
 print("sync");`),
   600_000,
 );
-
-it("refuses a private name in a field's computed key at select", async () => {
-  const source = "class C { static #m = 1; static [#m in {}] = 1; }";
-  expect(await refusal(source, runnerOptions())).toContain("has a private name in a computed key");
-});
 
 it("legalizes a run longer than an argument list may be, as thousands of fields make", () => {
   const lowered: IrInstr[] = new Array(300_000).fill({ kind: "const" });

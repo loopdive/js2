@@ -153,9 +153,23 @@ export function integerIndexOf(name: string): number | undefined {
   return Number.isSafeInteger(index) && index >= 0 && String(index) === name ? index : undefined;
 }
 
+/** Whether `condition` holds and `object` is an ordinary object: the value and what computes it. */
+function andOrdinary(
+  b: Pick<MemberAccessBuilders, "fresh">,
+  condition: IrValueId,
+  object: IrValueId,
+): [IrValueId, IrInstr[]] {
+  const [ordinary, both] = [b.fresh(), b.fresh()];
+  return [
+    both,
+    [realmCall("js.object.is-ordinary-carrier", [object], ordinary), booleanOf("i32.and", condition, ordinary, both)],
+  ];
+}
+
 /**
  * `element` of the once-evaluated `key` where it holds an integer index, else `other`: a Number that is none (1.5, -1,
- * 2^53) is a key by its text, like any other value.
+ * 2^53) is a key by its text, like any other value. (#8954) With `object`, `element` where that is an ordinary object
+ * besides. One branch asks both, so `other` is written once.
  */
 export function whereIndex(
   b: Pick<MemberAccessBuilders, "answeringProxies" | "branch" | "fresh" | "intrinsic" | "kindsOf">,
@@ -165,9 +179,11 @@ export function whereIndex(
   other: Arm,
   result: IrValueId,
   resultType: IrType,
+  object?: IrValueId,
 ): IrInstr[] {
   if (!b.kindsOf(key).includes("number")) return other(result);
   const [number, magnitude, limit, bounded, whole, isIndex] = Array.from({ length: 6 }, b.fresh);
+  const [holds, ofObject] = object === undefined ? [isIndex, []] : andOrdinary(b, isIndex, object);
   // One comparison: |key|, at most 2^53 - 1 and without its fraction, equals the key only where that is an index.
   return [
     ...b.answeringProxies.splitKinds(
@@ -184,6 +200,7 @@ export function whereIndex(
     b.intrinsic(instr, "math.min", [magnitude, limit], bounded),
     { kind: "unary", op: "f64.trunc", rand: bounded, result: whole, resultType: F64 },
     booleanOf("f64.eq", whole, number, isIndex),
-    b.branch(isIndex, element(number), other, result, resultType),
+    ...ofObject,
+    b.branch(holds, element(number), other, result, resultType),
   ];
 }

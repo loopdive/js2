@@ -1,0 +1,44 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#8213) The global functions (`parseInt`, `eval`, …) as values: properties the realm seeds on its global object. */
+import { exactGlobalEvalCall } from "../../eval-call-shape.js";
+import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalog.js";
+import { isNonReferenceName, outermostParenthesized } from "../../shared/binding-writes.js";
+import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
+import { ts } from "../../ts-api.js";
+import { mayWriteGlobalKey } from "./builtin-global-binding.js";
+
+/**
+ * A candidate global function value. Direct calls, including parenthesized eval, and an exact `(0, eval)(source)` have
+ * their own lowering (#8042): read as a value, a call the literal path does not serve would trap instead of refusing.
+ */
+export function isGlobalFunctionValueSite(expr: ts.Identifier): boolean {
+  if (!GLOBAL_FUNCTION_IDS.has(expr.text)) return false;
+  const site = outermostParenthesized(expr);
+  if (ts.isCallExpression(site.parent) && site.parent.expression === site) return false;
+  const call = ts.isBinaryExpression(site.parent) ? outermostParenthesized(site.parent).parent : undefined;
+  return !call || !ts.isCallExpression(call) || exactGlobalEvalCall(call)?.evalIdentifier !== expr;
+}
+
+/**
+ * The global functions the realm must not seed, so that an access of their key aborts by name: a source declares the
+ * name at its top level, whose value the property does not hold, or a direct call of it keeps the built-in's own plan
+ * although code may write or delete the property. A direct call of `eval` checks that at its own site
+ * (`eval/literal-dynamic-code.ts`).
+ */
+export function unseededGlobalFunctions(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  closedSites: ReadonlySet<ts.Node>,
+): readonly string[] {
+  const called = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) && GLOBAL_FUNCTION_IDS.has(node.text) && node.text !== "eval")
+      if (!isNonReferenceName(node) && !isGlobalFunctionValueSite(node)) called.add(node.text);
+    ts.forEachChild(node, visit);
+  };
+  sourceFiles.forEach(visit);
+  const declared = new Set(sourceFiles.flatMap((file) => scriptGlobalDeclarations(file).names));
+  return [...GLOBAL_FUNCTION_IDS.keys()].filter(
+    (name) => declared.has(name) || (called.has(name) && mayWriteGlobalKey(checker, sourceFiles, name, closedSites)),
+  );
+}

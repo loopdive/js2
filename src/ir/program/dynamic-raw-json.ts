@@ -3,6 +3,7 @@
  * (#8360) JSON.rawJSON in the dynamic-value legalization: a frozen object that holds the text of one JSON primitive,
  * which JSON.stringify writes as it is (`dynamic-json-stringify.ts`).
  */
+import { JSON_RESULT } from "../../shared/contracts/json-parse-record.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -36,12 +37,7 @@ function refusedByItsEnds(b: ObjectStaticBuilders, text: IrValueId, string: IrVa
 /** JSON.rawJSON(text). The empty string has no code unit to refuse: the parser throws its SyntaxError. */
 export function rawJson(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
   const value = operand(b, instr, args[0]);
-  const [text, string, parsed, reviver] = Array.from({ length: 4 }, b.fresh) as [
-    IrValueId,
-    IrValueId,
-    IrValueId,
-    IrValueId,
-  ];
+  const [text, string, parsed] = [b.fresh(), b.fresh(), b.fresh()];
   const instrs: IrInstr[] = [...value.instrs, ...b.stringOf(instr, value.value, text), carried(text, string)];
   const refused = refusedByItsEnds(b, text, string, instrs);
   return [
@@ -50,8 +46,7 @@ export function rawJson(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, r
       refused,
       (r) => syntaxErrorAnswer(b, instr, "Invalid value for JSON.rawJSON", r),
       (r) => [
-        { kind: "const", value: { kind: "null", ty: CARRIER }, result: reviver, resultType: CARRIER },
-        realmCall("js.object.json-parse", [string, reviver], parsed),
+        ...b.selectorCall("js.object.json-parse", [string], JSON_RESULT.value, parsed),
         realmCall("js.object.create-raw-json", [string], r),
       ],
       result,

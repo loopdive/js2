@@ -21,11 +21,12 @@ import {
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
-// Minimal IrInstr stand-ins: the checker reads only `.kind` and `.result`;
+// Minimal IrInstr stand-ins: the checker reads `.kind`, `.result` and the target of a call;
 // operand structure is injected via `usesOf`.
 const vid = (n: number): IrValueId => n as unknown as IrValueId;
+const target = { binding: { kind: "support", bindingId: "ir-binding:v1:global:g" } };
 const instr = (kind: string, result: number | null): IrInstr =>
-  ({ kind, result: result === null ? null : vid(result) }) as unknown as IrInstr;
+  ({ kind, result: result === null ? null : vid(result), target }) as unknown as IrInstr;
 
 describe("#2134 — emission-schedule verifier", () => {
   // Program order: v1 = class.get; class.set; use(v1).
@@ -93,10 +94,7 @@ describe("#2134 — emission-schedule verifier", () => {
 describe("#2134 — cross-table drift tripwire (scheduler table vs DCE facet)", () => {
   // Every kind the DCE facet pins as side-effecting must be non-pure in the
   // scheduler classification — otherwise the scheduler may reorder an op DCE
-  // considers observable. `extern.regex` is the ONE documented divergence
-  // (DCE-kept because RegExp_new may throw; scheduler-pure as a fresh
-  // allocation) — asserted explicitly so resolving it (#2134 slice 3) updates
-  // this test rather than silently changing behavior.
+  // considers observable.
   const representative: readonly string[] = [
     "call",
     "global.set",
@@ -122,24 +120,24 @@ describe("#2134 — cross-table drift tripwire (scheduler table vs DCE facet)", 
 
   it("isSideEffecting ⇒ not scheduler-pure (representative kinds)", () => {
     for (const kind of representative) {
-      const i =
-        kind === "slot.write" ? ({ kind, result: null, slotIndex: 0 } as unknown as IrInstr) : instr(kind, null);
+      const i = { ...instr(kind, null), slotIndex: 0 } as IrInstr;
       expect(isSideEffecting(i), `${kind} should be side-effecting`).toBe(true);
       expect(effectsArePure(effectsOf(i)), `${kind} must not be scheduler-pure`).toBe(false);
     }
   });
 
-  it("documents the extern.regex divergence (DCE-kept, scheduler-pure)", () => {
+  it("keeps extern.regex in both, which throws for a bad pattern (#9052)", () => {
     const i = instr("extern.regex", 1);
-    expect(isSideEffecting(i)).toBe(true); // may throw → DCE keeps it
-    expect(effectsArePure(effectsOf(i))).toBe(true); // scheduler treats as fresh allocation
+    expect(isSideEffecting(i)).toBe(true);
+    expect(effectsArePure(effectsOf(i))).toBe(false);
   });
 
-  it("control facet: throw/await/async.* are control effects and full barriers", () => {
-    for (const kind of ["throw", "await", "async.return", "async.throw"]) {
+  it("control facet: nothing that touches memory crosses a throw, a jump or a suspension", () => {
+    for (const kind of ["throw", "br.label", "await", "async.return", "async.throw"]) {
       const fx = effectsOf(instr(kind, null));
       expect(fx.control, `${kind}.control`).toBe(true);
-      expect(fx.readsHeap && fx.writesHeap, `${kind} full barrier`).toBe(true);
+      for (const other of ["class.get", "class.set", "call", "throw"])
+        expect(effectsConflict(fx, effectsOf(instr(other, null))), `${kind} and ${other}`).toBe(true);
     }
   });
 
