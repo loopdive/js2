@@ -4750,9 +4750,9 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     moduleBinding || sharedStorageOf(d, cx) || !cx.mutatedLets.has(name)
       ? undefined
       : cx.resolver?.sealedSites?.localStorage(d);
-  const widenDynamic =
-    moduleBinding?.type.kind === "dynamic" ||
-    (!content && widensLocalToDynamic(d, cx.resolver, cx.dynamicStringLocals));
+  const widenDynamic = moduleBinding
+    ? moduleBinding.type.kind === "dynamic"
+    : !content && widensLocalToDynamic(d, cx.resolver, cx.dynamicStringLocals);
   const promoteI32Slot =
     annotated === undefined &&
     inferredEmptyArrayHint === undefined &&
