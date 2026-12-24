@@ -47,7 +47,6 @@ import { type IdentifierRead, realmIntrinsicRead } from "../bindings/identifier-
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
-import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
 import { realmHoldsStatic } from "../program/builtin-prototype-keys.js";
 import {
   createsFunctionObjects,
@@ -55,6 +54,7 @@ import {
   onPreparedDynamicLane,
   type LaneResolver,
 } from "./prepared-lane.js";
+import { privateEntry } from "./private-entries.js";
 import { spreadArgumentList, spreadArguments } from "./spread-arguments.js";
 
 export { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane, type LaneResolver };
@@ -647,7 +647,15 @@ export function lowerPreparedValueCallee(
   // (#7354 G1) A built-in the realm holds as a value (`TypeError(m)`) is called through it.
   if (ts.isIdentifier(callee) && realmIntrinsicRead(callee, lane) !== undefined)
     return lowerBindingCall(expr, undefined, host());
-  if (ts.isIdentifier(callee) && callsHostDetachEntry(callee, lane)) return lowerHostDetachCall(expr, host());
+  const entry = ts.isIdentifier(callee)
+    ? privateEntry(callee, (name) => lane?.unboundGlobalName?.(name) !== undefined)
+    : undefined;
+  if (entry) {
+    const cx = host();
+    return entry(expr, cx.builder, (argument) =>
+      dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "host entry argument"),
+    );
+  }
   if (ts.isIdentifier(callee) || ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee))
     return undefined;
   return lowerBindingCall(expr, undefined, host());
@@ -698,26 +706,6 @@ export function lowerRealmIntrinsicRead(id: string, builder: IrFunctionBuilder):
 /** GetValue throws the intrinsic ReferenceError even when the source shadows its name. */
 export function lowerUnresolvableRead(name: string, builder: IrFunctionBuilder): IrValueId {
   return throwRealmError("%ReferenceError%", name + " is not defined", builder);
-}
-
-/**
- * (#8168) Whether `callee` names the Test262 host's private DetachArrayBuffer entry (`DETACH_ARRAY_BUFFER_ENTRY`) and
- * nothing in the program binds it.
- */
-const callsHostDetachEntry = (callee: ts.Identifier, resolver: Parameters<typeof realmIntrinsicRead>[1]): boolean =>
-  callee.text === DETACH_ARRAY_BUFFER_ENTRY && resolver?.unboundGlobalName?.(callee) !== undefined;
-
-/**
- * (#8168) A call of the host's DetachArrayBuffer entry: its argument as a carrier, which the legalization detaches
- * (`dynamic-buffer.ts`); it answers `undefined`.
- */
-function lowerHostDetachCall(expr: ts.CallExpression, cx: FunctionObjectLoweringHost): IrValueId {
-  refuseCallShape(expr, false, "call-resolution-unsupported", "spread argument of the host's detach entry", cx, false);
-  const [buffer = cx.builder.emitDynUndefined()] = expr.arguments.map((argument) =>
-    dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "host entry argument"),
-  );
-  cx.builder.emitCall(irRuntimeFuncRef(DETACH_ARRAY_BUFFER_ENTRY), [buffer], null);
-  return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
 }
 
 /** Throws a fresh error of the realm's intrinsic constructor `id`, whatever the source binds its name to. */

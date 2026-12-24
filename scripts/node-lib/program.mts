@@ -39,6 +39,12 @@ function bindingSource(name: string): string | undefined {
   return existsSync(path) ? readFileSync(path, "utf8") : undefined;
 }
 
+/**
+ * js2's own functions that the bindings ask for the internal slots of a value (`dynamic-internal-slots.ts`), for a run
+ * of the program in Node: no value has one.
+ */
+const NO_SLOTS = { __js2wasm_has_slot: (): boolean => false, __js2wasm_slot: (): undefined => undefined };
+
 const PART_PARAMETERS = "module, absent, absentValues";
 const BINDING_PARAMETERS = `${PART_PARAMETERS}, requireBuiltin`;
 const PROCESS_PARAMETERS = `${PART_PARAMETERS}, cwd`;
@@ -88,9 +94,15 @@ function checkMembers(files: readonly LibraryFile[]): void {
 
 const withoutLoader = (files: readonly LibraryFile[]): LibraryFile[] => files.filter(({ id }) => id !== LOADER_ID);
 
-/** The files that run when the public modules `ids` load; `runtime/loader.js` stands for Node's loader. */
+/** Modules that ordinary calls of a module load at their first use: `util.isDeepStrictEqual`, `assert.deepEqual`. */
+const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
+  ["util", ["internal/util/comparisons"]],
+  ["assert", ["internal/util/comparisons"]],
+]);
+
+/** The files a program with the public modules `ids` holds; `runtime/loader.js` stands for Node's loader. */
 export const libraryFiles = (library: NodeLibrary, ids: readonly string[]): LibraryFile[] =>
-  withoutLoader(library.loadClosure(ids));
+  withoutLoader(library.loadClosure(ids.flatMap((id) => [id, ...(FIRST_USE.get(id) ?? [])])));
 
 /** What loading the module `id` asks for and js2 lacks: modules, and bindings as `internalBinding('x')`. */
 export function missingParts(library: NodeLibrary, id: string): string[] {
@@ -112,6 +124,7 @@ export function libraryText(library: NodeLibrary, ids: readonly string[]): strin
   const primordials = primordialsText(library.primordialsSource(), names);
   if (primordials.unknown.length > 0)
     throw new Error(`no definition for the primordials ${primordials.unknown.join(", ")}`);
+  const [standIns, modules] = [true, false].map((standIn) => files.filter((file) => file.standIn === standIn));
   const bindings = [...new Set(files.flatMap((file) => file.bindings.map(({ name }) => name)))].flatMap((name) => {
     const source = bindingSource(name);
     return source === undefined ? [] : [[name, wrap(BINDING_PARAMETERS, source)] as const];
@@ -125,7 +138,8 @@ primordials,
 cwd,
 process: ${wrap(PROCESS_PARAMETERS, runtimeSource("process"))},
 bindings: ${table(bindings)},
-builtins: ${table(files.map(({ id, text }) => [id, wrapLibraryFile(text)]))},
+standIns: ${table(standIns!.map(({ id, text }) => [id, wrap(PART_PARAMETERS, text)]))},
+builtins: ${table(modules!.map(({ id, text }) => [id, wrapLibraryFile(text)]))},
 }, ${JSON.stringify(library.ids())});
 }`;
 }
@@ -138,7 +152,8 @@ export function provides(library: NodeLibrary, id: string): boolean {
   if (id === "process" || missingParts(library, id).length > 0) return false;
   const text = libraryText(library, [id]);
   try {
-    (runInNewContext(`(${text})`) as (gaps: string[], cwd: string) => (id: string) => unknown)([], "/")(id);
+    const program = runInNewContext(`(${text})`, { ...NO_SLOTS });
+    (program as (gaps: string[], cwd: string) => (id: string) => unknown)([], "/")(id);
     return true;
   } catch {
     return false;
