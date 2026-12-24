@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-const APP = "app";
+/** Everything outside node_modules. */
+export const APP = "app";
 
 /**
  * The folder of the npm package that a file belongs to, or `app`. As the box of a file, it puts each package in a box.

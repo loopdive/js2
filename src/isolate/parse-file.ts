@@ -3,7 +3,7 @@
 
 import type * as TS from "typescript";
 import { ts } from "../ts-api.js";
-import { packageOf } from "./packages.js";
+import { APP, packageOf } from "./packages.js";
 
 export interface ImportedName {
   /** The file it comes from. */
@@ -15,6 +15,8 @@ export interface ImportedName {
 export interface FunctionKind {
   /** The most arguments the function looks at. */
   parameters: number;
+  /** It can look at more, but a call from another box cannot pass more. */
+  isVariadic?: boolean;
 }
 
 /** A name that passes on what another file exports has that file and name. */
@@ -131,7 +133,7 @@ function functionKind(node: TS.SignatureDeclaration): ParsedExport {
   }
   const isVariadic =
     node.parameters.some((parameter) => parameter.dotDotDotToken) || /\barguments\b/.test(node.getText());
-  return { parameters: isVariadic ? MOST_ARGUMENTS : node.parameters.length };
+  return isVariadic ? { parameters: MOST_ARGUMENTS, isVariadic } : { parameters: node.parameters.length };
 }
 
 function expressionKind(node: TS.Expression, names: ReadonlyMap<string, ParsedExport>): ParsedExport {
@@ -146,12 +148,26 @@ export const relativePath = (from: string, to: string): string =>
 function resolveImport(files: Readonly<Record<string, string>>, from: string, specifier: string): string {
   const path = specifier.startsWith(".")
     ? new URL(specifier, `file:///${from}`).pathname.slice(1)
-    : `node_modules/${specifier}`;
-  const found = [path, `${path}.js`, `${path}/index.js`].find((candidate) => candidate in files);
+    : packageFolder(files, from, specifier) + specifier;
+  const found = [path, `${path}.js`, `${path}/index.js`].find((candidate) => Object.hasOwn(files, candidate));
   if (!found) throw new Error(`${from} imports ${specifier}, which is not among the files`);
   // Otherwise a package could import the file of the app that holds the secrets.
-  if (specifier.startsWith(".") && packageOf(found) !== packageOf(from)) {
+  if (packageOf(from) !== APP && specifier.startsWith(".") && packageOf(found) !== packageOf(from)) {
     throw new Error(`Cannot isolate ${from}: ${specifier} leaves its package`);
   }
   return found;
+}
+
+/** The nearest node_modules folder that has the package, as Node finds it, even if the package lacks the file. */
+function packageFolder(files: Readonly<Record<string, string>>, from: string, specifier: string): string {
+  const [name] = /^(@[^/]+\/)?[^/]+/.exec(specifier) ?? [specifier];
+  const parents = from.split("/").slice(0, -1);
+  for (; parents.length > 0; parents.pop()) {
+    if (parents.at(-1) === "node_modules") continue;
+    const folder = `${parents.join("/")}/node_modules/`;
+    if (Object.keys(files).some((file) => file.startsWith(`${folder}${name}/`) || file === `${folder}${name}.js`)) {
+      return folder;
+    }
+  }
+  return "node_modules/";
 }

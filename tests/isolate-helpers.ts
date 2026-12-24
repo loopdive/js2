@@ -18,31 +18,43 @@ async function compile(files: Record<string, string>, entry: string): Promise<Ui
 }
 
 /** `app.js` is the entry. */
-export const isolate = (files: Record<string, string>, boxOf?: IsolateOptions["boxOf"]): Promise<IsolatedProgram> =>
-  compileIsolated(files, "app.js", { compile, boxOf });
+export const isolate = (
+  files: Record<string, string>,
+  boxOf?: IsolateOptions["boxOf"],
+  optimize?: IsolateOptions["optimize"],
+): Promise<IsolatedProgram> => compileIsolated(files, "app.js", { compile, boxOf, optimize });
 
 type HostExports = Record<string, (value?: number) => number>;
 
 /** Calls the first export of the entry with strings. The answer is a string, a boolean or a list of strings. */
 export async function start({ binary }: IsolatedProgram): Promise<(...args: string[]) => unknown> {
   const { instance } = await WebAssembly.instantiate(binary as BufferSource);
-  const { hostBegin, hostPut, hostTake, export0 } = instance.exports as HostExports;
-  const putString = (text: string) =>
-    [text.length, ...Array.from(text, (c) => c.charCodeAt(0))].forEach((n) => hostPut!(n));
-  const takeString = () => String.fromCharCode(...Array.from({ length: hostTake!() }, () => hostTake!()));
-  const takeValue = (): unknown => {
-    const kind = hostTake!();
-    if (kind === 7) return Array.from({ length: hostTake!() }, takeValue);
-    return kind === 5 ? takeString() : kind === 3;
+  const { hostBegin, hostPut, hostEnd, hostTake, export0 } = instance.exports as Record<
+    string,
+    (value?: number) => number
+  >;
+  const send = (message: (string | number)[]) => {
+    const parts = message.flatMap((part) =>
+      typeof part === "string" ? [part.length, ...Array.from(part, (c) => c.charCodeAt(0))] : [-1, part],
+    );
+    hostBegin!();
+    [message.length, ...parts].forEach((part) => hostPut!(part));
+    hostEnd!();
+  };
+  const receive = () =>
+    Array.from({ length: hostTake!() }, () => {
+      const size = hostTake!();
+      return size === -1 ? hostTake!() : String.fromCharCode(...Array.from({ length: size }, () => hostTake!()));
+    });
+  const decode = (message: (string | number)[]): unknown => {
+    const kind = message.shift();
+    if (kind === 7) return Array.from({ length: Number(message.shift()) }, () => decode(message));
+    return kind === 5 ? message.shift() : kind === 3;
   };
   return (...args) => {
-    hostBegin!();
-    [7, args.length].forEach((n) => hostPut!(n));
-    for (const arg of args) {
-      hostPut!(5);
-      putString(arg);
-    }
+    send([7, args.length, ...args.flatMap((arg) => [5, arg])]);
     export0!();
-    return hostTake!() === 1 ? takeValue() : `${takeString()}: ${takeString()}`;
+    const [succeeded, ...answer] = receive();
+    return succeeded === 1 ? decode(answer) : answer.join(": ");
   };
 }

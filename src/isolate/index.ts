@@ -4,15 +4,16 @@
  * one file, or a group of files such as a package.
  *
  * Boxes are compiled one by one and never see each other's code. What they import becomes a call through the channel.
- * The check runs on the bytes that are returned, so neither the compiler nor the optimizer has to be trusted.
+ * The check runs on the bytes that are returned, so a mistake of the compiler or the optimizer stays inside its box.
  */
 
 import { checkContainment, importMarkedFunctions, link, type ContainedModule } from "../link/index.js";
 import type { ModuleLayout } from "../link/layout.js";
+import { BRIDGE, bridged, bridgeModule, type BridgedFunction } from "./bridge.js";
 import { CHANNEL_FUNCTIONS, channelModule } from "./channel.js";
 import { codecSource, gateSource, placeholders, usesBytes } from "./membrane.js";
-import { moduleGraph, type Box } from "./module-graph.js";
-import { relativePath, type ImportedName } from "./parse-file.js";
+import { moduleGraph, type Box, type Export } from "./module-graph.js";
+import { relativePath, type FunctionKind, type ImportedName } from "./parse-file.js";
 
 export { packageOf } from "./packages.js";
 
@@ -24,7 +25,7 @@ const CODEC = `${RESERVED}codec.js`;
 const ENTRY = `${RESERVED}entry.ts`;
 
 /** What a module shows to the others or to the host. The rest of its exports only served the compiler. */
-const PUBLIC = /^(export\d+|host(Begin|Put|Take))$/;
+const PUBLIC = /^(export\d+|host(Begin|Put|End|Take))$/;
 
 export interface IsolateOptions {
   /** Names the box of a file. Without it, every file has its own. `packageOf` gives every npm package its own. */
@@ -60,31 +61,38 @@ export async function compileIsolated(
   const withBytes = boxes.some(({ files }) => [...files.values()].some(usesBytes));
   const main = boxOf(entry);
   const program = new Map(boxes.map((box) => [box.name, box]));
-  /** The function that serves an import, by the module it is in and its name there. */
-  const serving = ({ file, name }: ImportedName) => {
+  const serving: Serving = ({ file, name }) => {
     const box = program.get(boxOf(file))!;
     const index = box.exports.findIndex((exported) => exported.file === file && exported.name === name);
-    return { module: box.name, name: `export${index}` };
+    return { module: box.name, name: `export${index}`, kind: box.exports[index]!.kind };
   };
 
   const compiled = await Promise.all(
     boxes.map(async (box) => {
-      const sources = boxSources(box, serving, program, withBytes, box.name === main);
-      const [begin, put, take, ...calls] = placeholders(box.imports.length);
+      const sources = boxSources(box, serving, withBytes, box.name === main);
+      const [begin, put, end, take, ...calls] = placeholders(box.imports.length);
       const imports = [
-        ...[begin!, put!, take!].map(({ name, marker }) => ({ module: CHANNEL, name, marker })),
-        ...calls.map(({ marker }, i) => ({ ...serving(box.imports[i]!), marker })),
+        ...[begin!, put!, end!, take!].map(({ name, marker }) => ({ module: CHANNEL, name, marker })),
+        ...calls.map(({ marker }, i) => ({ ...bridged(serving(box.imports[i]!)), marker })),
       ];
       const binary = await compile(sources, ENTRY);
       const linkable = importMarkedFunctions(box.name, binary, imports, (exported) => PUBLIC.test(exported));
       return [box.name, await optimize(linkable)] as const;
     }),
   );
-  const objects = new Map([[CHANNEL, channelModule()], ...compiled]);
+  const served = boxes.flatMap(({ imports }) => imports.map(serving));
+  const objects = new Map([[CHANNEL, channelModule()], [BRIDGE, bridgeModule(unique(served))], ...compiled]);
 
   const linked = link(objects, { entry: main, validateIsolation: false });
   if (!linked.success) throw new Error(linked.errors.map(({ message }) => message).join("\n"));
-  const modules = linked.layout.map((layout) => contain(layout, program.get(layout.name), serving, objects));
+  const layouts = new Map(linked.layout.map((layout) => [layout.name, layout]));
+  const modules = linked.layout.map((layout) => {
+    const { name } = layout;
+    const calls = program.get(name)?.imports ?? [];
+    const targets = calls.map(serving).map(bridged);
+    const allowed = name === CHANNEL ? [] : name === BRIDGE ? served : [...CHANNEL_CALLS, ...targets];
+    return contain(layout, program.get(name), allowed, layouts, objects);
+  });
   const violations = checkContainment(linked.binary, modules, main);
   if (violations.length > 0) {
     const list = violations.map(({ module, where, target }) => `${module}: ${where} names ${target}`);
@@ -93,111 +101,123 @@ export async function compileIsolated(
   return { binary: linked.binary, modules };
 }
 
-type Serving = (imported: ImportedName) => { module: string; name: string };
+/** The function that serves an import, by the module it is in and its name there. */
+type Serving = (imported: ImportedName) => BridgedFunction & { kind: Export["kind"] };
+
+const CHANNEL_CALLS = Object.keys(CHANNEL_FUNCTIONS).map((name): BridgedFunction => ({ module: CHANNEL, name }));
+
+const unique = (functions: BridgedFunction[]): BridgedFunction[] => [
+  ...new Map(functions.map((entry) => [bridged(entry).name, entry])).values(),
+];
 
 /**
- * What a module may call, taken from the imports in its source. A module that imports anything else after compiling and
- * optimizing fails the check. The channel is no box and may call nothing.
+ * What a module may call: the `allowed` functions, looked up in the modules that own them. Where its own imports lead
+ * after compiling and optimizing does not matter here; the check compares the two.
  */
 function contain(
-  { name, owned, imports }: ModuleLayout,
+  { name, owned, start }: ModuleLayout,
   box: Box | undefined,
-  serving: Serving,
+  allowed: readonly BridgedFunction[],
+  layouts: ReadonlyMap<string, ModuleLayout>,
   objects: ReadonlyMap<string, Uint8Array>,
 ): IsolatedModule {
-  const calls = box?.imports ?? [];
-  const allowed = [
-    ...(box ? Object.keys(CHANNEL_FUNCTIONS).map((fn) => ({ module: CHANNEL, name: fn })) : []),
-    ...calls.map(serving),
-  ];
-  const mayCall = imports
-    .filter(({ module, name, target }) => {
-      return target.space === "function" && allowed.some((entry) => entry.module === module && entry.name === name);
-    })
-    .map(({ target }) => target.index);
-  return { name, owned, mayCall, calls, files: [...(box?.files.keys() ?? [])], size: objects.get(name)!.length };
+  const mayCall = allowed.map(({ module, name: exported }) => {
+    const { exports, owned } = layouts.get(module)!;
+    const index = exports.get(exported);
+    const { first, count } = owned.function;
+    if (index === undefined || index < first || index >= first + count) {
+      throw new Error(`The boxes are not isolated:\n${module}: ${exported} is no function of its own`);
+    }
+    return index;
+  });
+  return {
+    name,
+    owned,
+    start,
+    mayCall,
+    calls: box?.imports ?? [],
+    files: [...(box?.files.keys() ?? [])],
+    size: objects.get(name)!.length,
+  };
 }
 
 /** The sources a box is compiled with: its files, a stand-in for each file it imports, the membrane and the entry. */
-function boxSources(
-  box: Box,
-  serving: Serving,
-  program: ReadonlyMap<string, Box>,
-  withBytes: boolean,
-  isMain: boolean,
-): Record<string, string> {
+function boxSources(box: Box, serving: Serving, withBytes: boolean, isMain: boolean): Record<string, string> {
   const sources: Record<string, string> = {
     ...Object.fromEntries(box.files),
     [GATES]: gateSource(box.imports.length),
     [CODEC]: codecSource("./gates.ts", withBytes),
     [ENTRY]: entrySource(box, isMain),
   };
-  const isFunction = (imported: ImportedName) => {
-    const { module, name } = serving(imported);
-    return program.get(module)!.exports[Number(name.slice("export".length))]!.kind !== "value";
-  };
   for (const file of new Set(box.imports.map((entry) => entry.file))) {
-    sources[file] = standInSource(file, box.imports, isFunction);
+    sources[file] = standInSource(file, box.imports, serving);
   }
   return sources;
 }
 
-function standInSource(
-  target: string,
-  imports: readonly ImportedName[],
-  isFunction: (imported: ImportedName) => boolean,
-): string {
+function standInSource(target: string, imports: readonly ImportedName[], serving: Serving): string {
   const calls = imports.flatMap((imported, index) => (imported.file === target ? [{ imported, index }] : []));
   const exported = calls.map(({ imported, index }) => {
     const { name } = imported;
     const isDefault = name === "default";
-    if (isFunction(imported)) {
+    if (serving(imported).kind !== "value") {
       return `export ${isDefault ? `default function call${index}WithArguments` : `function ${name}`}() {
-  begin();
-  putListHeader(+arguments.length);
-  for (let i = 0; i < arguments.length; i++) encode(arguments[i]);
+  const message = [7, +arguments.length];
+  for (let i = 0; i < arguments.length; i++) encode(message, arguments[i]);
+  send(message);
   call${index}();
   return outcome();
 }`;
     }
-    return `begin();
+    return `send([7, 0]);
 call${index}();
 export ${isDefault ? "default" : `const ${name} =`} outcome();`;
   });
-  return `import { begin, ${calls.map(({ index }) => `call${index}`).join(", ")} } from "${relativePath(target, GATES)}";
-import { encode, outcome, putListHeader } from "${relativePath(target, CODEC)}";
+  return `import { ${calls.map(({ index }) => `call${index}`).join(", ")} } from ${pathFrom(target, GATES)};
+import { encode, outcome, send } from ${pathFrom(target, CODEC)};
 ${exported.join("\n")}
 `;
 }
 
 function entrySource({ files, exports }: Box, isMain: boolean): string {
   const entries = exports.map(({ kind }, i) => {
-    const takeArguments = kind === "value" ? "" : "const args = decode();";
+    const takeArguments = "const args = received();";
+    // Dropping the rest silently would change what a function with any number of parameters does.
+    const refuseMore =
+      kind !== "value" && kind.isVariadic
+        ? `if (args.length > ${kind.parameters}) throw new RangeError("Too many arguments for an isolated module");`
+        : "";
     return `export function export${i}(): void {
   try {
     ${takeArguments}
-    succeed(${kind === "value" ? `value${i}` : callSource(`value${i}`, kind.parameters)});
+    ${refuseMore}
+    succeed(${kind === "value" ? `value${i}` : callSource(`value${i}`, kind)});
   } catch (error) { fail(error); }
 }`;
   });
   const imports = exports.map(({ file, name }, i) => {
-    return `import { ${name} as value${i} } from "${relativePath(ENTRY, file)}";`;
+    return `import { ${name} as value${i} } from ${pathFrom(ENTRY, file)};`;
   });
   // The host speaks to the program the same way the boxes speak to each other.
   const host = `export function hostBegin(): void { begin(); }
 export function hostPut(value: number): void { put(value); }
+export function hostEnd(): void { end(); }
 export function hostTake(): number { return take(); }`;
-  return `${imports.join("\n") || `import "${relativePath(ENTRY, [...files.keys()][0]!)}";`}
-import { begin, openGate, put, take } from "./gates.ts";
-import { decode, fail, succeed } from "./codec.js";
+  // First, so that the codec is set up before the files run. They can still replace built-ins that it calls later.
+  return `import { fail, received, succeed } from "./codec.js";
+${imports.join("\n") || `import ${pathFrom(ENTRY, [...files.keys()][0]!)};`}
+import { begin, end, openGate, put, take } from "./gates.ts";
 export function open(value: number): void { openGate(value); }
 ${entries.join("\n")}
 ${isMain ? host : ""}
 `;
 }
 
+/** The path as a string literal: a file can have any name. */
+const pathFrom = (from: string, to: string): string => JSON.stringify(relativePath(from, to));
+
 /** A Prepared program cannot spread a list whose length only run time knows, so every length has its own call. */
-function callSource(callee: string, parameters: number): string {
+function callSource(callee: string, { parameters }: FunctionKind): string {
   const call = (count: number) => `${callee}(${Array.from({ length: count }, (_, i) => `args[${i}]`).join(", ")})`;
   const shorter = Array.from({ length: parameters }, (_, count) => `args.length === ${count} ? ${call(count)} : `);
   return shorter.join("") + call(parameters);

@@ -41,18 +41,14 @@ export interface Placeholder {
   name: string;
 }
 
-export interface ModuleImport {
-  module: string;
-  name: string;
-  /** What it resolved to, as an index of the linked module. */
-  target: { space: IndexSpace; index: number };
-}
-
 export interface ModuleLayout {
   name: string;
   /** What the module defines, as indices of the linked module. */
   owned: Record<IndexSpace, IndexRange>;
-  imports: ModuleImport[];
+  /** The linked index of each function it exports. */
+  exports: Map<string, number>;
+  /** The function it wants to run when the module is instantiated. */
+  start?: number;
   map: IndexMap;
 }
 
@@ -90,10 +86,15 @@ export function layoutModules(parsed: readonly ParsedObject[], resolution: Resol
       for (let i = 0; i < count; i++) indices[module]!.set(key(space, importCount + i), next[space]++);
     }
   });
-  eachImport((module, space, index, { entry, target }) => {
+  eachImport((module, space, index, { target }) => {
     if (target) indices[module]!.set(key(space, index), modules[target.targetModule]!.map(space, target.targetIndex));
-    const linked = { space, index: modules[module]!.map(space, index) };
-    modules[module]!.imports.push({ module: entry.module, name: entry.name, target: linked });
+  });
+  parsed.forEach(({ exports, start }, module) => {
+    const layout = modules[module]!;
+    for (const { name, kind, index } of exports) {
+      if (IMPORT_SPACES[kind] === "function") layout.exports.set(name, layout.map("function", index));
+    }
+    if (start !== undefined) layout.start = layout.map("function", start);
   });
   return { modules, hostImports };
 }
@@ -127,7 +128,7 @@ function emptyLayout(name: string, indices: ReadonlyMap<string, number>): Module
   return {
     name,
     owned: {} as ModuleLayout["owned"],
-    imports: [],
+    exports: new Map(),
     map: (space, index) => {
       const mapped = indices.get(key(space, index));
       if (mapped === undefined) throw new Error(`Module "${name}" has no ${space} ${index}`);
@@ -136,7 +137,8 @@ function emptyLayout(name: string, indices: ReadonlyMap<string, number>): Module
   };
 }
 
-function definitionCounts(obj: ParsedObject): [IndexSpace, number][] {
+/** How many entries of each space the module defines itself. */
+export function definitionCounts(obj: ParsedObject): [IndexSpace, number][] {
   return [
     ["type", obj.types.length],
     ["function", obj.functions.length],

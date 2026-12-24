@@ -58,6 +58,8 @@ export function moduleGraph(
 }
 
 function boxAt(boxes: Map<string, Box>, name: string): Box {
+  // As UTF-8, names that are not well formed can become equal.
+  if (/\p{Surrogate}/u.test(name)) throw new Error(`Cannot name a box ${JSON.stringify(name)}`);
   let box = boxes.get(name);
   if (!box) boxes.set(name, (box = { name, files: new Map(), imports: [], exports: [] }));
   return box;
@@ -73,6 +75,8 @@ function exportKind(
   for (let at = exported; ; ) {
     if (at.name === "*") return refuse("import * as a namespace");
     if (at.name === "") return refuse("import without names");
+    // The name goes into generated source.
+    if (!/^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u.test(at.name)) return refuse(`the name ${JSON.stringify(at.name)}`);
     if (followed.some((known) => isSame(known, at))) return refuse(`${at.name} is only exported in a circle`);
     followed.push(at);
     const found = parsed.get(at.file)!.exports.get(at.name);
