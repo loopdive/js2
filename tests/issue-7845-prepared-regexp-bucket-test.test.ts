@@ -1,10 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import binaryen from "binaryen";
-import { expect, it } from "vitest";
+import * as emitter from "../src/emit/binary.js";
+import type { Instr, WasmModule } from "../src/ir/types.js";
+import { i32Const as n, localGet as get, ifEmpty } from "../src/runtime/wasmgc/values/emit-idioms.js";
+import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
+import { expect, it, vi } from "vitest";
 import { REGEX_ANCHORED_LITERAL_ALT_HASH_MARKER } from "../src/runtime/contracts/regexp-bytecode.js";
 import { compileMulti, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
-import { readBinaryAllFeatures } from "./helpers/binaryen-read.js";
+import { counter } from "./helpers/prepared-wasm-counter.js";
 
 const indexed = (size: number) => "^(?:" + Array.from({ length: size }, (_, i) => "w" + i + "z").join("|") + ")$";
 const pattern = (source: string, flags = "") =>
@@ -49,79 +52,101 @@ const cases = {
     return calls * 10 + +matched;`,
 };
 
-function emptyCaptureGlobal(wasm: binaryen.Module, capturesType: binaryen.Type): string {
-  const match = binaryen.getFunctionInfo(wasm.getFunction("__realm_regexp_match"));
-  const body = binaryen.getExpressionInfo(match.body) as binaryen.BlockInfo;
-  for (const expression of body.children) {
-    const local = binaryen.getExpressionInfo(expression) as binaryen.LocalSetInfo;
-    if (local.id !== binaryen.LocalSetId) continue;
-    const branch = binaryen.getExpressionInfo(local.value) as binaryen.IfInfo;
-    if (branch.id !== binaryen.IfId || branch.type !== capturesType) continue;
-    const load = binaryen.getExpressionInfo(branch.ifTrue) as binaryen.GlobalGetInfo;
-    if (load.id === binaryen.GlobalGetId) return load.name;
-  }
-  throw new Error("Missing indexed Boolean capture selection");
+// Instrument a copy of the exact emitted module. A Binaryen round-trip can reorder
+// the recursive type group and put a subtype before its supertype.
+function observeSearch(original: WasmModule): Uint8Array {
+  const mod = structuredClone(original);
+  const search = mod.functions.find((fn) => fn.name === "__regex_search");
+  const indexed = mod.functions.find((fn) => fn.name === "__regexp_indexed_test");
+  const empty = mod.globals.findIndex((g) => g.name === "__re_caps_dummy");
+  if (!search || !indexed || empty < 0) throw Error("Missing indexed RegExp resources");
+  const types = indexPhysicalTypes(mod.types).entries;
+  const matcher = types[indexed.typeIdx]!.definition;
+  const signature = types[search.typeIdx]!.definition;
+  if (matcher.kind !== "func" || signature.kind !== "func") throw Error("Missing RegExp signatures");
+  expect(matcher.params).toHaveLength(4);
+  const program = signature.params[0];
+  expect(matcher.params[0]).toEqual(program);
+  if (program?.kind !== "ref" && program?.kind !== "ref_null") throw Error("Missing RegExp program array");
+  // A direct Boolean test may bypass search entirely. Its fallback must still
+  // select the shared array instead of allocating fresh captures.
+  const match = mod.functions.find((fn) => fn.name === "__realm_regexp_match");
+  const selection = match?.body.find(
+    (op, i, body) =>
+      op.op === "if" &&
+      op.then[0]?.op === "global.get" &&
+      op.then[0].index === empty &&
+      body[i + 1]?.op === "local.set",
+  );
+  expect(selection).toMatchObject({ blockType: { kind: "val", type: signature.params[8] } });
+  const typeIdx = program.typeIdx;
+  const word = (slot: number): Instr[] => [get(0), n(slot), { op: "array.get", typeIdx }];
+  const recordEnd = (): Instr[] => [
+    n(3),
+    ...word(1),
+    { op: "i32.add" },
+    ...word(2),
+    n(3),
+    { op: "i32.mul" },
+    { op: "i32.add" },
+  ];
+  const gauge = (name: string, initial = -1) => {
+    const index = mod.globals.length;
+    mod.globals.push({ name, type: { kind: "i32" }, mutable: true, init: [n(initial)] });
+    mod.exports.push({ name, desc: { kind: "global", index } });
+    return index;
+  };
+  const captures = gauge("captureCount");
+  const reused = gauge("reusedEmptyCaptures");
+  const trailer = gauge("trailer");
+  const clear = gauge("clearBuckets", 0);
+  search.body.unshift(
+    get(8),
+    { op: "array.len" },
+    { op: "global.set", index: captures },
+    get(8),
+    { op: "global.get", index: empty },
+    { op: "ref.eq" },
+    { op: "global.set", index: reused },
+  );
+  indexed.body.unshift(
+    ...counter(mod, "indexedVisits"),
+    n(-1),
+    { op: "global.set", index: trailer },
+    get(0),
+    { op: "array.len" },
+    n(3),
+    { op: "i32.ge_u" },
+    ifEmpty([
+      ...word(0),
+      n(REGEX_ANCHORED_LITERAL_ALT_HASH_MARKER),
+      { op: "i32.eq" },
+      ifEmpty([
+        get(0),
+        { op: "array.len" },
+        ...recordEnd(),
+        { op: "i32.sub" },
+        { op: "global.set", index: trailer },
+        // Clearing only the bucket heads leaves the FNV records intact.
+        { op: "global.get", index: trailer },
+        n(0),
+        { op: "i32.gt_s" },
+        { op: "global.get", index: clear },
+        { op: "i32.and" },
+        ifEmpty([get(0), ...recordEnd(), n(0), n(64), { op: "array.fill", typeIdx }]),
+      ]),
+    ]),
+  );
+  return emitter.emitBinary(mod);
 }
 
-function observeSearch(binary: Uint8Array): Uint8Array {
-  const wasm = readBinaryAllFeatures(binary);
-  try {
-    const search = wasm.getFunction("__regex_search");
-    const { params, body } = binaryen.getFunctionInfo(search);
-    const [programType, , , , , , , , capturesType] = binaryen.expandType(params);
-    // Binaryen 132 exposes Function on the package, although its declarations place it on Module.
-    const functionApi = (binaryen as typeof binaryen & Pick<binaryen.Module, "Function">).Function;
-    const i32 = (n: number) => wasm.i32.const(n);
-    const program = () => wasm.local.get(0, programType!);
-    const captures = () => wasm.local.get(8, capturesType!);
-    const emptyCaptures = emptyCaptureGlobal(wasm, capturesType!);
-    const word = (slot: number) => wasm.array.get(program(), i32(slot), binaryen.i32, false);
-    const recordEnd = () => wasm.i32.add(wasm.i32.add(i32(3), word(1)), wasm.i32.mul(word(2), i32(3)));
-    const globals = ["trailer", "captureCount", "reusedEmptyCaptures", "clearBuckets"];
-    for (const name of globals) {
-      wasm.addGlobal(name, binaryen.i32, true, i32(name === "clearBuckets" ? 0 : -1));
-      wasm.addGlobalExport(name, name);
-    }
-    const indexedTrailer = wasm.if(
-      wasm.i32.ge_u(wasm.array.len(program()), i32(3)),
-      wasm.if(
-        wasm.i32.eq(word(0), i32(REGEX_ANCHORED_LITERAL_ALT_HASH_MARKER)),
-        wasm.i32.sub(wasm.array.len(program()), recordEnd()),
-        i32(-1),
-      ),
-      i32(-1),
-    );
-    functionApi.setBody(
-      search,
-      wasm.block(
-        null,
-        [
-          wasm.global.set("trailer", indexedTrailer),
-          wasm.global.set("captureCount", wasm.array.len(captures())),
-          wasm.global.set(
-            "reusedEmptyCaptures",
-            wasm.ref.eq(captures(), wasm.global.get(emptyCaptures, capturesType!)),
-          ),
-          // Removing the actual heads must make an indexed hit miss while leaving the FNV records intact.
-          wasm.if(
-            wasm.i32.and(
-              wasm.i32.gt_s(wasm.global.get("trailer", binaryen.i32), i32(0)),
-              wasm.global.get("clearBuckets", binaryen.i32),
-            ),
-            wasm.array.fill(program(), recordEnd(), i32(0), i32(64)),
-          ),
-          body,
-        ],
-        binaryen.i32,
-      ),
-    );
-    return wasm.emitBinary();
-  } finally {
-    wasm.dispose();
-  }
-}
-
-it("uses the bounded buckets and reuses captures only for the built-in indexed Boolean test", async () => {
+it("uses the bounded buckets and reuses captures only for the built-in indexed Boolean test", async ({
+  onTestFinished,
+}) => {
+  const emission = vi.spyOn(emitter, "emitBinary");
+  onTestFinished(() => {
+    emission.mockRestore();
+  });
   const names = Object.keys(cases) as (keyof typeof cases)[];
   const subject = names
     .map((name) => "/** @returns {number} */ export function " + name + "() {" + cases[name] + "}")
@@ -151,7 +176,9 @@ it("uses the bounded buckets and reuses captures only for the built-in indexed B
     return exports;
   };
   const ordinary = instantiate(result.binary);
-  const exports = instantiate(observeSearch(result.binary));
+  const captured = emission.mock.calls.at(-1)?.[0];
+  if (!captured) throw Error("Missing Prepared module");
+  const exports = instantiate(observeSearch(captured));
   const run = (name: keyof typeof cases, instrumented = true) => {
     const target = instrumented ? exports : ordinary;
     try {
@@ -165,15 +192,23 @@ it("uses the bounded buckets and reuses captures only for the built-in indexed B
 
   for (const name of names) {
     global("captureCount").value = -1;
+    global("reusedEmptyCaptures").value = -1;
+    global("indexedVisits").value = 0;
     const expected = Number(new Function(cases[name])());
     expect(run(name, false), name).toBe(expected);
     expect(run(name), name).toBe(expected);
     if (name === "custom" || name === "coercionThrows") {
       expect(observation("captureCount"), name).toBe(-1);
+      expect(observation("indexedVisits"), name).toBe(0);
       continue;
     }
     const fallback = name === "nonAscii" || name === "flags" || name === "group";
     const usesCaptures = fallback || name === "exec" || name === "split" || name === "replace";
+    expect(observation("indexedVisits"), name).toBe(fallback ? 0 : 1);
+    if (!usesCaptures && observation("captureCount") === -1) {
+      expect(observation("reusedEmptyCaptures"), name).toBe(-1);
+      continue;
+    }
     expect(observation("reusedEmptyCaptures"), name).toBe(Number(!usesCaptures));
     if (usesCaptures) expect(observation("captureCount"), name).toBeGreaterThanOrEqual(2);
     else expect(observation("captureCount"), name).toBe(0);

@@ -17,7 +17,8 @@ async function dynamicGlobals(source: string, options: Test262CompileOptions): P
   const result = await compile(source, { ...options, emitWat: true } as Test262CompileOptions);
   expect(result.errors.map((error) => error.message)).toEqual([]);
   const globals = [...(result.wat ?? "").matchAll(/\(global \$([A-Za-z]+) \(mut (\w+)\)/g)];
-  return globals.filter(([, , type]) => type === "anyref").map(([, name]) => name!);
+  // (#7682) `eqref` is the dynamic carrier of a closed module: `projectClosedEqref` narrows its `anyref`.
+  return globals.filter(([, , type]) => type === "eqref").map(([, name]) => name!);
 }
 
 describe("numbers stored among top-level bindings stay typed", () => {

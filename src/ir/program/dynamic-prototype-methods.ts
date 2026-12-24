@@ -105,6 +105,7 @@ import {
   type Call,
 } from "./builtin-method-algorithms.js";
 import { stringMethod } from "./string-method-algorithms.js";
+import { charCodeSiteTests } from "./dynamic-string-statics.js";
 import {
   builtinMethodChain,
   conversionMethods,
@@ -133,7 +134,7 @@ import {
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
 import { isArray } from "./dynamic-array-species.js";
-import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
   holdsFamily,
@@ -733,9 +734,12 @@ export function dynamicPrototypeMethodCall(
     b.kinds.kindsOf(receiver).includes("string") ||
     b.program.objects.mayHoldStringObjects;
   const held = heldBuiltinRungs(b.program).filter(atSite);
-  const tests = held
-    .filter((rung) => rung.ofString !== true || readsStringMethod || heldAsValue(b.program, rung))
-    .map((rung) => () => rung.test(b, call));
+  const tests = [
+    ...charCodeSiteTests(b, call, name),
+    ...held
+      .filter((rung) => rung.ofString !== true || readsStringMethod || heldAsValue(b.program, rung))
+      .map((rung) => () => rung.test(b, call)),
+  ];
   // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
   // The lookup and argument effects have already run; a replacement method uses the original call.
   if (name === "call" && args.length > 0 && b.program.sharedBuiltinCaller && b.program.objects.functions) {

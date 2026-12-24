@@ -6,19 +6,33 @@ import {
   localGet as get,
   localSet as set,
   localTee as tee,
+  recordGet,
+  nullableRef,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
-import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { SHARED_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-record-layout.js";
+import {
+  isTailCall,
+  isLocalAccess,
+  rewriteChildren,
+  walkChildren,
+  walkInstructionDag,
+} from "../../../wasm/model/instruction-walk.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { field, nullable } from "./compact-record-storage.js";
+import { allocateRecord, type RecordLayout } from "./compact-record-storage.js";
 import { checkedMap, liveField } from "./literal-field-tests.js";
 import { literalPropertyKey } from "./literal-property-key.js";
-import { guardedBridge } from "./receiver-arguments.js";
-import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { guardedBridge, remapReceiverLocals } from "./receiver-arguments.js";
+import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import type { ParentAbsence } from "./compact-record-parents.js";
+import { freshConstructorPrefix } from "./record-construction-prefix.js";
+import { predicateUndefinedSource } from "./predicate-entries.js";
+import { trailingFieldGuard } from "./chained-field-tests.js";
 
 type Sites = {
   callers: ReadonlySet<number>;
@@ -50,7 +64,7 @@ function undefinedResult(mod: PhysicalModuleStorage<NeutralInstr>, fn: WasmFunct
         if (result?.op !== "global.get" || result.index !== global) return false;
       }
       if (
-        op.op === "return_call" ||
+        isTailCall(op) ||
         op.op === "br_table" ||
         op.op === "try_table" ||
         ((op.op === "br" || op.op === "br_if") && op.depth >= depth)
@@ -79,34 +93,163 @@ function straightBridge(block: Block, undefinedGlobal: number) {
   );
 }
 
+type Fresh = NonNullable<ReturnType<typeof freshConstructorPrefix>>;
+type FoldedGuard = NonNullable<ReturnType<typeof initializedGuard>>;
+type Initialized = {
+  readonly plan: Fresh;
+  readonly suffix?: number;
+  readonly cache: ParentAbsence;
+  readonly guard?: FoldedGuard;
+};
+
+function initializedGuard(mod: PhysicalModuleStorage<NeutralInstr>, d: RecordLayout, plan: Fresh, sig: FuncTypeDef) {
+  const guard = trailingFieldGuard(plan.suffix[0]);
+  const closure = sig.params[0];
+  if (
+    !guard ||
+    closure?.kind !== "ref_null" ||
+    !predicateUndefinedSource(mod, d.records!.undefinedGlobal)(guard.answer)
+  )
+    return;
+  const view = plan.live.find((value) => guard.layout === value.index);
+  if (view?.kind !== "view") return;
+  const inScratch = (index: number) => index >= guard.base && index < guard.base + guard.scratch.length;
+  let valid = true;
+  walkInstructionDag(guard.checks, (op) => {
+    if (isLocalAccess(op) && !inScratch(op.index) && !(op.op === "local.get" && op.index === guard.layout))
+      valid = false;
+  });
+  // A missed check must leave no local changes visible in the shared suffix.
+  const slow = plan.suffix.slice(1);
+  walkInstructionDag(slow, (op) => {
+    if (isLocalAccess(op) && inScratch(op.index)) valid = false;
+  });
+  if (valid) return { ...guard, view, closure };
+}
+
+function initializedEntry(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  d: RecordLayout,
+  types: PhysicalModuleStorage<NeutralInstr>["types"],
+  functions: WasmFunction<NeutralInstr>[],
+  suffixes: Map<number, { original: WasmFunction<NeutralInstr>; suffix: number; guarded: boolean }>,
+  entry: number,
+  bridge: NeutralInstr[],
+  cache: ParentAbsence,
+  table: ReturnType<typeof indexPhysicalTypes>["entries"],
+  boxNumber: number | undefined,
+  requireShared: boolean,
+): Initialized | undefined {
+  const prior = suffixes.get(entry);
+  const fn = prior?.original ?? functions[entry]!;
+  const sig = table[fn.typeIdx]?.definition;
+  if (sig?.kind !== "func") return;
+  const plan = freshConstructorPrefix(mod, d, fn, sig, bridge, table, boxNumber);
+  if (!plan || (requireShared && plan.mode !== SHARED_RECORD_INITIALIZER)) return;
+  if (
+    plan.mode === SHARED_RECORD_INITIALIZER &&
+    plan.suffix.length === 2 &&
+    plan.suffix[1]?.op === "return" &&
+    predicateUndefinedSource(mod, d.records!.undefinedGlobal)(plan.suffix[0])
+  )
+    return { plan, cache };
+  const guard = initializedGuard(mod, d, plan, sig);
+  if (prior) return prior.guarded === !!guard ? { plan, suffix: prior.suffix, cache, guard } : undefined;
+  const n = sig.params.length;
+  const params = new Map(plan.live.map(({ index }, i) => [index, n + i]));
+  const typeIndex = indexPhysicalTypes(types).entries.length;
+  const split: FuncTypeDef = {
+    kind: "func",
+    params: [...sig.params, ...plan.live.map(({ index }) => fn.locals[index - n]!.type)],
+    results: sig.results,
+  };
+  types.push(split);
+  const suffix = functions.length;
+  functions.push({
+    ...fn,
+    name: fn.name + "__initialized_record",
+    typeIdx: typeIndex,
+    exported: false,
+    body: remapReceiverLocals(guard ? plan.suffix.slice(1) : plan.suffix, (index) =>
+      index < n ? index : (params.get(index) ?? index + params.size),
+    ),
+  });
+  functions[entry] = {
+    ...fn,
+    body: [
+      ...fn.body.slice(0, plan.start),
+      ...(guard ? [guard.block] : []),
+      ...sig.params.map((_, i) => get(i)),
+      ...plan.live.map(({ index }) => get(index)),
+      { op: "call", funcIdx: suffix },
+    ],
+  };
+  suffixes.set(entry, { original: fn, suffix, guarded: !!guard });
+  return { plan, suffix, cache, guard };
+}
+
 // Keep the original bridge's private immutable tag test, actual arguments,
 // closure environment and hidden parameters. No JS runs before the last miss.
 // The bag slot and the descriptor value are reloaded on every construction.
 function buildHelper(
-  s: NativeReceiverSlots,
+  s: RecordLayout,
   wrapper: WasmFunction<NeutralInstr>,
   block: Block,
   entry: number,
   factory: number,
   count: number,
   self: number,
+  initialized?: Initialized,
 ): WasmFunction<NeutralInstr> {
   const bag = count,
     map = count + 1,
     cell = count + 2,
     key = count + 3,
-    proto = count + 4;
+    proto = count + 4,
+    row = count + 5;
+  const locals: LocalDef[] = [
+    { name: "bag", type: anyref },
+    { name: "map", type: nullableRef(s.propMap) },
+    { name: "cell", type: nullableRef(s.propEntry) },
+    { name: "key", type: anyref },
+    { name: "proto", type: anyref },
+    ...(initialized ? [{ name: "constructorShape", type: nullableRef(s.shape) }] : []),
+  ];
+  const local = (name: string, type: ValType) => count + locals.push({ name, type }) - 1;
+  const finish: NeutralInstr[] = [];
+  if (initialized?.suffix !== undefined) {
+    const { plan, suffix, guard } = initialized;
+    finish.push(set(0));
+    if (guard) {
+      const closure = local("initializedClosure", guard.closure);
+      const view = local("initializedView", nullableRef(s.viewMap ?? s.propMap));
+      const scratch = count + locals.length;
+      locals.push(...guard.scratch);
+      finish.push(
+        ...plan.inputs[0]!,
+        set(closure),
+        ...guard.view.ops,
+        set(view),
+        {
+          ...guard.block,
+          body: [
+            ...remapReceiverLocals(guard.checks, (i) => (i === guard.layout ? view : scratch + (i - guard.base))),
+            get(0),
+            { op: "return" },
+          ],
+        },
+        get(closure),
+        ...plan.inputs.slice(1).flat(),
+        ...plan.live.flatMap((live) => (live === guard.view ? [get(view)] : live.ops)),
+      );
+    } else finish.push(...plan.inputs.flat(), ...plan.live.flatMap(({ ops }) => ops));
+    finish.push({ op: "call", funcIdx: suffix }, { op: "drop" }, get(0));
+  }
   return {
     name: "__try_construct_record_" + entry + "_" + (count - 2),
     typeIdx: wrapper.typeIdx,
     exported: false,
-    locals: [
-      { name: "bag", type: anyref },
-      { name: "map", type: nullable(s.propMap) },
-      { name: "cell", type: nullable(s.propEntry) },
-      { name: "key", type: anyref },
-      { name: "proto", type: anyref },
-    ],
+    locals,
     body: [
       {
         op: "block",
@@ -115,12 +258,12 @@ function buildHelper(
           ...block.body.slice(0, 10),
           get(1),
           { op: "object.as", type: self },
-          field(self, CLOSURE_BAG_FIELD_IDX),
+          recordGet(self, CLOSURE_BAG_FIELD_IDX),
           set(bag),
           ...checkedMap(s, bag, map),
           get(bag),
           { op: "object.as", type: s.object },
-          field(s.object, OBJECT_FIELD.flags),
+          recordGet(s.object, OBJECT_FIELD.flags),
           n(NOT_CONSTRUCTOR),
           { op: "i32.and" },
           miss,
@@ -131,6 +274,26 @@ function buildHelper(
           { op: "object.is", type: s.object },
           { op: "i32.eqz" },
           miss,
+          ...(initialized
+            ? [
+                {
+                  op: "block",
+                  blockType: { kind: "empty" },
+                  body: [
+                    get(proto),
+                    { op: "object.as", type: s.object },
+                    recordGet(s.object, OBJECT_FIELD.count),
+                    n(MIN_PROTOTYPE_SIZE),
+                    { op: "i32.ge_u" },
+                    miss,
+                    ...initialized.cache.constructorRow(initialized.plan.mode, proto, row, initialized.plan.keys),
+                    ...allocateRecord(s, proto, { shape: row, values: initialized.plan.values }),
+                    ...finish,
+                    { op: "return" },
+                  ],
+                } satisfies NeutralInstr,
+              ]
+            : []),
           get(proto),
           { op: "call", funcIdx: factory },
           set(0),
@@ -232,20 +395,13 @@ function keepsReceiver(ops: NeutralInstr[], receiver: number, answer: number, ch
   );
 }
 
-// Only a terminal factory can discard all the expansion's private locals.
-// There is no post-join use, exception handler or label outside this expression.
-function ordinaryTail(body: NeutralInstr[], checks: Guards, target: Target) {
-  const end = body.length;
-  const branch = body[end - 2],
-    loaded = body[end - 4],
-    test = body[end - 3];
-  if (
-    body[end - 1]?.op !== "return" ||
-    branch?.op !== "if" ||
-    branch.blockType.kind !== "val" ||
-    branch.blockType.type.kind !== "anyref"
-  )
-    return;
+/** `new fn(…)` at `start`: the arm of a constructor, behind the test for a function where the IR has not decided it. */
+function ordinaryConstruction(body: NeutralInstr[], start: number, checks: Guards, target: Target) {
+  const [loaded, test, branch] = body.slice(start, start + 3);
+  if (loaded?.op !== "local.get" || branch?.op !== "if") return;
+  if (branch.blockType.kind !== "val" || branch.blockType.type.kind !== "anyref") return;
+  if (target(test) === checks.constructible) return { fn: loaded.index, b: branch.then };
+  if (target(test) !== checks.isFunction) return;
   let ops = branch.then;
   if (checks.closureLayout !== undefined && target(ops[1]) === checks.closureLayout) {
     const [arg, , layout, choice, save, result] = ops;
@@ -266,19 +422,16 @@ function ordinaryTail(body: NeutralInstr[], checks: Guards, target: Target) {
   }
   const [fn, check, call, save, result] = ops;
   if (
-    fn?.op !== "local.get" ||
-    target(check) !== checks.constructible ||
-    call?.op !== "if" ||
-    !((ops.length === 5 && reload(save, result)) || ops.length === 3)
+    local(fn, loaded.index) &&
+    target(check) === checks.constructible &&
+    call?.op === "if" &&
+    ((ops.length === 5 && reload(save, result)) || ops.length === 3)
   )
-    return;
-  if (test?.op === "i32.const" && test.value === 1) return { start: end - 3, fn: fn.index, b: call.then };
-  if (local(loaded, fn.index) && target(test) === checks.isFunction)
-    return { start: end - 4, fn: fn.index, b: call.then };
+    return { fn: loaded.index, b: call.then };
 }
 
 function invocation(
-  tail: NonNullable<ReturnType<typeof ordinaryTail>>,
+  tail: NonNullable<ReturnType<typeof ordinaryConstruction>>,
   s: Records,
   getter: number,
   factory: number,
@@ -315,10 +468,13 @@ function invocation(
 
 export function specializeConstructors(
   mod: PhysicalModuleStorage<NeutralInstr>,
-  slots: NativeReceiverSlots,
+  slots: RecordLayout,
   getter: number,
+  types: PhysicalModuleStorage<NeutralInstr>["types"],
   functions: WasmFunction<NeutralInstr>[],
   sites: Sites,
+  cache: ParentAbsence | undefined,
+  boxNumber: number | undefined,
 ) {
   const s = slots.records!;
   if (!s.construction || !literalPropertyKey(mod.globals[s.prototypeKey], slots.hashedString)) return;
@@ -329,81 +485,183 @@ export function specializeConstructors(
         ? sites.factory
         : physicalFunctionIndex(mod, op.funcIdx)
       : undefined;
-  const handlers = new Map<number, number>();
+  const handlers = new Map<number, { helper: number; shared: boolean }>();
+  const suffixes = new Map<number, { original: WasmFunction<NeutralInstr>; suffix: number; guarded: boolean }>();
   const returns = new Map<number, boolean>();
+
+  function handler(bridge: number, argc: number, requireShared: boolean) {
+    const previous = handlers.get(bridge);
+    if (previous) return !requireShared || previous.shared ? previous.helper : undefined;
+    const wrapper = mod.functions[bridge],
+      block = wrapper?.body[0];
+    if (
+      !wrapper?.name.startsWith("__guarded_method_") ||
+      wrapper.locals.length ||
+      wrapper.exported ||
+      block?.op !== "block" ||
+      !guardedBridge(block, table) ||
+      !straightBridge(block, s.undefinedGlobal)
+    )
+      return;
+    const tag = block.body[7],
+      self = block.body[11],
+      entry = target(block.body.at(-2));
+    if (
+      entry === undefined ||
+      tag?.op !== "i32.const" ||
+      tag.value !== entry ||
+      self?.op !== "object.as" ||
+      self.nullable ||
+      block.body.at(-1)?.op !== "return" ||
+      !sites.eligible.get(entry)
+    )
+      return;
+    if (!returns.has(entry)) returns.set(entry, undefinedResult(mod, mod.functions[entry]!, s.undefinedGlobal));
+    if (!returns.get(entry)) return;
+    const type = table[wrapper.typeIdx]?.definition;
+    if (
+      type?.kind !== "func" ||
+      type.params.length !== argc + 1 ||
+      type.params.some((t) => t.kind !== "anyref") ||
+      type.results.length !== 1 ||
+      type.results[0]?.kind !== "anyref"
+    )
+      return;
+    const initialized =
+      cache &&
+      initializedEntry(
+        mod,
+        slots,
+        types,
+        functions,
+        suffixes,
+        entry,
+        block.body,
+        cache,
+        table,
+        boxNumber,
+        requireShared,
+      );
+    const shared = initialized?.plan.mode === SHARED_RECORD_INITIALIZER;
+    if (requireShared && !shared) return;
+    const helper = functions.length;
+    functions.push(
+      buildHelper(slots, wrapper, block, entry, sites.factory, type.params.length, self.type, initialized),
+    );
+    handlers.set(bridge, { helper, shared });
+    return helper;
+  }
+
   for (const index of sites.callers) {
     const f = functions[index]!,
       sig = table[f.typeIdx]?.definition;
     if (sig?.kind !== "func" || sig.results.length !== 1 || sig.results[0]?.kind !== "anyref") continue;
-    const tail = ordinaryTail(f.body, s.construction, target);
-    if (!tail) continue;
-    const edge = invocation(tail, s, getter, sites.factory, target);
-    if (!edge) continue;
-    // A single value join keeps all slow allocation arms out of the hit path.
-    // Nest only a tail with no relative transfers, including handler targets.
-    const fallback = f.body.slice(tail.start, -1);
-    let relative = false;
-    walkInstructionDag(fallback, ({ op }) => {
-      if (op === "br" || op === "br_if" || op === "br_table" || op === "try_table" || op === "rethrow") relative = true;
-    });
-    if (relative) continue;
-    const { bridge, args } = edge;
-    let helper = handlers.get(bridge);
-    if (helper === undefined) {
-      const wrapper = mod.functions[bridge],
-        block = wrapper?.body[0];
-      if (
-        !wrapper?.name.startsWith("__guarded_method_") ||
-        wrapper.locals.length ||
-        wrapper.exported ||
-        block?.op !== "block" ||
-        !guardedBridge(block, table) ||
-        !straightBridge(block, s.undefinedGlobal)
-      )
-        continue;
-      const tag = block.body[7],
-        self = block.body[11],
-        entry = target(block.body.at(-2));
-      if (
-        entry === undefined ||
-        tag?.op !== "i32.const" ||
-        tag.value !== entry ||
-        self?.op !== "object.as" ||
-        self.nullable ||
-        block.body.at(-1)?.op !== "return" ||
-        !sites.eligible.get(entry)
-      )
-        continue;
-      if (!returns.has(entry)) returns.set(entry, undefinedResult(mod, mod.functions[entry]!, s.undefinedGlobal));
-      if (!returns.get(entry)) continue;
-      const type = table[wrapper.typeIdx]?.definition;
-      if (
-        type?.kind !== "func" ||
-        type.params.length !== args.length + 1 ||
-        type.params.some((t) => t.kind !== "anyref") ||
-        type.results.length !== 1 ||
-        type.results[0]?.kind !== "anyref"
-      )
-        continue;
-      helper = functions.length;
-      functions.push(buildHelper(slots, wrapper, block, entry, sites.factory, type.params.length, self.type));
-      handlers.set(bridge, helper);
-    }
-    // Slot zero is the bridge's receiver parameter, filled only after allocation.
     const tmp = sig.params.length + f.locals.length;
-    const construct: NeutralInstr[] = [
-      nil,
-      ...args,
-      { op: "call", funcIdx: helper },
-      tee(tmp),
-      { op: "object.is_null" },
-      { op: "if", blockType: { kind: "val", type: anyref }, then: fallback, else: [get(tmp)] },
-      { op: "return" },
-    ];
-    functions[index] = {
-      ...f,
-      body: [...f.body.slice(0, tail.start), ...construct],
-      locals: [...f.locals, { name: "constructed", type: anyref }],
-    };
+    let changed = false;
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+    function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
+      const cached = memo.get(ops);
+      if (cached) return cached;
+      const body: NeutralInstr[] = [];
+      memo.set(ops, body);
+      for (let i = 0; i < ops.length; i++) {
+        const op = ops[i]!;
+        const tail = ordinaryConstruction(ops, i, s.construction!, target);
+        if (!tail) {
+          body.push(rewriteChildren(op, rewrite));
+          continue;
+        }
+        const end = i + 3;
+        const terminal = ops === f.body && end === ops.length - 1 && ops[end]?.op === "return";
+        const edge = invocation(tail, s, getter, sites.factory, target);
+        const fallback = ops.slice(i, end);
+        if (
+          edge &&
+          (terminal || edge.args.length === 1) &&
+          canMoveConstruction(f.body, ops, i, end, fallback, terminal)
+        ) {
+          const helper = handler(edge.bridge, edge.args.length, !terminal);
+          if (helper !== undefined) {
+            body.push(
+              nil,
+              ...edge.args,
+              { op: "call", funcIdx: helper },
+              tee(tmp),
+              { op: "object.is_null" },
+              { op: "if", blockType: { kind: "val", type: anyref }, then: fallback, else: [get(tmp)] },
+            );
+            changed = true;
+            i = end - 1;
+            continue;
+          }
+        }
+        body.push(rewriteChildren(op, rewrite));
+      }
+      return body;
+    }
+    const body = rewrite(f.body);
+    if (changed) functions[index] = { ...f, body, locals: [...f.locals, { name: "constructed", type: anyref }] };
   }
+}
+
+/** A nested value may discard only its private expansion locals. A use in a
+ * sibling, parent, or shared child keeps the original allocation sequence. */
+function canMoveConstruction(
+  body: NeutralInstr[],
+  region: NeutralInstr[],
+  start: number,
+  end: number,
+  fallback: NeutralInstr[],
+  terminal: boolean,
+) {
+  let relative = false;
+  const stores = new Set<number>();
+  walkInstructionDag(fallback, (op) => {
+    if (
+      op.op === "br" ||
+      op.op === "br_if" ||
+      op.op === "br_table" ||
+      op.op === "br_on_non_null" ||
+      op.op === "try_table" ||
+      op.op === "rethrow"
+    )
+      relative = true;
+    if (op.op === "local.set" || op.op === "local.tee") stores.add(op.index);
+  });
+  if (relative || terminal) return !relative;
+  // A later execution of this expression may miss after an earlier hit
+  // skipped the stores. The cold path must initialize its own spills on
+  // every incoming path, including sibling arms of a shared buffer.
+  let budget = 1024;
+  function initializesSpills(ops: NeutralInstr[], defined: Set<number>): boolean {
+    for (const op of ops) {
+      if (--budget < 0) return false;
+      if (op.op === "local.get" && stores.has(op.index) && !defined.has(op.index)) return false;
+      if (op.op === "local.set" || op.op === "local.tee") defined.add(op.index);
+      if (op.op === "if") {
+        const left = new Set(defined);
+        const right = new Set(defined);
+        if (!initializesSpills(op.then, left) || (op.else && !initializesSpills(op.else, right))) return false;
+        for (const local of left) if (right.has(local)) defined.add(local);
+      } else if (op.op === "block") {
+        if (!initializesSpills(op.body, defined)) return false;
+      } else {
+        let nested = false;
+        walkChildren(op, () => {
+          nested = true;
+        });
+        if (nested) return false;
+      }
+    }
+    return true;
+  }
+  if (!initializesSpills(fallback, new Set())) return false;
+  const seen = new Set<NeutralInstr[]>([body]);
+  for (const ops of seen)
+    for (const [i, op] of ops.entries()) {
+      if (ops === region && i >= start && i < end) continue;
+      if (op.op === "local.get" && stores.has(op.index)) return false;
+      walkChildren(op, (child) => seen.add(child));
+    }
+  return true;
 }
