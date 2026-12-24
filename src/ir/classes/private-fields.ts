@@ -52,7 +52,10 @@ function privateFieldsBeside(field: PrivateFieldDeclaration): PrivateFieldIndice
 
 const indexConst = (b: IrFunctionBuilder, value: number): IrValueId => b.emitConst({ kind: "i32", value }, I32);
 
-/** PrivateFieldAdd (§7.3.28) of `field` with its initial `value` to `receiver`: a TypeError where it has it already. */
+/**
+ * PrivateFieldAdd (§7.3.28) of `field` with its initial `value` to `receiver`: a TypeError where it has it already or is
+ * not extensible.
+ */
 export function addPrivateField(
   b: IrFunctionBuilder,
   receiver: IrValueId,
@@ -69,7 +72,7 @@ export function addPrivateField(
     b.emitCoerceToExternref(value),
   ];
   const added = b.emitCall(irIntrinsicFuncRef("js.object.private-field-add"), operands, irBool())!;
-  const message = `Cannot initialize ${field.name.text} twice on the same object`;
+  const message = `Cannot add ${field.name.text} to an object that has it already or is not extensible`;
   emitThrowTypeErrorIf(b, b.emitUnary("i32.eqz", added, irBool()), message, REALM_TYPE_ERROR);
 }
 
