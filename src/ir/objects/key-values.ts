@@ -225,3 +225,7 @@ export function memberKeyOf(
   if (ts.isPropertyAccessExpression(access)) return access.name;
   return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression : undefined;
 }
+
+/** A name, also where it is spelled as a text. */
+export const isNameOrText = (node: ts.Node): node is ts.Identifier | ts.StringLiteralLike =>
+  ts.isIdentifier(node) || ts.isStringLiteralLike(node);

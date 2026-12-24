@@ -157,6 +157,8 @@ function compilerOptionFingerprint(options: CompileOptions): string {
   return JSON.stringify({
     target: requestedCompileTarget(options),
     fast: options.fast === true,
+    optimize: options.optimize,
+    prefer: options.prefer,
     nativeStrings: options.nativeStrings === true,
     utf8Storage: options.utf8Storage === true,
     hostBridge: options.hostBridge ?? "auto",

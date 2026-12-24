@@ -71,25 +71,28 @@ function observe(mod: WasmModule) {
   body.unshift(...counter(mod, "entered"));
   body.splice(-1, 0, ...counter(mod, "rejected"));
 
-  // Count actual hot arms in the region caller. The ordinary source dispatch
-  // also contains these method names and must not satisfy this assertion.
+  // Each exit reads a method the receiver's layout holds and looks it up only when nothing is held. Count the look-ups
+  // in the region's caller alone: the ordinary source dispatch also names these methods.
   const exits = ["word", "other", "finish"];
-  const hits = exits.map((key) => ({ hash: nativeStringLiteralHash(key), add: counter(mod, key) }));
-  for (const fn of mod.functions) {
-    if (!fn.body.some((op) => calls(op, region))) continue;
-    walkInstructionDag(fn.body, (op) => {
-      if (op.op !== "if" || !op.else || !op.then.some((item) => calls(item, bind))) return;
-      const key = op.then[1];
-      if (key?.op !== "global.get") return;
-      const literal = mod.globals[key.index]!;
-      for (const { hash, add } of hits)
-        if (literal.init.some((item) => item.op === "i32.const" && item.value === hash)) op.else.unshift(...add);
+  const lookups = exits.map((key) => ({ hash: nativeStringLiteralHash(key), add: counter(mod, key) }));
+  const countLookups = (ops: Instr[]) => {
+    const at = ops.findIndex((op) => calls(op, bind));
+    const key = ops.slice(0, Math.max(at, 0)).findLast((op) => op.op === "global.get");
+    if (key?.op !== "global.get") return;
+    const { init } = mod.globals[key.index]!;
+    for (const { hash, add } of lookups)
+      if (init.some((item) => item.op === "i32.const" && item.value === hash)) ops.splice(at, 0, ...add);
+  };
+  for (const { body } of mod.functions.filter((fn) => fn.body.some((op) => calls(op, region)))) {
+    walkInstructionDag(body, (op) => {
+      if (op.op === "block") countLookups(op.body);
     });
   }
   const count = run(new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod))));
   expect(count("entered")).toBe(8);
   expect(count("rejected")).toBe(0);
-  expect(exits.map(count)).toEqual([1, 1, 1]);
+  // Every exit runs twice on one scanner. The getter and the own method that replaces it are never held.
+  expect(exits.map(count)).toEqual([1, 1, 3]);
 }
 
 it("reuses the scanner receiver on all three successful exits and observes a replaced terminal", async () => {

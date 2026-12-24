@@ -4,7 +4,8 @@
  * (`console.log.call(console, v)`): each argument as node's console prints a primitive, joined by spaces, one line on
  * the program's stdout; they answer `undefined`. What node prints otherwise is the run-time abort, never a ToString:
  * an object or a function (node inspects it, `{ a: 1 }`), and a first string argument holding a `util.format`
- * directive (`%s`, `%%`, …) followed by more arguments (node formats it).
+ * directive (`%s`, `%%`, …) followed by more arguments (node formats it). (#7172) A program with such an abort site is
+ * compiled again with the console library, whose methods hand these one finished string.
  */
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN } from "../core/async-callables.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
@@ -19,7 +20,9 @@ import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dyna
 import { forEachArgument, readSlot } from "./dynamic-index-loop.js";
 import { appendText, emptyText } from "./slot-instrs.js";
 
-const FORMAT = "console output of a format string: node formats it with util.format";
+/** Every abort of this module starts so: a program that holds one gets the console library (`console-library.ts`). */
+export const CONSOLE_ABORT_PREFIX = "console output of ";
+const FORMAT = `${CONSOLE_ABORT_PREFIX}a format string: node formats it with util.format`;
 
 /**
  * Whether an argument is the first of several, so a string with a directive is a format: a constant for the call's own
@@ -117,7 +120,7 @@ function consoleText(
         : kind === "string" && formats !== false
           ? unlessFormat(b, instr, value, r, formats)
           : TO_STRING_ARM[kind] === "to-primitive"
-            ? b.abortText(instr, `console output of ${article(kind)}: node prints it by inspection`, r)
+            ? b.abortText(instr, `${CONSOLE_ABORT_PREFIX}${article(kind)}: node prints it by inspection`, r)
             : b.stringOf(instr, value, r, [kind]),
     b.kinds.kindsOf(value),
   );

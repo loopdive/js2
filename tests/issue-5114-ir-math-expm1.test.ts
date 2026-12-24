@@ -132,7 +132,7 @@ describe("#5114 exact ambient Math.expm1 IR ownership", () => {
     }
   });
 
-  it("attaches Math_expm1 and its sole deduplicated Math_exp dependency", () => {
+  it("attaches Math_expm1", () => {
     const analysis = analyzeSource(`export function expm1(value: number): number { return Math.expm1(value); }`);
     const declaration = analysis.sourceFile.statements.find(ts.isFunctionDeclaration);
     if (!declaration) throw new Error("missing expm1 declaration");
@@ -153,19 +153,13 @@ describe("#5114 exact ambient Math.expm1 IR ownership", () => {
     if (!prepared) throw new Error("expected a non-empty runtime manifest");
 
     expect(prepared.manifest.intrinsicUses.map((use) => use.id)).toEqual(["math.expm1"]);
-    expect(prepared.manifest.features).toEqual(["math.exp", "math.expm1"]);
+    expect(prepared.manifest.features).toEqual(["math.expm1"]);
     expect(prepared.manifest.hostCapabilities).toEqual([]);
     expect(prepared.manifest.providers).toEqual([
       expect.objectContaining({
-        id: "selfhost.math.exp",
-        feature: "math.exp",
-        dependencies: [],
-        implementation: { kind: "self-hosted", symbol: "Math_exp" },
-      }),
-      expect.objectContaining({
         id: "selfhost.math.expm1",
         feature: "math.expm1",
-        dependencies: ["math.exp"],
+        dependencies: [],
         implementation: { kind: "self-hosted", symbol: "Math_expm1" },
       }),
     ]);

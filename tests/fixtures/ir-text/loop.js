@@ -4,56 +4,50 @@ function sum(n) {                //| func @sum(%0: externref n) -> f64 {
                                  //|   slot $i: f64
   let total = 0;                 //|   %1: f64 = const f64 0
                                  //|   slot.write %1 $total
-  for (let i = 0; i < n; i++) {  //|   %2: f64 = const f64 0
-                                 //|   slot.write %2 $i
-                                 //|   for.loop loopLabel=0
-                                 //|   cond {
-                                 //|     %3: f64 = slot.read $i
-                                 //|     %4: f64 = intrinsic js.number.unbox (%0)
-                                 //|     %5: bool = binary f64.lt %3, %4
+  for (let i = 0; i < n; i++) {  //|   for.loop (%1) loopLabel=0
+                                 //|   params {
+                                 //|     %2: f64 = loop.param name=i
+                                 //|   } cond {
+                                 //|     %3: f64 = intrinsic js.number.unbox (%0)
+                                 //|     %4: bool = binary f64.lt %2, %3
     if (i % 2 === 0) total += i; //|   } body {
-                                 //|     %6: f64 = slot.read $i
-                                 //|     %7: f64 = const f64 2
-                                 //|     %8: i32 = const i32 1
-                                 //|     %9: f64 = const f64 -9223372036854776000
-                                 //|     %10: i32 = binary f64.ge %6, %9
-                                 //|     %11: f64 = const f64 9223372036854776000
-                                 //|     %12: i32 = binary f64.lt %6, %11
-                                 //|     %13: i32 = binary i32.and %8, %10
-                                 //|     %14: i32 = binary i32.and %13, %12
-                                 //|     %15: f64 = if %14
+                                 //|     %5: f64 = const f64 2
+                                 //|     %6: i32 = const i32 1
+                                 //|     %7: f64 = const f64 -9223372036854776000
+                                 //|     %8: i32 = binary f64.ge %2, %7
+                                 //|     %9: f64 = const f64 9223372036854776000
+                                 //|     %10: i32 = binary f64.lt %2, %9
+                                 //|     %11: i32 = binary i32.and %6, %8
+                                 //|     %12: i32 = binary i32.and %11, %10
+                                 //|     %13: f64 = if %12
                                  //|     then {
-                                 //|       %16: i64 = unary i64.trunc_f64_s %6
-                                 //|       %17: i64 = const i64 2n
-                                 //|       %18: i64 = binary i64.rem_s %16, %17
-                                 //|       %19: f64 = unary f64.convert_i64_s %18
-                                 //|       %20: f64 = binary f64.copysign %19, %6
+                                 //|       %14: i64 = unary i64.trunc_f64_s %2
+                                 //|       %15: i64 = const i64 2n
+                                 //|       %16: i64 = binary i64.rem_s %14, %15
+                                 //|       %17: f64 = unary f64.convert_i64_s %16
+                                 //|       %18: f64 = binary f64.copysign %17, %2
                                  //|     } else {
-                                 //|       %21: f64 = call @__fmod (%6, %7)
-                                 //|     } thenValue=%20 elseValue=%21
-                                 //|     %22: f64 = const f64 0
-                                 //|     %23: bool = binary f64.eq %15, %22
-                                 //|     if.stmt %23
+                                 //|       %19: f64 = call @__fmod (%2, %5)
+                                 //|     } thenValue=%18 elseValue=%19
+                                 //|     %20: bool = binary f64.eq %13, %1
+                                 //|     if.stmt %20
                                  //|     then {
-                                 //|       %24: f64 = slot.read $total
-                                 //|       %25: f64 = slot.read $i
-                                 //|       %26: f64 = binary f64.add %24, %25
-                                 //|       slot.write %26 $total
+                                 //|       %21: f64 = slot.read $total
+                                 //|       %22: f64 = binary f64.add %21, %2
+                                 //|       slot.write %22 $total
     else total -= 1;             //|     } else {
-                                 //|       %27: f64 = slot.read $total
-                                 //|       %28: f64 = const f64 1
-                                 //|       %29: f64 = binary f64.sub %27, %28
-                                 //|       slot.write %29 $total
+                                 //|       %23: f64 = slot.read $total
+                                 //|       %24: f64 = const f64 1
+                                 //|       %25: f64 = binary f64.sub %23, %24
+                                 //|       slot.write %25 $total
                                  //|     }
                                  //|   } update {  <- line 4
-                                 //|     %30: f64 = slot.read $i
-                                 //|     %31: f64 = const f64 1
-                                 //|     %32: f64 = binary f64.add %30, %31
-                                 //|     slot.write %32 $i
-                                 //|   } condValue=%5
+                                 //|     %26: f64 = const f64 1
+                                 //|     %27: f64 = binary f64.add %2, %26
+                                 //|   } condValue=%4 nexts=(%27)
   }
-  return total;                  //|   %33: f64 = slot.read $total
-                                 //|   return %33
+  return total;                  //|   %28: f64 = slot.read $total
+                                 //|   return %28
                                  //| }
 }
 sum(10);                         //| func @<module-init>() {

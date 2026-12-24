@@ -11,9 +11,8 @@
  * - `IR_DYN_LENGTH_OF_ARRAY_LIKE` is LengthOfArrayLike (§7.3.18), which `next` reads on every step.
  *
  * (#8083) {@link iteratorMethodOf} also answers a built-in that reads an object without an iterator as an array-like
- * (Array.from, a TypedArray constructor), and (#8097) `forEachIterated` (`dynamic-iterator-record.ts`) one that
- * iterates (the Map and Set constructors, the Promise combinators), each over a default iterator's indices or a
- * program iterator's protocol (`dynamic-iterator-protocol.ts`).
+ * (Array.from, a TypedArray constructor), and (#8097) {@link getIterator} one that iterates (the Map and Set constructors,
+ * the Promise combinators), whose loops over the values are in `dynamic-iterated-values.ts`.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
@@ -33,21 +32,11 @@ import {
   type IterationKind,
   type IteratorObjectKind,
 } from "./builtin-prototype-keys.js";
-import { byIndexedFamily, iteratedLength, lengthOfArrayLike, type IndexedFamily } from "./dynamic-array-like.js";
+import { byIndexedFamily, lengthOfArrayLike, type IndexedFamily } from "./dynamic-array-like.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import { createStringIterator } from "./dynamic-string-iterators.js";
 import { branded, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { getIndex } from "./dynamic-index-operations.js";
-import { slotLoop, successor } from "./dynamic-index-loop.js";
-import {
-  closingDefaultIterator,
-  forEachIteratorValue,
-  iteratorFromMethod,
-  recordOf,
-  selfIterator,
-  type RecordRead,
-  type ValueStep,
-} from "./dynamic-iterator-protocol.js";
+import { iteratorFromMethod, recordOf, selfIterator, type RecordRead } from "./dynamic-iterator-protocol.js";
 import { keyPathReaches, unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
 import { objectOperation } from "./dynamic-object-operations.js";
@@ -61,7 +50,7 @@ import {
   isOrdinaryObject,
   type CarrierKind,
 } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, carried, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, carried } from "./dynamic-value-types.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { wellKnownSymbol } from "./dynamic-symbol.js";
 
@@ -129,8 +118,7 @@ export function defaultIteratedArray(
   result: IrValueId,
 ): IrInstr[] {
   const abort: Arm = (r) => b.abort(instr, "for-of over a value whose iterator the realm does not run", r);
-  const iterated = (_: ValueLoop, family: IteratedFamily): Arm =>
-    family === "array" ? (r) => [carried(value, r)] : abort;
+  const iterated = (family: IteratedFamily): Arm => (family === "array" ? (r) => [carried(value, r)] : abort);
   return getIterator(b, instr, value, "for-of", iterated, result);
 }
 
@@ -139,9 +127,6 @@ export function dynamicLengthOfArrayLike(b: ObjectStaticBuilders, instr: Call): 
   return lengthOfArrayLike(b, instr, instr.args[0]!, instr.result!).instrs;
 }
 
-/** The loop that runs `step` on each value an iteration yields. */
-export type ValueLoop = (step: ValueStep) => IrInstr[];
-
 /**
  * The iterator GetIterator found: an Array's or a TypedArray's default one, whose `next` walks the indices, or
  * (#8097) a program's iterator, run by the protocol (`dynamic-iterator-protocol.ts`).
@@ -149,39 +134,10 @@ export type ValueLoop = (step: ValueStep) => IrInstr[];
 export type IteratedFamily = IndexedFamily | "iterator";
 
 /**
- * What GetIterator found, for its consumer: the loop over the values and the iterator's family, and (#8109) for a
- * program's iterator the reads of its record, which a front-end loop keeps across its steps.
+ * What GetIterator found, for its consumer: the iterator's family, and of a program's iterator the reads of its record.
+ * More than one branch may write the arm it answers, which builds its instructions anew each time.
  */
-export type Iterated = (values: ValueLoop, family: IteratedFamily, record?: () => RecordRead) => Arm;
-
-/**
- * The values of `object` as its default array iterator yields them: on each step LengthOfArrayLike (`length`), then
- * Get of the index while it is below; the index lives in the slot `${what} index`. What `step` throws closes the
- * iterator (`closingDefaultIterator`).
- */
-export const indexedValues =
-  (b: ObjectStaticBuilders, instr: IrInstr, what: string, object: IrValueId, family: IndexedFamily): ValueLoop =>
-  (step) => {
-    const zero = b.fresh();
-    const below = (index: IrValueId, inside: IrValueId): IrInstr[] => {
-      const end = b.fresh();
-      return [
-        ...iteratedLength(b, instr, family)(object, end),
-        { kind: "binary", op: "f64.lt", lhs: index, rhs: end, result: inside, resultType: BOOLEAN },
-      ];
-    };
-    return [
-      numberConst(0, zero),
-      ...slotLoop(b, b.slot(`${what} index`, { kind: "f64" }), zero, below, (index, next) => {
-        const value = b.fresh();
-        return [
-          ...getIndex(b, object, index, value),
-          ...closingDefaultIterator(b, instr, what, step(value, index)),
-          ...successor(b, index, next),
-        ];
-      }),
-    ];
-  };
+export type Iterated = (family: IteratedFamily, record?: () => RecordRead) => Arm;
 
 /**
  * (#8119) `then` where %ArrayIteratorPrototype%.next is the realm's own, which a default iterator's walk over indices
@@ -201,19 +157,6 @@ function pristineNext(b: ObjectStaticBuilders, instr: IrInstr, then: Arm, otherw
     ];
   };
 }
-
-/** The iteration of the program's iterator `read` gives, for `iterated`: the protocol's loop over its values. */
-const byProtocol =
-  (b: ObjectStaticBuilders, instr: IrInstr, what: string, iterated: Iterated, read: () => RecordRead): Arm =>
-  (r) =>
-    iterated(
-      (step) => {
-        const { instrs, record } = read();
-        return [...instrs, ...forEachIteratorValue(b, instr, what, record, step)];
-      },
-      "iterator",
-      read,
-    )(r);
 
 /**
  * (#8119) GetIterator of `object` whose @@iterator is `method`, for `what`, as `iterated` consumes it: a default
@@ -237,7 +180,7 @@ export function iterationByMethod(
   method: IrValueId,
 ): Arm {
   const brands = isOrdinaryObject(kind);
-  const byRecord = (iterator: Arm): Arm => byProtocol(b, instr, what, iterated, () => recordOf(b, iterator));
+  const byRecord = (iterator: Arm): Arm => iterated("iterator", () => recordOf(b, iterator));
   const fromMethod: Arm = (r) => iteratorFromMethod(b, instr, what, object, method, r);
   if (!IS_OBJECT[kind] && kind !== "string") return byRecord(fromMethod);
   const created =
@@ -262,12 +205,7 @@ export function iterationByMethod(
     : [];
   const called = byRecord(builtinMethodChain(b, collectionTests, fromMethod, CARRIER));
   const indexed = (family: IndexedFamily): Arm =>
-    pristineNext(
-      b,
-      instr,
-      iterated(indexedValues(b, instr, what, object, family), family),
-      byRecord(created("Array", "values")),
-    );
+    pristineNext(b, instr, iterated(family), byRecord(created("Array", "values")));
   const defaults: readonly (readonly [held: boolean, owner: string, answer: Arm])[] = [
     [holdsFamily(b.program, "array"), ARRAY_PROTOTYPE, brands ? byIndexedFamily(b, object, indexed) : indexed("array")],
     [
@@ -275,11 +213,7 @@ export function iterationByMethod(
       TYPED_ARRAY_PROTOTYPE_ID,
       brands ? branded(b, object, REALM_BRAND.typedArray, indexed("typedArray"), called) : called,
     ],
-    [
-      holdsIteratorPrototype(b.program),
-      ITERATOR_PROTOTYPE_ID,
-      byProtocol(b, instr, what, iterated, () => selfIterator(b, object)),
-    ],
+    [holdsIteratorPrototype(b.program), ITERATOR_PROTOTYPE_ID, iterated("iterator", () => selfIterator(b, object))],
     // (#8129) String.prototype's creates a String iterator over ToString of its `this`, run by the protocol.
     [
       holdsFamily(b.program, "stringIterator"),
@@ -300,8 +234,8 @@ export function iterationByMethod(
 /**
  * (#8083) GetMethod(`object`, @@iterator) for a built-in that iterates an object with an iterator and reads any other as
  * an array-like (Array.from), as far as the realm answers it ({@link symbolMethodOf}). A method that is `undefined` or
- * `null` is `arrayLike`, any other answers {@link iterationByMethod}. `iterated` is told the loop over the values and the
- * family of the iterator.
+ * `null` is `arrayLike`, any other answers {@link iterationByMethod}. `iterated` is told the family of the
+ * iterator and the reads of a program iterator's record.
  */
 export const iteratorMethodOf = (
   b: ObjectStaticBuilders,

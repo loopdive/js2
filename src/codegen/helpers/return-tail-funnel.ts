@@ -94,6 +94,7 @@ function rewrite(list: Instr[], depth: number, slots: Map<string, number>, added
     switch (instr.op) {
       case "br":
       case "br_if":
+      case "br_on_non_null":
       case "rethrow":
         out.push({ ...instr, depth: shift(instr.depth) });
         break;
