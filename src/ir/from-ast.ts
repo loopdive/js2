@@ -94,7 +94,6 @@ import {
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
 import { hideShadowed } from "./bindings/block-shadowing.js";
 import { writtenInTopLevelFunction } from "./bindings/const-binding-writes.js";
-import { forInDeclaration, type ForInHead } from "./bindings/for-in-lexical.js";
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
 import {
@@ -176,7 +175,8 @@ import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee } from "./realm/
 import { mathParameters, realmAnswersMathCall } from "../shared/contracts/math-methods.js";
 import { lowerPreparedTemplate } from "./arrays/prepared-tagged-template.js";
 import { lowerPreparedArrayLiteral } from "./arrays/prepared-array-literal.js";
-import { readsForOfTdz, forOfShadowNames } from "./bindings/for-of-lexical.js";
+import { readsForHeadTdz, refuseForHeadWrite, forHeadShadowNames } from "./bindings/for-head-lexical.js";
+import { isStrictContext } from "../shared/is-strict-function.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../shared/contracts/dynamic-for-of-helper.js";
 
 import { checkerOracleOf, TsCheckerOracle, type TypeOracle } from "../checker/oracle.js";
@@ -5399,7 +5399,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   }
   if (ts.isElementAccessExpression(expr)) return lowerArrayTailRead(expr, cx, () => lowerElementAccess(expr, cx, hint));
   if (ts.isArrayLiteralExpression(expr)) return lowerArrayLiteral(expr, cx, hint);
-  if (ts.isIdentifier(expr) && functionObjects.onPreparedDynamicLane(cx.resolver) && readsForOfTdz(expr, cx)) {
+  if (ts.isIdentifier(expr) && functionObjects.onPreparedDynamicLane(cx.resolver) && readsForHeadTdz(expr, cx)) {
     emitBindingReferenceError(cx.builder, expr.text, true);
     return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
   }
@@ -11167,12 +11167,6 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: dynamic for-in runtime is unavailable in ${cx.funcName}`);
   if (cx.unselected && hoisting.hasEmptyForInIteration(stmt, (id) => isGlobalUndefinedRead(id, cx))) return;
   const head = forInHead(stmt, cx);
-  const named = head.kind === "name" ? head : undefined;
-  if (named?.lexical === "tdz") {
-    emitBindingReferenceError(cx.builder, named.name.text, true);
-    return;
-  }
-  const storeKey = forInKeyStore(head, cx);
   const receiver = forInReceiver(stmt.expression, cx);
   const externref = irVal({ kind: "externref" });
   const i32 = irVal({ kind: "i32" });
@@ -11181,10 +11175,9 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
 
   const counterSlot = cx.builder.declareSlot("__forin_i", { kind: "i32" });
   // The loop keeps the key in a slot of its own only where the head stores it nowhere else (`forInHead`).
-  const storesElsewhere = head.kind === "target" || named?.target || named?.lexical;
   const loopSlot =
-    named && !storesElsewhere
-      ? { name: named.name.text, slot: cx.builder.declareSlot(`__forin_${named.name.text}`, { kind: "externref" }) }
+    head.kind === "own-slot"
+      ? { name: head.name.text, slot: cx.builder.declareSlot(`__forin_${head.name.text}`, { kind: "externref" }) }
       : undefined;
   cx.builder.emitSlotWrite(counterSlot, cx.builder.emitConst({ kind: "i32", value: 0 }, i32));
 
@@ -11205,9 +11198,7 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   const headIsDynamicCarrier = !headIsHostString && cx.resolver?.dynamicCarrierIsExternref?.() === true;
   // (#7377) A binding takes the key as the dynamic value it is on the externref-carrier lane; anywhere else the
   // store refuses the externref by name.
-  const keyType = storesElsewhere && headIsDynamicCarrier ? irDynamic() : externref;
-  if ((named?.lexical || head.kind === "target") && !headIsDynamicCarrier)
-    demoteToLegacy("body-shape-rejected", "for-in lexical or target head requires dynamic key representation");
+  const keyType = head.kind === "stored" && headIsDynamicCarrier ? irDynamic() : externref;
   lowerCountedLoop(stmt, cx, {
     cond: () => cx.builder.emitBinary("i32.lt_s", cx.builder.emitSlotRead(counterSlot), length, i32),
     step: (bodyCx) => {
@@ -11227,7 +11218,7 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
       if (loopSlot) cx.builder.emitSlotWrite(loopSlot.slot, key);
       const live = cx.builder.emitCall(plan.has, [receiver, key], IR_BOOL);
       const liveBody = cx.builder.collectBodyInstrs(() => {
-        storeKey(key, bodyCx);
+        if (head.kind === "stored") head.store(key, bodyCx);
         lowerStmt(stmt.statement, bodyCx);
       });
       cx.builder.emitIfStmt({ cond: live, then: liveBody, else: [] });
@@ -11255,89 +11246,82 @@ function forInReceiver(expression: ts.Expression, cx: LowerCtx): IrValueId {
   );
 }
 
-/**
- * How the loop's live branch takes each key for `head` (a `tdz` head never reaches the loop): the name's write, or the
- * call's ReferenceError; a head that names no binding takes it in the loop's own slot, written before the branch.
- */
-function forInKeyStore(
-  head: ForInHead<IdentifierWriteTarget>,
-  cx: LowerCtx,
-): (key: IrValueId, bodyCx: LowerCtx) => void {
-  if (head.kind === "call")
-    return (_key, bodyCx) => void lowerCallTargetReferenceError(head.call, "for-loop", callTargetHost(bodyCx));
-  if (head.kind === "target") return (key, bodyCx) => assignForHead(head.target, key, bodyCx);
-  const { name, target, lexical } = head;
-  if (lexical && lexical !== "tdz")
-    return (key, bodyCx) => bindLocalName(lexical.declaration, name.text, key, lexical.isConst, bodyCx);
-  if (target) return (key, bodyCx) => storeIdentifierWrite(name, target, { source: name, lower: () => key }, bodyCx);
-  return () => {};
+/** How a loop's live branch stores a step's value where its head says. */
+type ForHeadStore = (value: IrValueId, bodyCx: LowerCtx) => void;
+
+/** How a for-in head takes each key: `stored` by the live branch, or in the loop's own slot where it names no binding. */
+type ForInHead =
+  | { readonly kind: "stored"; readonly store: ForHeadStore }
+  | { readonly kind: "own-slot"; readonly name: ts.Identifier };
+
+function forInHead(stmt: ts.ForInStatement, cx: LowerCtx): ForInHead {
+  const prepared = functionObjects.onPreparedDynamicLane(cx.resolver);
+  const list = ts.isVariableDeclarationList(stmt.initializer) ? stmt.initializer : undefined;
+  const declaration = list?.declarations[0];
+  const head = list ? declaration?.name : peelParensExpr(stmt.initializer as ts.Expression);
+  // TypeScript reads `for (let in o)`, whose head is the name `let`, as a declaration of nothing.
+  if (!head) demoteToLegacy("body-shape-rejected", `ir/from-ast: for-in head declares nothing (${cx.funcName})`);
+  const isName = ts.isIdentifier(head) && (!list || !prepared || isVarDeclarationList(list));
+  if (!isName) {
+    if (!prepared)
+      demoteToLegacy("body-shape-rejected", `ir/from-ast: for-in head is not an identifier (${cx.funcName})`);
+    const store = list
+      ? forHeadDeclarationStore(list, stmt.expression, cx)
+      : forHeadTargetStore(head as ts.Expression, cx);
+    return { kind: "stored", store };
+  }
+  if (declaration?.initializer && (cx.moduleBindings || cx.objectEnvironment || isStrictContext(stmt)))
+    demoteToLegacy("body-shape-rejected", "for-in initializer outside a sloppy function's hoisted var");
+  if (cx.objectEnvironment && objectEnvironments.referenceRecords(head, cx.objectEnvironment).length > 0)
+    return { kind: "stored", store: (key, bodyCx) => assignForHead(head, key, bodyCx) };
+  const target = declaration ? forInVarTarget(declaration, head, cx) : forInNameTarget(head, cx);
+  if (!target) return { kind: "own-slot", name: head };
+  return {
+    kind: "stored",
+    store: (key, bodyCx) => storeIdentifierWrite(head, target, { source: head, lower: () => key }, bodyCx),
+  };
 }
 
-/** A Prepared var uses script or hoisted storage. A with record takes precedence. */
-function forInHead(stmt: ts.ForInStatement, cx: LowerCtx): ForInHead<IdentifierWriteTarget> {
-  const init = ts.isVariableDeclarationList(stmt.initializer) ? stmt.initializer : peelParensExpr(stmt.initializer);
-  const headName = ts.isVariableDeclarationList(init) ? init.declarations[0]?.name : init;
+/** The binding a for-in's `var name` head writes, or `undefined` where the ordinary pipeline keeps it in the loop. */
+function forInVarTarget(
+  declaration: ts.VariableDeclaration,
+  name: ts.Identifier,
+  cx: LowerCtx,
+): IdentifierWriteTarget | undefined {
+  // Annex B initializes the function var, or the catch parameter it redeclares (B.3.5), before the receiver, even on
+  // an empty enumeration.
+  if (declaration.initializer) lowerIdentifierAssignment(name, declaration.initializer, cx);
+  if (hoisting.matchingVarBinding(declaration, cx.scope) || bindUninitializedModuleVar(declaration, name.text, cx))
+    return identifierWriteTarget(name, name, cx);
+  if (!cx.unselected) return undefined;
+  const binding = cx.scope.get(name.text);
   if (
-    ts.isVariableDeclarationList(init) &&
-    init.declarations[0]?.initializer &&
-    (cx.moduleBindings || cx.objectEnvironment)
+    cx.moduleBindings === undefined &&
+    cx.checker &&
+    hoisting.isHoistedVar(declaration, cx.checker) &&
+    binding &&
+    hoisting.isDynamicForInBinding(binding)
   )
-    demoteToLegacy("body-shape-rejected", "for-in initializer requires a hoisted function var");
-  if (
-    cx.objectEnvironment &&
-    headName &&
-    ts.isIdentifier(headName) &&
-    objectEnvironments.referenceRecords(headName, cx.objectEnvironment).length > 0
-  )
-    return { kind: "target", target: headName };
-  if (ts.isVariableDeclarationList(init)) {
-    const { declaration, name, lexical } = forInDeclaration(stmt, init, !!cx.unselected, cx.funcName);
-    if (lexical) return { kind: "name", name, target: undefined, lexical };
-    // Annex B initializes the function var, or the catch parameter it redeclares (B.3.5), before the receiver, even on
-    // an empty enumeration.
-    if (declaration.initializer) lowerIdentifierAssignment(name, declaration.initializer, cx);
-    if (hoisting.matchingVarBinding(declaration, cx.scope) || bindUninitializedModuleVar(declaration, name.text, cx))
-      return { kind: "name", name, target: identifierWriteTarget(name, name, cx) };
-    if (cx.unselected) {
-      const binding = cx.scope.get(name.text);
-      if (
-        cx.moduleBindings === undefined &&
-        cx.checker &&
-        hoisting.isHoistedVar(declaration, cx.checker) &&
-        binding &&
-        hoisting.isDynamicForInBinding(binding)
-      )
-        return { kind: "name", name, target: { kind: "scope", binding } };
-      throw new IrUnsupportedError(
-        "body-shape-rejected",
-        "build",
-        `ir/from-ast: for-in head "${name.text}" declares no ${cx.moduleBindings === undefined ? "writable function var" : "script var"} (${cx.funcName})`,
-      );
-    }
-    return { kind: "name", name, target: undefined };
-  }
-  if (!ts.isIdentifier(init)) {
-    const call = webCompatCallTarget(init, cx);
-    if (call) return { kind: "call", call };
-    if (functionObjects.onPreparedDynamicLane(cx.resolver)) return { kind: "target", target: init };
-    throw new IrUnsupportedError(
-      "body-shape-rejected",
-      "build",
-      `ir/from-ast: for-in head is not an identifier (${cx.funcName})`,
-    );
-  }
-  const target = identifierWriteTarget(init, init, cx) ?? refuseUndeclaredWrite(init, cx);
+    return { kind: "scope", binding };
+  demoteToLegacy(
+    "body-shape-rejected",
+    `ir/from-ast: for-in head "${name.text}" declares no ${cx.moduleBindings === undefined ? "writable function var" : "script var"} (${cx.funcName})`,
+  );
+}
+
+/** The binding a for-in's `name` head assigns. */
+function forInNameTarget(name: ts.Identifier, cx: LowerCtx): IdentifierWriteTarget {
+  const target = identifierWriteTarget(name, name, cx) ?? refuseUndeclaredWrite(name, cx);
   if (
     target.kind === "scope" &&
     target.binding.kind !== "moduleGlobal" &&
     !(cx.unselected && cx.moduleBindings === undefined && hoisting.isDynamicForInBinding(target.binding))
   )
-    throw new IrUnsupportedError(
+    demoteToLegacy(
       "body-shape-rejected",
-      "build",
-      `ir/from-ast: for-in head "${init.text}" is not a script var (${cx.funcName})`,
+      `ir/from-ast: for-in head "${name.text}" is not a script var (${cx.funcName})`,
     );
-  return { kind: "name", name: init, target };
+  return target;
 }
 
 // ---------------------------------------------------------------------------
@@ -12207,38 +12191,50 @@ const assignForHead = (head: ts.Expression, value: IrValueId, cx: LowerCtx): voi
   isAssignmentPattern(head) ? lowerDynamicAssignment(head, value, cx) : assignmentTargetReference(head, cx)(value);
 
 /**
- * How a dynamic for-of head stores each step's value (§14.7.5.7 ForIn/OfBodyEvaluation step 6.h-i): a `let`/`const`
- * head binds a fresh element, as a body-level `let` is bound, so a closure captures this iteration's value; (#8113)
- * an assignment head evaluates its reference after the value and writes it, or runs its assignment pattern; (#8346)
- * a web-compat call head evaluates its call after the value, then throws.
+ * How a dynamic for-of head stores each step's value (§14.7.5.7 ForIn/OfBodyEvaluation step 6.h-i), as a for-in head
+ * that is no plain `var` or name stores each key.
  */
-function forOfHeadStore(stmt: ts.ForOfStatement, cx: LowerCtx): (value: IrValueId, bodyCx: LowerCtx) => void {
-  const init = stmt.initializer;
-  if (!ts.isVariableDeclarationList(init)) {
-    const call = webCompatCallTarget(init, cx);
-    if (call) return (_value, bodyCx) => void lowerCallTargetReferenceError(call, "for-loop", callTargetHost(bodyCx));
-    return (value, bodyCx) => assignForHead(init, value, bodyCx);
-  }
+const forOfHeadStore = ({ initializer, expression }: ts.ForOfStatement, cx: LowerCtx): ForHeadStore =>
+  ts.isVariableDeclarationList(initializer)
+    ? forHeadDeclarationStore(initializer, expression, cx)
+    : forHeadTargetStore(initializer, cx);
+
+/**
+ * (#8113) An assignment head evaluates its reference after the value and writes it, or runs its assignment pattern;
+ * (#8346) a web-compat call head evaluates its call after the value, then throws.
+ */
+function forHeadTargetStore(head: ts.Expression, cx: LowerCtx): ForHeadStore {
+  const call = webCompatCallTarget(head, cx);
+  if (call) return (_value, bodyCx) => void lowerCallTargetReferenceError(call, "for-loop", callTargetHost(bodyCx));
+  return (value, bodyCx) => assignForHead(head, value, bodyCx);
+}
+
+/**
+ * A `let`/`const` head over `iterated` binds a fresh element, as a body-level `let` is bound, so a closure captures
+ * this iteration's value; (#8115) a `var` head names the function's or the script's hoisted binding, which each step
+ * assigns.
+ */
+function forHeadDeclarationStore(
+  init: ts.VariableDeclarationList,
+  iterated: ts.Expression,
+  cx: LowerCtx,
+): ForHeadStore {
   const decl = init.declarations[0]!;
   const head = decl.name;
-  // (#8115) A `var` head names the function's or the script's hoisted binding, which each step assigns.
   if (isVarDeclarationList(init))
     return ts.isIdentifier(head)
       ? (value, bodyCx) => assignmentTargetReference(head, bodyCx)(value)
       : (value, bodyCx) => lowerDynamicPattern(head, value, varLeafBinder(bodyCx), bodyCx);
   const names = ts.isIdentifier(head) ? [head] : [...patternLeaves(head)].map((leaf) => leaf.name);
-  const shadow = forOfShadowNames(head, stmt.expression, names, cx);
+  const shadow = forHeadShadowNames(head, iterated, names, cx);
   const isResource = disposal.declaresResources(init, cx);
   const isConst = isResource || (init.flags & ts.NodeFlags.Const) !== 0;
-  return ts.isIdentifier(head)
-    ? (value, bodyCx) => {
-        if (isResource) disposal.resourceScopeOf(init, bodyCx).add(init, value);
-        bindLocalName(decl, head.text, value, isConst, bodyCx);
-      }
-    : (value, bodyCx) => {
-        for (const id of shadow) bodyCx.scope.delete(id.text);
-        lowerBindingPattern(head, value, isConst, bodyCx);
-      };
+  return (value, bodyCx) => {
+    for (const id of shadow) bodyCx.scope.delete(id.text);
+    if (isResource) disposal.resourceScopeOf(init, bodyCx).add(init, value);
+    if (ts.isIdentifier(head)) bindLocalName(decl, head.text, value, isConst, bodyCx);
+    else lowerBindingPattern(head, value, isConst, bodyCx);
+  };
 }
 
 /**
@@ -13189,9 +13185,10 @@ function boxForDynamicStorage(value: IrValueId, target: IrType, rhs: ts.Expressi
   return functionObjects.storedCarrierValue(value, rhs, functionObjectLoweringHost(cx));
 }
 
-/** A write to a binding the mutation pre-pass gave no slot: the pre-pass's broken promise, but in a parameter list. */
+/** A write to a binding without a slot: the mutation pre-pass's broken promise, but in a parameter list or a loop head. */
 function refuseNonSlotWrite(id: ts.Identifier, what: string, cx: LowerCtx): never {
   refuseParameterListWrite(id, cx.funcName);
+  refuseForHeadWrite(id, cx);
   // invariant (producer-promise): the mutation pre-pass promised a slot binding here — #4502.
   throw new Error(`ir/from-ast: ${what} "${id.text}" — mutation pre-pass should have detected it (${cx.funcName})`);
 }

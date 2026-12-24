@@ -32,15 +32,19 @@ import {
   delegateDefaultStep,
   delegateStep,
   iteratorStepValue,
+  sharesProtocol,
   type CloseCompletion,
   type ProtocolMethod,
   type RecordRead,
 } from "./dynamic-iterator-protocol.js";
 import { iterResult } from "./dynamic-generators.js";
+import { recordIn } from "./dynamic-iterator-pair.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { SHARED_ITERATION, WHAT } from "./dynamic-shared-iteration.js";
 import { I32, byCode, i32Const, type Arm, type CodeTest } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { sharedCall } from "./shared-function-family.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 
@@ -70,8 +74,6 @@ export const FAMILY_CODES = {
   async: 3,
   arrayLike: 4,
 } as const satisfies Readonly<Record<IteratedFamily | "async" | "arrayLike", number>>;
-
-export const WHAT = "iteration";
 
 export const recordSlots = (b: ObjectStaticBuilders, what: string): RecordSlots => ({
   family: b.slot(`${what} iterator family`, { kind: "i32" }),
@@ -118,7 +120,7 @@ export const writeDone = (b: ObjectStaticBuilders, slots: IterationSlots, done: 
  * it (a generator's state graph).
  */
 export const dynamicIteratorOpen = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
-  openIteration(b, instr, (iterable, opened) => getIterator(b, instr, iterable, WHAT, opened, instr.result!));
+  openIteration(b, instr, (iterable, opened) => openRecord(b, instr, iterable, WHAT, opened, instr.result!));
 
 /** The iteration `open` begins with `opened`, which leaves the record of a sync iterator in the iteration's slots. */
 export function openIteration(
@@ -149,6 +151,43 @@ export const writeRecord =
       carried(iterable, r),
     ];
   };
+
+/** GetIterator of `iterable` for `what`, as `opened` takes it, into `result`: by the shared function where one pays. */
+export function openRecord(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  iterable: IrValueId,
+  what: string,
+  opened: Iterated,
+  result: IrValueId,
+): IrInstr[] {
+  // Written out, the loop over a short array literal is an eighth faster, for 3.5 KB more at the site.
+  if (!sharesProtocol(b) || b.kinds.kindsOf(iterable).length === 1)
+    return getIterator(b, instr, iterable, what, opened, result);
+  const answer = b.fresh();
+  return [
+    sharedCall(instr, SHARED_ITERATION.helperOf("open"), [iterable], answer, CARRIER),
+    ...openedAs(b, instr, answer, opened)(result),
+  ];
+}
+
+/** `opened` of what the shared GetIterator answered: the Number of a walked family, or the pair of a record. */
+function openedAs(b: ObjectStaticBuilders, instr: IrInstr, answer: IrValueId, opened: Iterated): Arm {
+  const byRecord = opened("iterator", () => recordIn(b, answer));
+  const [last, ...others] = familiesOf(b).filter((family) => family !== "iterator");
+  if (last === undefined) return byRecord;
+  const walked = others.reduce<Arm>((otherwise, family) => {
+    const [code, expected, is] = [b.fresh(), b.fresh(), b.fresh()];
+    return (r) => [
+      b.intrinsic(instr, "js.number.unbox", [answer], code),
+      numberConst(FAMILY_CODES[family], expected),
+      booleanOf("f64.eq", code, expected, is),
+      b.branch(is, opened(family), otherwise, r, CARRIER),
+    ];
+  }, opened(last));
+  const walks = b.holds(instr, answer, ["number"]);
+  return (r) => [...walks.instrs, b.branch(walks.cond, walked, byRecord, r, CARRIER)];
+}
 
 /** The families an iteration of this program may hold: a program's iterator, and the default iterators it holds. */
 const familiesOf = (b: ObjectStaticBuilders): readonly IteratedFamily[] =>

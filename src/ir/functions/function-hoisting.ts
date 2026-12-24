@@ -19,7 +19,7 @@ import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isInitializerCode } from "../../shared/class-syntax.js";
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
 import {
-  isForOfVarHeadList,
+  isStoringVarHeadList,
   isInWithBody,
   isVarDeclarationList,
   namesSimpleCatchParameter,
@@ -309,7 +309,7 @@ export function isHoistedVar(declaration: ts.VariableDeclaration, checker: ts.Ty
 function bodyVarNames(node: ts.Node, body: ts.Block): readonly ts.Identifier[] {
   if (!isBodyVarDeclarator(node, body)) return [];
   if (ts.isIdentifier(node.name)) return [node.name];
-  return isForOfVarHeadList(node.parent) ? [...patternLeaves(node.name)].map((leaf) => leaf.name) : [];
+  return isStoringVarHeadList(node.parent) ? [...patternLeaves(node.name)].map((leaf) => leaf.name) : [];
 }
 
 /** A `var` declarator with a plain name whose function is `body`'s. */
