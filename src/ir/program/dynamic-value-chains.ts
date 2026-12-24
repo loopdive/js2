@@ -681,14 +681,14 @@ export function conversionBuilders(
         ),
       held,
     );
-  // The lifted continuation is shared only by sites with exactly these possible slow kinds.
+  // The shared function converts every kind but a Number, so a site calls it where its value may be any object.
   // Leave Symbol protocol checks in the converting function.
-  const slowNumberKinds = admitted.filter((kind) => TO_NUMBER_ARM[kind] !== "unbox");
+  const otherKinds = admitted.filter((kind) => kind !== "number");
   const shareNumber =
     program.sharedToPrimitive &&
     !admitted.includes("symbol") &&
-    slowNumberKinds.includes("function") &&
-    slowNumberKinds.includes("object");
+    otherKinds.includes("function") &&
+    otherKinds.includes("object");
   // ToNumber of the once-evaluated `value`: the primitive unboxer, or an object's or a function's ToPrimitive (any text
   // a built-in method answers is read as a number).
   const toNumber = (
@@ -716,21 +716,22 @@ export function conversionBuilders(
     const convert = (r: IrValueId) => kindChain(instr, value, r, arm, converted, F64);
     if (converted.length === held.length) return convert(result);
     const cond = fresh();
+    if (held.includes("number")) {
+      // A Number is by far the most frequent operand, so its test comes alone and every other kind after it.
+      const others = held.filter((kind) => kind !== "number");
+      const convertOther: Arm = (r) =>
+        shareNumber && others.includes("object")
+          ? [sharedCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)]
+          : toNumber(instr, value, r, others);
+      return [
+        ...anyKind(instr, ["number"], value, cond),
+        branch(cond, (r) => unbox(value, r), convertOther, result, F64),
+      ];
+    }
+    // The test for an object is that for none of the others, so those are tested where an object is among the converted.
     if (converted.includes("object")) {
-      // A Number, Boolean, String, null or undefined goes directly to the primitive unboxer.
-      // Test that arm once. Testing for Object would first test the complement of all named
-      // kinds, including Function and BigInt, only to test those exceptional kinds again.
-      const primitives = held.filter((kind) => TO_NUMBER_ARM[kind] === "unbox");
-      const fallback: Arm = (r) => {
-        if (
-          !shareNumber ||
-          converted.length !== slowNumberKinds.length ||
-          !converted.every((kind, i) => kind === slowNumberKinds[i])
-        )
-          return convert(r);
-        return [sharedCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)];
-      };
-      return [...anyKind(instr, primitives, value, cond), branch(cond, (r) => unbox(value, r), fallback, result, F64)];
+      const unboxed = held.filter((kind) => TO_NUMBER_ARM[kind] === "unbox");
+      return [...anyKind(instr, unboxed, value, cond), branch(cond, (r) => unbox(value, r), convert, result, F64)];
     }
     return [...anyKind(instr, converted, value, cond), branch(cond, convert, (r) => unbox(value, r), result, F64)];
   };
@@ -778,8 +779,8 @@ export function conversionBuilders(
     };
   };
   const sharedConversion = (instr: Extract<IrInstr, { kind: "call" }>, symbol: string): IrInstr[] | undefined => {
-    // All remaining kinds require conversion, so this body skips the unbox split and cannot lift itself.
-    if (symbol === NUMBER_FALLBACK_HELPER) return toNumber(instr, instr.args[0]!, instr.result!, slowNumberKinds);
+    // The body converts no Number, so it cannot call itself.
+    if (symbol === NUMBER_FALLBACK_HELPER) return toNumber(instr, instr.args[0]!, instr.result!, otherKinds);
     const variant = toPrimitiveVariantOfHelper(symbol);
     if (variant !== undefined) return toPrimitiveBody(instr, instr.args[0]!, variant, instr.result!);
   };
