@@ -87,10 +87,10 @@ export function isMemberClosure(node: ts.Node): node is ClassMemberDeclaration {
  * A member unit's contract: each parameter the dynamic value, and the result too where the body returns a value
  * (a constructor's object result replaces the new object, `dynamicConstruct`), else none: the trampoline answers
  * `undefined`. A setter has no result whatever it returns: its lowering discards the value ([[Set]] ignores it).
- * (#7844) A constructor that reads `new.target` leads with it (`newTargetContract`). (#8124) A generator method leads
- * with its function object and answers its generator object, (#8364) an async method its promise. (#8167) A derived
- * class's constructor leads with its frame and always answers its completion value, which its trampoline completes
- * (`derived-constructors.ts`).
+ * (#7844) A base class's constructor that reads `new.target` leads with it (`newTargetContract`). (#8124) A generator
+ * method leads with its function object and answers its generator object, (#8364) an async method its promise. (#8167) A
+ * derived class's constructor leads with its frame and always answers its completion value, which its trampoline
+ * completes (`derived-constructors.ts`).
  */
 export function classMemberContract(member: ClassMemberDeclaration, lane: boolean): IrDirectCallSignature {
   const framed = isClassFrameMethod(member);
