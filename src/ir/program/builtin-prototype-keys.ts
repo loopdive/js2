@@ -421,11 +421,11 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
 
 /**
  * (#8663) The constructors a program calls and constructs through a value, in the order the realm tests them. Not among
- * them: `Function` (dynamic code), `Proxy`, and `Symbol` and `BigInt`, which have no [[Construct]] and are called as
- * the built-in functions they are (`heldBuiltinRungs`).
+ * them: `Function` (dynamic code), and `Symbol` and `BigInt`, which have no [[Construct]] and are called as the
+ * built-in functions they are (`heldBuiltinRungs`).
  */
 export const VALUE_CONSTRUCTORS: readonly RealmConstructor[] = [...REALM_CONSTRUCTORS.values()].filter(
-  ({ family }) => family !== "function" && family !== "proxy" && family !== "symbol" && family !== "bigint",
+  ({ family }) => family !== "function" && family !== "symbol" && family !== "bigint",
 );
 
 /** (#7352) The catalog id of `Array.isArray`, a static the realm holds as a function value. */
