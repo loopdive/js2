@@ -36,8 +36,8 @@ adds a function of its own to its main realm, so `typeof Error.prepareStackTrace
 
 ## Implementation Plan
 
-- `src/ir/program/native-realm-requirements.ts`: a program that names the hook (`preparesStackTrace`) lacks no key of V8's
-  Error. One that does not name it still aborts where a computed key is the hook's: a write there would have to change
+- `src/ir/program/native-realm-requirements.ts`: a program that spells the hook (`preparesStackTrace`) lacks no key of V8's
+  Error. One that does not still aborts where a computed key is the hook's: a write there would have to change
   later reads of `stack`. So does a read through a bound function of an Error constructor, which has
   Function.prototype as its [[Prototype]] here (#8133).
 - `src/ir/program/dynamic-error-stack.ts`: `stackOf` is the value of `stack` for the getter and for
@@ -56,7 +56,8 @@ As planned. Differences from V8 that stay:
 
 - the frame list is empty;
 - `captureStackTrace` calls the hook at the call, not at the first read of `stack`;
-- an object that is not extensible calls the hook at every read;
+- an object that is not extensible calls the hook at every read, also at one inside the hook, which then never ends;
+- a text read before the program sets the hook is not kept;
 - a hook that reads the `stack` of another new error calls itself (V8 answers the default text);
 - after a hook threw, a second read answers the header line (V8 calls the hook again).
 

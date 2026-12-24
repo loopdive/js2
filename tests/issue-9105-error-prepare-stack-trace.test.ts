@@ -71,9 +71,12 @@ it.each([
   await agreesWithNode(`${hook} var out = String(new Error("m").stack);`, true, runnerOptions(), () => answer);
 });
 
-it("#9105 a hook set under a key computed at run time, in a program without its name, ends the program", async () => {
+it.each([
+  ["at run time", `["prepare", "StackTrace"].join("")`],
+  ["from two texts", `"prepare" + "StackTrace"`],
+])("#9105 a hook whose name is put together %s ends a program that does not spell it", async (_what, key) => {
   await abortsAtRunTime(
-    `var key = ["prepare", "StackTrace"].join(""); Error[key] = () => "x"; var out = new Error("m").stack;`,
+    `Error[${key}] = () => "x"; var out = new Error("m").stack;`,
     runnerOptions(),
     undefined,
     freshRealmOut,
