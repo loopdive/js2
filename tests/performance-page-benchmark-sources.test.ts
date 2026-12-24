@@ -1,8 +1,8 @@
-// The landing page shows the source of every benchmark it charts — the WASI
-// host group always did; the JavaScript host group did not, so its four bars
-// (`fib`, `loop`, `string`, `array`) were unattributed numbers.
+// The performance page shows the source of the four programs it charts against
+// V8 (`fib`, `loop`, `string`, `array`), which stood on the landing page until
+// #8924.
 //
-// Inlining source into index.html is only honest if it cannot drift from the
+// Inlining source into the page is only honest if it cannot drift from the
 // file that is actually compiled and timed. These tests pin that: each snippet
 // must appear VERBATIM in its source file, and every charted benchmark must
 // have a snippet.
@@ -11,11 +11,11 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const ROOT = join(import.meta.dirname ?? ".", "..");
-const INDEX_HTML = join(ROOT, "website", "index.html");
+const PAGE = join(ROOT, "website", "public", "benchmarks", "performance.html");
 const BENCH_DIR = join(ROOT, "website", "playground", "examples", "benchmarks");
 const SIDEBAR_JSON = join(ROOT, "benchmarks", "results", "playground-benchmark-sidebar.json");
 
-const html = readFileSync(INDEX_HTML, "utf-8");
+const html = readFileSync(PAGE, "utf-8");
 
 /** Undo the HTML entities the inlined <pre> blocks must use. */
 function unescapeHtml(s: string): string {
@@ -27,24 +27,22 @@ function unescapeHtml(s: string): string {
     .replace(/&amp;/g, "&");
 }
 
-/** The `<pre>` body of each `data-test="<id>"` group in the JS-host section. */
+/** The `<pre>` body of each `data-test="<id>"` group in the V8 section. */
 function inlinedSources(): Map<string, string> {
   const out = new Map<string, string>();
-  const section = html.slice(
-    html.indexOf('<h3 class="host-bench-title">JavaScript host</h3>'),
-    html.indexOf('<h3 class="host-bench-title">WASI host</h3>'),
-  );
-  expect(section.length, "JavaScript host section not found").toBeGreaterThan(0);
+  const start = html.indexOf('id="v8-benchmarks"');
+  expect(start, "V8 section not found").toBeGreaterThan(0);
+  const section = html.slice(start, html.indexOf("</section>", start));
 
   for (const m of section.matchAll(
-    /data-test="([^"]+)"[\s\S]*?<pre class="how-code js">\n([\s\S]*?)<\/pre\s*\n?\s*>/g,
+    /data-test="([^"]+)"[\s\S]*?<pre class="report-code-block">\n([\s\S]*?)<\/pre\s*\n?\s*>/g,
   )) {
     out.set(m[1], unescapeHtml(m[2]));
   }
   return out;
 }
 
-describe("landing page — JavaScript host benchmark sources", () => {
+describe("performance page — sources of the V8 benchmarks", () => {
   it("shows a source block for every charted benchmark", () => {
     const charted = (JSON.parse(readFileSync(SIDEBAR_JSON, "utf-8")) as Array<{ path: string }>).map((r) =>
       r.path.replace(/^examples\/benchmarks\//, "").replace(/\.ts$/, ""),
@@ -70,7 +68,7 @@ describe("landing page — JavaScript host benchmark sources", () => {
       // what was measured.
       expect(
         source.includes(snippet.trim()),
-        `the source shown on the landing page for "${id}" is not present verbatim in ${id}.ts`,
+        `the source shown on the performance page for "${id}" is not present verbatim in ${id}.ts`,
       ).toBe(true);
     }
   });

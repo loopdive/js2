@@ -4,7 +4,7 @@ title: "Standalone: converting the string \"-\" or \"+\" to a number traps inste
 status: ready
 sprint: current
 created: 2026-11-15
-updated: 2026-11-15
+updated: 2026-12-24
 priority: medium
 horizon: s
 feasibility: easy
@@ -32,6 +32,10 @@ The same happens for `"+"`. Found on 2026-11-15 by the adversarial review of
 PR #7243 (main `36e87d6dc7`). It is not caused by that PR: main traps the same
 way for `Number("-")`, `"-" * 1` and `+s` with `s = "-"`, all of which the IR
 already claims.
+
+Still there on 2026-12-24 (main `93444e9a1`): `Number("-")`, `Number("+")` and `"-" * 1` trap on the Prepared path on both
+backends, and `Number("-")` in the published 0.71.0. The neighbours `"."`, `"e5"`, `"5e"`, `"5e+"`, `"0x"` and `"-0x1"` are
+right on main.
 
 ## Implementation Plan
 
