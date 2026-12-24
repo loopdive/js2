@@ -10,7 +10,7 @@ import {
 } from "../src/backend/wasmgc/program/truthiness-profile.js";
 import { type ValType } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
-import { keepStartCode } from "./helpers/local-types.js";
+import { keepStartCode } from "./helpers/dynamic-locals.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
