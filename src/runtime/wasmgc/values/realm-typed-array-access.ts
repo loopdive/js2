@@ -16,6 +16,7 @@
  */
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import { f64Const as f64, i32Const as i32, ifEmpty, localGet as get } from "./emit-idioms.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
@@ -25,12 +26,16 @@ import {
   isBranded,
   resizable,
   viewedBuffer,
-  viewOutOfBounds,
-  elementCount,
   type CarrierOperands,
   type Definition,
 } from "./realm-buffer-bodies.js";
-import { INTEGRITY, isValidIndex, type RealmTypedArrayOperands } from "./realm-typed-array-bodies.js";
+import {
+  ELEMENT_INDEX,
+  INTEGRITY,
+  isValidIndex,
+  liveElementCount,
+  type RealmTypedArrayOperands,
+} from "./realm-typed-array-bodies.js";
 
 /** The entries that refuse a TypedArray outright, by the parameter it is: the object, or the prototype linked to it. */
 const UNMODELLED = { "object-unmodelled": 0, "prototype-unmodelled": 1 } as const;
@@ -45,16 +50,21 @@ export type TypedArrayAccess =
   | "element-unmodelled"
   | keyof typeof UNMODELLED;
 
-export interface TypedArrayAccessOperands extends CarrierOperands {
-  readonly key: FuncHandle;
-  readonly elementGet: FuncHandle;
+/** What the write of a converted value to an element reads. */
+export interface ElementSetOperands extends CarrierOperands {
   readonly elementSet: FuncHandle;
   readonly isNumber: FuncHandle;
   readonly unboxNumber: FuncHandle;
   /** (#8653) Where the realm holds the BigInt arrays: a BigInt's test and the write of a value of either content type. */
   readonly bigints?: { readonly isBigInt: FuncHandle; readonly convertedSet: FuncHandle };
-  /** The named aborts: an element write of an unconverted value, and an internal method the realm does not model. */
+  /** The named abort of an element write of an unconverted value. */
   readonly unconvertedWrite: FuncHandle;
+}
+
+export interface TypedArrayAccessOperands extends ElementSetOperands {
+  readonly key: FuncHandle;
+  readonly elementGet: FuncHandle;
+  /** The named abort of an internal method the realm does not model. */
   readonly unmodelled: FuncHandle;
   /** (#8902) {@link buildElementIntegrityDefinition}, where the program sets an integrity level. */
   readonly integrity?: FuncHandle;
@@ -64,7 +74,7 @@ const [OBJECT, KEY, VALUE] = [0, 1, 2];
 const abort = (handle: FuncHandle): NeutralInstr[] => [{ op: "call", funcIdx: handle }, { op: "unreachable" }];
 
 /** The [[Set]] arm: the write of a value the TypedArray's element holds as it is, else the named abort. */
-function elementSetArm(d: TypedArrayAccessOperands, index: number): NeutralInstr[] {
+function elementSetArm(d: ElementSetOperands, index: number): NeutralInstr[] {
   const { isNumber, bigints } = d;
   const [test, write]: readonly [NeutralInstr[], NeutralInstr[]] = bigints
     ? [
@@ -97,7 +107,7 @@ export interface OwnElementOperands extends RealmTypedArrayOperands {
 }
 
 /** What {@link buildOwnElementDefinition} answers of a key: the TypedArray's element, none, or no element key. */
-const OWN_ELEMENT = { absent: 0, present: 1, ordinary: 2 } as const;
+export const OWN_ELEMENT = { absent: 0, present: 1, ordinary: 2 } as const;
 
 /**
  * (#8902) `(object, key) -> (status, value)`: [[GetOwnProperty]] of a TypedArray's element key (§10.4.5.1), whose
@@ -166,13 +176,37 @@ export function withOwnElement(
   };
 }
 
-/** The number of elements (an i32) of the TypedArray carrier `view` pushes, 0 where it is out of bounds. */
-const liveElementCount = (d: CarrierOperands, view: NeutralInstr[]): NeutralInstr[] => [
-  i32(0),
-  ...elementCount(d, view),
-  ...viewOutOfBounds(d, view),
-  { op: "select" },
-];
+/**
+ * (#8902) `(object, key, value, word) -> defined`: the kernel's data define of a TypedArray's element key, 0 of any
+ * other key. It throws the TypeError of an index the TypedArray has not, as every data define does where it fails. The
+ * element takes a value of the TypedArray's [[ContentType]]; one that needs a conversion, which may call the program,
+ * is a named abort, and so is a descriptor `word` other than CreateDataProperty's.
+ */
+export function buildElementDefineDefinition(
+  d: RealmTypedArrayOperands & ElementSetOperands & Pick<TypedArrayAccessOperands, "key" | "unmodelled">,
+): Definition {
+  const [word, index] = [3, 4];
+  return {
+    locals: [{ name: "index", type: { kind: "f64" } }],
+    body: [
+      get(OBJECT),
+      get(KEY),
+      { op: "call", funcIdx: d.key },
+      { op: "local.tee", index },
+      f64(-2),
+      { op: "f64.eq" },
+      ifEmpty([i32(0), { op: "return" }]),
+      get(word),
+      f64(FULL_DATA_DESCRIPTOR),
+      { op: "f64.ne" },
+      ifEmpty(abort(d.unmodelled)),
+      ...isValidIndex(d, carrierOf(d, OBJECT), index),
+      { op: "i32.eqz" },
+      ifEmpty(d.throwTypeError(ELEMENT_INDEX)),
+      ...elementSetArm(d, index),
+    ],
+  };
+}
 
 /** (#8902) `(object) -> count`: how many integer indices [[OwnPropertyKeys]] (§10.4.5.7) lists; 0 of no TypedArray. */
 export const buildOwnElementCountDefinition = (d: CarrierOperands): Definition => ({

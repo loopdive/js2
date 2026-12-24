@@ -10,23 +10,28 @@
 import { wellKnownSymbol } from "./dynamic-symbol.js";
 import type { FunctionOperationBuilders } from "./dynamic-function-operations.js";
 import type { IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
 import type { IterationSlots } from "./dynamic-iterator-record.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { heldObjectOf, toObjectOf } from "./dynamic-object-constructors.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
+import {
+  TO_PROPERTY_DESCRIPTOR,
+  defineOnProxy,
+  definePropertyOrThrow,
+  falsish,
+  orThrow,
+  unlessUnheldKey,
+} from "./dynamic-define-property.js";
 import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
+import { withProxies } from "./proxy-dispatch.js";
 import { proxyIntegrity } from "./proxy-integrity.js";
 import { proxyDescriptor, proxyKeyList } from "./proxy-key-lists.js";
 import { ownKeyListOf, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
-import type { ObjectTrap } from "../../shared/contracts/proxy.js";
 import { NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
-import { descriptorFlag } from "./dynamic-descriptor-objects.js";
 import {
   TO_OBJECT,
   dataObject,
-  namedKey,
   realmCall,
   typeErrorAnswer,
   typeErrorThen,
@@ -34,7 +39,7 @@ import {
 } from "./dynamic-realm-calls.js";
 import { objectAssign, objectPropertyList } from "./dynamic-copy-properties.js";
 import { objectFromEntries, objectGroupBy } from "./dynamic-iterated-objects.js";
-import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
+import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   BOOLEAN,
   CARRIER,
@@ -52,14 +57,7 @@ import { constantIndex, createIndex, hasBy, indexKey, whereIndex } from "./dynam
 import { unnamedAccessError } from "./dynamic-property-errors.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
 import { preventExtensionsOf } from "./dynamic-typed-array-resize.js";
-import {
-  ownKeyList,
-  ownPropertyOfKind,
-  unlessStringObject,
-  unlessUnheldOwnKey,
-  type OwnPropertyKey,
-} from "./own-property-guards.js";
-import { defineTypedArrayElement, whereTypedArrayElement } from "./typed-array-element-keys.js";
+import { ownKeyList, ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
 import {
   computedMemberAccess,
   constantArgumentOf,
@@ -305,53 +303,6 @@ export const ownPropertyKeys = (
     CARRIER,
   );
 
-/**
- * (#8158) `proxied` where the program holds proxies (`MemberAccessBuilders.proxies`) and the once-evaluated `value` is
- * one, else `ordinary` with it as a value of its other kinds.
- */
-export function withProxies(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  value: IrValueId,
-  proxied: (proxies: ProxyArms, proxy: IrValueId) => Arm,
-  ordinary: (object: IrValueId) => Arm,
-  resultType: IrType,
-): Arm {
-  const { proxies } = b.memberAccess;
-  if (proxies === undefined) return ordinary(value);
-  return byProxy(b, instr, value, (proxy) => proxied(proxies, proxy), ordinary, resultType);
-}
-
-/**
- * (#8158) `proxied` with the once-evaluated `value` as a proxy, else `other` with it as a value of its other kinds:
- * the dispatch of a site that answers a proxy by its internal method.
- */
-export function byProxy(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  value: IrValueId,
-  proxied: (proxy: IrValueId) => Arm,
-  other: (object: IrValueId) => Arm,
-  resultType: IrType,
-): Arm {
-  const [proxy, object] = [b.fresh(), b.fresh()];
-  b.kinds.learn(proxy, ["proxy"]);
-  b.kinds.learn(
-    object,
-    b.kinds.kindsOf(value).filter((kind) => kind !== "proxy"),
-  );
-  return (r) =>
-    b.answeringProxies.splitKinds(
-      instr,
-      value,
-      (kind) => kind === "proxy",
-      (s) => [carried(value, proxy), ...proxied(proxy)(s)],
-      () => (s) => [carried(value, object), ...other(object)(s)],
-      r,
-      resultType,
-    );
-}
-
 /** {@link hasProperty} of a `receiver` that is no proxy: (#8552) of an element by its index, else {@link hasByKey}. */
 function ordinaryHasProperty(
   b: ObjectStaticBuilders,
@@ -558,22 +509,6 @@ function proxyStatic(
   }
 }
 
-/** The TypeError message of a proxy whose `trap` answers false. */
-const falsish = (trap: ObjectTrap): string => `'${trap}' on proxy: trap returned falsish`;
-
-/** DefinePropertyOrThrow(`proxy`, `key`, ToPropertyDescriptor(`attributes`)) (§7.3.8), then `proxy`. */
-export const defineOnProxy = (
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  proxies: ProxyArms,
-  proxy: IrValueId,
-  key: IrValueId,
-  attributes: IrValueId,
-): Arm =>
-  orThrow(b, instr, falsish("defineProperty"), proxy, (r) =>
-    proxies.internal(instr, "defineProperty", proxy, [key, attributes, "throw"], r),
-  );
-
 /**
  * (#8690) CreateDataPropertyOrThrow(`object`, `index`, `value`) (§7.3.7) of an element: a proxy's [[DefineOwnProperty]] of
  * the index's text, else {@link createIndex}, the same step of an object known to be no proxy.
@@ -602,208 +537,6 @@ export function createIndexOrThrow(
     (r) => [createIndex(target, index, value), carried(target, r)];
   return withProxies(b, instr, object, proxied, ordinary, CARRIER)(b.fresh());
 }
-
-/** The Boolean `done` of an internal method of `object`, then `object`, or the TypeError `message` where it is false. */
-export const orThrow =
-  (b: ObjectStaticBuilders, instr: IrInstr, message: string, object: IrValueId, done: Arm): Arm =>
-  (result) => {
-    const answer = b.fresh();
-    return [
-      ...done(answer),
-      b.branch(
-        answer,
-        (s) => [carried(object, s)],
-        (s) => typeErrorAnswer(b, instr, message, s),
-        result,
-        CARRIER,
-      ),
-    ];
-  };
-
-/**
- * (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`), or for a
- * String object's virtual index (`unlessStringObject`): a define reads stored entries alone.
- */
-function unlessUnheldKey(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  object: IrValueId,
-  property: OwnPropertyKey | undefined,
-  then: Arm,
-): Arm {
-  const supported = unlessStringObject(b, instr, b.program, object, property, then);
-  return unlessUnheldOwnKey(b, instr, b.program, object, property, supported);
-}
-
-/**
- * DefinePropertyOrThrow(object, key, ToPropertyDescriptor(attributes)) on an object that is no proxy (the realm's
- * define throws the TypeError where it fails), then `then`. `operand` is the value the key was converted from.
- * (#8166) Attributes that are a proxy are the run-time abort: the realm's ToPropertyDescriptor reads an ordinary
- * object's fields.
- */
-export const definePropertyOrThrow = (
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  object: IrValueId,
-  key: IrValueId,
-  attributes: IrValueId,
-  then: Arm,
-  operand: IrValueId = key,
-): Arm => {
-  const property = { key, known: constantArgumentOf(b.definitions, operand) };
-  const realmDefine: Arm = (r) => [realmCall("js.object.descriptor-define", [object, key, attributes]), ...then(r)];
-  const defineElement: Arm = (r) => {
-    const defined = b.fresh();
-    const refused: Arm = (s) => typeErrorAnswer(b, instr, "Cannot redefine an element of a typed array", s);
-    return [...defineTypedArrayElement(object, key, attributes)(defined), b.branch(defined, then, refused, r, CARRIER)];
-  };
-  const define = whereTypedArrayElement(b, object, property, () => defineElement, realmDefine, CARRIER);
-  const proxy: Arm = (r) => b.abort(instr, "ToPropertyDescriptor of a Proxy", r);
-  const described = b.kinds.kindsOf(attributes).includes("proxy")
-    ? byProxy(
-        b,
-        instr,
-        attributes,
-        () => proxy,
-        () => define,
-        CARRIER,
-      )
-    : define;
-  return unlessUnheldKey(b, instr, object, property, described);
-};
-
-/** Whether `key` is the string "length", into `result`. */
-function isLengthKey(b: ObjectStaticBuilders, key: IrValueId, result: IrValueId): IrInstr[] {
-  const length = namedKey(b, "length");
-  return [...length.instrs, realmCall("js.object.same-value", [key, length.key], result)];
-}
-
-/** An array defines a key that is not `length` while its `length` is writable (§10.4.2.1). */
-const arrayTakesKey =
-  (b: ObjectStaticBuilders, instr: IrInstr, array: IrValueId, key: IrValueId): Arm =>
-  (result) => {
-    const [length, isLength, own] = [namedKey(b, "length"), b.fresh(), b.fresh()];
-    const writable: Arm = (r) => [
-      ...length.instrs,
-      realmCall("js.object.own-descriptor", [array, length.key], own),
-      ...descriptorFlag(b, instr, own, "writable", r),
-    ];
-    return [
-      ...isLengthKey(b, key, isLength),
-      b.branch(isLength, (r) => [booleanConst(false, r)], writable, result, BOOLEAN),
-    ];
-  };
-
-/**
- * [[DefineOwnProperty]](key, ToPropertyDescriptor(attributes)) of an object that is no proxy, its Boolean boxed. The
- * realm's define throws where the operation fails. (#8902) A new property of an object that is not extensible is `false`
- * once ToPropertyDescriptor ran, a TypedArray's element has its own steps; where else the define could answer `false`
- * (an own property that is not configurable, a read-only array `length`'s array) it is the run-time abort, but for
- * (#8559) an array's `length` itself, whose define answers. `operand` is the value the key was converted from.
- */
-export const ordinaryDefine = (
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  object: IrValueId,
-  key: IrValueId,
-  attributes: IrValueId,
-  operand: IrValueId = key,
-): Arm => {
-  const boxed =
-    (done: Arm): Arm =>
-    (r) =>
-      boxedBoolean(b, instr, done, r);
-  const property = { key, known: constantArgumentOf(b.definitions, operand) };
-  const define: Arm = (r) => {
-    const [extensible, fixed, descriptor, absent, refused] = Array.from({ length: 5 }, b.fresh);
-    const refuse = boxed((s) => {
-      const fields = b.fresh();
-      return [
-        realmCall("js.object.create-null", [], fields),
-        realmCall("js.object.descriptor-fields", [fields, attributes]),
-        booleanConst(false, s),
-      ];
-    });
-    return [
-      realmCall("js.object.is-extensible", [object], extensible),
-      { kind: "unary", op: "i32.eqz", rand: extensible, result: fixed, resultType: BOOLEAN },
-      realmCall("js.object.own-descriptor", [object, key], descriptor),
-      ...b.kindTest(instr, "undefined", descriptor, absent),
-      { kind: "binary", op: "i32.and", lhs: absent, rhs: fixed, result: refused, resultType: BOOLEAN },
-      b.branch(
-        refused,
-        refuse,
-        definePossible(b, instr, [object, key, attributes], { descriptor, absent }),
-        r,
-        CARRIER,
-      ),
-    ];
-  };
-  const element = boxed(defineTypedArrayElement(object, key, attributes));
-  const defined = whereTypedArrayElement(b, object, property, () => element, define, CARRIER);
-  return unlessUnheldOwnKey(b, instr, b.program, object, property, defined);
-};
-
-/**
- * The define of {@link ordinaryDefine} where the object's own property `key`, whose descriptor object is `descriptor`,
- * exists or may be added: the realm's, but for the array and the property it could refuse.
- */
-const definePossible =
-  (
-    b: ObjectStaticBuilders,
-    instr: IrInstr,
-    [object, key, attributes]: readonly [IrValueId, IrValueId, IrValueId],
-    { descriptor, absent }: { readonly descriptor: IrValueId; readonly absent: IrValueId },
-  ): Arm =>
-  (r) => {
-    const [array, accepts, open, certain, isLength] = Array.from({ length: 5 }, b.fresh);
-    const isArray = (kind: CarrierKind, s: IrValueId) => arrayBrandOfKind(b, object, kind)(s);
-    const unsupported: Arm = (s) =>
-      b.abort(instr, "Reflect.defineProperty where [[DefineOwnProperty]] may answer false", s);
-    const define: Arm = (s) => [
-      realmCall("js.object.descriptor-define", [object, key, attributes]),
-      ...boxedBoolean(b, instr, (t) => [booleanConst(true, t)], s),
-    ];
-    const defineLength: Arm = (s) =>
-      boxedBoolean(b, instr, (t) => [realmCall("js.object.reflect-array-length", [object, key, attributes], t)], s);
-    const ofArray: Arm = (s) => [
-      ...isLengthKey(b, key, isLength),
-      b.branch(isLength, defineLength, unsupported, s, CARRIER),
-    ];
-    return [
-      ...b.kindChain(instr, object, array, isArray, b.kinds.kindsOf(object), BOOLEAN),
-      b.branch(array, arrayTakesKey(b, instr, object, key), (s) => [booleanConst(true, s)], accepts, BOOLEAN),
-      b.branch(
-        absent,
-        (s) => [booleanConst(true, s)],
-        (s) => descriptorFlag(b, instr, descriptor, "configurable", s),
-        open,
-        BOOLEAN,
-      ),
-      { kind: "binary", op: "i32.and", lhs: accepts, rhs: open, result: certain, resultType: BOOLEAN },
-      b.branch(certain, define, (s) => [b.branch(array, ofArray, unsupported, s, CARRIER)], r, CARRIER),
-    ];
-  };
-
-/** ToPropertyDescriptor's TypeError message for a value that is no object. */
-const TO_PROPERTY_DESCRIPTOR = "Property description must be an object";
-
-/**
- * (#8166) ToPropertyDescriptor's check of `attributes` before `then`: the TypeError where it is no object (the kind
- * chain's abort where it is a proxy).
- */
-export const describedBy =
-  (b: ObjectStaticBuilders, instr: IrInstr, attributes: IrValueId, then: Arm): Arm =>
-  (result) =>
-    b.splitKinds(
-      instr,
-      attributes,
-      (kind) => IS_OBJECT[kind],
-      then,
-      () => (r) => typeErrorAnswer(b, instr, TO_PROPERTY_DESCRIPTOR, r),
-      result,
-      CARRIER,
-    );
 
 /** {@link objectStatic} of a first argument that is no proxy. */
 function ordinaryObjectStatic(

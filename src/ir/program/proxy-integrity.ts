@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8902) SetIntegrityLevel (§7.3.15) of a proxy after its [[PreventExtensions]], by its internal methods alone. */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { hasField } from "./dynamic-descriptor-objects.js";
 import type { ProxyArms } from "./dynamic-member-access.js";
-import { defineOnProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { dataObject, namedKey } from "./dynamic-realm-calls.js";
-import { boxedBoolean, type Arm } from "./dynamic-value-chains.js";
+import { defineOnProxy } from "./dynamic-define-property.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { dataObject } from "./dynamic-realm-calls.js";
+import { boxedBoolean } from "./dynamic-value-chains.js";
 import { booleanConst, statementIf } from "./dynamic-value-types.js";
 import { forEachKey } from "./own-key-loop.js";
 import { proxyDescriptor, proxyKeyList } from "./proxy-key-lists.js";
@@ -26,22 +28,29 @@ export function proxyIntegrity(
       ...defineOnProxy(b, instr, proxies, proxy, key, attributes)(b.fresh()),
     ];
   };
-  const describe = proxyDescriptor(b, instr, proxies, proxy);
+  const seal = (key: IrValueId) => define(key, ["configurable"]);
   // A data descriptor is a complete one, so it has the field `writable`, which an accessor's has not.
   const freeze = (key: IrValueId) =>
-    describe(key, (descriptor) => {
+    proxyDescriptor(
+      b,
+      instr,
+      proxies,
+      proxy,
+    )(key, (descriptor) => {
       const isData = b.fresh();
-      const writable = namedKey(b, "writable");
       return [
-        ...writable.instrs,
-        ...b.selectorCall("js.object.has-own", [descriptor, writable.key], 0, isData),
-        statementIf(isData, define(key, ["configurable", "writable"]), define(key, ["configurable"])),
+        ...hasField(b, descriptor, "writable", isData).instrs,
+        statementIf(isData, define(key, ["configurable", "writable"]), seal(key)),
       ];
     });
   return [
     ...boxedBoolean(b, instr, (r) => [booleanConst(false, r)], unset),
-    ...forEachKey(b, instr, "integrity key", proxyKeyList(b, instr, proxies, proxy, "js.object.own-keys"), (key) =>
-      frozen ? freeze(key) : define(key, ["configurable"]),
+    ...forEachKey(
+      b,
+      instr,
+      "integrity key",
+      proxyKeyList(b, instr, proxies, proxy, "js.object.own-keys"),
+      frozen ? freeze : seal,
     ),
   ];
 }

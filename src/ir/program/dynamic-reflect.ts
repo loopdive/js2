@@ -16,22 +16,22 @@ import { REFLECT_METHODS, type NativeReflectMethod } from "../../shared/contract
 import { PROXY_TRAPS, type ProxyTrap } from "../../shared/contracts/proxy.js";
 import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import { constructBuiltin } from "./dynamic-builtin-construction.js";
+import { describedBy, ordinaryDefine } from "./dynamic-define-property.js";
+import { toPropertyDescriptor } from "./dynamic-descriptor-objects.js";
 import {
-  describedBy,
   hasProperty,
   objectStatic,
-  ordinaryDefine,
   ownPropertyKeys,
   paddedArguments,
   toPropertyKey,
-  withProxies,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
+import { withProxies } from "./proxy-dispatch.js";
 import { ordinarySetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { reflectConstruct } from "./dynamic-function-operations.js";
 import { withArgumentList } from "./dynamic-function-methods.js";
-import { argumentCount, callWithList, realmCall, realmConstructorOf, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
+import { argumentCount, callWithList, realmConstructorOf, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { BOOLEAN, CARRIER, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds } from "./dynamic-value-kinds.js";
 import { proxyConstruct } from "./dynamic-proxy-invocation.js";
@@ -172,7 +172,13 @@ const defineProperty: Steps = (b, { instr }, target, operands, result) => {
   const [key, attributes] = operands as [IrValueId, IrValueId];
   const property = b.fresh();
   const ordinary = (object: IrValueId): Arm =>
-    describedBy(b, instr, attributes, ordinaryDefine(b, instr, object, property, attributes, key));
+    describedBy(b, instr, attributes, (r) => {
+      const fields = b.fresh();
+      return [
+        ...toPropertyDescriptor(b, attributes, fields),
+        ...ordinaryDefine(b, instr, object, property, fields, key)(r),
+      ];
+    });
   const proxied =
     (proxies: ProxyArms, proxy: IrValueId): Arm =>
     (r) =>

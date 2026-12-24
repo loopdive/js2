@@ -6,7 +6,8 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { descriptorField, descriptorFlag, ownDescriptor } from "./dynamic-descriptor-objects.js";
-import { withProxies, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { withProxies } from "./proxy-dispatch.js";
 import type { ProxyArms } from "./dynamic-member-access.js";
 import { sharedObjectOperation, type ObjectOperands } from "./dynamic-object-operations.js";
 import { callbackCall, dataObject, realmCall } from "./dynamic-realm-calls.js";

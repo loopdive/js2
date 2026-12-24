@@ -18,18 +18,12 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { PROXY_LENGTH, type ObjectTrap, type ProxyTrap } from "../../shared/contracts/proxy.js";
-import {
-  byProxy,
-  definePropertyOrThrow,
-  describedBy,
-  hasProperty,
-  ordinaryDefine,
-  paddedArguments,
-  toPropertyKey,
-  type ObjectStaticBuilders,
-} from "./dynamic-object-statics.js";
+import { definePropertyOrThrow, describedBy, ordinaryDefine } from "./dynamic-define-property.js";
+import { hasProperty, paddedArguments, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { byProxy } from "./proxy-dispatch.js";
 import {
   descriptorField,
+  toPropertyDescriptor,
   descriptorFlag,
   ownDescriptor,
   unlessDescriptorFlag,
@@ -974,14 +968,7 @@ function definedOnTarget(
 const defineProperty: ObjectTrapMethods["defineProperty"] = (b, instr, [key, attributes, failure]) => {
   const [record, descriptor] = [b.fresh(), b.fresh()];
   b.kinds.learn(record, ["object"]);
-  const converted: Arm = (r) => {
-    const object = b.fresh();
-    return [
-      realmCall("js.object.create-null", [], object),
-      realmCall("js.object.descriptor-fields", [object, attributes]),
-      carried(object, r),
-    ];
-  };
+  const converted: Arm = (r) => toPropertyDescriptor(b, attributes, r);
   const unread: Arm = (r) => [b.unreadAnswer(instr, r, CARRIER)];
   const forward =
     (target: IrValueId): Arm =>

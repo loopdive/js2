@@ -62,11 +62,11 @@ Next to it, because the same files need it: `Reflect.defineProperty` answers `fa
 is not extensible (it stopped), and `ordinaryDefine` owns the case of an array's `length`, which `Reflect.defineProperty`
 handed in as a callback.
 
-**Acceptance:** the gap files about typed arrays pass; no file that passed stops passing; a program without typed arrays
-keeps its bytes; what is still not modelled stops by name.
+**Acceptance:** the gap files about typed arrays pass; no file that passed stops passing; a program that uses none
+of this (no typed array, no `Reflect.defineProperty`, no seal or freeze of a proxy) keeps its bytes; what is still not modelled stops by name.
 
-**Code quality:** one test of the key for all sites, no arm per kernel entry, no second walk over own keys, the three
-new modules under 100 lines each.
+**Code quality:** one test of the key for all sites, no arm per kernel entry, no second walk over own keys, the
+new modules of the element steps and the proxy under 100 lines each.
 
 ## Result
 
@@ -81,7 +81,7 @@ The machine was overloaded. The run before timed out on 69 of the 208 files (55 
 CI report), so the runs after had 150 s per file instead of 30 s, and the 20 files that did not pass the first of them
 (three had timed out) ran again after the change to proxies. The guard list was not run again after that change.
 
-**Bytes.** All 805 programs of `scripts/prepared-byte-identity.mts` are the same as before. A program that holds a typed
+**Bytes** (before the review below). All 805 programs of `scripts/prepared-byte-identity.mts` are the same as before. A program that holds a typed
 array grows by about 0.4 % (92,475 to 92,901 bytes, not optimised), and one that also defines through a proxy by 2.3 %
 (202,209 to 206,924).
 
@@ -93,8 +93,8 @@ array grows by about 0.4 % (92,475 to 92,901 bytes, not optimised), and one that
 | `TypedArray/prototype/buffer/this-inherits-typedarray`, `with/set-mutable-binding-…-typed-array-in-proto-chain-strict-mode` | a typed array as another object's prototype still stops by name: the ordinary walk up the chain would need the element steps at each link |
 | `TypedArrayConstructors/ctors/no-species` | reads `__proto__` of an object, which needs the accessor of `Object.prototype` |
 
-`Object.defineProperties` on a typed array, `Object.isFrozen` and `Object.isSealed` of a proxy, a key of more than 15 digits
-and a view on a resizable buffer also still stop by name.
+`Object.defineProperties` on a typed array, `Object.isFrozen` and `Object.isSealed` of a proxy, a key of more than 15 digits,
+and `Object.seal` and `Object.freeze` of a view on a resizable buffer also still stop by name.
 
 **Where Node 22 differs.** It lets `Object.seal` of a typed array with elements succeed and calls it sealed. An element's
 `configurable` cannot be `false`, so the specification has a TypeError, which test262 and this path follow. It also calls a
@@ -102,6 +102,17 @@ frozen typed array on a detached buffer not frozen. The test asserts the specifi
 
 ## Tests
 
-`tests/issue-8902-typed-array-own-properties.test.ts`: 9 programs that agree with Node, one with the specification's
+`tests/issue-8902-typed-array-own-properties.test.ts`: 12 programs that agree with Node, one with the specification's
 answers, 2 stops by name. Six older tests pinned stops that are answers now (#7978, #8166, #8370, #8507, #8586, #8651):
-four compare with Node instead, two dropped the case, which the new test has; the one in #8158 names a proxy operation that still stops.
+four compare with Node instead, two dropped the case, which the new test has; the one in #8158 names
+a proxy operation that still stops.
+
+## Review (2026-12-24)
+
+| Finding | Outcome |
+|---|---|
+| A `JSON.parse` reviver that meets a typed array stored its elements as entries beside them, and read them as `undefined` | Fixed: the realm's data define writes an element itself (`buildElementDefineDefinition`), and the reviver reads one as its own property |
+| `map` and `filter` of an array whose species answers a typed array did the same | Fixed by the same define: an index past the end is the TypeError, a value that needs a conversion (`map` answering a string) stops by name, as the realm cannot call the program |
+| `Reflect.defineProperty` asked the object whether it takes the property before it ran the getters of the attributes | Fixed: `toPropertyDescriptor` first, `ordinaryDefine` takes its answer |
+| The element count of a live view and "has this descriptor a field" were written out more than once | One `liveElementCount`, one `hasField` |
+| `dynamic-object-statics.ts` and `proxy-integrity.ts` import each other | The definitions are `dynamic-define-property.ts`, the dispatch on a proxy is `proxy-dispatch.ts`; the first file is 250 lines shorter |

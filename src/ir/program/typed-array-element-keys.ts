@@ -14,14 +14,14 @@ import { BOOLEAN, numberConst } from "./dynamic-value-types.js";
 import type { OwnPropertyKey } from "./own-property-guards.js";
 import { sharedCall, sharedFunctionFamily } from "./shared-function-family.js";
 
-const PARAMETERS = { define: ["object", "key", "attributes"] } as const;
+const PARAMETERS = { define: ["object", "key", "fields"] } as const;
 
 export const SHARED_ELEMENT_OPERATION = sharedFunctionFamily("typed_array_element", PARAMETERS, () => BOOLEAN);
 
-/** The Boolean [[DefineOwnProperty]](`key`, ToPropertyDescriptor(`attributes`)) of the TypedArray `object`'s element. */
+/** The Boolean [[DefineOwnProperty]](`key`, `fields`) of the TypedArray `object`'s element (`toPropertyDescriptor`). */
 export const defineTypedArrayElement =
-  (object: IrValueId, key: IrValueId, attributes: IrValueId): Arm =>
-  (r) => [sharedCall({}, SHARED_ELEMENT_OPERATION.helperOf("define"), [object, key, attributes], r, BOOLEAN)];
+  (object: IrValueId, key: IrValueId, fields: IrValueId): Arm =>
+  (r) => [sharedCall({}, SHARED_ELEMENT_OPERATION.helperOf("define"), [object, key, fields], r, BOOLEAN)];
 
 /** CanonicalNumericIndexString (§7.1.21) of the string `key` is not `undefined`. */
 const isCanonicalNumeric = (key: string): boolean => key === "-0" || String(Number(key)) === key;

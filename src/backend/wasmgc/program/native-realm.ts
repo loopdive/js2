@@ -799,7 +799,7 @@ function reserveKernelObjectModel(
   { number, valuePlan, population }: KernelInputs,
   { features }: HeldFamilies,
   { equality, booleans, bigints, bigintPlan, symbols }: KernelValues,
-  { arrays, layouts, layoutPlan }: KernelLayouts,
+  { arrays, layouts, layoutPlan, buffers }: KernelLayouts,
   { proxies }: KernelFamilies,
 ) {
   const { key } = pack.requirements.description,
@@ -860,6 +860,9 @@ function reserveKernelObjectModel(
     errorDependencies: pack.substrate.errorDependencies,
     closures: population.closures,
     ...(arrays ? { arrayDefine: arrays.define } : {}),
+    ...(buffers?.typedArrays
+      ? { elementDefine: { carrier: buffers.carrier, define: buffers.typedArrays.define } }
+      : {}),
     ...(proxies ? { proxies } : {}),
   };
   const descriptors = reserveNativeObjectDescriptorResources(

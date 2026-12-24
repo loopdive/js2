@@ -20711,6 +20711,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-define-property.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-object-statics.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -22433,6 +22438,11 @@
     },
     {
       "path": "src/ir/program/proxy-integrity.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/proxy-dispatch.ts",
       "state": "clean",
       "layer": "ir-program"
     },

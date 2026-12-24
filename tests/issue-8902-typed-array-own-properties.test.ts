@@ -127,6 +127,38 @@ log(t(function () { return Object.seal(u); }), Object.isExtensible(u), Object.is
   );
 });
 
+describe("#8902 — a data define of an element that the realm runs itself", () => {
+  it("a JSON.parse reviver walks a typed array that a callback stored", { timeout: SLOW }, () =>
+    agrees(`log(JSON.stringify(JSON.parse('{"a":1,"b":2}', function (k, v) { if (k === "a") this.b = new Uint8Array([1, 2]); return k === "0" ? 55 : v; })));
+var seen=[]; var r=JSON.parse('{"a":1,"b":2}', function (k, v) { if (k === "a") { this.b = new Uint8Array([1, 2, 3]); this.b.x="n"; } seen.push(k+"="+(typeof v)+(k===""||k==="b"?"":v)); if (k==="1") return undefined; if (k==="0") return 300; return v; });
+log(seen, Reflect.ownKeys(r.b), JSON.stringify(r));
+var ab=new ArrayBuffer(3), s2=[]; r=JSON.parse('{"a":1,"b":2}', function (k, v) { if (k === "a") this.b = new Uint8Array(ab); s2.push(k+typeof v); if (k==="0") ab.transfer(); return k==="1"?7:v; });
+log(s2, Reflect.ownKeys(r.b));`),
+  );
+
+  it("an array method fills the typed array its species answers", { timeout: SLOW }, () =>
+    agrees(`function species(make){ var a=[1,2,3]; a.constructor={}; a.constructor[Symbol.species]=make; return a; }
+var m=species(function(){ return new Uint8Array(3); }).map(function(q){ return q*2; });
+log(m, Reflect.ownKeys(m), m instanceof Uint8Array);
+log(t(function(){ return species(function(){ return new Uint8Array(1); }).map(function(q){ return q*2; }); }));
+var f=species(function(){ return new Float64Array(2); }).filter(function(q){ return q!==2; }); log(f, Reflect.ownKeys(f));
+log(t(function(){ return species(function(){ return new Uint8Array(3); }).concat([4]); }), t(function(){ return species(function(){ return new Uint8Array(3); }).slice(1); }), t(function(){ return species(function(){ return new Uint8Array(3); }).splice(1); }));
+log(species(function(){ return new Uint8Array(6); }).flatMap(function(q){ return [q,q]; }));`),
+  );
+});
+
+describe("#8902 — a getter of the attributes that changes the object", () => {
+  it("runs before the object is asked whether it takes the definition", { timeout: SLOW }, () =>
+    agrees(`var o = Object.preventExtensions({b:1}); log(Reflect.defineProperty(o, "b", { get value() { delete o.b; return 1; } }), "b" in o);
+var p={}; log(Reflect.defineProperty(p, "n", { get value() { Object.preventExtensions(p); return 1; } }), "n" in p);
+var q=[1,2]; log(Reflect.defineProperty(q,"length",{ get value(){ q.push(5); return 1; } }), q.length);
+var f=Object.freeze({}); log(t(function(){ return Reflect.defineProperty(f,"a",{get:1}); }), Reflect.defineProperty(f,"a",{value:1}));
+var u=new Uint8Array(2), n=[]; log(Reflect.defineProperty(u,"0",{ get value(){ n.push("v"); return {valueOf:function(){ n.push("c"); return 4; }}; }, get writable(){ n.push("w"); return true; } }), n, u[0]);
+log(t(function(){ return Object.defineProperty(u,"7",{value:1}); }), Object.defineProperty(u,"1",{value:"3"})[1]);
+log(Reflect.defineProperty({}, "a", { value: 1, get writable(){ return 1; } }), Object.isSealed(Object.seal({a:1})));`),
+  );
+});
+
 describe("#8902 — what the realm does not model stops by name", () => {
   it.each([
     ["a map of definitions", "Object.defineProperties(new Uint8Array(1), { 0: { value: 3 } });"],
