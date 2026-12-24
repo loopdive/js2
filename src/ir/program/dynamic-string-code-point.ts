@@ -3,7 +3,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { CARRIER, carried } from "./dynamic-value-types.js";
+import { CARRIER } from "./dynamic-value-types.js";
 import { argumentNumber, codePointValue } from "./string-operands.js";
 import { positions } from "./string-positions.js";
 
@@ -13,18 +13,14 @@ import { positions } from "./string-positions.js";
  */
 export function codePointAt(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, receiver, args } = call;
-  const [text, subject, number] = [b.fresh(), b.fresh(), b.fresh()];
-  const body: IrInstr[] = [
-    ...b.stringOf(instr, receiver, text),
-    carried(text, subject),
-    ...argumentNumber(b, instr, args[0], number),
-  ];
+  const [text, number] = [b.fresh(), b.fresh()];
+  const body: IrInstr[] = [...b.stringOf(instr, receiver, text), ...argumentNumber(b, instr, args[0], number)];
   const p = positions(b.fresh, body);
   const at = p.integer(number);
-  const isIndex = p.both(p.below(p.constant(-1), at), p.below(at, p.length(text)));
+  const isIndex = p.isIndexBelow(at, p.length(text));
   const codePoint: Arm = (r) => {
     const read: IrInstr[] = [];
-    const value = positions(b.fresh, read).asNumber(codePointValue(b, read, subject, at));
+    const value = positions(b.fresh, read).asNumber(codePointValue(b, read, text, at));
     return [...read, b.intrinsic(instr, "js.number.box", [value], r)];
   };
   return [

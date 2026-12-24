@@ -443,6 +443,7 @@
         "src/backend/wasmgc/resources/native-prototype-seeder-bindings.ts",
         "src/backend/wasmgc/resources/native-object-get.ts",
         "src/backend/wasmgc/resources/native-source-function-rows.ts",
+        "src/backend/wasmgc/resources/native-string-unit-rows.ts",
         "src/backend/wasmgc/resources/native-source-objects.ts",
         "src/backend/wasmgc/program/native-primitive-boundary-abi.ts",
         "src/backend/wasmgc/resources/native-primitive-wrapper-layouts.ts",
@@ -16129,6 +16130,14 @@
       "nextBoundary": "Truth projection shares intrinsic validation and operand renaming with the mixed inliner. Isolate those dependencies before activating the pass in ir-passes."
     },
     {
+      "path": "src/ir/passes/read-flat-strings.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9133",
+      "nextBoundary": "The pass writes realm calls and position arithmetic with the builders of src/ir/program. Move those builders below the passes first."
+    },
+    {
       "path": "src/ir/passes/scalar-records.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20682,6 +20691,11 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-source-function-rows.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-string-unit-rows.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },

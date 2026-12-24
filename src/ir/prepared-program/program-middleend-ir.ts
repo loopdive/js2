@@ -17,6 +17,7 @@ import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
+import { readFlatStrings } from "../passes/read-flat-strings.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
@@ -138,7 +139,7 @@ export function optimizePreparedIrProgramIr(
   const ir = {
     ...inlined,
     ...tagged.module,
-    functions: narrowIntegers(tagged.module.functions).map((fn) => {
+    functions: narrowIntegers(tagged.module.functions.map(readFlatStrings)).map((fn) => {
       const optimized = hygiene(unrollAndJam(hygiene(fn)));
       const batched =
         batch === "off"

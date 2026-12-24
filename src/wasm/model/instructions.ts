@@ -190,7 +190,8 @@ type InstrBase =
   // (#8731) `properTail`: a call before this return gives up the function's frame (§15.10).
   | { op: "return"; properTail?: true }
   | { op: "end" }
-  | { op: "call"; funcIdx: FuncHandle; prototypeMethod?: string }
+  // (#9133) `keptByArgument`: the argument keeps the result, and a second call with it allocates nothing.
+  | { op: "call"; funcIdx: FuncHandle; prototypeMethod?: string; keptByArgument?: true }
   | { op: "return_call"; funcIdx: FuncHandle }
   | { op: "call_indirect" | "return_call_indirect"; typeIdx: TypeHandle; tableIdx: number }
   | { op: "drop" }

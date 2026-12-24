@@ -92,7 +92,7 @@ import {
   type IrTerminator,
   type IrValueId,
 } from "../nodes.js";
-import { suspendsFunction } from "../core/node-questions.js";
+import { isLoop, suspendsFunction } from "../core/node-questions.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import type { IrUnitId } from "../identity.js";
@@ -277,10 +277,6 @@ function inlineIntoFunction(
 
 /** Where a buffer stands: `loop` if it can run more than once in one call of the function, however deep. */
 type Place = "block" | "arm" | "loop";
-
-export function isLoop({ kind }: IrInstr): boolean {
-  return kind === "while.loop" || kind === "for.loop" || kind.startsWith("forof.");
-}
 
 /**
  * #6921 — append one fresh copy of `callee.slots` to `callerSlots` and return

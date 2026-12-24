@@ -23,3 +23,8 @@ export function successorsOf(terminator: IrTerminator): readonly IrBranch[] {
   if (terminator.kind === "br") return [terminator.branch];
   return terminator.kind === "br_if" ? [terminator.ifTrue, terminator.ifFalse] : [];
 }
+
+/** Whether the buffers of the instruction can run more than once. */
+export function isLoop({ kind }: IrInstr): boolean {
+  return kind === "while.loop" || kind === "for.loop" || kind.startsWith("forof.");
+}

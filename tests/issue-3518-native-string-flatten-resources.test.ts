@@ -63,8 +63,9 @@ describe("native flatten resource authentication", () => {
   it("delegates only the non-flat arm of a local-free entry", () => {
     const { pack, strings } = filled(true);
     const typeIdx = strings.layout.nativeStrTypeIdx;
-    expect(pack.flatten.object.locals).toEqual([]);
-    expect(pack.flatten.object.body).toEqual([
+    const { locals, body } = pack.flatten.object;
+    expect(locals).toEqual([]);
+    expect(body).toEqual([
       { op: "local.get", index: 0 },
       { op: "ref.test", typeIdx },
       {
@@ -74,11 +75,13 @@ describe("native flatten resource authentication", () => {
           { op: "local.get", index: 0 },
           { op: "ref.cast", typeIdx },
         ],
-        else: [
-          { op: "local.get", index: 0 },
-          { op: "call", funcIdx: pack.nonFlat.handle },
-        ],
+        else: expect.any(Array),
       },
+    ]);
+    const { else: joined } = body[2] as Extract<Instr, { op: "if" }>;
+    expect(joined!.slice(-2)).toEqual([
+      { op: "local.get", index: 0 },
+      { op: "call", funcIdx: pack.nonFlat.handle, keptByArgument: true },
     ]);
   });
   it("rejects cloned packs after a genuine reservation positive", () => {

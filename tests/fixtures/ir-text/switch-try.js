@@ -51,47 +51,45 @@ function classify(code) { //| func @classify(%0: externref code) -> externref {
     text += "!";          //|   } finallyBody {
                           //|     %18: externref = slot.read $text
                           //|     %19: string = string.const "!"
-                          //|     %20: externref = coerce.to_externref %19
-                          //|     %21: i32 = intrinsic js.value.is_string (%18)
-                          //|     %22: string = if %21
+                          //|     %20: i32 = intrinsic js.value.is_string (%18)
+                          //|     %21: string = if %20
                           //|     then {
-                          //|       %23: string = intrinsic js.value.as_string (%18)
+                          //|       %22: string = intrinsic js.value.as_string (%18)
                           //|     } else {
-                          //|       %24: i32 = intrinsic js.value.is_number (%18)
-                          //|       %25: string = if %24
+                          //|       %23: i32 = intrinsic js.value.is_number (%18)
+                          //|       %24: string = if %23
                           //|       then {
-                          //|         %26: f64 = intrinsic js.number.unbox (%18)
-                          //|         %27: string = call @async.number.to-string (%26)
+                          //|         %25: f64 = intrinsic js.number.unbox (%18)
+                          //|         %26: string = call @async.number.to-string (%25)
                           //|       } else {
-                          //|         %28: i32 = intrinsic js.value.is_boolean (%18)
-                          //|         %29: string = if %28
+                          //|         %27: i32 = intrinsic js.value.is_boolean (%18)
+                          //|         %28: string = if %27
                           //|         then {
-                          //|           %30: i32 = intrinsic js.value.to_boolean (%18)
-                          //|           %31: string = if %30
+                          //|           %29: i32 = intrinsic js.value.to_boolean (%18)
+                          //|           %30: string = if %29
                           //|           then {
-                          //|             %32: string = string.const "true"
+                          //|             %31: string = string.const "true"
                           //|           } else {
-                          //|             %33: string = string.const "false"
-                          //|           } thenValue=%32 elseValue=%33
+                          //|             %32: string = string.const "false"
+                          //|           } thenValue=%31 elseValue=%32
                           //|         } else {
-                          //|           %34: i32 = intrinsic js.extern.is_undefined (%18)
-                          //|           %35: string = if %34
+                          //|           %33: i32 = intrinsic js.extern.is_undefined (%18)
+                          //|           %34: string = if %33
                           //|           then {
-                          //|             %36: string = string.const "undefined"
+                          //|             %35: string = string.const "undefined"
                           //|           } else {
-                          //|             %37: string = string.const "null"
-                          //|           } thenValue=%36 elseValue=%37
-                          //|         } thenValue=%31 elseValue=%35
-                          //|       } thenValue=%27 elseValue=%29
-                          //|     } thenValue=%23 elseValue=%25
-                          //|     %38: string = intrinsic js.value.as_string (%20)
-                          //|     %39: string = string.concat %22, %38 concatMode=immutable
-                          //|     %40: externref = coerce.to_externref %39
-                          //|     slot.write %40 $text
+                          //|             %36: string = string.const "null"
+                          //|           } thenValue=%35 elseValue=%36
+                          //|         } thenValue=%30 elseValue=%34
+                          //|       } thenValue=%26 elseValue=%28
+                          //|     } thenValue=%22 elseValue=%24
+                          //|     %37: string = string.concat %21, %19 concatMode=immutable
+                          //|     %38: externref = coerce.to_externref %37
+                          //|     slot.write %38 $text
                           //|   }
   }
-  return text;            //|   %41: externref = slot.read $text
-                          //|   return %41
+  return text;            //|   %39: externref = slot.read $text
+                          //|   return %39
                           //| }
 }
 classify(2);              //| func @<module-init>() {

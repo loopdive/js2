@@ -35,11 +35,15 @@ export class AllocatingCode {
     return allocates || [...callees].some((callee) => this.#functions.has(callee));
   }
 
-  /** A call of a function value may reach any function. A number or a boolean is no object here. */
+  /**
+   * A call of a function value may reach any function. A number or a boolean is no object here. What an argument keeps
+   * is not given back before the argument, and a loop that makes the argument allocates anyway.
+   */
   #look(code: readonly NeutralInstr[]): { allocates: boolean; callees: ReadonlySet<number> } {
     let allocates = false;
     const callees = new Set<number>();
     walkInstructionDag(code, (instr) => {
+      if (instr.op === "call" && instr.keptByArgument) return;
       if (instr.op === "call" || instr.op === "return_call")
         callees.add(physicalFunctionIndex(this.#program, instr.funcIdx));
       else if (instr.op === "record.new") allocates ||= this.#types.primitive(instr.type) === undefined;

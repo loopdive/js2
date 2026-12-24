@@ -110,8 +110,11 @@ export type ObjectOperation =
   | { op: "object.same" }
   /** Whether the operand is of the type or a subtype; false for null. */
   | { op: "object.is"; type: TypeHandle }
-  /** The operand as an object of the type; traps when it is not one. Only a `nullable` cast lets null through. */
-  | { op: "object.as"; type: TypeHandle; nullable?: true }
+  /**
+   * The operand as an object of the type; traps when it is not one. Only a `nullable` cast lets null through.
+   * `proven`: the program has made sure that it is one, so a backend that would have to test it does not.
+   */
+  | { op: "object.as"; type: TypeHandle; nullable?: true; proven?: true }
   /** The null reference among JavaScript values. */
   | { op: "value.null" }
   /** The object a JavaScript value refers to, and back. */

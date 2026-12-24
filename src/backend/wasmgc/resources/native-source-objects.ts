@@ -18,6 +18,7 @@
  */
 import { libraryRow, type LowerLibraryFunction } from "./native-library-rows.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
+import { STRING_UNIT_ROWS } from "./native-string-unit-rows.js";
 import { descriptorReaders } from "./native-descriptor-readers.js";
 import { fillMathRandom, reserveMathRandom, type MathRandomReservations } from "./native-math-random.js";
 import {
@@ -111,7 +112,6 @@ import {
   type ObjectStaticOperands,
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
 import { buildAdvanceAsciiPrefixDefinition } from "../../../runtime/wasmgc/values/advance-ascii-prefix-body.js";
-import { buildStringCharCodeAtDefinition } from "../../../runtime/wasmgc/values/string-char-code-at-body.js";
 import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm-string-split.js";
 import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
 import { buildStringPrimitiveIndexDefinition } from "../../../runtime/wasmgc/values/string-exotic-bodies.js";
@@ -315,6 +315,10 @@ function flatStringBindings({ kernel, flatten }: NativeSourceObjectDependencies,
   };
 }
 type Signature = { readonly params: readonly ValType[]; readonly results: readonly ValType[] };
+/** A function of the module's types where the signature names one. */
+export type DeclaredSignature =
+  | Signature
+  | ((dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) => Signature);
 /** (#7354 O1) Descriptor-reading adapters share one ToPropertyDescriptor function. */
 interface RecordHelpers {
   readonly toPropertyDescriptor: FuncHandle;
@@ -337,10 +341,7 @@ type Body = (
  */
 interface OwnHelper {
   readonly name: string;
-  /** A function of the module's types where the signature names one. */
-  readonly signature:
-    | Signature
-    | ((dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) => Signature);
+  readonly signature: DeclaredSignature;
   readonly needs?: readonly OwnHelper[];
   readonly body: (
     dependencies: NativeSourceObjectDependencies,
@@ -478,7 +479,7 @@ function asciiCursorBody(kind: "methods" | "switch" | "word" | "dispatch" | "ter
 export type NativeSourceObjectRow = Row;
 type Row =
   | {
-      readonly signature: Signature;
+      readonly signature: DeclaredSignature;
       readonly body: Body;
       /** The body calls ToPropertyDescriptor (`RecordHelpers`). */
       readonly readsDescriptors?: true;
@@ -788,11 +789,7 @@ const ROWS = {
     literals: ["charCodeAt", "slice"],
     body: asciiCursorBody("word"),
   },
-  "js.object.string-char-code-at": {
-    signature: { params: [EXTERNREF, I32], results: [F64] },
-    body: ({ kernel, flatten }, tx) =>
-      buildStringCharCodeAtDefinition(stringLayout(tx, kernel), flatten.flatten.handle, true),
-  },
+  ...STRING_UNIT_ROWS,
   "js.object.string-index-of": STRING_INDEX_OF,
   "js.object.string-split": {
     signature: { params: [EXTERNREF, EXTERNREF, F64], results: [EXTERNREF] },
@@ -1384,22 +1381,21 @@ export function reserveNativeSourceObjectResources(
   features: readonly OrdinaryObjectRuntimeFeature[],
   dependencies: NativeSourceObjectDependencies,
 ): NativeSourceObjectReservations {
+  const reserve = (key: string, signature: DeclaredSignature): FunctionReservation => {
+    const { params, results } = typeof signature === "function" ? signature(dependencies, tx) : signature;
+    return tx.reserveFunction(key, key, { params: [...params], results: [...results] });
+  };
   const served = [...new Set(features)]
     .filter(isServed)
     .sort()
     .map((feature) => {
       const key = servedKey(realmKey, feature);
       const row: Row = ROWS[feature];
-      const token =
-        "binds" in row
-          ? row.binds(dependencies)
-          : tx.reserveFunction(key, key, { params: [...row.signature.params], results: [...row.signature.results] });
+      const token = "binds" in row ? row.binds(dependencies) : reserve(key, row.signature);
       return Object.freeze({ feature, key, token });
     });
   const reserveHelper = (name: keyof typeof RECORD_SIGNATURES) => {
-    const key = realmKey + ":source-objects:helper:" + name;
-    const { params, results } = RECORD_SIGNATURES[name];
-    return tx.reserveFunction(key, key, { params: [...params], results: [...results] });
+    return reserve(realmKey + ":source-objects:helper:" + name, RECORD_SIGNATURES[name]);
   };
   const readsDescriptors = features.some(nativeSourceObjectReadsDescriptor);
   if (readsDescriptors && !dependencies.toBoolean) fail("descriptor conversion requires the planned ToBoolean");
@@ -1409,10 +1405,7 @@ export function reserveNativeSourceObjectResources(
     const listed = helpers.get(helper);
     if (listed !== undefined) return listed;
     helper.needs?.forEach(reserveOwn);
-    const key = realmKey + ":source-objects:helper:" + helper.name;
-    const { signature } = helper;
-    const { params, results } = typeof signature === "function" ? signature(dependencies, tx) : signature;
-    const token = tx.reserveFunction(key, key, { params: [...params], results: [...results] });
+    const token = reserve(realmKey + ":source-objects:helper:" + helper.name, helper.signature);
     helpers.set(helper, token);
     return token;
   };

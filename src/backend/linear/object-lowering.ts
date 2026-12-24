@@ -201,7 +201,7 @@ export class ObjectLowering {
         this.#test(instr.type, stack);
         break;
       case "object.as":
-        this.#cast(instr.type, instr.nullable ?? false, stack);
+        this.#cast(instr, stack);
         break;
       case "value.null":
         this.#null(JS_VALUE, stack);
@@ -326,15 +326,15 @@ export class ObjectLowering {
     this.#produce(stack, test, I32, { outcome: { whenTrue, whenFalse: [] } });
   }
 
-  #cast(type: number, nullable: boolean, stack: OperandStack): void {
+  #cast({ type, nullable, proven }: Extract<ObjectOperation, { op: "object.as" }>, stack: OperandStack): void {
     const operand = stack.pop();
     const before = this.known(operand);
-    const proven = this.#isProven(operand, type);
+    const isLearnt = this.#isProven(operand, type);
     this.#convertTested(operand, type);
     const from = operand.type;
     const target: ValType = { kind: nullable ? "ref_null" : "ref", typeIdx: type };
-    const known: Known = { nonNull: before.nonNull || !nullable, type: proven ? before.type : type };
-    if (!proven) stack.emit(this.#checked(from, type, nullable && !before.nonNull));
+    const known: Known = { nonNull: before.nonNull || !nullable, type: isLearnt ? before.type : type };
+    if (!isLearnt && !proven) stack.emit(this.#checked(from, type, !!nullable && !before.nonNull));
     else if (!nullable) stack.emit(this.#trapOnNull(operand));
     this.#learn(operand, known);
     // The payload of the null `JSValue` is zero, the null address.

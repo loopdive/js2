@@ -86,14 +86,14 @@
 // twice in one session).
 
 import { KIND_QUESTIONS } from "../core/intrinsics.js";
-import { suspendsFunction } from "../core/node-questions.js";
+import { isLoop, suspendsFunction } from "../core/node-questions.js";
 import type { IrBlock, IrFunction, IrInstr, IrValueId } from "../nodes.js";
 import { forEachNestedBuffer, mapNestedBuffers } from "../nodes.js";
 import { dominanceOf, rawPredecessorCounts } from "../analysis/dominance.js";
 import { touchesMemory } from "../analysis/memory-kinds.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import { effectsOf, writesMemory, type IrEffects } from "../effects.js";
-import { isLoop, renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
+import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
 import { MemoryVersions } from "./memory-versions.js";
 import { readAnsweredBy } from "./stored-reads.js";
 export type { IrGvnMode } from "./contracts/gvn.js";
