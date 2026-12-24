@@ -2,7 +2,7 @@
 //
 // (#8894) `import(specifier, options)` on the strict Prepared entry against Node.
 import { describe, expect, it } from "vitest";
-import { dynamicFixtureSpecifiers } from "../scripts/test262-fixture-graph.mjs";
+import { computedFixtureSpecifiers } from "../scripts/test262-fixture-graph.mjs";
 import { modulesPrintAsNode, scriptPrintsAsNode } from "./helpers/prepared-module-agreement.js";
 
 const REPORT = `const failed = (error) => console.log("failed", error.name, error instanceof Error);`;
@@ -104,15 +104,17 @@ describe("#8894 import() in a Script", () => {
     await scriptPrintsAsNode(
       `
         ${REPORT}
-        import("./a.mjs", undefined).then((ns) => console.log(ns.a));
-        import("./a.mjs", {}).then((ns) => console.log(ns.a));
-        import("./a.mjs", { with: {} }).then((ns) => console.log(ns.a));
-        import("./a.mjs", null).catch(failed);
-        import("./a.mjs", { with: 1 }).catch(failed);
-        import("./a.mjs", { get with() { throw new RangeError("no"); } }).catch(failed)
-          .then(() => import("./a.mjs", { with: { unknown: "x" } })).catch(failed);
+        const answers = (ns) => console.log(ns.a);
+        const badWith = { get with() { throw new RangeError("no"); } };
+        import("./a.mjs", undefined).then(answers)
+          .then(() => import("./a.mjs", {})).then(answers)
+          .then(() => import("./a.mjs", { with: {} })).then(answers)
+          .then(() => import("./a.mjs", null)).catch(failed)
+          .then(() => import("./a.mjs", { with: 1 })).catch(failed)
+          .then(() => import("./a.mjs", badWith)).catch(failed)
+          .then(() => import("./b.mjs", { with: { unknown: "x" } })).catch(failed);
       `,
-      { "a.mjs": `export var a = "a";` },
+      { "a.mjs": `export var a = "a";`, "b.mjs": `console.log("never");` },
     );
   });
 
@@ -130,12 +132,8 @@ describe("#8894 import() in a Script", () => {
 
 describe("#8894 the fixtures a test262 file may load", () => {
   it("takes every fixture the source spells where a specifier is computed", () => {
-    expect(dynamicFixtureSpecifiers(`const a = "./a_FIXTURE.js"; import(a || "./b_FIXTURE.js");`)).toEqual([
-      "./a_FIXTURE.js",
-      "./b_FIXTURE.js",
-    ]);
-    expect(dynamicFixtureSpecifiers(`const a = "./a_FIXTURE.js"; import("./b_FIXTURE.js");`)).toEqual([
-      "./b_FIXTURE.js",
-    ]);
+    const spelled = `const a = "./a_FIXTURE.js"; import("./b_FIXTURE.js");`;
+    expect(computedFixtureSpecifiers(`${spelled} import(a);`)).toEqual(["./a_FIXTURE.js", "./b_FIXTURE.js"]);
+    expect(computedFixtureSpecifiers(spelled)).toEqual([]);
   });
 });

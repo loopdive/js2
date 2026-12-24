@@ -157,17 +157,20 @@ export function staticFixtureSpecifiers(source) {
 
 /**
  * Return literal dynamic-import fixture specifiers. They are recorded
- * separately because js2's standalone backend cannot host `import()` yet;
- * treating them as eager static edges would silently change module semantics.
+ * separately, since treating them as eager static edges would silently change
+ * module semantics.
  */
 export function dynamicFixtureSpecifiers(source) {
   const masked = maskCommentsAndTemplates(source);
   const dynamicImport = /\bimport\s*\(\s*(['"])([^'"]*_FIXTURE\.js)\1(?:\s*,[^)]*)?\)/gms;
-  const specifiers = [...masked.matchAll(dynamicImport)].map((match) => match[2]);
-  // (#8894) A computed specifier (`import(a || b)`) may be any fixture the source spells.
-  if (/\bimport\s*\(\s*[^'"\s]/.test(masked))
-    specifiers.push(...[...masked.matchAll(/(['"])(\.\.?\/[^'"]*_FIXTURE\.js)\1/g)].map((match) => match[2]));
-  return [...new Set(specifiers)];
+  return [...new Set([...masked.matchAll(dynamicImport)].map((match) => match[2]))];
+}
+
+/** (#8894) The fixtures a computed specifier (`import(a || b)`) may name: each one the source spells. */
+export function computedFixtureSpecifiers(source) {
+  const masked = maskCommentsAndTemplates(source);
+  if (!/\bimport\s*\(\s*[^'"\s]/.test(masked)) return [];
+  return [...new Set([...masked.matchAll(/(['"])(\.\.?\/[^'"]*_FIXTURE\.js)\1/g)].map((match) => match[2]))];
 }
 
 /** Return relative static module specifiers (imports and export-from edges). */
@@ -273,7 +276,7 @@ export function discoverFixtureGraph(testPath, entrySource, { test262Root = TEST
     if (exists) visit(fixturePath, source, files);
   };
   const visit = (importerPath, source, files) => {
-    for (const specifier of dynamicFixtureSpecifiers(source))
+    for (const specifier of [...dynamicFixtureSpecifiers(source), ...computedFixtureSpecifiers(source)])
       dynamicFixtures.push(resolveFixture(testRoot, importerPath, specifier, false));
     for (const specifier of staticFixtureSpecifiers(source))
       read(resolveFixture(testRoot, importerPath, specifier, files === fixtureFiles), files);

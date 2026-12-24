@@ -58,6 +58,9 @@ A program holds every module it can load: HostLoadImportedModule knows the suppl
 - **Supplying the modules.** The runner's fixture graph follows what dynamic fixtures import in turn, and takes each
   fixture a source spells where a specifier is computed. The three copies of the graph's hand-over in
   `tests/test262-shared.ts` become one.
+- **Early errors.** A module with an escaped export name (`export { x as \u03bc }`) was refused as an "escaped keyword". That
+  check is removed, for the parser reports escaped keywords itself. It had caught two other errors by accident, which now
+  have their own checks: a repeated import attribute, and an export name with an unpaired surrogate.
 - **Code quality.** One concern per new file, none over 160 lines; the export resolution, the evaluation order, the
   namespace objects and the coroutine start are reused; from-ast gets one arm.
 
@@ -78,5 +81,6 @@ Refused by name or failing as before:
 - `globalThis` as a name in a module (5), `with` (5).
 - `export default (function () {})` and the class form (8): no importer can read such a binding on this path yet, also
   not a static one.
+- `import()` in the text of an `eval` or `Function` (1): its specifier is looked up beside the text, not beside the entry.
 - `import()` of the Script entry itself (3): it would need to run again as a module.
 - `import.defer`, `import.source`, JSON and text modules: proposals or no host support.
