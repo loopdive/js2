@@ -41,6 +41,8 @@ name three causes:
   instruction ends where none of them can run before it. A block in program order costs one look per instruction.
 - `benchmarks/octane/driver.mjs`: mandreel declares twelve functions twice, which only a script may do; the driver is a
   module. It leaves out the replaced ones.
+- `src/ir/eval/run-time-text-eval.ts`: mandreel has an `eval` of a run-time text that its benchmark never reaches. It
+  stopped the whole function; now the program stops at the call, and only for a String.
 - Quality criterion: no second cache shape, no new state.
 
 ## Result
