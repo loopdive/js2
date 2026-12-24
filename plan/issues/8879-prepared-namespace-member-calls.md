@@ -60,5 +60,8 @@ the same bytes before and after.
   barrel that only re-exports (ramda), is still refused.
 - `export default <expression>` that nothing reads has no home, so a module with one still refuses the object, and
   `ns.default()` of such a module with it. An anonymous `export default function` still has no direct-call plan.
-- A call through the object reads the property at run time. A `const` arrow could be read from its home as a named
-  import is; that is a speed question, not measured here.
+- A call through the object reads the property at run time. Measured 2026-12-24, 3 million calls, best of 5: a plain
+  exported function called as `ns.f()` takes 27 ms before and after; a `const` arrow, refused before, takes 120 ms
+  through the object and 36 ms by its named import, and the module that holds the object is 66.8 kB instead of 53.3 kB.
+  Reading such an arrow from its home, as the named import does, would close that gap.
+- `(ns.f)(1)`, the callee in parentheses, is still refused.
