@@ -29,7 +29,7 @@ import { IR_DYN_CALL_BOX_FN } from "../../shared/contracts/dynamic-call-helpers.
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId, irSourceGlobalRef } from "../abi-bindings.js";
 import type { IrDirectCallSignature, ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import { takeNewTarget } from "./this-binding.js";
-import { isMetaPropertyName } from "../../shared/new-target-reads.js";
+import { isFunctionConstructor, isMetaPropertyName } from "../../shared/new-target-reads.js";
 import { IrFunctionBuilder } from "../builder.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { irRuntimeFuncRef, irUnitFuncRef } from "../callable-bindings.js";
