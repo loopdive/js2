@@ -982,8 +982,18 @@ const defineProperty: ObjectTrapMethods["defineProperty"] = (b, instr, [key, att
       carried(object, r),
     ];
   };
-  const define = failure === "throw" ? definePropertyOrThrow : ordinaryDefine;
   const unread: Arm = (r) => [b.unreadAnswer(instr, r, CARRIER)];
+  const forward =
+    (target: IrValueId): Arm =>
+    (r) => {
+      const defined = b.fresh();
+      return failure === "throw"
+        ? [...definePropertyOrThrow(b, instr, target, key, record, unread)(defined), booleanConst(true, r)]
+        : [
+            ...ordinaryDefine(b, instr, target, key, record)(defined),
+            b.intrinsic(instr, "js.value.to_boolean", [defined], r),
+          ];
+    };
   return {
     trap: "defineProperty",
     resultType: BOOLEAN,
@@ -995,7 +1005,7 @@ const defineProperty: ObjectTrapMethods["defineProperty"] = (b, instr, [key, att
     operands: [key, descriptor],
     called: (target, answer, result) =>
       booleanTrapResult(b, instr, answer, true, () => definedOnTarget(b, instr, target, key, record), result),
-    forward: (target) => (r) => [...define(b, instr, target, key, record, unread)(b.fresh()), booleanConst(true, r)],
+    forward,
   };
 };
 

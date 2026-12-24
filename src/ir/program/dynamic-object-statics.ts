@@ -58,6 +58,7 @@ import {
   unlessUnheldOwnKey,
   type OwnPropertyKey,
 } from "./own-property-guards.js";
+import { defineTypedArrayElement, whereTypedArrayElement } from "./typed-array-element-keys.js";
 import {
   computedMemberAccess,
   constantArgumentOf,
@@ -640,7 +641,14 @@ export const definePropertyOrThrow = (
   then: Arm,
   operand: IrValueId = key,
 ): Arm => {
-  const define: Arm = (r) => [realmCall("js.object.descriptor-define", [object, key, attributes]), ...then(r)];
+  const property = { key, known: constantArgumentOf(b.definitions, operand) };
+  const realmDefine: Arm = (r) => [realmCall("js.object.descriptor-define", [object, key, attributes]), ...then(r)];
+  const defineElement: Arm = (r) => {
+    const defined = b.fresh();
+    const refused: Arm = (s) => typeErrorAnswer(b, instr, "Cannot redefine an element of a typed array", s);
+    return [...defineTypedArrayElement(object, key, attributes)(defined), b.branch(defined, then, refused, r, CARRIER)];
+  };
+  const define = whereTypedArrayElement(b, object, property, () => defineElement, realmDefine, CARRIER);
   const proxy: Arm = (r) => b.abort(instr, "ToPropertyDescriptor of a Proxy", r);
   const described = b.kinds.kindsOf(attributes).includes("proxy")
     ? byProxy(
@@ -652,11 +660,11 @@ export const definePropertyOrThrow = (
         CARRIER,
       )
     : define;
-  return unlessUnheldKey(b, instr, object, { key, known: constantArgumentOf(b.definitions, operand) }, described);
+  return unlessUnheldKey(b, instr, object, property, described);
 };
 
 /** Whether `key` is the string "length", into `result`. */
-export function isLengthKey(b: ObjectStaticBuilders, key: IrValueId, result: IrValueId): IrInstr[] {
+function isLengthKey(b: ObjectStaticBuilders, key: IrValueId, result: IrValueId): IrInstr[] {
   const length = namedKey(b, "length");
   return [...length.instrs, realmCall("js.object.same-value", [key, length.key], result)];
 }
@@ -678,11 +686,11 @@ const arrayTakesKey =
   };
 
 /**
- * [[DefineOwnProperty]](key, ToPropertyDescriptor(attributes)) of an object that is no proxy, then `then` where it
- * answers `true`. The realm's define throws where the operation fails, so where it could answer `false` (an object that
- * is not extensible, an own property that is not configurable, (#8559) an array's `length` or, where that is
- * read-only, any key of the array) it is the run-time abort. `operand`
- * is the value the key was converted from.
+ * [[DefineOwnProperty]](key, ToPropertyDescriptor(attributes)) of an object that is no proxy, its Boolean boxed. The
+ * realm's define throws where the operation fails. (#8902) A new property of an object that is not extensible is `false`
+ * once ToPropertyDescriptor ran, a TypedArray's element has its own steps; where else the define could answer `false`
+ * (an own property that is not configurable, a read-only array `length`'s array) it is the run-time abort, but for
+ * (#8559) an array's `length` itself, whose define answers. `operand` is the value the key was converted from.
  */
 export const ordinaryDefine = (
   b: ObjectStaticBuilders,
@@ -690,21 +698,72 @@ export const ordinaryDefine = (
   object: IrValueId,
   key: IrValueId,
   attributes: IrValueId,
-  then: Arm,
   operand: IrValueId = key,
-  arrayResult?: Arm,
 ): Arm => {
+  const boxed =
+    (done: Arm): Arm =>
+    (r) =>
+      boxedBoolean(b, instr, done, r);
+  const property = { key, known: constantArgumentOf(b.definitions, operand) };
   const define: Arm = (r) => {
-    const [extensible, array, accepts, descriptor, absent, open, both, certain] = Array.from({ length: 8 }, b.fresh);
+    const [extensible, fixed, descriptor, absent, refused] = Array.from({ length: 5 }, b.fresh);
+    const refuse = boxed((s) => {
+      const fields = b.fresh();
+      return [
+        realmCall("js.object.create-null", [], fields),
+        realmCall("js.object.descriptor-fields", [fields, attributes]),
+        booleanConst(false, s),
+      ];
+    });
+    return [
+      realmCall("js.object.is-extensible", [object], extensible),
+      { kind: "unary", op: "i32.eqz", rand: extensible, result: fixed, resultType: BOOLEAN },
+      realmCall("js.object.own-descriptor", [object, key], descriptor),
+      ...b.kindTest(instr, "undefined", descriptor, absent),
+      { kind: "binary", op: "i32.and", lhs: absent, rhs: fixed, result: refused, resultType: BOOLEAN },
+      b.branch(
+        refused,
+        refuse,
+        definePossible(b, instr, [object, key, attributes], { descriptor, absent }),
+        r,
+        CARRIER,
+      ),
+    ];
+  };
+  const element = boxed(defineTypedArrayElement(object, key, attributes));
+  const defined = whereTypedArrayElement(b, object, property, () => element, define, CARRIER);
+  return unlessUnheldOwnKey(b, instr, b.program, object, property, defined);
+};
+
+/**
+ * The define of {@link ordinaryDefine} where the object's own property `key`, whose descriptor object is `descriptor`,
+ * exists or may be added: the realm's, but for the array and the property it could refuse.
+ */
+const definePossible =
+  (
+    b: ObjectStaticBuilders,
+    instr: IrInstr,
+    [object, key, attributes]: readonly [IrValueId, IrValueId, IrValueId],
+    { descriptor, absent }: { readonly descriptor: IrValueId; readonly absent: IrValueId },
+  ): Arm =>
+  (r) => {
+    const [array, accepts, open, certain, isLength] = Array.from({ length: 5 }, b.fresh);
     const isArray = (kind: CarrierKind, s: IrValueId) => arrayBrandOfKind(b, object, kind)(s);
     const unsupported: Arm = (s) =>
       b.abort(instr, "Reflect.defineProperty where [[DefineOwnProperty]] may answer false", s);
+    const define: Arm = (s) => [
+      realmCall("js.object.descriptor-define", [object, key, attributes]),
+      ...boxedBoolean(b, instr, (t) => [booleanConst(true, t)], s),
+    ];
+    const defineLength: Arm = (s) =>
+      boxedBoolean(b, instr, (t) => [realmCall("js.object.reflect-array-length", [object, key, attributes], t)], s);
+    const ofArray: Arm = (s) => [
+      ...isLengthKey(b, key, isLength),
+      b.branch(isLength, defineLength, unsupported, s, CARRIER),
+    ];
     return [
-      realmCall("js.object.is-extensible", [object], extensible),
       ...b.kindChain(instr, object, array, isArray, b.kinds.kindsOf(object), BOOLEAN),
       b.branch(array, arrayTakesKey(b, instr, object, key), (s) => [booleanConst(true, s)], accepts, BOOLEAN),
-      realmCall("js.object.own-descriptor", [object, key], descriptor),
-      ...b.kindTest(instr, "undefined", descriptor, absent),
       b.branch(
         absent,
         (s) => [booleanConst(true, s)],
@@ -712,20 +771,10 @@ export const ordinaryDefine = (
         open,
         BOOLEAN,
       ),
-      { kind: "binary", op: "i32.and", lhs: extensible, rhs: accepts, result: both, resultType: BOOLEAN },
-      { kind: "binary", op: "i32.and", lhs: both, rhs: open, result: certain, resultType: BOOLEAN },
-      b.branch(
-        certain,
-        (s) => [realmCall("js.object.descriptor-define", [object, key, attributes]), ...then(s)],
-        arrayResult ? (s) => [b.branch(array, arrayResult, unsupported, s, CARRIER)] : unsupported,
-        r,
-        CARRIER,
-      ),
+      { kind: "binary", op: "i32.and", lhs: accepts, rhs: open, result: certain, resultType: BOOLEAN },
+      b.branch(certain, define, (s) => [b.branch(array, ofArray, unsupported, s, CARRIER)], r, CARRIER),
     ];
   };
-  const known = constantArgumentOf(b.definitions, operand);
-  return unlessUnheldOwnKey(b, instr, b.program, object, { key, known }, define);
-};
 
 /** ToPropertyDescriptor's TypeError message for a value that is no object. */
 const TO_PROPERTY_DESCRIPTOR = "Property description must be an object";

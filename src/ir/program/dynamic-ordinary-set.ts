@@ -5,29 +5,16 @@
  * object's chain apart from the one stored on the Receiver.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { REALM_BRAND } from "./builtin-prototype-keys.js";
-import { branded } from "./dynamic-builtin-methods.js";
 import { descriptorField, descriptorFlag, ownDescriptor } from "./dynamic-descriptor-objects.js";
 import { withProxies, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { ProxyArms } from "./dynamic-member-access.js";
 import { sharedObjectOperation, type ObjectOperands } from "./dynamic-object-operations.js";
 import { callbackCall, dataObject, realmCall } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, holdsFamily } from "./dynamic-value-kinds.js";
+import { IS_OBJECT } from "./dynamic-value-kinds.js";
+import { defineTypedArrayElement, whereTypedArrayElement } from "./typed-array-element-keys.js";
 
 type OrdinarySetOperands = ObjectOperands<"set">;
-
-/** `then`, but the run-time abort where `object` is a TypedArray, whose numeric keys have steps of their own (§10.4.5). */
-const unlessTypedArray = (
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  object: IrValueId,
-  operation: string,
-  then: Arm,
-): Arm =>
-  holdsFamily(b.program, "typedArray")
-    ? branded(b, object, REALM_BRAND.typedArray, (r) => b.abortAs(instr, operation, r, BOOLEAN), then, BOOLEAN)
-    : then;
 
 const answers =
   (answer: boolean): Arm =>
@@ -83,11 +70,18 @@ function storeOnReceiver(b: ObjectStaticBuilders, instr: IrInstr, operands: Ordi
     );
   // [[DefineOwnProperty]] of an ordinary Receiver is the realm's OrdinarySet on it below an object that holds nothing.
   const onOrdinary = (object: IrValueId): Arm =>
-    unlessTypedArray(
+    whereTypedArrayElement(
       b,
-      instr,
       object,
-      "[[Set]] with a TypedArray as another object's Receiver",
+      { key, known: undefined },
+      () => (r) => {
+        // An absent element refuses every descriptor, so the one of an own property ({ [[Value]] }) serves both.
+        const attributes = b.fresh();
+        return [
+          ...dataObject(b, [["value", value]], attributes, "js.object.create-null"),
+          ...defineTypedArrayElement(object, key, attributes)(r),
+        ];
+      },
       whereTaken(
         ownDescriptor(b, instr, object, key, (descriptor) => (r) => [carried(descriptor, r)]),
         () => (r) => {
@@ -98,6 +92,7 @@ function storeOnReceiver(b: ObjectStaticBuilders, instr: IrInstr, operands: Ordi
           ];
         },
       ),
+      BOOLEAN,
     );
   return (r) =>
     b.answeringProxies.splitKinds(
@@ -167,18 +162,21 @@ export const ordinarySet =
     const same = b.fresh();
     const { typedArrayWrite } = b.memberAccess;
     const onItself: Arm = (r) => [realmCall("js.object.set", operands, r)];
+    const onOther = setOnOther(b, instr, operands);
+    // (#8902) §10.4.5.5: a TypedArray takes the write of an invalid index as done, whatever the Receiver.
+    const ofElement: Arm = (r) => {
+      const valid = b.fresh();
+      return [
+        ...b.selectorCall("js.object.has-own", [object, key], 0, valid),
+        b.branch(valid, onOther, answers(true), r, BOOLEAN),
+      ];
+    };
     return [
       b.intrinsic(instr, "js.value.strict_eq", [object, receiver], same),
       b.branch(
         same,
         typedArrayWrite ? (r) => typedArrayWrite(instr, object, { key }, value, onItself, r) : onItself,
-        unlessTypedArray(
-          b,
-          instr,
-          object,
-          "[[Set]] of a TypedArray with another Receiver",
-          setOnOther(b, instr, operands),
-        ),
+        whereTypedArrayElement(b, object, { key, known: undefined }, () => ofElement, onOther, BOOLEAN),
         result,
         BOOLEAN,
       ),

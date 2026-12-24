@@ -13,6 +13,7 @@ import {
   GENERATOR_PROTOTYPE_ID,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_PROTOTYPE_ID,
+  TYPED_ARRAY_PROTOTYPE_ID,
   type RaisedErrorName,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import {
@@ -20,6 +21,7 @@ import {
   nativeRealmBufferInventory,
   reserveNativeRealmBuffers,
 } from "../resources/native-realm-buffers.js";
+import { OWN_KEY_LIST_CONTRACTS } from "../../../ir/runtime/contracts/manifest.js";
 import { firstSlot, reserveSlotCarrier } from "../resources/native-slot-carriers.js";
 import { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "../resources/native-realm-regexp.js";
 import { heldRegExpAccessors, reserveNativeRealmRegExpAccessors } from "../resources/native-realm-regexp-accessors.js";
@@ -614,6 +616,15 @@ function reserveKernelValues(
 }
 type KernelValues = ReturnType<typeof reserveKernelValues>;
 
+/** (#8902) The contracts whose bodies read the kernel's own-key list. */
+const OWN_KEY_WALKS: ReadonlySet<string> = new Set([
+  ...OWN_KEY_LIST_CONTRACTS,
+  "js.object.for-in-keys",
+  "js.object.set-integrity",
+  "js.object.test-integrity",
+  "js.object.descriptors-define",
+]);
+
 /** The index keys and arrays, the ordinary object, and its wrapper, Date and buffer subtypes. */
 function reserveKernelLayouts(
   tx: PhysicalModuleReservations,
@@ -626,11 +637,12 @@ function reserveKernelLayouts(
   const { key } = pack.requirements.description,
     strings = pack.strings.strings;
   const takesIndices = features.some(takesIndex);
-  // (#7350 B3c) Arrays format their index keys, and so does a for-in over a String object's virtual indices, and
-  // (#8552) every operation that takes an index.
+  // (#7350 B3c) Arrays format their index keys, and so does a for-in over a String object's virtual indices, (#8902)
+  // every walk over a TypedArray's own keys, and (#8552) every operation that takes an index.
   const indexKeys =
     holdsArrays ||
     takesIndices ||
+    (heldIds.has(TYPED_ARRAY_PROTOTYPE_ID) && features.some((feature) => OWN_KEY_WALKS.has(feature))) ||
     (features.includes("js.object.for-in-keys") && wrapperKinds.includes(NATIVE_WRAPPER_CONSTRUCTORS.indexOf("String")))
       ? reserveNativeIndexKeys(tx, key, strings.layout.nativeStrTypeIdx, takesIndices)
       : undefined;
@@ -910,6 +922,7 @@ function reserveKernelResources(
     ...(regexp ? { regexp: regexp.carrier } : {}),
     ...(collections ? { collection: collections.carrier } : {}),
     ...(buffers ? { buffer: buffers.carrier } : {}),
+    ...(buffers?.typedArrays ? { ownElements: buffers.typedArrays.ownElements } : {}),
     ...(generators ? { generator: generators.carrier } : {}),
     ...(sourceBag ? { sourceBag } : {}),
     ...(derivedConstructorBag ? { derivedConstructor: derivedConstructorBag } : {}),

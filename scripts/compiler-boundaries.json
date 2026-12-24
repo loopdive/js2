@@ -21014,6 +21014,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-typed-array-define.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/typed-array-element-keys.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-typed-array-methods.ts",
       "state": "clean",
       "layer": "ir-program"

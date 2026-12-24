@@ -7,8 +7,8 @@
  * HasProperty, Function.prototype.apply's argument list and call, `new`'s [[Construct]], (#8005) the member access of
  * a computed key (`computedMemberAccess`: [[Get]], [[Set]], [[Delete]]) and the realm's own-key list. Where Reflect
  * answers the operation's Boolean and the realm's operation throws instead (`js.object.descriptor-define`), a case
- * that could answer `false` is the run-time abort except for array length. The functions that are not native (`REFLECT_METHODS`) have no
- * algorithm here: a call of one is the realm's named abort.
+ * that could answer `false` is the run-time abort where `ordinaryDefine` does not settle it. The functions that are not
+ * native (`REFLECT_METHODS`) have no algorithm here: a call of one is the realm's named abort.
  */
 import { preventExtensionsOf } from "./dynamic-typed-array-resize.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -19,7 +19,6 @@ import { constructBuiltin } from "./dynamic-builtin-construction.js";
 import {
   describedBy,
   hasProperty,
-  isLengthKey,
   objectStatic,
   ordinaryDefine,
   ownPropertyKeys,
@@ -172,34 +171,8 @@ export function constructSpread(b: ObjectStaticBuilders, instr: Extract<IrInstr,
 const defineProperty: Steps = (b, { instr }, target, operands, result) => {
   const [key, attributes] = operands as [IrValueId, IrValueId];
   const property = b.fresh();
-  const defined: Arm = (s) => boxedBoolean(b, instr, (t) => [booleanConst(true, t)], s);
-  const ordinary = (object: IrValueId): Arm => {
-    const arrayResult: Arm = (r) => {
-      const same = b.fresh();
-      return [
-        ...isLengthKey(b, property, same),
-        b.branch(
-          same,
-          (s) =>
-            boxedBoolean(
-              b,
-              instr,
-              (t) => [realmCall("js.object.reflect-array-length", [object, property, attributes], t)],
-              s,
-            ),
-          (s) => b.abort(instr, "Reflect.defineProperty where [[DefineOwnProperty]] may answer false", s),
-          r,
-          CARRIER,
-        ),
-      ];
-    };
-    return describedBy(
-      b,
-      instr,
-      attributes,
-      ordinaryDefine(b, instr, object, property, attributes, defined, key, arrayResult),
-    );
-  };
+  const ordinary = (object: IrValueId): Arm =>
+    describedBy(b, instr, attributes, ordinaryDefine(b, instr, object, property, attributes, key));
   const proxied =
     (proxies: ProxyArms, proxy: IrValueId): Arm =>
     (r) =>
