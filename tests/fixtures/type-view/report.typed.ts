@@ -1,9 +1,9 @@
 //| A type without a note is proven by the compiler alone.
 // Proven, inferred, annotated and open types side by side.
-export function area(width: number, height: number): number { //| area(): from TypeScript
+export function area(width: number, height: number): number { //| area(): from TypeScript, the file shows it too
                                                       //| width: annotated, not proven
                                                       //| height: annotated, not proven
-  const size: number = width * height;                //| size: from TypeScript
+  const size: number = width * height;                //| size: from TypeScript, the file shows it too
   return size;
 }
 

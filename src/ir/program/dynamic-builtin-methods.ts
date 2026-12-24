@@ -43,7 +43,8 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
-import { withProxies, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { withProxies } from "./proxy-dispatch.js";
 import { arrayToString } from "./dynamic-array-join.js";
 import { regexpToString } from "./regexp-to-string.js";
 import { objectTagOf } from "./dynamic-object-tag.js";

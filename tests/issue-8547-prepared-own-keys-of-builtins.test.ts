@@ -29,6 +29,9 @@ const NEWER = [
     "Symbol.dispose",
     "dispose",
     "asyncDispose",
+    "allKeyed",
+    "allSettledKeyed",
+    "pause",
   ],
 ];
 
@@ -43,6 +46,7 @@ const [ArrayIteratorPrototype, MapIteratorPrototype, SetIteratorPrototype, Strin
 const IteratorPrototype = getPrototypeOf(GeneratorPrototype);
 const RegExpStringIteratorPrototype = getPrototypeOf("".matchAll(/x/g));
 const IteratorHelperPrototype = getPrototypeOf([].values().map(String));
+const WrapForValidIteratorPrototype = getPrototypeOf(Iterator.from({ next() {} }));
 ${id.slice(1, -1)};`);
 
 it("the complete rows list the own keys of the engine, and beyond them only newer members", () => {
@@ -83,6 +87,10 @@ it.each([
   ["arrays and buffers", listed(["Array", "Array.prototype", "ArrayBuffer.prototype", "DataView.prototype"])],
   ["wrappers", listed(["Number", "String", "String.prototype", "Boolean", "BigInt", "Symbol", "Symbol.prototype"])],
   ["namespaces", listed(["Math", "JSON", "Reflect"])],
+  [
+    "weak references",
+    listed(["WeakRef", "WeakRef.prototype", "FinalizationRegistry", "FinalizationRegistry.prototype"]),
+  ],
   ["the roots", listed(["Object", "Object.prototype", "Function", "Function.prototype"])],
   ["Date, RegExp and Promise", listed(["Date", "Date.prototype", "RegExp.prototype", "Promise.prototype"])],
 ])("own keys and descriptors: %s", async (_name, source) => agreesWithNode(source, false, runnerOptions()), SLOW);

@@ -65,12 +65,28 @@ const MESSAGES = [
   "Start offset of the typed array should be a multiple of its element size",
   "Byte length of the typed array should be a multiple of its element size",
   "Start offset is outside the bounds of the buffer",
+  "Invalid typed array index",
 ] as const;
+/** (#8902) The TypeErrors of Object.seal and Object.freeze of a TypedArray with elements. */
+export const INTEGRITY = {
+  sealed: "Cannot seal array buffer views with elements",
+  frozen: "Cannot freeze array buffer views with elements",
+} as const;
 const [LENGTH, OFFSET_ALIGNMENT, LENGTH_ALIGNMENT, OFFSET] = MESSAGES;
-/** What these bodies throw and answer in a realm that holds the BigInt arrays or (`bigints` false) does not. */
-export function realmTypedArrayLiterals(bigints: boolean): readonly string[] {
+/** (#8902) The TypeError of a data define of an index the TypedArray has not. */
+export const ELEMENT_INDEX = MESSAGES[4];
+/**
+ * What these bodies throw and answer in a realm that holds the BigInt arrays or (`bigints` false) does not, and that
+ * sets integrity levels or (`integrity` false) does not.
+ */
+export function realmTypedArrayLiterals(bigints: boolean, integrity: boolean): readonly string[] {
   const elements = realmArrayElements(bigints);
-  return [...MESSAGES, ...elements.map(tagOf), ...elements.map((element) => `${element}Array`)];
+  return [
+    ...MESSAGES,
+    ...(integrity ? Object.values(INTEGRITY) : []),
+    ...elements.map(tagOf),
+    ...elements.map((element) => `${element}Array`),
+  ];
 }
 
 const empty = { kind: "empty" } as const;
@@ -370,6 +386,14 @@ export function buildTypedArrayTagDefinition(d: RealmTypedArrayOperands): Defini
   };
 }
 
+/** The number of elements (an i32) of the TypedArray carrier `view` pushes, 0 where it is out of bounds. */
+export const liveElementCount = (d: CarrierOperands, view: NeutralInstr[]): NeutralInstr[] => [
+  i32(0),
+  ...elementCount(d, view),
+  ...viewOutOfBounds(d, view),
+  { op: "select" },
+];
+
 /**
  * (#8070) `js.object.typed-array-count(typedArray) -> length`: its [[ArrayLength]], a Number, converted as the `length`
  * getter's (`buildBufferGetterDefinition`), (#8168) 0 where it is out of bounds: the length `subarray` takes for its
@@ -380,12 +404,7 @@ export function buildTypedArrayTagDefinition(d: RealmTypedArrayOperands): Defini
 export function buildTypedArrayCountDefinition(d: RealmTypedArrayOperands): Definition {
   return {
     locals: [],
-    body: [
-      ...viewOutOfBounds(d, carrierOf(d, 0)),
-      { op: "if", blockType: empty, then: [f64(0), { op: "return" }] },
-      ...elementCount(d, carrierOf(d, 0)),
-      { op: "f64.convert_i32_s" },
-    ],
+    body: [...liveElementCount(d, carrierOf(d, 0)), { op: "f64.convert_i32_s" }],
   };
 }
 
