@@ -4,11 +4,12 @@ import { constructOr, whereConstructor, constructList, getPrototype } from "./dy
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
-import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { byProxy } from "./proxy-dispatch.js";
 import { IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
 import { sharedCall } from "./shared-function-family.js";
 import { CONSTRUCT_HELPER } from "./to-primitive-variants.js";
-import { namedKey, callWithList, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
+import { namedKey, callWithList, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { internalMethod, unlessRevoked } from "./dynamic-proxy.js";
 import { mayBeProxy, proxyBase, targetOf } from "./proxy-target-checks.js";

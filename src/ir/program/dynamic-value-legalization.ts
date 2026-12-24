@@ -129,11 +129,19 @@ import {
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
 } from "../../shared/contracts/dynamic-for-of-helper.js";
 import {
+  IR_DYN_ASYNC_RESOURCE_ADD,
   IR_DYN_RESOURCES_DISPOSE,
   IR_DYN_RESOURCES_DISPOSE_THROW,
   IR_DYN_RESOURCE_ADD,
+  IR_DYN_SUPPRESSED_ERROR,
 } from "../../shared/contracts/dynamic-disposal-helper.js";
-import { dynamicResourceAdd, dynamicResourcesDispose, dynamicResourcesDisposeThrow } from "./dynamic-dispose.js";
+import {
+  dynamicAsyncResourceAdd,
+  dynamicResourceAdd,
+  dynamicResourcesDispose,
+  dynamicResourcesDisposeThrow,
+  dynamicSuppressedError,
+} from "./dynamic-dispose.js";
 import {
   dynamicIteratorClose,
   dynamicIteratorCloseThrow,
@@ -158,6 +166,7 @@ import {
 } from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { typedArrayElementWrite } from "./dynamic-typed-array.js";
+import { ELEMENT_OPERATION_ALGORITHMS } from "./dynamic-typed-array-define.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
 import { bigintLiteral, numberRepresentation } from "./dynamic-bigint.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
@@ -347,6 +356,8 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_SYNC_ITERATOR_CALL, dynamicSyncIteratorCall],
   [IR_DYN_ITERATOR_LACKS_METHOD, dynamicIteratorLacksMethod],
   [IR_DYN_RESOURCE_ADD, dynamicResourceAdd],
+  [IR_DYN_ASYNC_RESOURCE_ADD, dynamicAsyncResourceAdd],
+  [IR_DYN_SUPPRESSED_ERROR, dynamicSuppressedError],
   [IR_DYN_RESOURCES_DISPOSE, dynamicResourcesDispose],
   [IR_DYN_RESOURCES_DISPOSE_THROW, dynamicResourcesDisposeThrow],
   [IR_DYN_STRING_CALL, dynamicStringCall],
@@ -388,6 +399,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [BIND_THIS_HELPER, (b, call) => sloppyThis(b.functionOperations, call, call.args[0]!, call.result!)],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
   ...OBJECT_OPERATION_ALGORITHMS,
+  ...ELEMENT_OPERATION_ALGORITHMS,
   ...MEMBER_ACCESS_ALGORITHMS,
   ...COLLECTION_FILL_ALGORITHMS,
 ]);
