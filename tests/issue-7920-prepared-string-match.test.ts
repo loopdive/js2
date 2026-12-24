@@ -68,6 +68,12 @@ var out = show(m("aa", /a/g)) + "," + show(m("aa", "a")) + "," + show(m("aa", re
 );
 
 it(
+  "a literal key makes a RegExp of its argument as a name does",
+  async () => agreesWithNode(`var s = "aab"; var out = s["match"]("b").index + "|" + s["search"]("b");`),
+  SLOW,
+);
+
+it(
   "a program that may override Symbol.match or does not hold RegExp aborts at run time",
   async () => {
     await abortsAtRunTime(
@@ -76,7 +82,7 @@ it(
       "String.prototype.match in a program that may override Symbol.match",
     );
     await abortsAtRunTime(
-      `var s = "aa", n = 0; for (var c of s) n++; var out = s["match"]("a") + n;`,
+      `var s = "aa"; for (var c of s); var { match } = s; function call(f) { return f.call(s, "a"); } var out = String(call(match));`,
       deferred(),
       "String.prototype.match in a program that does not hold RegExp",
     );

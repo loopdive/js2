@@ -2,7 +2,8 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { visitor, withCallback, type Visitor } from "./dynamic-array-callback.js";
-import { getIndex, type ElementsOf } from "./dynamic-array-like.js";
+import { type ElementsOf } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import {
   ascending,
   descending,
@@ -43,12 +44,12 @@ export const arrayReduce = (method: string, direction: Direction) => (elementsOf
           start,
           range.end,
           (index) => {
-            const [key, has, value, previous, answer] = Array.from({ length: 5 }, b.fresh);
+            const [has, value, previous, answer] = Array.from({ length: 4 }, b.fresh);
             return [
-              ...v.present(index, key, has),
+              ...v.present(index, has),
               statementIf(has, [
                 readSlot(accumulator, previous, CARRIER),
-                ...v.call(index, key, value, answer, [previous]),
+                ...v.call(index, value, answer, [previous]),
                 writeSlot(accumulator, answer),
               ]),
             ];
@@ -97,7 +98,7 @@ function seed(b: ObjectStaticBuilders, call: BuiltinCall, s: Seeding, seeded: Ir
   ];
   const fromElements = (r: IrValueId): IrInstr[] => {
     const [stopped, found] = [b.fresh(), b.fresh()];
-    const present = (index: IrValueId, has: IrValueId) => s.v.present(index, b.fresh(), has);
+    const present = (index: IrValueId, has: IrValueId) => s.v.present(index, has);
     const take = (t: IrValueId): IrInstr[] => {
       const [value, after] = [b.fresh(), b.fresh()];
       return [

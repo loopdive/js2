@@ -163,8 +163,12 @@ export function mathSumPrecise(b: ObjectStaticBuilders, { instr, args }: Builtin
   ];
 }
 
-/** (#7771) JSON.parse: ToString of the text, then the realm's parser with the reviver, null for one not callable. */
+/**
+ * (#7771) JSON.parse: ToString of the text, then the realm's parser with the reviver, null for one not callable. (#8720)
+ * The reviver is called through the realm's caller, which only top-level code installs.
+ */
 export function jsonParse(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
+  if (!b.program.sharedBuiltinCaller) return b.abort(instr, "JSON.parse in a program without top-level code", result);
   const [source, second] = [operand(b, instr, args[0]), operand(b, instr, args[1])];
   const callable = b.callable(instr, second.value);
   const [text, boxedText, reviver] = [b.fresh(), b.fresh(), b.fresh()];

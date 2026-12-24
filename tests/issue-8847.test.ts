@@ -216,6 +216,43 @@ var out = [
   );
 
   it(
+    "matchAll, replaceAll, compile and split read the indices, a repeated name and the v flag",
+    () =>
+      agreesWithNode(
+        String.raw`
+var pairs = function (match) {
+  var all = [match.index];
+  for (var i = 0; i < match.indices.length; i++) all.push(match.indices[i] ? match.indices[i].join("-") : "u");
+  for (var name in match.indices.groups) all.push(name + "=" + String(match.indices.groups[name]) + match.groups[name]);
+  return all.join();
+};
+var each = function (iterator) { var all = []; for (var match of iterator) all.push(pairs(match)); return all.join(";"); };
+var compiled = function (pattern, flags) { return /old(?<y>a)/g.compile(pattern, flags); };
+var parts = function (text, separator, limit) { return JSON.stringify(text.split(separator, limit)); };
+var refused = function (run) { try { run(); return "no"; } catch (error) { return error.name; } };
+var sticky = /a/dgy;
+sticky.lastIndex = 1;
+var stated = compiled("(?<x>a)|(?<x>b)", "dg"), first = pairs(stated.exec("ab")), second = pairs(stated.exec("ab"));
+var out = [
+  each("xaby ab".matchAll(/(?<p>a)(?<q>b)?(z)?/dg)), each("abba".matchAll(/(?<x>a)|(?<x>b)/dg)),
+  each("ab".matchAll(new RegExp(/(?<x>a)|(?<x>b)/g, "dg"))), each("aab".matchAll(/(?:)/dg)),
+  each("aaab".matchAll(sticky)), sticky.lastIndex, each("\u{1F600}a".matchAll(/./dgv)),
+  "abba".replaceAll(/(?<x>a)|(?<x>b)/g, "[$<x>]"), "abba".replaceAll(new RegExp("(?<x>a)|(?<x>b)", "g"), "[$<x>$1$2]"),
+  "abc".replaceAll(/(?<x>a)|(?<x>b)|c/dg, "$<x>$<y>-"), "0123".replaceAll(compiled("[\\d&&[1-3]]", "gv"), "#"),
+  "ab".replaceAll(/(?<x>a)|(?<x>b)/g, function (m, a, b, at, text, groups) { return m + a + b + at + text + groups.x; }),
+  first, second, stated.exec("ab"), pairs(compiled(/(?<x>q)|(?<x>b)/dv).exec("b")), "ab".replace(compiled("(?<x>a)|(?<x>b)", "g"), "<$<x>$<y>>"),
+  refused(function () { compiled("(?<x>a)(?<x>b)"); }), refused(function () { compiled("a", "uv"); }),
+  parts("a1b2c", /[\d--1]/v), parts("a1b2c", new RegExp("[\\d--1]", "v")), parts("xaybz", /(?<x>a)|(?<x>b)/d),
+  parts("xaybz", new RegExp("(?<x>a)|(?<x>b)", "dv"), 3), parts("\u{1F600}a", /(?:)/v),
+].join("|");
+`,
+        true,
+        runnerOptions(),
+      ),
+    300_000,
+  );
+
+  it(
     "classes under the v flag at run time",
     () =>
       agreesWithNode(

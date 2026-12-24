@@ -7,8 +7,9 @@
  * replaced: by a function's answer (`regexp-function-replace.ts`) or a template's text (`get-substitution.ts`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { appendAt, createDataElement, emptyArray, getIndex, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { appendAt, emptyArray, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { INDEX, VALUE, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, operand } from "./dynamic-realm-calls.js";
@@ -16,14 +17,14 @@ import { regexpExecution, regexpSymbolMethod } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { templateReplacement } from "./get-substitution.js";
-import { functionReplacement } from "./regexp-function-replace.js";
+import { callsReplacers, functionReplacement } from "./regexp-function-replace.js";
 import { eachGlobalMatch, flagsString } from "./regexp-global-match.js";
 import { appendText, emptyText } from "./slot-instrs.js";
 import { argumentString, holdsLiteral, substringText } from "./string-operands.js";
 import { positions, stringLength } from "./string-positions.js";
 
 /** The string S a replacement runs over: its carrier and its length, a Number. */
-interface Subject {
+export interface Subject {
   readonly subject: IrValueId;
   readonly length: IrValueId;
 }
@@ -51,9 +52,9 @@ const METHOD = "RegExp.prototype[Symbol.replace]";
 export const regexpSymbolReplace = regexpSymbolMethod("replace", (b, { instr, receiver, args }, subject) => {
   const { value: replaceValue, instrs } = operand(b, instr, args[1]);
   const [functional, replacement] = [b.fresh(), b.fresh()];
-  const called: Replacement = b.program.objects.argumentLists
+  const called: Replacement = callsReplacers(b.program)
     ? functionReplacement(b, instr, METHOD, replacement)
-    : (_, text) => b.abortAs(instr, `${METHOD} with a function replacement the program does not spell`, text, STRING);
+    : (_, text) => b.abortAs(instr, `${METHOD} with a function replacement`, text, STRING);
   const template = templateReplacement(b, instr, replacement);
   const byKind: Replacement = (match, text) => [
     b.branch(
@@ -119,7 +120,7 @@ const firstMatch =
       ...emptyArray(b, results),
       ...exec(match),
       ...b.anyKind(instr, ["null"], match, missing),
-      statementIf(missing, [], [numberConst(0, zero), ...createDataElement(b, results, zero, match)]),
+      statementIf(missing, [], [numberConst(0, zero), createIndex(results, zero, match)]),
     ];
   };
 
@@ -217,7 +218,7 @@ function readMatch(
     ...emptyArray(b, list),
     numberConst(0, none),
     carried(matched, boxed),
-    ...createDataElement(b, list, none, boxed),
+    createIndex(list, none, boxed),
     numberConst(1, one),
     writeSlot(collected, one),
     ...indexLoop(b, "replace capture index", one, size, capture),

@@ -5,6 +5,7 @@
  * where a RegExp of the program can have the flag.
  */
 import type { ValType } from "../../../wasm/model/instructions.js";
+import { appendToFreshArray } from "./dense-array-bodies.js";
 import { counterLoopInstrs, i32Const as int, localGet as get, localSet as set } from "./emit-idioms.js";
 import { createArrayDataProperty } from "./realm-array-bodies.js";
 import type { RegExpResultOperands } from "./realm-regexp-result.js";
@@ -30,10 +31,7 @@ export function regExpMatchIndices(
 ): Body {
   const EXTERNREF = { kind: "externref" } as const;
   const [indices, named, pair] = ["indices", "named-indices", "index-pair"].map((name) => local(name, EXTERNREF));
-  const define = (array: number, key: Body, value: Body): Body =>
-    createArrayDataProperty(d.defineArray, [get(array)], key, value);
-  const element = (array: number, index: Body, value: Body): Body =>
-    define(array, [...index, { op: "call", funcIdx: d.indexKey }], value);
+  const append = (array: number, value: Body): Body => appendToFreshArray(d.arrays, [get(array)], value);
   const position = (offset: 0 | 1): Body => [
     ...slot(offset),
     { op: "f64.convert_i32_s" },
@@ -64,19 +62,19 @@ export function regExpMatchIndices(
         {
           op: "if",
           blockType: { kind: "empty" },
-          then: element(indices!, [get(group)], [...structuredClone(d.undefinedValue)]),
+          then: append(indices!, [...structuredClone(d.undefinedValue)]),
           else: [
             ...createArray([int(2)]),
             set(pair!),
-            ...element(pair!, [int(0)], position(0)),
-            ...element(pair!, [int(1)], position(1)),
-            ...element(indices!, [get(group)], [get(pair!)]),
+            ...append(pair!, position(0)),
+            ...append(pair!, position(1)),
+            ...append(indices!, [get(pair!)]),
             ...redefine.define([get(pair!)]),
           ],
         },
       ],
     }),
-    ...define(indices!, [...structuredClone(d.key("groups"))], [get(named!)]),
+    ...createArrayDataProperty(d.defineArray, [get(indices!)], [...structuredClone(d.key("groups"))], [get(named!)]),
     get(indices!),
   ];
 }

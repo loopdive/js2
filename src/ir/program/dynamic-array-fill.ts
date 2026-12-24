@@ -2,7 +2,7 @@
 /** (#8581) Array.prototype.fill and copyWithin: the methods that overwrite a relative range and answer the receiver. */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { arrayLikeReceiver, indexKey, lengthOfArrayLike, setOrThrow, unlessStringWrite } from "./dynamic-array-like.js";
+import { arrayLikeReceiver, lengthOfArrayLike, setOrThrow, unlessStringWrite } from "./dynamic-array-like.js";
 import { moveElement } from "./dynamic-array-shift.js";
 import { DOWN, descending, indexLoop } from "./dynamic-index-loop.js";
 import { relativeMove, relativeRange } from "./dynamic-number-steps.js";
@@ -53,10 +53,9 @@ export const arrayFill = overwriting("fill", (b, call, object, length) => {
   const [value, start, end] = call.args;
   const filled = operand(b, call.instr, value);
   const range = relativeRange(b, call.instr, start, end, length);
-  const steps = indexLoop(b, "fill index", range.from, range.to, (index) => {
-    const key = b.fresh();
-    return [...indexKey(b, index, key), ...setOrThrow(b, "fill", object, key, filled.value)];
-  });
+  const steps = indexLoop(b, "fill index", range.from, range.to, (index) =>
+    setOrThrow(b, "fill", object, index, filled.value),
+  );
   return { instrs: [...filled.instrs, ...range.instrs], count: range.count, steps };
 });
 

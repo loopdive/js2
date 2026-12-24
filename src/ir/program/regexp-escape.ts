@@ -137,7 +137,7 @@ function escapedUnit(
       });
       return [q.constant(codeOf("\\")), q.constant(codeOf(letter)), ...values];
     });
-  const count = (conditions: readonly IrValueId[]): IrValueId => conditions.reduce(p.add);
+  const count = (conditions: readonly IrValueId[]): IrValueId => conditions.reduce((sum, held) => p.add(sum, held));
   const mark = codeUnitAt(b, body, escapes, unit);
   const before = codeUnitAt(b, body, text, p.sub(at, p.constant(1)));
   const after = codeUnitAt(b, body, text, p.add(at, p.constant(1)));
