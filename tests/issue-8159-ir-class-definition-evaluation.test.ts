@@ -86,7 +86,7 @@ var out = c.m([1, 2, 3]) + "|" + c.m([]) + "|" + C.s({ p: [4, 5] }) + "|" + c.w 
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
 it.each([
-  // (#8825) A top-level class's home has a TDZ slot for such a read; a nested class's binding has none.
+  // (#8925) A read outside a nested class tests its block's binding; its inner name has no TDZ test.
   [
     "a key reading a nested class's binding",
     "{ class C { [C]() {} }\nnew C(); }",

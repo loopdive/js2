@@ -4,7 +4,7 @@ import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive
 import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
 import { identifierWritesOf, isNonReferenceName } from "../../shared/binding-writes.js";
 import { isReceiverBindingFunction } from "../../shared/body-references-own-this.js";
-import { GLOBAL_ALIASES } from "../realm/builtin-global-binding.js";
+import { GLOBAL_ALIASES } from "../realm/name-writes.js";
 import { ts } from "../../ts-api.js";
 
 /** Region where a read after the declaration is dominated by its initialization.

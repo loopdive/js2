@@ -4,7 +4,7 @@ title: "JS environment: a JS string passed to an exported function's `string` pa
 status: ready
 sprint: Backlog
 created: 2026-11-19
-updated: 2026-11-19
+updated: 2026-12-24
 priority: medium
 horizon: s
 feasibility: medium
@@ -60,3 +60,12 @@ the lead's decision. No new JS-host work should start before that decision.
 - `f("abc")` returns 3 on the default, `node` and `web` targets.
 - A JS string result crosses back as a JS string.
 - `tests/issue-4513.test.ts` could then restore a string-parameter variant of its runtime-key test.
+
+## On Cloudflare's runtime (2026-12-24, main `93444e9a1`, #8915)
+
+The same in workerd and in Node, with a standalone or a WASI module, through
+`wrapExports` and with `hostBridge: "always"`: `handle("GET", "/x", "")` throws
+`type incompatibility when transforming from/to JS`. An exported function that
+returns `{ ok: true, items: [1, 2, 3] }` comes back as `{}`, and a thrown
+`TypeError("bad input")` arrives without its name and message. The Worker
+example therefore passes text through WASI file descriptors.
