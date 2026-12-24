@@ -96,6 +96,8 @@ export interface NativeObjectDescriptorDependencies {
   readonly closures: NativeClosureReservations;
   /** (#7354 A1) Where the realm holds arrays: its ArrayDefineOwnProperty, which an array target defines through. */
   readonly arrayDefine?: FunctionReservation;
+  /** (#8902) Where the realm holds TypedArrays: their carrier and the data define of an element. */
+  readonly elementDefine?: { readonly carrier: TypeReservation; readonly define: FunctionReservation };
   /** (#8602) Where the realm holds proxies: their carrier. */
   readonly proxies?: TypeReservation;
 }
@@ -282,9 +284,14 @@ export function fillNativeObjectDescriptorResources(
   };
   tx.fillFunction(
     owner.functions[0]!,
-    buildOrdinaryDataDescriptorDefinition({ ...common, errors: errors(DATA_MESSAGES) }, [
-      { op: "global.get", index: tx.physicalIndex(values.globals.undefined) },
-    ]),
+    buildOrdinaryDataDescriptorDefinition(
+      { ...common, errors: errors(DATA_MESSAGES) },
+      [{ op: "global.get", index: tx.physicalIndex(values.globals.undefined) }],
+      d.elementDefine && {
+        carrierTypeIdx: d.elementDefine.carrier.typeIndex,
+        defineIdx: d.elementDefine.define.handle,
+      },
+    ),
   );
   tx.fillFunction(
     owner.functions[1]!,
