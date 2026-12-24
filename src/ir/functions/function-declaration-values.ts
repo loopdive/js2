@@ -172,6 +172,7 @@ export function declarationsReadAsValues(
   moduleExports: ModuleExports,
   canHaveHome: (declaration: ts.FunctionDeclaration) => boolean,
   exportedAsValue: (declaration: ts.FunctionDeclaration) => boolean,
+  storedAsProperty: (declaration: ts.FunctionDeclaration) => boolean,
 ): readonly ValueDeclaration[] {
   const multiple = startupSources.length > 1;
   const modules = startupSources.every(ts.isExternalModule);
@@ -252,6 +253,7 @@ export function declarationsReadAsValues(
               liveFunctionDeclaration(statement) === statement &&
               (!multiple || supportsModuleHome(statement)) &&
               (read.has(statement) ||
+                storedAsProperty(statement) ||
                 (statement.name !== undefined &&
                   (declarationsStoreInto(statement.name) ||
                     isGeneratorDeclaration(statement) ||
@@ -319,6 +321,22 @@ export function declarationValueBindings(
       end: declaration.end,
     });
   });
+}
+
+/** The binding of a declaration the global object's property holds: it has no global of its own. */
+export const globalObjectBinding = (binding: IrModuleInitBindingIntent): IrModuleInitBindingIntent =>
+  Object.freeze({ ...binding, objectProperty: true as const, globalBindingId: null });
+
+/** (#8897) The bindings of the function declarations of `values` that are the global object's properties (`owns`). */
+export function globalFunctionBindings(
+  sourceFile: ts.SourceFile,
+  sourceId: IrSourceId,
+  values: readonly ValueDeclaration[],
+  firstOrdinal: number,
+  owns: (declaration: ts.FunctionDeclaration) => boolean = () => false,
+): IrModuleInitBindingIntent[] {
+  const functions = values.filter(ts.isFunctionDeclaration).filter(owns);
+  return declarationValueBindings(sourceFile, sourceId, functions, firstOrdinal).map(globalObjectBinding);
 }
 
 /**
@@ -534,12 +552,17 @@ export interface FunctionValueHost extends LiftedFunctionHost {
   readonly resolver?: Parameters<typeof emitFunctionObjectInit>[3];
 }
 
-/** The module-init prologue: each declaration's closure, stored in its home. */
+/** The module-init prologue: each declaration's closure, stored in its home and handed to `store`. */
 export function emitFunctionDeclarationValues(
   cx: FunctionValueHost,
   values: readonly FunctionDeclarationValue[],
+  store: (declaration: ts.FunctionDeclaration, object: IrValueId) => void,
 ): void {
-  for (const value of values) cx.builder.emitGlobalSet(value.home.globalRef, emitSourceCallableObject(cx, value));
+  for (const value of values) {
+    const object = emitSourceCallableObject(cx, value);
+    cx.builder.emitGlobalSet(value.home.globalRef, object);
+    store(value.declaration, object);
+  }
 }
 
 /**

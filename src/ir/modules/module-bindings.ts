@@ -4,7 +4,12 @@
 // selector and AST→IR builder. This module is deliberately leaf-shaped so the
 // fallback gate can import it without pulling in codegen/index.ts.
 
-import { updatedIdentifier, isJsPropertyDeclarationTarget, stripParens } from "../../shared/binding-writes.js";
+import {
+  updatedIdentifier,
+  isGlobalPropertyWrite,
+  isJsPropertyDeclarationTarget,
+  stripParens,
+} from "../../shared/binding-writes.js";
 import { isExternalDeclaredClass, typeHasBigIntMember } from "../../checker/type-mapper.js";
 import { checkerOracleOf, type TypeOracle, type UndefinedRead } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
@@ -492,8 +497,9 @@ export function makeIrRegExpExpressionPredicate(checker: ts.TypeChecker): (expr:
  * `quantifier` picks how many of the symbol's declarations must be declaration-file ones: `"some"` (the default) is
  * the ambient test; `"every"` (#7118) is the stricter lib-only test — a script's `function Number() {}` merges with
  * the lib's `declare var Number`, so "some" calls it ambient and "every" does not. `"no-user"` (#7106) also accepts a
- * symbol with no declaration at all, the intrinsic `undefined`. `"every-but-expando"` (#7350, `pristineBuiltinGlobal`
- * only, whose escape rule guards the folds) also accepts a JS expando, `X.k = v;`, which binds nothing.
+ * symbol with no declaration at all, the intrinsic `undefined`. It and `"every-but-expando"` (#7350, `pristineBuiltinGlobal`
+ * only, whose escape rule guards the folds) also accept a JS expando, `X.k = v;`, and (#8897)
+ * a write of a global's property, `globalThis.X = v;`, which bind nothing.
  */
 export function makeIrAmbientBindingPredicate(
   checker: ts.TypeChecker,
@@ -502,7 +508,9 @@ export function makeIrAmbientBindingPredicate(
 ): (node: ts.Identifier) => boolean {
   const isLib = (declaration: ts.Declaration): boolean => declaration.getSourceFile().isDeclarationFile;
   const binds = (d: ts.Declaration) =>
-    !isLib(d) && !repeated?.has(d) && !(quantifier === "every-but-expando" && isJsPropertyDeclarationTarget(d));
+    !isLib(d) &&
+    !repeated?.has(d) &&
+    !(quantifier !== "every" && (isJsPropertyDeclarationTarget(d) || isGlobalPropertyWrite(d)));
   return (node) => {
     try {
       const symbol = checker.getSymbolAtLocation(node) ?? withBodyReferenceSymbol(node, checker);

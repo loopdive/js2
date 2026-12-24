@@ -2,7 +2,7 @@
 /**
  * (#8547) The own members of the built-ins that the realm catalog's rows leave out, by owner. A key of a catalog row
  * counts in every program: a read of that name may then reach a built-in (`isRealmCatalogKey`). These count only where
- * a program lists a built-in's own keys and so holds its complete row (`completeRow`). No function here has an
+ * a program lists a built-in's own keys and so holds its complete row (`completeRow`). No row here has an
  * algorithm: its call aborts, "call through a value of a built-in the realm cannot call".
  */
 import type { RealmMethod } from "../../shared/contracts/realm-method.js";
@@ -47,11 +47,8 @@ const symbolMethod =
       rows: [heldAlone(callable(id, `[Symbol.${symbol}]`, length, `${owner} [ @@${symbol} ]`, requires))],
     };
   };
-/** The global function `name`, which `Number` holds too (§21.1.2.12-13). */
-const globalFunction = (name: string, length: number): UnlistedMembers => ({
-  properties: [reference(name, `%${name}%`)],
-  rows: [heldAlone(callable(`%${name}%`, name, length, name, ["ToString"]))],
-});
+/** The global function `name`, which `Number` holds too (§21.1.2.12-13); its row is the global object's. */
+const globalFunction = (name: string): UnlistedMembers => ({ properties: [reference(name, `%${name}%`)], rows: [] });
 
 const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%AsyncIteratorPrototype%": [symbolMethod("AsyncIteratorPrototype")("asyncDispose", 0, ["GetMethod", "Call"])],
@@ -63,7 +60,7 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   ],
   "%IteratorPrototype%": [symbolMethod("IteratorPrototype")("dispose", 0, ["GetMethod", "Call"])],
   "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
-  "%Number%": [globalFunction("parseFloat", 1), globalFunction("parseInt", 2)],
+  "%Number%": [globalFunction("parseFloat"), globalFunction("parseInt")],
   "%RegExp%": [method("RegExp")(["escape", 1, ["EncodeForRegExpEscape"]])],
   "%Symbol.prototype%": [symbolMethod("Symbol.prototype", false)("toPrimitive", 1, ["ThisSymbolValue"])],
 };

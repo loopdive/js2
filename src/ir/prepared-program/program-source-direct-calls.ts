@@ -78,7 +78,7 @@ export function prepareSourceDirectCalls(
   startup: readonly IrModuleInitPlan[],
   signatures: ReadonlyMap<IrUnitId, IrDirectCallSignature>,
   uses: ReturnType<typeof buildIrProgramCallableBindingGraph>["uses"],
-  contracts: Pick<ProgramDynamicContracts, "codeStrictness" | "declarationValues">,
+  contracts: Pick<ProgramDynamicContracts, "codeStrictness" | "declarationValues" | "declaresGlobalProperty">,
   diagnostic: IrPlanningDiagnosticOwner,
 ): ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan> {
   const directCalls = new Map<ts.CallExpression, IrDirectCallLoweringPlan>();
@@ -91,6 +91,7 @@ export function prepareSourceDirectCalls(
       ts.isFunctionDeclaration(declaration) &&
       declaration.name !== undefined &&
       (callReadsBinding(checker, declaration) ||
+        contracts.declaresGlobalProperty(declaration) ||
         (declarationValues.has(declaration) &&
           (codeStrictness(declaration).ambientThisStrict !== undefined ||
             (ts.isIdentifier(call.expression) && !hasCountedArguments(call)))))

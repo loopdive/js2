@@ -27,6 +27,7 @@ import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-dec
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import {
+  isGlobalPropertyWrite,
   isNonReferenceName,
   occurrenceIsWriteTarget,
   outermostParenthesized,
@@ -430,11 +431,12 @@ function builtinGlobalFacts(
       !symbol.declarations?.length ||
       !symbol.declarations.every(
         (d) =>
-          ts.isFunctionDeclaration(d) &&
-          !!d.name &&
-          d.getSourceFile() !== id.getSourceFile() &&
-          sourceFiles.includes(d.getSourceFile()) &&
-          !mayIntroduceGlobal(d.name),
+          isGlobalPropertyWrite(d) ||
+          (ts.isFunctionDeclaration(d) &&
+            !!d.name &&
+            d.getSourceFile() !== id.getSourceFile() &&
+            sourceFiles.includes(d.getSourceFile()) &&
+            !mayIntroduceGlobal(d.name)),
       )
     );
   };
@@ -445,7 +447,8 @@ function builtinGlobalFacts(
     unboundGlobal: (closedSites, created, lexicalEvalSources) => {
       // A discarded eval certified to bind names only lexically cannot publish any of its
       // declarations. Its stores and property writes still participate in the whole-program proof.
-      const visible = new Set(stores);
+      // (#8897) A store of a live name writes the property its bare reference reads.
+      const visible = new Set([...stores].filter((name) => !live.has(name)));
       for (const [file, names] of declarations)
         if (!lexicalEvalSources?.has(file)) for (const name of names) visible.add(name);
       return (identifier) => {

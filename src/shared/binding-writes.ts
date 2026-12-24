@@ -741,6 +741,16 @@ export function isJsPropertyDeclarationTarget(candidate: ts.Declaration): boolea
   return isMemberWriteDeclaration(candidate);
 }
 
+/**
+ * (#8897) A JS write of a property of the global object, which the checker counts as a declaration of the global of its
+ * name: `globalThis.k = v`, `this.k = v`, `Object.defineProperty(globalThis, "k", …)`. It binds nothing.
+ */
+export const isGlobalPropertyWrite = (declaration: ts.Declaration): boolean =>
+  ts.isPropertyAccessExpression(declaration) ||
+  ts.isElementAccessExpression(declaration) ||
+  ts.isBinaryExpression(declaration) ||
+  ts.isCallExpression(declaration);
+
 /** Whether only JS property declarations made `symbol` (`x.k = v` of an undeclared `x`): nothing binds the name. */
 export const isExpandoSymbol = ({ declarations }: ts.Symbol): boolean =>
   declarations?.length ? declarations.every(isJsPropertyDeclarationTarget) : false;

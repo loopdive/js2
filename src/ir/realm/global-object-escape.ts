@@ -37,6 +37,15 @@ export function mayBeGlobalFunctionThis(node: ts.Node): boolean {
   return false;
 }
 
+/** (#8897) Whether `node` is the `this` of a sloppy function called where it is written: surely the global object. */
+export function isCalledFunctionThis(node: ts.Node): boolean {
+  if (!mayBeGlobalFunctionThis(node)) return false;
+  const fn = ts.findAncestor(node.parent, (parent) => ts.isFunctionLike(parent) && !ts.isArrowFunction(parent))!;
+  if (!ts.isFunctionExpression(fn)) return false;
+  const callee = outermostParenthesized(fn);
+  return ts.isCallExpression(callee.parent) && callee.parent.expression === callee;
+}
+
 /** The `Object` statics that read only the key their second argument spells (`script-var-properties.ts` observes it). */
 export const KEYED_OBJECT_STATICS: ReadonlySet<string> = new Set([
   "getOwnPropertyDescriptor",

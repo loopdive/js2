@@ -30,7 +30,11 @@ import type { GlobalObjectKeys } from "../../shared/contracts/provided-global-na
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { DATE_CONTRACTS, DATE_TIME_METHODS, DATE_TO_STRING_METHOD } from "../../shared/contracts/date-components.js";
 import { REALM_MATH_ALGORITHMS } from "../../shared/contracts/math-methods.js";
-import { ANNEX_B_STRING_FUNCTION_NAMES, URI_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import {
+  ANNEX_B_STRING_FUNCTION_NAMES,
+  NUMBER_FUNCTION_NAMES,
+  URI_FUNCTION_NAMES,
+} from "../../shared/contracts/realm-string-functions.js";
 import { URI_FUNCTION_CONTRACTS } from "./realm-string-function-contracts.js";
 import {
   BUFFER_BIGINT_CONTRACTS,
@@ -875,8 +879,12 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // (#8586) The element functions, which only a keyed combinator names.
   { members: Object.values(KEYED_ELEMENT_FUNCTIONS).map(({ id }) => id), contracts: new Set(), base: [] },
   ASYNC_GENERATOR_FAMILY,
-  // (#8612) Annex B's global functions of a string, each alone; their contracts throw nothing.
-  { members: ANNEX_B_STRING_FUNCTION_NAMES.map(intrinsicId), contracts: new Set(), base: [] },
+  // (#8612, #8897) The other global functions, each alone; their contracts throw nothing.
+  {
+    members: [...ANNEX_B_STRING_FUNCTION_NAMES, ...NUMBER_FUNCTION_NAMES].map(intrinsicId),
+    contracts: new Set(),
+    base: [],
+  },
   // (#8572) The URI functions, each alone; a malformed string throws the realm's URIError.
   {
     members: URI_FUNCTION_NAMES.map(intrinsicId),

@@ -16,7 +16,7 @@ import { arrayLength, requireInBounds } from "./dynamic-array-like.js";
 import { toIndex } from "./dynamic-buffer.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import { branded, requireBrand } from "./dynamic-builtin-methods.js";
-import { integerOrInfinity, truncatedNumber } from "./dynamic-number-steps.js";
+import { int32, integerOrInfinity, truncatedNumber } from "./dynamic-number-steps.js";
 import { paddedArguments, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeError, rangeErrorAnswer, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { whereBigIntElement } from "./dynamic-typed-array-content.js";
@@ -155,11 +155,6 @@ const onElement =
     ];
   };
 
-/** ToInt32 of the Number `number`. */
-const toInt32 = (b: ObjectStaticBuilders, number: IrValueId, result: IrValueId): IrInstr[] => {
-  const zero = b.fresh();
-  return [numberConst(0, zero), numeric("js.bitor", number, zero, result)];
-};
 const numeric = (op: IrBinop, lhs: IrValueId, rhs: IrValueId, result: IrValueId): IrInstr => ({
   kind: "binary",
   op,
@@ -193,7 +188,7 @@ const readModifyWrite = (name: AtomicsMethod, combine?: IrBinop): Algorithm =>
     const written = combine === undefined ? operand! : b.fresh();
     return [
       ...b.toNumber(element.instr, value!, number!),
-      ...toInt32(b, number!, operand!),
+      ...int32(b, number!, operand!),
       ...revalidate(b, element),
       ...readElement(b, element, old!, oldNumber!),
       ...(combine === undefined ? [] : [numeric(combine, oldNumber!, operand!, written)]),
@@ -307,7 +302,7 @@ const wait: Algorithm = (b, { instr, args }, result) => {
       };
       return [
         ...b.toNumber(instr, value, number!),
-        ...toInt32(b, number!, expected!),
+        ...int32(b, number!, expected!),
         ...b.toNumber(instr, timeout, limit!),
         ...readElement(b, { instr, typedArray, index }, old!, oldNumber!),
         booleanOf("f64.eq", oldNumber!, expected!, equal!),

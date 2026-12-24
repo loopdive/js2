@@ -41,7 +41,8 @@ import { ATOMICS_OBJECT as ATOMICS } from "../../shared/contracts/atomics-method
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
 import {
   ANNEX_B_STRING_FUNCTION_NAMES,
-  HELD_STRING_FUNCTION_NAMES,
+  NUMBER_FUNCTION_NAMES,
+  TEXT_FUNCTION_NAMES,
   URI_FUNCTION_NAMES,
 } from "../../shared/contracts/realm-string-functions.js";
 import type { RealmMethod as Method } from "../../shared/contracts/realm-method.js";
@@ -816,14 +817,17 @@ const globalObjectRow: NativeRealmIntrinsic = {
   properties: globalValueProperties,
 };
 /**
- * (#8572) §19.2.6, (#8612) Annex B §B.2.1: the global object's functions of a string, each held alone.
- * {@link globalValueProperties} omits them: a bare name reads the intrinsic, so a write of the property has to abort
- * until bare names follow it (#8679).
+ * (#8572) §19.2, (#8612) Annex B §B.2.1: the global object's functions, each held alone. {@link globalValueProperties}
+ * omits them: the object stores one where the source names it beside the object (`GLOBAL_NAME_PROPERTIES`, #8679).
  */
-const globalFunctionRows = (names: readonly string[], legacy: boolean): NativeRealmIntrinsic[] =>
+const globalFunctionRows = (
+  names: readonly string[],
+  { requires, legacy }: { readonly requires: string; readonly legacy?: true },
+): NativeRealmIntrinsic[] =>
   names.map((name) => {
     const id = intrinsicId(name);
-    return { ...callable(id, name, 1, name, ["ToString"], [], false, "native", legacy), heldWith: id };
+    const length = name === "parseInt" ? 2 : 1;
+    return { ...callable(id, name, length, name, [requires], [], false, "native", legacy), heldWith: id };
   });
 /**
  * (#7354 G1) §20.5.1-20.5.3, §20.5.6, (#8096) §20.5.7, (#8459) SuppressedError: a constructor
@@ -888,7 +892,7 @@ const NUMBER_CONSTANTS: readonly (readonly [name: string, value: number])[] = [
 /**
  * (#7350 B3b-0) Each wrapper family's statics (§22.1.2, §21.1.2; Boolean has none) and prototype methods (§22.1.3,
  * §21.1.3, §20.3.3; String's Annex B.2.2 methods in `legacy`). `Number.parseFloat` / `parseInt` are the global
- * functions (§21.1.2.12-13), rows once those are.
+ * functions (§21.1.2.12-13), its unlisted members.
  */
 const WRAPPER_MEMBERS: Readonly<
   Record<
@@ -2040,15 +2044,18 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...abstractFunctionRows(ASYNC_GENERATOR_FUNCTIONS, "AsyncGenerator"),
     ...abstractFunctionRows(KEYED_ELEMENT_FUNCTIONS, "Promise"),
     ...asyncFunctionRows(),
-    // (#8572, #8612) The global object's functions.
-    ...globalFunctionRows(URI_FUNCTION_NAMES, false),
-    ...globalFunctionRows(ANNEX_B_STRING_FUNCTION_NAMES, true),
+    // (#8572, #8612) The global object's functions of a string.
+    ...globalFunctionRows(URI_FUNCTION_NAMES, { requires: "ToString" }),
+    ...globalFunctionRows(ANNEX_B_STRING_FUNCTION_NAMES, { requires: "ToString", legacy: true }),
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
     // (#8136) After every earlier row, so no earlier row moves.
     ...intlRows(),
     ...sharedBufferRows(),
     ...plainObjectRows(ATOMICS),
     ...UNLISTED_MEMBER_ROWS,
+    // (#8897) `Number` lists `parseFloat` and `parseInt` as its unlisted members.
+    ...globalFunctionRows(["parseFloat", "parseInt"], { requires: "ToString" }),
+    ...globalFunctionRows(["isFinite", "isNaN"], { requires: "ToNumber" }),
     // (#8570) After them, so no earlier row moves.
     ...weakHolderRows(),
     ...disposableStackRows(),
@@ -2124,7 +2131,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   "%Object%",
   ...OBJECT_ACCESSOR_METHODS.map((name) => realmMethodId("Object.prototype", name)),
   // (#8572, #8612) The global object's functions; past the second Object selector, whose place is fixed.
-  ...HELD_STRING_FUNCTION_NAMES.map(intrinsicId),
+  ...TEXT_FUNCTION_NAMES.map(intrinsicId),
   // (#8039) Appended past the second Object selector, so no earlier selector moves.
   ...proxyRows().map(({ id }) => id),
   // (#8096, #8459) Not with the ES5 Error constructors, whose selectors stay where they are.
@@ -2206,6 +2213,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   GLOBAL_OBJECT_ID,
   // (#8415) Appended alike.
   realmMethodId("Array", "fromAsync"),
+  // (#8897) Appended alike.
+  ...NUMBER_FUNCTION_NAMES.map(intrinsicId),
 ]);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");

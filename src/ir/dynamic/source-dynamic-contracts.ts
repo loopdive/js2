@@ -95,6 +95,7 @@ import {
 } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
 import { earlyGlobalVarReads } from "../realm/early-global-var-read.js";
+import { scriptFunctionProperties } from "../realm/script-function-properties.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import { scriptVarEntries } from "../realm-library/demand.js";
 import { libraryGlobals, ownSources, partOf, programParts } from "../realm-library/program-parts.js";
@@ -602,6 +603,17 @@ const makesLiteralCodeFunctions = ({ functionSites, publishingEvalSources }: Lit
   functionSites.size > 0 ||
   [...(publishingEvalSources?.keys() ?? [])].some((file) => file.statements.some(ts.isFunctionDeclaration));
 
+/** Whether a function declaration read as a value can have a home: its script runs, and its parameters are dynamic. */
+const canHaveHome =
+  (
+    checker: ts.TypeChecker,
+    policy: LanePolicy,
+    identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">,
+  ) =>
+  (fn: ts.FunctionDeclaration): boolean =>
+    identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
+    fn.parameters.every((parameter) => sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic");
+
 /**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
  * the producer's: its checker, policy and the compiler's answer to the strictness of a piece of code. (#7363 A3)
@@ -649,22 +661,6 @@ export function programDynamicContracts(
   // (#8373) What only the program's own code answers is asked without the realm libraries.
   const own = ownSources(sourceFiles);
   const ownStartup = ownSources(startupSources);
-  const declarationValues = functionObjects
-    ? programParts(startupSources).flatMap((part) =>
-        declarationsReadAsValues(
-          checker,
-          part,
-          part === ownStartup ? own : part,
-          moduleExports,
-          (fn) =>
-            identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
-            fn.parameters.every(
-              (parameter) => sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic",
-            ),
-          exportedAsValue,
-        ),
-      )
-    : [];
   const blockFunctions = functionObjects ? scriptBlockFunctions(ownStartup) : [];
   const sourceGoal = planSourceGoal(input.entrySource ?? ownStartup[0], input.entrySourceGoal, ownStartup);
   // Every verified global eval text executes against the entry's global object. Only the
@@ -683,6 +679,21 @@ export function programDynamicContracts(
     !literalCode.isolatedEvalOwners?.size && own.every((source) => source === entry || globalEvalSources.has(source));
   const ownsGlobalObject =
     nativeDynamicLane(policy) && ownStartup.length === 1 && (onlyEntryAndGlobalEval || scriptReceiverWrites);
+  const functionProperties: ReadonlySet<ts.FunctionDeclaration> =
+    ownsGlobalObject && isScript && functionObjects ? scriptFunctionProperties(entry, own) : new Set();
+  const declarationValues = functionObjects
+    ? programParts(startupSources).flatMap((part) =>
+        declarationsReadAsValues(
+          checker,
+          part,
+          part === ownStartup ? own : part,
+          moduleExports,
+          canHaveHome(checker, policy, identity),
+          exportedAsValue,
+          (fn) => functionProperties.has(fn),
+        ),
+      )
+    : [];
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
   const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
   const { globals, isolatedSymbolBinding } = absent;
@@ -701,6 +712,7 @@ export function programDynamicContracts(
         isScript,
         evalGlobalNames,
         libraryGlobals(sourceFiles),
+        functionProperties,
       )
     : undefined;
   const closureIsDynamic = closureContract(policy);

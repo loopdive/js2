@@ -93,7 +93,6 @@ import {
   isRawJson,
   isError,
   isView,
-  heldStringFunction,
   jsonParse,
   mathFixed,
   mathRandom,
@@ -185,7 +184,8 @@ import {
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
-import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import { GLOBAL_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import { globalFunctionCall } from "./global-function-algorithms.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -506,10 +506,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           identityRung(realmMethodId("BigInt", name), bigintAsWidth(name === "asIntN"), { name, thisless: true }),
         )
       : []),
-    // (#8572) The global functions of a string called through a value (`["%41"].map(decodeURI)`).
+    // (#8572) The global functions called through a value (`["%41"].map(decodeURI)`).
     ...(holdsFamily(program, "globalFunction")
-      ? HELD_STRING_FUNCTION_NAMES.map((name) =>
-          identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
+      ? GLOBAL_FUNCTION_NAMES.map((name) =>
+          identityRung(heldGlobalFunction(name)!, globalFunctionCall(name), { name, thisless: true }),
         )
       : []),
     // (#7934) `Symbol` called through a value.

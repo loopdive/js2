@@ -39,12 +39,6 @@ describe("#7354 G1 — refusals by name", () => {
       'ir/from-ast: assignment to undeclared identifier "TypeError" in <module-init>',
     ],
     [
-      // The write itself has no lowering on this path; were it lowered, the name would not be pristine either.
-      "a write through the global object",
-      "globalThis.TypeError = 1; var t = TypeError;",
-      'ir/from-ast: identifier "globalThis" is not in scope in <module-init>',
-    ],
-    [
       "an unproven global read",
       "var x = Iterator;",
       'ir/from-ast: identifier "Iterator" is not in scope in <module-init>',

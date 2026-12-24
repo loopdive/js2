@@ -11,6 +11,7 @@ import { createIrBindingId, type BuildIrUnitInventoryOptions, type IrBindingId, 
 import {
   declarationValueBindings,
   exportsAsValue,
+  globalFunctionBindings,
   type CarrierExportProgram,
   type ValueDeclaration,
 } from "../functions/function-declaration-values.js";
@@ -574,12 +575,13 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       input.evalVarProperty === true,
     ),
   );
-  bindings.push(...valueBindings);
   const { blockFunctions = [], scriptVarProperty } = input;
   const blockFunctionOrdinal = blockFunctionFirstOrdinal(sourceFile, declarationValues, scriptVarModel);
   bindings.push(
+    ...valueBindings,
     ...blockFunctionBindings(sourceFile, sourceId, blockFunctions, blockFunctionOrdinal, scriptVarProperty),
   );
+  bindings.push(...globalFunctionBindings(sourceFile, sourceId, declarationValues, bindings.length, scriptVarProperty));
 
   collectLiveSeeds(input, liveSeeds);
   // A bare "let undefined;" throws even though it has no initializer to evaluate.

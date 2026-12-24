@@ -5,11 +5,19 @@ export const URI_FUNCTION_NAMES = ["decodeURI", "decodeURIComponent", "encodeURI
 export const ANNEX_B_STRING_FUNCTION_NAMES = ["escape", "unescape"] as const;
 
 /**
- * (#8572, #8612) The realm's global functions of a string it also holds as values: properties of its global object, read,
- * passed, constructed and called through a value (`heldStringFunction`, `ir/program/builtin-method-algorithms.ts`).
+ * (#8572, #8612) The realm's global functions from a string to a string: such a function answers the dynamic value.
  */
-export const HELD_STRING_FUNCTION_NAMES = [...URI_FUNCTION_NAMES, ...ANNEX_B_STRING_FUNCTION_NAMES] as const;
-export type HeldStringFunctionName = (typeof HELD_STRING_FUNCTION_NAMES)[number];
+export const TEXT_FUNCTION_NAMES = [...URI_FUNCTION_NAMES, ...ANNEX_B_STRING_FUNCTION_NAMES] as const;
+
+/** (#8897) §19.2.2-5: the global functions that answer a number or a Boolean. */
+export const NUMBER_FUNCTION_NAMES = ["isFinite", "isNaN", "parseFloat", "parseInt"] as const;
+
+/**
+ * (#8572, #8897) The realm's global functions: values the program reads, passes and calls, and properties of the global
+ * object (`ir/program/global-function-algorithms.ts` calls each through its value). `eval` is not one: it runs code.
+ */
+export const GLOBAL_FUNCTION_NAMES = [...TEXT_FUNCTION_NAMES, ...NUMBER_FUNCTION_NAMES] as const;
+export type GlobalFunctionName = (typeof GLOBAL_FUNCTION_NAMES)[number];
 
 /**
  * (#7697, #8400) The realm's global functions of a string: ToString of the first argument, then the function. The
@@ -17,7 +25,7 @@ export type HeldStringFunctionName = (typeof HELD_STRING_FUNCTION_NAMES)[number]
  * each one's contract (`ir/realm/realm-static-call.ts`). One list, so a name cannot be admitted without a contract or
  * given a contract without a plan.
  */
-export const REALM_STRING_FUNCTION_NAMES = ["parseInt", "parseFloat", ...HELD_STRING_FUNCTION_NAMES] as const;
+export const REALM_STRING_FUNCTION_NAMES = ["parseInt", "parseFloat", ...TEXT_FUNCTION_NAMES] as const;
 
 export type RealmStringFunctionName = (typeof REALM_STRING_FUNCTION_NAMES)[number];
 
