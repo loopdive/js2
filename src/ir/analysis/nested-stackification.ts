@@ -116,7 +116,7 @@ export function stackifyMovableNestedValues(input: NestedStackificationInput): v
       candidate.result === null ||
       crossBlock.has(candidate.result) ||
       anchorEager.has(candidate.result) ||
-      ((totalUses.get(candidate.result) ?? 0) === 0 && isSideEffecting(candidate));
+      ((totalUses.get(candidate.result) ?? 0) === 0 && isSideEffecting(candidate, effects));
     while (!isInPlace(terminalConsumer)) {
       if (terminalConsumer.result === null || !effectsArePure(effectsOf(terminalConsumer, effects))) break;
       const nextUses = usePoints.get(terminalConsumer.result);

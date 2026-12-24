@@ -86,6 +86,7 @@
 
 import { suspendsFunction } from "../core/node-questions.js";
 import type { IrBlock, IrFunction, IrInstr, IrValueId } from "../nodes.js";
+import { hasNestedBuffers } from "../core/node-questions.js";
 import { forEachNestedBuffer, mapNestedBuffers } from "../nodes.js";
 import { dominanceOf, rawPredecessorCounts } from "../analysis/dominance.js";
 import { touchesMemory } from "../analysis/memory-kinds.js";
@@ -130,15 +131,7 @@ function keyOf(instr: IrInstr): string | null {
 /** Whether an instruction with a result does nothing but answer it. */
 function numberable(instr: IrInstr, fx: IrEffects): boolean {
   const touchesSlots = fx.allSlots || fx.readSlots.size > 0 || fx.writeSlots.size > 0;
-  return instr.alloc === undefined && !fx.creates && !fx.control && !touchesSlots && !writesMemory(fx);
-}
-
-function hasNestedBuffers(instr: IrInstr): boolean {
-  let found = false;
-  forEachNestedBuffer(instr, () => {
-    found = true;
-  });
-  return found;
+  return instr.alloc === undefined && !fx.creates && !fx.control && !fx.throws && !touchesSlots && !writesMemory(fx);
 }
 
 /** The poison stand-in for a numeric duplicate, or null when not poisonable. */
