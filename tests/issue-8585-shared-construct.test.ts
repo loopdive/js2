@@ -171,7 +171,7 @@ var out = "" + made(values[0]);`);
   );
 
   it(
-    "leaves a refusal to the function that constructs, in a program with a `Symbol` of its own",
+    "refuses nothing in a program with a `Symbol` of its own (#8875)",
     async () => {
       const refused = await abortBodies(
         `function use(a) { return new Uint8Array(a); }
@@ -180,7 +180,7 @@ own(1);
 var out = "fine";`,
         runnerOptions(),
       );
-      expect(refused).toEqual([expect.stringMatching(/^use: .*in a program that names 'Symbol'/)]);
+      expect(refused).toEqual([]);
     },
     SLOW,
   );
