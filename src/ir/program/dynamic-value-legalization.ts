@@ -152,6 +152,7 @@ import {
   dynamicIteratorStep,
   dynamicIteratorValue,
 } from "./dynamic-iterator-record.js";
+import { ITERATION_ALGORITHMS } from "./dynamic-shared-iteration-bodies.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { directStringCalls } from "./direct-string-calls.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
@@ -409,6 +410,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   ...ELEMENT_OPERATION_ALGORITHMS,
   ...MEMBER_ACCESS_ALGORITHMS,
   ...COLLECTION_FILL_ALGORITHMS,
+  ...ITERATION_ALGORITHMS,
 ]);
 
 // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
