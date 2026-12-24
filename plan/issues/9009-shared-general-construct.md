@@ -54,3 +54,11 @@ Acceptance:
 - The programs in the test agree with node; the constructions are in one function (read from the emitted module).
 - A program that uses neither function compiles to the same bytes.
 - Code quality: one helper table entry and one body per function, the list of an iterable has one home, no new flag.
+
+## Result
+
+- `util`: 4,136,520 IR instructions become 1,351,732 together with the shared own-key code of PR 8849 (2,422,083 with
+  that one alone), and the program compiles in about 6 minutes instead of 12 to more than 25 (4 cores, other work running).
+- All 805 programs of `scripts/prepared-byte-identity.mts` compile to the same bytes as before.
+- `Reflect.construct` of a held built-in still ends in the run-time abort where the program names it neither as a target
+  nor as a heritage. That is the rule of #8593 and unchanged.

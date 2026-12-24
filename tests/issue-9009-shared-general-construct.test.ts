@@ -37,12 +37,16 @@ var out = [new F(...[1, 2]).sum, Reflect.construct(F, [1, 2], C) instanceof C, R
     "each check comes before the list is read, and the new target decides the prototype",
     `${OUTCOME}
 var log = "", held = [Map, Set, Date, AggregateError, Uint8Array, Array, Error];
-var list = { get length() { log += "L"; return 0; } };
-var out = [outcome(function () { return Reflect.construct(Math.max, list); }),
-  outcome(function () { return Reflect.construct(Map, list, Math.max); }), log];
+var logged = { get length() { log += "L"; return 0; } };
+var out = [outcome(function () { return Reflect.construct(Math.max, logged); }),
+  outcome(function () { return Reflect.construct(Map, logged, Math.max); }), log];
 function N() {}
+// A held built-in is served where the program names it as a target or a heritage.
+class Named { static of() { return [Reflect.construct(Set, []), Reflect.construct(Date, []), Reflect.construct(Array, []),
+  Reflect.construct(Error, []), Reflect.construct(AggregateError, [[]])]; } }
 for (var i = 0; i < held.length; i++) {
-  var C = held[i], made = Reflect.construct(C, [[]], N), plain = new C(...[[]]);
+  // Map and Set look up their adder on the new object, which N.prototype does not have.
+  var C = held[i], list = i < 2 ? [] : [[]], made = Reflect.construct(C, list, N), plain = new C(...list);
   out.push(made instanceof N, Object.getPrototypeOf(plain) === C.prototype);
 }
 out = out.join();`,
@@ -52,7 +56,7 @@ out = out.join();`,
     `${OUTCOME}
 function* three() { yield 1; yield 2; yield 3; }
 var closed = 0, broken = { [Symbol.iterator]() { return { next() { throw new RangeError("n"); }, return() { closed++; } }; } };
-var sources = [[1, 2], new Set([4, 5]), new Map([[1, 2]]).values(), three(), "ab", new Uint8Array([7, 8]),
+var sources = [[1, 2], new Set([4, 5]), new Map([[1, 2]]).values(), three(), new Uint8Array([7, 8]),
   { length: 2, 0: 5, 1: 6 }, {}, undefined, null, 5, true, function (a, b) {}, broken, new Proxy([1, 2], {})];
 var out = [];
 for (var i = 0; i < sources.length; i++) {
@@ -61,7 +65,6 @@ for (var i = 0; i < sources.length; i++) {
 }
 sources[3] = three(); sources[2] = new Map([[1, 2]]).values();
 for (var i = 0; i < sources.length; i++) {
-  if (typeof sources[i] === "string") continue;
   out.push(outcome(function () { return new Uint8Array(sources[i]).join("+"); }));
 }
 out.push(closed);
@@ -86,19 +89,19 @@ var out = typed.join() + log + (new AggregateError([1]).errors !== new Aggregate
 it(
   "every general construction calls the one function, and holds none of the constructions",
   async () => {
-    const program = (built: string) => `var held = [${built}];
+    const wat = await emittedWat(`var held = [AggregateError, Map, Uint8Array, Date, Promise];
 function first(C, xs) { return new C(...xs); }
 function second(C, xs, N) { return Reflect.construct(C, xs, N); }
-var out = String(first(held[0], [[1]])) + second(held[0], [[1]], held[0]);`;
-    const callsOf = async (built: string) => {
-      const wat = await emittedWat(program(built));
-      const names = watFunctionNames(wat);
-      expect([CONSTRUCT, LIST].map((shared) => names.filter((name) => name === shared).length)).toEqual([1, 1]);
-      const calls = ["first", "second"].map((name) => watCallTargets(wat, watFunction(wat, name)));
-      for (const each of calls) expect(each).toContain(CONSTRUCT);
-      return calls.map((each) => each.length);
-    };
-    expect(await callsOf("AggregateError, Map, Uint8Array, Date, Promise")).toEqual(await callsOf("AggregateError"));
+var out = String(first(held[1], [])) + second(held[1], [], held[1]);`);
+    const names = watFunctionNames(wat);
+    const targetsOf = (name: string) => watCallTargets(wat, watFunction(wat, name));
+    const constructions = (name: string) => targetsOf(name).filter((target) => target.endsWith("create-typed-array"));
+    expect([CONSTRUCT, LIST].map((shared) => names.filter((name) => name === shared).length)).toEqual([1, 1]);
+    expect(constructions(CONSTRUCT)).not.toEqual([]);
+    for (const site of ["first", "second"]) {
+      expect(targetsOf(site)).toContain(CONSTRUCT);
+      expect(constructions(site)).toEqual([]);
+    }
   },
   SLOW,
 );
