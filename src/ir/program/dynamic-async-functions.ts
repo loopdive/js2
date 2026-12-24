@@ -133,6 +133,21 @@ export function startCoroutine(
 }
 
 /**
+ * `IR_DYN_ASYNC_REJECTED(error)`: the promise EvaluateAsyncFunctionBody (§15.8.4) and EvaluateAsyncConciseBody (§15.9.3)
+ * reject where FunctionDeclarationInstantiation threw `error`.
+ */
+export function asyncFunctionRejected(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const promise = b.fresh();
+  const { instrs, reject } = createResolvingFunctions(b, instr, promise);
+  return [
+    realmCall("js.object.create-promise", [], promise),
+    ...instrs,
+    ...callWith(b, instr, reject, instr.args[0]!),
+    carried(promise, instr.result!),
+  ];
+}
+
+/**
  * `IR_DYN_ASYNC_OUTCOME(promise)`, once no job is left: throw the reason of a rejected promise, and an error for a
  * pending one, which nothing can settle any more; nothing for a fulfilled one.
  */

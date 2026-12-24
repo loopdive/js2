@@ -6,7 +6,7 @@
 // result is a Promise is a function value too: only a host export presents a Promise slot.
 import { afterEach, expect, it, vi } from "vitest";
 import { laneOptions } from "./helpers/backend-parity.js";
-import { abortBodies, preparedOptions, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { preparedOptions, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -64,12 +64,13 @@ print(typeof outer + " " + (outer() instanceof Promise));`),
 );
 
 it(
-  "an async declaration whose parameter binding can throw refuses by name: its call is the abort",
-  async () => {
-    expect(await abortBodies(`async function f(a = 2) { return a; }\nvar out = typeof f;`, runnerOptions())).toEqual([
-      "f: ir/from-ast: an async function whose parameter binding can throw must reject its promise (f)",
-    ]);
-  },
+  "an async declaration whose parameter binding throws answers a rejected promise (#8421)",
+  async () =>
+    printsAsNode(`function boom() { throw "boom"; }
+async function f(a = 2) { return a; } async function t(a = boom()) { return a; }
+async function p({ x }, [y] = [x]) { var g = () => x + y; x = 5; await 0; y++; return g(); }
+f().then(print); t().then(null, (e) => print("rejected " + e)); t(3).then(print); p({ x: 1 }).then(print);
+p(null).then(null, (e) => print(e instanceof TypeError)); print("sync");`),
   SLOW,
 );
 

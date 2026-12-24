@@ -91,7 +91,7 @@ import {
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
 import { lowerScopedBlock } from "./bindings/block-shadowing.js";
 import { writtenInTopLevelFunction } from "./bindings/const-binding-writes.js";
-import { bindLexicalForInKey, forInDeclaration, type ForInHead } from "./bindings/for-in-lexical.js";
+import { forInDeclaration, type ForInHead } from "./bindings/for-in-lexical.js";
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
 import {
@@ -267,6 +267,7 @@ import {
   lowerDynamicDefault,
   bindsInEntry,
   type PendingParameterBinding,
+  refuseParameterListWrite,
   refuseParameterTdzReads,
   checkedParameterValue,
 } from "./functions/parameter-entry-bindings.js";
@@ -294,6 +295,7 @@ import { irTypeAssignable } from "./core/type-assignability.js";
 import { describeIrType } from "./describe-ir-type.js";
 import { dynamicFunctionObject, enclosingFunctionBody } from "./functions/function-declaration-values.js";
 import * as hoisting from "./functions/function-hoisting.js";
+import { bindIteration, writtenByIteration, type IterationBindings } from "./functions/loop-iteration-bindings.js";
 import * as annexB from "./functions/annexb-block-function-lowering.js";
 import { sameIrGlobalBinding } from "./abi-bindings.js";
 import { HOST_CALLBACK_WRAP_CAPABILITY_RECORD } from "./runtime-host-capabilities.js";
@@ -329,7 +331,8 @@ import {
 import { foldedTypeofConditionArm, globalTypeofTag } from "./bindings/global-typeof.js";
 import {
   analyseClosureCaptures,
-  bindCapturedLocal,
+  bindSharedLocal,
+  bindSharedParameters,
   collectFreeBindings,
   captureArguments,
   declareDynamicSlot,
@@ -337,7 +340,7 @@ import {
   mutableCaptureCell,
   isCapturedByOrdinaryDescriptor,
   lowerClosureCaptureBindings,
-  refCellInnerType,
+  sharedStorageOf,
   type NestedCapture,
 } from "./functions/closure-captures.js";
 import { planArrayLiteralSpread } from "./arrays/array-spread-shape.js";
@@ -2025,6 +2028,28 @@ function producerPolicyOptions(options: Pick<AstToIrOptions, "stringNumericCoerc
   return { stringNumericCoercion, numericThrow, unselected };
 }
 
+/**
+ * The entry of a function that answers the object over its frame, from its parameters' binding on. (#8124) A class
+ * method receives its function object; a generator declaration reads its module home. (#8330) An async one needs none:
+ * its coroutine starts from no function object, and its body reads its own name as any other binding.
+ */
+function lowerFrameFunction(
+  fn: ts.Node,
+  bindEntry: () => void,
+  statements: readonly ts.Statement[],
+  functionObject: IrValueId | undefined,
+  home: AstToIrOptions["ownFunctionObject"],
+  cx: LowerCtx,
+): void {
+  generatorClosures.bindFrameEntry(fn, cx.builder, bindEntry);
+  const self =
+    functionObject ??
+    (isAsyncFunction(fn)
+      ? cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)
+      : lowerResolvedModuleBindingRead(cx.funcName, generatorHome(home, cx.funcName), cx));
+  lowerGeneratorClosureStart((body) => lowerStatementList(statements, body), undefined, self, cx, frameKindOf(fn));
+}
+
 export function lowerFunctionAstToIr(
   fn:
     | ts.FunctionDeclaration
@@ -2392,25 +2417,16 @@ export function lowerFunctionAstToIr(
   if (options.ambientThisStrict !== undefined && !derivedFrame)
     bindEntryThis(scope, builder, options.ambientThisStrict);
   if (options.classInitializer) emitClassInitializer(builder, options.classInitializer, scope, initializerCode(cx));
-  lowerEntryParameterBindings(entryBindings, cx, sourceScope, ({ parameter, ...bound }) => {
-    if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
-  });
-  // (#8124) A class method receives its function object; a declaration reads its module home. (#8330) An async one needs
-  // no home: its coroutine starts from no function object, and its body reads its own name as any other binding.
-  if (isCoroutine) generatorClosures.refuseThrowingAsyncEntry(fn, name);
-  if (answersFrame)
-    lowerGeneratorClosureStart(
-      (body) => lowerStatementList(stmts, body),
-      undefined,
-      functionObject ??
-        (isCoroutine
-          ? builder.emitDynUndefined(JS_TAG_IDS.Undefined)
-          : lowerResolvedModuleBindingRead(name, generatorHome(options.ownFunctionObject, name), cx)),
-      cx,
-      frameKindOf(fn),
-    );
-  else if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
-  else lowerStatementList(stmts, cx);
+  const bindEntry = (): void =>
+    lowerEntryParameterBindings(entryBindings, cx, sourceScope, ({ parameter, ...bound }) => {
+      if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
+    });
+  if (answersFrame) lowerFrameFunction(fn, bindEntry, stmts, functionObject, options.ownFunctionObject, cx);
+  else {
+    bindEntry();
+    if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
+    else lowerStatementList(stmts, cx);
+  }
   checkLogicalVectorConsumption(cx);
   const expectedCountedStringAppends = [...(options.countedStringAppends?.values() ?? [])].filter(
     (plan) => plan.ownerUnitId === options.ownerUnitId,
@@ -2547,9 +2563,8 @@ function lowerStatementSequence(statements: readonly ts.Statement[], cx: LowerCt
 /**
  * (#7354 L0c) A function body's entry on the Prepared lane: each name it binds at entry (`hoistedBodyNames`) and each
  * top-level declaration with the all-dynamic contract holds the carrier's `undefined`, in a cell where a function
- * captures it (so it reads a sibling, itself or a `var` at call time) or else a slot, and a captured parameter moves
- * into a cell (`sharesCell`); then the declarations get their values in source order, so a later one of the same name
- * wins. Answers the declarations, whose statements need no more lowering.
+ * captures it (so it reads a sibling, itself or a `var` at call time) or else a slot; then the declarations get their
+ * values in source order, so a later one of the same name wins. Answers the statements that need no more lowering.
  */
 function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Statement> {
   const { declarations, parameters, names, overlapsNonSimpleParameters } = hoisting.functionEntry(
@@ -2567,9 +2582,7 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
     if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
     else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
   }
-  for (const parameter of parametersOf(body.parent as VarScope))
-    if (hoisting.sharesCell(parameter, cx.checker!, cx.resolver))
-      bindCapturedLocal((parameter.name as ts.Identifier).text, cx);
+  bindSharedParameters(parametersOf(body.parent as VarScope), cx);
   assignFunctionValues(declarations, cx);
   return hoisting.alreadyHoistedStatements(body, declarations, names, parameters);
 }
@@ -3768,6 +3781,14 @@ function readPromotedI32Slot(slotIndex: number, cx: LowerCtx): IrValueId {
   return cx.builder.emitUnary("f64.convert_i32_s", cx.builder.emitSlotRead(slotIndex), IR_F64);
 }
 
+/** The value a slot binding holds, of its logical type: a promoted slot widens on every read (invariant R). */
+function readSlotBinding(binding: Extract<ScopeBinding, { kind: "slot" }>, cx: LowerCtx): IrValueId {
+  if (binding.i32Storage) return readPromotedI32Slot(binding.slotIndex, cx);
+  return binding.asType
+    ? cx.builder.emitSlotReadAs(binding.slotIndex, binding.asType)
+    : cx.builder.emitSlotRead(binding.slotIndex);
+}
+
 /**
  * Lower one operand of a bitwise op. When the operand is Q-WRAP lowerable we
  * emit it natively in i32 (the enclosing bitwise op's own ToInt32 is then a
@@ -4158,8 +4179,7 @@ function bindOrdinaryDescriptorCapture(
     return withNodeSourceSite(cx, declaration, () =>
       bindOrdinaryDescriptorCapture(declaration, name, value, inferred, cx),
     );
-  if (!cx.mutatedLets.has(name) || !cx.checker || !isCapturedByOrdinaryDescriptor(declaration, cx.checker))
-    return false;
+  if (!cx.mutatedLets.has(name) || !isCapturedByOrdinaryDescriptor(declaration, cx)) return false;
   const scalar = asVal(inferred);
   if (!scalar) demoteToLegacy("body-shape-rejected", "ordinary descriptor capture requires a scalar refcell");
   const cell = cx.builder.emitRefCellNew(value, irVal(scalar));
@@ -4174,10 +4194,6 @@ function lowerVarDecl(stmt: ts.VariableStatement, cx: LowerCtx): void {
     if (cx.sourceMap) withNodeSourceSite(cx, d, () => lowerVariableDeclaration(d, isConst, cx));
     else lowerVariableDeclaration(d, isConst, cx);
   }
-  // (#7354 L0c) A `let` a closure shares gets its cell where it is bound: per iteration in a loop body.
-  if (stmt.declarationList.flags & ts.NodeFlags.Let && functionObjects.onPreparedDynamicLane(cx.resolver))
-    for (const d of stmt.declarationList.declarations)
-      if (hoisting.sharesCell(d, cx.checker!, cx.resolver)) bindCapturedLocal((d.name as ts.Identifier).text, cx);
 }
 
 // ---------------------------------------------------------------------------
@@ -4665,6 +4681,8 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     !widenDynamic &&
     !isConst &&
     cx.mutatedLets.has(name) &&
+    sharedStorageOf(d, cx) === undefined &&
+    !writtenByIteration(d, cx) &&
     cx.i32Slots?.has(d) === true &&
     d.initializer !== undefined &&
     isCanonI32Lowerable(d.initializer, promotedI32Probe(cx));
@@ -4820,16 +4838,6 @@ function stringBuilderRole(
   return { stringBuilder: { presize: { boundSlot, unitsPerIter: plan.presize.unitsPerIter } } };
 }
 
-/** (#8537) `lowerVarDecl` moves the local of a `let` that a closure shares into its cell: it needs no slot. */
-function movesIntoCell(declaration: ts.VariableDeclaration | ts.BindingElement, type: IrType, cx: LowerCtx): boolean {
-  return (
-    functionObjects.onPreparedDynamicLane(cx.resolver) &&
-    ts.isVariableDeclaration(declaration) &&
-    hoisting.sharesCell(declaration, cx.checker!, cx.resolver) &&
-    refCellInnerType(type, cx) !== undefined
-  );
-}
-
 /**
  * Bind a declared local name: an identifier declaration or a destructuring
  * leaf. A name an accessor closure captures gets a ref cell, a reassigned
@@ -4845,6 +4853,8 @@ function bindLocalName(
 ): void {
   const inferred = cx.builder.typeOf(value);
   loweringTrace.typed(declaration, inferred);
+  // (#8489) A local the functions inside share is bound as they need it, in a loop body once per iteration.
+  if (bindSharedLocal(declaration, name, () => value, cx, stringEncoding)) return;
   if (bindOrdinaryDescriptorCapture(declaration, name, value, inferred, cx)) return;
   // Slice 6 part 2 (#1181): mutable `let` bindings whose name is
   // reassigned anywhere in the function body bind as a `slot`
@@ -4855,7 +4865,7 @@ function bindLocalName(
   //
   // Logical string, dynamic, and vector values use resolver-selected
   // backend storage while identifier reads retain their logical IR type.
-  if (!isConst && cx.mutatedLets.has(name) && !movesIntoCell(declaration, inferred, cx)) {
+  if (!isConst && (cx.mutatedLets.has(name) || writtenByIteration(declaration, cx))) {
     const representation = resolveMutableLocalRepresentation(inferred, widenDynamic, cx);
     if (representation) {
       const slotIndex = cx.builder.declareSlot(
@@ -5414,19 +5424,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     // loop variables compose with slice-1 string ops even though the
     // underlying slot ValType is `(ref $AnyString)` rather than
     // `IrType.string`.
-    if (p.kind === "slot") {
-      // (#3741) invariant R — an i32-promoted slot widens on EVERY read, so
-      // the SSA value handed to the consumer is f64-typed and numerically
-      // identical to the pre-promotion one. Deliberately not an `asType`
-      // widening: `asType` would re-tag the value the body sees.
-      if (p.i32Storage) {
-        return readPromotedI32Slot(p.slotIndex, cx);
-      }
-      if (p.asType) {
-        return cx.builder.emitSlotReadAs(p.slotIndex, p.asType);
-      }
-      return cx.builder.emitSlotRead(p.slotIndex);
-    }
+    if (p.kind === "slot") return readSlotBinding(p, cx);
     // (#3142 Slice 2) Module-scope binding inside the `<module-init>` unit:
     // reads come from the legacy-allocated global (symbolic ref).
     // (#7354 F1) A home that holds its own closure reads as that closure's function value, of a known kind.
@@ -11271,7 +11269,7 @@ function forInKeyStore(
     };
   const { name, target, lexical, throughRecords } = head;
   if (lexical && lexical !== "tdz")
-    return (key, bodyCx) => bindLexicalForInKey(lexical, name.text, key, cx.builder, bodyCx.scope);
+    return (key, bodyCx) => bindLocalName(lexical.declaration, name.text, key, lexical.isConst, bodyCx);
   if (throughRecords) return (key, bodyCx) => resolvedReferencePut(name, bodyCx)!(key);
   if (target) return (key, bodyCx) => storeIdentifierWrite(name, target, { source: name, lower: () => key }, bodyCx);
   return () => {};
@@ -12025,27 +12023,27 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   const provenCharReads: ProvenCharReads | undefined = charReadProof
     ? new Map([...(loopCx.provenCharReads ?? new Map()), [charReadProof.recvName, charReadProof]])
     : loopCx.provenCharReads;
-  const bodyCx: LowerCtx = safePairs
-    ? {
-        ...loopCx,
-        scope: bodyScope,
-        safeIndexedArrays: safePairs,
-        provenCharReads,
-        loopLabel,
-        breakTargetLabel: loopLabel,
-      }
-    : { ...loopCx, scope: bodyScope, provenCharReads, loopLabel, breakTargetLabel: loopLabel };
+  const bodyCx: LowerCtx = {
+    ...loopCx,
+    scope: bodyScope,
+    ...(safePairs ? { safeIndexedArrays: safePairs } : {}),
+    provenCharReads,
+    loopLabel,
+    breakTargetLabel: loopLabel,
+  };
+  let iteration!: IterationBindings;
   const bodyInstrs = loopCx.builder.collectBodyInstrs(() => {
+    iteration = bindIteration(stmt, bodyCx, (slot) => readSlotBinding(slot, bodyCx));
     if (bodyOverride) bodyOverride(bodyCx);
     else lowerStmt(stmt.statement, bodyCx);
   });
 
-  // 4. Update — collect into a buffer (or empty if absent).
-  const updateInstrs: IrInstr[] = stmt.incrementor
-    ? loopCx.builder.collectBodyInstrs(() => {
-        lowerForUpdateExpr(stmt.incrementor!, { ...loopCx, scope: new Map(bodyCx.scope) });
-      })
-    : [];
+  // 4. Update — collect into a buffer (or empty if absent). It runs on the head's own bindings.
+  const updateInstrs = loopCx.builder.collectBodyInstrs(() => {
+    iteration.writeBack();
+    if (stmt.incrementor)
+      lowerForUpdateExpr(stmt.incrementor, { ...loopCx, scope: new Map([...bodyCx.scope, ...iteration.homes]) });
+  });
 
   // (#3786) Reduction unroll: an i32-wrapping accumulator loop is latency-bound
   // on its accumulator chain, so splitting it across k independent partial sums
@@ -13192,8 +13190,9 @@ function boxForDynamicStorage(value: IrValueId, target: IrType, rhs: ts.Expressi
   return functionObjects.storedCarrierValue(value, rhs, functionObjectLoweringHost(cx));
 }
 
-/** A write to a binding the mutation pre-pass gave no slot: the pre-pass's broken promise. */
+/** A write to a binding the mutation pre-pass gave no slot: the pre-pass's broken promise, but in a parameter list. */
 function refuseNonSlotWrite(id: ts.Identifier, what: string, cx: LowerCtx): never {
+  refuseParameterListWrite(id, cx.funcName);
   // invariant (producer-promise): the mutation pre-pass promised a slot binding here — #4502.
   throw new Error(`ir/from-ast: ${what} "${id.text}" — mutation pre-pass should have detected it (${cx.funcName})`);
 }
@@ -16794,18 +16793,24 @@ function liftClosureBody(
     mutatedLets,
   };
 
-  lowerEntryParameterBindings(entryBindings, innerCx, sourceScope, ({ parameter }) => storeMutableParameter(parameter));
+  generatorClosures.bindFrameEntry(expr, builder, () => {
+    lowerEntryParameterBindings(entryBindings, innerCx, sourceScope, ({ parameter }) =>
+      storeMutableParameter(parameter),
+    );
+    for (const pending of pendingDestructures) {
+      lowerBindingPattern(pending.pattern, pending.value, false, innerCx);
+    }
+  });
 
-  for (const pending of pendingDestructures) {
-    lowerBindingPattern(pending.pattern, pending.value, false, innerCx);
-  }
-
+  const { parameters } = expr;
   if (isAsyncFunction(expr)) {
-    generatorClosures.refuseThrowingAsyncEntry(expr, liftedName);
-    const lowerBody = (unit: LowerCtx): void =>
-      ts.isBlock(body)
-        ? lowerStatementList(body.statements, unit)
-        : terminateImplicitSourceReturn(unit, [coerceReturnValue(lowerExpr(body, unit, irDynamic()), unit, body)]);
+    const lowerBody = (unit: LowerCtx): void => {
+      if (ts.isBlock(body)) lowerStatementList(body.statements, unit);
+      else {
+        bindSharedParameters(parameters, unit);
+        terminateImplicitSourceReturn(unit, [coerceReturnValue(lowerExpr(body, unit, irDynamic()), unit, body)]);
+      }
+    };
     lowerGeneratorClosureStart(
       lowerBody,
       selfV,
@@ -16814,6 +16819,7 @@ function liftClosureBody(
       "async-function",
     );
   } else if (ts.isArrowFunction(expr) && !ts.isBlock(body)) {
+    bindSharedParameters(parameters, innerCx);
     if (signature.returnType === null) {
       if (!allowConciseVoidBody) {
         demoteToLegacy("body-shape-rejected", `ir/from-ast: void host callbacks must be block-bodied (${liftedName})`);
@@ -17024,6 +17030,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
         lowerBindingPattern(pattern, cx.builder.emitSlotReadAs(payloadSlot, irDynamic()), false, catchCx);
       } else if (name && ts.isIdentifier(name)) {
         catchScope.set(name.text, hoisting.catchParameterSlot(catchScope.get(name.text), payloadSlot, catchIsCarrier));
+        bindSharedLocal(declaration!, name.text, () => cx.builder.emitSlotReadAs(payloadSlot, irDynamic()), catchCx);
       }
       lowerBlockStatements(stmt.catchClause!.block.statements, catchCx);
     });

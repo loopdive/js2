@@ -22292,6 +22292,22 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/ir/functions/shared-bindings.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Pure AST and checker analysis (#8489); moves with the frontend analyses of `src/ir/analysis/ast-scope.ts`, which it asks."
+    },
+    {
+      "path": "src/ir/functions/loop-iteration-bindings.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "The per-iteration bindings of a `for` head over the IR builder (#8490); moves with the builder when pure IR contracts are separated from frontend and backend dependencies."
+    },
+    {
       "path": "src/shared/contracts/bigint-arithmetic.ts",
       "state": "clean",
       "layer": "foundation"
