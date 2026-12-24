@@ -11,7 +11,7 @@ import {
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
-import { isPassedAsNumber } from "../../shared/passed-as-number.js";
+import { isPassedAsProven } from "../../shared/passed-as-proven.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { isCondition } from "../analysis/i32-slots.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
@@ -72,7 +72,7 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
     if (fn) return !answersOtherUser(fn);
     // A value stored into such an array: it reads it back as a number.
     if (ts.isCallExpression(user))
-      return ["stored", "converted"].includes(argumentOf(value) as string) || isPassedAsNumber(value, oracle);
+      return ["stored", "converted"].includes(argumentOf(value) as string) || isPassedAsProven(value, oracle);
     // Neither key names an element, but a store creates the property `undefined` names.
     if (ts.isElementAccessExpression(user))
       return (

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { isTailCall, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 
 /** Recover the native owner's protected expression, including its original operands.
  * `cleared` are the globals its exceptional exit sets to null after the restoration.
@@ -87,7 +87,7 @@ export function invocationExpression(
     return ops.every((op) => {
       if ((op.op === "local.get" || op.op === "local.set" || op.op === "local.tee") && saveLocals.has(op.index))
         return false;
-      if (op.op === "return" || op.op === "return_call") return false;
+      if (op.op === "return" || isTailCall(op)) return false;
       if ((op.op === "br" || op.op === "br_if") && op.depth >= depth) return false;
       if (op.op === "br_table" && [op.defaultDepth, ...op.targets].some((d) => d >= depth)) return false;
       if (op.op === "try_table" && op.catches.some((c) => c.depth >= depth)) return false;

@@ -42,6 +42,7 @@ import type { WasmModule } from "./ir/types.js";
 import type { AbortBodies } from "./ir/control-flow/abort-bodies.js";
 import {
   prepareIrProgramPresentation,
+  preparedBackendOptions,
   beginPreparedPresentationFinalization,
   completePreparedPresentationFinalization,
   preparedPresentationWitView,
@@ -51,13 +52,9 @@ import {
   type IrProgramPresentationGap,
   type PreparedIrPipelinePresentationResult,
 } from "./compiler/ir-program-presentation.js";
-import {
-  freezePreparedIrValue,
-  PreparedIrProgramInvariantError,
-  type PreparedIrBackendOptions,
-} from "./ir/prepared-program/program.js";
+import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
 import type { IrWholeProgramPreparationInput } from "./ir/prepared-program/program-preparation.js";
-import { preparedNumberFormatOptions, preparedPresentationPolicy } from "./compiler/prepared-provider-census.js";
+import { preparedPresentationPolicy } from "./compiler/prepared-provider-census.js";
 import { preparedSourceOptions } from "./compiler/prepared-code-strictness.js";
 import { buildHostImportInventory, summarizeHostImportInventory } from "./host-import-policy.js";
 import { buildCapabilityRequirements, validatePlatformCapabilityRequirements } from "./capability-registry.js";
@@ -121,7 +118,7 @@ import { normalizeForHeadParserCompat } from "./compiler/for-head-parser-compat.
 import * as irIds from "./compiler/ir-outcome-inventory.js";
 import { buildLinearOptions } from "./compiler/linear-options.js";
 import type { CompileError, CompileOptions, CompileResult } from "./index.js";
-import { optimizeBinaryAsync } from "./optimize.js";
+import { optimizeBinaryAsync, requestedOptimization } from "./optimize.js";
 import { generateWit, renderPreparedWit } from "./wit-generator.js";
 import {
   foldGroundCallsInMultiFilesForCompile as foldGroundCallsInMulti,
@@ -780,20 +777,29 @@ function runtimeRecGroupDrift(binary: Uint8Array, expected?: RuntimeGroupFingerp
  * produced {@link CompileResult}. This is the ONLY async step in the pipeline;
  * the synchronous core ({@link runPipeline}) never runs it. The two async entry
  * points and {@link compileSource} all funnel through here so the optimize
- * behavior is defined once. A no-op when `options.optimize` is unset or the
+ * behavior is defined once. A no-op when neither `options.optimize` nor `options.prefer` asks for it or the
  * compile already failed. `anchor` supplies the source file used to attribute a
- * wasm-opt warning diagnostic (single-source vs multi entry).
+ * wasm-opt warning diagnostic; a single-source compile has none and reports it at the start.
  */
 export async function applyOptimize(
   result: CompileResult,
   options: CompileOptions,
-  anchor: ts.SourceFile,
+  anchor?: ts.SourceFile,
 ): Promise<CompileResult> {
-  if (!options.optimize || !result.success) return result;
-  const level = typeof options.optimize === "number" ? options.optimize : 3;
+  if (!result.success) return result;
+  const warn = (message: string): void => {
+    if (anchor) pushSourceAnchoredDiagnostic(result.errors, anchor, message, "warning");
+    else result.errors.push({ message, line: 0, column: 0, severity: "warning" });
+  };
+  const requested = requestedOptimization(options);
+  if (!requested) {
+    if (options.wasmBranchProfile) warn("Wasm branch profile was not applied because optimize was not requested.");
+    return result;
+  }
   const optResult = await optimizeBinaryAsync(result.binary, {
-    level,
+    ...requested,
     preserveNames: options.preserveDebugNames,
+    wasmBranchProfile: options.wasmBranchProfile,
   });
   if (optResult.optimized) {
     const drift = runtimeRecGroupDrift(optResult.binary, result.runtimeRecGroupFingerprint);
@@ -801,20 +807,15 @@ export async function applyOptimize(
       // Binaryen is an optional accelerator. Never publish its output when it
       // changes the GC type identity required by a separately linked module;
       // retain the codegen bytes and make the fallback visible to callers.
-      pushSourceAnchoredDiagnostic(
-        result.errors,
-        anchor,
+      warn(
         `wasm-opt output was rejected because it changed the canonical runtime rec-group — ${drift}; ` +
           `using the unoptimized module`,
-        "warning",
       );
     } else {
       result.binary = optResult.binary;
     }
   }
-  if (optResult.warning) {
-    pushSourceAnchoredDiagnostic(result.errors, anchor, optResult.warning, "warning");
-  }
+  if (optResult.warning) warn(optResult.warning);
   return result;
 }
 
@@ -1213,19 +1214,7 @@ export function runPreparedIrPipelinePresentation(
   if (!multiAst && singleSourceHasHardTypeErrors(entryAst))
     return { kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(failResult(errors)) };
   const target = preparedBackendTarget(targetProfile.target);
-  const backendOptions: PreparedIrBackendOptions = {
-    ...(options.exceptionKindExport === true && target === "standalone" && targetProfile.backend === "wasmgc"
-      ? { exceptionKindExport: true }
-      : {}),
-    backend: targetProfile.backend,
-    target,
-    sharedExceptionTag: options.sharedExceptionTag === true,
-    utf8Storage: options.utf8Storage === true,
-    sourceMap: options.sourceMap === true,
-    moduleName: options.moduleName ?? "module",
-    ...preparedNumberFormatOptions(target),
-    ...(targetProfile.backend === "linear" ? { linear: buildLinearOptions(options, undefined) } : {}),
-  };
+  const backendOptions = preparedBackendOptions(options, targetProfile.backend, target);
   const prepared = prepareIrProgramPresentation({
     preparation: {
       // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names, the modules it may
@@ -1430,7 +1419,7 @@ function finalizePipelineModule(
   let encodingModule = mod;
   let sourceMapJson: string | undefined;
   try {
-    if (input.preparedStartup) encodingModule = lowerPreparedProgram(mod, targetProfile, options.propertyReadProfiling);
+    if (input.preparedStartup) encodingModule = lowerPreparedProgram(mod, targetProfile, options, relocatableObject);
     if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
     } else if (emitSourceMap) {
@@ -1667,33 +1656,7 @@ export async function compileSource(
     valueBridge: true,
   });
 
-  if (options.optimize && result.success) {
-    const level = typeof options.optimize === "number" ? options.optimize : 3;
-    const optResult = await optimizeBinaryAsync(result.binary, {
-      level,
-      preserveNames: options.preserveDebugNames,
-    });
-    if (optResult.optimized) {
-      const drift = runtimeRecGroupDrift(optResult.binary, result.runtimeRecGroupFingerprint);
-      if (drift) {
-        result.errors.push({
-          message:
-            `wasm-opt output was rejected because it changed the canonical runtime rec-group — ${drift}; ` +
-            `using the unoptimized module`,
-          line: 0,
-          column: 0,
-          severity: "warning",
-        });
-      } else {
-        result.binary = optResult.binary;
-      }
-    }
-    if (optResult.warning) {
-      result.errors.push({ message: optResult.warning, line: 0, column: 0, severity: "warning" });
-    }
-  }
-
-  return result;
+  return applyOptimize(result, options);
 }
 
 /** Make Annex B HTML-like comments lexable before an explicit Script-goal compile. */

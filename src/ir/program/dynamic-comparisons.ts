@@ -13,29 +13,31 @@
  */
 import type { IrBinop, IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { RELATIONAL_OPERATORS, type RelationalOperator } from "../../shared/contracts/dynamic-operator-helpers.js";
+import {
+  I31_DIFFERENCE_MISS,
+  RELATIONAL_OPERATORS,
+  type RelationalOperator,
+} from "../../shared/contracts/dynamic-operator-helpers.js";
 import { bigintOrder } from "./dynamic-numeric-operators.js";
 import { BIGINT, choose, operandsHold, pair, type Pair } from "./dynamic-operand-kinds.js";
-import { I32, booleanConst, type Arm, type ChainBuilders, type conversionBuilders } from "./dynamic-value-chains.js";
+import {
+  I32,
+  booleanConst,
+  i32Const,
+  type Arm,
+  type ChainBuilders,
+  type conversionBuilders,
+} from "./dynamic-value-chains.js";
 import { objectKinds, sharesConverting, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { booleanOf, numberConst } from "./dynamic-value-types.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { numbersOrShared, type OperatorCall, type OperatorExpansion } from "./shared-operator-site.js";
-import { SHARED_LOOSE_EQUALITY_HELPER } from "./to-primitive-variants.js";
+import { SHARED_LOOSE_EQUALITY_HELPER, sharedOperatorHelper } from "./to-primitive-variants.js";
 
 const NULLISH: readonly CarrierKind[] = ["undefined", "null"];
 const STRING: readonly CarrierKind[] = ["string"];
 const SYMBOL: readonly CarrierKind[] = ["symbol"];
 const NUMBER: readonly CarrierKind[] = ["number"];
-
-const numberEqual = (lhs: IrValueId, rhs: IrValueId, result: IrValueId, resultType: IrType): IrInstr => ({
-  kind: "binary",
-  op: "f64.eq",
-  lhs,
-  rhs,
-  result,
-  resultType,
-});
 
 export function comparisonBuilders(
   builders: ChainBuilders,
@@ -43,7 +45,7 @@ export function comparisonBuilders(
   boxedNumber: (value: IrValueId) => IrValueId | undefined,
   program: LegalizationProgram,
 ) {
-  const { admitted, intrinsic, fresh, holds } = builders;
+  const { admitted, intrinsic, fresh, holds, branch } = builders;
   /**
    * (#8349) A comparison of two primitives of which one may be a BigInt: where one is, `fold` of their ordering
    * (`bigintOrder`: -1, 0, 1 or NaN) against zero, so a pair without an order answers false; `otherwise` where
@@ -115,48 +117,69 @@ export function comparisonBuilders(
     return [...instrs, ...bigintOrElse(instr, values, operator.number, ordered, result, type)];
   };
 
-  /** Preserve an SSA Number operand through IsLessThan when the other operand is also a Number. */
-  const relational = (instr: IrInstr, operator: RelationalOperator, operands: Pair, result: IrValueId): IrInstr[] => {
-    const [left, right] = operands.map(boxedNumber);
-    if (left === undefined && right === undefined) return generalRelational(instr, operator, operands, result);
-    const type = instr.resultType!;
-    const order = (lhs: IrValueId, rhs: IrValueId, r: IrValueId): IrInstr => ({
-      kind: "binary",
-      op: operator.number,
-      lhs,
-      rhs,
-      result: r,
-      resultType: type,
-    });
-    if (left !== undefined && right !== undefined) return [order(left, right, result)];
-    const carrier = left === undefined ? operands[0] : operands[1];
-    return choose(
-      builders,
-      holds(instr, carrier, NUMBER),
-      (r) => {
+  /** Two Numbers compared by `op` into `r`: a number box's original value, or the carrier's payload. */
+  const compareNumbers = (instr: IrInstr, op: IrBinop, operands: Pair, r: IrValueId): IrInstr[] => {
+    const unboxed: IrInstr[] = [];
+    const [lhs, rhs] = pair(
+      operands.map((operand) => {
+        const original = boxedNumber(operand);
+        if (original !== undefined) return original;
         const number = fresh();
-        return [intrinsic(instr, "js.number.unbox", [carrier], number), order(left ?? number, right ?? number, r)];
-      },
-      (r) => generalRelational(instr, operator, operands, r),
-      result,
-      type,
+        unboxed.push(intrinsic(instr, "js.number.unbox", [operand], number));
+        return number;
+      }),
     );
+    return [...unboxed, { kind: "binary", op, lhs, rhs, result: r, resultType: instr.resultType! }];
   };
-  /** Two Numbers compared into `r`: a number box's original value, or the carrier's payload. */
-  const numbersEqual = (instr: IrInstr, operands: Pair, r: IrValueId): IrInstr[] => {
-    const carriers = operands.filter((operand) => boxedNumber(operand) === undefined);
-    const unboxed = carriers.map(() => fresh());
-    const [left, right] = [...operands.flatMap((operand) => boxedNumber(operand) ?? []), ...unboxed];
-    return [
-      ...carriers.map((carrier, at) => intrinsic(instr, "js.number.unbox", [carrier], unboxed[at]!)),
-      numberEqual(left!, right!, r, instr.resultType!),
+  /** Two small integers ordered by their difference; any other pair is `otherwise`'s. */
+  const smallIntegersOr = (
+    instr: IrInstr,
+    operator: RelationalOperator,
+    operands: Pair,
+    otherwise: Arm,
+    result: IrValueId,
+  ): IrInstr[] => {
+    const [delta, miss, hit, zero] = [fresh(), fresh(), fresh(), fresh()];
+    const type = instr.resultType!;
+    const ordered: Arm = (r) => [
+      i32Const(0, zero),
+      { kind: "binary", op: operator.sign, lhs: delta, rhs: zero, result: r, resultType: type },
     ];
+    return [
+      intrinsic(instr, "js.value.try_i31_difference", operands, delta),
+      i32Const(I31_DIFFERENCE_MISS, miss),
+      { kind: "binary", op: "i32.ne", lhs: delta, rhs: miss, result: hit, resultType: I32 },
+      branch(hit, ordered, otherwise, result, type),
+    ];
+  };
+  /**
+   * `l <op> r` at a site, two small integers first where neither operand is a number box. (#9106) Where both operands
+   * may be Numbers and one may be an object, the shared function has the rest: written out, a Number passes the tests
+   * of every other kind first. Without an object nothing converts, and the algorithm is short and stays in place.
+   */
+  const relational = (instr: IrInstr, operator: RelationalOperator, operands: Pair, result: IrValueId): IrInstr[] => {
+    const type = instr.resultType!;
+    const ofNumbers: Arm = (r) => compareNumbers(instr, operator.number, operands, r);
+    const general: Arm = (r) => generalRelational(instr, operator, operands, r);
+    const held = operands.map((operand) => builders.kinds.kindsOf(operand));
+    const numeric = held.every((of) => of.includes("number"));
+    const shares = numeric && sharesConverting(program) && held.some((of) => objectKinds(of).length > 0);
+    const helper = sharedOperatorHelper(operator.helper);
+    const numbersFirst: Arm = (r) => numbersOrShared(builders, instr, operands, helper, ofNumbers, r, type);
+    const carriers = operands.filter((operand) => boxedNumber(operand) === undefined);
+    if (carriers.length === 2) {
+      const rest = shares ? numbersFirst : general;
+      return numeric ? smallIntegersOr(instr, operator, operands, rest, result) : rest(result);
+    }
+    if (shares) return numbersFirst(result);
+    if (carriers.length === 0) return ofNumbers(result);
+    return choose(builders, holds(instr, carriers[0]!, NUMBER), ofNumbers, general, result, type);
   };
   /** Compare a number box's original value, guarding any operand still on the carrier. */
   const strictEquality = (instr: IrInstr, operands: Pair, result: IrValueId): IrInstr[] => {
     const carriers = operands.filter((operand) => boxedNumber(operand) === undefined);
     if (carriers.length === 2) return [intrinsic(instr, "js.value.strict_eq", operands, result)];
-    const equal = (r: IrValueId) => numbersEqual(instr, operands, r);
+    const equal = (r: IrValueId) => compareNumbers(instr, "f64.eq", operands, r);
     if (carriers.length === 0) return equal(result);
     return choose(
       builders,
@@ -191,7 +214,7 @@ export function comparisonBuilders(
       // Two strings, or (#7934) a Symbol and any primitive.
       const equalStrings = (s: IrValueId): IrInstr[] => [intrinsic(instr, "js.value.strict_eq", values, s)];
       const equalNumbers = (numbers: readonly IrValueId[], s: IrValueId): IrInstr[] => [
-        numberEqual(numbers[0]!, numbers[1]!, s, type),
+        { kind: "binary", op: "f64.eq", lhs: numbers[0]!, rhs: numbers[1]!, result: s, resultType: type },
       ];
       return [
         ...instrs,
@@ -264,7 +287,7 @@ export function comparisonBuilders(
       held.some((of, side) => objects[side]! < of.length) &&
       !held.some((of) => of.every((kind) => NULLISH.includes(kind)));
     if (!sharesConverting(program) || !converts) return generalLooseEquality(instr, operands, result);
-    const ofNumbers = (r: IrValueId) => numbersEqual(instr, operands, r);
+    const ofNumbers = (r: IrValueId) => compareNumbers(instr, "f64.eq", operands, r);
     return numbersOrShared(
       builders,
       instr,
@@ -276,9 +299,12 @@ export function comparisonBuilders(
     );
   };
   const expansions = new Map<string, OperatorExpansion>([
-    ...Object.values(RELATIONAL_OPERATORS).map((operator): [string, OperatorExpansion] => [
-      operator.helper,
-      (instr) => relational(instr, operator, [instr.args[0]!, instr.args[1]!], instr.result!),
+    ...Object.values(RELATIONAL_OPERATORS).flatMap((operator): [string, OperatorExpansion][] => [
+      [operator.helper, (instr) => relational(instr, operator, pair(instr.args), instr.result!)],
+      [
+        sharedOperatorHelper(operator.helper),
+        (instr) => generalRelational(instr, operator, pair(instr.args), instr.result!),
+      ],
     ]),
     [SHARED_LOOSE_EQUALITY_HELPER, sharedLooseEquality],
   ]);

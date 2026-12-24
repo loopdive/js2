@@ -8,7 +8,8 @@ import {
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { prototypeMethodCandidate } from "../analysis/prototype-method-targets.js";
 import { planRegExpLineTerminatorRange } from "../analysis/regexp-line-terminator-range.js";
-import { lowerRegExpLineTerminatorRange } from "../regexp/regexp-range-test-lowering.js";
+import { lowerRegExpLineTerminatorRange, regexpBooleanProbe } from "../regexp/regexp-range-test-lowering.js";
+import { lowerRegExpLiteralReplaceNoMatch } from "../regexp/regexp-literal-replace-lowering.js";
 import { asciiPrefixMethodIdentity } from "../analysis/ascii-prefix-loop.js";
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
 import { ts } from "../../ts-api.js";
@@ -44,7 +45,12 @@ import { asVal, irDynamic, irVal, type IrClosureSignature, type IrType, type IrV
 import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 import { describeIrType } from "../describe-ir-type.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { type IdentifierRead, readsGlobalFunction, realmIntrinsicRead } from "../bindings/identifier-read.js";
+import {
+  type IdentifierRead,
+  readsGlobalFunction,
+  readsInheritedGlobal,
+  realmIntrinsicRead,
+} from "../bindings/identifier-read.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
@@ -99,6 +105,8 @@ export interface FunctionObjectLoweringHost {
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
   readonly requireOwner: (ownerUnitId: IrUnitId) => void;
   readonly lowerExpression: (source: ts.Expression) => IrValueId;
+  /** A non-throwing read of a plain local or a literal string, safe to speculate. */
+  readonly lowerPureStringCandidate?: (source: ts.Expression) => IrValueId | undefined;
   readonly boxConcrete: (value: IrValueId, type: IrType, source: ts.Expression) => IrValueId | null;
   /** `String(v)`'s conversion of the evaluated `source`. */
   readonly toStringOf: (value: IrValueId, source: ts.Expression) => IrValueId;
@@ -608,14 +616,40 @@ export function lowerDynamicMemberCall(
   );
   const value = lowerReceiver();
   const receiver = createsFunctionObjects(cx) ? functionObjectDynamicValue(value, access.expression, cx) : value;
-  const callee = dynamicMemberRead(access, receiver, cx);
+  const readCallee = () => dynamicMemberRead(access, receiver, cx);
   if (!createsFunctionObjects(cx))
-    return applyDynamicCallee(callee, receiver, expr.arguments, notCallable("Value is not callable"), cx);
+    return applyDynamicCallee(readCallee(), receiver, expr.arguments, notCallable("Value is not callable"), cx);
+
+  const ordinary = (callee: IrValueId) =>
+    nativeClosureCall(callee, receiver, expr.arguments, cx, prototypeMethodCandidate(access));
+  // Receiver and speculative argument are side-effect-free after this
+  // point. On a miss, the old Get still precedes the source argument read.
+  if (
+    ts.isPropertyAccessExpression(access) &&
+    access.name.text === "test" &&
+    expr.arguments.length === 1 &&
+    hasRegExpLiteral(expr.getSourceFile())
+  ) {
+    const argument = skipOuterExpressions(expr.arguments[0]!);
+    const pure = cx.lowerPureStringCandidate?.(argument);
+    if (pure !== undefined) {
+      const subject = functionObjectDynamicValue(pure, argument, cx);
+      return regexpBooleanProbe(cx.builder, "js.object.try-regexp-test", [receiver, subject], () =>
+        ordinary(readCallee()),
+      );
+    }
+  }
+  const callee = readCallee();
+  if (ts.isPropertyAccessExpression(access) && access.name.text === "replace") {
+    const fast = lowerRegExpLiteralReplaceNoMatch(cx.builder, expr.arguments, receiver, callee, () => ordinary(callee));
+    if (fast !== undefined) return fast;
+  }
   const plan = planRegExpLineTerminatorRange(expr);
-  const ordinary = () => nativeClosureCall(callee, receiver, expr.arguments, cx, prototypeMethodCandidate(access));
   return plan
-    ? lowerRegExpLineTerminatorRange(cx.builder, plan, receiver, callee, cx.lowerExpression(plan.receiver), ordinary)
-    : ordinary();
+    ? lowerRegExpLineTerminatorRange(cx.builder, plan, receiver, callee, cx.lowerExpression(plan.receiver), () =>
+        ordinary(callee),
+      )
+    : ordinary(callee);
 }
 
 /**
@@ -671,7 +705,8 @@ export function readsDynamicGlobal(node: ts.Identifier, resolver: IrFromAstResol
     readsGlobalFunction(node, resolver) ||
     realmIntrinsicRead(node, resolver) !== undefined ||
     resolver?.readsScriptVarProperty?.(node) === true ||
-    resolver?.unboundGlobalName?.(node) === "global-object"
+    resolver?.unboundGlobalName?.(node) === "global-object" ||
+    readsInheritedGlobal(node, resolver)
   );
 }
 
@@ -773,6 +808,25 @@ function refuseCallShape(
       ? `ir/from-ast: call through a value with a spread argument (${cx.funcName})`
       : text,
   );
+}
+
+const regexpLiterals = new WeakMap<ts.SourceFile, boolean>();
+
+function hasRegExpLiteral(source: ts.SourceFile): boolean {
+  const prior = regexpLiterals.get(source);
+  if (prior !== undefined) return prior;
+  const pending: ts.Node[] = [source];
+  const visit = (node: ts.Node) => {
+    pending.push(node);
+  };
+  let found = false;
+  while (pending.length && !found) {
+    const node = pending.pop()!;
+    found = ts.isRegularExpressionLiteral(node);
+    if (!found) ts.forEachChild(node, visit);
+  }
+  regexpLiterals.set(source, found);
+  return found;
 }
 
 const NOT_A_FUNCTION = "called value is not a function";

@@ -65,7 +65,33 @@ export function receiverPaths(body: NeutralInstr[], isRead: (op: Extract<Neutral
     return fromProperty(op.then, op.then.length - 1, depth + 1) && fromProperty(op.else, op.else.length - 1, depth + 1);
   };
 
-  return { fromProperty, exposedReads };
+  // A method result can be read as an object, then compared with an
+  // earlier value (e.g. a loop's input). Track the two saved aliases back
+  // to the same call on this sequence only. A successful property access
+  // is a hint, never a proof: primitives can have properties too.
+  function returnedBase(ops: NeutralInstr[], at: number): boolean {
+    const left = ops[at];
+    if (left?.op !== "local.get") return false;
+    let compared = left.index;
+    const bases = new Set<number>();
+    for (let i = at - 1; i >= Math.max(0, at - 24); i--) {
+      const op = ops[i]!;
+      if (op.op === "call" && isRead(op)) {
+        const base = ops[i - 3];
+        if (base?.op === "local.get") bases.add(base.index);
+      }
+      if (op.op !== "local.set" && op.op !== "local.tee") continue;
+      const source = ops[i - 1];
+      const used = bases.delete(op.index);
+      if (source?.op === "local.get") {
+        if (used) bases.add(source.index);
+        if (op.index === compared) compared = source.index;
+      } else if (op.index === compared) return used && source?.op === "call";
+    }
+    return false;
+  }
+
+  return { fromProperty, exposedReads, returnedBase };
 }
 
 /** Both operands have already been evaluated. The proven arm requires a non-null
@@ -76,22 +102,7 @@ export function readIdentityComparison(
   rule: { kind: "proven" } | { kind: "guarded"; object: number; strictEq: number },
 ): WasmFunction<NeutralInstr> {
   const get = (index: number): PlainInstr => ({ op: "local.get", index });
-  const identity: NeutralInstr[] = [
-    get(0),
-    { op: "object.is", type: COMPARABLE_OBJECT },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [
-        get(0),
-        { op: "object.as", type: COMPARABLE_OBJECT },
-        get(1),
-        { op: "object.as", type: COMPARABLE_OBJECT },
-        { op: "object.same" },
-      ],
-      else: [{ op: "i32.const", value: 0 }],
-    },
-  ];
+  const identity = sameObject(get(0), get(1));
   const fn: WasmFunction<NeutralInstr> = {
     name: "__same_read_builtin",
     typeIdx,
@@ -114,4 +125,44 @@ export function readIdentityComparison(
       },
     ],
   };
+}
+
+// A non-null object witness is unequal to null by object.same itself. Only
+// foreign references that are not comparable need a separate false path. Both operands
+// are already evaluated and are read from locals without further effects.
+export function sameObject(other: NeutralInstr, witness: NeutralInstr): NeutralInstr[] {
+  return [
+    other,
+    { op: "object.is", type: COMPARABLE_OBJECT, nullable: true },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "i32" } },
+      then: [
+        other,
+        { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
+        witness,
+        { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
+        { op: "object.same" },
+      ],
+      else: [{ op: "i32.const", value: 0 }],
+    },
+  ];
+}
+
+export function inlineReturnedIdentity(
+  left: Extract<NeutralInstr, { op: "local.get" }>,
+  right: Extract<NeutralInstr, { op: "local.get" }>,
+  object: number,
+  original: Extract<NeutralInstr, { op: "call" }>,
+): NeutralInstr[] {
+  return [
+    left,
+    { op: "object.is", type: object },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "i32" } },
+      then: sameObject(right, left),
+      else: [left, right, original],
+    },
+  ];
 }

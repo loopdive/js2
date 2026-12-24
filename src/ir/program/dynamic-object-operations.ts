@@ -25,6 +25,8 @@ const PARAMETERS = {
   "own-descriptor": ["object", "key"],
   "own-keys": ["object"],
   inherits: ["object", "prototype"],
+  "for-in-keys": ["object"],
+  "for-in-visits": ["object", "key"],
 } as const;
 
 export type ObjectOperation = keyof typeof PARAMETERS;
@@ -32,7 +34,13 @@ type ValuesOf<P extends readonly string[]> = { readonly [I in keyof P]: IrValueI
 export type ObjectOperands<O extends ObjectOperation> = ValuesOf<(typeof PARAMETERS)[O]>;
 
 /** The operations that answer a value; the others answer a Boolean. */
-const ANSWERS_VALUE: readonly ObjectOperation[] = ["get", "get-prototype-of", "own-descriptor", "own-keys"];
+const ANSWERS_VALUE: readonly ObjectOperation[] = [
+  "get",
+  "get-prototype-of",
+  "own-descriptor",
+  "own-keys",
+  "for-in-keys",
+];
 
 export const objectOperationType = (operation: ObjectOperation): IrType =>
   ANSWERS_VALUE.includes(operation) ? CARRIER : BOOLEAN;
@@ -48,6 +56,10 @@ export const sharedObjectOperation = <O extends ObjectOperation>(
 ): IrInstr =>
   sharedCall({}, SHARED_OBJECT_OPERATION.helperOf(operation), operands, result, objectOperationType(operation));
 
+/** The realm's body of `operation`, which is named like it; a for-in's visit asks whether the key is still there. */
+export const realmBodyOf = (operation: ObjectOperation) =>
+  operation === "for-in-visits" ? "js.object.has" : (`js.object.${operation}` as const);
+
 /** `operation` of its operands (the object first) into `result`. */
 export const objectOperation = <O extends ObjectOperation>(
   b: Pick<ChainBuilders, "kinds">,
@@ -57,7 +69,7 @@ export const objectOperation = <O extends ObjectOperation>(
 ): IrInstr =>
   b.kinds.kindsOf(operands[0]!).includes("proxy")
     ? sharedObjectOperation(operation, operands, result)
-    : realmCall(`js.object.${operation}`, operands, result);
+    : realmCall(realmBodyOf(operation), operands, result);
 
 /** Get(`object`, `name`) into `result`, and the key it reads: `getNamed` of an object that may be a proxy. */
 export function getNamedOf(
