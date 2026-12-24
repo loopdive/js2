@@ -3,7 +3,7 @@ import { TsCheckerOracle, type TypeOracle } from "../../checker/oracle.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
 import { FMOD_EARLY_MAGNITUDE_FN, FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import { ts } from "../../ts-api.js";
-import { peelExpr } from "../analysis/i32-slots.js";
+import { numericLiteralValue } from "../analysis/i32-slots.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { readEnv } from "../../env.js";
 
@@ -11,19 +11,6 @@ import { readEnv } from "../../env.js";
 // magnitude check, so retain #4150's integral-first helper for them. Large
 // static divisors are the rolling-accumulator regime where |a| < |b| is common.
 const EARLY_MAGNITUDE_MIN_ABS_DIVISOR = 2 ** 16;
-
-function numericLiteralValue(expression: ts.Expression): number | undefined {
-  const inner = peelExpr(expression);
-  if (ts.isNumericLiteral(inner)) return Number(inner.text.replace(/_/g, ""));
-  if (
-    ts.isPrefixUnaryExpression(inner) &&
-    inner.operator === ts.SyntaxKind.MinusToken &&
-    ts.isNumericLiteral(inner.operand)
-  ) {
-    return -Number(inner.operand.text.replace(/_/g, ""));
-  }
-  return undefined;
-}
 
 /** Select the exact remainder helper without matching source or benchmark identities. */
 export function fmodRefFor(rhs: ts.Expression, checker?: ts.TypeChecker, oracle?: TypeOracle) {

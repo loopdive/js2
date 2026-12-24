@@ -10,7 +10,7 @@ import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-protot
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { entryField, holdsIdentityOnlyObject } from "./builtin-function-property-bodies.js";
-import { f64Const, i32Const as n, localGet as get, localSet as set } from "./emit-idioms.js";
+import { f64Const, i32Const as n, ifEmpty, localGet as get, localSet as set } from "./emit-idioms.js";
 import { buildExactObjectKeyMatch, buildObjectHintedIndex } from "./object-key-bodies.js";
 import { proveHashedOwnAbsence } from "./hashed-own-absence.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
@@ -40,6 +40,19 @@ export function buildHintedDataGet(
   ];
   const rejectStringWrapper = (): NeutralInstr[] =>
     stringWrapperType === undefined ? [] : [get(base), { op: "object.is", type: stringWrapperType }, miss];
+  const rejectElement: NeutralInstr[] = d.arrays
+    ? [
+        get(base),
+        { op: "object.is", type: d.arrays.arrayTypeIdx },
+        ifEmpty([
+          get(1),
+          { op: "call", funcIdx: d.arrayIndex },
+          { op: "i64.const", value: 0n },
+          { op: "i64.ge_s" },
+          { op: "br_if", depth: 1 },
+        ]),
+      ]
+    : [];
   // (#8782) An element key is never in a TypedArray's storage, so its absence there proves nothing.
   const rejectElementKey = (): NeutralInstr[] =>
     elementKey === undefined
@@ -126,8 +139,10 @@ export function buildHintedDataGet(
       ...checkedKey(),
       ...(holdsIdentityOnlyObject(d) ? rejectIdentityOnly() : []),
       ...readTable(),
-      // A string wrapper might have a virtual own index, even on an empty-table miss.
+      // A string wrapper and an array might have the own index, even on an empty-table miss. Today's callers ask
+      // `js.object.has` first, which moves an array's elements into its table; this Get does not rely on that.
       ...rejectStringWrapper(),
+      ...rejectElement,
       ...rejectElementKey(),
       ...requireAbsent(),
       ...objectField(OBJECT_FIELD.proto),

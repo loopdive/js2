@@ -14,14 +14,14 @@
  * fresh array runs no program code on a define (CreateDataProperty, never [[Set]], so no setter of Array.prototype).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import { createIndex } from "./dynamic-index-operations.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { createDataElement, emptyArray, setLength } from "./dynamic-array-like.js";
+import { emptyArray, setLength } from "./dynamic-array-like.js";
 import { INDEX, callArguments, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { forEachIterated } from "./dynamic-for-of.js";
 import { namedKey, realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
-import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, numberConst } from "./dynamic-value-types.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 
@@ -49,51 +49,31 @@ export function dynamicArrayConstruction(
 export function arrayOfArguments(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const count = b.fresh();
   const list = callArguments(b, "Array argument index", call, count);
+  return [list.count, ...emptyArray(b, result), ...list.each((value, index) => [createIndex(result, index, value)])];
+}
+
+/** (#7579) The front end's array literal call (`ARRAY_LITERAL_HELPER`): its length, then index-value pairs. */
+export function dynamicArrayLiteral(instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
+  const [length, ...pairs] = instr.args as [IrValueId, ...IrValueId[]];
   return [
-    list.count,
-    ...emptyArray(b, result),
-    ...list.each((value, index) => createDataElement(b, result, index, value)),
+    realmCall("js.object.create-array", [length], instr.result!),
+    ...pairs.flatMap((index, at) => (at % 2 === 0 ? [createIndex(instr.result!, index, pairs[at + 1]!)] : [])),
   ];
 }
 
-/** (#7579) The front end's array literal call (`ARRAY_LITERAL_HELPER`): its length, then key-value pairs. */
-export function dynamicArrayLiteral(b: ChainBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
-  const [length, ...pairs] = instr.args as [IrValueId, ...IrValueId[]];
-  const values = pairs.filter((_, at) => at % 2 === 1);
-  return arrayOf(b, length, values, (index) => [[], pairs[2 * index]!], instr.result!);
-}
-
-/** An array of `values` under the indices 0, 1, …, each key written where its value is defined. */
-export function arrayOfValues(b: ChainBuilders, values: readonly IrValueId[], result: IrValueId): IrInstr[] {
-  const length = b.fresh();
-  const constantKey: KeyOf = (index) => {
-    const [text, key] = [b.fresh(), b.fresh()];
-    return [[b.text(String(index), text), carried(text, key)], key];
-  };
-  return [numberConst(values.length, length), ...arrayOf(b, length, values, constantKey, result)];
-}
-
-/** The instructions that write the key of the value at `index`, and the key. */
-type KeyOf = (index: number) => readonly [IrInstr[], IrValueId];
-
-/**
- * ArrayCreate(`length`), then each of `values` CreateDataPropertyOrThrow under its key (§13.2.4.1 step 5, §23.1.1.1
- * step 7), into `result`.
- */
-function arrayOf(
-  b: ChainBuilders,
-  length: IrValueId,
+/** ArrayCreate, then each of `values` created at its index (§23.1.1.1 step 7), into `result`. */
+export function arrayOfValues(
+  b: Pick<ChainBuilders, "fresh">,
   values: readonly IrValueId[],
-  keyOf: KeyOf,
   result: IrValueId,
 ): IrInstr[] {
-  const word = b.fresh();
+  const length = b.fresh();
   return [
+    numberConst(values.length, length),
     realmCall("js.object.create-array", [length], result),
-    ...(values.length > 0 ? [numberConst(FULL_DATA_DESCRIPTOR, word)] : []),
-    ...values.flatMap((value, index): IrInstr[] => {
-      const [instrs, key] = keyOf(index);
-      return [...instrs, realmCall("js.object.define-data", [result, key, value, word])];
+    ...values.flatMap((value, position) => {
+      const index = b.fresh();
+      return [numberConst(position, index), createIndex(result, index, value)];
     }),
   ];
 }
@@ -108,7 +88,7 @@ function append(
   value: IrValueId,
   next: IrValueId,
 ): IrInstr[] {
-  return [...createDataElement(b, array, index, value), ...successor(b, index, next)];
+  return [createIndex(array, index, value), ...successor(b, index, next)];
 }
 
 export function appendArrayElement(b: ObjectStaticBuilders, instr: LiteralCall): IrInstr[] {

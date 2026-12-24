@@ -378,57 +378,42 @@
             <code>@loopdive/js2</code>
             ) is an ahead-of-time compiler that turns TypeScript and JavaScript into WebAssembly. There is no bundled
             interpreter and no engine embedded in the output — the compiler emits WasmGC directly. This guide installs
-            the CLI, compiles a first module, and runs the result from Node.js and the browser.
+            the CLI, compiles a first module, runs it in Node.js and the browser, and then compiles a complete program
+            for WASI.
           </p>
           <div class="header-actions">
             <a class="btn btn-solid" href="../playground/">Try the playground</a>
-            <a class="btn btn-outline" href="https://github.com/loopdive/js2wasm">View on GitHub</a>
+            <a class="btn btn-outline" href="https://github.com/loopdive/js2">View on GitHub</a>
           </div>
         </header>
 
         <section>
-          <h2 id="install">
-            <span class="step">1</span>
-            Install
-          </h2>
+          <h2 id="install"><span class="step">1</span>Install</h2>
+          <p>You need Node.js 22 or newer to follow this guide.</p>
+          <pre><code>npm install -g @loopdive/js2 binaryen
+js2wasm --version</code></pre>
           <p>
-            The compiler ships as a single npm package. Install it globally, or run it on demand with
-            <code>npx</code>
-            :
-          </p>
-          <pre><code># Global install — adds the `js2wasm` binary to PATH
-npm install -g @loopdive/js2
-
-# One-shot — no global install
-npx @loopdive/js2 input.ts -o out/</code></pre>
-          <p>Verify the install:</p>
-          <pre><code>js2wasm --version
-js2wasm --help</code></pre>
-          <p>
-            <code>js2wasm</code>
-            is the CLI entry point; the npm package name is
-            <code>@loopdive/js2</code>
-            .
+            <code>js2wasm</code> is the command; <code>@loopdive/js2</code> is the npm package. <code>binaryen</code> is
+            optional. With it the compiler shrinks its output: the module in the next step goes from more than 10 kB to
+            41 bytes.
           </p>
         </section>
 
         <section>
-          <h2 id="compile">
-            <span class="step">2</span>
-            Compile your first module
-          </h2>
-          <p>Write a tiny TypeScript file:</p>
-          <pre><code>cat &gt; add.ts &lt;&lt;'EOF'
-export function add(a: number, b: number): number {
+          <h2 id="compile"><span class="step">2</span>Compile your first module</h2>
+          <p>Save this as <code>add.ts</code>:</p>
+          <pre><code>export function add(a: number, b: number): number {
   return a + b;
-}
-EOF</code></pre>
+}</code></pre>
           <p>Compile it:</p>
-          <pre><code>js2wasm add.ts -o .</code></pre>
+          <pre><code>js2wasm add.ts --target standalone</code></pre>
           <p>
-            You should now see four files alongside
-            <code>add.ts</code>
-            :
+            <code>standalone</code> means pure WebAssembly that imports nothing from a JavaScript host. It is the
+            default after version 0.71.0; naming it works in every version.
+          </p>
+          <p>
+            The compiler writes these files to the current directory, or to an existing directory that you name with
+            <code>-o</code>:
           </p>
           <div class="table-wrap">
             <table>
@@ -445,7 +430,7 @@ EOF</code></pre>
                 </tr>
                 <tr>
                   <td><code>add.wat</code></td>
-                  <td>WebAssembly text format (human-readable)</td>
+                  <td>The same module as text</td>
                 </tr>
                 <tr>
                   <td><code>add.d.ts</code></td>
@@ -453,78 +438,87 @@ EOF</code></pre>
                 </tr>
                 <tr>
                   <td><code>add.imports.js</code></td>
-                  <td>
-                    A
-                    <code>createImports()</code>
-                    helper that builds the import object
-                  </td>
+                  <td>A loader helper for modules that have imports; not needed here</td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <p>
-            The
-            <code>.imports.js</code>
-            helper centralises the JavaScript host glue (string builtins, boxed-number constructors, host calls). You
-            import it from your loader rather than constructing the import object by hand.
-          </p>
         </section>
 
         <section>
-          <h2 id="node">
-            <span class="step">3</span>
-            Run in Node.js
-          </h2>
-          <p>
-            Create a small loader,
-            <code>run.mjs</code>
-            :
-          </p>
-          <pre><span class="code-label">run.mjs</span><code>import { readFile } from "node:fs/promises";
-import { createImports } from "./add.imports.js";
+          <h2 id="node"><span class="step">3</span>Run it in Node.js</h2>
+          <p>Save this as <code>run.mjs</code>:</p>
+          <pre><code>import { readFile } from "node:fs/promises";
 
-const bytes = await readFile("./add.wasm");
-const { instance } = await WebAssembly.instantiate(bytes, createImports());
+const { instance } = await WebAssembly.instantiate(await readFile("./add.wasm"), {});
 
 console.log(instance.exports.add(2, 3)); // 5</code></pre>
-          <p>Run it:</p>
           <pre><code>node run.mjs</code></pre>
+        </section>
+
+        <section>
+          <h2 id="browser"><span class="step">4</span>Run it in the browser</h2>
+          <p>The same file works in a page served over HTTP:</p>
+          <pre><code>&lt;script type="module"&gt;
+  const { instance } = await WebAssembly.instantiateStreaming(fetch("./add.wasm"), {});
+
+  console.log(instance.exports.add(2, 3)); // 5
+&lt;/script&gt;</code></pre>
+          <p>This needs a browser with WebAssembly GC, which current versions of Chrome, Firefox and Safari have.</p>
           <div class="note">
-            <strong>Node 22 or newer</strong>
-            is recommended. Older versions may need the
-            <code>--experimental-wasm-gc</code>
-            flag to enable WasmGC.
+            <strong>What you can pass between JavaScript and the module:</strong> numbers. A boolean comes back as
+            <code>0</code> or <code>1</code>. Strings, arrays and objects work normally inside the module, but
+            JavaScript can't pass them in or read them when they come out. To work with text, compile a whole program as
+            in the next step.
           </div>
         </section>
 
         <section>
-          <h2 id="browser">
-            <span class="step">4</span>
-            Run in the browser
-          </h2>
-          <p>The same module loads when fetched over HTTP:</p>
-          <pre><code>&lt;script type="module"&gt;
-  import { createImports } from "./add.imports.js";
+          <h2 id="program"><span class="step">5</span>Compile a complete program</h2>
+          <p>Save this as <code>hello.ts</code>:</p>
+          <pre><code>const names: string[] = ["Ada", "Grace"];
 
-  const response = await fetch("./add.wasm");
-  const { instance } = await WebAssembly.instantiateStreaming(
-    response,
-    createImports(),
-  );
-
-  console.log(instance.exports.add(2, 3)); // 5
-&lt;/script&gt;</code></pre>
+for (const name of names) {
+  console.log("Hello, " + name);
+}</code></pre>
           <p>
-            Any reasonably current Chromium, Firefox, or Safari handles WasmGC natively — there is no polyfill step.
+            With <code>--target wasi</code> the program prints through WASI, the system interface that WebAssembly
+            runtimes such as Wasmtime provide:
+          </p>
+          <pre><code>js2wasm hello.ts --target wasi
+wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y hello.wasm</code></pre>
+          <p>
+            Without Wasmtime, Node.js can run it too. Save this as <code>hello.mjs</code> and run
+            <code>node hello.mjs</code>:
+          </p>
+          <pre><code>import { readFile } from "node:fs/promises";
+import { WASI } from "node:wasi";
+
+const wasi = new WASI({ version: "preview1" });
+const module = await WebAssembly.compile(await readFile("./hello.wasm"));
+wasi.start(await WebAssembly.instantiate(module, wasi.getImportObject()));</code></pre>
+          <p>
+            <a href="https://github.com/loopdive/js2/blob/main/docs/standalone-io.md">Standalone I/O</a> shows how a
+            program reads its input.
           </p>
         </section>
 
         <section>
-          <h2 id="flags">
-            <span class="step">5</span>
-            Common CLI flags
-          </h2>
-          <p>The flags you reach for most often:</p>
+          <h2 id="api"><span class="step">6</span>Compile from your own code</h2>
+          <pre><code>import { compile } from "@loopdive/js2";
+
+const source = "export function add(a, b) { return a + b; }";
+const result = await compile(source, { fileName: "add.js", target: "standalone" });
+
+if (!result.success) throw new Error(result.errors[0].message);
+
+const { instance } = await WebAssembly.instantiate(result.binary, {});
+console.log(instance.exports.add(2, 3)); // 5</code></pre>
+          <p>Install the package in your project for this: <code>npm install @loopdive/js2</code>.</p>
+        </section>
+
+        <section>
+          <h2 id="flags"><span class="step">7</span>Common CLI flags</h2>
           <div class="table-wrap">
             <table>
               <thead>
@@ -536,115 +530,61 @@ console.log(instance.exports.add(2, 3)); // 5</code></pre>
               <tbody>
                 <tr>
                   <td><code>-o, --out &lt;dir&gt;</code></td>
-                  <td>Output directory (default: same dir as the input file).</td>
+                  <td>Output directory. It must exist; the default is the current directory.</td>
                 </tr>
                 <tr>
-                  <td><code>-O, --optimize</code></td>
-                  <td>
-                    Run Binaryen
-                    <code>wasm-opt</code>
-                    (default
-                    <code>-O3</code>
-                    ). Smaller, faster.
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    <code>-O1</code>
-                    ..
-                    <code>-O4</code>
-                  </td>
-                  <td>Pick the optimizer level explicitly.</td>
+                  <td><code>--target standalone</code></td>
+                  <td>Pure WebAssembly GC with no imports from JavaScript.</td>
                 </tr>
                 <tr>
                   <td><code>--target wasi</code></td>
-                  <td>
-                    Emit WASI imports (
-                    <code>fd_write</code>
-                    ,
-                    <code>proc_exit</code>
-                    ) instead of JS host glue.
-                  </td>
+                  <td>A program for WASI runtimes such as Wasmtime.</td>
                 </tr>
                 <tr>
                   <td><code>--target linear</code></td>
-                  <td>Emit linear-memory output instead of WasmGC.</td>
+                  <td>Linear memory instead of WebAssembly GC.</td>
                 </tr>
                 <tr>
-                  <td><code>--allow-fs</code></td>
-                  <td>
-                    Permit
-                    <code>node:fs</code>
-                    host imports for non-WASI builds (off by default).
-                  </td>
+                  <td><code>-O1</code> .. <code>-O4</code></td>
+                  <td>Optimizer level. The default is <code>-O3</code>; it needs <code>binaryen</code>.</td>
                 </tr>
                 <tr>
-                  <td><code>--wit</code></td>
-                  <td>Also emit a WIT interface file for the Component Model.</td>
+                  <td><code>--no-optimize</code></td>
+                  <td>Skip the optimizer.</td>
                 </tr>
                 <tr>
                   <td><code>--wat</code></td>
-                  <td>
-                    Print only the
-                    <code>.wat</code>
-                    text to stdout (skip binary output).
-                  </td>
+                  <td>Print the module as text and write no files.</td>
+                </tr>
+                <tr>
+                  <td><code>--wit</code></td>
+                  <td>Also write a WIT interface file for the Component Model.</td>
                 </tr>
                 <tr>
                   <td><code>--mode production</code></td>
-                  <td>
-                    Set
-                    <code>process.env.NODE_ENV="production"</code>
-                    at compile time; drops dead branches.
-                  </td>
+                  <td>Set <code>process.env.NODE_ENV</code> to <code>"production"</code> at compile time.</td>
                 </tr>
                 <tr>
                   <td><code>--define K=V</code></td>
-                  <td>Substitute an identifier path with a literal before parsing.</td>
+                  <td>Replace an identifier with a literal before compiling.</td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <p>A worked example:</p>
-          <pre><code>js2wasm add.ts -o dist/ -O3 --wit</code></pre>
-          <p>
-            This writes optimized
-            <code>dist/add.wasm</code>
-            ,
-            <code>dist/add.wat</code>
-            ,
-            <code>dist/add.d.ts</code>
-            ,
-            <code>dist/add.imports.js</code>
-            , and
-            <code>dist/add.wit</code>
-            . For the complete reference, see the
-            <a href="https://github.com/loopdive/js2wasm/blob/main/docs/cli.md">CLI documentation</a>
-            .
-          </p>
+          <p>The <a href="https://github.com/loopdive/js2/blob/main/docs/cli.md">CLI reference</a> has all of them.</p>
         </section>
 
         <section>
-          <h2 id="next">
-            <span class="step">6</span>
-            Where to next
-          </h2>
+          <h2 id="next"><span class="step">8</span>Where to next</h2>
           <ul>
+            <li>The <a href="../playground/">playground</a> compiles in the browser and has examples to start from.</li>
             <li>
-              The
-              <a href="../playground/">playground</a>
-              compiles TypeScript to WasmGC live in the browser, with runnable examples for async/await, classes, and
-              algorithms.
+              The <a href="../#goals">compatibility reports</a> show which language features and npm packages work
+              today.
             </li>
             <li>
-              The
-              <a href="../#faq">FAQ</a>
-              covers the project's stance on TypeScript types, runtime fallbacks, and Test262 conformance.
-            </li>
-            <li>
-              The
-              <a href="https://github.com/loopdive/js2wasm">source on GitHub</a>
-              includes the full CLI reference, methodology notes, and architecture decision records.
+              The <a href="https://github.com/loopdive/js2/blob/main/docs/faq.md">FAQ</a> covers TypeScript types,
+              dynamic code and Test262.
             </li>
           </ul>
         </section>
@@ -657,6 +597,8 @@ console.log(instance.exports.add(2, 3)); // 5</code></pre>
           <li><a href="#compile">Compile a module</a></li>
           <li><a href="#node">Run in Node.js</a></li>
           <li><a href="#browser">Run in the browser</a></li>
+          <li><a href="#program">Compile a program</a></li>
+          <li><a href="#api">Use the API</a></li>
           <li><a href="#flags">Common CLI flags</a></li>
           <li><a href="#next">Where to next</a></li>
         </ul>
@@ -666,7 +608,7 @@ console.log(instance.exports.add(2, 3)); // 5</code></pre>
     <footer class="doc-footer">
       <span>JS² — JavaScript and TypeScript ahead-of-time compilation for WebAssembly GC.</span>
       <span class="footer-social">
-        <a href="https://github.com/loopdive/js2wasm">GitHub</a>
+        <a href="https://github.com/loopdive/js2">GitHub</a>
         ·
         <a href="https://discord.gg/fZWxnBjzSj">Discord</a>
         ·

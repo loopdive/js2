@@ -70,6 +70,7 @@ describe("#8876 — the same keys on an error or an Error constructor stop", () 
       "a read of an object given an error as its prototype",
       `var o = {}; Object.setPrototypeOf(o, error); var out = typeof get(o, STACK);`,
     ],
+    ["a read of a proxy of an error", `var out = typeof get(new Proxy(error, {}), STACK);`],
     ["a write to an error", `put(error, STACK, 5); var out = "";`],
     [
       "a write to an object that inherits from an error, whose setter V8 calls",

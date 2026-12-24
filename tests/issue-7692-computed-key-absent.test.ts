@@ -24,6 +24,7 @@ import {
   unheldKeysOf,
   type NativeRealmDescription,
 } from "../src/ir/program/native-realm-requirements.js";
+import { V8_ERROR_KEYS } from "../src/ir/program/builtin-prototype-keys.js";
 import {
   familyObjects,
   familyProperties,
@@ -153,8 +154,8 @@ ${runTimeKey("k", "map")} put(Object.prototype, k); var out = typeof read([], k)
       "a delete of a member the realm left out of the receiver itself",
       `${runTimeKey("k", "map")} var out = String(delete Array.prototype[k]);`,
     ],
-    // V8's own error keys, which node answers and the realm (the specification) lacks, as a constant key refuses them;
-    // (#8686) `stack` where the source does not spell it, so the realm leaves its accessor out.
+    // V8's own error keys, which node answers and the realm (the specification) lacks: (#8686) `stack` where the source
+    // does not spell it, so the realm leaves its accessor out.
     ["an error's V8 stack", `var e = new Error("m"); ${runTimeKey("k", "stack")} var out = typeof e[k];`],
     [
       "the Error constructor's V8 statics",
@@ -241,10 +242,6 @@ function seededKeys(description: NativeRealmDescription): ReadonlyMap<string, Re
   return seeded;
 }
 
-/** The keys V8 gives the Error constructor, which its catalog row lacks. */
-const engineKeys = (id: string): readonly string[] =>
-  id === "%Error%" ? ["captureStackTrace", "stackTraceLimit", "prepareStackTrace"] : [];
-
 describe("#7692 — the unheld keys are exactly the catalog keys the kernel does not seed", () => {
   it.each([
     ["the bootstrap alone", realm([], false)],
@@ -287,6 +284,8 @@ describe("#7692 — the unheld keys are exactly the catalog keys the kernel does
     const left = new Map(unheld.objects.map(({ object, keys }) => [object, keys]));
     const seeded = seededKeys(description);
     const values = heldValueIds(description);
+    // V8's keys of the Error constructor (#8827), which its row does not list.
+    const engines = (id: string): readonly string[] => (id === "%Error%" ? [...V8_ERROR_KEYS] : []);
     // For each held object: (keys the kernel seeds) and (unheld keys) are disjoint, and together the row's string keys.
     for (const row of heldCatalogRows(description)) {
       if (row.identityOnly || !values.has(row.id)) continue;
@@ -295,15 +294,19 @@ describe("#7692 — the unheld keys are exactly the catalog keys the kernel does
         out.filter((key) => own.has(key)),
         row.id,
       ).toEqual([]);
-      const ofRow = catalogRow(row.id).properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
-      expect(new Set([...own, ...out]), row.id).toEqual(new Set([...ofRow, ...engineKeys(row.id)]));
+      expect(new Set([...own, ...out]), row.id).toEqual(
+        new Set([
+          ...catalogRow(row.id).properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : [])),
+          ...engines(row.id),
+        ]),
+      );
     }
     // The keys that stop an inherited write come first: an accessor's or a read-only data property's.
     for (const { object, keys, blocking } of unheld.objects) {
       const blocks = keys.map((name) => {
-        const property = catalogRow(object).properties.find(({ key }) => key.value === name);
-        if (property === undefined) expect(engineKeys(object)).toContain(name);
-        return property !== undefined && (property.kind === "accessor" || !property.writable);
+        if (engines(object).includes(name)) return false;
+        const property = catalogRow(object).properties.find(({ key }) => key.value === name)!;
+        return property.kind === "accessor" || !property.writable;
       });
       expect(blocks, object).toEqual(keys.map((_key, index) => index < blocking));
     }

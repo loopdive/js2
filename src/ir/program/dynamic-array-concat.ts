@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { arrayLikeReceiver, copyPresent, defineIndex, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
+import { arrayLikeReceiver, copyPresent, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
+import { createIndex } from "./dynamic-index-operations.js";
 import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
 import { indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -57,9 +57,8 @@ export function arrayConcat(b: ObjectStaticBuilders, call: BuiltinCall, result: 
   const build =
     (receiver: IrValueId) =>
     (out: IrValueId): IrInstr[] => {
-      const [zero, limit, descriptor, receiverIsArray, lengthText, lengthKey, end] = Array.from({ length: 7 }, b.fresh);
+      const [zero, limit, receiverIsArray, lengthText, lengthKey, end] = Array.from({ length: 6 }, b.fresh);
       const position = b.slot("concat next index", { kind: "f64" });
-      const define = (index: IrValueId, value: IrValueId) => defineIndex(b, out, index, value, descriptor);
       const append = (item: IrValueId): IrInstr[] => {
         const { instrs, spread } = concatSpreadable(b, instr, item);
         const [start, count, next, overflow] = Array.from({ length: 4 }, b.fresh);
@@ -82,9 +81,9 @@ export function arrayConcat(b: ObjectStaticBuilders, call: BuiltinCall, result: 
           statementIf(
             spread,
             indexLoop(b, "concat source index", zero, count, (index) =>
-              copyPresent(b, item, index, out, { op: "f64.add", by: start }, descriptor),
+              copyPresent(b, item, index, out, { op: "f64.add", by: start }),
             ),
-            define(start, item),
+            [createIndex(out, start, item)],
           ),
           writeSlot(position, next),
         ];
@@ -103,7 +102,6 @@ export function arrayConcat(b: ObjectStaticBuilders, call: BuiltinCall, result: 
       return [
         numberConst(0, zero),
         numberConst(Number.MAX_SAFE_INTEGER, limit),
-        numberConst(FULL_DATA_DESCRIPTOR, descriptor),
         ...isArrayValue(b, instr, receiver, receiverIsArray),
         arraySpeciesCreate(b, instr, receiver, receiverIsArray, zero, out),
         writeSlot(position, zero),

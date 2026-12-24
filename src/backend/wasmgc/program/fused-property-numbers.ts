@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { signedNumberComparison } from "../../../shared/contracts/dynamic-operator-helpers.js";
+import { numberComparisonOf, numberComparisonOperator } from "../../../shared/contracts/number-comparisons.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -15,8 +15,9 @@ function signedComparison(
   compare: NeutralInstr | undefined,
 ): NeutralInstr[] | undefined {
   if (bound?.op !== "f64.const" || !Object.is(bound.value, bound.value | 0) || !compare) return;
-  const op = signedNumberComparison(compare.op);
-  return op && [{ ...bound, op: "i32.const" }, { op }];
+  const comparison = numberComparisonOf(compare.op);
+  if (comparison?.operands !== "f64") return;
+  return [{ ...bound, op: "i32.const" }, { op: numberComparisonOperator(comparison.relation, "int32") }];
 }
 
 /** Share one producer scan across consumers. Each checks its own representation at the use. */
