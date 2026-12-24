@@ -23061,7 +23061,7 @@
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "7354",
-      "nextBoundary": "The checker-and-source predicate whether a Prepared program's objects are plain (#7354 O2): which literals and member writes could change ToPrimitive or a built-in prototype; moves with source-dynamic-contracts.ts under frontend/ts."
+      "nextBoundary": "The syntax questions which reads of `constructor` and the conversion methods hand on what the realm holds (#9147); moves with source-plain-objects.ts, its only user, under frontend/ts."
     },
     {
       "path": "src/ir/objects/source-plain-objects.ts",

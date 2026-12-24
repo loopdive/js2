@@ -92,7 +92,9 @@ import {
 import { SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
 import {
   readsRootMember,
+  takenKey,
   takesConstructorValue,
+  takesConversion,
   wrappersReadFrom,
   type MemberAccess,
   type MemberKey,
@@ -124,7 +126,6 @@ import {
   copiesDataProperties,
   destructuring,
   isAssignmentPatternPart,
-  takenPropertyName,
 } from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { hasSpreadArgument } from "../functions/counted-arguments.js";
@@ -447,19 +448,6 @@ function namesOwnKey(name: MemberKey, declaresMember: ProgramLane["declaresMembe
       (ts.isElementAccessExpression(access) && access.argumentExpression === name)) &&
     (isStoreOnlyTarget(access) || declaresMember?.(name) === true)
   );
-}
-
-/** The spelled key by which `node`, an element of an object pattern, takes a member: `{ at }`, `{ ["at"]: f }`. */
-function takenKey(node: ts.Node): string | undefined {
-  const name = takenPropertyName(node);
-  const key = name && ts.isComputedPropertyName(name) ? name.expression : name;
-  return key && ((ts.isIdentifier(key) && key === name) || ts.isStringLiteralLike(key)) ? key.text : undefined;
-}
-
-/** (#8600) Whether `node` is an element of an object pattern that takes a conversion method off its value. */
-function takesConversion(node: ts.Node): boolean {
-  const key = takenKey(node);
-  return key !== undefined && objectPrototypeConversion(key) !== undefined;
 }
 
 const isNameOrText = (node: ts.Node): node is ts.Identifier | ts.StringLiteralLike =>

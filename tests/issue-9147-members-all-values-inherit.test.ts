@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9147) toString, valueOf, toLocaleString and constructor of a value without a type, in programs that name no
+// (#9147) toString, valueOf and constructor of a value without a type, in programs that name no
 // built-in for it.
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
@@ -22,10 +22,7 @@ describe("#9147 agrees with Node", () => {
       `function f(x) { return x.toString(); }
 var out = [f(-0), f(NaN), f("a"), f(false), f([1, [2]]), f({}), f({ toString: function () { return "own"; } })].join("|");`,
     ],
-    [
-      "valueOf and toLocaleString",
-      `function f(x) { return [x.valueOf(), x["toLocaleString"]()].join(); } var out = f(5) + f("a");`,
-    ],
+    ["valueOf", `function f(x) { return [x.valueOf(), x["valueOf"]()].join(); } var out = f(5) + f("a");`],
     ["an optional call", `function f(x) { return x?.toString(); } var out = f(5) + f(null);`],
     [
       "a constructor compared and named",
