@@ -133,6 +133,14 @@ jobs:
             echo "Warning: baselines repo not available — pages will build with stale/empty baseline."
           fi
 
+      # (#9060) Reading every retained measurement again took 8 of a deploy's 14 minutes.
+      - name: Restore what earlier deploys read from the IR measurements
+        uses: actions/cache@v5
+        with:
+          path: .ir-measurements-known.json
+          key: ir-measurements-${{ hashFiles('scripts/test262-ir-site-measurements.mjs', 'scripts/lib/test262-edition-bucket.mjs') }}-${{ github.run_id }}
+          restore-keys: ir-measurements-${{ hashFiles('scripts/test262-ir-site-measurements.mjs', 'scripts/lib/test262-edition-bucket.mjs') }}-
+
       - name: Fetch separate completed IR standalone measurements
         # (#7616) The newest full-corpus IR run, plus the current edition's
         # figure from the newest merge that landed after it, published beside

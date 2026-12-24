@@ -59,12 +59,13 @@ try { new T(); } catch (e) { log.push(e.constructor.name); }
 var out = log.join();`,
   ],
   [
-    "a frozen object and a Proxy take a private field, without a trap",
+    "a Proxy takes a private field without a trap, and a frozen object keeps and writes its own",
     `var traps = 0, r = [];
 class B { constructor(o) { return o; } }
 class C extends B { #x = 2; static g(o) { return o.#x; } static s(o) { o.#x = 5; return o.#x; } }
-var frozen = Object.freeze({});
+var frozen = {};
 new C(frozen);
+Object.freeze(frozen);
 r.push(C.g(frozen), C.s(frozen));
 var p = new Proxy({}, new Proxy({}, { get() { traps += 1; } }));
 new C(p);

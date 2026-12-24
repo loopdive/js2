@@ -3,7 +3,11 @@ import { isNonReferenceName, isPlainAssignmentTarget } from "../../shared/bindin
 import type { RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { resolvesBelowScript } from "../analysis/ast-scope.js";
-import { isAssignedByPatternOrForOfHead, isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
+import {
+  isAssignedByPatternOrForOfHead,
+  isAssignmentPatternPart,
+  isForInHeadName,
+} from "../bindings/destructuring-pattern-shape.js";
 import { isGlobalConstantVar, moduleInitBindings } from "../modules/module-init-vars.js";
 import { realmOwnsGlobal } from "../program/builtin-prototype-keys.js";
 
@@ -123,7 +127,7 @@ export function earlyGlobalVarReads(
     vars.get(name.text)!.has(name) ||
     isPlainAssignmentTarget(name) ||
     isAssignedByPatternOrForOfHead(name) ||
-    (ts.isForInStatement(name.parent) && name.parent.initializer === name);
+    isForInHeadName(name);
   return (declaration, aborted) => {
     /** The first early read in `nodes`; `stored` holds the names with a value before it, and after it those they store. */
     const visit = (nodes: readonly ts.Node[], stored: Set<string>): ts.Identifier | undefined => {
