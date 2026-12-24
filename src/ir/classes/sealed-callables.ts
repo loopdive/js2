@@ -5,6 +5,7 @@
  * its prototypes, where it was before the first instance and stays.
  */
 import type { ts } from "../../ts-api.js";
+import { bodyReferencesOwnThis } from "../../shared/body-references-own-this.js";
 import { ts as api } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, join, type Known } from "../analysis/object-flow/known.js";
@@ -51,7 +52,7 @@ export function sealedCalls(
     return callables.get(fn);
   };
   const describe = (fn: SealedFunction): SealedCallable | undefined => {
-    const readsThis = contains(fn.body, (node) => node.kind === api.SyntaxKind.ThisKeyword);
+    const readsThis = bodyReferencesOwnThis(fn.body);
     if (readsThis && !receivesObject(fn)) return undefined;
     const { contexts, functions } = known.flow;
     const self = (): Known => join(...contexts.each(fn, () => functions.activation(fn).self));
@@ -106,7 +107,7 @@ function isTypable(fn: ts.Node): fn is SealedFunction {
       ({ name, initializer, dotDotDotToken }) => api.isIdentifier(name) && !initializer && !dotDotDotToken,
     ) &&
     isAtTopLevel(fn) &&
-    !contains(fn.body, looksAtItsCall)
+    !looksAtItsCall(fn.body)
   );
 }
 
@@ -117,12 +118,10 @@ function isAtTopLevel(fn: ts.Node): boolean {
   return true;
 }
 
-const looksAtItsCall = (node: ts.Node): boolean =>
-  api.isMetaProperty(node) || (api.isIdentifier(node) && (node.text === "arguments" || node.text === "eval"));
-
-/** Whether the code itself or an arrow function in it, which shares its `this`, holds such a node. */
-function contains(code: ts.Node, isSuch: (node: ts.Node) => boolean): boolean {
-  if (isSuch(code)) return true;
+/** Whether the code itself or an arrow function in it, which shares what the call passes, asks for more than `this`. */
+function looksAtItsCall(code: ts.Node): boolean {
+  if (api.isMetaProperty(code)) return true;
+  if (api.isIdentifier(code)) return code.text === "arguments" || code.text === "eval";
   const isApart = api.isFunctionLike(code) && !api.isArrowFunction(code);
-  return !isApart && api.forEachChild(code, (child) => contains(child, isSuch)) === true;
+  return !isApart && api.forEachChild(code, looksAtItsCall) === true;
 }

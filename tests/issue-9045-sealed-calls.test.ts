@@ -4,7 +4,7 @@
  * runs with such calls, without them, and in the JS engine; the three answers are the same.
  */
 import { describe, expect, it } from "vitest";
-import { binaryOf, checkCalls as check } from "./helpers/sealed-programs.js";
+import { binaryOf, checkCalls as check, run } from "./helpers/sealed-programs.js";
 
 const POINT = `
 function P(x, y) { this.x = x; this.y = y; this.next = null; }
@@ -220,12 +220,59 @@ describe("#9045 direct calls on instances of sealed constructors", { timeout: 12
     await check(
       `var g = 1; function self() { return this; } ${POINT}
       function test() { var p = new P(1, 2); self().g = 5; return [g, p.sum(), self().out === undefined].join(); }`,
-      ["p.sum"],
+      [], // `P` is a property of that object too
     );
     await check(
       `var g = 1; function plain() { return this.g; } ${POINT} P.prototype.via = function () { return plain(); };
       function test() { var p = new P(1, 2); g = 6; return p.via(); }`,
       ["p.via"],
+    );
+  });
+
+  it("knows what a store through the global object puts into a var or a function of a script", async () => {
+    const stores = {
+      "by name": `globalThis.g = "q";`,
+      "by the this of a function": `(function () { this.g = "q"; })();`,
+      "by an arrow's this": `arrow();`,
+      "by a computed key": `globalThis[key] = "q";`,
+      "in a helper": `store(globalThis, "q");`,
+      "with defineProperty": `Object.defineProperty(globalThis, "g", { value: "q" });`,
+      "in an instance": `globalThis.held.x = "q"; g = held.x;`,
+    };
+    for (const [how, code] of Object.entries(stores))
+      expect(
+        (
+          await run(`function P(x) { this.x = x; } P.prototype.get = function () { return this.x; };
+        var g = 1, key = "g", held = new P(1), arrow = () => { this.g = "q"; };
+        function store(object, value) { object.g = value; }
+        function test() { ${code} return g + new P(g).x + new P(g).get(); }`)
+        ).answer,
+        how,
+      ).toBe("qqq");
+  });
+
+  it("knows that the host can store in an exported variable", async () => {
+    const reader = `function P(x) { this.x = x; } P.prototype.half = function () { return this.x / 2; };
+      export function read(): number { return J + new P(J).half(); }`;
+    for (const code of ["export var J = 4;", "export let J = 4;", "var K = 4; export { K as J };"]) {
+      const source = `${code} ${code.includes("K") ? reader.replaceAll("J", "K") : reader} function test() {}`;
+      const { exports } = (await WebAssembly.instantiate((await binaryOf(source, "real")) as BufferSource, {}))
+        .instance;
+      const { J, read } = exports as { J: WebAssembly.Global; read(): number };
+      expect(read()).toBe(6);
+      J.value = 2 ** 40 + 0.5;
+      expect(read()).toBe((2 ** 40 + 0.5) * 1.5);
+    }
+  });
+
+  it("takes a string that the method or a closure in it reassigns", async () => {
+    await check(
+      `function C(s) { this.s = s; }
+      C.prototype.own = function (p) { var before = p; p = this.s; return before + p; };
+      C.prototype.inner = function (p) { [1].forEach(function () { p = "z"; }); return p + this.s; };
+      C.prototype.both = function (p) { [1].forEach(function () { p += "z"; }); p += this.s; return p; };
+      function test() { var c = new C("q"); return [c.own("a"), c.inner("b"), c.both("c")].join(); }`,
+      ["c.own", "c.inner", "c.both"],
     );
   });
 

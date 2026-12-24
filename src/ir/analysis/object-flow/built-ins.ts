@@ -57,7 +57,7 @@ const NOTHING_OF_ITS_OWN = /^(Object|Number|Boolean|BigInt|Symbol)\.prototype$/;
 /** Constructors that a call without `new` runs too, or runs alike. */
 const CALLED_AS_NEW = /^(?<global>Array|Object|RegExp|\w*Error)$/;
 
-const GLOBAL_OBJECT: ReadonlySet<string> = new Set(["globalThis", "global", "window", "self"]);
+export const GLOBAL_OBJECT: ReadonlySet<string> = new Set(["globalThis", "global", "window", "self"]);
 
 /** What the iterator of a generator function has besides that of an array. */
 interface Generator {

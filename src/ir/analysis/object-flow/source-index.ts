@@ -13,11 +13,7 @@ import {
   isTypePosition,
   isStoreTarget,
 } from "../../../shared/binding-writes.js";
-import {
-  sourceMayWriteBindingUnseen,
-  sourceMayWriteGlobalObject,
-  sourceRunsDynamicCode,
-} from "../../../shared/intrinsic-prototype-writes.js";
+import { sourceRunsDynamicCode } from "../../../shared/intrinsic-prototype-writes.js";
 import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
@@ -35,9 +31,9 @@ export const isFunction = (node: ts.Node | undefined): node is FunctionNode =>
   node !== undefined && api.isFunctionLike(node) && "body" in node && node.body !== undefined;
 
 /** The function or file that `node`, a parameter, a `var` or a function declaration, binds its name in. */
-function varScopeOf(node: ts.Node): ts.Node | null {
+function varScopeOf(node: ts.Node, isScript: boolean): ts.Node | null {
   if (api.isFunctionDeclaration(node))
-    return isBlockFunction(node) && isStrictContext(node) ? node.parent : enclosingVarScope(node);
+    return isBlockFunction(node) && isStrictContext(node, !isScript) ? node.parent : enclosingVarScope(node);
   if (!isBinding(node) || !api.isIdentifier(node.name)) return null;
   const root = api.isBindingElement(node) ? api.walkUpBindingElementsAndPatterns(node) : node;
   if (api.isParameter(root)) return root.parent;
@@ -51,17 +47,17 @@ const isBlockFunction = (fn: ts.FunctionDeclaration): boolean => annexBDeclaring
  * Whether declarations of one name in one function are one binding at run time but not one symbol of the checker: a
  * function next to anything else, or two parameters. In sloppy code the function of a block is such a pair by itself.
  */
-function isAmbiguous(declarations: readonly ts.Declaration[], inferModuleStrict: boolean): boolean {
+function isAmbiguous(declarations: readonly ts.Declaration[], isScript: boolean): boolean {
   const functions = declarations.filter(api.isFunctionDeclaration);
   return (
     (functions.length > 0 && declarations.length > 1) ||
     declarations.filter(api.isParameter).length > 1 ||
-    functions.some((fn) => isBlockFunction(fn) && !isStrictContext(fn, inferModuleStrict))
+    functions.some((fn) => isBlockFunction(fn) && !isStrictContext(fn, !isScript))
   );
 }
 
 /** Every declaration and store of a file. */
-function collect(source: ts.SourceFile, checker: ts.TypeChecker, inferModuleStrict: boolean) {
+function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean) {
   const stores = new Map<ts.Symbol, IdentifierWrite[]>();
   /** The functions whose parameters may change through `arguments`. */
   const aliased = new Set<ts.Node>();
@@ -83,7 +79,7 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, inferModuleStri
     if (api.isPropertyAccessExpression(node)) members.add(node.name.text);
     if (api.isStringLiteralLike(node)) members.add(node.text);
     if (api.isExportSpecifier(node) || api.isExportAssignment(node) || isExported(node)) hasExports = true;
-    const scope = varScopeOf(node);
+    const scope = varScopeOf(node, isScript);
     const name = scope && (node as ts.FunctionDeclaration | Binding).name?.getText();
     if (scope && name) {
       if (!shared.has(scope)) shared.set(scope, new Map());
@@ -93,7 +89,7 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, inferModuleStri
       api.isIdentifier(node) &&
       node.text === "arguments" &&
       own &&
-      !isStrictContext(own, inferModuleStrict) &&
+      !isStrictContext(own, !isScript) &&
       !isTypePosition(node) &&
       mayWriteArguments(node)
     )
@@ -107,7 +103,7 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, inferModuleStri
   };
   visit(source, undefined);
   const declared = [...shared.values()].flatMap((names) => [...names.values()]);
-  const ambiguous = new Set(declared.filter((each) => isAmbiguous(each, inferModuleStrict)).flat());
+  const ambiguous = new Set(declared.filter((each) => isAmbiguous(each, isScript)).flat());
   return { nodes, declarations, stores, members, ambiguous, aliased, hasExports };
 }
 
@@ -141,9 +137,8 @@ export const importsFiles = ({ statements }: ts.SourceFile): boolean =>
     (each) => api.isImportDeclaration(each) || (api.isExportDeclaration(each) && each.moduleSpecifier !== undefined),
   );
 
-export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, inferModuleStrict: boolean) {
-  const { ambiguous, ...index } = collect(source, checker, inferModuleStrict);
-  const isScript = !api.isExternalModule(source);
+export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean) {
+  const { ambiguous, ...index } = collect(source, checker, isScript);
   /** Code can reach a name, or run a function, that the file does not spell out there. */
   const isDynamic =
     hasDynamicScope(source) || (isScript && sourceRunsDynamicCode(source)) || index.members.has("caller");
@@ -154,14 +149,12 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, infe
     const reason = "name that code the file does not spell out can reach";
     if (hasDynamicScope(source)) return reason;
     if (!isScript || api.findAncestor(declaration.parent, api.isFunctionLike)) return undefined;
-    if (sourceRunsDynamicCode(source)) return reason;
-    // A `var` or a function of a script is also a property of the global object.
-    const name = varScopeOf(declaration) === source && (declaration as ts.NamedDeclaration).name?.getText();
-    if (!name) return undefined;
-    const isReached =
-      sourceMayWriteGlobalObject(source) || sourceMayWriteBindingUnseen(source, name, { memberWritesOnly: true });
-    return isReached ? reason : undefined;
+    return sourceRunsDynamicCode(source) ? reason : undefined;
   };
+
+  /** (#9045) Whether it is a `var` or a function at the top of a script, which the global object has as a property. */
+  const isGlobalProperty = (declaration: ts.Declaration): boolean =>
+    isScript && varScopeOf(declaration, isScript) === source;
 
   /** A `var` that code may read before its first store. */
   const startsUndefined = (declaration: ts.VariableDeclaration): boolean => {
@@ -178,15 +171,8 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, infe
   /** Other code gets it once the file has run; a file that imports others may be in a cycle with them. */
   const isOnlyExported = (declaration: ts.Declaration): boolean => isExported(declaration) && !importsFiles(source);
 
-  /** Whether code outside the file, or code that does not spell the name, may take its value. */
-  const isReachedOutside = (declaration: ts.Declaration): boolean =>
-    isExported(declaration) ||
-    (isScript &&
-      varScopeOf(declaration) === source &&
-      index.members.has((declaration as ts.NamedDeclaration).name!.getText()));
-
   const isAtTop = (declaration: ts.Declaration): boolean =>
-    varScopeOf(declaration) === source || !api.findAncestor(declaration.parent, isScope);
+    varScopeOf(declaration, isScript) === source || !api.findAncestor(declaration.parent, isScope);
 
-  return { ...index, isAtTop, isDynamic, hiddenName, startsUndefined, isReachedOutside, isOnlyExported };
+  return { ...index, isAtTop, isGlobalProperty, isDynamic, hiddenName, startsUndefined, isExported, isOnlyExported };
 }

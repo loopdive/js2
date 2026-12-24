@@ -79,13 +79,13 @@ export class ProgramFlow implements Machine {
     /** What the walked code gave an expression. */
     readonly valueAt: (node: ts.Expression) => Known,
     keysAt: BuiltIns["keysAt"],
-    private readonly inferModuleStrict: boolean,
+    private readonly isScript: boolean,
   ) {
     this.outside = new Outside(this, source);
     this.builtIns = new BuiltIns(this, source, keysAt);
   }
 
-  isStrict = (code: ts.Node): boolean => isStrictContext(code, this.inferModuleStrict);
+  isStrict = (code: ts.Node): boolean => isStrictContext(code, !this.isScript);
 
   cell = (): Cell => new Cell(this.growth);
 
