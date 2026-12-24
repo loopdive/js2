@@ -76,6 +76,26 @@ describe("#9075 Function", () => {
   });
 });
 
+describe("#9075 what the rewrite must not change", () => {
+  agree({
+    "a host object of the program's own": `
+      var $262 = { evalScript: function (s) { return "own " + s; } }; print($262.evalScript("1 + 1"));`,
+    "the receiver a with gives": `
+      var e = eval; var o = { e: function () { return this === o; } }; var r; with (o) { r = e("1"); } print(String(r));`,
+    "a delete that strict code refuses": `
+      "use strict"; var o = Object.freeze([1]); print(String((0, eval)("delete o[0]")));`,
+    "a guess that is wrong": `
+      var s = "var y = 1"; var y = 7; function f() { eval(s); return y; } s = 5; print(String(f()));`,
+    "a yield among the arguments": `
+      var e = eval; function* g(e) { print(e(yield 1)); }
+      var i = g(function (v) { return "own " + v; }); i.next(); i.next(5);`,
+    "a function made for a new": `
+      print([new new Function("this.a = 1")().a, new new Function("this.a = 1; zz = 2")().a].join());`,
+    "a text with a lone surrogate": `
+      print(String(Function("zq = 1; return '\ud800'")().length));`,
+  });
+});
+
 describe("#9075 names of the global object", () => {
   agree({
     "a store replaces the built-in": `

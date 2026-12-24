@@ -2,10 +2,12 @@
 import { sourceFailsCompileGates } from "../compiler.js";
 import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
-import { type InlineEvalFacts, inlinedEvalEdits } from "../ir/eval/inline-eval-text.js";
+import { nameBoundBelow } from "../ir/analysis/ast-scope.js";
+import type { InlineEvalFacts } from "../ir/eval/eval-rewrite.js";
+import { inlinedEvalEdits } from "../ir/eval/inline-eval-text.js";
 import { literalDynamicCodeTexts } from "../ir/eval/literal-dynamic-code.js";
 import { mayWriteGlobalKey, pristineBuiltinGlobal } from "../ir/realm/builtin-global-binding.js";
-import { sourceMayWriteGlobalObject } from "../shared/intrinsic-prototype-writes.js";
+import { sourceMayWriteGlobalObject, sourceWritesMemberNamed } from "../shared/intrinsic-prototype-writes.js";
 import { ownSources } from "../ir/realm-library/program-parts.js";
 import { applyEdits, markWrittenOver, type WrittenOver } from "../shared/written-over-source.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
@@ -28,12 +30,24 @@ const holdsGlobalObject = (source: ts.SourceFile): boolean =>
       sourceMayWriteGlobalObject(ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)),
   );
 
-/** `$262.evalScript(…)`: the harness gives a test this object, whose method has the host run a Script. */
+/** `$262.evalScript(…)` of the object that the harness gives a test, whose method has the host run a Script. */
 const runsScript = ({ expression }: ts.CallExpression): boolean =>
   ts.isPropertyAccessExpression(expression) &&
   expression.name.text === "evalScript" &&
   ts.isIdentifier(expression.expression) &&
-  expression.expression.text === "$262";
+  expression.expression.text === "$262" &&
+  !nameBoundBelow(expression, "$262", expression.getSourceFile()) &&
+  declaresHarnessObject(expression.getSourceFile());
+
+/** Whether `$262` is the harness's own (`scripts/test262-fyi-runtime.js`): a test may declare or change one itself. */
+function declaresHarnessObject(file: ts.SourceFile): boolean {
+  if (sourceWritesMemberNamed(file, "evalScript")) return false;
+  const [declared, ...others] = file.statements
+    .filter(ts.isVariableStatement)
+    .flatMap(({ declarationList }) => declarationList.declarations)
+    .filter(({ name }) => ts.isIdentifier(name) && name.text === "$262");
+  return others.length === 0 && declared?.initializer?.getText().includes("__js2wasm_global_script_eval") === true;
+}
 
 /** What an analysis says that the rewrite of its evals needs. */
 const factsOf = ({ checker, sourceFiles }: MultiTypedAST): Omit<InlineEvalFacts, "mayReplaceEval"> => ({

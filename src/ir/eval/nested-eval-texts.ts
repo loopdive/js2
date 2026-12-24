@@ -9,12 +9,17 @@ import { completionEdits } from "./eval-completion.js";
 import { callReplacement, guardedEvalCall } from "./guarded-eval-call.js";
 import { evalTextSite, isValidEvalSite, literalEvalSite } from "./literal-eval-site.js";
 
-/** `text` with those evals written, each a call that asks what `eval` holds where code `mayReplaceEval`. */
-export function withOwnEvals(text: string, mayReplaceEval: boolean): string {
+/**
+ * `text` with those evals written, each a call that asks what `eval` holds where code `mayReplaceEval`. Those in a
+ * function stay, for its `toString` would show them, except in the one declaration of a text that `isFunction`: that
+ * one answers the text it had (`textMark`).
+ */
+export function withOwnEvals(text: string, mayReplaceEval: boolean, isFunction: boolean): string {
   if (!text.includes("eval")) return text;
   const file = ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const edits: TextEdit[] = [];
   const visit = (node: ts.Node): void => {
+    if (ts.isFunctionLike(node) && !(isFunction && node === file.statements[0])) return;
     const inlined = ts.isCallExpression(node) ? ownText(node, mayReplaceEval) : undefined;
     if (inlined === undefined) {
       ts.forEachChild(node, visit);
@@ -29,7 +34,9 @@ export function withOwnEvals(text: string, mayReplaceEval: boolean): string {
 
 function ownText(call: ts.CallExpression, mayReplaceEval: boolean): string | undefined {
   const literal = literalEvalSite(call);
-  const site = literal?.direct ? evalTextSite(call, true, withOwnEvals(literal.text, mayReplaceEval)) : undefined;
+  const site = literal?.direct
+    ? evalTextSite(call, true, withOwnEvals(literal.text, mayReplaceEval, false))
+    : undefined;
   if (!site || !isValidEvalSite(site)) return undefined;
   const { varNames, blockFunctionNames } = site.names;
   if (!site.script.evalIsStrict && varNames.size + blockFunctionNames.size > 0) return undefined;

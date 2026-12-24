@@ -32,11 +32,18 @@ export function namesHoldingEval(file: ts.SourceFile): ReadonlySet<string> {
 }
 
 /** Whether the callee may be the global `eval` as a value: one of the names `holders`, or `(1, eval)`. */
-export function mayCallHeldEval({ expression, questionDotToken }: ts.CallExpression, holders: ReadonlySet<string>) {
-  if (questionDotToken) return false;
-  const callee = stripParens(expression);
-  if (ts.isIdentifier(callee)) return holders.has(callee.text);
+export function mayCallHeldEval(call: ts.CallExpression, holders: ReadonlySet<string>): boolean {
+  if (call.questionDotToken) return false;
+  const callee = stripParens(call.expression);
+  // A `with` may give the callee a receiver.
+  if (ts.isIdentifier(callee)) return holders.has(callee.text) && !ts.findAncestor(call, ts.isWithStatement);
   return ts.isBinaryExpression(callee) && isCommaExpression(callee) && isEvalName(callee.right);
+}
+
+/** Whether `expression` names the realm's `Function`. */
+export function isBuiltInFunction(expression: ts.Expression, isBuiltin: (name: ts.Identifier) => boolean): boolean {
+  const node = stripParens(expression);
+  return ts.isIdentifier(node) && node.text === "Function" && isBuiltin(node);
 }
 
 /**
@@ -51,8 +58,7 @@ export function functionThroughCall(
   const method = call.questionDotToken ? undefined : stripParens(call.expression);
   if (!method || !ts.isPropertyAccessExpression(method) || method.questionDotToken || method.name.text !== "call")
     return undefined;
-  const builtin = stripParens(method.expression);
-  if (!ts.isIdentifier(builtin) || builtin.text !== "Function" || !isBuiltin(builtin)) return undefined;
+  if (!isBuiltInFunction(method.expression, isBuiltin)) return undefined;
   const [receiver, ...passed] = call.arguments;
   const texts = constantTexts(passed);
   if (!receiver || !texts) return undefined;

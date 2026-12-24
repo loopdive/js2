@@ -23,6 +23,12 @@ export const hasOtherMeaningInCaller = (node: ts.Node): boolean =>
     !ts.findAncestor(node, ts.isFunctionLike)) ||
   ts.forEachChild(node, hasOtherMeaningInCaller) === true;
 
+/** Whether code of `node` suspends the function around it, which it cannot do from a function in between. */
+export const suspendsCaller = (node: ts.Node): boolean =>
+  ts.isYieldExpression(node) ||
+  ts.isAwaitExpression(node) ||
+  (!ts.isFunctionLike(node) && ts.forEachChild(node, suspendsCaller) === true);
+
 /** The body of the function whose variable environment holds the call; undefined at script level. */
 export const callerBody = (call: ts.Node): ts.Node | undefined => ts.findAncestor(call, opensVarScope)?.body;
 

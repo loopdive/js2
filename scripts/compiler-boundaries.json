@@ -2367,6 +2367,14 @@
       "nextBoundary": "Move the Function calls with computed arguments to the frontend with literal eval admission."
     },
     {
+      "path": "src/ir/eval/eval-rewrite.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9075",
+      "nextBoundary": "Move the state of the eval rewrite to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/eval-value-calls.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2375,12 +2383,36 @@
       "nextBoundary": "Move the recognition of eval held in a variable to the frontend with literal eval admission."
     },
     {
+      "path": "src/ir/eval/function-at-script-start.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9075",
+      "nextBoundary": "Move the functions made of constant texts to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/further-script.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9075",
+      "nextBoundary": "Move the scripts the test host runs to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/guessed-texts.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "9075",
       "nextBoundary": "Move the guesses at computed texts to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/ir/eval/inlined-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9075",
+      "nextBoundary": "Move the run of a text in place of its call to the frontend with literal eval admission."
     },
     {
       "path": "src/ir/eval/nested-eval-texts.ts",

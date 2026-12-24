@@ -6,18 +6,24 @@ import { ts } from "../../ts-api.js";
 import { type EvalTextSite, strictEvalScript } from "./literal-eval-site.js";
 
 /**
- * Nothing in the text differs between the modes: it is valid strict code, makes no function, stores into no property,
- * which strict code may refuse with an error, and into no name that may be unbound.
+ * Nothing in the text differs between the modes: it is valid strict code, makes no function, stores into and deletes no
+ * property, which strict code may refuse with an error, and stores into no name that may be unbound, or read-only since
+ * the program `observesGlobalObject`.
  */
-export function meansTheSameStrict(call: ts.CallExpression, site: EvalTextSite): boolean {
+export function meansTheSameStrict(
+  call: ts.CallExpression,
+  site: EvalTextSite,
+  observesGlobalObject: boolean,
+): boolean {
   const strict = strictEvalScript(call, site);
   if (!strict) return false;
   const bound = new Set([...site.names.varNames, ...scriptGlobalDeclarations(call.getSourceFile()).names]);
   const differs = (node: ts.Node): boolean =>
     ts.isFunctionLike(node) ||
     ts.isClassLike(node) ||
+    ts.isDeleteExpression(node) ||
     ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && isStoreTarget(node)) ||
-    identifierWritesOf(node).some(({ target }) => !bound.has(target.text)) ||
+    identifierWritesOf(node).some(({ target }) => observesGlobalObject || !bound.has(target.text)) ||
     ts.forEachChild(node, differs) === true;
   return !differs(strict.sourceFile);
 }

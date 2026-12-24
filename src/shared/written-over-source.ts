@@ -39,7 +39,8 @@ const NAME_MARK = "__js2wasm_name:";
 const NAME_MARKS = new RegExp(`/\\*${NAME_MARK}([^*]+)\\*/`, "g");
 
 /** A comment after the keyword of a function that an edit brought in: the text it is to answer. */
-export const textMark = (text: string): string => `/*${TEXT_MARK}${encodeURIComponent(text).replaceAll("*", "%2A")}*/`;
+export const textMark = (text: string): string =>
+  `/*${TEXT_MARK}${text.replace(/[^\w ]/g, (unit) => `%${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)}*/`;
 const TEXT_MARK = "__js2wasm_text:";
 const MARKED_TEXT = new RegExp(`^function /\\*${TEXT_MARK}([^*]*)\\*/`);
 
@@ -62,8 +63,11 @@ export function suppliedNodeText(node: ts.Node): string {
   if (start !== undefined && end !== undefined) return made.source.slice(start, end);
   const text = node.getText();
   const marked = MARKED_TEXT.exec(text)?.[1];
-  return marked === undefined ? text.replace(NAME_MARKS, "$1") : decodeURIComponent(marked);
+  return marked === undefined ? text.replace(NAME_MARKS, "$1") : unmarked(marked);
 }
+
+const unmarked = (marked: string): string =>
+  marked.replace(/%(.{4})/g, (_, unit: string) => String.fromCharCode(Number.parseInt(unit, 16)));
 
 /** The place in the source that `at` in the written text had; undefined inside an edit's text. */
 function placeBefore(edits: readonly TextEdit[], at: number): number | undefined {
