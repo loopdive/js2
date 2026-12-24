@@ -78,7 +78,6 @@ export function dynamicBuiltinFunction(b: FunctionMethodBuilders, instr: Call, k
 /** The legalized body `__ir_realm_builtin_call(callee, this, args)`, into the call's result. */
 export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrInstr[] {
   const { call, reads } = callerCall(b, instr);
-  const { callee, receiver, argumentVector: vector } = call;
   const methods = functionMethodRungs(b.program);
   const shared =
     (rung: BuiltinRung): Arm =>
@@ -99,22 +98,14 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
     )(r),
   ];
   // The callees that read the whole vector: (#8602) a proxy, whose [[Call]] this is, and String's statics.
-  const variadic = [
-    ...(b.admitted.includes("proxy") ? [() => proxyTest(b, instr, callee, receiver, vector)] : []),
-    ...stringStaticTests(b, instr, callee, vector),
-  ];
+  const variadic = [...(b.admitted.includes("proxy") ? [() => proxyTest(b, call)] : []), ...stringStaticTests(b, call)];
   return builtinMethodChain(b, variadic, fixed, CARRIER)(instr.result!);
 }
 
-/** Whether `callee` is a proxy, answering its [[Call]]. */
-function proxyTest(
-  b: FunctionMethodBuilders,
-  instr: Call,
-  callee: IrValueId,
-  receiver: IrValueId,
-  vector: IrValueId,
-): BuiltinMethodTest {
+/** Whether the callee is a proxy, answering its [[Call]]. */
+function proxyTest(b: FunctionMethodBuilders, call: CallerCall): BuiltinMethodTest {
+  const { instr, callee, receiver, argumentVector } = call;
   const cond = b.fresh();
   const instrs = b.kindTest(instr, "proxy", callee, cond, BOOLEAN);
-  return { instrs, cond, answer: proxyCall(b, instr, callee, receiver, vector) };
+  return { instrs, cond, answer: proxyCall(b, instr, callee, receiver, argumentVector) };
 }
