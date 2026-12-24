@@ -30,7 +30,14 @@ import { getNamedOf } from "./dynamic-object-operations.js";
 import { attempt, callbackCall, namedKey, operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, holdsIteratorPrototype, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { SHARED_ITERATOR_STEP, type SharedIteratorStep } from "./dynamic-shared-iterator-steps.js";
+import {
+  holdsFamily,
+  holdsIteratorPrototype,
+  sharesConverting,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
+import { sharedCall } from "./shared-function-family.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** An Iterator Record (§7.4.1): the iterator and the `next` method GetIterator read once. */
@@ -115,6 +122,14 @@ export function protocolCall(
   return builtinMethodChain(b, tests, call, CARRIER)(result);
 }
 
+/** (#9023) Whether the iterations of a program share its protocol's `name`: it is short without a built-in in place. */
+const sharesMethod = (b: ObjectStaticBuilders, name: ProtocolMethod): boolean =>
+  sharesConverting(b.program) && inPlaceMethods(b, name).length > 0;
+
+/** The call of the shared function `step` (`dynamic-shared-iterator-steps.ts`) on `args`, into `result`. */
+const stepCall = (instr: IrInstr, step: SharedIteratorStep, args: readonly IrValueId[], result: IrValueId): IrInstr =>
+  sharedCall(instr, SHARED_ITERATOR_STEP.helperOf(step), args, result, CARRIER);
+
 /** `value` into `result` where it is an Object, else the TypeError `message`. */
 export function requireObject(
   b: ObjectStaticBuilders,
@@ -184,7 +199,19 @@ export type CloseCompletion = "normal" | "throw";
  * `null`. Of a throw completion, what either throws gives way to the original error, as does a non-Object answer; of
  * a normal one, both throw, and so does a non-Object answer.
  */
-export function closeIterator(
+export const closeIterator = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  iterator: IrValueId,
+  completion: CloseCompletion,
+): IrInstr[] =>
+  sharesMethod(b, "return")
+    ? [stepCall(instr, `close_${completion}`, [iterator], b.fresh())]
+    : closeSteps(b, instr, what, iterator, completion);
+
+/** The steps of {@link closeIterator}. */
+function closeSteps(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   what: string,
@@ -256,23 +283,57 @@ export function closingDefaultIterator(
   return close ? [closingOnThrow(b, what, close, steps)] : steps;
 }
 
+/** IteratorNext (§7.4.8) of `record`: Call of `next`, whose answer must be an Object, into `result`. */
+function nextSteps(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  { iterator, next }: IteratorRecord,
+  result: IrValueId,
+): IrInstr[] {
+  const called = b.fresh();
+  return [
+    ...protocolCall(b, instr, what, "next", next, iterator, [], called),
+    ...requireObject(b, instr, called, "Iterator result is not an object", result),
+  ];
+}
+
+type StepAlgorithm = (b: ObjectStaticBuilders, call: Extract<IrInstr, { kind: "call" }>) => IrInstr[];
+const SHARED = "iteration";
+const sharedClose =
+  (completion: CloseCompletion): StepAlgorithm =>
+  (b, call) => [
+    ...closeSteps(b, call, SHARED, call.args[0]!, completion),
+    b.intrinsic(call, "js.value.undefined", [], call.result!),
+  ];
+const STEP_ALGORITHMS: Readonly<Record<SharedIteratorStep, StepAlgorithm>> = {
+  next: (b, call) => nextSteps(b, call, SHARED, { iterator: call.args[0]!, next: call.args[1]! }, call.result!),
+  close_normal: sharedClose("normal"),
+  close_throw: sharedClose("throw"),
+};
+/** (#9023) The bodies of the functions a program's iterations share, by helper symbol. */
+export const ITERATOR_STEP_ALGORITHMS = SHARED_ITERATOR_STEP.members.map(
+  (step) => [SHARED_ITERATOR_STEP.helperOf(step), STEP_ALGORITHMS[step]] as const,
+);
+
 /**
- * IteratorNext, then IteratorComplete (§7.4.8, §7.4.9) of `record`: `next` is called, and its answer, which must be an
- * Object, is `answer`; `proceed` holds where ToBoolean of its `done` does not.
+ * {@link nextSteps}, then IteratorComplete (§7.4.9) of `record`: the result object is `answer`, and `proceed` holds where ToBoolean of
+ * its `done` does not.
  */
 export function iteratorStep(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   what: string,
-  { iterator, next }: IteratorRecord,
+  record: IteratorRecord,
   answer: IrValueId,
   proceed: IrValueId,
 ): IrInstr[] {
-  const [called, done, truthy] = [b.fresh(), b.fresh(), b.fresh()];
+  const [done, truthy] = [b.fresh(), b.fresh()];
   const readDone = getNamedOf(b, answer, "done", done);
   return [
-    ...protocolCall(b, instr, what, "next", next, iterator, [], called),
-    ...requireObject(b, instr, called, "Iterator result is not an object", answer),
+    ...(sharesMethod(b, "next")
+      ? [stepCall(instr, "next", [record.iterator, record.next], answer)]
+      : nextSteps(b, instr, what, record, answer)),
     ...readDone.instrs,
     readDone.get,
     b.intrinsic(instr, "js.value.to_boolean", [done], truthy),
