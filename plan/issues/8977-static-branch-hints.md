@@ -138,10 +138,13 @@ WasmGC from 74.9 % to 99.7 %.
 
 **Size and compile time for Acorn, O4**
 
-| | Hints | Functions | Module before | Section | Time to add |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| WasmGC | 11,366 | 1,080 | 1,828,730 bytes | 47,458 bytes (2.6 %) | 74 ms |
-| Linear | 24,004 | 1,373 | 2,696,337 bytes | 100,650 bytes (3.7 %) | 71 ms |
+| | Hints | Functions | Module before | Section | With gzip | Time to add |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| WasmGC | 11,366 | 1,080 | 1,828,730 bytes | 47,458 bytes (2.6 %) | 6.2 % | 74 ms |
+| Linear | 24,004 | 1,373 | 2,696,337 bytes | 100,650 bytes (3.7 %) | 11.0 % | 71 ms |
+
+The offsets compress badly. The seven programs of `benchmarks/results/loadtime`
+grow by 7.3 to 7.7 % with gzip. The benchmark gate allows 12 %.
 
 **Tools that read optimized modules**
 
@@ -155,5 +158,9 @@ WasmGC from 74.9 % to 99.7 %.
 - A wrong guess costs time. A program whose hot path is the arm with the call
   can get slower. A trained profile is still far better.
 - A trained profile that covers only part of a module gets no static hints for
-  the rest.
+  the rest. One that does not fit at all is reported, and the static hints apply.
+- An instruction that the decoder does not know costs the whole module its
+  hints. The only sign is that `branchHints` is absent from the result.
+- `--package-linking merge` runs wasm-opt on its own: the merged bundle keeps the
+  hints of its parts and gets no new ones.
 - Not timed on ARM64.

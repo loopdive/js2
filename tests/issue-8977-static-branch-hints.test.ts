@@ -11,6 +11,7 @@ import {
 } from "../src/emit/branch-hints.js";
 import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import { optimizeBinaryAsync } from "../src/optimize.js";
+import { emittedFunctionBodies } from "../src/wasm/code-immediates.js";
 import { withFakeWasmOpt } from "./helpers/fake-wasm-opt.js";
 
 const i32 = { kind: "i32" } as const;
@@ -21,6 +22,7 @@ const work: Instr[] = [{ op: "nop" }];
 const call: Instr[] = [{ op: "call", funcIdx: 0 }];
 const trap: Instr[] = [{ op: "unreachable" }];
 const raise: Instr[] = [{ op: "throw", tagIdx: 0 }];
+const callValue: Instr = { op: "call_ref", typeIdx: 0 };
 const loop = (body: Instr[]): Instr => ({ op: "loop", blockType: empty, body });
 const goOn: Instr = { op: "br", depth: 1 };
 const when = (then: Instr[], otherwise?: Instr[]): Instr => ({
@@ -43,20 +45,27 @@ function fixture(body: Instr[], imported = false) {
 }
 
 const SECTION = "metadata.code.branch_hint";
-/** The section's rows as `[function, direction, direction, ...]`. Every number of a small module fits in one byte. */
+/**
+ * The section's rows as `[function, direction, direction, ...]`, each at the offset of an `if`. Every number of a small
+ * module fits in one byte.
+ */
 function hintsOf(binary: Uint8Array) {
-  const [payload] = WebAssembly.Module.customSections(new WebAssembly.Module(binary as BufferSource), SECTION);
+  const module = new WebAssembly.Module(binary as BufferSource);
+  const [payload] = WebAssembly.Module.customSections(module, SECTION);
   if (!payload) return [];
+  const bodies = [...emittedFunctionBodies(binary)];
+  const imported = WebAssembly.Module.imports(module).length;
   const bytes = [...new Uint8Array(payload)];
   const next = () => bytes.shift()!;
-  return Array.from({ length: next() }, () => [
-    next(),
-    ...Array.from({ length: next() }, () => {
-      next(); // offset
+  return Array.from({ length: next() }, () => {
+    const index = next();
+    const directions = Array.from({ length: next() }, () => {
+      expect(bodies[index - imported]![next()]).toBe(0x04);
       expect(next()).toBe(1); // size of the hint
       return next();
-    }),
-  ]);
+    });
+    return [index, ...directions];
+  });
 }
 const directions = (body: Instr[]) => hintsOf(applyStaticBranchHints(fixture(body)).binary);
 
@@ -68,6 +77,12 @@ describe("#8977 static branch hints", () => {
     ["the else arm throws", [get, when(work, raise)], 1],
     ["only the then arm calls", [get, when(call, work)], 0],
     ["only the else arm calls", [get, when(work, call)], 1],
+    ["only the then arm calls a function value", [get, when([{ op: "ref.null", typeIdx: 0 }, callValue], work)], 0],
+    [
+      "the arm with the call leaves a block that is no loop",
+      [{ op: "block", blockType: empty, body: [get, when([...call, goOn])] }],
+      0,
+    ],
     [
       "a then arm without an else calls in a nested block",
       [get, when([{ op: "block", blockType: empty, body: call }])],
@@ -153,10 +168,29 @@ describe("#8977 optimizeBinaryAsync", () => {
     expect(() => applyWasmBranchProfile(binary, trained(input))).toThrow(/already present/);
   });
 
+  it("uses the static hints where a trained profile does not fit, and says so", async () => {
+    const stale = trained(fixture([get, when(work, call)]));
+    const result = await withFakeWasmOpt(copy, () => optimizeBinaryAsync(input, { wasmBranchProfile: stale }));
+    expect(hintsOf(result.binary)).toEqual([[1, 0]]);
+    expect(result.warning).toMatch(/^Wasm branch profile/);
+  });
+
+  it.each([
+    // wasm-opt makes them of a copy or a fill of 16 bytes: i32.const 0, v128.const 0, v128.store.
+    ["behind vector operations", [0x41, 0, 0xfd, 0x0c, ...Array<number>(16).fill(0), 0xfd, 0x0b, 4, 0], [0x00]],
+    ["whose arm throws a caught value again", [], [0xd0, 0x69, 0x0a]],
+  ])("hints a branch %s", (_, before, arm) => {
+    const body = [0, ...before, 0x20, 0, 0x04, 0x40, ...arm, 0x0b, 0x0b];
+    expect(hintsOf(applyStaticBranchHints(handwritten(body)).binary)).toEqual([[0, 0]]);
+  });
+
   it.each([
     ["has no code section", input.subarray(0, 8)],
     // i32x4.splat and i32x4.all_true, which the decoder does not know.
-    ["uses an instruction the decoder does not know", unknownInstruction()],
+    [
+      "uses an instruction the decoder does not know",
+      handwritten([0, 0x20, 0, 0xfd, 0x11, 0xfd, 0xa3, 1, 0x04, 0x40, 0x00, 0x0b, 0x0b]),
+    ],
   ])("ships a module as it is, without a warning, when it %s", async (_, binary) => {
     const result = await withFakeWasmOpt(copy, () => optimizeBinaryAsync(binary));
     expect(result).toEqual({ binary: Uint8Array.from(binary), optimized: true });
@@ -191,13 +225,14 @@ describe("#8977 optimizeBinaryAsync", () => {
   });
 });
 
-function unknownInstruction() {
+/** A module with a memory and one function of `body`, which takes an i32. */
+function handwritten(body: number[]) {
   const section = (id: number, payload: number[]) => [id, payload.length, ...payload];
-  const body = [0, 0x20, 0, 0xfd, 0x11, 0xfd, 0xa3, 1, 0x04, 0x40, 0x00, 0x0b, 0x0b];
   return Uint8Array.from([
     ...[0, 0x61, 0x73, 0x6d, 1, 0, 0, 0],
     ...section(1, [1, 0x60, 1, 0x7f, 0]),
     ...section(3, [1, 0]),
+    ...section(5, [1, 0, 1]),
     ...section(10, [1, body.length, ...body]),
   ]);
 }

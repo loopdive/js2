@@ -316,10 +316,11 @@ export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeO
   if (profile !== undefined && contexts !== undefined)
     throw new TypeError("wasmBranchProfile and wasmBranchContexts are mutually exclusive");
   const result = await optimizeRounds(binary, options);
-  if (profile === undefined && contexts === undefined) return result.optimized ? withStaticBranchHints(result) : result;
+  if (profile === undefined && contexts === undefined) return withStaticBranchHints(result);
 
-  const warn = (message: string): OptimizeResult => ({
-    ...result,
+  // A profile that does not fit is no reason to ship less than without one.
+  const warn = async (message: string): Promise<OptimizeResult> => ({
+    ...(await withStaticBranchHints(result)),
     warning: result.warning ? result.warning + "\n" + message : message,
   });
   if (!result.optimized) return warn("Wasm branch profile was not applied because no optimizer round succeeded.");
@@ -333,8 +334,7 @@ export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeO
         : hints.applyWasmBranchProfile(plain, profile!);
     if (!hinted.hints && hinted.binary === plain)
       return warn("Wasm branch profile did not match any branch in the optimized module.");
-    if (!validateEmittedBinary(hinted.binary).valid)
-      return warn("Wasm branch profile produced invalid metadata; retaining the optimized module without new hints.");
+    if (!validateEmittedBinary(hinted.binary).valid) return warn("Wasm branch profile produced invalid metadata.");
     return { ...result, binary: hinted.binary, branchHints: hinted.hints };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -344,10 +344,11 @@ export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeO
 
 /** Nobody asked for these hints: a module that the decoder does not know ships without them and without a warning. */
 async function withStaticBranchHints(result: OptimizeResult): Promise<OptimizeResult> {
+  if (!result.optimized) return result;
   try {
     const { applyStaticBranchHints } = await import("./emit/branch-hints.js");
     const { binary, hints } = applyStaticBranchHints(result.binary);
-    return hints && validateEmittedBinary(binary).valid ? { ...result, binary, branchHints: hints } : result;
+    return hints ? { ...result, binary, branchHints: hints } : result;
   } catch {
     return result;
   }
