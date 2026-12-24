@@ -3534,6 +3534,19 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/typed-module.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/requested-module.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "(#9014) AST-only reading of an import's attributes, shared by the module resolver of the checker and the IR's module rules; moves with the resolver to frontend/ts."
+    },
+    {
       "path": "src/shared/contracts/async-function-helper.ts",
       "state": "clean",
       "layer": "foundation"
