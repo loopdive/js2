@@ -54,10 +54,11 @@ All pass in both forms. Compile time per file (both variants) in seconds, median
 
 ## Limits
 
-- `(0, eval)("Temporal")` is refused by name on the library: the library may have replaced `eval`. No Temporal file spells `eval`.
+- A literal `eval` is refused by name on the library, which may have replaced it. No Temporal file spells `eval`.
 - The worker needs the source checkout's compiler bundle. The packaged one has no `decodeLibrary`.
 - From the text, a top-level statement that reads a library's global with a name TypeScript does not know is refused by name, on
   main too. `Temporal` is known.
+- Only a compile of one source takes a supply. A program of several gets no library, in either form, as before.
 
 ## Not in this change
 

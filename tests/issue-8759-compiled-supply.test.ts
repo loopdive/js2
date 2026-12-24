@@ -49,12 +49,12 @@ describe("a realm library, as text and compiled", { timeout: 120_000 }, () => {
         (exports.__module_init as () => void)();
       });
 
-    it(`${form}: several sources compile beside the supply, with the self-checks on`, async () => {
+    it(`${form}: a program of several sources compiles as without the supply, with the self-checks on`, async () => {
       setPreparedValidation(true);
       try {
         const files = { "test.js": "1;", "other.js": "2;" };
         const result = await compileMulti(files, "test.js", { ...OPTIONS, realmLibraries: [supplies[form]] });
-        expect(result.errors.map(({ message }) => message).join()).not.toContain("prepared data");
+        expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
       } finally {
         setPreparedValidation(false);
       }

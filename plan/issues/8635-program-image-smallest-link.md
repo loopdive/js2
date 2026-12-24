@@ -32,7 +32,7 @@ is wanted. Earlier plans, three reviews of them and the measurements before the 
 | What the library holds, and the comparison of what a program reserves with it | `src/wasm/physical/module-prefix.ts` (#8710) |
 | The complete runtime both sides state | `src/ir/program/whole-runtime-objects.ts`. **A new family of built-ins does not compile without a row there** |
 | Start functions of a program and of a library | `src/ir/prepared-program/program-startup-adapter.ts` |
-| A library ran before the program | one mark on the program's sources (`markOnCompiledLibrary`), which the predicates in `intrinsic-prototype-writes.ts` answer by. No analysis asks for a library itself |
+| A library ran before the program | one mark on the program's sources (`markOnCompiledLibrary`), which the predicates in `intrinsic-prototype-writes.ts` and the proof of `Object.create(null)` answer by. No analysis asks for a library itself |
 
 ## What holds
 
@@ -46,7 +46,10 @@ is wanted. Earlier plans, three reviews of them and the measurements before the 
 - What a **program** does to a built-in is not seen where the library's code already took the built-in itself.
 - Jobs the library queues while it starts run before the program starts, as between two scripts.
 - `new C(...list)` of a built-in held as a value aborts, without a library too.
-- A library that binds one of the realm's globals (`globalThis.Map = …`) is refused.
+- A library that writes one of the realm's globals by name (`globalThis.Map = …`) is refused. One that replaces it by another
+  route (`Object.defineProperty(globalThis, "Map", …)`) is not recognised, and programs on it are refused or abort.
+- A program that writes `x += 1` or `x++` on a library's `var` has to declare it too (`var x;`). `x = x + 1` needs no declaration.
+- A literal `eval` is refused by name on every library, which may have replaced it. `new Function` works.
 - A program on a library skips the last optimization passes. `emitWat` is refused.
 - A program reserves and fills the runtime's functions again to compare them with the library's. That is most of the time it takes
   now (#8374, step 5).
