@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { LITERAL_HOME, usesLiteralHome } from "../objects/literal-super.js";
+import { LITERAL_HOME, superBindings } from "../objects/super-references.js";
+import { usesSuperProperty } from "../objects/super-syntax.js";
 import { isBindingObjectName, pastBinding, type ObjectEnvironment } from "../lowering/object-environment.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { identifierValueSymbol, isNonReferenceName, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
 import { isPrivateNameReference, privateNameDeclaration } from "../../shared/private-names.js";
-import { collectPatternBindingNames } from "../analysis/ast-scope.js";
+import { argumentsObjectOwner, collectPatternBindingNames } from "../analysis/ast-scope.js";
 import type { Encoding } from "../analysis/encoding.js";
 import { storesBinding } from "../bindings/const-binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -284,6 +285,12 @@ export function collectFreeBindings(roots: readonly ts.Node[], fn: ts.Node, chec
     if (privateName && !declaredInside(privateName.members[0]!, fn))
       referenced.add(classRecordName(privateName.declaringClass));
     if (ts.isIdentifier(node) && !isNonReferenceName(node)) {
+      // (#8900) No declaration binds an arguments object, so its owner tells whether it is `fn`'s, or an outer one's.
+      const owner = node.text === "arguments" ? argumentsObjectOwner(node) : undefined;
+      if (owner) {
+        if (owner !== fn && !declaredInside(owner, fn)) referenced.add(node.text);
+        return;
+      }
       const symbol = checker && identifierValueSymbol(checker, node);
       const lexical = ts.SymbolFlags.Variable | ts.SymbolFlags.Function | ts.SymbolFlags.Class;
       // Descendants transport only proven free bindings. In this body an unresolved
@@ -354,14 +361,15 @@ export interface CaptureAnalysisHost {
   readonly builder: IrFunctionBuilder;
 }
 
+/** (#8309) An object literal's method captures its home; a class's member takes its own in the class's record. */
+const methodHome = (fn: CapturingFunction): readonly string[] =>
+  ts.isObjectLiteralExpression(fn.parent) && usesSuperProperty(fn) ? [LITERAL_HOME] : [];
+
 /** The names `fn`'s code reads that no identifier in it writes. */
-function inheritedNames(fn: CapturingFunction, host: CaptureAnalysisHost): string[] {
+function inheritedNames(fn: CapturingFunction, resolver: IrFromAstResolver | undefined): string[] {
   const names = isDerivedConstructor(fn) ? [instanceInitializerName(fn.parent as ts.ClassLikeDeclaration)] : [];
   if (ts.isArrowFunction(fn)) names.push(...arrowInheritedBindings(fn));
-  if (host.scope.has(LITERAL_HOME) && usesLiteralHome(fn)) {
-    names.push(LITERAL_HOME);
-    if (ts.isArrowFunction(fn)) names.push("this");
-  }
+  if (onPreparedDynamicLane(resolver)) names.push(...(ts.isArrowFunction(fn) ? superBindings(fn) : methodHome(fn)));
   return names;
 }
 
@@ -388,7 +396,11 @@ export function analyseClosureCaptures(
 
   const roots: ts.Node[] = fn.parameters.flatMap((p) => (p.initializer ? [p.initializer] : []));
   if (fn.body) roots.push(fn.body);
-  return codeCaptures({ owner: fn, roots, ownParams, inherited: inheritedNames(fn, host) }, host, orderedCaptureNames);
+  return codeCaptures(
+    { owner: fn, roots, ownParams, inherited: inheritedNames(fn, host.resolver) },
+    host,
+    orderedCaptureNames,
+  );
 }
 
 /** (#8336) The outer bindings the closure of a nested class's initializer captures (`emitInitializerClosure`). */

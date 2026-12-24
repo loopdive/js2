@@ -687,7 +687,7 @@ const mainArtifact = (id) => ({
   workflow_run: { id: "42", head_branch: "main", head_sha: "source" },
 });
 function retrieveMeasurements(artifacts, report = allCompileErrors, options = {}) {
-  const fixture = memoryFiles();
+  const fixture = memoryFiles(options.known ? { ".ir-measurements-known.json": options.known } : {});
   const commands = [];
   const warnings = [];
   const gitCommands = [];
@@ -820,6 +820,28 @@ test("Pages keeps one IR measurement per day, the newest", () => {
   const downloads = result.commands.filter((command) => command[1] === "run").map((command) => command.at(-1));
   assert.deepEqual(downloads, [".ir-measurement-download/300", ".ir-measurement-download/100"]);
   assert.equal(JSON.parse(result.files.get("benchmarks/results/ir/runs/standalone-index.json")).runs.length, 2);
+});
+test("a second deploy downloads only the newest full measurement and publishes the same files (#9060)", () => {
+  const artifacts = [
+    { ...mainArtifact(100), created_at: "2026-11-15T09:00:00Z" },
+    { ...mainArtifact(200), created_at: "2026-11-16T09:00:00Z" },
+  ];
+  const options = {
+    editionArtifacts: [editionArtifact(300, "head"), editionArtifact(301, "older", "2026-11-14T12:00:00Z")],
+  };
+  const downloads = (result) =>
+    result.commands.filter((command) => command[1] === "run").map((command) => command.at(-1).split("/").at(-1));
+  const published = (result) => [...result.files].filter(([file]) => file.startsWith("benchmarks/"));
+  const first = retrieveMeasurements(artifacts, allCompileErrors, options);
+  assert.deepEqual(downloads(first), ["200", "100", "300", "301"]);
+  const known = first.files.get(".ir-measurements-known.json");
+  const second = retrieveMeasurements(artifacts, allCompileErrors, { ...options, known });
+  assert.deepEqual(downloads(second), ["200"]);
+  assert.deepEqual(published(second), published(first));
+  assert.equal(second.files.get(".ir-measurements-known.json"), known);
+  // An expired artifact leaves both the history and the memory.
+  const later = retrieveMeasurements([artifacts[1]], allCompileErrors, { ...options, known });
+  assert.deepEqual(Object.keys(JSON.parse(later.files.get(".ir-measurements-known.json"))), ["200", "300", "301"]);
 });
 test("Pages leaves IR editions absent when the retained measurement predates them", () => {
   const result = retrieveMeasurements([mainArtifact(100)]);
