@@ -611,6 +611,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Atomics.sub%",
       "%Atomics.wait%",
       "%Atomics.xor%",
+      // (#8897) the global functions of a number
+      "%parseFloat%",
+      "%parseInt%",
+      "%isFinite%",
+      "%isNaN%",
       // (#8570) the weak holders
       "%WeakRef%",
       "%WeakRef.prototype.deref%",

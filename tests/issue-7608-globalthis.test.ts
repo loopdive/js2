@@ -50,10 +50,10 @@ describe("#7608 — globalThis is the global object", () => {
   );
 
   it.each([
-    ["a function declaration", "function f() {} var v = globalThis.f;"],
-    ["a built-in", "var v = globalThis.Array;"],
+    ["a function declaration", "function f() {} var g; g = globalThis; var v = g.f;"],
+    ["a built-in", "var g; g = globalThis; var v = g.Array;"],
   ])(
-    "ends the read of %s, whose value it does not store, at the run-time abort",
+    "ends the read of %s, whose value it does not store (#8897: named beside no spelled object), at the run-time abort",
     (_label, source) => abortsAtRunTime(source, runnerOptions(), undefined, (body) => runInNewContext(body, {})),
     SLOW,
   );

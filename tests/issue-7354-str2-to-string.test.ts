@@ -169,11 +169,6 @@ describe("#7354 Str2 — String(x) on the Prepared path", () => {
         'identifier "globalThis" is not in scope',
       ],
       [
-        "a write through globalThis",
-        'globalThis.String = function () { return "x"; };\nvar s = String("a");',
-        'identifier "globalThis" is not in scope',
-      ],
-      [
         "the script's own function String",
         'function String(v) { return "x"; }\nvar s = String("a");',
         'direct call to "String" has no exact AST-site plan',

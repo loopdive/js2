@@ -39,7 +39,7 @@ export function scriptFunctionProperties(
   );
   if (functions.size === 0) return new Set();
   const reached = [
-    ...namesBesideGlobalObject(sources, (name) => functions.has(name)),
+    ...namesBesideGlobalObject(sources, { eligible: (name) => functions.has(name), readMembers: true }),
     ...namesUnderGlobalWith(sources),
   ];
   return new Set(reached.flatMap((name) => functions.get(name) ?? []));

@@ -42,9 +42,9 @@ describe("#8897 a built-in written as a member of the global object", () => {
     "a function an alias replaces and deletes": `var g = this; g.parseInt = function () { return "mine"; };
 out += parseInt("5"); delete g.isNaN; try { isNaN(1); } catch (e) { out += e.name; } out += typeof isNaN;`,
     "a defined one": `Object.defineProperty(globalThis, "isNaN", { value: function () { return 7; } }); out += isNaN(1);`,
-    "a constructor": `globalThis.Map = 5; out += typeof Map + Map;`,
+    "a constructor": `globalThis.Map = 5; out += typeof Map + Map;
+globalThis.String = function () { return "x"; }; out += String("a");`,
     "a scope that shadows it": `globalThis.isNaN = 1; { let isNaN = 5; out += isNaN; } (function (isNaN) { out += isNaN; })(8); out += isNaN;`,
-    "a member read": `out += (this.Object === Object) + typeof globalThis.JSON.parse + this["parseInt"]("7") + typeof globalThis.nothing;`,
     "a new name": `globalThis.x = 1; function f() { return x; } out += f(); globalThis.x++; out += x; delete globalThis.x; out += typeof x;`,
   });
 });
@@ -102,17 +102,24 @@ describe("#8897 what stays refused or aborts", () => {
     SLOW,
   );
 
+  // A read member stores nothing: Test262's `$262.createRealm` reads most built-ins that way, in every program.
+  it.each([
+    ["the own keys of the object", "Object.keys(globalThis).length"],
+    ["a built-in read as a member", "(globalThis.Map === Map)"],
+  ])(
+    "aborts for %s",
+    async (_label, read) =>
+      expect(await abortsAtRunTime(`var out = "" + ${read};`, runnerOptions(), undefined, freshRealmOut)).toContain(
+        "%GlobalObject%",
+      ),
+    SLOW,
+  );
+
   it(
-    "aborts for the own keys of the object",
-    async () =>
-      expect(
-        await abortsAtRunTime(
-          `var out = "" + Object.keys(globalThis).length;`,
-          runnerOptions(),
-          undefined,
-          freshRealmOut,
-        ),
-      ).toContain("%GlobalObject%"),
+    "keeps the plan of `new` beside a function that reads the built-in as a member",
+    () =>
+      agrees(`function realm() { return { Map: globalThis.Map, Proxy: globalThis.Proxy }; } var o = {}; o["k" + out] = 1;
+out += new Map([[1, 2]]).get(1) + ("k" in new Proxy(o, {}));`),
     SLOW,
   );
 });
