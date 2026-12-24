@@ -22996,6 +22996,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/ir/program/dynamic-agent-waiters.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-atomics.ts",
       "state": "clean",
       "layer": "ir-program"
