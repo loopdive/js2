@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8725) §B.2.2.2-5 Object.prototype's `__defineGetter__`, `__defineSetter__`, `__lookupGetter__` and
+ * (#8903) §B.2.2.1 Object.prototype's accessor `__proto__`, and (#8725) §B.2.2.2-5 its `__defineGetter__`, `__defineSetter__`, `__lookupGetter__` and
  * `__lookupSetter__`, over the internal methods as `Object.defineProperty`, `Object.getOwnPropertyDescriptor` and
  * `Object.getPrototypeOf` run them ({@link objectStatic}), a proxy's traps included.
  */
@@ -12,9 +12,16 @@ import { receiverKinds, requireCallable, type Algorithm } from "./dynamic-builti
 import { VALUE, slotValue, writeSlot } from "./dynamic-index-loop.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
 import { objectStatic, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { createDataProperties, getNamed, operand, realmCall } from "./dynamic-realm-calls.js";
+import {
+  TO_OBJECT,
+  createDataProperties,
+  getNamed,
+  operand,
+  realmCall,
+  typeErrorAnswer,
+} from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
-import { objectKinds } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, objectKinds } from "./dynamic-value-kinds.js";
 
 type Field = "get" | "set";
 
@@ -150,6 +157,41 @@ const lookup =
       ),
     ];
   };
+
+/** §B.2.2.1.1 get `__proto__`: the prototype of ToObject(`this`). */
+export const getProto: Algorithm = (b, { instr, receiver }, result) =>
+  objectStatic(b, instr, "getPrototypeOf", [receiver], result);
+
+/**
+ * §B.2.2.1.2 set `__proto__`: Object.setPrototypeOf of `this`, whose TypeErrors are RequireObjectCoercible's and a
+ * refused change's, but a value that is no prototype changes nothing; it answers `undefined`.
+ */
+export const setProto: Algorithm = (b, { instr, receiver, args }, result) => {
+  const proto = operand(b, instr, args[0]);
+  const unread: Arm = (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
+  const unchanged: Arm = (r) =>
+    b.splitKinds(
+      instr,
+      receiver,
+      (kind) => kind === "null" || kind === "undefined",
+      (s) => typeErrorAnswer(b, instr, TO_OBJECT, s),
+      () => unread,
+      r,
+      CARRIER,
+    );
+  return [
+    ...proto.instrs,
+    ...b.answeringProxies.splitKinds(
+      instr,
+      proto.value,
+      (kind) => kind === "null" || IS_OBJECT[kind],
+      (r) => [...objectStatic(b, instr, "setPrototypeOf", [receiver, proto.value], b.fresh()), ...unread(r)],
+      () => unchanged,
+      result,
+      CARRIER,
+    ),
+  ];
+};
 
 export const OBJECT_ACCESSOR_ALGORITHMS: Readonly<Record<ObjectAccessorMethod, Algorithm>> = {
   __defineGetter__: define("__defineGetter__", "get"),

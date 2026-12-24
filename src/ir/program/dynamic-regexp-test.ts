@@ -19,7 +19,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentString, holdsLiteral } from "./string-operands.js";
 import { getNamed, realmCall, typeErrorAnswer, whereInherits } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
-import { holdsRegExpExec, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
+import { holdsFamily, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { type Arm, I32, holdsObject } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
@@ -28,6 +28,7 @@ import { regExpCreate } from "./dynamic-regexp-construction.js";
 import { hasDefaultRegExpMatch, isRealmRegExp } from "./is-regexp.js";
 import { regexpSearchResult } from "./regexp-search-result.js";
 import { flagsString, globalMatch } from "./regexp-global-match.js";
+import { byCreatedRegExp, bySymbolMethod } from "./string-symbol-protocol.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import type { REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
 import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
@@ -41,8 +42,11 @@ type TrailingOperands<C extends MatchContract> = C extends "js.object.regexp-rep
 /** What RegExpExec takes from a program's `exec`. */
 const EXEC_ANSWERS: readonly CarrierKind[] = ["null", "object", "function"];
 type MatchOrSearch = "match" | "search";
-/** The abort where the program's RegExps do not make the realm's exec result, which the method reads. */
-export const NO_EXEC_RESULT = "in a program whose RegExp literals may need indices";
+/** The realm's RegExpBuiltinExec that answers a match Array: (#8903) with `indices` where a literal's `d` flag asks for it. */
+const execContract = ({ program }: ObjectStaticBuilders) =>
+  program.objects.regexpIndices ? "js.object.regexp-exec-indices" : "js.object.regexp-exec";
+/** The abort of a String method that makes a RegExp in a program whose realm holds none. */
+export const NO_REGEXP = "in a program that holds no RegExp";
 
 /**
  * The generic RegExp `method`, which any object may receive: a receiver that is no object is the TypeError, then
@@ -91,7 +95,7 @@ export function regexpExec(b: ObjectStaticBuilders, call: BuiltinCall, result: I
     call,
     (r) => [
       ...argumentString(b, call.instr, call.args[0], subject),
-      ...builtinExec(b, call.instr, call.receiver, subject, "js.object.regexp-exec", [], r),
+      ...builtinExec(b, call.instr, call.receiver, subject, execContract(b), [], r),
     ],
     result,
   );
@@ -365,7 +369,7 @@ export const regexpExecution =
         b,
         instr,
         regexp,
-        (v) => builtinExec(b, instr, regexp, subject, "js.object.regexp-exec", [], v),
+        (v) => builtinExec(b, instr, regexp, subject, execContract(b), [], v),
         (v) => typeErrorAnswer(b, instr, "RegExp exec requires a RegExp receiver", v),
         r,
       );
@@ -394,26 +398,19 @@ function matchOrSearch(
   };
 }
 
-/**
- * (#8389) RegExp.prototype[@@`method`] as the realm's function: `run` over the subject of {@link onObjectReceiver},
- * where the realm makes the exec result it reads.
- */
+/** (#8389) RegExp.prototype[@@`method`] as the realm's function: `run` over the subject of {@link onObjectReceiver}. */
 export const regexpSymbolMethod = (
   method: Exclude<RegExpSymbolMethod["name"], "split">,
   run: (b: ObjectStaticBuilders, call: BuiltinCall, subject: IrValueId) => Arm,
-) => {
-  const name = `RegExp.prototype[Symbol.${method}]`;
-  return onObjectReceiver(name, (b, call, subject) =>
-    holdsRegExpExec(b.program.objects) ? run(b, call, subject) : methodAbort(b, call.instr, name)(NO_EXEC_RESULT),
-  );
-};
+) => onObjectReceiver(`RegExp.prototype[Symbol.${method}]`, run);
 
 /** (#8389) RegExp.prototype[@@match] and [@@search]. */
 export const regexpSymbolMatchOrSearch = (method: MatchOrSearch) =>
   regexpSymbolMethod(method, (b, { instr, receiver }, subject) => matchOrSearch(b, instr, method, receiver, subject));
 
 /**
- * With the realm's original @@match and @@search, both string methods select the same receiver and perform the same
+ * Where the program may replace @@match and @@search the argument's own method answers (#8903). With the realm's
+ * originals both string methods select the same receiver and perform the same
  * {@link matchOrSearch}: the pattern where it holds the original method, else a RegExp made of it.
  */
 export function regexpMatchOrSearch(
@@ -428,9 +425,13 @@ export function regexpMatchOrSearch(
     args: [pattern],
   } = call;
   const unsupported = methodAbort(b, instr, `String.prototype.${method}`);
-  if (mayReplaceSymbolMethod(b.program.objects, method))
-    return unsupported(`in a program that may override Symbol.${method}`)(result);
-  if (!holdsRegExpExec(b.program.objects)) return unsupported(NO_EXEC_RESULT)(result);
+  if (!holdsFamily(b.program, "regexp")) return unsupported(NO_REGEXP)(result);
+  if (mayReplaceSymbolMethod(b.program.objects, method)) {
+    const created = byCreatedRegExp(b, instr, method, receiver, pattern, "");
+    return pattern === undefined
+      ? created(result)
+      : bySymbolMethod(b, instr, method, pattern, [receiver], created, result);
+  }
   const [subject, reg] = [b.fresh(), b.fresh()];
   const match = matchOrSearch(b, instr, method, reg, subject);
   const fresh = regExpCreate(b, instr, pattern, "", unsupported("with a pattern outside the run-time compiler"));

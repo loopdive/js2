@@ -19,6 +19,8 @@ import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js"
 import { stringConcat } from "./dynamic-string-concat.js";
 import { createHtml } from "./dynamic-string-html.js";
 import { repeat } from "./dynamic-string-repeat.js";
+import { normalize } from "./dynamic-string-normalize.js";
+import { pad } from "./dynamic-string-pad.js";
 import { replace, replaceAll } from "./dynamic-string-replace.js";
 import { split } from "./dynamic-string-split.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
@@ -31,6 +33,8 @@ import type { Arm } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, type Positions } from "./string-positions.js";
+import { stringAt, stringCodePointAt } from "./string-code-points.js";
+import { isWellFormed, localeCompare } from "./string-comparisons.js";
 import { argumentString } from "./string-operands.js";
 
 /** How a method converts an argument, and what it takes where the call passes none. */
@@ -135,6 +139,18 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   matchAll: { algorithm: stringMatchAll },
   // (#8429) §22.1.3.20 (`dynamic-string-replace.ts`).
   replaceAll: { algorithm: replaceAll },
+  // (#8903) `string-code-points.ts`.
+  at: { algorithm: stringAt },
+  codePointAt: { algorithm: stringCodePointAt },
+  // (#8903) `dynamic-string-pad.ts`.
+  padStart: { algorithm: pad(true), answer: "string" },
+  padEnd: { algorithm: pad(false), answer: "string" },
+  // (#8903) `string-comparisons.ts`.
+  localeCompare: { algorithm: localeCompare },
+  isWellFormed: { algorithm: isWellFormed },
+  toWellFormed: { args: [], native: "js.object.string-to-well-formed", answer: "string" },
+  // (#8903) `dynamic-string-normalize.ts`.
+  normalize: { algorithm: normalize, answer: "string" },
   // (#8588) §B.2.2.2–§B.2.2.14: CreateHTML of each method's tag (`dynamic-string-html.ts`).
   ...(Object.fromEntries(
     STRING_HTML_METHOD_NAMES.map((name): [StringHtmlMethod, AlgorithmStringMethod] => [

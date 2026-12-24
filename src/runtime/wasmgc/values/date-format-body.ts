@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#2164, #8297) The non-ISO Date string formats, `(ts: i64, mode: i32) -> ref $NativeString`: the legacy
- * `__date_format_string` and the realm's `js.object.date-to-string` build this one body. No timezone database exists
+ * `__date_format_string` and the realm's date texts build this one body. No timezone database exists
  * without a host, so every format is UTC. `mode`:
  *
  *   1 toUTCString / toGMTString : `WkDay, DD Mon YYYY HH:mm:ss GMT`  (§21.4.4.43)
@@ -309,11 +309,13 @@ export function buildDateFormatString(
 }
 
 /**
- * The realm's `js.object.date-to-string(time: f64) -> externref`: ToDateString (§21.4.4.41.4) of a time value, the
- * `invalid` string ("Invalid Date", an externref the realm builds) for NaN, else `format`'s `toString` mode.
+ * The realm's `js.object.date-to-string(time: f64) -> externref` and (#8903) `js.object.date-format(time: f64, mode:
+ * i32) -> externref`: the text of a time value in the format's `mode`, ToDateString (§21.4.4.41.4) for the first, or the
+ * `invalid` string ("Invalid Date", an externref the realm builds) for NaN.
  */
-export function buildDateToString(
+export function buildDateText(
   format: FuncHandle,
+  mode: NeutralInstr,
   invalid: readonly NeutralInstr[],
 ): { locals: LocalDef[]; body: NeutralInstr[] } {
   const time: NeutralInstr = { op: "local.get", index: 0 };
@@ -331,7 +333,7 @@ export function buildDateToString(
           time,
           // A valid time value is an integral Number within TimeClip's range.
           { op: "i64.trunc_f64_s" },
-          { op: "i32.const", value: DATE_FORMAT_TO_STRING },
+          mode,
           { op: "call", funcIdx: format },
           { op: "value.from_object" },
         ],

@@ -81,6 +81,7 @@ import {
   type NativeRealmIntrinsic,
   type NativeRealmProperty,
 } from "./realm-catalog-rows.js";
+import { PROTO_GETTER_ID, PROTO_KEY, PROTO_SETTER_ID } from "./program-accessors.js";
 import { COMPLETE_ROW_IDS, UNLISTED_MEMBER_ROWS, unlistedProperties } from "./realm-unlisted-members.js";
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "./well-known-symbols.js";
 import { REGEXP_SYMBOL_METHODS } from "./regexp-symbol-methods.js";
@@ -368,6 +369,7 @@ export const REGEXP_TEST_METHOD = "test";
 export const REGEXP_EXEC_METHOD = "exec";
 /** (#8423) Annex B.2.4.1. */
 export const REGEXP_COMPILE_METHOD = "compile";
+export const REGEXP_ESCAPE_METHOD = "escape";
 /** (#7920) String.prototype.match: for a non-global RegExp its answer is `exec`'s match Array. */
 export const STRING_MATCH_METHOD = "match";
 /**
@@ -397,13 +399,15 @@ export const REGEXP_LEGACY_STATIC_IDS: readonly string[] = REGEXP_LEGACY_STATICS
 ]);
 export const REGEXP_PROTOTYPE_SOURCE = "(?:)";
 /**
- * (#7715) The realm contracts that run RegExpBuiltinExec: `test`'s match, `exec`'s Array, (#7700)
+ * (#7715) The realm contracts that run RegExpBuiltinExec: `test`'s match, `exec`'s Array, (#8903) also with the
+ * `indices` of a RegExp with the `d` flag, (#7700)
  * String.prototype.replace's string and split's Array. Kept here, below both the IR and the backend, so neither
  * imports the other for it.
  */
 export const REGEXP_MATCH_CONTRACTS = Object.freeze([
   "js.object.regexp-match",
   "js.object.regexp-exec",
+  "js.object.regexp-exec-indices",
   "js.object.regexp-replace",
   "js.object.regexp-split",
 ] as const);
@@ -460,6 +464,14 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "repeat",
   "matchAll",
   "replaceAll",
+  "at",
+  "codePointAt",
+  "padStart",
+  "padEnd",
+  "normalize",
+  "localeCompare",
+  "isWellFormed",
+  "toWellFormed",
   ...STRING_HTML_METHOD_NAMES,
 ] as const;
 export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALGORITHMS)[number];
@@ -533,6 +545,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   Symbol: SYMBOL_STATICS,
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
+  RegExp: [REGEXP_ESCAPE_METHOD],
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, REGEXP_COMPILE_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
   ...Object.fromEntries(
@@ -598,6 +611,9 @@ export const ASYNC_GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) =>
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
 export const REGEXP_COMPILE_ID = realmMethodId("RegExp.prototype", REGEXP_COMPILE_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
+export const REGEXP_ESCAPE_ID = realmMethodId("RegExp", REGEXP_ESCAPE_METHOD);
+/** (#8903) §22.2.5.1. */
+const regexpStatics: readonly Method[] = [[REGEXP_ESCAPE_METHOD, 1, ["EncodeForRegExpEscape"]]];
 const regexpMethods: readonly Method[] = [
   [REGEXP_EXEC_METHOD, 1, ["ToString", "RegExpBuiltinExec"]],
   [REGEXP_TEST_METHOD, 1, ["ToString", "RegExpExec"]],
@@ -713,6 +729,24 @@ const DISPOSERS: ReadonlyMap<string, string> = new Map([
 ]);
 /** (#8589) §23.1.3.41: the owner of an `@@unscopables` object, with the object. */
 const UNSCOPABLES_OBJECTS: ReadonlyMap<string, string> = new Map([["%Array.prototype%", ARRAY_UNSCOPABLES_ID]]);
+export const DATE_TO_PRIMITIVE_ID = "%Date.prototype[@@toPrimitive]%";
+export const SYMBOL_TO_PRIMITIVE_ID = "%Symbol.prototype[@@toPrimitive]%";
+/** (#8903) §21.4.4.45, §20.4.3.5: the owners of an `@@toPrimitive`, each with its method. */
+const TO_PRIMITIVE_METHODS: ReadonlyMap<string, string> = new Map([
+  ["%Date.prototype%", DATE_TO_PRIMITIVE_ID],
+  ["%Symbol.prototype%", SYMBOL_TO_PRIMITIVE_ID],
+]);
+/** Their rows, each held with itself. */
+const toPrimitiveRows = (): NativeRealmIntrinsic[] =>
+  (
+    [
+      [DATE_TO_PRIMITIVE_ID, "Date.prototype", "OrdinaryToPrimitive"],
+      [SYMBOL_TO_PRIMITIVE_ID, "Symbol.prototype", "ThisSymbolValue"],
+    ] as const
+  ).map(([id, owner, operation]) => ({
+    ...callable(id, "[Symbol.toPrimitive]", 1, `${owner} [ @@toPrimitive ]`, [operation], [], false, "native"),
+    heldWith: id,
+  }));
 /**
  * (#8589) The values under a well-known symbol that the realm holds only where the source reads the key by name, by
  * symbol, each with its owner: that read (`Symbol.hasInstance`) names them, and elsewhere their owners are unheld for
@@ -721,29 +755,34 @@ const UNSCOPABLES_OBJECTS: ReadonlyMap<string, string> = new Map([["%Array.proto
 export const SPELLED_SYMBOL_KEYED_VALUES: ReadonlyMap<WellKnownSymbolName, ReadonlyMap<string, string>> = new Map([
   ["hasInstance", new Map([[FUNCTION_PROTOTYPE_ID, HAS_INSTANCE_ID]])],
   ["unscopables", UNSCOPABLES_OBJECTS],
+  ["toPrimitive", TO_PRIMITIVE_METHODS],
 ]);
 /**
  * The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's `@@species` accessor
  * (getter-only, configurable), (#8119) a default iterator's owner's `@@iterator` and (#8565) a disposer's owner's
- * `@@dispose` (writable, configurable), (#8589) then an `@@unscopables` owner's object (read-only, configurable).
+ * `@@dispose` (writable, configurable), (#8589) then an `@@unscopables` owner's object and (#8903) an `@@toPrimitive`
+ * owner's method (read-only, configurable).
  */
 function withSymbolKeys(rows: readonly NativeRealmIntrinsic[]): NativeRealmIntrinsic[] {
   return rows.map((row) => {
-    const [getter, iterator, disposer, unscopables] = [
-      SPECIES_ROWS,
-      DEFAULT_ITERATORS,
-      DISPOSERS,
-      UNSCOPABLES_OBJECTS,
-    ].map((owners) => owners.get(row.id));
-    const own = [
-      ...(getter === undefined ? [] : [symbolKeyed(accessor("", getter), "Symbol.species")]),
-      ...(iterator === undefined ? [] : [symbolKeyed(reference("", iterator), "Symbol.iterator")]),
-      ...(disposer === undefined ? [] : [symbolKeyed(reference("", disposer), "Symbol.dispose")]),
-      ...(unscopables === undefined ? [] : [symbolKeyed(reference("", unscopables, false), "Symbol.unscopables")]),
-    ];
+    const own = SYMBOL_KEYED_OWNERS.flatMap(([owners, property]) => {
+      const value = owners.get(row.id);
+      return value === undefined ? [] : [property(value)];
+    });
     return own.length === 0 ? row : { ...row, properties: [...row.properties, ...own] };
   });
 }
+/** The owners of a value under a well-known symbol, each kind with the property its value takes. */
+const SYMBOL_KEYED_OWNERS: readonly (readonly [
+  ReadonlyMap<string, string>,
+  (value: string) => ReturnType<typeof symbolKeyed>,
+])[] = [
+  [SPECIES_ROWS, (getter) => symbolKeyed(accessor("", getter), "Symbol.species")],
+  [DEFAULT_ITERATORS, (iterator) => symbolKeyed(reference("", iterator), "Symbol.iterator")],
+  [DISPOSERS, (disposer) => symbolKeyed(reference("", disposer), "Symbol.dispose")],
+  [UNSCOPABLES_OBJECTS, (names) => symbolKeyed(reference("", names, false), "Symbol.unscopables")],
+  [TO_PRIMITIVE_METHODS, (method) => symbolKeyed(reference("", method, false), "Symbol.toPrimitive")],
+];
 /** (#8108) `get [Symbol.species]` of the constructor `name`, which answers its `this`: held with itself. */
 const speciesGetterRow = (name: SpeciesConstructor): NativeRealmIntrinsic => ({
   ...accessorFunction("get", speciesGetterId(name), "[Symbol.species]", `${name} [ @@species ]`, [], "native"),
@@ -1335,7 +1374,6 @@ function dateRows(): NativeRealmIntrinsic[] {
     {
       ...prototype,
       knownStringShape: true as const,
-      // Every initial string key is known, while @@toPrimitive is still unmodelled.
       identityOnly: keys,
       initialStringKeys: keys,
     },
@@ -1471,7 +1509,7 @@ const SYMBOL_VALUE_KEYS = [
   "asyncDispose",
 ] as const satisfies readonly WellKnownSymbolName[];
 
-/** §20.4.1-3. The constructor's own keys are complete. Its prototype still lacks @@toPrimitive. */
+/** §20.4.1-3. The constructor's own keys are complete. `toPrimitiveRows` holds its prototype's @@toPrimitive. */
 function symbolRows(): NativeRealmIntrinsic[] {
   const [ctor, ...rows] = familyRows(
     "Symbol",
@@ -1504,7 +1542,8 @@ function regexpRows(): NativeRealmIntrinsic[] {
   const keys = ["constructor", ...regexpMethods.map(([name]) => name), ...REGEXP_ACCESSORS, REGEXP_COMPILE_METHOD];
   const methods = [...regexpMethods, regexpCompileMethod];
   return [
-    { ...ctor, properties: [...ctor.properties, ...legacy] },
+    { ...ctor, properties: [...ctor.properties, ...legacy, ...methodProperties("RegExp", regexpStatics)] },
+    ...members("RegExp", regexpStatics),
     ...REGEXP_LEGACY_STATICS.flatMap(([name, settable]) => [
       accessorFunction("get", regexpLegacyId("get", name), name, `RegExp.${name}`, ["GetLegacyRegExpStaticProperty"]),
       ...(settable
@@ -1926,7 +1965,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
         reference("constructor", "%Object%"),
         ...methodProperties("Object.prototype", objectMethods),
         {
-          ...accessor("__proto__", "%get Object.prototype.__proto__%", "%set Object.prototype.__proto__%"),
+          ...accessor(PROTO_KEY, PROTO_GETTER_ID, PROTO_SETTER_ID),
           normativeOptional: true,
           legacy: true,
         },
@@ -1987,8 +2026,8 @@ function catalog(): readonly NativeRealmIntrinsic[] {
         ["set", ["RequireObjectCoercible", "SetPrototypeOf"]],
       ] as const
     ).map(([half, needs]) => {
-      const property = "Object.prototype.__proto__";
-      return accessorFunction(half, `%${half} ${property}%`, "__proto__", property, needs, "unavailable", true);
+      const id = half === "get" ? PROTO_GETTER_ID : PROTO_SETTER_ID;
+      return accessorFunction(half, id, PROTO_KEY, `Object.prototype.${PROTO_KEY}`, needs, "native", true);
     }),
     ...members("Object.prototype", legacyMethods, true),
     ...members("Function.prototype", functionMethods),
@@ -2013,6 +2052,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...[MATH, CONSOLE, JSON_OBJECT, REFLECT].flatMap(plainObjectRows),
     ...bigintRows(),
     ...symbolRows(),
+    ...toPrimitiveRows(),
     ...promiseRows(),
     ...regexpRows(),
     ...KEYED_COLLECTIONS.flatMap(collectionRows),
@@ -2206,6 +2246,12 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   GLOBAL_OBJECT_ID,
   // (#8415) Appended alike.
   realmMethodId("Array", "fromAsync"),
+  // (#8903) Appended alike.
+  REGEXP_ESCAPE_ID,
+  DATE_TO_PRIMITIVE_ID,
+  SYMBOL_TO_PRIMITIVE_ID,
+  PROTO_GETTER_ID,
+  PROTO_SETTER_ID,
 ]);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");

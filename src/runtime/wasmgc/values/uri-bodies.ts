@@ -28,7 +28,10 @@ import { hexDigitCodeUnit, hexDigitValue } from "./string-number-grammar.js";
 import {
   ALPHANUMERIC,
   type CodeUnitSet,
+  HIGH_SURROGATE,
   inCodeUnitSet,
+  inSurrogateHalf,
+  LOW_SURROGATE,
   PERCENT,
   stringScan,
   type StringScanBindings,
@@ -52,8 +55,6 @@ const UNESCAPED: CodeUnitSet = [...ALPHANUMERIC, 0x2d, 0x2e, 0x21, 0x7e, 0x2a, [
 /** `encodeURI`'s extra unescaped set, which `decodeURI` preserves: `; / ? : @ & = + $ ,` and `#`. */
 const RESERVED: CodeUnitSet = [[0x23, 0x24], 0x26, [0x2b, 0x2c], 0x2f, [0x3a, 0x3b], 0x3d, [0x3f, 0x40]];
 
-const HIGH_SURROGATE = 0xd800;
-const LOW_SURROGATE = 0xdc00;
 const FIRST_ASTRAL = 0x10000;
 /** The marker bits of a UTF-8 lead octet, by the length of its sequence. */
 const LEAD_OCTET = { 1: 0, 2: 0xc0, 3: 0xe0, 4: 0xf0 } as const;
@@ -63,15 +64,6 @@ const CONTINUATION_OCTET = 0x80;
 const keptReserved = ({ keepsReserved }: UriBindings, unit: number): NeutralInstr[] => [
   ...keepsReserved(),
   i32If(inCodeUnitSet(unit, RESERVED), [i32Const(0)]),
-];
-
-/** `local & mask === value`, an i32 truth value. */
-const masked = (local: number, mask: number, value: number): NeutralInstr[] => [
-  localGet(local),
-  i32Const(mask),
-  { op: "i32.and" },
-  i32Const(value),
-  { op: "i32.eq" },
 ];
 
 /** `encodeURI` / `encodeURIComponent`: Encode of param 0. */
@@ -111,7 +103,7 @@ export function buildUriEncodeDefinition(bindings: UriBindings): StringScanDefin
     ifEmpty(malformed()),
     ...scan.unitAt(0),
     localSet(low),
-    ...masked(low, 0xfc00, LOW_SURROGATE),
+    ...inSurrogateHalf([localGet(low)], LOW_SURROGATE),
     { op: "i32.eqz" },
     ifEmpty(malformed()),
     localGet(c),
@@ -139,9 +131,9 @@ export function buildUriEncodeDefinition(bindings: UriBindings): StringScanDefin
         ifEmpty(scan.put([localGet(c)]), [
           localGet(c),
           localSet(cp),
-          ...masked(c, 0xfc00, LOW_SURROGATE),
+          ...inSurrogateHalf([localGet(c)], LOW_SURROGATE),
           ifEmpty(malformed()),
-          ...masked(c, 0xfc00, HIGH_SURROGATE),
+          ...inSurrogateHalf([localGet(c)], HIGH_SURROGATE),
           ifEmpty(pair),
           ...upTo(0x7f, utf8(1), upTo(0x7ff, utf8(2), upTo(0xffff, utf8(3), utf8(4)))),
         ]),
@@ -222,7 +214,11 @@ export function buildUriDecodeDefinition(bindings: UriBindings): StringScanDefin
     blockLoop([
       ...increment(i),
       ...readOctet(),
-      ...masked(octet, 0xc0, CONTINUATION_OCTET),
+      localGet(octet),
+      i32Const(0xc0),
+      { op: "i32.and" },
+      i32Const(CONTINUATION_OCTET),
+      { op: "i32.eq" },
       { op: "i32.eqz" },
       ifEmpty(malformed()),
       localGet(cp),

@@ -8,9 +8,11 @@
  * the realm's `js.object.json-quote`, the native QuoteJSONString body the legacy codec also uses (`json-bodies.ts`).
  */
 import { REALM_BRAND } from "../../runtime/contracts/native-realm-catalog.js";
+import { DATE_TO_JSON } from "../../shared/contracts/date-components.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { arrayBrandOfKind, brandOfKind, type Call } from "./builtin-method-algorithms.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
+import { dateToJson } from "./date-to-json.js";
 import { emptyArray, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { INDEX, VALUE, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
@@ -48,8 +50,6 @@ import { JSON_FORMAT_HELPER, JSON_SERIALIZE_HELPER } from "./to-primitive-varian
 const METHOD = "JSON.stringify";
 /** The kinds Str answers: a JSON text, or `undefined` for a value without a representation. */
 const SERIALIZED: readonly CarrierKind[] = ["string", "undefined"];
-/** The realm's `Date.prototype.toJSON` has no body: its ToPrimitive of a Date is not written yet. */
-const DATE_UNAVAILABLE = `${METHOD} of a Date needs Date.prototype.toJSON`;
 
 /** A value after a step of Str, and the instructions that compute it. */
 interface Step {
@@ -91,20 +91,19 @@ export function root(b: ObjectStaticBuilders) {
 
 /**
  * Step 2 of Str: `value`, or where it is an object with a callable `toJSON`, that method's answer for `key`. The one
- * built-in `toJSON`, `Date.prototype`'s, is known by identity where the program holds Dates: the realm's function
- * object has no body the dispatcher could call, so it is the named run-time abort.
+ * built-in `toJSON`, `Date.prototype`'s, is known by identity where the program holds Dates and answered in place.
  */
 function throughToJson(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, key: IrValueId): Step {
   const object = holdsObject(b, instr, value);
   if (object.known === false) return { instrs: [], value };
   const [method, converted] = [b.fresh(), b.fresh()];
   const callable = b.callable(instr, method);
-  const read = getNamed(b, value, "toJSON", method);
+  const read = getNamed(b, value, DATE_TO_JSON, method);
   const itself: Arm = (r) => [carried(value, r)];
   const source: Arm = (r) => callbackCall(b, instr, METHOD, method, value, [key], r);
   const date = () =>
-    identityTest(b, instr, realmMethodId("Date.prototype", "toJSON"), method, (r) =>
-      b.abort(instr, DATE_UNAVAILABLE, r),
+    identityTest(b, instr, realmMethodId("Date.prototype", DATE_TO_JSON), method, (r) =>
+      dateToJson(b, { instr, receiver: value, args: [key], detached: true }, r),
     );
   const invoke = builtinMethodChain(b, holdsFamily(b.program, "date") ? [date] : [], source, CARRIER);
   const called: Arm = (r) => [

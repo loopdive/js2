@@ -6,7 +6,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { STRING_ELEMENTS, arrayLikeReceiver, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { arrayLikeReceiver, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { splicing } from "./dynamic-array-splice.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import { createIndex, getIndex } from "./dynamic-index-operations.js";
@@ -26,7 +26,7 @@ const copying =
         const length = b.fresh();
         return [...lengthOfArrayLike(b, call.instr, object, length).instrs, ...copy(b, call, object, length)(r)];
       };
-    return arrayLikeReceiver(b, call, method, STRING_ELEMENTS, read, result);
+    return arrayLikeReceiver(b, call, method, undefined, read, result);
   };
 
 /** Defines on `target` the value `valueAt` answers for each index from `from` before `to`, in order. */

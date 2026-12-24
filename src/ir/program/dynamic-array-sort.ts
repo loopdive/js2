@@ -15,7 +15,6 @@ import {
   emptyArray,
   presentElement,
   setOrThrow,
-  STRING_ELEMENTS,
   type ElementsOf,
 } from "./dynamic-array-like.js";
 import { getIndex } from "./dynamic-index-operations.js";
@@ -65,7 +64,7 @@ const sortOf =
       return [...elements.length(object, length), ...placing(b, instr, order, object, length, after)(r)];
     };
     const byDefault = order.byDefault(b, instr);
-    if (comparefn === undefined) return elements.receive(sorted(byDefault), result, STRING_ELEMENTS);
+    if (comparefn === undefined) return elements.receive(sorted(byDefault), result);
     const absent = b.holds(instr, comparefn, ["undefined"]);
     const callable = b.callable(instr, comparefn);
     const valid = b.fresh();
@@ -84,7 +83,7 @@ const sortOf =
       booleanOf("i32.or", absent.cond, callable.cond, valid),
       b.branch(
         valid,
-        (r) => elements.receive(sorted(compared), r, STRING_ELEMENTS),
+        (r) => elements.receive(sorted(compared), r),
         (r) => typeErrorAnswer(b, instr, "The comparison function must be either a function or undefined", r),
         result,
         CARRIER,

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { PROTO_KEY } from "../../runtime/contracts/program-accessors.js";
 import type { IrInstr, IrInstrCall, IrValueId, IrType } from "../core/nodes.js";
 import { closureSignatureEquals } from "../core/types.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
@@ -271,14 +272,15 @@ function calculate(
     index = indexNativeStringValueOwners(demands);
   const definitions = new Map<IrUnitId, Map<IrValueId, IrInstr>>();
   // ArraySetLength can call a source valueOf, toString or @@toPrimitive
-  // even when the program never defines an accessor.
+  // even when the program never defines an accessor, and (#8903) `__proto__` is one the program's built-in caller runs.
   const accesses = objectAccess?.uses;
   let realmAccessors = !!(
     source.units.length &&
-    accesses?.some((use) => use.feature === "js.object.create-array") &&
-    accesses.some(
-      (use) => use.feature === "js.object.set" && (use.constantKey === undefined || use.constantKey === "length"),
-    )
+    (accesses?.some((use) => use.constantKey === PROTO_KEY) ||
+      (accesses?.some((use) => use.feature === "js.object.create-array") &&
+        accesses.some(
+          (use) => use.feature === "js.object.set" && (use.constantKey === undefined || use.constantKey === "length"),
+        )))
   );
   for (const [occurrence, row] of demands.occurrences.entries()) {
     const buffer = demands.buffers[row.bufferIndex]!;

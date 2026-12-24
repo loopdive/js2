@@ -15,7 +15,7 @@ import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { forEachKey } from "./own-key-loop.js";
-import { ownKeyList, unlessStringObject } from "./own-property-guards.js";
+import { ownKeyList } from "./own-property-guards.js";
 import { ownDescriptor, unlessDescriptorFlag } from "./dynamic-descriptor-objects.js";
 import { invariant, ordinaryTarget } from "./proxy-target-checks.js";
 
@@ -49,7 +49,7 @@ function answeredKeys(b: ObjectStaticBuilders, instr: IrInstr, answer: IrValueId
       instr,
       answer,
       (kind) => IS_OBJECT[kind],
-      unlessStringObject(b, instr, b.program, answer, undefined, collect),
+      collect,
       () => (s) => typeErrorAnswer(b, instr, `'${TRAP}' on proxy: trap result is no object`, s),
       r,
       CARRIER,

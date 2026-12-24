@@ -506,6 +506,9 @@
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/string-repeat-body.ts",
         "src/runtime/wasmgc/values/string-html-escape-body.ts",
+        "src/runtime/wasmgc/values/regexp-escape-body.ts",
+        "src/runtime/wasmgc/values/string-well-formed-body.ts",
+        "src/runtime/wasmgc/values/string-units-below-body.ts",
         "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
         "src/runtime/wasmgc/values/number-shortest-exponential-body.ts",
         "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
@@ -17902,6 +17905,21 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-well-formed-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/string-units-below-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-escape-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-affix-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -19877,6 +19895,11 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/runtime/contracts/program-accessors.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
       "path": "src/runtime/contracts/realm-error-family.ts",
       "state": "clean",
       "layer": "runtime-contracts"
@@ -20924,6 +20947,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/regexp-escape.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/regexp-to-string.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20995,6 +21023,11 @@
     },
     {
       "path": "src/ir/program/dynamic-date.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/date-to-json.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -21340,6 +21373,26 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/string-code-points.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/string-comparisons.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-string-pad.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-string-normalize.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-string-statics.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -21495,6 +21548,11 @@
     },
     {
       "path": "src/ir/program/to-primitive-variants.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/to-primitive-methods.ts",
       "state": "clean",
       "layer": "ir-program"
     },

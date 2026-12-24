@@ -69,12 +69,15 @@ export const regExpCreate =
     ];
   };
 
-/** The realm's new RegExp, for whose flags it answers `undefined` where it builds no indices for their result. */
+/**
+ * The realm's new RegExp, which is `undefined` for a `d` flag where the realm builds no indices: (#8903) no literal of
+ * the source has that flag.
+ */
 const builtWithIndices =
   (b: ObjectStaticBuilders, instr: IrInstr) =>
   (made: IrValueId): Arm => {
     const built: Arm = (r) => [carried(made, r)];
-    if (!holdsFamily(b.program, "regexp")) return built;
+    if (!holdsFamily(b.program, "regexp") || b.program.objects.regexpIndices) return built;
     const unbuilt = b.fresh();
     return (r) => [
       ...b.anyKind(instr, ["undefined"], made, unbuilt),

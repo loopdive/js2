@@ -667,9 +667,11 @@ function reserveKernelRegExp(
 ) {
   const { key, intrinsics } = pack.requirements.description,
     regexpLiterals = pack.strings.regexp?.literals;
+  const buildsIndices = features.includes("js.object.regexp-exec-indices");
   const regexpUses = {
     test: features.includes("js.object.regexp-match"),
-    exec: features.includes("js.object.regexp-exec"),
+    exec: features.includes("js.object.regexp-exec") || buildsIndices,
+    indices: buildsIndices,
     split: features.includes("js.object.regexp-split"),
     replace: features.includes("js.object.regexp-replace"),
     global: features.includes("js.object.regexp-global"),
@@ -681,7 +683,7 @@ function reserveKernelRegExp(
           words: pack.strings.regexp.words,
           carrier: pack.strings.regexp.literals.carrier,
           flatten,
-          refusesUnbuiltMatchParts: regexpUses.exec || regexpUses.replace,
+          refusesIndices: !buildsIndices && (regexpUses.exec || regexpUses.replace),
         })
       : undefined;
   const regexp = regexpLiterals

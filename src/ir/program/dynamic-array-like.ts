@@ -28,7 +28,6 @@ import { forEachArgument, readSlot, successor, writeSlot } from "./dynamic-index
 import { createIndex, deleteIndex, getIndex, hasIndex, setIndex } from "./dynamic-index-operations.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
-import { unlessStringObject } from "./own-property-guards.js";
 import type { Arm } from "./dynamic-value-chains.js";
 
 /**
@@ -67,32 +66,23 @@ export const unlessStringWrite = (
 };
 
 /**
- * The `onString` of a method that reads a String's elements as an array-like (join, forEach, every, filter): a String converts to its String
- * object like any primitive, and a String object reads through {@link unlessStringObject}.
- */
-export const STRING_ELEMENTS = Symbol("string elements");
-
-/**
  * ToObject(`this`) of `call` into the object `body` reads, into `result`; a String or a String object answers
- * `onString` instead (e.g. {@link stringMutation}), unless it is {@link STRING_ELEMENTS}. Null and undefined are
- * ToObject's TypeError. Omit `onString` for a method that keeps the boxed String as a whole value.
+ * `onString` instead (e.g. {@link stringMutation}). Null and undefined are ToObject's TypeError. Omit `onString` for a
+ * method that reads a String as an array-like: (#8903) the realm's index operations answer its characters.
  */
 export function arrayLikeReceiver(
   b: ObjectStaticBuilders,
   call: InPlaceCall,
   method: string,
-  onString: Arm | typeof STRING_ELEMENTS | undefined,
+  onString: Arm | undefined,
   body: (object: IrValueId) => Arm,
   result: IrValueId,
 ): IrInstr[] {
   const { instr, receiver, detached } = call;
   const object = b.fresh();
   const kinds = receiverKinds(b, receiver, detached);
-  const string = typeof onString === "function" ? onString : undefined;
-  const toObject = arrayLikeObject(b, instr, receiver, kinds, `Array.prototype.${method} receiver`, string, object);
+  const toObject = arrayLikeObject(b, instr, receiver, kinds, `Array.prototype.${method} receiver`, onString, object);
   if (onString === undefined) return [...toObject, ...body(object)(result)];
-  if (onString === STRING_ELEMENTS)
-    return [...toObject, ...unlessStringObject(b, instr, b.program, object, undefined, body(object))(result)];
   if (!b.program.objects.mayHoldStringObjects) return [...toObject, ...body(object)(result)];
   const stringObject = isStringObject(b, instr, object);
   return [...toObject, ...stringObject.instrs, b.branch(stringObject.string, onString, body(object), result, CARRIER)];
@@ -143,16 +133,11 @@ export const arrayLikeItems =
 
 /**
  * What an algorithm Array.prototype shares with (#8070) %TypedArray.prototype% asks of its receiver: the receiver step
- * (ToObject, or ValidateTypedArray), then `body` of the object whose elements it reads, into `result` (`onString`: as
- * {@link arrayLikeReceiver}'s, which a TypedArray never is); and that object's length (LengthOfArrayLike, or
+ * (ToObject, or ValidateTypedArray), then `body` of the object whose elements it reads, into `result`; and that object's length (LengthOfArrayLike, or
  * [[ArrayLength]]) into the Number `result`.
  */
 export interface Elements {
-  readonly receive: (
-    body: (object: IrValueId) => Arm,
-    result: IrValueId,
-    onString?: Arm | typeof STRING_ELEMENTS,
-  ) => IrInstr[];
+  readonly receive: (body: (object: IrValueId) => Arm, result: IrValueId) => IrInstr[];
   readonly length: (object: IrValueId, result: IrValueId) => IrInstr[];
   /**
    * (#8168) A callback method visits every index below the length without HasProperty: a TypedArray's (§23.2.3), whose
@@ -165,7 +150,7 @@ export type ElementsOf = (b: ObjectStaticBuilders, call: InPlaceCall, method: st
 
 /** Array.prototype's: any array-like. */
 export const arrayLikeElements: ElementsOf = (b, call, method) => ({
-  receive: (body, result, onString) => arrayLikeReceiver(b, call, method, onString, body, result),
+  receive: (body, result) => arrayLikeReceiver(b, call, method, undefined, body, result),
   length: (object, result) => lengthOfArrayLike(b, call.instr, object, result).instrs,
 });
 
@@ -186,8 +171,7 @@ export const validateTypedArray: ReceiverCheck = (b, call, method, whole, result
   requireTypedArray(b, call, method, (r) => [...requireInBounds(b, call.receiver), ...whole(r)], result);
 
 /**
- * A TypedArray receiver's elements, for the Array.prototype algorithms: its [[ArrayLength]] is the length. `receive`
- * has no `onString` case, as ValidateTypedArray answers a String's TypeError before any element is read. (#8098) map
+ * A TypedArray receiver's elements, for the Array.prototype algorithms: its [[ArrayLength]] is the length. (#8098) map
  * and filter take it with their own visits, which create their result by TypedArraySpeciesCreate (§23.2.4.1).
  */
 export const typedArrayElements: ElementsOf = (b, call, method) => ({

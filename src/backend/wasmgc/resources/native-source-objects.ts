@@ -132,6 +132,10 @@ import {
   buildParseIntDefinition,
 } from "../../../runtime/wasmgc/values/parse-number-bodies.js";
 import { buildEscapeDefinition, buildUnescapeDefinition } from "../../../runtime/wasmgc/values/escape-bodies.js";
+import { buildRegExpEscapeDefinition } from "../../../runtime/wasmgc/values/regexp-escape-body.js";
+import type { StringScanBindings, StringScanDefinition } from "../../../runtime/wasmgc/values/string-scan.js";
+import { buildStringUnitsBelowDefinition } from "../../../runtime/wasmgc/values/string-units-below-body.js";
+import { buildToWellFormedDefinition } from "../../../runtime/wasmgc/values/string-well-formed-body.js";
 import {
   buildUriDecodeDefinition,
   buildUriEncodeDefinition,
@@ -497,6 +501,11 @@ const REGEXP_MATCH_LITERALS = [
   "RegExp exceeded the native step budget",
   "RangeError",
 ];
+/** (#7715, #8903) RegExpBuiltinExec's result, an Array with the own keys `keys` beyond its elements. */
+const regexpExecRow = (...keys: readonly string[]): Row => ({
+  binds: ({ regexpMatch }) => regexpMatch?.exec ?? fail("missing RegExp VM"),
+  literals: [...REGEXP_MATCH_LITERALS, ...keys],
+});
 /** (#7574, #7710) The row of an own-key list `contract`, a fresh realm array of the object's keys. */
 const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
@@ -534,6 +543,11 @@ const stringTrimRow = (narrow: typeof trimStringBounds): Row => ({
       flatten.flatten.handle,
       narrow,
     ),
+});
+/** A row that rewrites the primitive string it is given code unit by code unit (`string-scan.ts`). */
+const rewriteRow = (build: (bindings: StringScanBindings) => StringScanDefinition): Row => ({
+  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+  body: (dependencies, tx) => build(flatStringBindings(dependencies, tx)),
 });
 /** (#8572) A URI function's row: Encode or Decode (`build`) of param 0, `component` or not. */
 const uriRow = (build: typeof buildUriEncodeDefinition, component: boolean): Row => ({
@@ -642,11 +656,8 @@ const ROWS = {
     binds: ({ regexpMatch }) => regexpMatch?.match ?? fail("missing RegExp VM"),
     literals: REGEXP_MATCH_LITERALS,
   },
-  // (#7715) The match Array's own keys beyond its indices.
-  "js.object.regexp-exec": {
-    binds: ({ regexpMatch }) => regexpMatch?.exec ?? fail("missing RegExp VM"),
-    literals: [...REGEXP_MATCH_LITERALS, "index", "input", "groups"],
-  },
+  "js.object.regexp-exec": regexpExecRow("index", "input", "groups"),
+  "js.object.regexp-exec-indices": regexpExecRow("index", "input", "groups", "indices"),
   "js.object.regexp-split": {
     binds: ({ regexpMatch }) => regexpMatch?.split ?? fail("missing RegExp split VM"),
     literals: REGEXP_MATCH_LITERALS,
@@ -913,13 +924,14 @@ const ROWS = {
     },
   },
   // (#8400) Annex B escape / unescape of a string the IR has already converted (ToString).
-  "js.object.escape": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: (dependencies, tx) => buildEscapeDefinition(flatStringBindings(dependencies, tx)),
-  },
-  "js.object.unescape": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: (dependencies, tx) => buildUnescapeDefinition(flatStringBindings(dependencies, tx)),
+  "js.object.escape": rewriteRow(buildEscapeDefinition),
+  "js.object.unescape": rewriteRow(buildUnescapeDefinition),
+  // (#8903) RegExp.escape and toWellFormed alike.
+  "js.object.regexp-escape": rewriteRow(buildRegExpEscapeDefinition),
+  "js.object.string-to-well-formed": rewriteRow(buildToWellFormedDefinition),
+  "js.object.string-units-below": {
+    signature: { params: [EXTERNREF, I32], results: [I32] },
+    body: (dependencies, tx) => buildStringUnitsBelowDefinition(flatStringBindings(dependencies, tx)),
   },
   // (#8402) Math.random: its one helper is the generator's step (`reserveMathRandom`), bound at reservation.
   "js.object.math-random": {

@@ -4,7 +4,6 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { callbackMethod, type Iteration } from "./dynamic-array-callback.js";
 import { arrayOfValues } from "./dynamic-array-constructors.js";
 import {
-  STRING_ELEMENTS,
   appendAt,
   arrayLikeElements,
   arrayLikeReceiver,
@@ -46,7 +45,7 @@ export function arrayFlat(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
         ...flattenInto(b, instr, { object, length, depth, zero }, out),
       ];
     };
-  return arrayLikeReceiver(b, call, METHOD, STRING_ELEMENTS, build, result);
+  return arrayLikeReceiver(b, call, METHOD, undefined, build, result);
 }
 
 /** Steps 3-4: 1 without an argument or for `undefined`, else its integer; NaN, like a negative one, is no level. */

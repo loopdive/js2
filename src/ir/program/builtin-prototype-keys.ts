@@ -9,6 +9,7 @@
  * (#7354 M1, C3) Object.prototype's keys, and (#7561) the wrapper prototypes', are the realm catalog's
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/legacy/ir-bridge/selection/realm-keys.ts` re-exports them).
  */
+import { PROTO_KEY } from "../../runtime/contracts/program-accessors.js";
 import { PROXY_STATICS } from "../../shared/contracts/proxy.js";
 import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
 import { INTL_ID, INTL_NAMESPACE } from "../../shared/contracts/intl-services.js";
@@ -22,7 +23,7 @@ import {
 } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { EAGER_ITERATOR_HELPERS, HELPER_OBJECT_KINDS } from "../../shared/contracts/iterator-members.js";
-import { DATE_FIELD_METHODS, DATE_TIME_METHODS } from "../../shared/contracts/date-components.js";
+import { DATE_FIELD_METHODS, DATE_TIME_METHODS, DATE_TO_JSON } from "../../shared/contracts/date-components.js";
 import {
   DISPOSABLE_STACK,
   DISPOSABLE_STACK_METHODS,
@@ -83,6 +84,7 @@ import {
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_METHOD,
   REGEXP_COMPILE_METHOD,
+  REGEXP_ESCAPE_METHOD,
   FUNCTION_PROTOTYPE_ID,
   ASYNC_FUNCTION_ID,
   ASYNC_FUNCTION_PROTOTYPE_ID,
@@ -441,6 +443,8 @@ export {
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
   GENERATOR_PROTOTYPE_ID,
+  DATE_TO_PRIMITIVE_ID,
+  SYMBOL_TO_PRIMITIVE_ID,
   HAS_INSTANCE_ID,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
@@ -449,6 +453,8 @@ export {
   REGEXP_EXEC_ID,
   REGEXP_COMPILE_ID,
   REGEXP_COMPILE_METHOD,
+  REGEXP_ESCAPE_ID,
+  REGEXP_ESCAPE_METHOD,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
   REGEXP_TEST_METHOD,
@@ -812,9 +818,12 @@ const familyKeys = (
 
 /**
  * (#7574) The keys the realm's root holds where the program holds the Object family (`constructor`, the conversion
- * methods), seeded with the family (`familyObjects`).
+ * methods, (#8903) `__proto__` where a key names it), seeded with the family (`familyObjects`).
  */
-export const OBJECT_FAMILY_ROOT_KEYS = familyKeys(OBJECT_PROTOTYPE_ID);
+export const OBJECT_FAMILY_ROOT_KEYS: ReadonlySet<string> = new Set([
+  ...familyKeys(OBJECT_PROTOTYPE_ID),
+  ...OBJECT_PROTOTYPE_ACCESSOR_KEYS,
+]);
 
 /** (#7557) The catalog ids of the prototype methods a realm holds by name (`NATIVE_PROTOTYPE_METHODS`), by name. */
 export const PROTOTYPE_METHOD_IDS: ReadonlyMap<string, string> = new Map(
@@ -833,6 +842,8 @@ type DateTimeValueMethod = Exclude<(typeof DATE_TIME_METHODS)[number], "valueOf"
 export const BUILTIN_RUNG_NAMES = Object.freeze({
   call: NATIVE_PROTOTYPE_METHODS["Function.prototype"],
   methods: NATIVE_OBJECT_PROTOTYPE_METHODS,
+  // (#8903) A descriptor's `get` and `set` are read as values, or run by a member access.
+  proto: PROTO_KEY,
   string: NATIVE_STRING_PROTOTYPE_ALGORITHMS,
   number: NUMBER_DECIMAL_FORMAT_METHODS,
   conversions: ["toString", "valueOf"],
@@ -876,8 +887,8 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["weakHolder", WEAK_HOLDERS.flatMap(({ methods }) => methods.map(([name]) => name))],
   ["symbol", SYMBOL_STATICS],
   ["bigint", BIGINT_STATICS],
-  ["date", DATE_FIELD_METHODS],
-  ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, REGEXP_COMPILE_METHOD]],
+  ["date", [...DATE_FIELD_METHODS, DATE_TO_JSON]],
+  ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, REGEXP_COMPILE_METHOD, REGEXP_ESCAPE_METHOD]],
   ["proxy", PROXY_STATICS.map(([name]) => name)],
   ["globalFunction", HELD_STRING_FUNCTION_NAMES],
   ["buffer", [...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHOD, ...NAMED_BUFFER_ACCESSORS.ArrayBuffer]],
@@ -942,8 +953,8 @@ const UNPOPULATED_OBJECT_PROTOTYPE_KEYS = new Set(
 );
 
 /**
- * (#7574) Object.prototype's keys the realm's root lacks even where the program holds the Object family (`__proto__`,
- * the Annex B helpers): an own-property query of the root with one of them is unknown, never absent.
+ * (#7574) Object.prototype's keys the realm's root lacks even where the program holds the Object family (the Annex B
+ * helpers): an own-property query of the root with one of them is unknown, never absent.
  */
 export const OBJECT_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
   [...UNPOPULATED_OBJECT_PROTOTYPE_KEYS].filter((key) => !OBJECT_FAMILY_ROOT_KEYS.has(key)),

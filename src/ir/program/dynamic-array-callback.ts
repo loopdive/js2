@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { appendAt, STRING_ELEMENTS, type ElementsOf } from "./dynamic-array-like.js";
+import { appendAt, type ElementsOf } from "./dynamic-array-like.js";
 import { createIndex, getIndex, hasIndex } from "./dynamic-index-operations.js";
 import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
 import {
@@ -89,7 +89,7 @@ export const withCallback =
           ),
         ];
       };
-    return elements.receive(iterate, result, STRING_ELEMENTS);
+    return elements.receive(iterate, result);
   };
 
 /** The visit of one index: Has (true for `dense` elements), then for a present element Get and the callback's call. */

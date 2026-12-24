@@ -241,7 +241,7 @@ export interface NativeRealmRegExpConstruction {
  * (#7699, #7808) Construct from a string or the private slots of a realm RegExp. A branded pattern and absent
  * flags reuse the compiled matcher with a fresh wrapper. Otherwise use the flag parse (a SyntaxError for an unknown or
  * repeated flag), the run-time compile (its SyntaxError, or `null` outside the compiler), then the realm object. Where
- * the realm cannot build indices, a d flag answers undefined, so the caller can identify that specific refusal.
+ * the realm builds no indices, a d flag answers undefined, so the caller can identify that specific refusal.
  */
 function constructBody(
   compiler: NativeRegExpPatternCompiler,
@@ -311,7 +311,7 @@ function constructBody(
       { op: "i32.const", value: -1 },
       { op: "i32.eq" },
       { op: "if", blockType: { kind: "empty" }, then: d.throwSyntax(), else: [] },
-      ...(compiler.rejectIndices
+      ...(compiler.refusesIndices
         ? answerIf(
             [{ op: "local.get", index: bits }, { op: "i32.const", value: RE_FLAG_D }, { op: "i32.and" }],
             d.undefinedValue(),
@@ -352,6 +352,8 @@ export function reserveNativeRealmRegExpMatch(
   uses: {
     readonly test: boolean;
     readonly exec: boolean;
+    /** (#8903) `exec` builds the `indices` of a RegExp with the `d` flag. */
+    readonly indices: boolean;
     readonly split: boolean;
     readonly replace: boolean;
     readonly global: boolean;
@@ -445,6 +447,7 @@ export function reserveNativeRealmRegExpMatch(
               createNull: kernel.createNull,
               defineData: kernel.defineData,
               units: layout.nativeStrDataTypeIdx,
+              indices: uses.indices,
             },
             match,
             allocate,

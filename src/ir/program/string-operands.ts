@@ -58,26 +58,6 @@ export function codeUnitAt(
   return positions(b.fresh, body).integer(unit);
 }
 
-/** The first code unit of each surrogate half, and how many each half spans. */
-const [LEADING, TRAILING, SURROGATES] = [0xd800, 0xdc00, 0x400];
-
-/**
- * Append CodePointAt (§11.1.4) of the string carrier `text` at the i32 `at` to `body`, as the i32 number of code units
- * it spans: two for a leading surrogate followed by a trailing one, else one.
- */
-export function codePointWidth(
-  b: Pick<ObjectStaticBuilders, "fresh">,
-  body: IrInstr[],
-  text: IrValueId,
-  at: IrValueId,
-): IrValueId {
-  const p = positions(b.fresh, body);
-  const [one, two] = [p.constant(1), p.constant(2)];
-  const leading = p.inRange(codeUnitAt(b, body, text, at), LEADING, SURROGATES);
-  const trailing = p.inRange(codeUnitAt(b, body, text, p.add(at, one)), TRAILING, SURROGATES);
-  return p.select(leading, p.select(trailing, two, one), one);
-}
-
 /** Append the search of `literal` in the string carrier `haystack` from the i32 `start` to `body`: its position, or -1. */
 export function indexOfLiteral(
   b: ObjectStaticBuilders,

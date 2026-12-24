@@ -527,10 +527,10 @@ export function legalizeDynamicValues(
   const objectStatics = {
     ...builders,
     stringOf,
-    keyTextOf,
     primitivesOf: conversions.primitivesOf,
     toNumber,
     primitiveOf,
+    ordinaryPrimitive: conversions.ordinaryPrimitive,
     numberOfNumeric: numerics.numberOfNumeric,
     program,
     definitions,

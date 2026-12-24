@@ -9,9 +9,9 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { lengthNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { speciesConstructor } from "./dynamic-promise-capability.js";
-import { getNamed, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { getNamed } from "./dynamic-realm-calls.js";
 import { regExpCreate } from "./dynamic-regexp-construction.js";
-import { NO_EXEC_RESULT, methodAbort, regexpSymbolMethod } from "./dynamic-regexp-test.js";
+import { NO_REGEXP, methodAbort, regexpSymbolMethod } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, mayReplaceSymbolMethod, objectKinds } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
@@ -20,7 +20,7 @@ import { flagsString, setLastIndex } from "./regexp-global-match.js";
 import { overSpeciesCopy } from "./regexp-species.js";
 import { createRegExpStringIterator } from "./regexp-string-iterator.js";
 import { argumentString } from "./string-operands.js";
-import { bySymbolMethod } from "./string-symbol-protocol.js";
+import { byCreatedRegExp, bySymbolMethod } from "./string-symbol-protocol.js";
 
 const METHOD = "String.prototype.matchAll";
 
@@ -62,20 +62,18 @@ export function stringMatchAll(b: ObjectStaticBuilders, call: BuiltinCall, resul
     receiver,
     args: [regexp],
   } = call;
-  if (!holdsFamily(b.program, "regexpStringIterator")) return methodAbort(b, instr, METHOD)(NO_EXEC_RESULT)(result);
+  if (!holdsFamily(b.program, "regexpStringIterator")) return methodAbort(b, instr, METHOD)(NO_REGEXP)(result);
   const replaceable = mayReplaceSymbolMethod(b.program.objects, "matchAll");
-  const created: Arm = (r) => {
+  const realmCreated: Arm = (r) => {
     const [subject, made] = [b.fresh(), b.fresh()];
     const outside = methodAbort(b, instr, METHOD)("with a pattern outside the run-time compiler");
-    const absent: Arm = (s) => typeErrorAnswer(b, instr, "RegExp.prototype[Symbol.matchAll] is not a function", s);
     return [
       ...argumentString(b, instr, receiver, subject),
       ...regExpCreate(b, instr, regexp, "g", outside)(made),
-      ...(replaceable
-        ? bySymbolMethod(b, instr, "matchAll", made, [subject], absent, r)
-        : matchAll(b, instr, made, subject)(r)),
+      ...matchAll(b, instr, made, subject)(r),
     ];
   };
+  const created = replaceable ? byCreatedRegExp(b, instr, "matchAll", receiver, regexp, "g") : realmCreated;
   if (regexp === undefined || objectKinds(b.kinds.kindsOf(regexp)).length === 0) return created(result);
   const inherits = b.fresh();
   const own: Arm = (r) => {

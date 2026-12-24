@@ -99,7 +99,7 @@ import {
   listsEveryOwnKey,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { lacksOwnKey } from "../../../runtime/contracts/realm-own-misses.js";
-import { PROGRAM_ACCESSOR_HALVES } from "../../../runtime/contracts/realm-error-family.js";
+import { PROGRAM_ACCESSOR_HALVES } from "../../../runtime/contracts/program-accessors.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant, wrapperThisValue } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import { converting, realmWrapperOperands, type NativeRealmWrappers } from "./native-realm-wrappers.js";
@@ -952,9 +952,8 @@ export function fillNativeBuiltinFunctionResources(
     nativeBuiltinFunctionRequestDependencies(tx, pack.requests).strings.layout.anyStrTypeIdx,
   );
   const kinds = converting(wrappers.kinds);
-  const accessorDispatcher = (half: "get" | "set") =>
-    (owner.dependencies.accessorCalls ?? fail("an accessor function the program runs without its dispatchers"))[half]
-      .handle;
+  // A realm without the program's dispatchers holds no source function that could run one of these.
+  const { accessorCalls } = owner.dependencies;
   pack.entries.forEach((entry, index) => {
     tx.fillGlobal(entry.singleton, [{ op: "object.null", type: entry.type.typeIndex }]);
     const half = PROGRAM_ACCESSOR_HALVES[entry.id];
@@ -963,10 +962,10 @@ export function fillNativeBuiltinFunctionResources(
       entry.algorithm,
       wrapper
         ? { locals: [], body: wrapperThisValue(wrappers, wrapper, builtinFailure(d)) }
-        : half
+        : half && accessorCalls
           ? buildProgramAccessorDefinition(d, {
               half,
-              method: accessorDispatcher(half),
+              method: accessorCalls[half].handle,
               singleton: d.entries[index]!.singleton,
             })
           : buildBuiltinFunctionAlgorithmDefinition(d, d.entries[index]!),

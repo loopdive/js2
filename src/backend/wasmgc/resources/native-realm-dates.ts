@@ -8,7 +8,11 @@
  */
 import { DATE_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { buildDateDaysFromCivil } from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
-import { buildDateFormatString, buildDateToString } from "../../../runtime/wasmgc/values/date-format-body.js";
+import {
+  DATE_FORMAT_TO_STRING,
+  buildDateFormatString,
+  buildDateText,
+} from "../../../runtime/wasmgc/values/date-format-body.js";
 import { buildDateIsoString } from "../../../runtime/wasmgc/values/date-iso-body.js";
 import { buildDateParse } from "../../../runtime/wasmgc/values/date-parse-body.js";
 import {
@@ -19,6 +23,8 @@ import {
 import type { DateContract } from "../../../shared/contracts/date-components.js";
 import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
 import { CIVIL_FIELD, DATE_COMPONENT, DATE_UTC, PACKED_CIVIL } from "../../../stdlib/date/calendar.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { heldPrototype, nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
@@ -62,6 +68,15 @@ const DATE_FORMAT: NativeSourceObjectOwnHelper = {
     ]),
 };
 
+/** A text of the time value in param 0, in the format's mode that `mode` leaves; `literals` holds an invalid one's. */
+const dateTextRow = (params: readonly ValType[], mode: NeutralInstr): NativeSourceObjectRow => ({
+  signature: { params, results: [EXT] },
+  literals: [INVALID_DATE],
+  own: [DATE_FORMAT],
+  body: ({ kernel }, tx, _helpers, [format]) =>
+    buildDateText(format!, mode, nativeBuiltinFunctionOperands(tx, kernel).text(INVALID_DATE)),
+});
+
 /** The row of each Date contract. */
 export const DATE_ROWS: Readonly<Record<DateContract, NativeSourceObjectRow>> = {
   "js.object.create-date": {
@@ -82,13 +97,8 @@ export const DATE_ROWS: Readonly<Record<DateContract, NativeSourceObjectRow>> = 
   },
   "js.object.date-utc": libraryRow(DATE_UTC),
   "js.object.date-component": libraryRow(DATE_COMPONENT),
-  "js.object.date-to-string": {
-    signature: { params: [F64], results: [EXT] },
-    literals: [INVALID_DATE],
-    own: [DATE_FORMAT],
-    body: ({ kernel }, tx, _helpers, [format]) =>
-      buildDateToString(format!, nativeBuiltinFunctionOperands(tx, kernel).text(INVALID_DATE)),
-  },
+  "js.object.date-to-string": dateTextRow([F64], { op: "i32.const", value: DATE_FORMAT_TO_STRING }),
+  "js.object.date-format": dateTextRow([F64, I32], { op: "local.get", index: 1 }),
   "js.object.date-iso-string": {
     signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [EXT] },
     body: (dependencies, tx) => buildDateIsoString(strings(dependencies, tx)),

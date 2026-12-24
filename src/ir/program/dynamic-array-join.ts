@@ -4,7 +4,6 @@ import { isUncoercible, type BuiltinCall, type InPlaceCall, type Call } from "./
 import { realmMethodId } from "./builtin-prototype-keys.js";
 import { builtinMethodChain, identityTest, localeStringRungs, receiverTagAnswer } from "./dynamic-builtin-methods.js";
 import {
-  STRING_ELEMENTS,
   typedArrayElements,
   arrayLikeElements,
   arrayLikeObject,
@@ -36,7 +35,7 @@ export const arrayJoin =
     const elements = elementsOf(b, call, METHOD);
     const join = (object: IrValueId) => (r: IrValueId) =>
       joinElements(b, call.instr, elements.length, object, call.args[0], r);
-    return elements.receive(join, result, STRING_ELEMENTS);
+    return elements.receive(join, result);
   };
 
 /** Each present element is the receiver of its own toLocaleString, even when GetV needs a wrapper. */
@@ -68,7 +67,7 @@ export const elementsToLocaleString =
     const convert = (element: IrValueId, text: IrValueId) => elementToLocaleString(b, call.instr, element, text);
     const join = (object: IrValueId) => (r: IrValueId) =>
       joinElements(b, call.instr, elements.length, object, undefined, r, convert);
-    return elements.receive(join, result, STRING_ELEMENTS);
+    return elements.receive(join, result);
   };
 
 /** Invoke(`receiver`, "toLocaleString") of one present element, whose String is `text`. */

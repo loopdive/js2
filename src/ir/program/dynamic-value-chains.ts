@@ -457,8 +457,6 @@ const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Sy
 const PARTIAL_FUNCTION = "ToPrimitive of a built-in function whose own properties the realm does not all know";
 const FUNCTION_WITHOUT_TO_STRING =
   "ToPrimitive of a function whose chain lost Function.prototype's toString: Object.prototype's, which the realm lacks";
-const ROOTLESS_CHAIN =
-  "ToPrimitive of an object without a toString, in a program whose Object.create or setPrototypeOf may leave a chain without the root";
 /** The families whose objects reach the root's `toString` with a tag of their prototype's. */
 const TAGGED_FAMILIES = ["collection", "weakHolder", "buffer", "generator", "promise", "disposableStack"] as const;
 
@@ -489,26 +487,25 @@ export function conversionBuilders(
    * program whose objects may have another tag than "Object" or a chain that does not end at the root. (#7933, #7932,
    * #8040) A keyed collection's, a buffer's or a Promise's tag is its prototype's, (#8038) and a generator object's;
    * (#8848) an object of a program that holds Symbol may carry its own @@toStringTag.
-   * (#8211) Where `setPrototypeOf` may run, the object's links say at run time whether the root's `toString` is its own.
+   * (#8211, #8903) Where `Object.create` or `setPrototypeOf` may run, the object's links say at run time whether the
+   * root's `toString` is its own.
    */
   const rootToString = (instr: IrInstr): ToPrimitiveBuilders["rootToString"] => {
     const { createsFromPrototype, setsPrototypeOf, deletes, argumentsObjects } = program.objects;
-    const rootless: Arm = (r) => builders.abort(instr, ROOTLESS_CHAIN, r);
     const tag = (object: IrValueId) => tagAnswer(builders, program, instr, object, ["object"]);
-    if (createsFromPrototype) return (_, r) => rootless(r);
-    if (setsPrototypeOf)
-      return (object, r) =>
-        whereInherits(builders, object, (root) => objectRoot(errors, root), tag(object), rootless, CARRIER)(r);
+    if (createsFromPrototype || setsPrototypeOf)
+      return (object, missing) =>
+        whereInherits(builders, object, (root) => objectRoot(errors, root), tag(object), missing, CARRIER);
     const tagged =
       deletes ||
       argumentsObjects ||
       admitted.includes("symbol") ||
       holdsRealmObject(program) ||
       TAGGED_FAMILIES.some((family) => holdsFamily(program, family));
-    return tagged ? (object, r) => tag(object)(r) : undefined;
+    return tagged ? tag : undefined;
   };
   /** OrdinaryToPrimitive of `value` under `variant`, written out: the primitive, a carrier, into `result`. */
-  const toPrimitiveBody = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
+  const ordinaryPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     const { hint } = variant;
     const unknownText: Arm = (r) => builders.abort(instr, SOURCE_TEXT[hint === "number" ? "default" : hint], r);
     // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
@@ -556,10 +553,14 @@ export function conversionBuilders(
           }
         : {}),
     };
-    const ordinary: Arm = (r) => ordinaryToPrimitive(b, value, variant, r);
+    return ordinaryToPrimitive(b, value, variant, result);
+  };
+  /** ToPrimitive of `value` under `variant`, written out like {@link ordinaryPrimitive}. */
+  const toPrimitiveBody = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
+    const ordinary: Arm = (r) => ordinaryPrimitive(instr, value, variant, r);
     // (#7934) §7.1.1 step 1.a: GetMethod(input, @@toPrimitive) first, where the program can name the key.
     return admitted.includes("symbol")
-      ? exoticToPrimitive(builders, program, instr, value, askedHint(hint), primitives, ordinary, result)
+      ? exoticToPrimitive(builders, program, instr, value, askedHint(variant.hint), primitives, ordinary, result)
       : ordinary(result);
   };
   /**
@@ -750,5 +751,5 @@ export function conversionBuilders(
     const variant = toPrimitiveVariantOfHelper(symbol);
     if (variant !== undefined) return toPrimitiveBody(instr, instr.args[0]!, variant, instr.result!);
   };
-  return { stringOf, keyTextOf, toNumber, primitiveOf, primitivesOf, sharedConversion };
+  return { stringOf, keyTextOf, toNumber, primitiveOf, primitivesOf, ordinaryPrimitive, sharedConversion };
 }

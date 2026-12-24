@@ -420,8 +420,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     missing: (kind) => {
       // (#7354 C2) An object's data keys of Object.prototype are answered where the object's own or source-built chain
       // holds them (the object arm); only the accessor would run code the realm lacks.
-      if (kind === "object")
-        return OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name) ? "Object.prototype's accessor" : undefined;
+      if (kind === "object") return lacksAccessor(b, name) ? "Object.prototype's accessor" : undefined;
       if (kind === "function")
         return BUILTIN_REACHABLE_KEYS.function.has(name) &&
           !functionPrototypeHolds(name, b.functionPrototype) &&
@@ -513,7 +512,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       ...(kind === "object" ? { object: read } : { function: (r, _throwTypeError, abort) => read(r, abort) }),
     };
   };
-  if (OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name) && kinds.includes("object") && kinds.some((k) => !access.missing(k)))
+  if (lacksAccessor(b, name) && kinds.includes("object") && kinds.some((k) => !access.missing(k)))
     return memberAccess(b, site, ownFirst("object"), result, kinds);
   if (ctor !== undefined && access.missing("function"))
     return memberAccess(b, site, ownFirst("function"), result, kinds);
@@ -576,6 +575,10 @@ function primitivePinnedGet(
   const base = b.fresh();
   return [...b.realmIntrinsic(prototype, base), ...pinnedGet(b, site, base, (s) => b.abort(site.instr, reason, s), r)];
 }
+
+/** Whether the realm's root lacks its accessor `name` (`__proto__`): (#8903) the Object family brings it. */
+const lacksAccessor = (b: MemberAccessBuilders, name: string): boolean =>
+  !b.root && OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name);
 
 /**
  * (#7354 O3) The write of the instruction's value to its key on its once-evaluated receiver, its OrdinarySet answer
@@ -707,7 +710,7 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string, 
     // would run code the realm lacks: Object.prototype's. (#7489) A function's `caller` is the realm's: a sloppy
     // function's own read-only one, else Function.prototype's %ThrowTypeError% setter.
     missing: (kind) => {
-      return MEMBER_ACCESS_ARM[kind] !== "type-error" && OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name)
+      return MEMBER_ACCESS_ARM[kind] !== "type-error" && lacksAccessor(b, name)
         ? "Object.prototype's accessor"
         : undefined;
     },

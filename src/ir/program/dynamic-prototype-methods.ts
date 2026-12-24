@@ -32,7 +32,8 @@ import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
 import { typedArrayFrom, typedArrayOf } from "./dynamic-typed-array-from.js";
 import { UINT8_ARRAY_METHOD_ALGORITHMS, UINT8_ARRAY_STATIC_ALGORITHMS } from "./dynamic-uint8-array-text.js";
 import { dateFieldMethod, dateNow, dateTimeMethod, dateUTC } from "./dynamic-date.js";
-import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
+import { dateToJson } from "./date-to-json.js";
+import { DATE_FIELD_METHODS, DATE_TO_JSON } from "../../shared/contracts/date-components.js";
 /**
  * (#7354 P1, G1) The dynamic-value legalization of a call whose callee may be a built-in the realm holds, answered by
  * the callee's identity with the realm's function object: the Object.prototype methods held by name, the conversion
@@ -57,6 +58,8 @@ import {
   LAZY_ITERATOR_METHODS,
   lazyIteratorMethodId,
   HAS_INSTANCE_ID,
+  DATE_TO_PRIMITIVE_ID,
+  SYMBOL_TO_PRIMITIVE_ID,
   STRING_ITERATOR_ID,
   BIGINT_ID,
   BIGINT_STATICS,
@@ -76,6 +79,8 @@ import {
   REGEXP_EXEC_ID,
   REGEXP_COMPILE_ID,
   REGEXP_COMPILE_METHOD,
+  REGEXP_ESCAPE_ID,
+  REGEXP_ESCAPE_METHOD,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
   REGEXP_TEST_METHOD,
@@ -140,7 +145,6 @@ import {
   mayReplaceSymbolMethod,
   holdsIteratorPrototype,
   reachesIteratorPrototype,
-  holdsRegExpExec,
   namesUnheldSymbol,
   readsSymbolKey,
   type LegalizationProgram,
@@ -165,8 +169,11 @@ import { regexpSymbolSplit } from "./dynamic-regexp-split.js";
 import { regexpSymbolMatchAll } from "./regexp-match-all.js";
 import { arrayCopyWithin, arrayFill } from "./dynamic-array-fill.js";
 import { regexpSymbolReplace } from "./regexp-symbol-replace.js";
+import { PROTO_GETTER_ID, PROTO_KEY, PROTO_SETTER_ID } from "../../runtime/contracts/program-accessors.js";
 import { REGEXP_SYMBOL_METHODS, type RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { regexpCompile } from "./regexp-compile.js";
+import { dateToPrimitive, symbolToPrimitive } from "./to-primitive-methods.js";
+import { regexpEscape } from "./regexp-escape.js";
 import { regexpExec, regexpSymbolMatchOrSearch, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayAt } from "./dynamic-array-at.js";
 import { arrayPop } from "./dynamic-array-pop.js";
@@ -178,7 +185,7 @@ import { arraySplice } from "./dynamic-array-splice.js";
 import { arraySort, arrayToSorted } from "./dynamic-array-sort.js";
 import { disposableStackMethod } from "./dynamic-disposable-stacks.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
-import { OBJECT_ACCESSOR_ALGORITHMS } from "./dynamic-legacy-accessors.js";
+import { OBJECT_ACCESSOR_ALGORITHMS, getProto, setProto } from "./dynamic-legacy-accessors.js";
 import { errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
 import {
   ERROR_STACK,
@@ -282,6 +289,11 @@ export function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId,
   if (callee?.kind !== "dyn.member_get" || callee.recv !== uncoerced(call.args[0]!, definitions)) return undefined;
   return constantKeyOf(definitions, callee.key);
 }
+
+const toPrimitiveRungs = (program: LegalizationProgram): BuiltinRung[] => [
+  ...(holdsFamily(program, "date") ? [identityRung(DATE_TO_PRIMITIVE_ID, dateToPrimitive, {})] : []),
+  ...(holdsFamily(program, "symbol") ? [identityRung(SYMBOL_TO_PRIMITIVE_ID, symbolToPrimitive, {})] : []),
+];
 
 /** (#8157) A native getter's call: the kernel runs its algorithm over the call's `this`. */
 const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
@@ -413,6 +425,13 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...BUILTIN_RUNG_NAMES.methods
       .filter((name) => objects.prototypeMethodNames.has(name))
       .map((name) => identityRung(objectPrototypeMethodId(name), OBJECT_PROTOTYPE_ALGORITHMS[name], { name })),
+    // (#8903) Whoever reads `__proto__` holds the root with it (`source-plain-objects.ts`).
+    ...(holdsFamily(program, "object")
+      ? [
+          identityRung(PROTO_GETTER_ID, getProto, { name: PROTO_KEY }),
+          identityRung(PROTO_SETTER_ID, setProto, { name: PROTO_KEY }),
+        ]
+      : []),
     ...(holdsFamily(program, "wrapper")
       ? BUILTIN_RUNG_NAMES.numberPredicates.map((name) =>
           identityRung(realmMethodId("Number", name), (b, call, r) => numberPredicate(b, call, name, r), {
@@ -438,6 +457,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
               name,
             }),
           ),
+          identityRung(realmMethodId("Date.prototype", DATE_TO_JSON), dateToJson, { name: DATE_TO_JSON }),
           ...DATE_FIELD_METHODS.map((name) =>
             identityRung(realmMethodId("Date.prototype", name), (b, call, r) => dateFieldMethod(b, call, name, r), {
               name,
@@ -560,9 +580,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ...REGEXP_SYMBOL_METHODS.filter(({ name }) => mayReplaceSymbolMethod(objects, name)).map(({ name, id }) =>
             identityRung(id, REGEXP_SYMBOL_ALGORITHMS[name], {}),
           ),
+          identityRung(REGEXP_ESCAPE_ID, regexpEscape, { name: REGEXP_ESCAPE_METHOD, thisless: true }),
           identityRung(REGEXP_COMPILE_ID, regexpCompile, { name: REGEXP_COMPILE_METHOD }),
           identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
-          ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
+          identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD }),
         ]
       : []),
     ...(holdsFamily(program, "collection")
@@ -625,6 +646,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     // (#8589) Function.prototype[@@hasInstance], held where the source reads its key.
     ...(readsSymbolKey(objects, "hasInstance") ? [identityRung(HAS_INSTANCE_ID, functionHasInstance, {})] : []),
+    // (#8903) Date.prototype's and Symbol.prototype's @@toPrimitive alike.
+    ...(readsSymbolKey(objects, "toPrimitive") ? toPrimitiveRungs(program) : []),
     // (#8129) String.prototype[@@iterator] alike.
     ...(holdsFamily(program, "stringIterator") && objects.iteratorKey
       ? [identityRung(STRING_ITERATOR_ID, stringIteratorMethod, {})]

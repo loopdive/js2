@@ -32,7 +32,6 @@ import { byProxy, objectStatic, type ObjectStaticBuilders } from "./dynamic-obje
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { I32, type Arm } from "./dynamic-value-chains.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
-import { unlessStringObject } from "./own-property-guards.js";
 import {
   vectorOf,
   argumentCount,
@@ -146,9 +145,9 @@ function listElementTest(
 /**
  * §7.3.19 CreateListFromArrayLike(argArray) as the dispatcher's argument list, then `then` over it: an object's or a
  * function's elements up to ToLength(Get(argArray, "length")), read in index order; a TypeError for a primitive, but
- * for an `undefined` or `null` argArray where `nullishIsEmpty` (Function.prototype.apply's step 3: no arguments). An
- * object whose own index properties the realm lacks (a String object, `unlessStringObject`) and a list above
- * {@link LIST_LIMIT} are the run-time abort, as is (#8720) every list where no caller is installed to read its elements.
+ * for an `undefined` or `null` argArray where `nullishIsEmpty` (Function.prototype.apply's step 3: no arguments). A
+ * list above {@link LIST_LIMIT} is the run-time abort, as is (#8720) every list where no caller is installed to read its
+ * elements.
  */
 export function withArgumentList(
   b: FunctionMethodBuilders,
@@ -186,7 +185,7 @@ export function withArgumentList(
     nullishIsEmpty && MEMBER_ACCESS_ARM[kind] === "type-error"
       ? none(r)
       : IS_OBJECT[kind]
-        ? unlessStringObject(b, instr, b.program, argArray, undefined, arrayLike)(r)
+        ? arrayLike(r)
         : typeErrorAnswer(b, instr, "CreateListFromArrayLike called on non-object", r);
   return (r) => b.kindChain(instr, argArray, r, byList, b.kinds.kindsOf(argArray), CARRIER);
 }

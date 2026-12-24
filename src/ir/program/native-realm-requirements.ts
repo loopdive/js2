@@ -384,6 +384,7 @@ const ARRAY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.create-array",
   ...OWN_KEY_LIST_CONTRACTS,
   "js.object.regexp-exec",
+  "js.object.regexp-exec-indices",
   "js.object.string-split",
   "js.object.regexp-split",
   "js.object.json-parse",
@@ -502,7 +503,7 @@ const BIGINT_STATIC_IDS: readonly string[] = BIGINT_STATICS.map((name) => realmM
  * member access reads through; (#7732) `BigInt`, its prototype and the prototype's native methods, without the statics.
  */
 const PRIMITIVE_FAMILY_BASE = {
-  Symbol: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
+  Symbol: [...familyIntrinsics(["Symbol"]).filter((id) => !SPELLED_VALUES.has(id)), SYMBOL_DESCRIPTION_GETTER_ID],
   BigInt: familyIntrinsics(["BigInt"]).filter((id) => !BIGINT_STATIC_IDS.includes(id)),
 };
 /** (#8752) What an object made of a Symbol or a BigInt inherits. */
@@ -1072,9 +1073,10 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
   if (!description.features.includes("js.object.unheld")) return undefined;
   const values = heldValueIds(description);
   const blocksWrite = (property: NativeRealmProperty): boolean => property.kind === "accessor" || !property.writable;
-  const objects = heldRows(description).flatMap(({ id, identityOnly, properties, callable, heldWith }) => {
+  const objects = heldRows(description).flatMap((row) => {
+    const { id, identityOnly, properties } = row;
     if (identityOnly || id === MATH_ID || !values.has(id)) return [];
-    const accessors = seedsAccessors({ callable, heldWith }, description);
+    const accessors = seedsAccessors(row, description);
     const seeded = (property: NativeRealmProperty): boolean =>
       refersWithin(values, property) && (property.kind === "data" || accessors);
     const unheld = properties.filter((property) => property.key.kind === "string" && !seeded(property));
@@ -1098,12 +1100,16 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
 }
 /**
  * Whether the kernel seeds the accessors of `row` whose functions the realm holds (`familyProperties`): (#7739) a family
- * object's, (#8108) a family constructor's, and (#7489) %Function.prototype%'s only where the program can reach one.
+ * object's, (#8108) a family constructor's, (#8547) the root's, and (#7489) %Function.prototype%'s only where the
+ * program can reach one.
  */
 export const seedsAccessors = (
-  { callable, heldWith }: Pick<NativeRealmIntrinsic, "callable" | "heldWith">,
+  { id, callable, heldWith }: Pick<NativeRealmIntrinsic, "id" | "callable" | "heldWith">,
   description: NativeRealmDescription,
-): boolean => heldWith !== undefined || (callable !== undefined && description.restrictedFunctionAccessors);
+): boolean =>
+  id === OBJECT_PROTOTYPE_ID ||
+  heldWith !== undefined ||
+  (callable !== undefined && description.restrictedFunctionAccessors);
 /**
  * The literal texts of the held rows, once each: each callable's initial name, a partially materialized object's
  * complete initial string keys (#7816, which its own-miss guard compares), each property's string key and string

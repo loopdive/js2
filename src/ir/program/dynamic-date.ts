@@ -5,17 +5,19 @@ import {
   DATE_COMPONENTS,
   DATE_LEGACY_YEAR_BASE,
   DATE_SET_YEAR,
+  DATE_TEXT_MODES,
   DATE_TO_ISO_STRING,
   type DateComponent,
   type DateComponentGetter,
   type DateComponentSetter,
   type DateFieldMethod,
+  type DateTextMethod,
 } from "../../shared/contracts/date-components.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
 import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { BUILTIN_RUNG_NAMES, REALM_BRAND } from "./builtin-prototype-keys.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { BuiltinCall, InPlaceCall } from "./builtin-method-algorithms.js";
 import { branded, receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -36,6 +38,9 @@ import { BOOLEAN, CARRIER, F64, booleanOf, numberConst } from "./dynamic-value-t
  * WASI program, whose legacy Date reads `clock_time_get`, never gets the frozen time.
  */
 const FROZEN_CLOCK_TIME = 0;
+
+/** A method's call, by its receiver and arguments alone. */
+type DateCall = InPlaceCall & Pick<BuiltinCall, "argumentVector">;
 
 /** The components a time value is made of, in `js.object.date-utc`'s operand order. */
 const CALENDAR_COMPONENTS = DATE_COMPONENTS.slice(0, DATE_UTC_DEFAULTS.length);
@@ -177,7 +182,7 @@ const thisTimeValue = (
 /** ThisTimeValue of a built-in call's receiver (`thisTimeValue`). */
 const thisTimeValueOfCall = (
   b: ChainBuilders,
-  { instr, receiver, detached }: BuiltinCall,
+  { instr, receiver, detached }: InPlaceCall,
   access: Arm,
   result: IrValueId,
 ): IrInstr[] => thisTimeValue(b, instr, receiver, receiverKinds(b, receiver, detached), access, result);
@@ -256,7 +261,7 @@ function getterValue(
  */
 function setComponents(
   b: ObjectStaticBuilders,
-  call: BuiltinCall,
+  call: DateCall,
   time: IrValueId,
   name: DateComponentSetter | typeof DATE_SET_YEAR,
   result: IrValueId,
@@ -312,12 +317,13 @@ function isoString(b: ObjectStaticBuilders, instr: IrInstr, time: IrValueId, res
   return [booleanOf("f64.eq", time, time, valid), b.branch(valid, text, invalid, result, CARRIER)];
 }
 
+const isText = (name: DateFieldMethod): name is DateTextMethod => name in DATE_TEXT_MODES;
 const isGetter = (name: DateFieldMethod): name is DateComponentGetter => name in DATE_COMPONENT_GETTERS;
 
-/** (#8154, #8621) A component getter (§21.4.4; local time is UTC) or setter, Annex B's too, or (#8713) `toISOString`. */
+/** (#8154, #8621) A component getter (§21.4.4; local time is UTC) or setter, Annex B's too, or (#8713, #8903) a text. */
 export function dateFieldMethod(
   b: ObjectStaticBuilders,
-  call: BuiltinCall,
+  call: DateCall,
   name: DateFieldMethod,
   result: IrValueId,
 ): IrInstr[] {
@@ -328,6 +334,7 @@ export function dateFieldMethod(
       const [time, value] = [b.fresh(), b.fresh()];
       const read = realmCall("js.object.date-time", [call.receiver], time);
       if (name === DATE_TO_ISO_STRING) return [read, ...isoString(b, call.instr, time, r)];
+      if (isText(name)) return [read, ...b.selectorCall("js.object.date-format", [time], DATE_TEXT_MODES[name], r)];
       return [
         read,
         ...(isGetter(name) ? getterValue(b, time, name, value) : setComponents(b, call, time, name, value)),
