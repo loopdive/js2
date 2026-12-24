@@ -36,14 +36,20 @@ export interface PrivateNameDeclaration {
   readonly members: readonly ts.ClassElement[];
 }
 
-/** What `name` refers to: the innermost class around it that declares it, as a member of any kind; none in an invalid program. */
-export function privateNameDeclaration(name: ts.PrivateIdentifier): PrivateNameDeclaration | undefined {
+/**
+ * What `name` refers to: the innermost class around `place` that declares it, as a member of any kind; none in an
+ * invalid program. `place` is the reference itself, or (#8949) the direct `eval` call whose text holds it.
+ */
+export function privateNameDeclaration(
+  name: ts.PrivateIdentifier,
+  place: ts.Node = name,
+): PrivateNameDeclaration | undefined {
   const declares = (member: ts.ClassElement): boolean =>
     member.name !== undefined &&
     ts.isPrivateIdentifier(member.name) &&
     member.name.text === name.text &&
     (isPrivateMethod(member) || ts.isPropertyDeclaration(member));
-  for (let node = ts.findAncestor(name, ts.isClassLike); node; node = ts.findAncestor(node.parent, ts.isClassLike)) {
+  for (let node = ts.findAncestor(place, ts.isClassLike); node; node = ts.findAncestor(node.parent, ts.isClassLike)) {
     const members = node.members.filter(declares);
     if (members.length > 0) return { declaringClass: node, members };
   }

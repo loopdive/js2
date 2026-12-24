@@ -4,7 +4,7 @@
 import { createTemporalInstant } from "./create.js";
 import { epochMillisecondsToNanoseconds } from "./epoch.js";
 import type { Instant } from "./instant.js";
-import { getDateValue } from "./intrinsics.js";
+import { getDateValue } from "../shared/intrinsics.js";
 
 /** Only its method is used. A class body is strict code in a linked script too, so the method gets a primitive receiver as it is. */
 export class LegacyDate {

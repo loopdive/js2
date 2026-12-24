@@ -38,25 +38,8 @@ node --experimental-strip-types "$scope_ts" candidates --report "$out/edition-re
 rechecks=()
 recheck() { # <path-list> <label> <override-flag> [compile-timeout-ms]
   [ -s "$1" ] || return 0
-  local prefix="test262-recheck-$2" status=0
-  # (#8818) The IR merge job checks out only what a report needs; a re-check
-  # compiles, so it needs the whole tree and the bundles.
-  if [ ! -f scripts/compiler-bundle.mjs ]; then
-    git sparse-checkout disable
-    bash scripts/build-test262-bundles.sh
-  fi
-  # The runner appends to its results file; start from an empty one.
-  rm -f "benchmarks/results/$prefix-results-$2.jsonl"
-  env TEST262_PATH_FILTER_FILE="$1" TEST262_PATH_FILTER="" TEST262_CHUNK_INDEX=0 TEST262_CHUNK_TOTAL=1 \
-    COMPILER_POOL_SIZE=1 TEST262_RESULT_PREFIX="$prefix" RUN_TIMESTAMP="$2" \
-    ${4:+TEST262_COMPILE_TIMEOUT_MS=$4} \
-    node node_modules/vitest/dist/cli.js run tests/test262-chunk-dynamic.test.ts --reporter=dot || status=$?
-  # Vitest exits 1 when a test262 row fails; anything else is a crash.
-  if [ "$status" -gt 1 ]; then
-    echo "::error::the re-check crashed (vitest exit $status)"
-    exit "$status"
-  fi
-  rechecks+=("$3" "benchmarks/results/$prefix-results-$2.jsonl")
+  scripts/test262-rerun-paths.sh "$1" "$2" "${4:-}"
+  rechecks+=("$3" "benchmarks/results/test262-recheck-$2-results-$2.jsonl")
 }
 recheck "$out/recheck-watched.txt" watched --recheck-watched "$(node --input-type=module -e \
   "import { RECHECK_COMPILE_TIMEOUT_MS as ms } from './scripts/lib/test262-timeout-watch.mjs'; console.log(ms)")"

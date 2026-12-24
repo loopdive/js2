@@ -6,7 +6,7 @@ import type { Duration } from "./duration.js";
 import type { DurationRecord } from "./duration-record.js";
 import type { EpochNanoseconds } from "./epoch.js";
 import type { Instant } from "./instant.js";
-import { createObject, setSlots } from "./intrinsics.js";
+import { createObject, setSlots } from "../shared/intrinsics.js";
 import type { ISODate } from "./iso-calendar.js";
 import type { PlainDate } from "./plain-date.js";
 import type { PlainDateTime } from "./plain-date-time.js";

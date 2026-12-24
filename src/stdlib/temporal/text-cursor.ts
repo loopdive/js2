@@ -2,7 +2,7 @@
 //
 // #8375 — the reading position of the string parsers. A `take` function that does not find its text may leave the
 // position moved, so a parser that wants to try something else starts again with a new cursor.
-import { isDigit, isLowercaseLetter, toLowercase } from "./ascii.js";
+import { isDigit, isLowercaseLetter, toLowercase } from "../shared/ascii.js";
 
 export interface TextCursor {
   readonly text: string;
