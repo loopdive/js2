@@ -66,6 +66,20 @@ Prepared path, standalone, SHA-256 of 64 KiB × 50, 4-core cloud machine, 2026-1
 
 The WasmGC module is 1.7 kB, the linear one 5.5 kB: neither holds the realm any more.
 
+## Review
+
+A review with fresh context ran about 300 programs and as many random ones against the commit before. It found no wrong
+answer, but programs that stopped working, all fixed here with a test each: a length computed from other lengths; an
+element compared with `undefined`; an element stored in a number variable (`if (a[i] < m) m = a[i]`), or taken by `||` and
+`??`; a use before the declaration or in another `case`; a helper module with its own `class Uint8Array`; a parameter
+annotated as something else. The flow resolved each name once per place: 400 helpers took 21.5 s to compile, now 7.0 s
+(18.8 s before this issue). Also from it: one predicate for "used as memory is" and one `when`; the proof hands the lowering
+what an allocation is made of.
+
+Left as it is: `realm/throw-type-error.ts` keeps its name, although it throws a RangeError too: 25 modules import it.
+`yield` of a number in a generator that a `for…of` reads traps, as before; a helper whose result is now a number reaches
+that too.
+
 ## Not in here
 
 - A typed array in a module's variable that is passed to a function (a value in a global).
