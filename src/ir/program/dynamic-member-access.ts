@@ -18,10 +18,12 @@ import {
   BUILTIN_REACHABLE_KEYS,
   functionPrototypeHolds,
   FUNCTION_INHERITED_ROOT_KEYS,
+  FUNCTION_PROTOTYPE_METHODS,
   identityOnlyKeyRefusal,
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
   OBJECT_PROTOTYPE_ID,
   nativeObjectPrototypeMethod,
+  NATIVE_STRING_METHOD_NAMES,
   UNHELD_ACCESS,
   HELD_V8_ERROR_KEYS,
   V8_ERROR_KEYS,
@@ -380,7 +382,24 @@ export function dynamicMemberRead(b: MemberAccessBuilders, member: MemberGet, re
   const site = memberSite(member);
   const constant = constantKey(b, site);
   if (constant === undefined) return computedMemberAccess(b, site, result);
-  return [...constant.prelude, ...constantRead(b, { ...member, key: constant.key }, constant.name, result)];
+  const { key, name, prelude } = constant;
+  const ordinary: Arm = (r) => constantRead(b, { ...member, key }, name, r);
+  const kinds = b.kindsOf(member.recv);
+  let probe: Parameters<typeof realmCall>[0];
+  if (NATIVE_STRING_METHOD_NAMES.has(name) && kinds.includes("string") && heldPrototype(b, "string") !== undefined) {
+    probe = "js.object.try-read-string-prototype-data";
+  } else if (FUNCTION_PROTOTYPE_METHODS.some((method) => method === name) && kinds.includes("function")) {
+    probe = "js.object.try-read-function-prototype-data";
+  } else {
+    return [...prelude, ...ordinary(result)];
+  }
+  const [own, miss] = [b.fresh(), b.fresh()];
+  return [
+    ...prelude,
+    realmCall(probe, [member.recv, key], own),
+    { kind: "unary", op: "ref.is_null", rand: own, result: miss, resultType: BOOLEAN },
+    b.branch(miss, ordinary, (r) => [carried(own, r)], result, b.carrier),
+  ];
 }
 
 /** The read of the constant key `name`. */
@@ -984,7 +1003,17 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
         realmCall("js.object.has", [recv, key], found),
         b.branch(found, readOrWrite, absent, t, resultType),
       ];
-      return unlessUnpinned(b, recv, key, mode.kind, held, (t) => abort(UNPINNED_KEY, t), s, resultType);
+      const slow: Arm = (t) =>
+        unlessUnpinned(b, recv, key, mode.kind, held, (u) => abort(UNPINNED_KEY, u), t, resultType);
+      if (mode.kind !== "read" || kind !== "object") return slow(s);
+      // The key has already been converted. A miss cannot repeat coercion
+      // or skip the unheld check, a getter, or an inherited lookup.
+      const [own, miss] = [b.fresh(), b.fresh()];
+      return [
+        realmCall("js.object.try-read-own-data", [recv, key], own),
+        { kind: "unary", op: "ref.is_null", rand: own, result: miss, resultType: BOOLEAN },
+        b.branch(miss, slow, (t) => [carried(own, t)], s, resultType),
+      ];
     };
     /** The access by the property key of a value that holds one of `kinds` (no Symbol). */
     const byConverted = (kinds: readonly CarrierKind[], s: IrValueId): IrInstr[] => {

@@ -198,7 +198,11 @@ export class ObjectLowering {
         this.#compare(stack);
         break;
       case "object.is":
-        this.#test(instr.type, stack);
+        // Every object there is can be compared.
+        if (instr.nullable) {
+          stack.pop();
+          this.#produce(stack, [op("drop"), i32(1)], I32);
+        } else this.#test(instr.type, stack);
         break;
       case "object.as":
         this.#cast(instr.type, instr.nullable ?? false, stack);
