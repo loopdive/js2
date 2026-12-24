@@ -467,7 +467,6 @@ const SOURCE_TEXT = {
   default: "+ of a function: its source text, which the closure does not carry",
   order: "ordering or ToBigInt of a function: its source text, which the closure does not carry",
 } as const;
-const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Symbol";
 const PARTIAL_FUNCTION = "ToPrimitive of a built-in function whose own properties the realm does not all know";
 const FUNCTION_WITHOUT_TO_STRING =
   "ToPrimitive of a function whose chain lost Function.prototype's toString: Object.prototype's, which the realm lacks";
@@ -594,13 +593,7 @@ export function conversionBuilders(
     if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
     return [sharedCall(instr, toPrimitiveHelper(variant), [value], result, CARRIER)];
   };
-  const toStringArm = (
-    instr: IrInstr,
-    kind: CarrierKind,
-    value: IrValueId,
-    result: IrValueId,
-    primitiveText: Conversion = stringOf,
-  ): IrInstr[] => {
+  const toStringArm = (instr: IrInstr, kind: CarrierKind, value: IrValueId, result: IrValueId): IrInstr[] => {
     switch (TO_STRING_ARM[kind]) {
       case "as-string":
         return [intrinsic(instr, "js.value.as_string", [value], result)];
@@ -633,7 +626,7 @@ export function conversionBuilders(
       case "to-primitive": {
         const primitive = fresh();
         const variant = toPrimitiveVariant(kind, "string");
-        return [...toPrimitive(instr, value, variant, primitive), ...primitiveText(instr, primitive, result, answers)];
+        return [...toPrimitive(instr, value, variant, primitive), ...stringOf(instr, primitive, result, answers)];
       }
     }
   };
@@ -644,31 +637,6 @@ export function conversionBuilders(
     result: IrValueId,
     held: readonly CarrierKind[] = kinds.kindsOf(value),
   ): IrInstr[] => kindChain(instr, value, result, (kind, r) => toStringArm(instr, kind, value, r), held);
-  /**
-   * (#7934) The ToString half of ToPropertyKey (§7.1.19) of `value`, which holds no Symbol: {@link stringOf}, but an
-   * object whose primitive is a Symbol is keyed by that Symbol, which a text cannot carry: the run-time abort, where
-   * ToString's own answer would be the TypeError.
-   */
-  const keyTextOf: Conversion = (instr, value, result, held = kinds.kindsOf(value)) =>
-    kindChain(
-      instr,
-      value,
-      result,
-      (kind, r) =>
-        toStringArm(instr, kind, value, r, (site, primitive, text, answered) =>
-          builders.splitKinds(
-            site,
-            primitive,
-            isSymbolKind,
-            (s) => builders.abortText(site, SYMBOL_KEY_PRIMITIVE, s),
-            (strings) => (s) => stringOf(site, primitive, s, strings),
-            text,
-            STRING,
-            answered,
-          ),
-        ),
-      held,
-    );
   // The shared function converts every kind but a Number, so a site calls it where its value may be any object.
   // Leave Symbol protocol checks in the converting function.
   const otherKinds = admitted.filter((kind) => kind !== "number");
@@ -755,6 +723,29 @@ export function conversionBuilders(
     return { instrs, value: result };
   };
   /**
+   * ToPropertyKey (§7.1.19) of `value`, a carrier: (#7934) a Symbol is its own key, (#9136) and so is the Symbol an
+   * object's ToPrimitive answers; any other primitive's ToString is.
+   */
+  const propertyKeyOf: Conversion = (instr, value, result, held = kinds.kindsOf(value)) => {
+    const primitive = primitiveOf(instr, value, "string", held);
+    const primitiveKinds = primitive.value === value ? held : kinds.kindsOf(primitive.value);
+    kinds.learn(result, ["string", ...primitiveKinds.filter(isSymbolKind)]);
+    const keyed = builders.splitKinds(
+      instr,
+      primitive.value,
+      isSymbolKind,
+      (r) => [carried(primitive.value, r)],
+      (strings) => (r) => {
+        const string = fresh();
+        return [...stringOf(instr, primitive.value, string, strings), carried(string, r)];
+      },
+      result,
+      CARRIER,
+      primitiveKinds,
+    );
+    return [...primitive.instrs, ...keyed];
+  };
+  /**
    * (#7354 L0a) The ToPrimitive of each once-evaluated operand in source order (`+`, the relational operators and
    * loose equality convert the left operand first): the instructions, then the primitives they answer. `hint` is
    * "number" for the numeric operators (§7.1.3) and "order" for the relational ones (§7.2.13).
@@ -772,5 +763,5 @@ export function conversionBuilders(
     const variant = toPrimitiveVariantOfHelper(symbol);
     if (variant !== undefined) return toPrimitiveBody(instr, instr.args[0]!, variant, instr.result!);
   };
-  return { stringOf, keyTextOf, toNumber, primitiveOf, primitivesOf, sharedConversion };
+  return { stringOf, propertyKeyOf, toNumber, primitiveOf, primitivesOf, sharedConversion };
 }
