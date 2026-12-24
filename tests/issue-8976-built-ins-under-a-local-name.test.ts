@@ -43,6 +43,12 @@ const map = Reflect.construct(kept.Map, [[[1, 2]]], Heir);
 var out = [map.get(1), map instanceof Heir].join();`,
   ],
   [
+    "`instanceof` beside a list of the own keys of any object",
+    `const count = (o) => Reflect.ownKeys(o).length;
+class A {}
+var out = [count({}), new A() instanceof A, [] instanceof A, count instanceof Function].join();`,
+  ],
+  [
     "Node's makeSafe",
     `const uncurryThis = Function.prototype.bind.bind(Function.prototype.call), call = uncurryThis(Function.prototype.call);
 function makeSafe(unsafe, safe, next) {

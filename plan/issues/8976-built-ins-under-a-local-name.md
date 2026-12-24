@@ -46,6 +46,10 @@ its source names them. For the first it asked for the pristine global as the her
    the source calls or passes on the `value` of a descriptor under a computed key. The program then holds the methods of
    the keyed collections. Not every method: that made `path` compile in 360 s instead of 160 s and 10 MB instead of 6 MB.
 
+3. `src/ir/program/dynamic-function-operations.ts`: `value instanceof f` in a program that lists the own keys of an object
+   it does not name stopped with the same "a built-in the realm cannot call". Function.prototype is a complete row there,
+   with its `[Symbol.hasInstance]`, which the operator now knows as the realm's own, as it does beside a proxy.
+
 Acceptance: the programs answer as in Node; a program without either keeps its bytes; what the spelling misses stays the
 named stop, never a wrong answer. Quality: no second rule for which constructors a `super(…)` makes.
 
