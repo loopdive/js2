@@ -3,6 +3,9 @@
 // The body producer of `prepareIrProgramSources`: one terminal unit (a function declaration or a script's module-init)
 // lowered from its AST and legalized, against the program-wide plans the producer prepared before any body.
 
+import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
+import type { SealedSites } from "../classes/sealed-instances.js";
+import type { SealedProgram } from "../classes/sealed-program.js";
 import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import {
   supportsIrBackendTargetCapability,
@@ -30,7 +33,12 @@ import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
 import { liftSharedFunctions } from "../objects/shared-functions.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import { lowerFunctionAstToIr, type IrFromAstResolver, type IrFunctionSourceMapContext } from "../from-ast.js";
+import {
+  lowerFunctionAstToIr,
+  type CodeStrictness,
+  type IrFromAstResolver,
+  type IrFunctionSourceMapContext,
+} from "../from-ast.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import type { buildIrPlanningIdentityContext } from "../planning-identity.js";
@@ -94,6 +102,8 @@ export interface SourceUnitLowering {
   }[];
   readonly globalByDeclaration: ReadonlyMap<ts.Declaration, SourceUnitLowering["globals"][number]>;
   readonly postStartupUnits: ReadonlySet<IrUnitId>;
+  /** (#8948) Where the program has sealed constructors. */
+  readonly sealed?: SealedProgram;
   /** Each source's Prepared module-init statements (`preparedModuleInitPopulations`). */
   readonly moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
   /** The program's export resolution (`createModuleExports`). */
@@ -137,6 +147,24 @@ type LoweredSourceUnit = {
   readonly lowered: ReturnType<typeof lowerFunctionAstToIr>;
   readonly functions: readonly IrFunction[];
 };
+
+/** (#8948) What the lowering asks in a program with sealed constructors. */
+function sealedResolver(
+  sealedSites: SealedSites,
+  closureCodeStrictness: CodeStrictness,
+  { localNeedsDynamicCarrier }: Pick<IrFromAstResolver, "localNeedsDynamicCarrier">,
+): Partial<IrFromAstResolver> {
+  return {
+    sealedSites,
+    closureCodeStrictness,
+    // The first value's proven type says nothing about the later ones.
+    localNeedsDynamicCarrier: (local) =>
+      localNeedsDynamicCarrier?.(local) === true ||
+      (local.initializer !== undefined &&
+        sealedSites.readsField(local.initializer) &&
+        declarationBindingWritten(local)),
+  };
+}
 
 /** (#8722) The sources that run code at startup, in order, without the texts an `eval` or a `Function` call runs. */
 const startupSourcesOf = ({ identity, literalCode }: SourceUnitLowering): readonly ts.SourceFile[] =>
@@ -214,6 +242,12 @@ function lowerUnitOnce(
       demoteToLegacy("type-resolution-unsupported", `write to immutable module binding ${node.text}`);
     const inner = declarations.some((home) => home && readsInnerClassName(input.checker, node, home));
     return unitBinding(global, inner);
+  };
+  const { sealed } = lowering;
+  const codeStrictness: CodeStrictness = (code) => {
+    const strictness = dynamicContracts.codeStrictness(code);
+    const unitId = strictness.ambientThisStrict === false ? identity.unitIdByDeclaration.get(code) : undefined;
+    return unitId && sealed?.receivesObject(unitId) ? { ...strictness, ambientThisStrict: true } : strictness;
   };
   const resolver: IrFromAstResolver = {
     sourceClosureInvocation: (expression) => lowering.closureInvocations.get(expression),
@@ -327,6 +361,7 @@ function lowerUnitOnce(
     },
     ...family?.resolver,
     ...dynamicContracts.resolver,
+    ...(sealed && sealedResolver(sealed.sites(unit.sourceId), codeStrictness, dynamicContracts.resolver)),
     endsStartup: () => source === startupSourcesOf(lowering).at(-1),
     // A source that awaits is a module, also without an import or export: a Script that does is refused.
     errorEndsStartup: () =>
@@ -357,7 +392,7 @@ function lowerUnitOnce(
     exported: lowering.exportedUnits.has(unit.id),
     ...(initializer
       ? { classInitializer: initializer, functionCodeStrict: true }
-      : dynamicContracts.codeStrictness(moduleInit ? source : declaration)),
+      : codeStrictness(moduleInit ? source : declaration)),
     identityContext: identity,
     checker: input.checker,
     oracle: input.oracle,

@@ -224,6 +224,7 @@ import {
 import { remainderFastPathPlan } from "./analysis/remainder-fast-path.js";
 import { evaluateConstantCondition } from "../shared/constant-condition.js";
 import type { IrClassInstanceInitializer } from "./classes/class-instance-initializers.js";
+import type { SealedSites } from "./classes/sealed-instances.js";
 import { staticMemberBindingIsUnsound } from "./classes/class-overrides.js";
 import { countedStringAppendPlanIsCurrent } from "./analysis/counted-string-append.js";
 import { collectOwnedStringAppendSymbols, stringBuilderSlotPlan } from "./strings/string-builder-shape.js";
@@ -336,6 +337,7 @@ import {
   usesCarrierMethodCall,
   keyMayRunCode,
   memberReference,
+  storesPlainField,
   type DynamicMember,
 } from "./dynamic/dynamic-member-keys.js";
 import { foldedTypeofConditionArm, globalTypeofTag } from "./bindings/global-typeof.js";
@@ -1303,6 +1305,7 @@ export interface IrFromAstResolver
   iteratesByProtocol?(): boolean; // (#8109) a dynamic for-of and array pattern run `dynamic-iteration.ts`'s steps
   /** (#7773, #7713) The primordial `Symbol` the program cannot replace (`source-program-facts.ts`). */
   isolatedSymbolBinding?(identifier: ts.Identifier): boolean;
+  readonly sealedSites?: SealedSites; // (#8948) `classes/sealed-instances.ts`, where the program has sealed constructors
   heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
   holdsBigInts?(): boolean; // (#8349) the program holds the realm's BigInt family
   readonly mayBeBigInt?: MayBeBigInt; // (#8378) where it does: whether an operand may be a BigInt
@@ -6542,6 +6545,8 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
   // #3053 U1 / #2949 S5.4 — a named read on the dynamic value, or on a receiver an access boxes onto it ((#7106 S1c) a
   // catch binding, a #7128 open carrier), takes the unified reader, whose result is the tag-honest carrier.
   if (recvType.kind === "dynamic" || isBoxedReceiver(recvType, cx)) {
+    const sealed = cx.resolver?.sealedSites?.member(expr);
+    if (sealed) return sealed.read(cx.builder, boxedOperand(recv, expr.expression, cx));
     return dynamicNamedPropertyRead(boxedOperand(recv, expr.expression, cx), propName, cx);
   }
 
@@ -6830,14 +6835,15 @@ function dynamicMember(
   if (name === undefined ? !dynamic : (!dynamic && !moduleVec) || !ts.isIdentifier(name)) return undefined;
   const target = moduleVec ? boxVecToDynamic(recv, cx) : memberCarrier(recv, lhs.expression, cx);
   const sloppy = moduleVec || !cx.functionCodeStrict;
+  const sealed = cx.resolver?.sealedSites?.member(lhs);
   if (ts.isPropertyAccessExpression(lhs)) {
     const key = cx.builder.emitBox(cx.builder.emitStringConst(lhs.name.text), irDynamic(JS_TAG_IDS.String));
-    return { target, key, sloppy };
+    return { target, key, sloppy, sealed };
   }
   // (#7579) An element's key is evaluated after the receiver, as the dynamic value its access converts.
   const value = lowerExpr(lhs.argumentExpression, cx, irDynamic());
   const convertsKey = keyMayRunCode(lhs.argumentExpression, cx.builder.typeOf(value));
-  return { target, key: boxDynamicStoreOperand(value, lhs.argumentExpression, cx), convertsKey, sloppy };
+  return { target, key: boxDynamicStoreOperand(value, lhs.argumentExpression, cx), convertsKey, sloppy, sealed };
 }
 
 /** A dynamic member store's key or value, boxed onto the carrier when it lowers concrete. */
@@ -7688,6 +7694,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     lowerExpression: (source) => lowerExpr(source, cx, irDynamic()),
     boxConcrete: (value, type, source) => boxConcreteToDynamic(value, type, source, cx),
     toStringOf: (value, source) => toStringOfOperand(value, source, cx),
+    sealedSites: cx.resolver?.sealedSites,
   };
 }
 
@@ -10318,8 +10325,9 @@ function lowerPropertyAssignment(expr: ts.BinaryExpression, cx: LowerCtx, receiv
   const member = ts.isPropertyAccessExpression(lhs) ? dynamicMember(lhs, recv, cx) : undefined;
   if (member) {
     const result = lowerExpr(expr.right, cx, irDynamic());
-    const value = boxDynamicStoreOperand(result, expr.right, cx);
-    cx.builder.emitDynMemberSet(member.target, member.key, value, member.sloppy);
+    memberReference(cx.builder, member).write(
+      storesPlainField(member, cx.builder.typeOf(result)) ? result : boxDynamicStoreOperand(result, expr.right, cx),
+    );
     return result;
   }
 
@@ -13237,7 +13245,7 @@ function assignmentTargetReference(target: ts.Expression, cx: LowerCtx): (value:
       "property-write-unsupported",
       `ir/from-ast: destructuring assignment target ${ts.SyntaxKind[lhs.kind]} is not a name or a dynamic member (${cx.funcName})`,
     );
-  return (value) => cx.builder.emitDynMemberSet(member.target, member.key, value, member.sloppy);
+  return memberReference(cx.builder, member).write;
 }
 
 /** (#7377) Where an identifier write stores: a binding in scope, or a module binding the resolver proved writable. */
@@ -14705,6 +14713,8 @@ function proveUnboxedNumberLocal(decl: ts.VariableDeclaration, boundType: IrType
   const bv = asVal(boundType);
   if (!bv || (bv.kind !== "f64" && bv.kind !== "i32")) return true; // not a no-box scalar NUMBER representation — out of scope.
   if (cx.numericLocalScalarForDecl?.(decl) === "number") return true;
+  // (#8948) The value has the type of a sealed field, or one computed from it, also where the checker says `any`.
+  if (decl.initializer && cx.resolver?.sealedSites?.readsField(decl.initializer)) return true;
   const checker = cx.checker;
   if (!checker) return true; // no checker → leave behavior unchanged.
   const tsType = checker.getTypeAtLocation(decl.name);

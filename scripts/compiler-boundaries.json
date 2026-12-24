@@ -2599,6 +2599,30 @@
       "nextBoundary": "Frontend class values (#7840): ClassDefinitionEvaluation over the class's member units and their function objects; moves with function-declaration-values.ts."
     },
     {
+      "path": "src/ir/classes/sealed-shapes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8948",
+      "nextBoundary": "The structs of sealed constructors (#8948): IR class shapes from the sealed layouts, without AST."
+    },
+    {
+      "path": "src/ir/classes/sealed-instances.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8948",
+      "nextBoundary": "Frontend operations on sealed instances (#8948): asked by the AST lowering for a site, they emit IR; moves with it."
+    },
+    {
+      "path": "src/ir/classes/sealed-program.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8948",
+      "nextBoundary": "The sealed constructors of a program (#8948): sites and prototype globals; moves with program-source.ts."
+    },
+    {
       "path": "src/ir/classes/class-initializer-units.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -14858,6 +14882,14 @@
       "destination": "backend-wasmgc",
       "owner": "8886",
       "nextBoundary": "Reservation and fill of the number buffers of a program (#8886); moves with program-consumer.ts into the backend/wasmgc program boundary."
+    },
+    {
+      "path": "src/ir/prepared-program/program-sealed-classes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8948",
+      "nextBoundary": "Collection and reservation of the struct types of sealed classes (#8948); moves with program-consumer.ts into the backend/wasmgc program boundary."
     },
     {
       "path": "src/ir/prepared-program/program-f64-leaves.ts",

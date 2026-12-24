@@ -13,6 +13,7 @@
 // Native string declarations are borrowed from the canonical backend recipe;
 // no resource allocation, codegen context or frontend code enters this plan.
 
+import type { PhysicalSealedClass } from "./program-sealed-classes.js";
 import { forEachPreparedIrInstruction } from "../runtime/prepared-instructions.js";
 import {
   planNativeInvocationInput,
@@ -230,6 +231,7 @@ export interface PhysicalSetupPlan {
   readonly importedFunctions: readonly PhysicalImportedFunction[];
   readonly importedGlobals: readonly PhysicalImportedGlobal[];
   readonly definedGlobals: readonly PhysicalDefinedGlobal[];
+  readonly sealedClasses?: readonly PhysicalSealedClass[];
   /** Projection order; every physical body gets exactly one slot. */
   readonly functions: readonly PhysicalFunctionSlot[];
   readonly exports: readonly PhysicalExport[];
@@ -1267,6 +1269,7 @@ export function planPhysicalSetup(
   const importedFunctions: PhysicalImportedFunction[] = [];
   const importedGlobals: PhysicalImportedGlobal[] = [];
   const definedGlobals: PhysicalDefinedGlobal[] = [];
+  const sealedClasses: PhysicalSealedClass[] = [];
   const exports: PhysicalExport[] = [];
   for (const entry of program.abi.entries) {
     const { plan, contract } = entry;
@@ -1343,7 +1346,11 @@ export function planPhysicalSetup(
       }
       continue;
     }
-    if (contract.kind === "type" || contract.kind === "class") {
+    if (contract.kind === "class") {
+      sealedClasses.push({ bindingId: plan.id, shape: contract.shape });
+      continue;
+    }
+    if (contract.kind === "type") {
       gaps.add(`${contract.kind} layout ${contract.ref.name} needs type materialization`);
       continue;
     }
@@ -1460,6 +1467,7 @@ export function planPhysicalSetup(
     importedFunctions,
     importedGlobals,
     definedGlobals,
+    ...(sealedClasses.length && { sealedClasses }),
     functions,
     exports,
     startup,
