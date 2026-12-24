@@ -12,6 +12,7 @@ import {
   type DenseArrayTypes,
   denseArraySlots,
 } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
+import { buildFillArray } from "../../../runtime/wasmgc/values/filling-array-bodies.js";
 import type {
   FunctionReservation,
   GlobalReservation,
@@ -29,6 +30,7 @@ export interface NativeDenseArrays {
   readonly find: FunctionReservation;
   readonly expose: FunctionReservation;
   readonly append: FunctionReservation;
+  readonly fill: FunctionReservation;
   readonly indexFreeChain: FunctionReservation;
   readonly checkedKeys: GlobalReservation;
 }
@@ -55,14 +57,21 @@ export function reserveNativeDenseArrays(
     find: fn("find", [anyObject, EXTERNREF], [{ kind: "ref_null", typeIdx: propEntry.typeIndex }]),
     expose: fn("expose", [anyObject]),
     append: fn("append", [array, EXTERNREF]),
+    fill: fn("fill", [array, I32, EXTERNREF], [I32]),
     indexFreeChain: fn("index-free-chain", [anyObject], [I32]),
     checkedKeys: tx.reserveGlobal(`${key}:checked-keys`, "__array_chain_checked_keys", I32, true),
   });
 }
 
-export const denseArrayOperations = ({ types, append, indexFreeChain }: NativeDenseArrays): DenseArrayOperations => ({
+export const denseArrayOperations = ({
+  types,
+  append,
+  fill,
+  indexFreeChain,
+}: NativeDenseArrays): DenseArrayOperations => ({
   ...types,
   append: append.handle,
+  fill: fill.handle,
   indexFreeChain: indexFreeChain.handle,
 });
 
@@ -70,6 +79,7 @@ export const nativeDenseArrayFunctions = (dense: NativeDenseArrays): readonly Fu
   dense.find,
   dense.expose,
   dense.append,
+  dense.fill,
   dense.indexFreeChain,
 ];
 
@@ -95,6 +105,7 @@ export function fillNativeDenseArrays(
     buildDenseArrayExpose({ ...types, indexKey: indexKey.handle, defineData: d.defineDataBody }),
   );
   tx.fillFunction(dense.append, buildDenseArrayAppend(types));
+  tx.fillFunction(dense.fill, buildFillArray({ ...types, indexFreeChain: dense.indexFreeChain.handle }));
   tx.fillFunction(
     dense.indexFreeChain,
     buildIndexFreeChain({
