@@ -237,13 +237,15 @@ The test262 workflows:
     is unresolved: either revert it to 1 as #3914 concluded, or record 2 as
     deliberate; it is currently neither.
 
-    **Read live again 2026-12-23: `max_entries_to_build` is 2, everything else
+    **Read live again 2026-12-24: `max_entries_to_build` is 4, everything else
     as above.** `scripts/queue-test262-batch.mjs` lets the entries the queue
     builds together share one test262 run (rules: `scripts/lib/queue-share.mjs`,
     #8975): the last entry measures, the others defer to it, and they land
     together. An entry behind a run that is already measuring waits for it and
     shares the next one (#8956); if its own change cannot move test262, it then
-    measures nothing. A depth of up to 4 therefore costs one full run, not four.
+    measures nothing. An entry behind a failed one waits too, because the queue
+    will rebuild it, and one that conflicts does not part its neighbours (#9068).
+    A depth of up to 4 therefore costs one full run, not four.
     The plan job `select IR standalone measurement scope` can run for
     up to 20 minutes. The passages below that call the depth 1 describe
     the queue before that change.
@@ -595,7 +597,8 @@ unclassified files) on main, on the same IR path:
   edition, or a lost protected test on the IR path, is detected after the push
   that merged it, also not blocked.
 - The landing page, `test262-current.json` and the js2wasm-baselines floor
-  are as of the last green daily run.
+  are as of the last green daily run. The daily run cancels itself when nothing that can change a result
+  landed since then (`scripts/test262-unchanged-since.mjs`, #9060); docs, issue files and the website do not count.
 - **Before a release, the full run is dispatched by hand and must be green:**
   `gh workflow run test262-sharded.yml --ref main -f full_run=true`, then check that `merge shard reports`,
   `promote merged report to main baseline` and `merge complete IR standalone
