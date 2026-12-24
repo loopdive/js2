@@ -183,6 +183,8 @@ const PROGRAMS: Readonly<Record<string, string>> = {
     "let s = 0; for (let i = 0; i < 5; i++) { let r = 0; for (let j = 0; j <= i; j++) r = r * 2 + j; s = s + r; } return s;",
   neverRuns: "let s = 7; let k = 1; for (let i = 5; i < 5; i++) { s = i; k = s; } return s * 10 + k;",
   assignedInCondition: "let x = 40; let y = 0; while ((y = x / 2) > 3) x = y; return x * 100 + y;",
+  assignedBeforeAnd:
+    "let x = 40; let y = 0; let i = 0; while ((y = x / 2) > 3 && i++ < 9) x = y; return x * 1000 + y * 100 + i;",
   negativeZero: "let z = 0; for (let i = 0; i < 3; i++) z = -z; return 1 / z;",
   returnInside: "let s = 1; for (let i = 0; i < 100; i++) { s = s * 1.5; if (s > 20) return s + i; } return -1;",
 };

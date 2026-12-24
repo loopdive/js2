@@ -38,6 +38,7 @@ import {
   byFamily,
   byMode,
   openIteration,
+  readRecord,
   slotsOf,
   syncStep,
   writeConst,
@@ -171,10 +172,9 @@ function asyncCall(
 export function dynamicAsyncIteratorCall(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [iteration, mode, received] = instr.args as [IrValueId, IrValueId, IrValueId?];
   const slots = slotsOf(b, iteration);
-  const record = { iterator: b.fresh(), next: b.fresh() };
+  const { record, instrs } = readRecord(b, slots);
   return [
-    readSlot(slots.iterator, record.iterator, CARRIER),
-    readSlot(slots.next, record.next, CARRIER),
+    ...instrs,
     ...byMode(b, mode, (name) => {
       const answer = b.fresh();
       return [

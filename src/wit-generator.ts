@@ -18,6 +18,7 @@
  *   T | null  -> option<T>
  */
 
+import { isValueBridgeName } from "./shared/contracts/value-bridge-abi.js";
 import { ts } from "./ts-api.js";
 import type { PlatformCapabilityRequirement } from "./capability-registry.js";
 import type { TypedAST } from "./checker/index.js";
@@ -111,7 +112,7 @@ export function generateWit(ast: TypedAST, options?: WitGeneratorOptions): strin
 
   // Second pass: collect exported functions
   for (const stmt of sf.statements) {
-    if (ts.isFunctionDeclaration(stmt) && stmt.name && hasExportModifier(stmt)) {
+    if (ts.isFunctionDeclaration(stmt) && stmt.name && hasExportModifier(stmt) && !isValueBridgeName(stmt.name.text)) {
       const witFunc = functionToWit(stmt, sf, checker, records, recordNames);
       if (witFunc) {
         funcs.push(witFunc);
