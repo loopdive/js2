@@ -126,6 +126,7 @@ Tests outside this issue's own file:
 
 - `tests/issue-7354-l0c-annex-b.test.ts`: the row that expected the closure-root refusal agrees with node.
 - `tests/issue-7354-l0c-function-declarations.test.ts`: the two rows with a use before the `let` agree with node.
+- `tests/issue-7354-ty-typeof-comparisons.test.ts`: `typeof` of a `let` before its declaration agrees with node.
 - `tests/issue-8137-ir-generator-yield-try.test.ts`: a generator that reads another clause's binding agrees with node.
 - `tests/issue-8489.test.ts` loses its row "refuses a closure made before the declaration"; the program agrees with
   node now, as a row of `tests/issue-8477.test.ts`. With main merged in, "a number that becomes a string" agrees too.
