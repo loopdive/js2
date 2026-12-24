@@ -174,7 +174,7 @@ import {
 import type { RealmStringFunctionName } from "../shared/contracts/realm-string-functions.js";
 import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee } from "./realm/math-method-table.js";
 import { mathParameters, realmAnswersMathCall } from "../shared/contracts/math-methods.js";
-import { lowerPreparedTemplate } from "./arrays/prepared-tagged-template.js";
+import { callTemplateTag, lowerPreparedTemplate } from "./arrays/prepared-tagged-template.js";
 import { lowerPreparedArrayLiteral } from "./arrays/prepared-array-literal.js";
 import { readsForOfTdz, forOfShadowNames } from "./bindings/for-of-lexical.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../shared/contracts/dynamic-for-of-helper.js";
@@ -1216,6 +1216,8 @@ export interface IrFromAstResolver
   scriptPropertyMayBeAbsent?(node: ts.Identifier): boolean;
   /** (#7372 2a) A script-level Annex B block function's homes (`annexb-block-function-values.ts`). */
   annexBBlockFunctionHomes?(declaration: ts.FunctionDeclaration): annexB.BlockFunctionHomeRefs | undefined;
+  /** (#9123) Where a tagged template that may run again holds its template object (`template-object-homes.ts`). */
+  templateObjectHome?(site: ts.TaggedTemplateExpression): ModuleBindingGlobal | undefined;
   /**
    * #3791, #7106 lever R — the host-free `.test` / `.exec` bridge, over the
    * in-module carrier helpers' canonical receiver-first externref ABI.
@@ -5340,14 +5342,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     const lit = expr as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral;
     return cx.builder.emitStringConst(lit.text);
   }
-  if (
-    ts.isTaggedTemplateExpression(expr) &&
-    functionObjects.onPreparedDynamicLane(cx.resolver) &&
-    !cx.objectEnvironment
-  ) {
-    const value = lowerPreparedTemplate(expr, functionObjectLoweringHost(cx));
-    if (value !== undefined) return value;
-  }
+  if (ts.isTaggedTemplateExpression(expr) && functionObjects.onPreparedDynamicLane(cx.resolver))
+    return lowerPreparedTemplate(expr, cx.resolver?.templateObjectHome?.(expr), functionObjectLoweringHost(cx));
   if (ts.isTemplateExpression(expr)) {
     return lowerTemplateExpression(expr, cx);
   }
@@ -12906,8 +12902,12 @@ function objectEnvironmentHost(cx: LowerCtx): objectEnvironments.ObjectEnvironme
 const referenceFormHost = (cx: LowerCtx): ReferenceFormHost => ({
   operand: (expr) => lowerDynamicStoreOperand(expr, cx),
   compound: (operand, operator, rhs, reference) => lowerCarrierCompound(operand, operator, rhs, reference, cx),
-  call: (expr, callee, thisValue) =>
-    functionObjects.lowerReceiverCall(expr, callee, thisValue, functionObjectLoweringHost(cx)),
+  call: (expr, callee, thisValue) => {
+    const host = functionObjectLoweringHost(cx);
+    return ts.isCallExpression(expr)
+      ? functionObjects.lowerReceiverCall(expr, callee, thisValue, host)
+      : callTemplateTag(expr, callee, thisValue, cx.resolver?.templateObjectHome?.(expr), host);
+  },
 });
 
 const boundReferenceHost = (cx: LowerCtx): privateElements.PrivateReferenceHost & SuperReferenceHost => ({

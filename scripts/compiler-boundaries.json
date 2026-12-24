@@ -22017,6 +22017,14 @@
       "nextBoundary": "Move template site admission to the frontend and retain frozen template object construction in IR lowering."
     },
     {
+      "path": "src/ir/arrays/template-object-homes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9123",
+      "nextBoundary": "Plan the template sites in the frontend and keep the homes' contract in the IR."
+    },
+    {
       "path": "src/ir/arrays/array-accumulation.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

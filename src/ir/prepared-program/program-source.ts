@@ -54,7 +54,7 @@ import { refuseEarlyModuleReads } from "../modules/early-module-reads.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
 import { moduleInitPlanFields, type IrModuleInitPlan } from "../program/startup.js";
-import { prepareDeclarationValueGlobals, prepareSourceGlobals } from "./program-source-globals.js";
+import { addHiddenHomes, prepareDeclarationValueGlobals, prepareSourceGlobals } from "./program-source-globals.js";
 import { makeIrIdentityModuleBindingResolver, type IrModuleBindingIdentity } from "../modules/module-bindings.js";
 import type { IrDirectCallSignature, ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction, PreparedIrModule as IrModule } from "../runtime/contracts/prepared.js";
@@ -76,7 +76,7 @@ import {
   isFunctionDeclarationValue,
   type FunctionValueGlobal,
 } from "../functions/function-declaration-values.js";
-import { scriptBlockFunctionHomes } from "../functions/annexb-block-function-values.js";
+import { repeatedTemplates } from "../arrays/template-object-homes.js";
 import { makeIrPromiseDelayResolver } from "../async/promise-delay.js";
 import { prepareNativeAsyncSourceFamilies } from "./program-native-async-source.js";
 import {
@@ -1489,6 +1489,7 @@ function prepareInitializedSources(
           ...dynamicContracts.globalKeyPlan(sourceFile, ambientThisMayBeGlobal),
           prologue: prologues.sources.has(sourceFile),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
+          templates: createsFunctionObjects(input.policy) ? repeatedTemplates(sourceFile) : [],
         }),
       );
     }
@@ -1530,15 +1531,7 @@ function prepareInitializedSources(
     const functionValues = values.filter(isFunctionDeclarationValue);
     const own = ownSources(sourceFiles);
     diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(own[0]!);
-    const blockFunctionHomes = scriptBlockFunctionHomes(
-      input.checker,
-      own,
-      identity,
-      dynamicContracts,
-      globalByDeclaration,
-    );
-    for (const global of blockFunctionHomes?.globals ?? [])
-      globalById.set(global.binding.globalRef.binding.bindingId, global);
+    const homes = addHiddenHomes(input, own, identity, dynamicContracts, startup, globalById, globalByDeclaration);
     const globals = [...globalById.values()];
     const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles, identity, diagnostic);
     const closureCallableParameters = new Set(
@@ -1575,7 +1568,7 @@ function prepareInitializedSources(
       closureInvocations,
       closureCallableParameters,
       functionValues,
-      blockFunctionHomes,
+      ...homes,
       directCalls,
       receiverless: receiverlessFunctions(identity, directCalls, dynamicContracts),
       nativeFamily,
