@@ -35,6 +35,13 @@ describe("#8981 eval of a run-time text", () => {
     await expect(run(flush("['done = 7']"))).rejects.toThrow(WebAssembly.RuntimeError);
   });
 
+  it("evaluates the argument once and answers the same object, also as (eval)(x)", async () => {
+    const once = "var reads = 0; var held: any = {}; function next(): any { reads++; return held; }";
+    expect(await run(`${once} export function test(): number { return (eval)(next()) === held ? reads : -1; }`)).toBe(
+      1,
+    );
+  });
+
   it("answers any other argument, also as an operand", async () => {
     expect(await run(flush("[1, null]"))).toBe(2);
     expect(await run("var held: any = [41]; export function test(): number { return eval(held[0]) + 1; }")).toBe(42);

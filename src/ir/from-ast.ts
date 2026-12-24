@@ -108,7 +108,7 @@ import {
   setEvalGlobalVar,
   type LiteralDynamicCodeResolver,
 } from "./eval/literal-dynamic-code-lowering.js";
-import { lowerCertifiedGlobalEval, lowerRunTimeTextEval } from "./eval/run-time-text-eval.js";
+import { lowerCertifiedGlobalEval, lowerRunTimeTextEval } from "./eval/eval-call-lowering.js";
 import {
   additiveOperandsProvable,
   binaryOperandsAdmissible,
@@ -7785,10 +7785,13 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   if (importModule) return lowerImportCall(expr, importModule, cx, lowerDynamicStoreOperand);
   const literalCode = lowerLiteralDynamicCodeSite(expr, cx, () => functionObjectLoweringHost(cx));
   if (literalCode !== undefined) return literalCode;
-  const pristine = (identifier: ts.Identifier) => cx.resolver?.isPristineBuiltinGlobal?.(identifier) === true;
   const runTimeEval =
     functionObjects.onPreparedDynamicLane(cx.resolver) &&
-    lowerRunTimeTextEval(expr, cx.builder, pristine, (text) => lowerDynamicStoreOperand(text, cx));
+    lowerRunTimeTextEval(
+      expr,
+      () => functionObjectLoweringHost(cx),
+      (text) => lowerDynamicStoreOperand(text, cx),
+    );
   if (runTimeEval) return runTimeEval;
   if (globalEval && !resolvesToSourceBinding(globalEval.evalIdentifier))
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: eval statement has no eval provider in ${cx.funcName}`);

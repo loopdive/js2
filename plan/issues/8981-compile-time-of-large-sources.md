@@ -1,6 +1,6 @@
 ---
 id: 8981
-title: "Three walks make a large source compile for minutes"
+title: "Octane mandreel does not compile: three slow walks, repeated functions and one eval"
 status: done
 created: 2026-12-24
 completed: 2026-12-24
@@ -41,7 +41,7 @@ name three causes:
   instruction ends where none of them can run before it. A block in program order costs one look per instruction.
 - `benchmarks/octane/driver.mjs`: mandreel declares twelve functions twice, which only a script may do; the driver is a
   module. It leaves out the replaced ones.
-- `src/ir/eval/run-time-text-eval.ts`: mandreel has an `eval` of a run-time text that its benchmark never reaches. It
+- `src/ir/eval/eval-call-lowering.ts`: mandreel has an `eval` of a run-time text that its benchmark never reaches. It
   stopped the whole function; now the program stops at the call, and only for a String.
 - Quality criterion: no second cache shape, no new state.
 
@@ -51,3 +51,9 @@ Node 22.24, 2026-12-24, shared cloud machine with four cores.
 - `isStrictMode` over mandreel's second parse: 40.6 s before, 1.3 s after; the first parse stays at about 1.3 s.
 - 35.7 million answers of the four predicates over 1,500 generated programs, asked in random order, equal the old ones.
 - 40,000 generated schedules give the same violations as the old check.
+- Mandreel (5 MB of source) compiles in 11 minutes, where it used to run out of time, into 17.4 MB of Wasm. It runs:
+  21 to 29 s per run, far slower than V8. 39 % of that goes into finding its global variables by name.
+- Its driver declared twelve functions twice, legal in a script and an error in the module the harness makes of it. The
+  driver now leaves out the replaced ones.
+- A function with `eval(text)` of a text made at run time stopped at its start, also where the call was never reached.
+  It now stops at the call, and only for a String.

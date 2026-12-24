@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
-import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
+import { exactGlobalEvalCall, type ExactGlobalEvalCall } from "../../eval-call-shape.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { emitUnsupportedValue } from "../dynamic/unsupported-value.js";
+import type { FunctionObjectLoweringHost } from "../functions/function-object-lowering.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { IrInvariantError } from "../outcomes.js";
@@ -18,7 +20,7 @@ interface GlobalEvalScope {
 /** An eval statement the selection certified, on the pipeline that has an eval provider: a call of the provider. */
 export function lowerCertifiedGlobalEval(
   call: ts.CallExpression,
-  shape: { readonly evalIdentifier: ts.Identifier; readonly source: ts.Expression },
+  shape: ExactGlobalEvalCall,
   statementPosition: boolean,
   { builder, funcName, scope, resolver }: GlobalEvalScope,
   lowerString: (source: ts.Expression) => IrValueId,
@@ -46,19 +48,17 @@ export function lowerCertifiedGlobalEval(
  */
 export function lowerRunTimeTextEval(
   call: ts.CallExpression,
-  builder: IrFunctionBuilder,
-  isPristineGlobal: (identifier: ts.Identifier) => boolean,
+  host: () => Pick<FunctionObjectLoweringHost, "builder" | "isPristineGlobal">,
   lowerDynamic: (expression: ts.Expression) => IrValueId,
 ): IrValueId | undefined {
-  const [text, ...others] = call.arguments;
-  if (!isDirectEvalCall(call) || !ts.isIdentifier(call.expression) || !isPristineGlobal(call.expression))
-    return undefined;
-  if (!text || others.length > 0 || ts.isSpreadElement(text) || constantStringValue(text) !== undefined)
-    return undefined;
-  const value = lowerDynamic(text);
+  const shape = exactGlobalEvalCall(call);
+  if (!shape?.direct || constantStringValue(shape.source) !== undefined) return undefined;
+  const { builder, isPristineGlobal } = host();
+  if (!isPristineGlobal(shape.evalIdentifier)) return undefined;
+  const value = lowerDynamic(shape.source);
   return builder.emitIfElseValue(
     builder.emitIntrinsic("js.value.is_string", [builder.emitCoerceToExternref(value)]),
-    () => builder.emitBox(builder.emitIntrinsic("js.value.unsupported", []), irDynamic()),
+    () => emitUnsupportedValue(builder),
     () => value,
     irDynamic(),
   );

@@ -78,7 +78,8 @@ function withoutReplacedFunctions(source) {
   let end = 0;
   for (const declaration of functions) {
     if (last.get(declaration.name.text) === declaration) continue;
-    kept += source.slice(end, declaration.getStart(file));
+    // The semicolon keeps the statements around it apart.
+    kept += `${source.slice(end, declaration.getStart(file))};`;
     end = declaration.end;
   }
   return kept + source.slice(end);
