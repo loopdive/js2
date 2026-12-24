@@ -13715,6 +13715,14 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/number-operations.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Syntax rule for the operators that answer a Number (#9092), asked by number-parameters.ts and number-names.ts; moves with them under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/operand-admissibility.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

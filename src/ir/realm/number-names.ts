@@ -1,45 +1,36 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9092) The keys that are numbers whatever the program does, by the names it binds (`NameBinding`): `i` where every
- * `i` of the program starts as a number and only takes numbers. Such a key names no property but an element, so a store
- * under it is none of the key `undefined`.
+ * (#9092) The keys that are Numbers whatever the program does, by the names it binds (`NameBinding`): `i` where every
+ * `i` of the program starts as a Number and only takes Numbers. Such a key of a typed array names an element or
+ * nothing. A BigInt past the safe integers names a property.
  */
-import { isNumericCompoundAssignment, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
-import { someYieldedValue, yieldsOperandOrSum } from "../analysis/carrier-expression.js";
+import { resolvesToNonGlobalBinding } from "../analysis/ast-scope.js";
+import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
-import { isBitwiseOperator, isNumericArithmeticOperator } from "../analysis/operand-admissibility.js";
+import { answersNumber } from "../analysis/number-operations.js";
 import type { NameBinding } from "./realm-member-writes.js";
 
-/** Whether a key is a number (or a BigInt). `rebound` are the names a write may give another value by their text. */
-export function numberKeys(
-  bindings: ReadonlyMap<string, readonly NameBinding[]>,
-  rebound: ReadonlySet<string>,
-): (key: ts.Expression) => boolean {
-  const mayBeOther = (value: ts.Expression): boolean =>
-    someYieldedValue(skipOuterExpressions(value), (yielded) => {
+/** Whether a key is a Number. */
+export function numberKeys(bindings: ReadonlyMap<string, readonly NameBinding[]>): (key: ts.Expression) => boolean {
+  const isNumber = (value: ts.Expression): boolean =>
+    everyYieldedValue(value, (yielded) => {
       const node = skipOuterExpressions(yielded);
-      if (ts.isIdentifier(node)) return holdsOther(node.text);
-      if (ts.isPrefixUnaryExpression(node)) return node.operator === ts.SyntaxKind.ExclamationToken;
-      if (yieldsOperandOrSum(node)) return mayBeOther(node.left) || mayBeOther(node.right);
-      return !ts.isNumericLiteral(node) && !ts.isPostfixUnaryExpression(node) && !isArithmetic(node);
+      // Code may write a global under a name the source does not spell, and the realm binds some (`undefined`).
+      if (ts.isIdentifier(node)) return resolvesToNonGlobalBinding(node) && !holdsOther(node.text);
+      return answersNumber(node, { isNumber, isNumberOrMissing: isNumber });
     });
   const holdsOther = leastFixpointOfQuestions()(
-    (name: string): boolean => rebound.has(name) || bindings.get(name)?.some(bindsOther) !== false,
+    (name: string): boolean => bindings.get(name)?.every(bindsNumber) !== true,
   );
-  const bindsOther = (binding: NameBinding): boolean => {
-    if (binding.kind === "values") return binding.values.some(mayBeOther);
-    if (binding.kind === "initializer" && isReadBeforeStored(binding.value)) return true;
-    return !("value" in binding) || mayBeOther(binding.value);
+  const bindsNumber = (binding: NameBinding): boolean => {
+    if (binding.kind === "values") return binding.values.every(isNumber);
+    if (binding.kind === "initializer" && isReadBeforeStored(binding.value)) return false;
+    return "value" in binding && isNumber(binding.value);
   };
-  return (key) => !mayBeOther(key);
+  return isNumber;
 }
-
-const isArithmetic = (node: ts.Expression): boolean =>
-  ts.isBinaryExpression(node) &&
-  [isNumericArithmeticOperator, isBitwiseOperator, isNumericCompoundAssignment].some((takes) =>
-    takes(node.operatorToken.kind),
-  );
 
 /** A `var` holds `undefined` until its initializer runs. */
 const isReadBeforeStored = ({ parent }: ts.Expression): boolean =>

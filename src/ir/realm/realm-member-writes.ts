@@ -505,7 +505,7 @@ export function realmMemberFacts(
         ({ receiver, key }) =>
           key === undefined && makersOf(receiver!)!.some((maker) => maker !== undefined && maker !== CREATE),
       );
-      const isNumberKey = numberKeys(bindings, keys);
+      const isNumberKey = numberKeys(bindings);
       const mayStoreMissing = ({ receiver, key, computedStoreKey }: MemberStore): boolean =>
         (key === "undefined" || (key === undefined && !(computedStoreKey && isNumberKey(computedStoreKey)))) &&
         receiver !== undefined &&

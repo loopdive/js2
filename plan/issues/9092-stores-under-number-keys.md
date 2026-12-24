@@ -38,11 +38,12 @@ read finds the property `undefined`, if a store made one. Every store under a ke
 
 | Step | Where |
 |---|---|
-| Which keys are numbers by the names a program binds: arithmetic, literals, and names that only ever take those; a `var`, a loop's variable, or a name that anything else is bound to may not be | new `src/ir/realm/number-names.ts` |
+| Which operators answer a Number, taken out of the proof of number parameters (#8886) | new `src/ir/analysis/number-operations.ts` |
+| Which keys are Numbers by the names a program binds: literals, such operations, and names of its own scopes that only ever take those. Not a `var`, a loop's variable, a BigInt (past the safe integers it names a property) or a global (`undefined`) | new `src/ir/realm/number-names.ts` |
 | A store under such a key does not count | `realmMemberFacts` in `src/ir/realm/realm-member-writes.ts` |
 
-Reused: `NameBinding`, `someYieldedValue`, `yieldsOperandOrSum`, the operator predicates, `leastFixpointOfQuestions`.
-`key-values.ts` cannot answer it: its domain leaves `undefined` out on purpose.
+Reused: `NameBinding`, `everyYieldedValue`, `resolvesToNonGlobalBinding`, `leastFixpointOfQuestions`. `key-values.ts` cannot
+answer it: its domain leaves `undefined` out on purpose.
 
 **Acceptance:** the program above calls `Math.min` directly; a store that may make the property still counts.
 
@@ -50,3 +51,18 @@ Reused: `NameBinding`, `someYieldedValue`, `yieldsOperandOrSum`, the operator pr
 
 A small LZ77-like program that fills its input from a text, 2026-12-24, same machine, best of 12 runs: WasmGC 83 ms before,
 22 ms after; linear memory 166 ms before, 23 ms after.
+
+## Checks
+
+- `tests/issue-9092-number-keys.test.ts`: each program that may make the property runs with a stored name that replaces
+  `Math.trunc`; the five others keep `Math.trunc` direct, which they do not on the base. Three guards broken on purpose
+  (globals, `var`, BigInt) each fail tests.
+- 805 programs of the byte-identity corpus: no difference from the base.
+- The tests of the files that ask the same analyses.
+
+## Review
+
+One review by an agent with fresh context, verdict NO on correctness and quality. Fixed, each with a test: a name such as
+`undefined` that some other function binds to a number, and a BigInt key, both of which gave a wrong answer; the operator
+rule that was written a second time; tests that ran programs in which `Math` could not become direct. The fixes had no
+second review.
