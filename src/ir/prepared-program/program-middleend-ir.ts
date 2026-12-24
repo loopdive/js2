@@ -7,6 +7,7 @@ import { analyzeEncoding } from "../analysis/encoding.js";
 import type { IrFunction, IrModule } from "../nodes.js";
 import { branchOnOperands } from "../passes/branch-on-operands.js";
 import { constantFold } from "../passes/constant-fold.js";
+import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { projectTruth } from "../passes/project-truth.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
@@ -137,7 +138,7 @@ export function optimizePreparedIrProgramIr(
   const ir = {
     ...inlined,
     ...tagged.module,
-    functions: narrowIntegers(tagged.module.functions).map((fn) => {
+    functions: narrowIntegers(tagged.module.functions.map(foldIntoArms)).map((fn) => {
       const optimized = hygiene(unrollAndJam(hygiene(fn)));
       const batched =
         batch === "off"

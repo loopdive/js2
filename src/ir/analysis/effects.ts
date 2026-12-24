@@ -40,7 +40,7 @@
 // alters emission for regex-using functions and therefore needs its own
 // equivalence-proven slice, not the slice-1 byte-identical move.
 
-import { forEachInstrDeep, forEachNestedBuffer, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { forEachInstrDeep, forEachNestedBuffer, type IrInstr, type IrInstrIf, type IrValueId } from "../core/nodes.js";
 import { RUN_TIME_ABORT_INTRINSICS } from "../core/intrinsics.js";
 
 /**
@@ -338,14 +338,11 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
 
 /** No observable effects at all — freely re-orderable and droppable. */
 export function effectsArePure(fx: IrEffects): boolean {
-  return (
-    !fx.readsHeap &&
-    !fx.writesHeap &&
-    !fx.control &&
-    !fx.allSlots &&
-    fx.readSlots.size === 0 &&
-    fx.writeSlots.size === 0
-  );
+  return !fx.readsHeap && fx.readSlots.size === 0 && effectsOnlyRead(fx);
+}
+
+function effectsOnlyRead(fx: IrEffects): boolean {
+  return !fx.writesHeap && !fx.control && !fx.allSlots && fx.writeSlots.size === 0;
 }
 
 /** May re-ordering `a` across `b` change observable behavior? */
@@ -363,6 +360,28 @@ export function effectsConflict(a: IrEffects, b: IrEffects): boolean {
     if (a.readSlots.has(s)) return true;
   }
   return false;
+}
+
+/**
+ * The `if` in `before` that gives `value`, where it can run behind all that follows it there. One that only reads can even
+ * where that jumps, and the last one runs in the same place, whatever it does.
+ */
+export function movableBranch(
+  value: IrValueId,
+  before: readonly IrInstr[],
+  cache: Map<IrInstr, IrEffects>,
+): IrInstrIf | undefined {
+  let position = before.length - 1;
+  while (position >= 0 && before[position]!.result !== value) position--;
+  const branch = before[position];
+  if (branch?.kind !== "if") return undefined;
+  if (position === before.length - 1) return branch;
+  const effects = effectsOf(branch, cache);
+  if (!effectsOnlyRead(effects)) return undefined;
+  for (let behind = position + 1; behind < before.length; behind++) {
+    if (effectsConflict(effects, effectsOf(before[behind]!, cache))) return undefined;
+  }
+  return branch;
 }
 
 /**
