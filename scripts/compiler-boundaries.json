@@ -15490,6 +15490,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/realm/run-realm-jobs.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Recognizes one call by name in the source tree; moves with the frontend half of module-init-chunk-lowering.ts."
+    },
+    {
       "path": "src/ir/modules/module-init-chunk-lowering.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -19841,6 +19849,30 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/value-bridge-handles.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Takes the export descriptions as input; moves with the value bridge prelude."
+    },
+    {
+      "path": "src/ir-option/javascript-program.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves to the TypeScript frontend together with the analysis whose sources it strips."
+    },
+    {
+      "path": "src/ir-option/compile.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate the TypeScript analysis and type stripping from the Prepared compile it calls."
+    },
+    {
       "path": "src/value-bridge-prelude.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20989,6 +21021,14 @@
       "nextBoundary": "Prepared presentation runtime census (#7354 R): the presentation's runtime policy and the authentication of each selected provider against the completed physical plan; moves with ir-program-presentation.ts at compiler-layer activation."
     },
     {
+      "path": "src/compiler/prepared-source-analysis.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7354",
+      "nextBoundary": "How the standalone Prepared path analyzes its sources, for the front door and the tools that print a program (#8998); moves with ir-program-presentation.ts at compiler-layer activation."
+    },
+    {
       "path": "src/compiler/prepared-code-strictness.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -21035,6 +21075,14 @@
       "destination": "frontend-ts",
       "owner": "7354",
       "nextBoundary": "Checker-certified `any` parameter/result contracts of the Prepared source producer (#7354 D1); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/control-flow/endless-loops.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354",
+      "nextBoundary": "Whether a loop of the source completes (#5165, #8998): an AST question that the selector and the source analyses share; moves with function-body-shape.ts under frontend/ts."
     },
     {
       "path": "src/ir/control-flow/abort-bodies.ts",
