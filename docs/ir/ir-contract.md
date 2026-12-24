@@ -1,4 +1,4 @@
-# The IR interchange contract — v5.5
+# The IR interchange contract — v5.6
 
 > **Normative.** The #3030 contract is the union of this document,
 > [`ir-module.schema.json`](ir-module.schema.json), and the exported
@@ -37,8 +37,11 @@ One JSON document per compiled module.
 
 ## D2 — Versioning
 
-`IR_FORMAT_VERSION = "5.5"` (exported from `src/ir/contract.ts`). Version 5.5
-names the kinds of memory in the effect classification, adds its `creates`
+`IR_FORMAT_VERSION = "5.6"` (exported from `src/ir/contract.ts`). Version 5.6
+adds the `throws` facet to the effect classification, gives it to
+`string.repeat`, `extern.regex` and the run-time abort, and classifies the
+calls of runtime operations that run no user code (#9052); no serialized shape
+changes. Version 5.5 names the kinds of memory in the effect classification, adds its `creates`
 facet, and classifies `throw`, `br.label`, `early.return` and `string.repeat`
 as control that touches no memory (#9051); no serialized shape changes.
 Version 5.4 adds an optional exact counted-append trip-count proof to the typed
@@ -105,7 +108,7 @@ work, as recorded in the slice table below.
    classification") is part of this contract; instruction order within a
    block is program order, and any reordering the compiler performed
    respected the classification (#2134). Effects are _derived_ (published
-   table), not serialized per instruction in v5.5.
+   table), not serialized per instruction in v5.6.
 6. **Source positions.** Instructions and terminators may carry
    `site: {line, column}` (1-based line, 0-based column, in the `source`
    file named by the header). Alloc-site provenance rides on `alloc`
@@ -205,7 +208,7 @@ landed.
 
 ```
 IrModuleDocument
-├─ irVersion: "5.5"
+├─ irVersion: "5.6"
 ├─ source?: string
 ├─ coverage: [{unitId, name, carrier: "ir"|"legacy", exported, reason?}]   (D3.7)
 └─ functions: [IrFunctionDoc]           (exactly the carrier:"ir" entries)
@@ -261,7 +264,7 @@ must not diverge (T4 acceptance).
 
 | kind         | operands | immediates          | result rule                                            | effects      |
 | ------------ | -------- | ------------------- | ------------------------------------------------------ | ------------ |
-| `call`       | `args[]` | `target: FuncRef`   | the bound callable's declared return type (∅ for void) | full barrier |
+| `call`       | `args[]` | `target: FuncRef`   | the bound callable's declared return type (∅ for void) | full barrier, except the runtime operations in `src/ir/analysis/runtime-operations.ts` |
 | `global.get` | —        | `target: GlobalRef` | the named global's declared type                       | reads heap   |
 | `global.set` | `value`  | `target: GlobalRef` | ∅; `τ(value)` = global's type                          | writes heap  |
 | `slot.read`  | —        | `slotIndex`         | `val` of the slot's declared ValType                   | slot-read    |
@@ -281,7 +284,7 @@ must not diverge (T4 acceptance).
 | --------------- | ------------ | ----------------- | ---------------------------------------- | ------- |
 | `string.const`  | —            | `value: string`, `storage?: GlobalRef`, `materializer?: FuncRef` | ⇒ `string`; storage and materializer are mutually exclusive | pure    |
 | `string.concat` | `lhs`, `rhs` | —                 | operands `string` ⇒ `string`             | pure    |
-| `string.repeat` | `value`, `count` | `encodingEvidence: "ascii"\|"utf8-guaranteed"\|"wtf16"`, `provider: FuncRef`, `countedStringAppendSite?: IrCountedStringAppendSiteId`, `countedStringAppendTripCount?: number` | `value` is `string`, `count` is `val:f64` ⇒ `string`; ToIntegerOrInfinity; negative or +∞ throws RangeError (or the backend's documented trap where JS exceptions are unavailable) | control |
+| `string.repeat` | `value`, `count` | `encodingEvidence: "ascii"\|"utf8-guaranteed"\|"wtf16"`, `provider: FuncRef`, `countedStringAppendSite?: IrCountedStringAppendSiteId`, `countedStringAppendTripCount?: number` | `value` is `string`, `count` is `val:f64` ⇒ `string`; ToIntegerOrInfinity; negative or +∞ throws RangeError (or the backend's documented trap where JS exceptions are unavailable) | throws |
 | `string.eq`     | `lhs`, `rhs` | `negate: boolean` | operands `string` ⇒ `val:i32`            | pure    |
 | `string.len`    | `value`      | —                 | operand `string` ⇒ `val:f64` (JS Number) | pure    |
 
@@ -389,7 +392,7 @@ the full f64 contract; a counted-native provider without this proof is invalid.
 | `extern.call`    | `receiver`, `args[]` | `className`, `method`   | per method table; producer-declared | full barrier                                                       |
 | `extern.prop`    | `receiver`           | `className`, `property` | producer-declared                   | reads heap                                                         |
 | `extern.propSet` | `receiver`, `value`  | `className`, `property` | ∅                                   | writes heap                                                        |
-| `extern.regex`   | —                    | `pattern`, `flags`      | ⇒ `extern{RegExp}`                  | pure (alloc; may throw on bad pattern — see #2134 divergence note) |
+| `extern.regex`   | —                    | `pattern`, `flags`      | ⇒ `extern{RegExp}`                  | throws, creates (bad pattern)                                        |
 
 ### Exceptions, early exit, coercion
 
@@ -410,6 +413,7 @@ The per-kind classification lives in code at `src/ir/effects.ts`
 | `reads`                                 | the kinds of mutable memory it reads (`src/ir/analysis/memory-kinds.ts`), or `any` |
 | `writes`                                | the kinds it writes; `any` for arbitrary effects (calls, iterator advance) |
 | `control`                               | throw / jump / await / async completion — neither reordered with an access to memory NOR dropped |
+| `throws`                                | may throw or end the program: kept, and in order with writes, jumps and other throws; a read may pass |
 | `creates`                               | creates an object with an identity of its own: two are never one        |
 | `allSlots` / `readSlots` / `writeSlots` | Wasm-local slot conflicts, precise per index                            |
 
@@ -447,7 +451,7 @@ boxed, dynamic`.
 
 ## Slice status
 
-| Slice | What                                                        | Status at v5.5                                               |
+| Slice | What                                                        | Status at v5.6                                               |
 | ----- | ----------------------------------------------------------- | ------------------------------------------------------------ |
 | T1    | this document + schema + `IR_FORMAT_VERSION`                | **v5.3 counted `string.repeat` site provenance** (#3518)     |
 | T1.1  | exact counted-repeat trip proof                             | **v5.4 native counted-provider authentication** (#3518)      |

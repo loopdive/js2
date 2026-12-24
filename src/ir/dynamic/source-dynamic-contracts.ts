@@ -37,7 +37,7 @@ import { isPassedAsNumber } from "../../shared/passed-as-number.js";
 import { ts } from "../../ts-api.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction } from "../core/nodes.js";
-import { irIntrinsicFuncRef, irUnitFuncRef } from "../core/callable-bindings.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef, irUnitFuncRef } from "../core/callable-bindings.js";
 import { buildSharedPropertyReadBase } from "../objects/property-read-base-helper.js";
 import type { AbortAnswer } from "../program/dynamic-value-chains.js";
 import { IrUnsupportedError } from "../outcomes.js";
@@ -54,7 +54,6 @@ import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js"
 import { guardNumberLoops } from "../program/guarded-number-loops.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
-import { programObjects } from "../objects/source-plain-objects.js";
 import { onlyRegExpPatterns } from "../regexp/regexp-pattern-operands.js";
 import { heldGlobalFunction, realmObjectOf } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
@@ -62,18 +61,18 @@ import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape
 import {
   unboundProgramGlobal,
   type UnboundGlobalName,
-  foldsBuiltinMember,
   mayReadComputedKey,
-  pristineBuiltinGlobal,
   programGlobalNames,
   type GlobalNamesByKey,
   readsGlobalThisObject,
   scriptVarOfRealmGlobal,
   unchangedGlobalMember,
 } from "../realm/builtin-global-binding.js";
+import { SHARED_OBJECT_OPERATION } from "../program/dynamic-object-operations.js";
 import { iteratesByProtocol, type LegalizationProgram } from "../program/dynamic-value-kinds.js";
 import type { IrFunctionIdentity, IrSourceId } from "../../shared/contracts/ir-identity.js";
 import { numberFormatRadixSupportDeclarations } from "../program/formatter-support.js";
+import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { ValType } from "../../wasm/model/instructions.js";
@@ -148,7 +147,13 @@ type SourcePolicy = Pick<RuntimeManifestPolicy, "backend" | "target" | "stringCo
 type LanePolicy = SourcePolicy & { readonly hostCalled: (declaration: ts.FunctionDeclaration) => boolean };
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 const IR_BOOLEAN_RESULT: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32", boolean: true }) });
-/** The families whose own conversion to a primitive may re-enter ToPrimitive. */
+/**
+ * The families whose own conversion to a primitive may re-enter ToPrimitive, a cycle only a lifted call breaks:
+ * Array.toString can call join, whose length and elements may themselves require it, (#8424) so may the source and flags
+ * RegExp.toString reads, and (#8363) JSON.stringify's serializer re-enters itself for a nested container. (#8541) An
+ * object operation on a proxy has no in-place form. A program with one of them, or with the built-in caller, which calls
+ * shared functions alone, needs an owner for those functions even without a startup initializer; others convert in place.
+ */
 const REENTRANT_CONVERSION_FAMILIES = ["array", "regexp", "proxy", "json"] as const;
 /**
  * (#7377) The realm's for-in contracts: the key snapshot (EnumerateObjectProperties), its list, and HasProperty for
@@ -159,6 +164,12 @@ const FOR_IN_PLAN = Object.freeze({
   len: irIntrinsicFuncRef("js.object.key-list-length"),
   get: irIntrinsicFuncRef("js.object.key-list-get"),
   has: irIntrinsicFuncRef("js.object.has"),
+});
+/** (#9116) {@link FOR_IN_PLAN} where a proxy may be on the receiver's prototype chain. */
+const PROXY_FOR_IN_PLAN = Object.freeze({
+  ...FOR_IN_PLAN,
+  keys: irRuntimeFuncRef(SHARED_OBJECT_OPERATION.helperOf("for-in-keys")),
+  has: irRuntimeFuncRef(SHARED_OBJECT_OPERATION.helperOf("for-in-visits")),
 });
 
 /** Canonical any identity excludes TypeScript's separate error-any recovery type. */
@@ -520,7 +531,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     /** (#7471) A function-local object reaches a delete as the raw externref, which is the carrier's value. */
     readonly dynamicDeleteBoxesExternref?: () => boolean;
     /** (#7377) for-in over a dynamic receiver through the realm's key snapshot (`FOR_IN_PLAN`). */
-    readonly dynamicForInPlan?: () => typeof FOR_IN_PLAN;
+    readonly dynamicForInPlan?: () => typeof FOR_IN_PLAN | typeof PROXY_FOR_IN_PLAN;
     /** (#7609) The source's top-level `this` binding. */
     readonly topLevelThis?: TopLevelThisPlan;
   };
@@ -588,6 +599,27 @@ export interface DynamicSourceInput {
   readonly unlowerableBodies?: Pick<AbortBodies, "throwsErrors">;
   readonly inventoryOptions?: {
     readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
+  };
+}
+
+/**
+ * The units that can own the program's shared functions (`shared-functions.ts`). A re-export-only entry has no
+ * initializer, so the first startup source with one lends its own; when any source code runs does not change. A graph
+ * of functions alone has no such unit: a real terminal then gives the functions their provenance, without a startup
+ * call.
+ */
+export function sharedFunctionOwners(
+  entry: ts.SourceFile,
+  startupSources: readonly ts.SourceFile[],
+  identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile" | "sourceIdBySourceFile">,
+  terminals: readonly { readonly id: IrUnitId; readonly sourceId: IrSourceId }[],
+  entryOwner?: IrUnitId,
+): { readonly sharedFunctionInitializer?: IrUnitId; readonly sharedFunctionFallback?: IrUnitId } {
+  const initializers = identity.moduleInitUnitIdBySourceFile;
+  const startupIds = new Set(startupSources.map((source) => identity.sourceIdBySourceFile.get(source)));
+  return {
+    sharedFunctionInitializer: [entry, ...startupSources].map((source) => initializers.get(source)).find(Boolean),
+    sharedFunctionFallback: entryOwner ?? terminals.find((unit) => startupIds.has(unit.sourceId))?.id,
   };
 }
 
@@ -691,7 +723,8 @@ function declarationReceivers(
  * dynamic-code sites. A `Function` site makes a value of its source's declaration as a declaration read as a value
  * does; no site runs code the program does not hold, so none hides a global binding's write.
  * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
- * (#7777, #8455) `sharedFunctionFallback` owns the shared functions that a program without an entry initializer needs.
+ * (#7777, #8455) `sharedFunctionInitializer` owns the program's shared functions; where no startup source has an
+ * initializer, `sharedFunctionFallback` owns those a program cannot do without ({@link sharedFunctionOwners}).
  * (#8093) `moduleExports`: the program's export resolution, which
  * names the binding a namespace import's member reads. (#8894) `imports`: what the program's `import()` calls load.
  */
@@ -704,6 +737,7 @@ export function programDynamicContracts(
     literalCode = NO_LITERAL_DYNAMIC_CODE,
     imports = NO_DYNAMIC_IMPORTS,
     numberFormatOwner,
+    sharedFunctionInitializer,
     sharedFunctionFallback,
     identity,
     propertyReadBase,
@@ -712,6 +746,7 @@ export function programDynamicContracts(
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly imports?: DynamicImports;
     readonly numberFormatOwner: IrSourceId;
+    readonly sharedFunctionInitializer?: IrUnitId;
     readonly sharedFunctionFallback?: IrUnitId;
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
     readonly propertyReadBase?: IrFunctionIdentity;
@@ -786,7 +821,11 @@ export function programDynamicContracts(
       nativeDynamicLane(policy),
       moduleExports,
       input.entrySource,
-      (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
+      (id) =>
+        evalGlobalNames.has(id.text) ||
+        propertyVars?.resolves(id) === true ||
+        // (#9132) A built-in's name that code may replace is read off the global object, where it stands for that.
+        (globalNames.live.has(id.text) && !resolvesToSourceBinding(id)),
       (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
       (declaration, parameter) =>
         ts.isFunctionDeclaration(declaration)
@@ -836,13 +875,8 @@ export function programDynamicContracts(
     undefinedReceiver,
   );
   const provenance = provenanceOf(objects.realmFamilies.has("bigint"));
-  // An entry without an initializer: Array.toString can call join, whose length and elements may themselves
-  // require ToPrimitive, (#8424) so may the source and flags RegExp.toString reads, and (#8363) JSON.stringify's
-  // serializer re-enters itself for a nested container, cycles only a lifted call breaks; (#8541) an object operation on
-  // a proxy has no in-place form; and the built-in caller, made by every module's initializer, calls shared functions
-  // alone. Other such programs still convert in place.
   const sharedFunctionOwner =
-    (input.entrySource && identity.moduleInitUnitIdBySourceFile.get(input.entrySource)) ??
+    sharedFunctionInitializer ??
     (builtinCaller ||
     imports.sitesOf.size > 0 ||
     REENTRANT_CONVERSION_FAMILIES.some((family) => objects.realmFamilies.has(family))
@@ -936,7 +970,7 @@ export function programDynamicContracts(
           realmJobs: () => builtinCaller && objects.realmFamilies.has("promise"),
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
-          dynamicForInPlan: () => FOR_IN_PLAN,
+          dynamicForInPlan: () => (objects.realmFamilies.has("proxy") ? PROXY_FOR_IN_PLAN : FOR_IN_PLAN),
           topLevelThis,
         }
       : {},

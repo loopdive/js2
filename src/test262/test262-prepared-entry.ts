@@ -32,10 +32,10 @@ import {
   type LiteralDynamicCodeSource,
   type LiteralDynamicCodeText,
   literalDynamicCodeTexts,
-  literalFunctionDeclaration,
   pairLiteralDynamicCodeSources,
-  usesReservedDynamicFunctionPrefix,
+  sourcesBesideEntry,
 } from "../ir/eval/literal-dynamic-code.js";
+import { literalFunctionDeclaration, usesReservedDynamicFunctionPrefix } from "../ir/eval/function-site-texts.js";
 import { failResult } from "../compiler/output.js";
 import { normalizeScriptHtmlLikeComments } from "../compiler/html-like-comments.js";
 import { STANDALONE_SOURCE_ANALYSIS } from "../compiler/prepared-source-analysis.js";
@@ -606,7 +606,12 @@ function present(
     const codeTexts =
       options.inferModuleStrictArguments === true || options.allowJs !== true
         ? []
-        : literalDynamicCodeTexts(entryKey, analyzedFiles[entryKey]!, isolatedEval);
+        : literalDynamicCodeTexts(
+            entryKey,
+            analyzedFiles[entryKey]!,
+            isolatedEval,
+            sourcesBesideEntry(analyzedAst.sourceFiles, analyzedAst.entryFile),
+          );
     // (#7487) A dynamic function's synthesized name must be no name the program's own code can spell.
     if (
       codeTexts.some(({ kind }) => kind === "function") &&
@@ -617,7 +622,7 @@ function present(
         "prepared-reserved-dynamic-function-prefix",
         "identifier uses the reserved dynamic-function prefix",
       );
-    const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval, importable };
+    const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, located, isolatedEval, importable };
     // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
     if (singleSource && options.realmLibraries)
       libraries = demandedLibraries(options.realmLibraries, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
