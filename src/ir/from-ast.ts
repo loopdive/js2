@@ -67,6 +67,7 @@ import {
   bufferInteger,
   isPresentBufferInteger,
   lowerBufferInteger,
+  lowerMissingEquality,
   lowerNumberBufferFill,
   lowerNumberBufferRead,
   lowerNumberBufferStore,
@@ -1483,6 +1484,12 @@ function withGeneratedSourceSite<T>(
   );
 }
 
+/** What binds the parameter or closure `cause`: the compiler's own instructions, at the place of `cause`. */
+function scaffoldBinding(scope: FrontendSourceScope | undefined, cause: ts.Node, emit: () => void): void {
+  if (scope) withGeneratedSourceSite(scope, "binding-scaffold", cause, emit);
+  else emit();
+}
+
 /** Basic CFG routing is compiler-created; source condition/value instructions keep their own scopes. */
 function selectFrontendControlScopes(scope: FrontendSourceScope): void {
   const terminate = scope.builder.terminate.bind(scope.builder);
@@ -2259,7 +2266,8 @@ export function lowerFunctionAstToIr(
   // openBlock destructure preamble.
   const parameterValues: IrValueId[] = [];
   const pendingDestructures: { pattern: ts.BindingPattern; value: IrValueId }[] = [];
-  const pendingMutableParams: { name: string; type: IrType; value: IrValueId }[] = [];
+  const pendingMutableParams: { parameter: ts.ParameterDeclaration; name: string; type: IrType; value: IrValueId }[] =
+    [];
   const pendingBindings: PendingParameterBinding[] = [];
   const tdzDefaults = refuseParameterTdzReads(
     fn.parameters,
@@ -2284,7 +2292,7 @@ export function lowerFunctionAstToIr(
       continue;
     }
     if (mutableParameter(astParam, p.name)) {
-      pendingMutableParams.push({ name: p.name, type: p.type, value: v });
+      pendingMutableParams.push({ parameter: astParam, name: p.name, type: p.type, value: v });
     } else {
       scope.set(p.name, { kind: "local", value: v, type: p.type });
     }
@@ -2299,20 +2307,12 @@ export function lowerFunctionAstToIr(
     return { main: abortBody(builder, options.resolver.refusedCode?.(fn)), lifted: [], liftedUnitProvenance: [] };
   builder.openBlock();
 
-  // A parameter that is reassigned reads through mutable storage like a reassigned `let`: seed one slot from the
-  // incoming SSA value before any user-body instruction. Selection admits scalar/string parameters plus dynamic ones
-  // whose assignments can be boxed into the canonical carrier, so every accepted type has an exact slot.
-  for (const param of pendingMutableParams) {
-    if (sourceScope) {
-      const parameter = fn.parameters.find(
-        (parameter) => ts.isIdentifier(parameter.name) && parameter.name.text === param.name,
-      );
-      if (!parameter) return sourceMapLoweringUnsupported("missing mutable parameter cause");
-      withGeneratedSourceSite(sourceScope, "binding-scaffold", parameter, () =>
-        lowerMutableParameterStorage(param, options, name, scope, builder),
-      );
-    } else lowerMutableParameterStorage(param, options, name, scope, builder);
-  }
+  // A reassigned parameter reads through a slot, seeded from its SSA value before any user-body instruction. Selection
+  // admits scalar, string and dynamic ones only, so every accepted type has an exact slot.
+  for (const param of pendingMutableParams)
+    scaffoldBinding(sourceScope, param.parameter, () =>
+      lowerMutableParameterStorage(param, options, name, scope, builder),
+    );
 
   if (eagerGenerator) refuseIrGenerator(name);
   // (#1373b C-1) An async fn needs no prologue: `await` lowers per lane in lower.ts. (#8125) A generator's body is
@@ -3161,7 +3161,7 @@ function lowerTailStatement(stmt: ts.Statement, cx: LowerCtx): void {
   // terminator differs. The selector proved one of:
   //   - void return → control may fall out of the loop into the implicit
   //     empty return (mirrors the `tail-if-noelse` / tail-switch void arms);
-  //   - non-void → `loopNeverFallsThrough` proved the loop has no normal
+  //   - non-void → `neverCompletes` proved the loop has no normal
   //     completion (no falsifiable condition, no `break` binding it), so the
   //     instruction after it is unreachable.
   if (ts.isWhileStatement(stmt) || ts.isForStatement(stmt) || ts.isDoStatement(stmt)) {
@@ -15120,9 +15120,8 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   //     native strings — strict equality: `null !== undefined` is true too):
   //     constant fold, evaluating the operand for side effects.
   //   - anything else (boxed / union / dynamic): clean demote.
-  const undefCompare = tryLowerUndefinedCompare(expr, op, cx);
-  if (undefCompare !== null) return undefCompare;
-
+  const compared = tryLowerUndefinedCompare(expr, op, cx) ?? lowerMissingEquality(expr, numberBufferHost(cx));
+  if (compared !== undefined) return compared;
   const additive = op === ts.SyntaxKind.PlusToken ? provenAdditiveOperands(expr, cx) : UNPROVEN_ADDITION;
 
   // (#3741) i32 fast paths that need to choose the OPERANDS' representation:
@@ -16357,7 +16356,7 @@ function lowerHostVoidCallbackExpression(
 
 /** What the entry of a closure with the Prepared lane's contract does, a function value's and (#8329) a class member's. */
 const dynamicClosureEntry = (expr: IrClosureCode, cx: LowerCtx): ExactClosureLoweringOptions => ({
-  writtenParameterSlots: true,
+  takesDynamicArguments: true,
   readsArgumentsEntry: readsOwnArgumentsEntry(expr),
   ...cx.resolver?.closureCodeStrictness?.(expr),
 });
@@ -16556,6 +16555,7 @@ function liftNestedFunction(
       `ir/from-ast: void nested function signatures are outside slice 3 (${liftedName})`,
     );
   }
+  if (!fn.body) demoteToLegacy("body-shape-rejected", `ir/from-ast: nested function ${innerName(fn)} has no body`);
   const builder = new IrFunctionBuilder(
     liftedIdentity,
     [signature.returnType],
@@ -16573,15 +16573,20 @@ function liftNestedFunction(
     const type = captureParameterType(cap, cx);
     bindCapture(cap, builder.addParam(cap.name, type), type, scope);
   }
-  for (let i = 0; i < fn.parameters.length; i++) {
-    const p = fn.parameters[i]!;
-    const name = (p.name as ts.Identifier).text;
-    const t = signature.params[i]!;
-    const v = builder.addParam(name, t);
-    scope.set(name, { kind: "local", value: v, type: t });
-  }
+  const parameters = fn.parameters.map((parameter, i) => {
+    const name = (parameter.name as ts.Identifier).text;
+    const type = signature.params[i]!;
+    const value = builder.addParam(name, type);
+    scope.set(name, { kind: "local", value, type });
+    return { parameter, name, type, value };
+  });
 
   builder.openBlock();
+  // (#8933) As a top-level function's: a parameter the body writes reads through a slot.
+  const { mutatedLets, mutableParameter } = hoisting.functionMutations(fn, cx);
+  for (const p of parameters)
+    if (mutableParameter(p.parameter, p.name))
+      scaffoldBinding(sourceScope, p.parameter, () => lowerMutableParameterStorage(p, cx, liftedName, scope, builder));
 
   const innerCx: LowerCtx = {
     ...liftedBodyContext(cx, fn),
@@ -16590,11 +16595,8 @@ function liftNestedFunction(
     scope,
     funcName: liftedName,
     returnType: signature.returnType,
-    mutatedLets: hoisting.collectMutatedLetNames(fn.body, false, cx.resolver),
+    mutatedLets,
   };
-  if (!fn.body) {
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: nested function ${innerName(fn)} has no body`);
-  }
   lowerStatementList(fn.body.statements, innerCx);
 
   return builder.finish();
@@ -16626,7 +16628,7 @@ function liftClosureBody(
     hostOneShot,
     domCallbackAuthority,
     functionMemberClosure,
-    writtenParameterSlots,
+    takesDynamicArguments,
     readsArgumentsEntry,
     functionCodeStrict,
     ambientThisStrict: thisStrict,
@@ -16693,8 +16695,7 @@ function liftClosureBody(
   if (cx.resolver?.abortedBody?.(expr)) return abortBody(builder, cx.resolver.refusedCode?.(expr), closureSubtype);
   if (hasTailCall(expr, functionCodeStrict)) builder.setProperTail();
 
-  const scaffold = (cause: ts.Node, emit: () => void): void =>
-    sourceScope ? withGeneratedSourceSite(sourceScope, "binding-scaffold", cause, emit) : emit();
+  const scaffold = (cause: ts.Node, emit: () => void): void => scaffoldBinding(sourceScope, cause, emit);
 
   builder.openBlock();
   if (functionMemberClosure) {
@@ -16725,14 +16726,13 @@ function liftClosureBody(
   );
   // (#7106 Stage 4, #7354 Fa) A reassigned parameter (`message += ' '`, `if (a === undefined) a = 3`) reads through the
   // slot a top-level function's reassigned parameter gets, seeded from its entry value, or (#7909) the body entry's
-  // cell when a function inside shares it (`functionMutations`). Any other closure keeps its parameters immutable.
+  // cell when a function inside shares it (`functionMutations`).
   const { mutatedLets, mutableParameter } = hoisting.functionMutations(expr, { ...cx, functionCodeStrict });
   /** A reassigned parameter's slot, seeded from its value once (#7926) its entry binding has run. */
   const storeMutableParameter = (parameter: ts.ParameterDeclaration): void => {
-    if (!(functionMemberClosure || writtenParameterSlots)) return;
     if (!ts.isIdentifier(parameter.name) || !mutableParameter(parameter, parameter.name.text)) return;
     const binding = scope.get(parameter.name.text);
-    if (binding?.kind !== "local") demoteToLegacy("body-shape-rejected", "function-member closure parameter binding");
+    if (binding?.kind !== "local") demoteToLegacy("body-shape-rejected", "written closure parameter binding");
     const param = { name: parameter.name.text, type: binding.type, value: binding.value };
     scaffold(parameter, () =>
       lowerMutableParameterStorage(param, { resolver: cx.resolver }, liftedName, scope, builder),
@@ -16746,7 +16746,7 @@ function liftClosureBody(
 
   // (#7106 S1e, #7717) As a declaration's entry: the frame takes the extras before the count consumes them.
   const objectFrame =
-    cx.unselected && writtenParameterSlots
+    cx.unselected && takesDynamicArguments
       ? argumentObject.entryArgumentsObject(
           expr,
           functionCodeStrict,
