@@ -57,8 +57,10 @@ Acceptance
 - The 805 programs of `scripts/prepared-byte-identity.mts` compile to the same bytes as main.
 - Size: semver 233,976 to 235,117 bytes, deepmerge 440,242 to 440,392, mustache 736,778 to 734,802, lodash.isequal
   2,228,873 to 2,227,053.
-- `tests/issue-8812-builtin-expando.test.ts`: the row "a key known only at run time stops the program" is gone, since
-  the program now runs; a row of the new test covers it.
+- 442 small programs read one of 34 keys (inherited, left out, legacy, missing) off a constructor, by a spelled or a
+  computed key: 326 answer as Node 24, 116 end by name, none answers differently.
+- Rows that expected the stop now expect Node's answer (#7692: `Array` and `Object` with an absent key) or moved to a key
+  that still stops (#7739: `"" + Array` runs now); the one of #8812 is covered by the new test.
 
 ## Not part of this
 
