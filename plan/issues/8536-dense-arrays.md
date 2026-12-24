@@ -17,7 +17,7 @@ language_feature: arrays
 es_edition: multi
 goal: performance
 # Its parent 8529 is in the docs PR of this lane.
-# Not on main yet: 8396, 8409, 8479 (packed arrays on WasmGC).
+# It replaced 8396, 8409 and 8479 (packed arrays on WasmGC).
 related: [7354, 8126, 8379]
 depends_on: [8552]
 assignee: "ttraenkler/claude-linear-neutral"

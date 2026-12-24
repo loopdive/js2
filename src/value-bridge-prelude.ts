@@ -99,7 +99,7 @@ export function valueBridgePrelude(
 }
 
 /** Wrappers that take and return `any`, with the helpers that carry it. */
-function valuePrelude(targets: readonly BridgedExport[], prelude: PreludeTarget): string {
+export function valuePrelude(targets: readonly BridgedExport[], prelude: PreludeTarget): string {
   let text = `${valueHelpers(prelude)}let ${B}threw = 0;\n`;
   text += prelude.helper("take_threw", {}, "number", `const t = ${B}threw; ${B}threw = 0; return t;`);
   // An `any` passed straight into a union parameter keeps only its string or object side;

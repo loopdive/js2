@@ -53,7 +53,7 @@ describe("genuine bounded Object.create(null) source admission", () => {
     expect(original[0]!.target).toEqual(irIntrinsicFuncRef(symbol));
     expect(original[0]!.args).toEqual([]);
     expect(original[0]!.result).not.toBeNull();
-    expect(effectsOf(original[0]!)).toMatchObject({ readsHeap: true, writesHeap: true });
+    expect(effectsOf(original[0]!)).toMatchObject({ reads: "any", writes: "any" });
     const program = requireProgram(prepareWholeIrProgram(sourceInput({ "./entry.ts": primary })));
     const canonical = irRuntimeCallableDeclaration(irIntrinsicFuncRef(symbol))!;
     expect(canonical).toMatchObject({ params: [], results: [external] });
@@ -70,7 +70,7 @@ describe("genuine bounded Object.create(null) source admission", () => {
         expect(calls[0]!.target).toEqual(canonical.ref);
         expect(calls[0]!.args).toEqual([]);
         expect(calls[0]!.result).not.toBeNull();
-        expect(effectsOf(calls[0]!)).toMatchObject({ readsHeap: true, writesHeap: true });
+        expect(effectsOf(calls[0]!)).toMatchObject({ reads: "any", writes: "any" });
       }
       const entries = candidate.abi.entries.filter(
         (entry) =>
@@ -150,7 +150,7 @@ describe("genuine bounded Object.create(null) source admission", () => {
         expect(calls).toHaveLength(1);
         expect(calls[0]!.target).toEqual(irIntrinsicFuncRef(symbol));
         expect(calls[0]!.args).toEqual([]);
-        expect(effectsOf(calls[0]!)).toMatchObject({ readsHeap: true, writesHeap: true });
+        expect(effectsOf(calls[0]!)).toMatchObject({ reads: "any", writes: "any" });
       }
     }
   });

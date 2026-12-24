@@ -11,6 +11,7 @@ import {
   createsFunctionObjects,
   nativeDynamicLane,
   programDynamicContracts,
+  sharedFunctionOwners,
   type DynamicSourceInput,
 } from "../dynamic/source-dynamic-contracts.js";
 import {
@@ -1329,10 +1330,6 @@ function sourceInventoryOptions(
   };
 }
 
-/** The unit of the helper that reads the property of a primitive base, which belongs to the entry. */
-const readBaseOrigin = ({ id }: { readonly id: IrUnitId }) =>
-  ({ parentId: id, role: "runtime-support:property-read-base", ordinal: 0 }) as const;
-
 /** The units the program's entry exports, by a re-export's target or by a binding of its own. */
 function entryExportedUnits(
   { terminalUnits }: IrUnitInventory,
@@ -1398,7 +1395,7 @@ function prepareInitializedSources(
   const functions: IrFunction[] = [];
   const derivedUnits: ProgramAbiDerivedUnitRecord[] = [];
   const globalById = new Map<string, IrProgramSourcePreparation["globals"][number]>();
-  const globalByDeclaration = new Map<ts.Declaration, IrProgramSourcePreparation["globals"][number]>();
+  const globalByDeclaration = new Map<ts.Node, IrProgramSourcePreparation["globals"][number]>();
   const signatures = new Map<IrUnitId, IrDirectCallSignature>();
   const bodyResults = new Map<IrUnitId, IrType | null>();
   const delayPlans: NativePromiseDelaySourcePlans = {
@@ -1423,17 +1420,16 @@ function prepareInitializedSources(
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
     const own = ownSources(sourceFiles);
     const sealedFacts = nativeDynamicLane(input.policy) ? sealedProgramFacts(own, input) : undefined;
+    const readOrigin =
+      entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const contractOptions = {
       receivesObject: sealedFacts?.receivesObject,
       literalCode: code,
       imports,
       numberFormatOwner: entryId,
-      sharedFunctionFallback: entryOwner?.id ?? inventory.terminalUnits[0]?.id,
+      ...sharedFunctionOwners(input.entrySource, startupSources, identity, inventory.terminalUnits, entryOwner?.id),
       identity,
-      propertyReadBase: entryOwner && {
-        unitId: createDerivedIrUnitId(readBaseOrigin(entryOwner)),
-        name: "__property_read_base",
-      },
+      propertyReadBase: readOrigin && { unitId: createDerivedIrUnitId(readOrigin), name: "__property_read_base" },
       moduleExports,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
@@ -1618,11 +1614,11 @@ function prepareInitializedSources(
     // Asked before the ToPrimitive lift below, which retargets calls into new function objects: the demand is recorded
     // on the lowered ones.
     const sharedReadBase = dynamicContracts.propertyReadBase?.(functions);
-    if (entryOwner && sharedReadBase) {
+    if (entryOwner && readOrigin && sharedReadBase) {
       diagnostic.active = entryOwner.id;
       functions.push(sharedReadBase);
-      const base = { id: sharedReadBase.unitId, sourceId: entryId, terminalOwnerId: entryOwner.id };
-      derivedUnits.push({ ...readBaseOrigin(entryOwner), ...base });
+      const { unitId: id } = sharedReadBase;
+      derivedUnits.push({ ...readOrigin, id, sourceId: entryId, terminalOwnerId: entryOwner.id });
     }
     nativeFamily?.assertCurrent();
     const { sharedFunctionOwner } = dynamicContracts;

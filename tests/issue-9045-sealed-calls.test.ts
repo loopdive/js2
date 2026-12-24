@@ -278,6 +278,21 @@ describe("#9045 direct calls on instances of sealed constructors", { timeout: 12
     );
   });
 
+  it("compares a value of a proven type with undefined and null", async () => {
+    const tests = ["v === undefined", "undefined !== v", "void 0 === v", "v == undefined", "v === null", "null != v"];
+    const cases =
+      "(function () { switch (v) { case undefined: return 'none'; case 3: return 'three'; } return 'other'; })()";
+    const list = `[${[...tests, cases].join()}].join()`;
+    await check(
+      `function N(v) { this.v = v; } function S(v) { this.v = v; } function B(v) { this.v = v; }
+      N.prototype.of = function (v) { return ${list}; }; N.prototype.own = function () { var v = this.v; return ${list}; };
+      S.prototype.of = function (v) { return ${list}; }; B.prototype.of = function (v) { return ${list}; };
+      function test() { var n = new N(3), s = new S("s"), b = new B(true);
+        return [n.of(3), n.own(), s.of(s.v), b.of(b.v)].join(" "); }`,
+      ["b.of", "n.of", "n.own", "s.of"],
+    );
+  });
+
   it("keeps a top-level loop variable in the type of its global", async () => {
     await check(
       `${POINT} var seen = []; for (var i = 0, list = [9, 10]; i < list.length; i += 1) { var each = list[i]; seen[each] = true; }

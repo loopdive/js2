@@ -66981,6 +66981,91 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-24T15:37:39.583Z",
+      "sourceRevision": "9b3145dd9cf07e6876c50b3fb503fff3c28b211f",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 217165.67837321368,
+            "dynamic": 0.22378566871155836
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.07273473611054619,
+            "dynamic": 0.09355818488536001
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.14797686415337713,
+            "dynamic": 0.1876196135117494
+          }
+        },
+        "moment": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.034694166858876045,
+            "dynamic": 0.03303299240690589
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-24T17:40:26.598Z",
+      "sourceRevision": "5283190f1cb262f8cfe1129c9a060e9f259865e3",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-24T19:55:49.415Z",
+      "sourceRevision": "a11cb508b13dfa6237b16f78f0ac19271479f3cc",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 239995.23567652112,
+            "dynamic": 0.20089112940645035
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.062374228425186785,
+            "dynamic": 0.08691838351857145
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.15123841671231356,
+            "dynamic": 0.17661957793910518
+          }
+        },
+        "moment": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.03240777556232116,
+            "dynamic": 0.030641426455611596
+          }
+        }
+      }
     }
   ]
 }

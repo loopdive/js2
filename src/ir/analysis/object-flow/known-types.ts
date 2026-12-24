@@ -5,6 +5,7 @@
 // annotation, so a binding it gives `number | string` never holds anything else. The file counts as the whole program.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
+import type { Audit } from "./audit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { Evaluation } from "./evaluation.js";
 import { isPrimitive, join, type Known, NONE, only } from "./known.js";
@@ -24,6 +25,7 @@ export interface Assumptions {
   readonly proven?: (node: ts.Node) => string | undefined;
   readonly isCompiled?: boolean;
   readonly isScript?: boolean;
+  readonly audit?: Audit;
 }
 
 /** The compiler holds the value as such a type for a reason of its own where the file shows another one. */
@@ -48,9 +50,9 @@ export function knownTypesWhile(
   isUseful: (flow: ProgramFlow, hasRunFromOutside: boolean) => boolean,
   source: ts.SourceFile,
   checker: ts.TypeChecker,
-  { proven, isCompiled = false, isScript = !api.isExternalModule(source) }: Assumptions = {},
+  { proven, isCompiled = false, isScript = !api.isExternalModule(source), audit }: Assumptions = {},
 ): KnownTypes | undefined {
-  const index = indexSource(source, checker, isScript);
+  const index = indexSource(source, checker, isScript, audit !== undefined);
   const refine = (node: ts.Node, value: Known): Known => {
     const type = proven?.(node);
     if (type === undefined) return value;
@@ -65,6 +67,7 @@ export function knownTypesWhile(
     refine,
     (flow) => new Names(flow, checker, index, refine, isCompiled),
     isScript,
+    audit,
   );
   const { flow, names } = evaluation;
   const functions = index.nodes.filter(isFunction);
@@ -73,6 +76,8 @@ export function knownTypesWhile(
   const settle = (hasRunFromOutside: boolean): boolean => {
     for (let before = -1; before !== flow.growth.count; ) {
       before = flow.growth.count;
+      flow.growth.round++;
+      if (audit) flow.outside.gatherShared();
       evaluation.round(functions);
       if (!isUseful(flow, hasRunFromOutside)) return false;
     }
@@ -83,6 +88,7 @@ export function knownTypesWhile(
   for (let before = -1; before !== flow.growth.count; ) {
     if (!settle(before >= 0)) return undefined;
     before = flow.growth.count;
+    flow.growth.round++;
     flow.outside.callFromOutside();
     if (before !== flow.growth.count) continue;
     for (const fn of functions) {

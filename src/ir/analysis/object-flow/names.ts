@@ -7,7 +7,7 @@ import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { runsApart } from "./contexts.js";
-import { join, type Known, NONE, open, UNDEFINED } from "./known.js";
+import { From, join, type Known, NONE, open, UNDEFINED } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { type indexSource, isBinding, isStoredByTopStatement } from "./source-index.js";
@@ -78,7 +78,9 @@ export class Names {
 
   read(symbol: ts.Symbol | undefined, at: ts.Identifier): Known {
     const declaration = symbol?.valueDeclaration;
-    if (!symbol || !declaration) return open("global or imported name", at);
+    // The checker takes a name that holds what `require` gives for an import.
+    if (!symbol || !declaration)
+      return join(symbol ? this.#cell(symbol) : NONE, open("global or imported name", at, From.host));
     const first = this.#vars.get(symbol);
     const isBefore = first !== undefined && this.flow.clock.isBefore(first, at);
     if (isBefore) this.#readBefore.add(symbol);
@@ -142,6 +144,7 @@ export class Names {
 
   /** The file stores in a global name that it does not declare. */
   writeGlobal(name: string, value: Known): void {
+    this.flow.audit?.change(this.flow.builtIns.globalObject(this.flow.at), name, this.flow.at);
     this.flow.outside.handOut(value);
     this.#globalWrites.add(name);
   }
