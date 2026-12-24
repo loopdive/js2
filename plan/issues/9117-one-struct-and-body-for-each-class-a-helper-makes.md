@@ -58,25 +58,26 @@ lines. **Reuse:** the views replace the maps that `sealed-facts.ts` kept by decl
 
 ## Result (2026-12-24)
 
-Own CPU time of one run, each module in a process of its own, alternating, after `-O4`, on a shared box with load 12 to 20,
-where a program needs about 1.6 times its time on a free one. *main* is a11cb508b1, *before* is 498545f4b4, the head
-this branch starts from. In each row all modules ran in the same minutes, with 12 samples each and 36 for the last two of raytrace.
+Own CPU time of one run, each module in a process of its own, alternating, after `-O4`, on a shared box. The minima come
+from a moment with load 9 and are near a free box; a median contains the load. *main* is a11cb508b1, *before* is
+498545f4b4, the head this branch starts from. 24 samples for each module, 36 for raytrace's last two; the first two of
+raytrace are 12 samples at load 16.
 
 | Program | main (min / median) | before | with structs | also a context for `new` | size main → before → now |
 | --- | --- | --- | --- | --- | --- |
-| raytrace | 78.8 / 81.5 ms | 74.4 / 79.6 ms | 2.49 / 2.79 ms | **2.29 / 2.52 ms** | 194,199 → 203,542 → 197,860 bytes |
-| deltablue | 3.83 / 3.93 ms | 1.68 / 1.74 ms | 1.67 / 1.70 ms | 1.69 / 1.73 ms | 318,391 → 191,476 → 191,129 bytes |
-| richards | 1.82 / 1.91 ms | 0.24 / 0.26 ms | 0.24 / 0.26 ms | 0.24 / 0.25 ms | 257,107 → 151,094 → 151,087 bytes |
+| raytrace | 78.8 / 81.5 ms | 74.4 / 79.6 ms | 2.37 / 2.61 ms | **1.43 / 2.29 ms** | 194,199 → 203,542 → 197,860 bytes |
+| deltablue | 2.56 / 3.88 ms | 1.14 / 1.67 ms | not measured then | 1.00 / 1.37 ms | 318,391 → 191,476 → 191,129 bytes |
+| richards | 1.25 / 1.76 ms | 0.147 / 0.202 ms | not measured then | 0.148 / 0.247 ms | 257,107 → 151,094 → 151,087 bytes |
 
-V8 needs 1.33 / 1.39 ms for raytrace at the same load. What brought raytrace down, each step measured as it was made:
+V8 needs 1.08 / 1.28 ms for raytrace in the same minute. What brought raytrace down, each step measured as it was made:
 structs, typed bodies and direct calls without Vector 30.9 ms; Vector too, once `+` calls its `toString`, 3.0 ms; a first
-instance that the others copy, 2.75 ms; structs for the materials, 2.0 to 2.3 ms.
+instance that the others copy, 2.75 ms; structs for the materials, 1.4 to 2.3 ms.
 
 **Checks.** No wrong claim in raytrace (full scene, 15 structs, 847,340 accesses, 147,361 direct calls), deltablue,
 richards, splay and crypto, in 1,350 random programs that set prototypes, and in 700 random programs of class helpers
 (`tests/helpers/class-programs.ts`: a helper called twice, in a loop and by another helper, inheritance, `initialize`
-missing, replaced or throwing, more and fewer arguments, changed `arguments`). 460 of these compiled, before the context
-for `new`: 385 answer as node, 13 throw as node does, 62 stop at the run-time abort for text of an object without a
+missing, replaced or throwing, more and fewer arguments, changed `arguments`). 660 of these compiled, 200 of
+them with the context for `new`: 557 answer as node, 21 throw as node does, 82 stop at the run-time abort for text of an object without a
 `toString` of its own (`"" + new K()`), a gap from before; none differs.
 
 **Simplified:** `sealed-facts.ts` lost its maps by declaration and three concerns (constructors, places, forms of a call);
@@ -85,7 +86,8 @@ for `new`: 385 answer as node, 13 throw as node does, 62 stop at the run-time ab
 
 **Changed for other programs:** a program with sealed constructors also changes where no helper makes them: `new F(…)` of
 a function expression runs F's typed body directly, and instances copy what the prototype gives them at the start.
-A program without sealed constructors keeps its bytes.
+A program without sealed constructors keeps its bytes: all 805 programs of `scripts/prepared-byte-identity.mts` give the
+same lines as before.
 
 ### Not proven, so left generic
 
