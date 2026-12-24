@@ -79,6 +79,11 @@ WasmGC (before: 1,928,421).
 7,167 calls instead of 11,263 in one program on WasmGC, unoptimised), because the copies' values are locals of its frame.
 Such calls now stay outside loops, and the depth is the old one.
 
+**Allocation sites.** The merge queue found programs refused with "references retired AllocSiteId": `c2` calls `tof`, and
+`main` calls `c2` as an operand of `===`, which is now a place to copy to. The site of a replaced call was retired at
+once, so the copy of `c2` that `main` got had a call with a dead site. A chain of plain `return` calls had this before
+too. Sites are now retired after the last copy.
+
 **Not done.** A callee with slots stays a call in a loop even if it writes every slot before it reads it, as a `let` with
 an initial value does. Telling these apart needs an analysis of its own.
 
@@ -88,4 +93,7 @@ an initial value does. Telling these apart needs an analysis of its own.
   loop, slots, the throwing arm, a recursive function, the size limits), and programs on both backends.
 - `tests/issue-2856-inline-small-buffer-caller.test.ts` expected the call to stay; it now expects it to be gone, with the
   same results.
-- `tests/ir/inline-small.test.ts`: the two callees that were too large because of their constants now have operations.
+- `tests/ir/inline-small.test.ts`: the two callees that were too large because of their constants now have operations; a chain
+  of calls keeps live allocation sites.
+- `tests/fixtures/ir-text/closure.js` (#8838): `counter` is copied into the module's initialization, because its constants
+  no longer count.

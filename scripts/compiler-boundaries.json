@@ -15777,6 +15777,14 @@
       "nextBoundary": "A Script's read of its var of a realm global before the var holds a value, a named refusal (#8718); moves with builtin-global-binding.ts under frontend/ts."
     },
     {
+      "path": "src/ir/realm/global-names-by-key.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8679",
+      "nextBoundary": "Source scan of the built-in names spelled beside the global object (#8679); moves with builtin-global-binding.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/realm/global-object-escape.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -19989,6 +19997,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/direct-string-calls.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/draft-abi-lookup.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20288,6 +20301,14 @@
       "destination": "frontend-ts",
       "owner": "8369",
       "nextBoundary": "Checker-and-source proof that a local array of the Prepared native lane only ever holds numbers (#8369), so from-ast lays it out as a vector; moves with source-dynamic-provenance.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/dynamic/remembered-answers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8624",
+      "nextBoundary": "Remembers the answers of the source questions of its two users, source-dynamic-provenance.ts and source-dynamic-contracts.ts (#8624); moves with them under frontend/ts."
     },
     {
       "path": "src/ir/dynamic/proven-numbers.ts",
@@ -21225,6 +21246,11 @@
     },
     {
       "path": "src/ir/program/dynamic-string-repeat.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/string-answer-flow.ts",
       "state": "clean",
       "layer": "ir-program"
     },

@@ -5,7 +5,8 @@ import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js
 import type { SourceGoalPlan } from "../functions/this-binding.js";
 import { realmOwnsGlobal } from "../program/builtin-prototype-keys.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
-import { isLibrarySource, libraryGlobals } from "../realm-library/program-parts.js";
+import { isLibrarySource, libraryGlobals, ownSources } from "../realm-library/program-parts.js";
+import type { GlobalNamesByKey } from "./builtin-global-binding.js";
 import type { scriptVarProperties } from "./script-var-properties.js";
 
 /**
@@ -35,20 +36,29 @@ export function leavesRealmGlobals(source: ts.SourceFile): boolean {
   return exact && !names.some(realmOwnsGlobal);
 }
 
-/** What the plan of one of the `startupSources` says of the global object's keys; `vars`: the program's stored ones. */
+/**
+ * What the plan of one of the `startupSources` says of the global object's keys; `vars`: the program's stored ones,
+ * `names`: (#8679) the built-ins the object stores.
+ */
 export const globalKeyPlans =
   (
     startupSources: readonly ts.SourceFile[],
     goalOf: SourceGoalPlan,
     vars: ReturnType<typeof scriptVarProperties> | undefined,
+    { stored, live }: GlobalNamesByKey,
   ) =>
   (
     source: ts.SourceFile,
     receiverMayEscape: boolean,
-  ): { readonly globalKeys: IrModuleInitPlan["globalKeys"]; readonly readsUnstoredGlobalKey: boolean } | undefined =>
+  ):
+    | (Pick<IrModuleInitPlan, "globalKeys" | "globalNames"> & { readonly readsUnstoredGlobalKey: boolean })
+    | undefined =>
     startupSources.includes(source)
       ? {
           globalKeys: declaredGlobalKeys(source, goalOf(source), vars?.names, libraryGlobals(startupSources)),
           readsUnstoredGlobalKey: isLibrarySource(source) || vars?.readsUnstoredKey(receiverMayEscape) === true,
+          ...(stored.size > 0 && source === ownSources(startupSources)[0]
+            ? { globalNames: Object.freeze({ stored: Object.freeze([...stored]), live: Object.freeze([...live]) }) }
+            : {}),
         }
       : undefined;

@@ -246,6 +246,7 @@ export function lowerOwnDataGroups(
   useCounts: ReadonlyMap<IrValueId, number>,
   parameters: ReadonlySet<IrValueId>,
   isLoopIndex: (key: IrValueId) => boolean,
+  isStringCallee: (value: IrValueId) => boolean,
 ): IrInstr[] {
   const output: IrInstr[] = [];
   for (let index = 0; index < buffer.length; index++) {
@@ -255,6 +256,7 @@ export function lowerOwnDataGroups(
       if (
         source?.kind === "dyn.member_get" &&
         isLoopIndex(source.key) &&
+        !isStringCallee(instr.result) &&
         eligibleKey(constantKeyOf(b.definitions, instr.key)) &&
         b.kindsOf(instr.recv).includes("object")
       ) {
