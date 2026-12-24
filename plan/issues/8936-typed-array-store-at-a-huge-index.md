@@ -54,3 +54,13 @@ decide. #8891 mentions it. A key that is a number needs no text: no number from 
 1. Reads and stores at 1e16, 2^53, 1e20, 3.8e25, `Infinity`, `NaN`, `-0` and 0.5 leave the array and its keys as in Node, and
    the conversion of the stored value still runs.
 2. An ordinary store in a loop keeps its instructions.
+
+## Findings (2026-12-24)
+
+- `t[1e20]` is right: its text has one significant digit. The abort needs a number of 16 or 17 significant digits, so `u[0.1 + 0.2]`
+  meets it too.
+- The member access turns a key that is no array index into text before the realm sees it (`toPropertyKey`), so the realm routine
+  cannot tell a number's text from any other. Either the access asks for the number first, on a path that ordinary
+  objects share, or the routine compares the key with ToString(ToNumber(key)). The second one needs a correctly rounded
+  text-to-number conversion for 17 digits, which is being worked on for Temporal. It is the smaller change once that is on main.
+- A text of more than 17 significant digits is never canonical, so it is an ordinary key.

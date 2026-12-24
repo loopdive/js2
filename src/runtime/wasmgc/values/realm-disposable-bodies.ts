@@ -1,14 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8565) A DisposableStack, the bodies of `js.object.create-disposable-stack` and `js.object.disposable-stack-*`: an
- * ordinary object with two private slots, [[DisposableState]] (whether it is disposed) and its [[DisposeCapability]].
- * The capability is a record of its own, which `move` hands to the new stack: what a call that began before adds to it
- * is then the new stack's. `js.object.dispose-capability-*` read and write its resources, a list linked from the last
- * one added (`null` when empty), whose elements only `dynamic-dispose.ts` reads.
+ * (#8565) A DisposableStack or (#8898) an AsyncDisposableStack, the bodies of `js.object.create-disposable-stack`,
+ * `js.object.create-async-disposable-stack` and `js.object.disposable-stack-*`: an ordinary object with two private
+ * slots, [[DisposableState]] (whether it is disposed) and its [[DisposeCapability]]. The capability is a record of its
+ * own, which `move` hands to the new stack: what a call that began before adds to it is then the new stack's.
+ * `js.object.dispose-capability-*` read and write its resources, a list linked from the last one added (`null` when
+ * empty), whose elements only `program/dynamic-dispose.ts` and `async/async-disposal.ts` read.
  */
 import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { objectFlags, testBrand } from "./ordinary-object-descriptor-common.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
@@ -26,7 +28,7 @@ export interface DisposableOperands {
 export interface DisposableCreateOperands extends DisposableOperands {
   readonly objectTypeIdx: number;
   readonly mapTypeIdx: number;
-  /** The realm's initializer and the global holding %DisposableStack.prototype% once it has run. */
+  /** The realm's initializer and the global holding the stack's prototype once it has run. */
   readonly initializer: FuncHandle;
   readonly prototype: number;
   readonly brand: RealmBrand;
@@ -95,9 +97,13 @@ export const buildCapabilityPush = (d: DisposableOperands): SourceObjectDefiniti
   body: [...receiver(d.capabilityTypeIdx), get(1), { op: "record.set", type: d.capabilityTypeIdx, field: RESOURCES }],
 });
 
-/** The `disposed` getter `(this) -> boolean`; `incompatible` for a receiver that is no stack. */
+/**
+ * The `disposed` getter `(this) -> boolean` of the stacks branded `brand`; `incompatible` for any other receiver. Both
+ * stacks have the one carrier, so its type does not tell them apart.
+ */
 export const buildDisposedGetter = (
-  d: DisposableOperands,
+  d: DisposableOperands & { readonly objectTypeIdx: number },
+  brand: RealmBrand,
   boxedBooleanTypeIdx: number,
   incompatible: readonly NeutralInstr[],
 ): SourceObjectDefinition => ({
@@ -106,6 +112,12 @@ export const buildDisposedGetter = (
     get(0),
     { op: "value.to_object" },
     { op: "object.is", type: d.stackTypeIdx },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "i32" } },
+      then: testBrand(objectFlags(d.objectTypeIdx, [get(0)]), brand),
+      else: [i32(0)],
+    },
     { op: "i32.eqz" },
     { op: "if", blockType: { kind: "empty" }, then: [...incompatible] },
     ...read(d, "disposed"),

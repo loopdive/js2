@@ -20,6 +20,7 @@ import {
   type ToPrimitiveHint,
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
+import { DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import { sharedCall } from "./shared-function-family.js";
 import {
   hasBrand,
@@ -471,7 +472,14 @@ const FUNCTION_WITHOUT_TO_STRING =
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create or setPrototypeOf may leave a chain without the root";
 /** The families whose objects reach the root's `toString` with a tag of their prototype's. */
-const TAGGED_FAMILIES = ["collection", "weakHolder", "buffer", "generator", "promise", "disposableStack"] as const;
+const TAGGED_FAMILIES = [
+  "collection",
+  "weakHolder",
+  "buffer",
+  "generator",
+  "promise",
+  ...DISPOSABLE_STACK_FAMILIES,
+] as const;
 
 /**
  * (#7354 Str2, O2b, F2) The conversions of the dynamic value: ToString (`stringOf`, one arm per kind the value may

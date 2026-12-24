@@ -9,8 +9,9 @@ import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 type LexicalForInHead = "tdz" | { readonly declaration: ts.VariableDeclaration; readonly isConst: boolean };
 
 /**
- * How a for-in head takes each key: a name (its binding `target`, a `lexical` declaration, the `with` records, or the
- * loop's own slot where it names none), or (#8346) a web-compat `call`, evaluated and then thrown on.
+ * How a for-in head takes each key: a name (its binding `target`, a `lexical` declaration, or the loop's own slot where
+ * it names none), (#9046) any other `target` of an assignment, a name the `with` records may hold among them, or (#8346)
+ * a web-compat `call`, evaluated and then thrown on.
  */
 export type ForInHead<Target> =
   | {
@@ -18,8 +19,8 @@ export type ForInHead<Target> =
       readonly name: ts.Identifier;
       readonly target: Target | undefined;
       readonly lexical?: LexicalForInHead;
-      readonly throughRecords?: true;
     }
+  | { readonly kind: "target"; readonly target: ts.Expression }
   | { readonly kind: "call"; readonly call: ts.CallExpression };
 
 /** The shared declaration shape. Only the Prepared producer can supply lexical heads. */
