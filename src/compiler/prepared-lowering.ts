@@ -2,12 +2,13 @@
 //
 // (#8446) A sealed Prepared program holds neutral operations. This is the one place that turns it into the form of its
 // backend, which decides how objects are stored.
-import type { StartModule } from "../backend/linear/evaluated-startup.js";
+import type { StartModule } from "../wasm/physical/started-module.js";
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
 import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
 import { bundleArtifactHash } from "../bundle-manifest.js";
+import { evaluateStartup } from "../backend/wasmgc/startup/evaluated-startup.js";
 import { emitBinary } from "../emit/binary.js";
 import { createEmptyModule, type WasmModule } from "../ir/types.js";
 import type { CompileTargetProfile } from "../target-profile.js";
@@ -37,8 +38,11 @@ export function lowerPreparedProgram(
   onLibrary: boolean,
 ): WasmModule {
   const program = neutralProgram(mod);
-  const lower = (neutral: typeof program, start?: StartModule) =>
-    backend === "linear" ? lowerToLinearMemory(neutral, start) : gcProgram(neutral);
+  const lower = (neutral: typeof program, start?: StartModule) => {
+    if (backend === "linear") return lowerToLinearMemory(neutral, start);
+    const lowered = gcProgram(neutral);
+    return start ? evaluateStartup(lowered, start) : lowered;
+  };
   // The passes are for a closed module; a WASI program calls its host, and a library (#8635) is finished already.
   if (target === "wasi" || onLibrary) return lower(program);
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
@@ -63,6 +67,15 @@ export function lowerPreparedProgram(
   return finish(passed, startModule);
 }
 
+/** A record type, and a function with a `try_table`: the newest parts of WebAssembly that programs use. */
+// prettier-ignore
+const MODERN_MODULE = new Uint8Array([
+  0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+  1, 6, 2, 0x5f, 0, 0x60, 0, 0,
+  3, 2, 1, 1,
+  10, 8, 1, 6, 0, 0x1f, 0x40, 0, 0x0b, 0x0b,
+]);
+
 /** (#9024) A program that throws or traps does not start, and neither does any where the compiler has no WebAssembly. */
 const startModule: StartModule = (module) => {
   if (typeof WebAssembly === "undefined") return undefined;
@@ -71,8 +84,8 @@ const startModule: StartModule = (module) => {
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource));
     return { exports, size: binary.length };
   } catch (error) {
-    // Not the program's failure, but the compiler's.
-    if (error instanceof WebAssembly.CompileError) throw error;
+    // Not the program's failure, but the compiler's, unless the host is an old one.
+    if (error instanceof WebAssembly.CompileError && WebAssembly.validate(MODERN_MODULE)) throw error;
     return undefined;
   }
 };

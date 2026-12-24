@@ -7,7 +7,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { iteratedLength, type IndexedFamily } from "./dynamic-array-like.js";
-import { type Iterated, type IteratedFamily } from "./dynamic-for-of.js";
+import type { Iterated, IteratedFamily } from "./dynamic-for-of.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import { readSlot, slotLoop, successor, writeSlot } from "./dynamic-index-loop.js";
 import { closingDefaultIterator, forEachIteratorValue, type ValueStep } from "./dynamic-iterator-protocol.js";

@@ -33,12 +33,11 @@ import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import {
   holdsFamily,
   holdsIteratorPrototype,
-  objectKinds,
   sharesConverting,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
-import { SHARED_ITERATION, WHAT } from "./dynamic-shared-iteration.js";
+import { SHARED_ITERATION } from "./dynamic-shared-iteration.js";
 import { sharedCall } from "./shared-function-family.js";
 
 /** An Iterator Record (§7.4.1): the iterator and the `next` method GetIterator read once. */
@@ -212,7 +211,7 @@ export function closeIterator(
 }
 
 /** {@link closeIterator}, written out. */
-function closeInPlace(
+export function closeInPlace(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   what: string,
@@ -298,7 +297,6 @@ export function iteratorStep(
 ): IrInstr[] {
   if (!sharesProtocol(b)) return stepInPlace(b, instr, what, { iterator, next }, answer, proceed);
   const [stepped, ended] = [b.fresh(), b.fresh()];
-  b.kinds.learn(answer, objectKinds(b.admitted));
   return [
     sharedCall(instr, SHARED_ITERATION.helperOf("step"), [iterator, next], stepped, CARRIER),
     ...b.anyKind(instr, ["undefined"], stepped, ended),
@@ -308,7 +306,7 @@ export function iteratorStep(
 }
 
 /** {@link iteratorStep}, written out. */
-function stepInPlace(
+export function stepInPlace(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   what: string,
@@ -327,32 +325,6 @@ function stepInPlace(
     { kind: "unary", op: "i32.eqz", rand: truthy, result: proceed, resultType: BOOLEAN },
   ];
 }
-
-type SharedBody = (b: ObjectStaticBuilders, call: Extract<IrInstr, { kind: "call" }>) => IrInstr[];
-
-const undefinedOf =
-  (b: ObjectStaticBuilders, instr: IrInstr): Arm =>
-  (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
-
-const sharedStep: SharedBody = (b, call) => {
-  const [iterator, next] = call.args as [IrValueId, IrValueId];
-  const [answer, proceed] = [b.fresh(), b.fresh()];
-  return [
-    ...stepInPlace(b, call, WHAT, { iterator, next }, answer, proceed),
-    b.branch(proceed, (r) => [carried(answer, r)], undefinedOf(b, call), call.result!, CARRIER),
-  ];
-};
-
-const sharedClose =
-  (completion: CloseCompletion): SharedBody =>
-  (b, call) => [...closeInPlace(b, call, WHAT, call.args[0]!, completion), ...undefinedOf(b, call)(call.result!)];
-
-/** The bodies of the shared steps over an open iterator, by helper symbol. */
-export const ITERATOR_STEP_ALGORITHMS = [
-  [SHARED_ITERATION.helperOf("step"), sharedStep],
-  [SHARED_ITERATION.helperOf("close"), sharedClose("normal")],
-  [SHARED_ITERATION.helperOf("close_throw"), sharedClose("throw")],
-] as const;
 
 /** {@link iteratorStep}, then `proceeds` with the `value` of its answer, or `ends` where the iterator is done. */
 export function iteratorStepValue(

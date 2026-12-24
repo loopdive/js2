@@ -71,12 +71,8 @@ function transact(
   }
   const accepted = acceptPreparedIrProgram(prepared.program, backendOptions);
   if (accepted.kind === "invariant") throw new IrProgramDriverInvariantError(accepted);
-  if (accepted.kind === "unsupported") {
-    // (#8402) What the plan cannot materialize is the refusal of the functions that hold it, not the program's.
-    if (accepted.intrinsicGaps && input.unlowerableBodies?.adopt(accepted.intrinsicGaps, prepared.program.derivedUnits))
-      return transact(input, options, link);
+  if (accepted.kind === "unsupported")
     return Object.freeze({ kind: "unsupported", phase: "acceptance", failure: accepted });
-  }
   // C authenticates and consumes this exact token once. Exceptions stay fatal.
   const emission = emitAcceptedIrProgram(accepted, link);
   validatePreparedStage("physical module", () => {

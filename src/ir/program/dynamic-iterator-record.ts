@@ -38,7 +38,7 @@ import {
   type RecordRead,
 } from "./dynamic-iterator-protocol.js";
 import { iterResult } from "./dynamic-generators.js";
-import { pairOf, recordIn } from "./dynamic-iterator-helper-object.js";
+import { recordIn } from "./dynamic-iterator-pair.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { SHARED_ITERATION, WHAT } from "./dynamic-shared-iteration.js";
 import { I32, byCode, i32Const, type Arm, type CodeTest } from "./dynamic-value-chains.js";
@@ -152,7 +152,7 @@ export const writeRecord =
     ];
   };
 
-/** GetIterator of `iterable` for `what`, as `opened` takes it, into `result`: by the shared function where that is shorter. */
+/** GetIterator of `iterable` for `what`, as `opened` takes it, into `result`: by the shared function where one pays. */
 export function openRecord(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -161,46 +161,33 @@ export function openRecord(
   opened: Iterated,
   result: IrValueId,
 ): IrInstr[] {
-  // One of a known kind has fewer ways to an iterator than the shared function, and the site writes them.
+  // Written out, the loop over a short array literal is an eighth faster, for 3.5 KB more at the site.
   if (!sharesProtocol(b) || b.kinds.kindsOf(iterable).length === 1)
     return getIterator(b, instr, iterable, what, opened, result);
   const answer = b.fresh();
-  const walks = b.holds(instr, answer, ["number"]);
-  const byRecord = opened("iterator", () => recordIn(b, answer));
-  const walkedFamilies = familiesOf(b).filter((family) => family !== "iterator");
-  const walked = walkedFamilies.reduceRight<Arm | undefined>((otherwise, family) => {
-    const walk = opened(family);
-    if (otherwise === undefined) return walk;
-    return (r) => {
-      const [code, expected, is] = [b.fresh(), b.fresh(), b.fresh()];
-      return [
-        b.intrinsic(instr, "js.number.unbox", [answer], code),
-        numberConst(FAMILY_CODES[family], expected),
-        booleanOf("f64.eq", code, expected, is),
-        b.branch(is, walk, otherwise, r, CARRIER),
-      ];
-    };
-  }, undefined);
   return [
     sharedCall(instr, SHARED_ITERATION.helperOf("open"), [iterable], answer, CARRIER),
-    ...(walked === undefined
-      ? byRecord(result)
-      : [...walks.instrs, b.branch(walks.cond, walked, byRecord, result, CARRIER)]),
+    ...openedAs(b, instr, answer, opened)(result),
   ];
 }
 
-/** The body of the shared GetIterator. */
-export const ITERATOR_OPEN_ALGORITHM = [
-  SHARED_ITERATION.helperOf("open"),
-  (b: ObjectStaticBuilders, call: Call): IrInstr[] => {
-    const opened: Iterated = (family, record) => (r) => {
-      if (record) return pairOf(b, record())(r);
-      const code = b.fresh();
-      return [numberConst(FAMILY_CODES[family], code), b.intrinsic(call, "js.number.box", [code], r)];
-    };
-    return getIterator(b, call, call.args[0]!, WHAT, opened, call.result!);
-  },
-] as const;
+/** `opened` of what the shared GetIterator answered: the Number of a walked family, or the pair of a record. */
+function openedAs(b: ObjectStaticBuilders, instr: IrInstr, answer: IrValueId, opened: Iterated): Arm {
+  const byRecord = opened("iterator", () => recordIn(b, answer));
+  const [last, ...others] = familiesOf(b).filter((family) => family !== "iterator");
+  if (last === undefined) return byRecord;
+  const walked = others.reduce<Arm>((otherwise, family) => {
+    const [code, expected, is] = [b.fresh(), b.fresh(), b.fresh()];
+    return (r) => [
+      b.intrinsic(instr, "js.number.unbox", [answer], code),
+      numberConst(FAMILY_CODES[family], expected),
+      booleanOf("f64.eq", code, expected, is),
+      b.branch(is, opened(family), otherwise, r, CARRIER),
+    ];
+  }, opened(last));
+  const walks = b.holds(instr, answer, ["number"]);
+  return (r) => [...walks.instrs, b.branch(walks.cond, walked, byRecord, r, CARRIER)];
+}
 
 /** The families an iteration of this program may hold: a program's iterator, and the default iterators it holds. */
 const familiesOf = (b: ObjectStaticBuilders): readonly IteratedFamily[] =>

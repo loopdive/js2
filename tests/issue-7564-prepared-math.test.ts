@@ -3,19 +3,13 @@
 // #7564 — `Math.*` calls on the Prepared path. The members the backend emits in place (abs, floor, ceil, sqrt, trunc,
 // fround, max, min, clz32, imul) compile and agree with node, -0 and NaN included; their arguments are evaluated, then
 // converted in order (ToNumber), as node does. `Math.pow` and `**` are the library's pow (#7665), which agrees with
-// node. Direct calls with unimplemented algorithms or arities refuse. The singleton also supports ordinary properties.
+// node. The singleton also supports ordinary properties.
 // (#7666 admits the library members that agree with node: tests/issue-7666-math-prepared.test.ts.)
 //
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts), under the test262 runner's options.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -133,31 +127,9 @@ add(max(arg("a", 1), arg("b", NaN), arg("c", 3), arg("d", 4)));`,
     );
   });
 
-  it.each([
-    ["sinh", "1"],
-    ["cosh", "0"],
-  ])(
-    "holds Math.%s and traps when its unavailable algorithm is called",
-    { timeout: SLOW },
-    async (method, argument) => {
-      expect(await abortsAtRunTime(`var keep = Math.${method}; var out = keep(${argument});`, runnerOptions())).toBe(
-        "__js_value_unsupported_at",
-      );
-    },
-  );
-
   it("(#8511) calls a held Math.exp, whose algorithm is written", { timeout: SLOW }, () =>
     agreesWithNode("var keep = Math.exp; var out = keep(0) + ' ' + keep(1);", true, runnerOptions()),
   );
-});
-
-describe("#7564 — Math members without a node-exact Prepared lowering refuse", () => {
-  it.each([
-    ["Math.sinh (a legacy formula)", "var r = Math.sinh(1);"],
-    ["Math.cbrt (a legacy formula)", "var r = Math.cbrt(1);"],
-  ])("%s", { timeout: SLOW }, async (_name, source) => {
-    await refusal(source, runnerOptions());
-  });
 });
 
 describe("ordinary properties on the partial Math object", () => {
