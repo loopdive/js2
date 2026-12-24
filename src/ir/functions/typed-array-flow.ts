@@ -51,7 +51,7 @@ export interface TypedArrayProgram {
 const CONSTRUCTORS: ReadonlySet<string> = new Set(TYPED_ARRAY_CONSTRUCTORS);
 
 /** The object of an element, of `length` or of `fill`. */
-export function isReadAsMemory(value: ts.Expression): boolean {
+function isReadAsMemory(value: ts.Expression): boolean {
   const { parent: member } = value;
   if (ts.isPropertyAccessExpression(member)) return member.name.text === "length" || member.name.text === "fill";
   return ts.isElementAccessExpression(member) && member.expression === value;

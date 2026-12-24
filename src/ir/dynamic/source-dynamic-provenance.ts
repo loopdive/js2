@@ -35,7 +35,6 @@ import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding
 import { isHoistedVar } from "../functions/function-hoisting.js";
 import { hasCountedArguments, hasSpreadArgument } from "../functions/counted-arguments.js";
 import { someReturnedValue } from "../functions/function-returns.js";
-import { isAmbientThis } from "../functions/this-binding.js";
 import { callReadsBinding, preparedOtherWrites, scriptVarWrites } from "../modules/module-binding-script-var.js";
 import { sourceMayPatchPrototype, sourceNamesReflectiveRoute } from "../../shared/intrinsic-prototype-writes.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
@@ -348,12 +347,12 @@ function provenanceWith(
     if (ts.isPostfixUnaryExpression(node)) return mayBeBigInt(node.operand);
     const result = ts.isCallExpression(node) ? resultCarries(node) : undefined;
     if (result !== undefined) return result;
-    // (#8492) An object literal is the dynamic value.
+    // (#8492) An object literal is the dynamic value, and (#9109) `this` is.
     if (question === "in-function")
       return (
         ts.isObjectLiteralExpression(node) ||
         isRealmValue(node) ||
-        isAmbientThis(node) ||
+        node.kind === ts.SyntaxKind.ThisKeyword ||
         dispatcherResult(node) ||
         ((ts.isCallExpression(node) || isMember(node)) && mayBeBigInt(node))
       );
