@@ -6,6 +6,8 @@
 // name and the lib interfaces that declare the member; the arms below check
 // only the source shape each action needs.
 
+import { stripParens } from "../../shared/binding-writes.js";
+import { typeofComparison } from "../../shared/typeof-comparison.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import {
   DOM_CAPABILITY_IMPORT_NAMES,
@@ -123,35 +125,15 @@ export function isPlainCall(call: ts.CallExpression): boolean {
   return !call.questionDotToken && (call.typeArguments?.length ?? 0) === 0 && !call.arguments.some(ts.isSpreadElement);
 }
 
-function unwrapDomGuardExpression(expr: ts.Expression): ts.Expression {
-  while (ts.isParenthesizedExpression(expr)) expr = expr.expression;
-  return expr;
-}
-
-function isDocumentTypeofGuardOperand(expr: ts.Expression): boolean {
-  expr = unwrapDomGuardExpression(expr);
-  const operand = ts.isTypeOfExpression(expr) ? unwrapDomGuardExpression(expr.expression) : undefined;
-  return operand !== undefined && ts.isIdentifier(operand) && operand.text === "document";
-}
-
 export function conditionRequiresDocumentPresence(expr: ts.Expression): boolean {
-  expr = unwrapDomGuardExpression(expr);
+  expr = stripParens(expr);
   if (!ts.isBinaryExpression(expr)) return false;
   if (expr.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
     return conditionRequiresDocumentPresence(expr.left) || conditionRequiresDocumentPresence(expr.right);
   }
-  if (
-    expr.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsToken &&
-    expr.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken
-  ) {
-    return false;
-  }
-  const left = unwrapDomGuardExpression(expr.left);
-  const right = unwrapDomGuardExpression(expr.right);
-  return (
-    (isDocumentTypeofGuardOperand(left) && ts.isStringLiteralLike(right) && right.text === "undefined") ||
-    (isDocumentTypeofGuardOperand(right) && ts.isStringLiteralLike(left) && left.text === "undefined")
-  );
+  const { operand, tag, isNegated } = typeofComparison(expr) ?? {};
+  if (!operand || !isNegated || tag !== "undefined") return false;
+  return ts.isIdentifier(operand) && operand.text === "document";
 }
 
 // ── Operations ──────────────────────────────────────────────────────────────

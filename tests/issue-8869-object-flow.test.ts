@@ -94,6 +94,12 @@ const PROGRAMS: [what: string, source: string, types: string[]][] = [
   ],
   ["binds", `function f(a, b) { return b; } var g = f.bind(null, 1), r = g('s'); [r]`, ["string"]],
   [
+    "starts a namespace once",
+    `if (typeof A == "undefined") var A = {}; if (!A.b) A.b = { x: 1 }; if (typeof A == "undefined") var A = {};
+     if (typeof A.b === "undefined") A.b = { x: "s" }; function f() { return A.b; } const r = f(), s = A.b.x; [r, s]`,
+    ["Record<string, any>", "number"],
+  ],
+  [
     "knows no value where code never arrives",
     `function f(x) { return x; } function g() { throw 1; } const r = 1; if (r > 1) r = g(); [r]`,
     ["number"],
