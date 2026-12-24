@@ -67,6 +67,7 @@ import {
   readsGlobalThisObject,
   scriptVarOfRealmGlobal,
   unchangedGlobalMember,
+  isGlobalPropertyWrite,
 } from "../realm/builtin-global-binding.js";
 import { SHARED_OBJECT_OPERATION } from "../program/dynamic-object-operations.js";
 import { iteratesByProtocol, type LegalizationProgram } from "../program/dynamic-value-kinds.js";
@@ -932,7 +933,7 @@ export function programDynamicContracts(
               excludedGlobalKey(id.text)
             )
               return false;
-            return declaredOnlyByThisWrites(checker, id.text, outer);
+            return declaredOnlyByPropertyWrites(checker, id.text, outer);
           },
           unboundGlobalName: unboundProgramGlobal(
             checker,
@@ -1021,21 +1022,10 @@ export function programDynamicContracts(
   };
 }
 
-/** Whether no declaration but writes of `this.name = …` binds `name` in the scope of `outer`. */
-function declaredOnlyByThisWrites(checker: ts.TypeChecker, name: string, outer: ts.Node): boolean {
+/** Whether no declaration but writes of the global object's property binds `name` in the scope of `outer`. */
+function declaredOnlyByPropertyWrites(checker: ts.TypeChecker, name: string, outer: ts.Node): boolean {
   const symbol = checker.resolveName(name, outer, ts.SymbolFlags.Value, false);
-  return (
-    !symbol ||
-    (!!symbol.declarations?.length &&
-      symbol.declarations.every(
-        (d) =>
-          ts.isBinaryExpression(d) &&
-          d.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-          ts.isPropertyAccessExpression(d.left) &&
-          d.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
-          d.left.name.text === name,
-      ))
-  );
+  return !symbol || (!!symbol.declarations?.length && symbol.declarations.every((d) => isGlobalPropertyWrite(d, name)));
 }
 
 /** {@link ProgramDynamicContracts.propagatedResult} */

@@ -97,7 +97,8 @@ interface BindingFacts {
   readonly bindings: ReadonlyMap<string, readonly NameBinding[]>;
   /** (#8806) The names whose global a declaration or a write may replace. */
   readonly rebound: ReadonlySet<string>;
-  /** The names a write may create as a global: `rebound` without `x += …`, `x++`, `delete x` and `x = x`. */
+  /** The names a write may create as a global: `rebound` without `x += …`, `x++`, `delete x`, `x = x`
+   * and a member of the global object. */
   readonly stores: ReadonlySet<string>;
   /** Per source, the declared names that can introduce a global binding ({@link mayIntroduceGlobal}). */
   readonly declarations: ReadonlyMap<ts.SourceFile, ReadonlySet<string>>;
@@ -161,7 +162,8 @@ function bindingFacts(
         bind(name.text, binding);
         if (!mayWriteGlobal(name)) continue;
         rebound.add(name.text);
-        if (creates) stores.add(name.text);
+        // A write of the global object's property leaves the name unbound: a read of it asks that object.
+        if (creates && !ts.isPropertyAccessExpression(name.parent)) stores.add(name.text);
       }
       ts.forEachChild(node, visit);
     };
@@ -232,6 +234,17 @@ const NO_SITES: ReadonlySet<ts.Node> = new Set();
 const NO_REPEATED: RepeatedGlobals = new Map();
 
 const programFacts = new WeakMap<readonly ts.SourceFile[], WeakMap<RepeatedGlobals, BuiltinGlobalFacts>>();
+
+/**
+ * Whether `declaration` is a write of `this.name` or `globalThis.name`, by which TypeScript declares the name at a
+ * script's top: it is a property of the global object and no binding.
+ */
+export function isGlobalPropertyWrite(declaration: ts.Declaration, name: string): boolean {
+  const written: ts.Node = ts.isBinaryExpression(declaration) ? declaration.left : declaration;
+  if (!ts.isPropertyAccessExpression(written) || written.name.text !== name) return false;
+  const object = written.expression;
+  return object.kind === ts.SyntaxKind.ThisKeyword || (ts.isIdentifier(object) && object.text === "globalThis");
+}
 
 /**
  * The facts for the program of `sourceFiles`, built once per source list and set of repeated globals. An expando statement on the name
@@ -308,11 +321,12 @@ function builtinGlobalFacts(
       !symbol.declarations?.length ||
       !symbol.declarations.every(
         (d) =>
-          ts.isFunctionDeclaration(d) &&
-          !!d.name &&
-          d.getSourceFile() !== id.getSourceFile() &&
-          sourceFiles.includes(d.getSourceFile()) &&
-          !mayIntroduceGlobal(d.name),
+          isGlobalPropertyWrite(d, id.text) ||
+          (ts.isFunctionDeclaration(d) &&
+            !!d.name &&
+            d.getSourceFile() !== id.getSourceFile() &&
+            sourceFiles.includes(d.getSourceFile()) &&
+            !mayIntroduceGlobal(d.name)),
       )
     );
   };
@@ -360,7 +374,7 @@ function builtinGlobalFacts(
           const mayShadow = sourceFiles.some(
             (source) => sourceNamesGlobalObject(source) || sourceRunsUnseenCode(source, closedSites),
           );
-          return mayShadow ? undefined : "object-prototype-property";
+          return mayShadow ? "global-object" : "object-prototype-property";
         }
         if (unwritten && !created.includes(name)) return "absent";
         return enclosingScopeMayBindUnseen(identifier, closedSites) ? undefined : "global-object";
