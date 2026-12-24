@@ -21264,6 +21264,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-zipped-iterators.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/backend/wasmgc/program/native-realm-families.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -21415,6 +21420,11 @@
     },
     {
       "path": "src/ir/program/dynamic-iterator-record.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-iterator-zip.ts",
       "state": "clean",
       "layer": "ir-program"
     },

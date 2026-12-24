@@ -2,7 +2,7 @@
 /**
  * (#8361) %IteratorHelperPrototype%'s `next` and `return` (§27.1.2.1) in the dynamic-value legalization, over the state
  * `dynamic-iterator-helper-object.ts` keeps. What a kind does where it has no inner iterator is its row of {@link PULLS};
- * (#8371) every kind but `concat` holds the iterator below it open, which {@link closeBelow} closes.
+ * (#8371) what a kind holds open is closed by {@link closeBelow}.
  */
 import type { LazyIteratorMethod } from "../../runtime/contracts/iterator-objects.js";
 import { HELPER_OBJECT_KINDS, type HelperObjectKind } from "../../shared/contracts/iterator-members.js";
@@ -15,6 +15,7 @@ import { INDEX, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { openNext } from "./dynamic-iterator-concat.js";
 import { helperKinds, recordIn, type HelperStep } from "./dynamic-iterator-helper-object.js";
 import { LAZY_PULLS } from "./dynamic-lazy-helpers.js";
+import { ZIP_PULLS, closeAll } from "./dynamic-zipped-iterators.js";
 import { advanceIterator, exhausted } from "./dynamic-iterator-objects.js";
 import { closeIterator, closingOnThrow, iteratorStepValue, type CloseCompletion } from "./dynamic-iterator-protocol.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -26,6 +27,7 @@ import { BOOLEAN, CARRIER, booleanConst, booleanOf, nullConst, statementIf } fro
 const PULLS: Readonly<Record<HelperObjectKind, (step: HelperStep, source: IrValueId) => IrInstr[]>> = {
   concat: openNext,
   ...LAZY_PULLS,
+  ...ZIP_PULLS,
 };
 
 /** Whether the selector `kind` names the kind of the selector it is given. */
@@ -44,7 +46,19 @@ const pull = (step: HelperStep, kind: IrValueId, source: IrValueId): IrInstr[] =
     (name) => PULLS[name](step, source),
   );
 
-/** The close of the iterator below a helper object, which every kind but `concat` has. */
+/** What closes the source of a helper object of each kind that has no one iterator below it. */
+type SourceClose = (b: ObjectStaticBuilders, instr: IrInstr, what: string, source: IrValueId) => IrInstr[];
+const closeZipped: SourceClose = (b, instr, what, source) => {
+  const open = argumentOf(b, source, 0);
+  return [...open.instrs, closeAll(b, instr, what, open.value)];
+};
+const SOURCE_CLOSES: Partial<Record<HelperObjectKind, SourceClose>> = {
+  concat: () => [],
+  zip: closeZipped,
+  zipKeyed: closeZipped,
+};
+
+/** The close of what a helper object iterates: the iterator below it, but for the kinds of {@link SOURCE_CLOSES}. */
 function closeBelow(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -53,12 +67,18 @@ function closeBelow(
   completion: CloseCompletion,
 ): IrInstr[] {
   const kinds = helperKinds(b.program.objects);
-  if (kinds.every((name) => name === "concat")) return [];
-  const { instrs, record } = recordIn(b, source);
-  const close = [...instrs, ...closeIterator(b, instr, what, record.iterator, completion)];
-  if (!kinds.includes("concat")) return close;
-  const { instrs: test, is } = kindTest(b, kind)(HELPER_OBJECT_KINDS.indexOf("concat"));
-  return [...test, statementIf(is, [], close)];
+  const others = kinds.filter((name) => !SOURCE_CLOSES[name]);
+  const closeOne: SourceClose = () => {
+    const { instrs, record } = recordIn(b, source);
+    return [...instrs, ...closeIterator(b, instr, what, record.iterator, completion)];
+  };
+  // One case stands for all kinds with an iterator below: the last, which is not tested.
+  const cases = [...kinds.filter((name) => SOURCE_CLOSES[name]), ...others.slice(0, 1)];
+  return byCode(
+    cases.map((name) => [name, HELPER_OBJECT_KINDS.indexOf(name)] as const),
+    kindTest(b, kind),
+    (name) => (SOURCE_CLOSES[name] ?? closeOne)(b, instr, what, source),
+  );
 }
 
 /** `steps` over the inner iterator; what they throw closes the iterator below too. */

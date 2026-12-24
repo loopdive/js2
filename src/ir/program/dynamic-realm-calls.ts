@@ -171,6 +171,22 @@ export function operand(b: Pick<ChainBuilders, "fresh" | "intrinsic">, instr: Ir
   return { value: absent, instrs: [b.intrinsic(instr, "js.value.undefined", [], absent)] };
 }
 
+/** Whether `value` is the string `text`. */
+export function isText(
+  b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic">,
+  instr: IrInstr,
+  value: IrValueId,
+  text: string,
+  result: IrValueId,
+): IrInstr[] {
+  const [native, boxed] = [b.fresh(), b.fresh()];
+  return [
+    b.text(text, native),
+    carried(native, boxed),
+    b.intrinsic(instr, "js.value.strict_eq", [value, boxed], result),
+  ];
+}
+
 /** A new argument vector of the first `length` of `values` (all of them by default; at least one), into `result`. */
 export function vectorOf(
   b: { readonly fresh: () => IrValueId },

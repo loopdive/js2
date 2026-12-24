@@ -6,13 +6,13 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { appendAt, emptyArray } from "./dynamic-array-like.js";
+import { appendAt, emptyArray, listLength } from "./dynamic-array-like.js";
 import { iterationByMethod, symbolMethodOf } from "./dynamic-for-of.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import { INDEX, callArguments, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { helperObject, openedPair, type HelperStep } from "./dynamic-iterator-helper-object.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { getNamed, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, article, isIterable, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
@@ -71,14 +71,11 @@ function openIterator(
 
 /** What `concat`'s helper object does without an inner iterator: it opens the next of `list`, or is done. */
 export function openNext({ b, instr, count, inner, finish }: HelperStep, list: IrValueId): IrInstr[] {
-  const [position, boxed, length, more, method] = Array.from({ length: 5 }, b.fresh);
+  const [position, length, more, method] = Array.from({ length: 4 }, b.fresh);
   const [second, iterable, following, record] = Array.from({ length: 4 }, b.fresh);
-  const end = getNamed(b, list, "length", boxed);
   return [
     readSlot(count, position),
-    ...end.instrs,
-    end.get,
-    b.intrinsic(instr, "js.number.unbox", [boxed], length),
+    ...listLength(b, instr, list, length),
     booleanOf("f64.lt", position, length, more),
     statementIf(
       more,

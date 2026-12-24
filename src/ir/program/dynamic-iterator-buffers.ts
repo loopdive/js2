@@ -19,7 +19,7 @@ import {
 } from "./dynamic-iterator-helper-calls.js";
 import { overRecord, recordIn, stepBelow, withValue, type HelperStep } from "./dynamic-iterator-helper-object.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentOf, operand, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { argumentOf, isText, operand, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { booleanConst, booleanOf, carried, difference, numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -45,15 +45,6 @@ function overSize(
 
 export const chunks: Helper = (b, call) => overSize(b, call, "chunks", "chunkSize");
 
-/** Whether `value` is the string `text`. */
-function isText(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, text: string, result: IrValueId): IrInstr[] {
-  const [native, boxed] = [b.fresh(), b.fresh()];
-  return [
-    b.text(text, native),
-    carried(native, boxed),
-    b.intrinsic(instr, "js.value.strict_eq", [value, boxed], result),
-  ];
-}
 const ALLOW_PARTIAL = "allow-partial";
 
 /** `windows`: `undersized` is "only-full", as where it is `undefined`, or "allow-partial", else the TypeError. */

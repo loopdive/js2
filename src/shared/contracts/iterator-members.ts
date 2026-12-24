@@ -2,15 +2,20 @@
 /**
  * (#8358) §27.1.3-4: %Iterator% with its statics, and %IteratorPrototype%'s helpers and accessor properties, which the
  * catalog's rows (`native-realm-catalog.ts`, `generatorRows`) read. The methods' algorithms:
- * `dynamic-iterator-helpers.ts`, `dynamic-lazy-helpers.ts`, `dynamic-iterator-concat.ts` and `dynamic-iterator-from.ts`.
+ * `dynamic-iterator-helpers.ts`, `dynamic-lazy-helpers.ts`, `dynamic-iterator-concat.ts`, `dynamic-iterator-zip.ts` and `dynamic-iterator-from.ts`.
  */
 import type { RealmMethod as Member } from "./realm-method.js";
+
+/** (#9054) The statics of the joint iteration proposal. */
+export const ZIPS = ["zip", "zipKeyed"] as const;
+export type Zip = (typeof ZIPS)[number];
 
 /** %Iterator%, `constructor` of %IteratorPrototype%. */
 export const ITERATOR_ID = "%Iterator%";
 export const ITERATOR_STATICS: readonly Member[] = [
   ["from", 1, ["GetIteratorFlattenable", "OrdinaryHasInstance"]],
   ["concat", 0, ["GetMethod", "GetIteratorDirect"]],
+  ...ZIPS.map((name): Member => [name, 1, ["GetIteratorFlattenable"]]),
 ];
 
 /** (#8371) The helpers that answer an iterator over theirs. */
@@ -20,7 +25,7 @@ export type LazyIteratorHelper = (typeof LAZY_ITERATOR_HELPERS)[number];
  * (#8361) What makes an iterator helper object (`dynamic-lazy-iterators.ts`), by the name of the method; a kind's index
  * is its selector.
  */
-export const HELPER_OBJECT_KINDS = ["concat", ...LAZY_ITERATOR_HELPERS] as const;
+export const HELPER_OBJECT_KINDS = ["concat", ...LAZY_ITERATOR_HELPERS, ...ZIPS] as const;
 export type HelperObjectKind = (typeof HELPER_OBJECT_KINDS)[number];
 
 /** The helpers that consume their iterator before they answer. */

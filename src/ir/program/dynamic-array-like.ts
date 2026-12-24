@@ -17,6 +17,7 @@ import { heldObjectOf } from "./dynamic-object-constructors.js";
 import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
+  getNamed,
   TO_OBJECT,
   argumentCount,
   isStringObject,
@@ -301,6 +302,13 @@ export function emptyArray(b: ObjectStaticBuilders, array: IrValueId, count?: nu
     realmCall("js.object.create-array", [length], array),
     ...(count === undefined ? [] : [writeSlot(count, length)]),
   ];
+}
+
+/** The length of `list`, an array no program reaches, into `result`. */
+export function listLength(b: ObjectStaticBuilders, instr: IrInstr, list: IrValueId, result: IrValueId): IrInstr[] {
+  const boxed = b.fresh();
+  const { instrs, get } = getNamed(b, list, "length", boxed);
+  return [...instrs, get, b.intrinsic(instr, "js.number.unbox", [boxed], result)];
 }
 
 /** CreateDataProperty(`object`, `key`, `value`) on an ordinary object that takes it. */
