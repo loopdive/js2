@@ -86,6 +86,7 @@ export function sourceTextBody(
     ]),
   };
 }
+
 /** Whether the bag `object` holds a source text: a source function's own, or (#8368) the one it kept when linked. */
 const hasText = (k: BuiltinFunctionPrototypeOperands, bag: number, object: NeutralInstr[]): NeutralInstr[] => {
   const own: NeutralInstr[] = [...object, { op: "object.is", type: bag }];

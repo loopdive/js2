@@ -88,5 +88,6 @@ such a prototype, a miss on it is known now (`buildSourceKeyPathUnresolved`).
 its algorithm is one (+1.7 kB on one small program). A program with promises and `bind` pays for the link as above.
 
 **What still stops.** A read of `Symbol.toStringTag` after a program deleted it from %AsyncFunction.prototype% is a
-run-time abort, as for generator functions. The two stops noted here before, `.constructor` read straight off a function
+run-time abort, as for generator functions; so are `String(P)` and `Reflect.ownKeys(P)` of that prototype `P`, which
+answered with Function.prototype's before. The two stops noted here before, `.constructor` read straight off a function
 literal and Object.prototype.toString in a program that names `Symbol`, are gone with main.

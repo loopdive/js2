@@ -510,7 +510,8 @@ const SOURCE_TEXT_SLOT = { name: "[[SourceText]]", type: { kind: "externref" }, 
  * source function that keeps its text, the ASCII method bag, (#8167) a derived constructor's bag, Date's time value.
  * A cast sees their structure alone, also after `internalGcCarriers` has turned externref into anyref. So the text's
  * slot is mutable, though nothing writes it: no other carrier has that layout. The method's and the constructor's bag
- * do share theirs, which is a defect (#8842).
+ * do share theirs, which is a defect (#8842), but not where the realm keeps texts: (#8368) the constructor's then has the
+ * text's slot too.
  */
 const ORDINARY_SLOT_SUBTYPES = {
   "source-function-bag": {
