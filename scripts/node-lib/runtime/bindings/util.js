@@ -67,6 +67,9 @@ module.exports.getPromiseDetails = function getPromiseDetails(value) {
   const state = __js2wasm_slot(value, "promiseState");
   return state === module.exports.constants.kPending ? [state] : [state, __js2wasm_slot(value, "promiseResult")];
 };
+// Known difference: a js2 program does not know the file of a caller, so a deprecated function that only a package calls
+// warns too.
+module.exports.isInsideNodeModules = () => false;
 absent(module.exports, [
   "arrayBufferViewHasBuffer",
   "constructSharedArrayBuffer",
@@ -76,7 +79,6 @@ absent(module.exports, [
   "getExternalValue",
   "getSharedArrayBufferGrowable",
   "guessHandleType",
-  "isInsideNodeModules",
   "markPromiseAsHandled",
   "parseEnv",
   "previewEntries",

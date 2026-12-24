@@ -5,7 +5,8 @@
 const process = {
   platform: "linux",
   arch: "x64",
-  // js2 has none of the three. Node has no such key then either, but the build asks for a word on each one read.
+  version: "v24.24.0",
+  // js2 has none of the other two. Node has no such key then either, but the build asks for a word on each one read.
   versions: { node: "24.24.0", amaro: undefined, openssl: undefined },
   features: {},
   env: {},
@@ -58,7 +59,6 @@ for (const name of LISTENER_METHODS)
 absentValues(process, [
   "_eval", "_preload_modules", "allowedNodeEnvironmentFlags", "argv", "config", "debugPort", "domain", "execArgv",
   "execPath", "exitCode", "finalization", "moduleLoadList", "ppid", "report", "sourceMapsEnabled", "stdin", "title",
-  "version",
 ]);
 // prettier-ignore
 absentValues(process.features, [

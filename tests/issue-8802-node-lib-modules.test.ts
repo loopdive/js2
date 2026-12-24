@@ -204,7 +204,7 @@ describe("#8802 Node's modules behind js2's loader", () => {
     ["a binding js2 lacks", "() => internalBinding('nope')", "internalBinding('nope')"],
     ["a function of a binding", "internalBinding('util').getCallSites", "internalBinding('util').getCallSites"],
     ["a value of a binding", "() => internalBinding('constants').zlib", "internalBinding('constants').zlib"],
-    ["a value of process", "() => process.version", "process.version"],
+    ["a value of process", "() => process.title", "process.title"],
     ["an assignment to process", "() => { process.exitCode = 1; }", "process.exitCode"],
     ["a feature of process", "() => process.features.inspector", "process.features.inspector"],
     ["a method of process", "() => process.hrtime()", "process.hrtime"],
@@ -227,6 +227,16 @@ describe("#8802 Node's modules behind js2's loader", () => {
     const { gaps, require } = load(files, "b");
     expect(() => require("b")).toThrow("js2 does not provide internal/url.URL");
     expect(gaps).toEqual(["internal/url.URL"]);
+  });
+
+  it("takes Node's `internal/url` only for a program with `url`", () => {
+    const files = {
+      inspect: "module.exports = require('internal/url').isURL({ href: 'a:b', protocol: 'a:' });",
+      url: "module.exports = [require('internal/url').isURL(), require('inspect')];",
+      "internal/url": "module.exports.isURL = () => 'own';",
+    };
+    expect(load(files, "inspect").require("inspect")).toBe(true);
+    expect(load(files, "url").require("url")).toEqual(["own", "own"]);
   });
 
   it("holds what a module of the program loads at its first use, and starts `debuglog` as Node does", () => {
@@ -350,6 +360,65 @@ describe("#8802 js2's bindings", () => {
     expect([type, version, release, machine]).toEqual(["Linux", "", "", "x86_64"]);
     expect([os.isBigEndian, os.getAvailableParallelism(), os.getCPUs()]).toEqual([false, 1, undefined]);
     expect(binding("credentials").getTempDir()).toBe("/tmp");
+  });
+
+  it("parses a URL as Node does, whole and by its offsets", () => {
+    const { parse, canParse, urlComponents } = binding("url");
+    const bases = [undefined, "http://u:p@h:81/a/b?q#f", "file:///C:/x/y", "foo://h/a/b", "mailto:x"];
+    // prettier-ignore
+    const inputs = [
+      "HTTP://User:p@ss@EXAMPLE.com:80/a/./b/../c d?q='x'#fr ag", "https://h:65536/", "//h2/p", "/p", "p?x", "?y", "#z", "",
+      "..\\..\\up", "file:c|/dir/..", "file://localhost/%2e%2E/x", "D:/x", "http://0x7f.1/", "http://1.2.3.4.5/", "http://256/",
+      "http://[1:0:0:4::8]/", "http://[::1.2.3.4]:8080", "http://[::1", "http://a b/", "http:///h", "foo:/.//p",
+      "foo://[::1]:0/", "\t java\nscript:alert(1) ", "http://%41.com/%zz\ud800é", "ws://h:80", "http://@/", "http://a:b@h:/",
+    ];
+    for (const base of bases)
+      for (const input of inputs) {
+        const node = URL.canParse(input, base) ? new URL(input, base) : undefined;
+        expect([input, base, canParse(input, base)]).toEqual([input, base, node !== undefined]);
+        expect([input, base, parse(input, base, false)]).toEqual([input, base, node?.href]);
+        if (node === undefined) continue;
+        const [protocolEnd, , , , port, pathStart, searchStart, hashStart] = urlComponents;
+        const end = [searchStart, hashStart].find((offset) => offset !== 0xffffffff);
+        expect(node.href.slice(0, protocolEnd)).toBe(node.protocol);
+        expect(node.href.slice(pathStart, end)).toBe(node.pathname);
+        expect(port === 0xffffffff ? "" : String(port)).toBe(node.port);
+      }
+    expect(() => parse("http://é.com", undefined, false)).toThrow("internalBinding('url').idna");
+  });
+
+  it("changes a part of a URL as Node 24's setters do", () => {
+    const { update } = binding("url");
+    // By the numbers of `updateActions` in Node's `internal/url`. The answers are Node 24.24's; other versions differ.
+    const names = ["protocol", "host", "hostname", "port", "username", "password", "pathname", "search", "hash"];
+    const cases = [
+      ["http://u:p@h:443/a?q#f", "protocol", "https", "https://u:p@h/a?q#f"],
+      ["http://h/", "protocol", "foo", "http://h/"],
+      ["http://h:81/a", "host", "h2:99x", "http://h2:99/a"],
+      ["http://h:81/a", "host", "h2/p", "http://h2:81/a"],
+      ["http://h:81/a", "host", "", "http://h:81/a"],
+      ["foo:/a", "host", "", "foo:///a"],
+      ["file://h/x", "host", "localhost", "file:///x"],
+      ["http://h:81/a", "hostname", "h2:99", "http://h:81/a"],
+      ["http://h:81/a", "port", "8a", "http://h:8/a"],
+      ["http://h:81/a", "port", "x", "http://h:81/a"],
+      ["http://h:81/a", "port", "70000", "http://h:81/a"],
+      ["http://h/", "username", "a b:", "http://a%20b%3A@h/"],
+      ["file:///x", "password", "p", "file:///x"],
+      ["http://h/a?q", "pathname", "/x/../y?z#w", "http://h/y%3Fz%23w?q"],
+      ["foo:/a", "pathname", "", "foo:/"],
+      ["mailto:x", "pathname", "y", "mailto:x"],
+      ["http://h/?q", "search", "", "http://h/"],
+      ["mailto:x", "search", "?a b", "mailto:x?a%20b"],
+      ["http://h/", "hash", "#a`", "http://h/#a%60"],
+    ];
+    for (const [href, name, value, expected] of cases)
+      expect([href, name, value, update(href, names.indexOf(name!), value) || href]).toEqual([
+        href,
+        name,
+        value,
+        expected,
+      ]);
   });
 
   it("leaves array indices out of own keys", () => {

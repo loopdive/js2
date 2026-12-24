@@ -114,6 +114,9 @@ export function libraryFacts(id: string, text: string, standIn = false): Library
 /** js2's own files that stand for one of `lib/`, under the same ids. */
 const STAND_INS = fileURLToPath(new URL("runtime/lib/", import.meta.url));
 
+/** By a stand-in: the public module whose program holds Node's own file instead, because there it is more than asked. */
+const NOT_BESIDE: ReadonlyMap<string, string> = new Map([["internal/url", "url"]]);
+
 /** The files of a Node checkout's `lib/`, each read once. */
 export class NodeLibrary {
   private readonly files = new Map<string, LibraryFile | undefined>();
@@ -121,13 +124,11 @@ export class NodeLibrary {
   constructor(readonly checkout: string) {}
 
   /** The file of the module `id` (`path`, `internal/util`), or undefined when Node has none. */
-  file(id: string): LibraryFile | undefined {
-    if (!this.files.has(id)) {
-      const standIn = existsSync(join(STAND_INS, `${id}.js`));
-      const path = join(standIn ? STAND_INS : join(this.checkout, "lib"), `${id}.js`);
-      this.files.set(id, existsSync(path) ? libraryFacts(id, readFileSync(path, "utf8"), standIn) : undefined);
-    }
-    return this.files.get(id);
+  file(id: string, standIn = existsSync(join(STAND_INS, `${id}.js`))): LibraryFile | undefined {
+    const path = join(standIn ? STAND_INS : join(this.checkout, "lib"), `${id}.js`);
+    if (!this.files.has(path))
+      this.files.set(path, existsSync(path) ? libraryFacts(id, readFileSync(path, "utf8"), standIn) : undefined);
+    return this.files.get(path);
   }
 
   primordialsSource(): string {
@@ -150,15 +151,20 @@ export class NodeLibrary {
   }
 
   /** The same, with the ids `lib/` has no file for: Node takes `internal/deps/` from another directory. */
-  closure(ids: readonly string[]): { readonly files: LibraryFile[]; readonly missing: string[] } {
+  closure(
+    ids: readonly string[],
+    nodesOwn: ReadonlySet<string> = new Set(),
+  ): { readonly files: LibraryFile[]; readonly missing: string[] } {
     const entered = new Map<string, LibraryFile | undefined>();
     const enter = (id: string): void => {
       if (entered.has(id)) return;
-      const file = this.file(id);
+      const file = nodesOwn.has(id) ? this.file(id, false) : this.file(id);
       entered.set(id, file);
       for (const { name, lazy } of file?.requires ?? []) if (!lazy) enter(name);
     };
     for (const id of ids) enter(id);
+    const replaced = [...NOT_BESIDE].flatMap(([id, beside]) => (entered.has(beside) && !nodesOwn.has(id) ? [id] : []));
+    if (replaced.length > 0) return this.closure(ids, new Set([...nodesOwn, ...replaced]));
     return {
       files: [...entered.values()].filter((file) => file !== undefined),
       missing: [...entered].flatMap(([id, file]) => (file ? [] : [id])),
