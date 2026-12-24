@@ -7,7 +7,8 @@
  * arrive in this one shape). The dynamic-value legalization answers such a
  * comparison with a tag test on the operand, which needs no string at all.
  */
-import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { forEachInstr } from "../analysis/value-types.js";
+import type { IrFunction, IrInstr, IrValueId } from "../core/nodes.js";
 
 /** One comparison: the `typeof` operand, the literal and the sense (`!==`/`!=`). */
 interface TypeofComparison {
@@ -25,10 +26,6 @@ interface TypeofComparisons {
    * non-literal) is not here, so (#7354 Str2) the legalization materializes its answer string.
    */
   readonly consumed: ReadonlySet<IrValueId>;
-}
-
-function forEachInstr(fn: IrFunction, visit: (instr: IrInstr) => void): void {
-  for (const block of fn.blocks) for (const root of block.instrs) forEachInstrDeep(root, visit);
 }
 
 export function typeofComparisons(fn: IrFunction, useCounts: ReadonlyMap<IrValueId, number>): TypeofComparisons {
