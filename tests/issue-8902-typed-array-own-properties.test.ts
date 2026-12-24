@@ -86,6 +86,26 @@ log(Reflect.defineProperty(c, "a", { value: 2, configurable: false }), c.a, Refl
   );
 });
 
+describe("#8902 — integrity levels of a proxy", () => {
+  it("run its traps in order, and hold where they answer so", { timeout: SLOW }, () =>
+    agrees(`function traced(target, list) { return new Proxy(target, {
+  preventExtensions: function(o){ list.push("prevent"); return Reflect.preventExtensions(o); },
+  ownKeys: function(o){ list.push("keys"); return Reflect.ownKeys(o); },
+  getOwnPropertyDescriptor: function(o,k){ list.push("describe "+String(k)); return Reflect.getOwnPropertyDescriptor(o,k); },
+  defineProperty: function(o,k,d){ list.push("define "+String(k)+" "+Object.keys(d).map(function(n){return n+"="+d[n];})); return Reflect.defineProperty(o,k,d); } }); }
+var s=Symbol("s"), make=function(){ var o={ b:1, get a(){return 2;} }; o[s]=3; o[0]=4; return o; };
+var o1=make(), l1=[], o2=make(), l2=[];
+var p1=traced(o1,l1); log(Object.seal(p1)===p1, l1, Object.isSealed(o1), Object.isFrozen(o1));
+var p2=traced(o2,l2); log(Object.freeze(p2)===p2, l2, Object.isFrozen(o2), t(function(){"use strict"; p2.b=5;}), o2.b);
+log(t(function(){ return Object.seal(new Proxy({}, { preventExtensions: function(){ return false; } })); }));
+log(t(function(){ return Object.freeze(new Proxy({}, { preventExtensions: function(){ throw new RangeError(); } })); }));
+log(t(function(){ return Object.seal(new Proxy({x:1}, { defineProperty: function(){ return false; } })); }));
+var r=Proxy.revocable({},{}); r.revoke(); log(t(function(){ return Object.freeze(r.proxy); }));
+var gone=[]; Object.freeze(new Proxy({x:1,y:2}, { getOwnPropertyDescriptor: function(o,k){ gone.push(k); return Reflect.getOwnPropertyDescriptor(o,k); } })); log(gone);
+var inner={x:1}; Object.freeze(new Proxy(new Proxy(inner,{}),{})); log(Object.isFrozen(inner), t(function(){ return Object.freeze(new Proxy(new Uint8Array(1),{})); }), t(function(){ return Object.freeze(new Proxy(new Uint8Array(0),{})).length===undefined; }));`),
+  );
+});
+
 describe("#8902 — [[Set]] with another Receiver", () => {
   it("answers what the TypedArrays on either side do", { timeout: SLOW }, () =>
     agrees(`var a = new Uint8Array([1, 2]), b = new Uint8Array([3, 4, 5]), o = {};

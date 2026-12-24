@@ -55,6 +55,7 @@ one `ownDescriptor` and one `ownKeys` that all its walks use, and a String objec
 | definition of an element (§10.4.5.3) | the IR, `dynamic-typed-array-define.ts`, one shared function per program: converting the value may call the program, which the kernel does not |
 | which sites take it | `whereTypedArrayElement` in `typed-array-element-keys.ts`: `Object.defineProperty`, `Reflect.defineProperty`, a proxy's forward, `Reflect.set` with another Receiver, and the element write, which had the test written out |
 | `Object.seal`, `Object.freeze` | `buildElementIntegrityDefinition`: no more extensions, then the TypeError where there are elements |
+| the same two of a proxy | `proxy-integrity.ts`: a loop over the proxy's keys (`forEachKey`, `proxyKeyList`) with its descriptor and definition traps, all of which existed |
 
 Next to it, because the same files need it: `Reflect.defineProperty` answers `false` for a new property of an object that
 is not extensible (it stopped), and `ordinaryDefine` owns the case of an array's `length`, which `Reflect.defineProperty`
@@ -63,5 +64,5 @@ handed in as a callback.
 **Acceptance:** the gap files about typed arrays pass; no file that passed stops passing; a program without typed arrays
 keeps its bytes; what is still not modelled stops by name.
 
-**Code quality:** one test of the key for all sites, no arm per kernel entry, no second walk over own keys, the two
+**Code quality:** one test of the key for all sites, no arm per kernel entry, no second walk over own keys, the three
 new modules under 100 lines each.

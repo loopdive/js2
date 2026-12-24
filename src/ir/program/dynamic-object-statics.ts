@@ -16,6 +16,7 @@ import { numberConst } from "./dynamic-value-types.js";
 import { heldObjectOf, toObjectOf } from "./dynamic-object-constructors.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
+import { proxyIntegrity } from "./proxy-integrity.js";
 import { proxyDescriptor, proxyKeyList } from "./proxy-key-lists.js";
 import { ownKeyListOf, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import type { ObjectTrap } from "../../shared/contracts/proxy.js";
@@ -469,6 +470,8 @@ const PROXY_ANSWERS = [
   "getOwnPropertyNames",
   "getOwnPropertySymbols",
   "keys",
+  "freeze",
+  "seal",
 ] as const satisfies readonly NativeObjectStatic[];
 type ProxyAnswer = (typeof PROXY_ANSWERS)[number];
 const answersProxy = (name: NativeObjectStatic): name is ProxyAnswer =>
@@ -510,14 +513,20 @@ function proxyStatic(
   operands: readonly IrValueId[],
   proxies: ProxyArms,
 ): Arm {
+  // §20.1.2.18 step 3 and SetIntegrityLevel step 2: a `false` answer is the TypeError. Then `proxy`.
+  const prevented = orThrow(b, instr, falsish("preventExtensions"), proxy, (s) =>
+    proxies.internal(instr, "preventExtensions", proxy, [], s),
+  );
   switch (name) {
     case "getPrototypeOf":
       return (r) => proxies.internal(instr, name, proxy, [], r);
     case "isExtensible":
       return (r) => boxedBoolean(b, instr, (s) => proxies.internal(instr, name, proxy, [], s), r);
     case "preventExtensions":
-      // §20.1.2.18 step 3: a `false` answer is the TypeError.
-      return orThrow(b, instr, falsish(name), proxy, (s) => proxies.internal(instr, name, proxy, [], s));
+      return prevented;
+    case "freeze":
+    case "seal":
+      return (r) => [...prevented(r), ...proxyIntegrity(b, instr, proxies, proxy, name === "freeze")];
     case "getOwnPropertyDescriptor":
       return (r) => {
         // The arguments are padded to the static's `length`, 2.
@@ -553,7 +562,7 @@ function proxyStatic(
 const falsish = (trap: ObjectTrap): string => `'${trap}' on proxy: trap returned falsish`;
 
 /** DefinePropertyOrThrow(`proxy`, `key`, ToPropertyDescriptor(`attributes`)) (§7.3.8), then `proxy`. */
-const defineOnProxy = (
+export const defineOnProxy = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   proxies: ProxyArms,
