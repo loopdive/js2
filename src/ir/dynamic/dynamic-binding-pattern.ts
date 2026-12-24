@@ -28,6 +28,7 @@ import {
 import { iterateDynamic } from "./dynamic-iteration.js";
 import { dynamicIndexRead } from "./dynamic-member-keys.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { phase1PropertyName } from "../../shared/property-key-fold.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { declareDynamicSlot, type SlotContext } from "../functions/closure-captures.js";
@@ -239,12 +240,12 @@ function propertyKey(name: ts.PropertyName, host: DynamicPatternHost<unknown>): 
       type.tag !== JS_TAG_IDS.Function;
     return primitive ? value : host.builder.emitCall(irRuntimeFuncRef(EVALUATED_KEY_HELPER), [value], irDynamic())!;
   }
-  if (!ts.isIdentifier(name) && !ts.isStringLiteral(name) && !ts.isNumericLiteral(name))
+  const text = phase1PropertyName(name);
+  if (text === null)
     demoteToLegacy(
       "destructuring-param-complex",
       `ir/from-ast: object pattern key kind ${ts.SyntaxKind[name.kind]} (${host.funcName})`,
     );
-  const text = ts.isNumericLiteral(name) ? String(Number(name.text)) : name.text;
   return host.builder.emitBox(host.builder.emitStringConst(text), irDynamic(JS_TAG_IDS.String));
 }
 
