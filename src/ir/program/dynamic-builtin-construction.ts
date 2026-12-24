@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The [[Construct]] of a realm built-in with a newTarget of its own: (#8441) SuperCall of a built-in parent
- * (§13.3.7.1) and (#8593) `Reflect.construct` (§28.1.2). Either is the construction the built-in's family writes for
+ * (§13.3.7.1), (#8593) `Reflect.construct` (§28.1.2) and (#9097) `new` of a bound built-in (§10.4.1.2). Each is the construction the built-in's family writes for
  * its own `new` (`dynamic-realm-construction.ts`), whose object takes its [[Prototype]] from newTarget
  * (GetPrototypeFromConstructor, §10.1.14).
  *
- * The two differ in when that prototype is read ({@link Operands}). `super(…)` has it already: a class's `prototype` is
+ * They differ in when that prototype is read ({@link Operands}). `super(…)` has it already: a class's `prototype` is
  * fixed, so reading it early runs no program code. `Reflect.construct` reads it off newTarget, where it may be an accessor, so each
  * family reads it at its specification's step.
  *
@@ -39,8 +39,16 @@ import {
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { typedArrayConstructorTest } from "./dynamic-typed-array.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, holdsFamily, isOrdinaryObject, reachesIteratorConstructor } from "./dynamic-value-kinds.js";
+import {
+  IS_OBJECT,
+  holdsFamily,
+  isOrdinaryObject,
+  reachesIteratorConstructor,
+  sharesConverting,
+} from "./dynamic-value-kinds.js";
 import { CARRIER, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
+import { sharedCall } from "./shared-function-family.js";
+import { CONSTRUCT_LIST_HELPER } from "./to-primitive-variants.js";
 
 /** The operands of a `super(…)`: the parent, the new object's prototype by new.target, and the argument vector. */
 export interface SuperOperands {
@@ -68,7 +76,7 @@ interface Operands {
 
 const OBJECT = realmConstructorId("Object") as HeritageConstructor;
 
-/** The realm constructors the program names as a class heritage or as the target of a `Reflect.construct`. */
+/** The realm constructors that the program names as a class heritage or a `Reflect.construct` target, or may bind. */
 const namedConstructors = (b: ObjectStaticBuilders): HeritageConstructor[] => [
   ...(b.program.objects.newTargetConstructors ?? []),
 ];
@@ -121,8 +129,8 @@ function iteratorConstruct(b: ObjectStaticBuilders, instr: IrInstr, newTarget: I
 }
 
 /**
- * (#8593) `Reflect.construct`'s [[Construct]] of a built-in target: a TypedArray constructor, which any value may be,
- * or one the program names; only `known` where the call spells its target. RegExp is not served: it reads newTarget's
+ * (#8593) The [[Construct]] of a built-in target, from `Reflect.construct` or a bound function: a TypedArray
+ * constructor, which any value may be, or one the program names; only `known` where the call spells its target. RegExp is not served: it reads newTarget's
  * `prototype` between its reads of the pattern, and its construction refuses a program that names `Symbol`.
  */
 export const constructBuiltin =
@@ -154,6 +162,21 @@ export const constructBuiltin =
       CARRIER,
     );
   };
+
+/** Construct(target, list, newTarget) by the program's shared function for it (`constructListFunction`). */
+export const sharedConstructList =
+  (instr: IrInstr): ListConstruct =>
+  (target, list, newTarget) =>
+  (r) => [sharedCall(instr, CONSTRUCT_LIST_HELPER, [target, list, newTarget], r, CARRIER)];
+
+/**
+ * (#9097) The [[Construct]] of the built-in that a bound callee of `new` ends at. It holds a construction per built-in
+ * the program names, so a program that names one calls the shared function at each site.
+ */
+export const constructBoundBuiltin = (b: ObjectStaticBuilders, instr: IrInstr): ListConstruct =>
+  b.program.objects.newTargetConstructors !== undefined && sharesConverting(b.program)
+    ? sharedConstructList(instr)
+    : constructBuiltin(b, instr, undefined);
 
 /** newTarget's `prototype`; an object made before it keeps the built-in's own where that is no object. */
 function prototypeOf(b: ObjectStaticBuilders, instr: IrInstr, newTarget: IrValueId): PrototypeRead {

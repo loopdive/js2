@@ -97,8 +97,8 @@ function builtinSuper(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
 
 /**
  * (#8822) {@link builtinSuper} at its site. It holds a construction per built-in the program names, so the program
- * writes it once, as a shared function (`objects/shared-functions.ts`), unless it names no built-in as a heritage or as
- * a `Reflect.construct`'s target, which leaves no such construction to share.
+ * writes it once, as a shared function (`objects/shared-functions.ts`), unless it has no `newTargetConstructors`,
+ * which leaves no such construction to share.
  */
 function superOfBuiltin(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
   if (b.program.objects.newTargetConstructors === undefined || !sharesConverting(b.program))

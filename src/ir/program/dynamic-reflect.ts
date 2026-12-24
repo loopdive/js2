@@ -15,7 +15,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REFLECT_METHODS, type NativeReflectMethod } from "../../shared/contracts/reflect-methods.js";
 import { PROXY_TRAPS, type ProxyTrap } from "../../shared/contracts/proxy.js";
 import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
-import { constructBuiltin } from "./dynamic-builtin-construction.js";
+import { constructBuiltin, sharedConstructList } from "./dynamic-builtin-construction.js";
 import { describedBy, ordinaryDefine } from "./dynamic-define-property.js";
 import { toPropertyDescriptor } from "./dynamic-descriptor-objects.js";
 import {
@@ -34,8 +34,6 @@ import { argumentCount, callWithList, realmConstructorOf, typeErrorAnswer } from
 import { BOOLEAN, CARRIER, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds, sharesConverting } from "./dynamic-value-kinds.js";
-import { sharedCall } from "./shared-function-family.js";
-import { CONSTRUCT_LIST_HELPER } from "./to-primitive-variants.js";
 import { proxyConstruct } from "./dynamic-proxy-invocation.js";
 import { computedMemberAccess, type ProxyArms } from "./dynamic-member-access.js";
 
@@ -133,11 +131,11 @@ const constructOverList =
   (target, list, newTarget) => {
     const known = realmConstructorOf(target, b.definitions);
     return known === undefined && sharesConverting(b.program)
-      ? (r) => [sharedCall(instr, CONSTRUCT_LIST_HELPER, [target, list, newTarget], r, CARRIER)]
+      ? sharedConstructList(instr)(target, list, newTarget)
       : constructList(b.functionOperations, instr, target, list, newTarget, constructBuiltin(b, instr, known));
   };
 
-/** The body of the shared function a call of `CONSTRUCT_LIST_HELPER` stands for. */
+/** The body of the shared function that {@link sharedConstructList} calls. */
 export function constructListFunction(b: ObjectStaticBuilders, call: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
   const [target, list, newTarget] = call.args as readonly [IrValueId, IrValueId, IrValueId];
   const builtin = constructBuiltin(b, call, undefined);

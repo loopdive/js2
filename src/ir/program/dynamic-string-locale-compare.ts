@@ -7,7 +7,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried, numberConst } from "./dynamic-value-types.js";
-import { argumentText, codeUnitAt } from "./string-operands.js";
+import { argumentText, codeUnitAt, whereAbsent } from "./string-operands.js";
 import { positions, stringLength } from "./string-positions.js";
 
 /**
@@ -34,13 +34,7 @@ export function localeCompare(b: ObjectStaticBuilders, call: BuiltinCall, result
   const [own, that] = [b.fresh(), b.fresh()];
   const written = (text: IrValueId): Compared => ({ text, carrier: b.fresh() });
   const [left, right] = [written(own), written(that)];
-  const number = (value: number): Arm => {
-    return (r) => {
-      const answer = b.fresh();
-      return [numberConst(value, answer), b.intrinsic(instr, "js.number.box", [answer], r)];
-    };
-  };
-  const byCase = orderWhereTheyDiffer(b, instr, left, right, number, number(0));
+  const byCase = orderWhereTheyDiffer(b, instr, left, right, numberAnswer(b, instr, 0));
   const byLetter: Arm = (r) => {
     const lower = ({ carrier }: Compared) => {
       const [text, lowered] = [b.fresh(), b.fresh()];
@@ -51,16 +45,14 @@ export function localeCompare(b: ObjectStaticBuilders, call: BuiltinCall, result
       return { instrs, text, carrier: lowered };
     };
     const [a, c] = [lower(left), lower(right)];
-    return [...a.instrs, ...c.instrs, ...orderWhereTheyDiffer(b, instr, a, c, number, byCase)(r)];
+    return [...a.instrs, ...c.instrs, ...orderWhereTheyDiffer(b, instr, a, c, byCase)(r)];
   };
-  const inDefaultLocale = args.slice(1, 3).reduceRight<Arm>(
-    (rest, option) => (r) => {
-      const absent = b.holds(instr, option, ["undefined"]);
-      const refused: Arm = (s) => b.abort(instr, "localeCompare with a locale or options", s);
-      return [...absent.instrs, b.branch(absent.cond, rest, refused, r, CARRIER)];
-    },
-    byLetter,
-  );
+  const inDefaultLocale = args
+    .slice(1, 3)
+    .reduceRight<Arm>(
+      (then, option) => whereAbsent(b, instr, option, then, "localeCompare with a locale or options"),
+      byLetter,
+    );
   return [
     ...b.stringOf(instr, receiver, own),
     ...argumentText(b, instr, args[0], that),
@@ -70,13 +62,19 @@ export function localeCompare(b: ObjectStaticBuilders, call: BuiltinCall, result
   ];
 }
 
+const numberAnswer =
+  (b: ObjectStaticBuilders, instr: IrInstr, value: number): Arm =>
+  (r) => {
+    const answer = b.fresh();
+    return [numberConst(value, answer), b.intrinsic(instr, "js.number.box", [answer], r)];
+  };
+
 /** `equal` where `left` and `right` have the same code units, else -1 or 1 by the weights of the first that differ. */
 function orderWhereTheyDiffer(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   left: Compared,
   right: Compared,
-  number: (value: number) => Arm,
   equal: Arm,
 ): Arm {
   return (r) => {
@@ -97,8 +95,8 @@ function orderWhereTheyDiffer(
     const ended = p.below(a, p.constant(1));
     const unknown: Arm = (s) => b.abort(instr, "localeCompare of characters without an order", s);
     const sameWeight: Arm = (s) => [b.branch(ended, equal, unknown, s, CARRIER)];
-    const notBefore: Arm = (s) => [b.branch(after, number(1), sameWeight, s, CARRIER)];
-    const ordered: Arm = (s) => [b.branch(before, number(-1), notBefore, s, CARRIER)];
+    const notBefore: Arm = (s) => [b.branch(after, numberAnswer(b, instr, 1), sameWeight, s, CARRIER)];
+    const ordered: Arm = (s) => [b.branch(before, numberAnswer(b, instr, -1), notBefore, s, CARRIER)];
     return [...body, b.branch(known, ordered, unknown, r, CARRIER)];
   };
 }

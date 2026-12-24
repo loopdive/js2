@@ -7,7 +7,8 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { carried } from "./dynamic-value-types.js";
+import type { Arm } from "./dynamic-value-chains.js";
+import { CARRIER, carried } from "./dynamic-value-types.js";
 import { positions } from "./string-positions.js";
 
 /** ToString of an argument into the native string `result`. */
@@ -28,6 +29,14 @@ export function argumentString(
   const text = b.fresh();
   return [...argumentText(b, instr, value, text), carried(text, result)];
 }
+
+/** `then` where the argument `value` is undefined; any other value is the abort `reason`. */
+export const whereAbsent =
+  (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, then: Arm, reason: string): Arm =>
+  (r) => {
+    const absent = b.holds(instr, value, ["undefined"]);
+    return [...absent.instrs, b.branch(absent.cond, then, (s) => b.abort(instr, reason, s), r, CARRIER)];
+  };
 
 /** The substring of the string carrier `text` between the i32 positions `start` and `end`, a native string. */
 export function substringText(

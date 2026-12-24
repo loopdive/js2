@@ -36,16 +36,14 @@ function relationalOperator(op: ts.SyntaxKind): RelationalOperator | undefined {
  * front end's dynamic arm already has them) and the typed paths, which are two numeric scalars of one kind (two
  * numbers) and two strings; an `externref` scalar is an object value, not a number. A string against a non-string, two
  * scalars of different kinds (a Boolean against a number) and an object or function operand are JavaScript's
- * coercions, which the carrier's legalization implements. A `+` takes it for a dynamic value and a function.
+ * coercions, which the carrier's legalization implements.
  */
-export function operandsTakeCarrier(
+export function comparisonTakesCarrier(
   op: ts.SyntaxKind,
   lt: IrType,
   rt: IrType,
   host: FunctionObjectLoweringHost,
 ): boolean {
-  if (op === ts.SyntaxKind.PlusToken && onPreparedDynamicLane(host))
-    return [lt, rt].some(({ kind }) => kind === "dynamic") && [lt, rt].some(({ kind }) => kind === "closure");
   if (!onPreparedDynamicLane(host) || (relationalOperator(op) === undefined && !isEqualityOperator(op))) return false;
   if ((lt.kind === "dynamic" && rt.kind === "dynamic") || (lt.kind === "string" && rt.kind === "string")) return false;
   const [lv, rv] = [asVal(lt), asVal(rt)];

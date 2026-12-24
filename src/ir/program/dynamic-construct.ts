@@ -7,7 +7,7 @@
  * short (`callsShared`). A site that reads a source binding whose function has a direct entry keeps that call.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { constructBuiltin } from "./dynamic-builtin-construction.js";
+import { constructBoundBuiltin } from "./dynamic-builtin-construction.js";
 import { taggedArity } from "../core/closure-invocation-callables.js";
 import { isTypedArrayFamily } from "./builtin-prototype-keys.js";
 import { inCarrierForm } from "./dynamic-carrier-types.js";
@@ -70,7 +70,7 @@ export function constructFunction(b: ObjectStaticBuilders, call: Call): IrInstr[
 const constructSource = (b: ObjectStaticBuilders, instr: Construct, prototypeMethod?: string): Arm =>
   constructValue(b.functionOperations, instr, instr.callee, instr.args, {
     ...(prototypeMethod === undefined ? {} : { prototypeMethod }),
-    boundBuiltin: constructBuiltin(b, instr, undefined),
+    boundBuiltin: constructBoundBuiltin(b, instr),
   });
 
 const mayBeTypedArray = (b: ObjectStaticBuilders, callee: IrValueId): boolean =>

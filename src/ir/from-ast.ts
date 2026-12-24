@@ -195,7 +195,7 @@ import {
 import { irDynamicMethodCallHelperName, irDynamicMethodCallNeedsWrapper } from "./dynamic/dynamic-method-call-names.js";
 import { isUnderscoreStripReplace } from "./strings/dynamic-string-parser-shape.js";
 import {
-  operandsTakeCarrier,
+  comparisonTakesCarrier,
   emitStringRelational,
   relOperandToF64,
   tryLowerDynamicRelational,
@@ -15170,11 +15170,11 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   }
   const operandsAdmissible = binaryOperandsAdmissible(op, leftFamily, rightFamily);
   const host = functionObjectLoweringHost(cx);
-  if (additive.carrier)
+  if (additive.carrier || (op === ts.SyntaxKind.PlusToken && functionObjects.additionTakesCarrier(lt, rt, host)))
     return emitDynamicAdd(carrierOperand(lhs, expr.left, host)!, carrierOperand(rhs, expr.right, host)!, cx);
   if (
     ((lt.kind === "dynamic" || rt.kind === "dynamic") && operandsAdmissible) ||
-    operandsTakeCarrier(op, lt, rt, host)
+    comparisonTakesCarrier(op, lt, rt, host)
   ) {
     const operands = { lhs, rhs, left: expr.left, right: expr.right };
     const carried = lowerBigIntCarryingBinary(cx, op, operands, host) ?? tryLowerDynamicEq(expr, op, lhs, rhs, cx);
@@ -15876,7 +15876,7 @@ function tryFoldNullCompare(
 /**
  * #2949 S5.2 — lower equality through the canonical dynamic carrier, for an
  * operand pair `binaryOperandsAdmissible` admitted (at least one operand is
- * dynamic, the other boxes) or (#7354 L0a) `operandsTakeCarrier` took.
+ * dynamic, the other boxes) or (#7354 L0a) `comparisonTakesCarrier` took.
  * Returns `null` for a non-equality operator or an operand of no carrier.
  */
 function tryLowerDynamicEq(

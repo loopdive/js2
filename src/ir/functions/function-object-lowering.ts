@@ -459,6 +459,15 @@ export function storedCarrierValue(value: IrValueId, source: ts.Expression, cx: 
   return boxed ?? value;
 }
 
+/**
+ * (#9097) Whether `+` boxes a function beside a dynamic value: the operand families of `binaryOperandsAdmissible` have none for a
+ * closure, whose ToPrimitive is its text.
+ */
+export function additionTakesCarrier(lt: IrType, rt: IrType, host: FunctionObjectLoweringHost): boolean {
+  const kinds = [lt.kind, rt.kind];
+  return onPreparedDynamicLane(host) && kinds.includes("dynamic") && kinds.includes("closure");
+}
+
 /** `value` on the carrier ({@link storedCarrierValue}), or `null` where it has none: the caller refuses by name. */
 export function carrierOperand(
   value: IrValueId,
