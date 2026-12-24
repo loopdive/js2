@@ -172,7 +172,7 @@ function generatedHelper(result: ArtifactResult, body: string): unknown {
   try {
     const original = result.artifacts.importsHelper;
     const runtime = pathToFileURL(join(import.meta.dirname, "../src/index.ts")).href;
-    const helper = original.replace('from "js2wasm"', `from ${JSON.stringify(runtime)}`);
+    const helper = original.replace('from "@loopdive/js2/runtime"', `from ${JSON.stringify(runtime)}`);
     expect(helper).not.toBe(original);
     writeFileSync(join(dir, "module.imports.mjs"), helper);
     writeFileSync(join(dir, "module.wasm"), result.artifacts.binary);
