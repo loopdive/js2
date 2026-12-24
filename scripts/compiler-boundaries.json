@@ -3274,6 +3274,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/joined-text.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/native-value-resources.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20869,6 +20874,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/same-value-zero.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/validation.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -21573,7 +21583,17 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-iterator-buffers.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-iterator-concat.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-iterator-counts.ts",
       "state": "clean",
       "layer": "ir-program"
     },
