@@ -65,7 +65,7 @@ Measured 2026-12-24 against main a31fe50bea.
 ## Not covered
 
 - `isNaN` and `isFinite` as values (#8213), and `eval` called through a value.
-- A member read of the global object (`globalThis.parseInt`) and a write of its property stop by name, as for the six
+- A named member read of the global object (`globalThis.parseInt`; a computed key works) and a write of its property stop by name, as for the six
   siblings.
 - A program that assigns the bare name (`parseInt = f`), or declares it at top level, beside a read of the global refuses
   that read (`pristineBuiltinGlobal`); `Number` and `String` behave the same.
