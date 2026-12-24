@@ -95,6 +95,12 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     );
     return selves.every(({ types, open }) => !open && [...types].every((type) => typeof type !== "string"));
   };
+  const instanceOf = new Map([...constructors].map(([instance, maker]) => [maker as SealedConstructor, instance]));
+  // Without a point in time the read counts the moments before the method was stored too.
+  const methodOf = (maker: SealedConstructor, key: string): ts.Node | undefined => {
+    const { types, open } = flow.read(only(instanceOf.get(maker)!), key, maker.layout.declaration);
+    return layouts.functionOf({ types: new Set([...types].filter((type) => type !== "undefined")), open });
+  };
   return {
     constructors: [...constructors.values()],
     accesses,
@@ -104,7 +110,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
         return maker ? [[node, maker] as const] : [];
       }),
     ),
-    calls: sealedCalls(nodes.calls, known, layouts, accesses, receivesObject),
+    calls: sealedCalls(nodes.calls, known, layouts, accesses, methodOf, receivesObject),
     typeOf: layouts.typeOf,
     typeOfLocal: (local) => layouts.typeOfValue(known.declared(local)),
     receivesObject,

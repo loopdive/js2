@@ -184,6 +184,46 @@ describe("#9045 direct calls on instances of sealed constructors", { timeout: 12
     );
   });
 
+  it("picks the method by the receiver's constructor", async () => {
+    await check(
+      `function I(k) { this.k = k; } I.prototype.run = function (p) { return p; };
+      I.prototype.name = function () { return "I" + this.k; }; I.prototype.next = function (v) { return v; };
+      function J(k) { this.k = k; this.l = 1; }
+      J.prototype.run = function (p) { this.l++; if (this.l > 3) return null; return p; };
+      J.prototype.name = function () { return this.l; }; J.prototype.next = function (v) { return v + 1; };
+      function K(k) { this.k = k; } K.prototype.run = function (p, q) { if (q) return p; };
+      K.prototype.name = function () { return true; }; K.prototype.next = function () { return this.k; };
+      function T(task) { this.task = task; }
+      T.prototype.go = function (p, q) { return this.task.run(p, q); };
+      T.prototype.name = function () { return this.task.name(); };
+      T.prototype.next = function (v) { return this.task.next(v) + this.task.next(1); };
+      function test() { var out = [], ts = [new T(new I(1)), new T(new J(2)), new T(new K(3))], v = new I(9);
+        for (var r = 0; r < 4; r++) for (var i = 0; i < 3; i++) { var x = ts[i].go(v, r & 1);
+          out.push(x === v, x === null, x === undefined, x ? x.k : "-", ts[i].name(), typeof ts[i].name(), ts[i].next(r)); }
+        return out.join(" "); }`,
+      ["this.task.run", "this.task.name", "this.task.next", "ts[i].go", "ts[i].name", "ts[i].next"],
+    );
+    await check(
+      `function I() {} I.prototype.run = function () { return 1; }; function J() {} if (this.none) J.prototype.run = I;
+      function test() { var s = "", all = [new I(), new J()];
+        for (var i = 0; i < 2; i++) try { s += all[i].run(); } catch (e) { s += e instanceof TypeError; } return s; }`,
+      [],
+    );
+  });
+
+  it("converts what a typed field or a call gives as the language says", async () => {
+    await check(
+      `function P(x) { this.b = x > 1; this.s = "3"; this.n = x; this.o = this; this.u = undefined; }
+      P.prototype.is = function () { return this.b; }; P.prototype.str = function () { return this.s; };
+      P.prototype.num = function () { return this.n; };
+      function test() { var p = new P(3), s = 0, n = 5, k = p; s += p.is(); s += p.num(); n += p.num() / 2; n -= p.is(); k = k.o;
+        return [p.is() + 1, p.b + p.b, p.is() * 2, -p.is(), p.is() == 1, p.is() === 1, p.is() + "s", p.str() * 2, p.str() + 1,
+          p.str() == 3, p.num() + "a", p.num() == "3", p.num() + p.str(), p.num() && p.str(), !p.num(), p.num() | 0,
+          p.num() & p.is(), p.n << 2, s, n, k === p, k == null, k ? 1 : 2, !k, k && k.n, typeof (k ?? 1)].join(); }`,
+      ["p.is", "p.num", "p.str"],
+    );
+  });
+
   it("leaves getters, arguments, eval-like uses and closures of a call to the generic call", async () => {
     await check(
       `${POINT} P.prototype.count = function () { return arguments.length; };

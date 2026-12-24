@@ -9,7 +9,7 @@ import { ts as api } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, join, type Known } from "../analysis/object-flow/known.js";
 import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
-import type { SealedAccess } from "./sealed-facts.js";
+import type { SealedAccess, SealedConstructor } from "./sealed-facts.js";
 
 export type SealedFunction = ts.FunctionExpression & { readonly body: ts.Block };
 
@@ -23,8 +23,15 @@ export interface SealedCallable {
   readonly result: FieldType | undefined;
 }
 
-export interface SealedCall {
+/** The function that the instances of some of the receivers run. */
+export interface SealedTarget {
+  readonly receivers: readonly SealedConstructor[];
   readonly callable: SealedCallable;
+}
+
+export interface SealedCall {
+  /** At least one. Together they have every receiver, and each has its own. */
+  readonly targets: readonly SealedTarget[];
   /** The access of the method on its receiver. */
   readonly access: ts.PropertyAccessExpression | ts.ElementAccessExpression;
   readonly mayBeNullish: boolean;
@@ -33,8 +40,9 @@ export interface SealedCall {
 export function sealedCalls(
   calls: readonly ts.CallExpression[],
   known: KnownTypes,
-  layouts: Pick<SealedLayouts, "target" | "typeOfValue">,
+  layouts: Pick<SealedLayouts, "typeOfValue">,
   accesses: ReadonlyMap<ts.Node, SealedAccess>,
+  methodOf: (maker: SealedConstructor, key: string) => ts.Node | undefined,
   receivesObject: (fn: ts.Node) => boolean,
 ): ReadonlyMap<ts.CallExpression, SealedCall> {
   const callables = new Map<ts.Node, SealedCallable | undefined>();
@@ -56,17 +64,30 @@ export function sealedCalls(
       result: isNothing ? undefined : layouts.typeOfValue(result),
     };
   };
+  /** The targets of a call whose every receiver keeps its method, or nothing where one is not known. */
+  const targetsOf = ({ key, receivers, hasOtherReceivers }: SealedAccess): readonly SealedTarget[] => {
+    if (hasOtherReceivers || !receivers.every(({ keptKeys }) => keptKeys.has(key))) return [];
+    const byFunction = new Map<ts.Node | undefined, SealedConstructor[]>();
+    for (const maker of receivers) {
+      const fn = methodOf(maker, key);
+      byFunction.set(fn, [...(byFunction.get(fn) ?? []), maker]);
+    }
+    const targets = [...byFunction].flatMap(([fn, makers]) => {
+      const callable = fn && callableOf(fn);
+      return callable ? [{ receivers: makers, callable }] : [];
+    });
+    return targets.length === byFunction.size ? targets : [];
+  };
   const found = new Map<ts.CallExpression, SealedCall>();
   for (const call of calls) {
     const { expression } = call;
     if (!api.isPropertyAccessExpression(expression) && !api.isElementAccessExpression(expression)) continue;
     if (call.questionDotToken || expression.questionDotToken || call.arguments.some(api.isSpreadElement)) continue;
     const access = accesses.get(expression);
-    const isKept =
-      access && !access.hasOtherReceivers && access.receivers.every(({ keptKeys }) => keptKeys.has(access.key));
-    const target = isKept ? layouts.target(call) : undefined;
-    const callable = target && callableOf(target);
-    if (callable) found.set(call, { callable, access: expression, mayBeNullish: access!.mayBeNullish });
+    const { types, open } = known.expression(expression);
+    const isAlwaysThere = !open && !types.has("undefined");
+    const targets = access && isAlwaysThere ? targetsOf(access) : [];
+    if (targets.length > 0) found.set(call, { targets, access: expression, mayBeNullish: access!.mayBeNullish });
   }
   return found;
 }

@@ -46,6 +46,8 @@ export interface SealedLayouts {
   readonly all: readonly (SealedLayout | Refusal)[];
   /** The one function of the file that a call runs. */
   target(call: ts.CallExpression): ts.Node | undefined;
+  /** The one function of the file that `value` is. */
+  functionOf(value: Known): ts.Node | undefined;
   typeOf(expression: ts.Expression): FieldType;
   typeOfValue(value: Known): FieldType;
 }
@@ -128,16 +130,17 @@ export function sealedLayouts(known: KnownTypes): SealedLayouts {
   }
   for (const fill of pending) fill();
 
+  const functionOf = (callee: Known): ts.Node | undefined => {
+    const fn = callee.open || callee.types.size !== 1 ? undefined : objectsOf(callee)[0];
+    // The iterator of a generator function comes from there too, with methods of its own.
+    const isDeclared = fn !== undefined && !fn.isBuiltIn && flow.madeWith(fn, "function") === fn;
+    return isDeclared ? (fn.origin.at as ts.Node) : undefined;
+  };
   const all = [...layouts.values()];
   return {
     all,
-    target: ({ expression }) => {
-      const callee = known.expression(expression);
-      const fn = callee.open || callee.types.size !== 1 ? undefined : objectsOf(callee)[0];
-      // The iterator of a generator function comes from there too, with methods of its own.
-      const isDeclared = fn !== undefined && !fn.isBuiltIn && flow.madeWith(fn, "function") === fn;
-      return isDeclared ? (fn.origin.at as ts.Node) : undefined;
-    },
+    target: ({ expression }) => functionOf(known.expression(expression)),
+    functionOf,
     typeOf: (expression) => typeOf(known.expression(expression)),
     typeOfValue: typeOf,
   };

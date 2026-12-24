@@ -14,9 +14,10 @@ import type { IrFuncRef } from "../core/value-references.js";
 import { hasTailCall, isReturnedCall } from "../functions/function-returns.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { functionAround } from "./general-uses.js";
-import type { SealedCall, SealedCallable, SealedFunction } from "./sealed-callables.js";
-import type { SealedShapes, SlotStorage } from "./sealed-shapes.js";
-import { fromContent, intoContent } from "./sealed-values.js";
+import type { SealedCall, SealedCallable, SealedFunction, SealedTarget } from "./sealed-callables.js";
+import type { SealedConstructor } from "./sealed-facts.js";
+import type { ReferenceStorage, SealedShapes, SlotStorage } from "./sealed-shapes.js";
+import { fromContent, intoContent, isInstance } from "./sealed-values.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { emitNullishTest } from "../control-flow/logical-select.js";
 
@@ -56,7 +57,7 @@ export interface SealedCallSites {
 
 export function sealedCallSites(
   calls: ReadonlyMap<ts.CallExpression, SealedCall>,
-  { storageOf }: SealedShapes,
+  { of, storageOf }: SealedShapes,
   targetOf: (fn: SealedFunction) => IrFuncRef,
   isStrict: (code: ts.FunctionLikeDeclaration) => boolean,
 ): SealedCallSites {
@@ -66,26 +67,33 @@ export function sealedCallSites(
   };
   // §15.10: strict code gives up its frame for a call it returns. A result that changed its form would need the frame.
   const kept = new Set<SealedCallable>();
-  for (const [call, { callable }] of calls) {
-    if (hasTailCall(callable.fn, isStrict(callable.fn))) kept.add(callable);
-    if (isReturnedCall(call) && isStrictAround(call, isStrict)) kept.add(callable);
+  for (const [call, { targets }] of calls) {
+    const isTail = isReturnedCall(call) && isStrictAround(call, isStrict);
+    for (const { callable } of targets)
+      if (isTail || hasTailCall(callable.fn, isStrict(callable.fn))) kept.add(callable);
   }
   const signatures = new Map<ts.Node, SealedSignature>();
-  for (const { callable } of calls.values()) {
-    const { fn, self, parameters, result } = callable;
-    signatures.set(fn, {
-      self: self && passed(self),
-      parameters: parameters.map(passed),
-      result: kept.has(callable) ? DYNAMIC : result && passed(result),
-    });
-  }
+  for (const { targets } of calls.values())
+    for (const { callable } of targets) {
+      const { fn, self, parameters, result } = callable;
+      signatures.set(fn, {
+        self: self && passed(self),
+        parameters: parameters.map(passed),
+        result: kept.has(callable) ? DYNAMIC : result && passed(result),
+      });
+    }
+  const isOneOf = (builder: IrFunctionBuilder, value: IrValueId, makers: readonly SealedConstructor[]): IrValueId => {
+    const [first, ...others] = makers.map((maker) => () => isInstance(builder, value, of.get(maker)!.shape));
+    return others.reduce(
+      (found, test) => builder.emitIfElseValue(found, () => found, test, builder.typeOf(found)),
+      first!(),
+    );
+  };
   return {
     signatureOf: (fn) => signatures.get(fn),
     lower(call, builder, source) {
       const known = calls.get(call);
       if (!known) return undefined;
-      const { fn } = known.callable;
-      const signature = signatures.get(fn)!;
       const receiver = source.receiver();
       if (known.mayBeNullish) {
         const cond = emitNullishTest(builder, receiver);
@@ -96,13 +104,43 @@ export function sealedCallSites(
         });
       }
       const given = call.arguments.map(source.argument);
-      const args = signature.parameters.map((storage, index) =>
-        intoContent(builder, given[index] ?? builder.emitDynUndefined(JS_TAG_IDS.Undefined), storage),
-      );
-      if (signature.self) args.unshift(intoContent(builder, receiver, signature.self));
-      return givenBy(builder, signature, callBody(builder, targetOf(fn), args, signature));
+      const run = ({ callable }: SealedTarget): IrValueId => {
+        const signature = signatures.get(callable.fn)!;
+        const args = signature.parameters.map((storage, index) =>
+          intoContent(builder, given[index] ?? builder.emitDynUndefined(JS_TAG_IDS.Undefined), storage),
+        );
+        if (signature.self) args.unshift(intoContent(builder, receiver, signature.self));
+        return givenBy(builder, signature, callBody(builder, targetOf(callable.fn), args, signature));
+      };
+      const [first, ...others] = known.targets;
+      if (others.length === 0) return run(first!);
+      const result = commonStorage(known.targets.map(({ callable }) => signatures.get(callable.fn)!.result));
+      const from = (index: number): IrValueId => {
+        const target = known.targets[index]!;
+        const own = () => intoContent(builder, run(target), result);
+        if (index === others.length) return own();
+        return builder.emitIfElseValue(
+          isOneOf(builder, receiver, target.receivers),
+          own,
+          () => from(index + 1),
+          result.type,
+        );
+      };
+      return fromContent(builder, from(0), result);
     },
   };
+}
+
+/** What holds the result of each target: a type of its own where all agree, up to null and undefined. */
+function commonStorage(results: readonly (SlotStorage | undefined)[]): SlotStorage {
+  const [first, ...others] = results;
+  if (!first || first.kind === "dynamic") return DYNAMIC;
+  if (first.kind !== "reference") return others.every((other) => other?.kind === first.kind) ? first : DYNAMIC;
+  const isOneClass = (each: SlotStorage | undefined): each is ReferenceStorage =>
+    each?.kind === "reference" && each.classId === first.classId;
+  if (!others.every(isOneClass)) return DYNAMIC;
+  const absences = new Set([first, ...others].map(({ absent }) => absent).filter((absent) => absent !== "never"));
+  return { ...first, absent: absences.size > 1 ? "both" : ([...absences][0] ?? "never") };
 }
 
 function isStrictAround(call: ts.Node, isStrict: (code: ts.FunctionLikeDeclaration) => boolean): boolean {
