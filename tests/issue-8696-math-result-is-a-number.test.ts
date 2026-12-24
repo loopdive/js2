@@ -5,10 +5,10 @@
 import { expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import {
-  abortBodies,
   agreesWithNode,
   freshRealmOut,
   preparedOptions,
+  runPrepared,
   runnerOptions,
 } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
@@ -130,27 +130,24 @@ it(
   SLOW,
 );
 
-const typed = (result: string, body: string) => `function label(v: any): ${result} { ${body} }
-export function run(n: number): number { return n < 0 ? String(label(n)).length : n + 1; }`;
 // (#9018) An assertion is a hint.
 it.each([
-  ["a Math result as a string", "string", "return Math.floor(v) as any;"],
-  ["a Math result as a string, through a local", "string", "const y = Math.floor(v); return y as unknown as string;"],
-  ["a Math result as a Boolean", "boolean", "return (Math.floor(v) as any);"],
-  ["a literal as a string", "string", "return 2 as any;"],
-  ["a length as a string", "string", `return "abc".length as any;`],
+  ["a Math result as a number", "number", "return Math.floor(v) as any;", 2],
+  ["a Math result as a string", "string", "return Math.floor(v) as any;", 2],
+  [
+    "a Math result as a string, through a local",
+    "string",
+    "const y = Math.floor(v); return y as unknown as string;",
+    2,
+  ],
+  ["a Math result as a Boolean", "boolean", "return (Math.floor(v) as any);", 2],
+  ["a literal as a string", "string", "return 2 as any;", 2],
+  ["a length as a string", "string", `return "abc".length as any;`, 3],
 ])(
-  "an assertion that returns %s compiles",
-  async (_label, result, body) =>
-    expect(await abortBodies(typed(result, body), { ...preparedOptions(), fileName: "test.ts" })).toEqual([]),
-  SLOW,
-);
-
-it(
-  "an assertion that returns a Math result as a number is no mismatch",
-  async () => {
-    const source = typed("number", "return Math.floor(v) as any;");
-    expect(await abortBodies(source, { ...preparedOptions(), fileName: "test.ts" })).toEqual([]);
+  "an assertion that returns %s answers the number",
+  async (_label, result, body, answer) => {
+    const source = `function label(v: any): ${result} { ${body} } if ((label(2.5) as any) !== ${answer}) throw 1;`;
+    expect(await runPrepared(source, { ...preparedOptions(), fileName: "test.ts" })).toBe("returned");
   },
   SLOW,
 );

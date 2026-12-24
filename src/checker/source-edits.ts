@@ -20,7 +20,7 @@ export type Edit =
   | { readonly kind: "type"; readonly text: string }
   /** Another name for an identifier. */
   | { readonly kind: "name"; readonly text: string }
-  /** Takes an annotation away. */
+  /** Takes a node away. */
   | { readonly kind: "drop" }
   /** Statements that run first in the body of a function. */
   | { readonly kind: "entry"; readonly text: string };
@@ -123,6 +123,7 @@ function withEntry(body: ts.Block, text: string): ts.Block {
   return body;
 }
 
+/** Puts `next` in the place of `node` in `parent`, or takes it away. */
 export function replaceChild<T extends ts.Node | undefined>(parent: ts.Node, node: ts.Node, next: T): T {
   if (next) (next as { parent: ts.Node }).parent = parent;
   for (const [key, value] of Object.entries(parent)) {
@@ -131,8 +132,8 @@ export function replaceChild<T extends ts.Node | undefined>(parent: ts.Node, nod
       (parent as unknown as Record<string, unknown>)[key] = next;
       return next;
     }
-    if (next && Array.isArray(value) && value.includes(node)) {
-      const nodes = (value as ts.Node[]).map((child) => (child === node ? next : child));
+    if (Array.isArray(value) && value.includes(node)) {
+      const nodes = (value as ts.Node[]).flatMap((child) => (child !== node ? child : (next ?? [])));
       replaceNodes(parent as ts.Node & Record<string, ts.NodeArray<ts.Node>>, key, nodes);
       return next;
     }

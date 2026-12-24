@@ -76,9 +76,79 @@ const SYNTAX: Files = {
     "const o = { a: 2, f(this: { a: number }, b: number): number { return this.a + b; } }; export function run(): number { return o.f(3); }",
 };
 
+const SQUARE = "export function sq(x: number): number { return x * x; } export function run(): number";
+/** Functions the host calls by their types, and the module itself. */
+const EXPORTED: Files = {
+  "a wrong argument": `export function f(x: number): number { return x + 1; } export function run(): number { return (f('5' as any) as any) === '51' ? 1 : 0; }`,
+  "a wrong argument, exported by a list":
+    "function f(x: number): number { return x + 1; } export { f as g }; export function run(): number { return (f('5' as any) as any) === '51' ? 1 : 0; }",
+  "an argument from a closure": `${SQUARE} { const h = (x: number): number => x * 2; return sq(h(3)); }`,
+  "an argument from a shared variable": `${SQUARE} { let k = 0; const inc = (): number => { k = k + 1; return k; }; inc(); return sq(inc()); }`,
+  "an argument from a field": `class P { x: number; constructor(x: number) { this.x = x; } } ${SQUARE} { return sq(new P(3).x); }`,
+  "a Boolean through a helper":
+    "function id(b: boolean): boolean { return b; } export function st(b: boolean): boolean { return id(b); } export function run(): number { return st(true) ? 1 : 0; }",
+  "a Boolean from a recursive function":
+    "function p(n: number, d: number): boolean { return d * d > n ? true : n % d === 0 ? false : p(n, d + 1); } export function prime(n: number): boolean { return p(n, 2); } export function run(): number { return prime(7) ? 1 : 0; }",
+  "Boolean parameters":
+    "export function and(a: boolean, b: boolean): boolean { return a && b; } export function run(): number { const f = (x: number): boolean => x > 1; return and(f(2), true) ? 1 : 0; }",
+  "a function without a result":
+    "let n = 0; export function add(x: number): void { n = n + x; } export function run(): number { n = 0; add(2); add(3); return n; }",
+};
+
+/** The added type of a result says what the value is, not how the body holds it. */
+const RECURSIVE: Files = {
+  "a variable a nested function writes":
+    "function f(n) { let c = 0; function g() { c = 1; } g(); return n > 0 ? f(n - 1) : c; } export function run(): number { return f(3); }",
+  "a sum with such a variable":
+    "function f(n: number) { let c = 0; function g() { c++; } g(); return n > 0 ? f(n - 1) + c : c; } export function run(): number { return f(3); }",
+};
+
+/** TypeScript that leaves nothing behind. */
+const ERASED: Files = {
+  "a function with type arguments that is not called":
+    "function id<T>(x: T): T { return x; } const n = id<number>; export function run(): number { return n(3); }",
+  "a type inside a block":
+    "let x = 1; { type X = number; interface Y { a: X } const y: X = 4; x = y; } export function run(): number { return x; }",
+  "ambient declarations":
+    "declare namespace N { const a: number; } declare enum E { A } declare const z: number; export function run(): number { return typeof z === 'undefined' ? 1 : 0; }",
+  "a class that implements an interface":
+    "interface I { x: number } class A implements I { x = 3; [key: string]: number; } export function run(): number { return new A().x; }",
+};
+
+/** The modules and the order they run in. */
+const GRAPHS: Readonly<Record<string, readonly [Files, number]>> = {
+  "an import that is only used as a type": [
+    {
+      "log.ts":
+        "let n: number = 0; export function put(x: number): number { n = n * 10 + x; return n; } export function get(): number { return n; }",
+      "a.ts": "import { put } from './log'; put(1); export interface A { x: number } export const a: number = 1;",
+      "b.ts": "import { put } from './log'; import { A } from './a'; put(2); export const b: number = 1;",
+      "entry.ts":
+        "import { b } from './b'; import { a } from './a'; import { get } from './log'; export function run(): number { return get() + (a - b); }",
+    },
+    21,
+  ],
+  "a type beside a value, and exports of types": [
+    {
+      "m.ts": "export interface T { x: number } export const v: number = 4; export type { T as U };",
+      "n.ts": "export { T, v } from './m';",
+      "entry.ts":
+        "import { T, v } from './n'; import type { U } from './m'; export function run(): number { const t: T & U = { x: v }; return t.x; }",
+    },
+    4,
+  ],
+};
+
 describe.each(["standalone", "linear"] as const)("#9018 a declared type is a hint (%s)", (target) => {
-  it.each(Object.entries({ ...WRONG, ...SYNTAX }))("%s", async (_name, source) => {
-    expect(await run({ "entry.ts": source }, target)).toBe(await inNode(source));
+  it.each(Object.entries({ ...WRONG, ...SYNTAX, ...EXPORTED, ...RECURSIVE, ...ERASED }))(
+    "%s",
+    async (_name, source) => {
+      expect(await run({ "entry.ts": source }, target)).toBe(await inNode(source));
+    },
+  );
+
+  it.each(Object.entries(GRAPHS))("%s", async (_name, [files, expected]) => {
+    expect(await run(files, target)).toBe(expected);
   });
 
   it("a function of another module", async () => {
@@ -96,6 +166,14 @@ describe.each(["standalone", "linear"] as const)("#9018 a declared type is a hin
       "entry.ts": "export { twice } from './m'; export function run(): number { return 7; }",
     };
     expect(await run(files, target)).toBe(7);
+  });
+
+  it("the host still passes a number to an exported function", async () => {
+    const files = { "entry.ts": `${SQUARE} { return sq(2); }` };
+    const wholeProgram = { kind: "prepared-program-required", version: 1 } as const;
+    const { binary } = await compileMulti(files, "entry.ts", { allowJs: true, target, wholeProgram });
+    const { instance } = await WebAssembly.instantiate(binary as BufferSource, {});
+    expect((instance.exports.sq as (x: number) => number)(1.5)).toBe(2.25);
   });
 
   it("a recursive function of numbers needs no dynamic value", async () => {

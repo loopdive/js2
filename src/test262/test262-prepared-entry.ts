@@ -8,7 +8,7 @@ import {
 } from "../compiler/realm-library-supply.js";
 import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
-import { numberParameters } from "../ir/functions/number-parameters.js";
+import { numberDeclarations } from "../ir/functions/number-parameters.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import {
   multiFileScriptKind,
@@ -553,7 +553,7 @@ function present(
         jsDocIsComment: standalone,
         requireIsOrdinary: standalone,
         // (#8886) An unannotated parameter is the dynamic value there, unless every call passes a number.
-        numberParameters: standalone ? numberParameters : undefined,
+        numberDeclarations: standalone ? numberDeclarations : undefined,
         typesAreHints: standalone,
         moduleGoal: options.moduleGoal || importable,
         // (#8467) A standalone realm has no host's globals, so its program's checker sees none.

@@ -39,11 +39,15 @@ The same 15 programs without their types all answer what Node answers.
 
 A TypeScript file is compiled as the JavaScript file TypeScript would emit for it.
 
-- `src/checker/type-hints.ts` (new) takes annotations, assertions, type arguments, overload signatures, abstract members
-  and `this` parameters out of a fresh parse, before a program binds it. It builds the program that
-  `withFixedWidthTypes` built, so that function goes; `fixed-width-types.ts` only plans its edits.
-- Kept: the types of the functions the entry module exports, which are the interface the host calls, and the conversions
-  of fixed-width number types (#8930).
+- `src/checker/type-hints.ts` (new) takes everything that is only a type out of a fresh parse, before a program binds it.
+  It builds the program that `withFixedWidthTypes` built, so that function goes; `fixed-width-types.ts` only plans its
+  edits.
+- The imports and exports tsc leaves out go too. #8828 has the rule already (`module-requests.ts`), which moves from
+  `src/ir/modules/` to `src/shared/` because the checker asks it as well.
+- `src/checker/host-functions.ts` (new): the types of the functions the entry module exports are the interface the host
+  calls. A function of numbers and Booleans that the program itself calls gets a typed entry for the host,
+  `function f$host(x: number): number { return +f(+x); }`, exported as `f`. Other exported functions keep their types.
+- Kept as well: the conversions of fixed-width number types (#8930).
 - The nodes get the flag of a JavaScript file. The IR has the rules for such declarations already, for example for
   `let x;` that gets its value later.
 - Diagnostics still come from the program as written.
@@ -72,10 +76,14 @@ proof as numbers have, so such a program is larger. #9019 lets a program opt in 
 45 test cases expected the compile error of a wrong type, or of a type the path did not know. They now expect what
 JavaScript answers.
 
+A review with fresh context found three kinds of programs that the first version broke, each now with tests: imports
+that are only used as types ran their module, an exported function stopped at a value from a closure or a Boolean
+helper, and a recursive function stopped where it answers a variable that a nested function writes.
+
 Not covered:
 
 - The result of a closure in a variable has no number proof yet: `const h = (x: number): number => x * 2` answers a
   dynamic value.
-- A function the entry module exports keeps its types inside the module as well, so a wrong argument from there still
-  stops the program.
+- An exported function that has a string, an object, an optional or a default parameter, or that comes from another
+  module, keeps its types inside the program as well. A wrong argument from there still stops the program.
 - Enums, namespaces and parameter properties are refused as before.

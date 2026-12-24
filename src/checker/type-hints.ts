@@ -2,12 +2,14 @@
 /**
  * (#9018) A declared type is a hint: where it is wrong at run time, the program does what its JavaScript does. So a
  * TypeScript file becomes the JavaScript file TypeScript itself would emit, and what the compiler relies on is what it
- * proves from the values. The types of the functions a host calls stay: they are the interface of the module.
+ * proves from the values.
  */
+import { erasedModuleSyntax } from "../shared/module-requests.js";
+import { unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { forEachChild, ts } from "../ts-api.js";
 import { planFixedWidthTypes } from "./fixed-width-types.js";
-import { replaceNodes } from "./js-variable-split.js";
-import { keyOf, replaceChild } from "./source-edits.js";
+import { appendHostEntries, dropReplacedExports, hostFunctions } from "./host-functions.js";
+import { keyOf, replaceChild, SourceEdits } from "./source-edits.js";
 
 /**
  * `program` without its hints and with the conversions of its fixed-width types (#8930), and an error at each place that
@@ -21,22 +23,22 @@ export function withoutTypeHints(
 ): { readonly program: ts.Program; readonly refusals: readonly ts.Diagnostic[] } {
   const checker = program.getTypeChecker();
   const sources = program.getSourceFiles().filter((source) => !source.isDeclarationFile);
-  const { edits, refusals } = planFixedWidthTypes(checker, sources);
-  const called = functionsOfHost(checker, program.getSourceFile(entry)!);
+  const { edits: planned, refusals } = planFixedWidthTypes(checker, sources);
   const edited = new Map<string, ts.SourceFile>();
+  const entrySource = program.getSourceFile(entry)!;
+  const called = isTypeScript(entrySource) ? hostFunctions(checker, entrySource, sources) : { typed: [], entries: [] };
   for (const source of sources) {
-    const planned = edits.get(source);
-    const isTypeScript = (source.flags & ts.NodeFlags.JavaScriptFile) === 0;
-    if (!planned && !isTypeScript) continue;
+    const edits = planned.get(source) ?? new SourceEdits();
+    if (isTypeScript(source)) for (const node of erasedModuleSyntax(checker, source)) edits.add(node, { kind: "drop" });
+    if (source === entrySource) dropReplacedExports(source, called, edits);
+    if (!isTypeScript(source) && edits.size === 0) continue;
     const fresh = parse(source);
-    planned?.apply(fresh);
-    const interfaces = new Set(called.filter((fn) => fn.getSourceFile() === source).map(keyOf));
-    const isInterface = (node: ts.Node): boolean => ts.isFunctionDeclaration(node) && interfaces.has(keyOf(node));
-    if (isTypeScript)
-      eraseTypeHints(
-        fresh,
-        (type) => planned?.types.has(type) || isInterface(type.parent) || isInterface(type.parent.parent),
-      );
+    edits.apply(fresh);
+    if (isTypeScript(source)) {
+      const typed = new Set(called.typed.filter((fn) => fn.getSourceFile() === source).map(keyOf));
+      eraseTypeHints(fresh, edits.types, typed);
+    }
+    if (source === entrySource) appendHostEntries(fresh, called);
     edited.set(source.fileName, fresh);
   }
   if (edited.size === 0) return { program, refusals };
@@ -47,94 +49,66 @@ export function withoutTypeHints(
   };
 }
 
-/** The functions the module `entry` exports, also those it has from another one. */
-function functionsOfHost(checker: ts.TypeChecker, entry: ts.SourceFile): readonly ts.Node[] {
-  const module = checker.getSymbolAtLocation(entry);
-  if (!module) return [];
-  return checker.getExportsOfModule(module).flatMap((exported) => {
-    const isAlias = (exported.flags & ts.SymbolFlags.Alias) !== 0;
-    return (isAlias ? checker.getAliasedSymbol(exported) : exported).declarations ?? [];
-  });
-}
+const isTypeScript = (source: ts.SourceFile): boolean => (source.flags & ts.NodeFlags.JavaScriptFile) === 0;
 
-/** Takes the hints out of `file`, which no program has bound yet. A type `isKept` answers for is no hint. */
-function eraseTypeHints(file: ts.SourceFile, isKept: (type: ts.TypeNode) => boolean | undefined): void {
+/** Takes the hints out of `file`, which no program has bound yet, but for `kept` and the types of the functions `typed`. */
+function eraseTypeHints(file: ts.SourceFile, kept: ReadonlySet<ts.Node>, typed: ReadonlySet<string>): void {
+  const isKept = (type: ts.Node, owner: ts.Node): boolean => {
+    const fn = ts.isParameter(owner) ? owner.parent : owner;
+    return kept.has(type) || (ts.isFunctionDeclaration(fn) && typed.has(keyOf(fn)));
+  };
   const visit = (node: ts.Node): void => {
-    if (isErasedStatement(node)) return;
+    if (isErased(node)) {
+      replaceChild(node.parent, node, undefined);
+      return;
+    }
+    if (isTypeOnly(node)) return;
     forEachChild(node, visit);
     // The checker and the compiler then read the declarations as those of a JavaScript file.
     (node as { flags: ts.NodeFlags }).flags |= ts.NodeFlags.JavaScriptFile;
-    if (isAssertion(node)) replaceChild(node.parent, node, node.expression);
-    else if (ts.isCallExpression(node) || ts.isNewExpression(node))
-      (node as { typeArguments?: unknown }).typeArguments = undefined;
-    else if (ts.isSourceFile(node) || ts.isModuleBlock(node) || ts.isBlock(node))
-      withoutBodiless(node, "statements", node.statements);
-    else if (ts.isClassLike(node)) withoutBodiless(node, "members", node.members);
+    const erased = erasedOperand(node);
+    if (erased) replaceChild(node.parent, node, erased);
     else if (isAnnotated(node)) {
-      const annotated = node as Annotated;
-      if (annotated.type && !isKept(annotated.type)) annotated.type = undefined;
+      if (node.type && !isKept(node.type, node)) node.type = undefined;
       // Without a type, the mark of an optional or of a definite name means nothing.
-      if (!annotated.type) annotated.questionToken = annotated.exclamationToken = undefined;
-      const { parameters } = annotated;
-      if (parameters?.some(isThisParameter))
-        replaceNodes(
-          node as never,
-          "parameters",
-          parameters.filter((parameter) => !isThisParameter(parameter)),
-        );
-    }
+      if (!node.type) node.questionToken = node.exclamationToken = undefined;
+    } else (node as { typeArguments?: unknown }).typeArguments = undefined;
   };
   visit(file);
 }
 
-interface Annotated {
+type Annotated = ts.Node & {
   type?: ts.TypeNode;
   questionToken?: ts.QuestionToken;
   exclamationToken?: ts.ExclamationToken;
-  readonly parameters?: ts.NodeArray<ts.ParameterDeclaration>;
+};
+const isAnnotated = (node: ts.Node): node is Annotated =>
+  ts.isVariableDeclaration(node) || ts.isPropertyDeclaration(node) || ts.isParameter(node) || ts.isFunctionLike(node);
+
+/** The expression inside one that adds types only: an assertion, or `f<T>` that is not called. */
+function erasedOperand(node: ts.Node): ts.Expression | undefined {
+  if (ts.isExpressionWithTypeArguments(node)) return ts.isHeritageClause(node.parent) ? undefined : node.expression;
+  return unwrapTypeErasedExpression(node as ts.Expression);
 }
 
-/** Takes the signatures of overloads and the abstract members out of `nodes`, the list `key` of `owner`. */
-function withoutBodiless(owner: ts.Node, key: string, nodes: ts.NodeArray<ts.Node>): void {
-  const isBodiless = (node: ts.Node): boolean =>
-    isPlainSignature(node) || (ts.isClassElement(node) && hasModifier(node, ts.SyntaxKind.AbstractKeyword));
-  if (nodes.some(isBodiless))
-    replaceNodes(
-      owner as never,
-      key,
-      nodes.filter((node) => !isBodiless(node)),
-    );
-}
+const isTypeOnly = (node: ts.Node): boolean =>
+  ts.isInterfaceDeclaration(node) ||
+  ts.isTypeAliasDeclaration(node) ||
+  (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node));
 
-const isPlainSignature = (node: ts.Node): boolean =>
-  ts.isFunctionLike(node) &&
-  !ts.isIndexSignatureDeclaration(node) &&
-  !hasBody(node) &&
-  !hasModifier(node, ts.SyntaxKind.DeclareKeyword);
-
-/** It holds types only, or declares what is elsewhere. */
-const isErasedStatement = (node: ts.Node): boolean =>
-  ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) || hasModifier(node, ts.SyntaxKind.DeclareKeyword);
-
-const hasModifier = (node: ts.Node, modifier: ts.SyntaxKind): boolean =>
-  ts.canHaveModifiers(node) && ts.getModifiers(node)?.some(({ kind }) => kind === modifier) === true;
-
-function isAssertion(
-  node: ts.Node,
-): node is ts.AsExpression | ts.TypeAssertion | ts.NonNullExpression | ts.SatisfiesExpression {
+/** JavaScript has nothing in its place. A type a module declares stays, for the functions that keep their types. */
+function isErased(node: ts.Node): boolean {
+  if (ts.isTypeNode(node)) return false;
+  if (isTypeOnly(node)) return !ts.isSourceFile(node.parent);
+  if (ts.isHeritageClause(node)) return node.token === ts.SyntaxKind.ImplementsKeyword;
+  if (ts.isParameter(node)) return ts.isIdentifier(node.name) && node.name.text === "this";
+  // The signature of an overload, an index signature.
+  if (ts.isFunctionLike(node) && (node as ts.FunctionLikeDeclaration).body === undefined) return true;
+  const { modifiers } = node as { modifiers?: ts.NodeArray<ts.ModifierLike> };
   return (
-    ts.isAsExpression(node) ||
-    ts.isTypeAssertionExpression(node) ||
-    ts.isNonNullExpression(node) ||
-    ts.isSatisfiesExpression(node)
+    modifiers?.some(
+      ({ kind }) =>
+        kind === ts.SyntaxKind.DeclareKeyword || (kind === ts.SyntaxKind.AbstractKeyword && !ts.isClassLike(node)),
+    ) === true
   );
 }
-
-const isAnnotated = (node: ts.Node): boolean =>
-  ts.isVariableDeclaration(node) ||
-  ts.isPropertyDeclaration(node) ||
-  ts.isParameter(node) ||
-  (ts.isFunctionLike(node) && hasBody(node));
-
-const isThisParameter = ({ name }: ts.ParameterDeclaration): boolean => ts.isIdentifier(name) && name.text === "this";
-const hasBody = (node: ts.SignatureDeclaration): boolean => (node as ts.FunctionLikeDeclaration).body !== undefined;

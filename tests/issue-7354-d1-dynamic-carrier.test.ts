@@ -56,16 +56,6 @@ async function run(source: string): Promise<number> {
   return (instantiatePreparedArtifact(result).instance.exports.main as () => number)();
 }
 
-/**
- * The name the path refuses `source` by. (#7354 U) Compiled without abort bodies: under them a refusal inside `main`
- * becomes main's abort body, and these cases are about the name of the refusal.
- */
-async function refusal(source: string, target: "standalone" | "gc" = "standalone"): Promise<string> {
-  const result = await compile(source, options(target), undefined, "refuse");
-  expect(result.success).toBe(false);
-  return messages(result).join("\n");
-}
-
 describe("#7354 D1 — the dynamic value on the Prepared standalone path", () => {
   it("passes a number, a boolean and undefined through `any` and compares them strictly", async () => {
     const body = `const n: any = id(41);
@@ -147,7 +137,6 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
     expect(await run(main("const o = { a: id(1) }; return o.a === 2 ? 1 : 0;"))).toBe(0);
   }, 180_000);
 
-  const flow = (type: string, site: string) => `a dynamic value flows into ${type} without a conversion (${site})`;
   // (#7354 P) An untyped parameter is the dynamic value, never a propagated number, so the result of `id` is
   // dynamic too and reaches a number only through an explicit ToNumber.
   it("returns an untyped parameter as the dynamic value, which ToNumber turns back into a number", async () => {

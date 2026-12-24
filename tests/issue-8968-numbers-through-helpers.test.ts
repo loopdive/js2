@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { checkerOracleOf } from "../src/checker/oracle.js";
-import { numberParameters } from "../src/ir/functions/number-parameters.js";
+import { numberDeclarations } from "../src/ir/functions/number-parameters.js";
 import { foldsBuiltinMember } from "../src/ir/realm/builtin-global-binding.js";
 import { ts } from "../src/ts-api.js";
 import {
@@ -160,7 +160,7 @@ function mathIsDirect(program: NumberProgram): boolean {
 
 const provenParameters = (program: NumberProgram): string[] => {
   const { checker, sourceFiles } = analyzed(program);
-  return numberParameters(checker, sourceFiles, checkerOracleOf(checker))
+  return numberDeclarations(checker, sourceFiles, checkerOracleOf(checker))
     .filter(ts.isParameter)
     .map(({ name }) => name.getText());
 };

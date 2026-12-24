@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8886) The unannotated parameters that only ever hold a number, because every call of their function is in sight and
- * passes one.
+ * passes one, and (#9018) the results that only ever are one.
  *
  * On the Prepared path such a parameter is the dynamic value, since a caller may pass anything: `mul32(a, b)` boxes both
  * numbers at each call and takes them apart in each operator. A function of a module that is only ever called by its name
  * has no other callers, so the arguments decide.
  *
  * Asked before the program is prepared, because the checker types every use of the parameter: the answer becomes the
- * parameter's type (`withNumberParameters`). So this proof stands on its own, on the syntax and on which binding a name
+ * type of the parameter or the result (`withDeclaredNumbers`). So this proof stands on its own, on the syntax and on which binding a name
  * reads, never on the checker's types: it takes a value for a number only where the operators, literals and stores in
  * the source make it one, or (#8968) the built-in `Math` answers it. Every question asks for what may be no number, so
  * numbers that only depend on each other (a recursive call's argument) stay numbers.
@@ -62,9 +62,10 @@ const NUMBER_ARRAYS: ReadonlySet<string> = new Set(TYPED_ARRAY_CONSTRUCTORS);
 
 /**
  * The parameters of `sources`, all files of the program, that only ever hold a number, and (#9018) the functions that
- * only ever answer one where the checker does not see it: it calls the result of a recursive function `any`.
+ * only ever answer one where the checker does not see it: it calls the result of a recursive function `any`. It asks the
+ * checker only where to declare a result.
  */
-export function numberParameters(
+export function numberDeclarations(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
   oracle: TypeOracle,
@@ -175,12 +176,19 @@ export function numberParameters(
       isNumber(argument) || (isNumberOrMissing(argument) && !showsMissing(parameter));
     return passedArguments(parameter, calls)?.every(isPassable) !== true || !onlyStores(name, isNumber);
   });
-  const hasUnknownResult = (fn: NamedFunction): boolean =>
-    calls.get(fn)!.some((call) => !isNumberFact(oracle.typeFactOf(call))) &&
-    // Such a call answers the dynamic value, whatever the result's type is.
-    !calls.get(fn)!.some((call) => call.arguments.some(ts.isSpreadElement));
+  /** The checker sees the result of a function that does not call itself. */
+  const isResultToDeclare = (fn: NamedFunction): boolean => {
+    const ofFn = calls.get(fn)!;
+    return (
+      !fn.type &&
+      ofFn.some((call) => !isNumberFact(oracle.typeFactOf(call))) &&
+      // Such a call answers the dynamic value, whatever the result's type is.
+      !ofFn.some((call) => call.arguments.some(ts.isSpreadElement)) &&
+      !resultMayBeOther(fn)
+    );
+  };
   return ([...calls.keys()] as NamedFunction[]).flatMap((fn) => [
     ...fn.parameters.filter((parameter) => !parameterMayBeOther(parameter)),
-    ...(fn.type || !hasUnknownResult(fn) || resultMayBeOther(fn) ? [] : [fn]),
+    ...(isResultToDeclare(fn) ? [fn] : []),
   ]);
 }

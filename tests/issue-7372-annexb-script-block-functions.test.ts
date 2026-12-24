@@ -184,6 +184,12 @@ describe("#7372 2a-2 — Annex B block functions of a script", () => {
     }
   });
 
+  // (#9018) An annotation is a hint.
+  it("shares the name of an annotated script var", async () => {
+    const source = "var f: number = 1; { function f() {} } if ((typeof f as string) !== 'function') throw 1;";
+    expect(await runPreparedScript(source, "test.ts", TEST262_SCRIPT)).toBe("returned");
+  });
+
   // Review RV7466. B1: inside its block the name is the block binding, also under a local of the name (a catch
   // parameter). B2: a block home's storage key is one no source identifier can spell.
   it.each([

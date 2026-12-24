@@ -390,8 +390,8 @@ export interface AnalyzeOptions {
   allowJs?: boolean;
   /** Skip semantic diagnostics collection (faster — checker still available for type queries) */
   skipSemanticDiagnostics?: boolean;
-  /** (#8886) The parameters of a graph's files that surely hold numbers; the result's checker types them so. */
-  numberParameters?: (
+  /** (#8886) The parameters and results of a graph's files that surely are numbers; the result's checker types them so. */
+  numberDeclarations?: (
     checker: ts.TypeChecker,
     sources: readonly ts.SourceFile[],
     oracle: TypeOracle,
@@ -1290,7 +1290,7 @@ export function analyzeMultiSource(
   );
 
   const checker = programTypeChecker(program);
-  const numbers = analyzeOptions?.numberParameters?.(checker, userSourceFiles, checkerOracleOf(checker)) ?? [];
+  const numbers = analyzeOptions?.numberDeclarations?.(checker, userSourceFiles, checkerOracleOf(checker)) ?? [];
   const declared = withDeclaredNumbers(program, compilerHost, numbers);
   return {
     sourceFiles: userSourceFiles,
