@@ -7,6 +7,7 @@ import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
+import { type NumberArrays, numberArrays } from "../analysis/object-flow/number-arrays.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import {
   type FieldType,
@@ -42,9 +43,13 @@ export interface SealedFacts {
   readonly accesses: ReadonlyMap<ts.Node, SealedAccess>;
   readonly constructions: ReadonlyMap<ts.Node, SealedConstructor>;
   readonly calls: ReadonlyMap<ts.CallExpression, SealedCall>;
+  readonly numberArrays: Pick<NumberArrays, "exist" | "isMadeAt"> & {
+    /** The accesses of these arrays, and whether null or undefined reaches them too. */
+    readonly accesses: ReadonlyMap<ts.Node, boolean>;
+  };
   typeOf(expression: ts.Expression): FieldType;
   /** What the local holds, over all its stores. */
-  typeOfLocal(local: ts.VariableDeclaration): FieldType;
+  typeOfLocal(local: ts.VariableDeclaration | ts.ParameterDeclaration): FieldType;
   /** Whether every read of the local, one before its first store too, finds a number, or every one a Boolean. */
   holdsScalar(local: ts.VariableDeclaration): boolean;
   /** The number that every read of the name gives, where it is a constant of the program. */
@@ -73,7 +78,8 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     !madeOtherwise.has(instance) && !uses.has(instance) && !nodes.newTargets.has(instance.origin.at as ts.Node);
 
   const constructors = new Map<AbstractObject, Mutable>();
-  const layouts = sealedLayouts(known);
+  const arrays = numberArrays(source, known);
+  const layouts = sealedLayouts(known, arrays);
   for (const [instance, layout] of layoutsByInstance(known, layouts))
     if (canBeStruct(instance) && isPlainConstructor(instance, known))
       constructors.set(instance, { layout, hasOnePrototype: hasOnePrototype(instance, known), keptKeys: new Set() });
@@ -94,6 +100,11 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
       mayBeNullish: open !== undefined || [...types].some(isNullish),
     });
   }
+  const arrayAccesses = new Map<ts.Node, boolean>();
+  for (const node of nodes.accesses) {
+    const receiver = known.expression(node.expression);
+    if (arrays.areAll(receiver)) arrayAccesses.set(node, [...receiver.types].some(isNullish));
+  }
   const receivesObject = (fn: ts.Node): boolean => {
     const selves = flow.contexts.each(fn, () =>
       flow.functions.isReached(fn) ? flow.functions.activation(fn).self : only(),
@@ -106,7 +117,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     const { types, open } = flow.read(only(instanceOf.get(maker)!), key, maker.layout.declaration);
     return layouts.functionOf({ types: new Set([...types].filter((type) => type !== "undefined")), open });
   };
-  const typeOfLocal = (local: ts.VariableDeclaration): FieldType => layouts.typeOfValue(known.declared(local));
+  const typeOfLocal: SealedFacts["typeOfLocal"] = (local) => layouts.typeOfValue(known.declared(local));
   return {
     constructors: [...constructors.values()],
     accesses,
@@ -117,6 +128,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
       }),
     ),
     calls: sealedCalls(nodes.calls, known, layouts, accesses, methodOf, receivesObject),
+    numberArrays: { exist: arrays.exist, isMadeAt: arrays.isMadeAt, accesses: arrayAccesses },
     typeOf: layouts.typeOf,
     typeOfLocal,
     holdsScalar(local) {

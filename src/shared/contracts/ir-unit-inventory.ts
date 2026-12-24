@@ -19,7 +19,9 @@ export type IrSyntheticClassRole =
   | `compiler-class:${CompilerSourceProducer}:${string}`
   /** (#8948) The struct of a sealed constructor's instances, and the header all of them start with. */
   | "sealed-instance"
-  | "sealed-header";
+  | "sealed-header"
+  /** (#9115) The struct of an array of numbers, under the same header. */
+  | "number-array";
 
 export type IrUnitKind =
   | "top-level-function"

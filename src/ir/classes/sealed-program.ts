@@ -100,7 +100,7 @@ export function prepareSealedProgram(
     prototype: (maker) => homes.get(maker)?.get("prototype"),
     inherited: (maker, key) => homes.get(maker)?.get(`prototype.${key}`),
   };
-  const shapes = sealedShapes(facts.constructors, unitOf);
+  const shapes = sealedShapes(facts, unitOf);
   const targetOf = (fn: ts.Node) => {
     const unitId = identity.unitIdByDeclaration.get(fn)!;
     return irUnitFuncRef({ unitId, name: identity.unitByUnitId.get(unitId)!.displayName });

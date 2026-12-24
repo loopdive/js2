@@ -17,7 +17,8 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import type { SealedCallSites } from "./sealed-calls.js";
 import type { SealedAccess, SealedConstructor, SealedFacts } from "./sealed-facts.js";
-import { localStorage } from "./sealed-locals.js";
+import { makeNumberArray, NumberArrayMember, type NumberArraySource } from "./number-array-sites.js";
+import { hoistedVarStorage, localStorage, parameterStorage } from "./sealed-locals.js";
 import {
   boxed,
   emptyContent,
@@ -108,15 +109,23 @@ interface Alternative {
   readonly read: () => IrValueId;
 }
 
+/** The operations at an access whose receiver has a struct. An element access gives the dynamic value of its `key`. */
+export interface MemberSite {
+  /** The [[Get]]: a number, a Boolean or a string where every receiver holds one, else the dynamic value. */
+  read(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId;
+  readDynamic(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId;
+  /** The [[Set]] of `value`, which was evaluated after the receiver and the key. */
+  write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean, key?: IrValueId): void;
+}
+
 /** A member access that instances of sealed constructors reach. */
-export class SealedMember {
+export class SealedMember implements MemberSite {
   constructor(
     private readonly access: SealedAccess,
     private readonly shapes: SealedShapes,
     private readonly homes: SealedHomes,
   ) {}
 
-  /** The [[Get]]: a number, a Boolean or a string where every receiver holds one, else the dynamic value. */
   read(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
     const { key, hasOtherReceivers, receivers } = this.access;
     const get = () => builder.emitDynMemberGet(receiver, namedKey(builder, key));
@@ -170,7 +179,6 @@ export class SealedMember {
     return boxed(builder, this.read(builder, receiver));
   }
 
-  /** The [[Set]] of `value`, which was evaluated after the receiver. */
   write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean): void {
     const { key } = this.access;
     const set = () => builder.emitDynMemberSet(receiver, namedKey(builder, key), boxed(builder, value), sloppy);
@@ -256,9 +264,13 @@ const prototypeSlot = (builder: IrFunctionBuilder, value: IrValueId, header: IrC
 /** What the lowering of one source asks about its sites. */
 export interface SealedSites {
   readonly calls: SealedCallSites;
-  member(access: ts.Node): SealedMember | undefined;
+  member(access: ts.Node): MemberSite | undefined;
+  /** (#9115) The array that `expr` makes, where it is one of numbers. */
+  numberArray(expr: ts.Expression, builder: IrFunctionBuilder, source: NumberArraySource): IrValueId | undefined;
   /** The primitive type that every value of `expr` has by the facts, also where the checker says `any`. */
   primitiveOf(expr: ts.Expression): Primitive | undefined;
+  /** Whether every value of `expr` is a number, or a number or undefined where the program has arrays of them. */
+  numericOf(expr: ts.Expression): "number" | "optional" | undefined;
   constantOf: SealedFacts["constantOf"];
   /** Whether every value of `expr` is an int32, and none is -0. */
   isInt32(expr: ts.Expression): boolean;
@@ -266,6 +278,14 @@ export interface SealedSites {
   changesType(local: ts.VariableDeclaration): boolean;
   /** What the slot of a reassigned local holds, where the facts give all its values one type (`sealed-locals.ts`). */
   localStorage(local: ts.VariableDeclaration | ts.BindingElement): SlotStorage | undefined;
+  /** (#9115) The same of a parameter, and of a `var` that the entry of the function binds. */
+  parameterStorage(parameter: ts.ParameterDeclaration): SlotStorage | undefined;
+  hoistedVarStorage(
+    name: string,
+    body: ts.Block,
+    place: "cell" | "slot",
+    checker: ts.TypeChecker,
+  ): SlotStorage | undefined;
   /** The constructor's shape where `expr` makes an instance of a sealed constructor. */
   construction(expr: ts.NewExpression): SealedConstructionSite | undefined;
   /**
@@ -283,7 +303,7 @@ export interface SealedSites {
 type Primitive = "number" | "boolean" | "string";
 
 const primitiveOf = ({ kind, nullable }: FieldType): Primitive | undefined => {
-  if (nullable !== "never" || kind === "dynamic" || kind === "instance") return undefined;
+  if (nullable !== "never" || kind === "dynamic" || kind === "instance" || kind === "numbers") return undefined;
   return kind === "int32" ? "number" : kind;
 };
 
@@ -298,9 +318,19 @@ export function sealedSites(
     calls,
     member(node) {
       const access = accesses.get(node);
-      return access && new SealedMember(access, shapes, homes);
+      if (access) return new SealedMember(access, shapes, homes);
+      const mayBeNullish = facts.numberArrays.accesses.get(node);
+      return mayBeNullish === undefined ? undefined : new NumberArrayMember(mayBeNullish, shapes.numbers);
     },
+    numberArray: (expr, builder, source) =>
+      facts.numberArrays.isMadeAt(expr) ? makeNumberArray(builder, expr, shapes.numbers, source) : undefined,
     constantOf: facts.constantOf,
+    numericOf(expr) {
+      const { kind, nullable } = facts.typeOf(expr);
+      if (kind !== "int32" && kind !== "number") return undefined;
+      if (nullable === "never") return "number";
+      return nullable === "undefined" && facts.numberArrays.exist ? "optional" : undefined;
+    },
     primitiveOf: (expr) => primitiveOf(facts.typeOf(expr)),
     isInt32(expr) {
       const { kind, nullable } = facts.typeOf(expr);
@@ -311,6 +341,10 @@ export function sealedSites(
       return first !== undefined && first !== primitiveOf(facts.typeOfLocal(local));
     },
     localStorage: (local) => localStorage(local, facts, shapes),
+    parameterStorage: (parameter) =>
+      facts.numberArrays.exist ? parameterStorage(parameter, facts, shapes) : undefined,
+    hoistedVarStorage: (name, body, place, checker) =>
+      facts.numberArrays.exist ? hoistedVarStorage(name, body, place, checker, facts, shapes) : undefined,
     construction(node) {
       const maker = constructions.get(node);
       return maker && { ...shapes.of.get(maker)!, prototypeHome: homes.prototype(maker) };

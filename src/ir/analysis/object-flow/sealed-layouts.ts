@@ -7,6 +7,7 @@ import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, type Known, objectsOf } from "./known.js";
+import type { NumberArrays } from "./number-arrays.js";
 import { isOnlyInt32 } from "./numbers.js";
 import type { AbstractObject } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
@@ -14,8 +15,9 @@ import type { ProgramFlow } from "./program-flow.js";
 /** Which of null and undefined a value can be besides its type. */
 type Nullable = "never" | "null" | "undefined" | "both";
 
+/** `numbers`: an array of `number-arrays.ts`. */
 export type FieldType = { readonly nullable: Nullable } & (
-  | { readonly kind: "int32" | "number" | "boolean" | "string" | "dynamic" }
+  | { readonly kind: "int32" | "number" | "boolean" | "string" | "numbers" | "dynamic" }
   | { readonly kind: "instance"; readonly layouts: readonly SealedLayout[] }
 );
 
@@ -84,7 +86,7 @@ const canChange = (above: AbstractObject, name: string, object: AbstractObject):
   above.isHandedOut ||
   (!object.isAlways(name) && above.lastStore(name) >= object.born);
 
-export function sealedLayouts(known: KnownTypes): SealedLayouts {
+export function sealedLayouts(known: KnownTypes, arrays?: NumberArrays): SealedLayouts {
   const { flow } = known;
   const layouts = new Map<AbstractObject, SealedLayout | Refusal>();
   const instances = instancesOf(flow);
@@ -103,6 +105,7 @@ export function sealedLayouts(known: KnownTypes): SealedLayouts {
     if (present.every(isNumber)) return { kind: "number", nullable };
     const [first, ...others] = present;
     if (others.length === 0 && (first === "boolean" || first === "string")) return { kind: first, nullable };
+    if (arrays?.areAll(value)) return { kind: "numbers", nullable };
     const held = objectsOf({ types: new Set(present) }).map(layout);
     const isSealed = held.length === present.length && held.every((each) => each !== undefined);
     return isSealed ? { kind: "instance", nullable, layouts: held } : dynamic;

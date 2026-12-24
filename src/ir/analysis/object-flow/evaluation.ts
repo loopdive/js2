@@ -242,7 +242,7 @@ export class Evaluation {
     const isDeclared = declaration?.getSourceFile() === this.source && !api.isIdentifier(declaration);
     const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
     if (isWritten) return join(builtIn ?? NONE, open("global name that the file writes", node));
-    return builtIn ?? open("global or imported name", node);
+    return builtIn ?? this.names.undeclared(symbol, node);
   }
 
   /** The file declares the name; `this.name = v` counts for the checker, but declares a property. */

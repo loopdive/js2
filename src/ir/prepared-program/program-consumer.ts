@@ -1281,6 +1281,7 @@ function materializePhysicalProgram(
     module.types,
     plan.sealedClasses ?? [],
     stringTypes && { kind: "ref", typeIdx: stringTypes.layout.anyStrTypeIdx },
+    vectorTypes,
   );
   const { slots, slotOwners } = reservePhysicalProgramSlots(plan, reconciliation, physicalSignature);
   const invocationPack =
