@@ -186,13 +186,13 @@ function splitAtMatches(
 ): IrInstr[] {
   const { subject, size, unicode } = source;
   const [reached, tried] = [b.slot("split last end", POSITION), b.slot("split position", POSITION)];
-  const [at, below, proceed, match, missed, last, rest] = Array.from({ length: 7 }, b.fresh);
-  const start: IrInstr[] = [];
+  const [text, at, below, proceed, match, missed, last, rest] = Array.from({ length: 8 }, b.fresh);
+  const start: IrInstr[] = [b.intrinsic(instr, "js.value.as_string", [subject], text)];
   const zero = positions(b.fresh, start).constant(0);
   const advance = (): IrInstr[] => {
     const body: IrInstr[] = [];
     const p = positions(b.fresh, body);
-    const width = p.select(unicode, codePointWidth(b, body, subject, at), p.constant(1));
+    const width = p.select(unicode, codePointWidth(b, body, text, at), p.constant(1));
     const next = p.add(at, width);
     return [...body, writeSlot(tried, next)];
   };

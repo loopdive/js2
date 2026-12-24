@@ -32,9 +32,11 @@ export interface JavaScriptProgram {
   readonly files: Record<string, string>;
   readonly entry: string;
   readonly resolutions?: ProjectModuleResolutions;
-  /** `error` at the place in the user's source that the JavaScript form comes from. */
-  locate(error: CompileError): CompileError;
+  /** `row` at the place in the user's source that the JavaScript form comes from; without a line it is the file's. */
+  locate<Row extends Place>(row: Row): Row;
 }
+
+type Place = Partial<Pick<CompileError, "file" | "line" | "column">>;
 
 type TextEdit = readonly [start: number, end: number, text: string];
 
@@ -140,12 +142,13 @@ export function javaScriptProgram(
     files: output,
     entry: withoutTypes(entry),
     ...(resolutions ? { resolutions: stripResolutions(resolutions) } : {}),
-    locate(error) {
-      const source = error.file === undefined ? undefined : stripped.get(normalizeMultiFileName(error.file));
-      if (!source) return error;
-      const place = sourcePlace(source.mappings, error.line, error.column);
+    locate(row) {
+      const source = row.file === undefined ? undefined : stripped.get(normalizeMultiFileName(row.file));
+      if (!source) return row;
+      if (row.line === undefined) return { ...row, file: source.fileName };
+      const place = sourcePlace(source.mappings, row.line, row.column ?? 1);
       return {
-        ...error,
+        ...row,
         file: source.fileName,
         line: (place?.sourceLine ?? 0) + 1,
         column: (place?.sourceCharacter ?? 0) + 1,

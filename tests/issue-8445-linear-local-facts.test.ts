@@ -7,7 +7,17 @@ import type { ValType } from "../src/wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { neutralProgram } from "../src/wasm/physical/neutral-program.js";
-import { BACKENDS, constant, EMPTY, I32, INPUT, nullable, outcome, run } from "./helpers/neutral-programs.js";
+import {
+  BACKENDS,
+  constant,
+  EMPTY,
+  I32,
+  INPUT,
+  nullable,
+  outcome,
+  reserveRecord,
+  run,
+} from "./helpers/neutral-programs.js";
 
 interface Program {
   readonly left: number;
@@ -37,19 +47,16 @@ const when = (then: NeutralInstr[], otherwise?: NeutralInstr[]): NeutralInstr =>
  */
 function build(body: (program: Program) => NeutralInstr[]): (tx: PhysicalModuleReservations) => void {
   return (tx) => {
-    const field = (type: ValType) => ({ name: type.kind, type, mutable: true });
-    const record = (name: string, types: ValType[], superTypeIdx = -1): number =>
-      tx.reserveType(name, { kind: "struct", name, superTypeIdx, fields: types.map(field) }).typeIndex;
     const sequence = (name: string, element: ValType): number =>
       tx.reserveType(name, { kind: "array", name, element, mutable: true }).typeIndex;
-    const left = record("left", [I32]);
-    const right = record("right", [{ kind: "f64" }]);
-    const child = record("child", [I32, { kind: "i64" }], left);
+    const left = reserveRecord(tx, "left", [I32]);
+    const right = reserveRecord(tx, "right", [{ kind: "f64" }]);
+    const child = reserveRecord(tx, "child", [I32, { kind: "i64" }], left);
     const number = tx.reserveType("number", {
       kind: "struct",
       name: "number",
       superTypeIdx: -1,
-      fields: [field({ kind: "f64" })],
+      fields: [{ name: "value", type: { kind: "f64" }, mutable: true }],
       role: "number",
     }).typeIndex;
     const links = sequence("links", nullable(left));
@@ -542,7 +549,19 @@ describe("#8445 null does not get where the declared type has none", () => {
   }
   type Place = (types: Types) => { global?: [ValType, NeutralInstr[]]; local?: ValType; body?: NeutralInstr[] };
   it.each<[string, Place, string]>([
-    ["in a variable", ({ held }) => ({ local: held }), "a variable starts as null"],
+    [
+      "from a variable read before it gets a value",
+      ({ held, sequence }) => ({
+        local: held,
+        body: [
+          { op: "local.get", index: 0 },
+          constant(1),
+          { op: "sequence.new", type: sequence.typeIdx },
+          { op: "drop" },
+        ],
+      }),
+      "may be null is used as",
+    ],
     [
       "in a new sequence",
       ({ sequence: { typeIdx } }) => ({

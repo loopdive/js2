@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { type DynamicImports, programDynamicImports } from "../modules/dynamic-imports.js";
-import { librariesFirst, ownSources } from "../realm-library/program-parts.js";
+import { ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { isStaticElement } from "../../shared/class-syntax.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
@@ -10,6 +10,7 @@ import {
   createsFunctionObjects,
   nativeDynamicLane,
   programDynamicContracts,
+  sharedFunctionOwners,
   type DynamicSourceInput,
 } from "../dynamic/source-dynamic-contracts.js";
 import {
@@ -28,6 +29,7 @@ import { irUnitCallableBindingId } from "../callable-bindings.js";
 import { lowerFunctionAstToIr, type IrFunctionSourceMapContext, type IrSourceMapNodeProjection } from "../from-ast.js";
 import { buildIrUnitInventory, getIrInventoryScannerMetadata, type BuildIrUnitInventoryOptions } from "../identity.js";
 import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
+import type { BuildPreference } from "../../shared/contracts/build-preference.js";
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import type {
   IrUnitInventory,
@@ -857,6 +859,8 @@ export interface IrProgramSourceInput extends DynamicSourceInput {
   readonly inventoryOptions?: BuildIrUnitInventoryOptions;
   readonly policy: RuntimeManifestPolicy;
   readonly deferTopLevelInit: boolean;
+  /** (#9027) `CompileOptions.prefer`. */
+  readonly prefer?: BuildPreference;
   /**
    * (#7354 U) Present: a function whose body cannot be lowered gets the run-time abort as its body and is recorded
    * here (`abort-bodies.ts`). Absent: the program is refused. Only the test262 Prepared entry switches it on.
@@ -1321,10 +1325,8 @@ function sourceInventoryOptions(
       evaluatedClass,
     ),
     evaluatedClass,
-    resolvedDependencies: librariesFirst(input.sourceFiles, [
-      ...(input.inventoryOptions?.resolvedDependencies ?? []),
-      ...dependencies,
-    ]),
+    resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...dependencies]),
+    startupSources: sourcesOfLibraries(input.sourceFiles),
   };
 }
 
@@ -1393,7 +1395,7 @@ function prepareInitializedSources(
   const functions: IrFunction[] = [];
   const derivedUnits: ProgramAbiDerivedUnitRecord[] = [];
   const globalById = new Map<string, IrProgramSourcePreparation["globals"][number]>();
-  const globalByDeclaration = new Map<ts.Declaration, IrProgramSourcePreparation["globals"][number]>();
+  const globalByDeclaration = new Map<ts.Node, IrProgramSourcePreparation["globals"][number]>();
   const signatures = new Map<IrUnitId, IrDirectCallSignature>();
   const bodyResults = new Map<IrUnitId, IrType | null>();
   const delayPlans: NativePromiseDelaySourcePlans = {
@@ -1416,16 +1418,15 @@ function prepareInitializedSources(
     const startupSources = sourceFiles.filter((source) => !code.sources.has(source) && !imports.deferred.has(source));
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
-    const readBaseOrigin =
+    const readOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
-    const readBase = readBaseOrigin && { unitId: createDerivedIrUnitId(readBaseOrigin), name: "__property_read_base" };
     const contractOptions = {
       literalCode: code,
       imports,
       numberFormatOwner: entryId,
-      sharedFunctionFallback: entryOwner?.id ?? inventory.terminalUnits[0]?.id,
+      ...sharedFunctionOwners(input.entrySource, startupSources, identity, inventory.terminalUnits, entryOwner?.id),
       identity,
-      propertyReadBase: readBase,
+      propertyReadBase: readOrigin && { unitId: createDerivedIrUnitId(readOrigin), name: "__property_read_base" },
       moduleExports,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
@@ -1608,11 +1609,11 @@ function prepareInitializedSources(
     // Asked before the ToPrimitive lift below, which retargets calls into new function objects: the demand is recorded
     // on the lowered ones.
     const sharedReadBase = dynamicContracts.propertyReadBase?.(functions);
-    if (entryOwner && readBaseOrigin && sharedReadBase) {
+    if (entryOwner && readOrigin && sharedReadBase) {
       diagnostic.active = entryOwner.id;
       functions.push(sharedReadBase);
       derivedUnits.push({
-        ...readBaseOrigin,
+        ...readOrigin,
         id: sharedReadBase.unitId,
         sourceId: entryId,
         terminalOwnerId: entryOwner.id,
