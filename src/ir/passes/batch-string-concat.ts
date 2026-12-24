@@ -3,7 +3,7 @@
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { ALLOC_NAMESPACES, type AllocSiteRegistry } from "../alloc-registry.js";
 import { classifyLiteral } from "../analysis/encoding.js";
-import { useCountsOf } from "../analysis/use-counts.js";
+import { useCountsOf } from "../analysis/function-uses.js";
 import {
   forEachInstrDeep,
   mapNestedBuffers,

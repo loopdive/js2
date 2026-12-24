@@ -50,7 +50,7 @@ in turn, median of the ratios of 40 rounds):
 - Not taken: the condition of a `do` loop, which `continue` reaches from anywhere, async functions, the conditions at the
   end of a block, whose successors the lowering writes twice, a negated `!(a && b)`, and a value that other instructions
   separate from its test. Moving that one past a `break` or a call that throws is wrong, and none of the programs has one.
-- `batchStringConcat` has the only complete count of the uses of a value. It moves to `src/ir/analysis/use-counts.ts`, and
+- `batchStringConcat` has the only complete count of the uses of a value. It moves to `src/ir/analysis/function-uses.ts`, and
   both passes ask there.
 
 ## Acceptance criteria

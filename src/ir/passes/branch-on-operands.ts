@@ -4,7 +4,7 @@
  * an i32 out of both arms and tests that again, and the engine does all of it. Here each operand gets a test that goes
  * straight to where it decides the condition. This pass is the last one: others read the condition of a loop.
  */
-import { useCountsOf } from "../analysis/use-counts.js";
+import { useCountsOf } from "../analysis/function-uses.js";
 import {
   asLabelId,
   asValueId,
