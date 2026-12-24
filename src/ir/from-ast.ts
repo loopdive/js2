@@ -5302,8 +5302,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   if (resolvedReference !== undefined) return resolvedReference;
   const typeErasedOperand = unwrapTypeErasedExpression(expr);
   if (typeErasedOperand) return lowerExpr(typeErasedOperand, cx, hint);
-  const whole = lowerPreparedOptionalChain(expr, cx) ?? tryLowerNativeBufferOperation(expr, cx);
-  if (whole !== undefined) return whole;
+  const chainOrBuffer = lowerPreparedOptionalChain(expr, cx) ?? tryLowerNativeBufferOperation(expr, cx);
+  if (chainOrBuffer !== undefined) return chainOrBuffer;
   if (ts.isAwaitExpression(expr)) {
     return lowerAwaitExpression(expr, cx, hint);
   }

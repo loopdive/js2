@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
 import type { EarlyErrorContext } from "./context.js";
+import { LINE_TERMINATOR } from "./predicates.js";
 
 export type RegisterCheck = (
   kinds: readonly ts.SyntaxKind[],
@@ -50,10 +51,10 @@ export function registerRequiredSyntaxChecks(on: RegisterCheck): void {
   on([ts.SyntaxKind.ClassDeclaration, ts.SyntaxKind.ClassExpression], (ctx, node) => {
     const { members } = node as ts.ClassLikeDeclaration;
     const text = ctx.sourceFile.text;
-    members.slice(1).forEach((next, index) => {
-      const field = members[index]!;
-      if (!ts.isPropertyDeclaration(field) || text[field.end - 1] === ";") return;
-      if (!/[\n\r\u2028\u2029]/.test(text.slice(field.end, next.getStart(ctx.sourceFile))))
+    members.forEach((field, index) => {
+      const next = members[index + 1];
+      if (!next || !ts.isPropertyDeclaration(field) || text[field.end - 1] === ";") return;
+      if (!LINE_TERMINATOR.test(text.slice(field.end, next.getStart(ctx.sourceFile))))
         ctx.addError(next, "A class field must end with a semicolon or a line break");
     });
   });

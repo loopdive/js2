@@ -35,7 +35,8 @@ Seven ES2020 and ES2022 test262 files are open for three small gaps (CI run of `
   `withoutDiagnostics`. The direct AST path keeps the refusal: it would compile such a chain to a wrong value.
 - `required-syntax.ts`: a class field followed by an element on its line needs its `;`.
 
-Acceptance: the forms agree with node; no test262 file is lost; programs without these forms keep their bytes.
+Acceptance: the forms agree with node; no test262 file is lost; programs without these forms keep their bytes;
+one walk over a chain for all its forms, and one reader of a private name for a plain member and a link.
 
 ## Result
 
@@ -46,4 +47,4 @@ Measured on 2026-12-24, IR path, standalone, on the branch of #9031:
   Unicode 16 and 17 identifiers, which TypeScript's scanner does not know and which fail before and after.
 - The 805 programs of `scripts/prepared-byte-identity.mts` have the same bytes as before.
 - `tests/issue-9032-private-names-in-chains.test.ts` compares the forms with node; #8385 and #8587 no longer expect the
-  refusals. `delete` of a chain is still refused.
+  refusals. `delete` of a chain is still refused, and so is the valid tag `` (o?.f)`x` ``.

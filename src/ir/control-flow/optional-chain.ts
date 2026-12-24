@@ -46,13 +46,13 @@ export const isChainExpression = (node: ts.Expression): node is ts.OptionalChain
  * member is the first link although the chain begins after it.
  */
 function chainLinks(chain: ts.OptionalChain | ts.CallExpression): ChainLink[] {
+  if (!ts.isOptionalChain(chain)) return [chain];
   const links: ChainLink[] = [];
   let node: ts.Expression = chain;
   while (ts.isOptionalChain(node)) {
     if (!ts.isNonNullExpression(node)) links.unshift(node);
     node = node.expression;
   }
-  if (links.length === 0) return [chain as ts.CallExpression];
   const callee = skipOuterExpressions(node);
   return ts.isCallExpression(links[0]!) && isMemberLink(callee) && !ts.isOptionalChain(callee)
     ? [callee, ...links]
