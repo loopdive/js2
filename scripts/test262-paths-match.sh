@@ -115,7 +115,7 @@ classify_test262_path() {
     tests/test262-slow-tests.json) echo host ;;
 
     # ── Shared paths (`both`) ────────────────────────────────────────
-    .github/actions/setup-node-pnpm/action.yml) echo both ;;
+    .github/actions/setup-node-pnpm/action.yml | scripts/prune-node-modules.mjs) echo both ;;
     .github/workflows/test262-legacy-shards.yml) echo both ;;
     .github/workflows/test262-sharded.yml) echo both ;;
     package.json) echo both ;;

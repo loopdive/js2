@@ -157,6 +157,8 @@ jobs:
       # with that cache if it is ever re-enabled.
       - name: Setup Node and pnpm (cached)
         uses: ./.github/actions/setup-node-pnpm
+        with:
+          test262: "true"
 
       - name: Set up the test262 runner
         uses: ./.github/actions/test262-runner-setup
