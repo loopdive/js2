@@ -39,7 +39,8 @@ const script = `
   calls = 0;
   function Holder(data) { this.data = data; }
   ${Array.from({ length: 130 }, (_, i) => `Holder.prototype.h${i} = ${i};`).join("\n")}
-  function unrelated(x) { return {x:x}; }
+  // A function that calls itself is not copied into its callers, as a small one else is.
+  function unrelated(x, again) { return again ? unrelated(x) : {x:x}; }
   Holder.prototype.follow = function() {
     return this.data.leaf + this.data.leaf + this.data.leaf + this.data.leaf +
            this.data.leaf + this.data.leaf + this.data.leaf + this.data.leaf;
@@ -68,7 +69,7 @@ const script = `
   var total = 0;
   for (var i = 0; i < 128; i++) total += unrelated(i).x;
   report(total);
-  function control(obj) { return obj.left; }
+  function control(obj, again) { return again ? control(obj) : obj.left; }
   var input = {left:4}, sum = 0;
   for (var j = 0; j < 512; j++) sum += control(input);
   report(sum);
@@ -124,9 +125,10 @@ function measure(mod: WasmModule) {
   const factory = mod.functions.find((fn) => fn.name === "unrelated");
   if (layout < 0 || !factory) throw new Error("Missing receiver layout or record factory");
   const signature = entries[factory.typeIdx]!.definition;
-  if (signature.kind !== "func") throw new Error("Missing factory signature");
+  if (signature.kind !== "func" || signature.results.length !== 1) throw new Error("Missing factory signature");
   const tmp = signature.params.length + factory.locals.length;
-  factory.locals.push({ name: "observed", type: { kind: "anyref" } });
+  // Never widen the returned eqref to anyref while instrumenting the factory.
+  factory.locals.push({ name: "observed", type: signature.results[0]! });
   const plain = counter(mod, "plainRecords"),
     promoted = counter(mod, "promotedRecords");
   const result = factory.body.findIndex((op) => op.op === "return");

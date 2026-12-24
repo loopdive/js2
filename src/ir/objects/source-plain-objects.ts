@@ -114,7 +114,12 @@ import {
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { ITERATING_COMBINATORS, KEYED_COMBINATORS } from "../../shared/contracts/promise-members.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
-import { copiesDataProperties, isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
+import {
+  copiesDataProperties,
+  destructuring,
+  isAssignmentPatternPart,
+  takenPropertyName,
+} from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { hasSpreadArgument } from "../functions/counted-arguments.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
@@ -312,8 +317,7 @@ function newTargetConstructor(node: ts.Node): HeritageConstructor | undefined {
   const callee = newTargetCallee(node);
   const access = callee && (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee));
   const name = access ? memberKeyOf(callee) : callee;
-  const builtin =
-    name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) ? realmConstructorId(name.text) : undefined;
+  const builtin = name && isNameOrText(name) ? realmConstructorId(name.text) : undefined;
   if (builtin === undefined || !isHeritageConstructor(builtin)) return undefined;
   return builtin.family === "regexp" && ts.isCallExpression(node) ? undefined : builtin;
 }
@@ -385,11 +389,8 @@ function iteratedOperand(node: ts.Node): ts.Expression | undefined {
   if (ts.isNewExpression(node))
     return namedConstructor(node.expression)?.family === "collection" ? node.arguments?.[0] : undefined;
   if (ts.isYieldExpression(node)) return node.asteriskToken && node.expression;
-  if (ts.isVariableDeclaration(node)) return ts.isArrayBindingPattern(node.name) ? node.initializer : undefined;
-  if (ts.isBinaryExpression(node))
-    return node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isArrayLiteralExpression(node.left)
-      ? node.right
-      : undefined;
+  const { target, value } = destructuring(node) ?? {};
+  if (target) return ts.isArrayBindingPattern(target) || ts.isArrayLiteralExpression(target) ? value : undefined;
   if (ts.isCallExpression(node)) {
     const callee = node.expression;
     if (!ts.isPropertyAccessExpression(callee)) return undefined;
@@ -455,19 +456,32 @@ function readsConversion(
   return isDeleteOperand(access) || mayReadRoot?.(name) !== false;
 }
 
+/** The spelled key by which `node`, an element of an object pattern, takes a member: `{ at }`, `{ ["at"]: f }`. */
+function takenKey(node: ts.Node): string | undefined {
+  const name = takenPropertyName(node);
+  const key = name && ts.isComputedPropertyName(name) ? name.expression : name;
+  return key && ((ts.isIdentifier(key) && key === name) || ts.isStringLiteralLike(key)) ? key.text : undefined;
+}
+
 /** (#8600) Whether `node` is an element of an object pattern that takes a conversion method off its value. */
 function takesConversion(node: ts.Node): boolean {
-  let key: ts.Node | undefined;
-  if (ts.isBindingElement(node)) {
-    if (ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken) key = node.propertyName ?? node.name;
-  } else if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
-    if (isAssignmentPatternPart(node.parent)) key = node.name;
-  }
-  return (
-    key !== undefined &&
-    (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) &&
-    objectPrototypeConversion(key.text) !== undefined
-  );
+  const key = takenKey(node);
+  return key !== undefined && objectPrototypeConversion(key) !== undefined;
+}
+
+const isNameOrText = (node: ts.Node): node is ts.Identifier | ts.StringLiteralLike =>
+  ts.isIdentifier(node) || ts.isStringLiteralLike(node);
+
+/**
+ * (#9085) The String method `node`, an element of an object pattern, takes off a value that may be a string by its
+ * type, a union with one included: `const { replace } = ""`. Off a value of unknown type it takes none: `{ match }` is a
+ * common option, and the RegExp family is large.
+ */
+function takenStringMethod(node: ts.Node, stringTyped: ProgramLane["stringTyped"]): string | undefined {
+  const key = takenKey(node);
+  if (key === undefined || !NATIVE_STRING_METHOD_NAMES.has(key)) return undefined;
+  const taken = destructuring(node.parent.parent);
+  return taken && stringTyped?.(taken.value) === true ? key : undefined;
 }
 
 /**
@@ -859,7 +873,7 @@ export function programObjects(
     deletes ||= ts.isDeleteExpression(node);
     if (deletesRootConversion(node) || takesConversion(node)) realmFamilies.add("object");
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
-    setsPrototypeOf ||= (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === "setPrototypeOf";
+    setsPrototypeOf ||= isNameOrText(node) && node.text === "setPrototypeOf";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     if (makesFunction(node)) madeFunctions.push(node);
     const symbolKey = wellKnownSymbolRead(node);
@@ -870,6 +884,12 @@ export function programObjects(
       topLevelThis(node) === "script" ||
       readsGlobalThisObject(node, globals.isPristineGlobal) ||
       (ts.isIdentifier(node) && readsScriptProperty(node));
+    const taken = takenStringMethod(node, lane.stringTyped);
+    if (taken !== undefined) {
+      memberNames.add(taken);
+      callsStringMethods = true;
+      replacesWithFunction ||= takesReplacement(taken);
+    }
     const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
     const memberKey = memberRead && memberKeyOf(memberRead);
     if (isSuperProperty(node))
@@ -887,11 +907,7 @@ export function programObjects(
       namesArrayIterationKind ||=
         isIterationKind(member) && !isObjectConstructor(memberRead.expression, globals.isPristineGlobal);
     }
-    if (
-      (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
-      !isFoldedTagName(node) &&
-      !namesOwnKey(node, lane.declaresMember)
-    ) {
+    if (isNameOrText(node) && !isFoldedTagName(node) && !namesOwnKey(node, lane.declaresMember)) {
       methodNames.note(node.text);
       if (!conversionPresenceKeys?.has(node)) methods.note(node);
     }
@@ -1147,7 +1163,7 @@ function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet
     if (member === "species") spelled.add("split");
     handedOn ||=
       member === "prototype" ||
-      ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && SYMBOL_KEY_STATICS.has(node.text)) ||
+      (isNameOrText(node) && SYMBOL_KEY_STATICS.has(node.text)) ||
       (ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node) && !isInertIntrinsicUse(node));
     ts.forEachChild(node, visit);
   };

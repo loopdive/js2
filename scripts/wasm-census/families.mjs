@@ -108,7 +108,7 @@ const FAMILIES = [
   family("array", "Array helpers", [
     "NR:array-(create|define|index-key)",
     SO +
-      "(try-array-push-one|try-array-pop|try-array-tail-read|key-list-get|key-list-length|for-in-keys|own-enumerable-names)",
+      "(try-array-push-one|try-array-pop|try-array-tail-read|key-list-(create|get|length|push)|for-in-keys|own-enumerable-names)",
     "NR:builtins:(arrayIndex|keyBefore|ownKeys)",
   ]),
   family("regexp", "RegExp", ["__regex_.*", "__regexp_.*", "__realm_regexp_.*", "__rx_.*"]),

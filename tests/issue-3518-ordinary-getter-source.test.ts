@@ -33,7 +33,9 @@ describe("ordinary getter source production", () => {
       "js.object.define-accessor",
       "js.number.from-value",
     ]);
-    for (const call of semantic) expect(effectsOf(call)).toMatchObject({ reads: "any", writes: "any" });
+    const [create, ...effectful] = semantic;
+    expect(effectsOf(create!)).toMatchObject({ writes: new Set(), creates: true });
+    for (const call of effectful) expect(effectsOf(call)).toMatchObject({ reads: "any", writes: "any" });
   });
 
   it("produces an actual explicit Get with its original receiver and descriptor provenance", () => {

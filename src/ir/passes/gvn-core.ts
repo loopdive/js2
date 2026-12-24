@@ -85,12 +85,13 @@
 // mechanism that never fired closes a door that was never opened (#4157,
 // twice in one session).
 
-import { KIND_QUESTIONS } from "../core/intrinsics.js";
 import { suspendsFunction } from "../core/node-questions.js";
 import type { IrBlock, IrFunction, IrInstr, IrValueId } from "../nodes.js";
+import { hasNestedBuffers } from "../core/node-questions.js";
 import { forEachNestedBuffer, mapNestedBuffers } from "../nodes.js";
 import { dominanceOf, rawPredecessorCounts } from "../analysis/dominance.js";
 import { touchesMemory } from "../analysis/memory-kinds.js";
+import { asksKind } from "../analysis/runtime-operations.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import { effectsOf, writesMemory, type IrEffects } from "../effects.js";
 import { isLoop, renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
@@ -132,24 +133,15 @@ function keyOf(instr: IrInstr): string | null {
 /**
  * A question about the kind of a value, and a conversion that emits nothing: a local for the answer costs as much, and
  * the passes behind the lowering look for them in front of the branch that asks (`number-regions.ts`,
- * `method-region.ts`, `cold-branches.ts`).
+ * `method-region.ts`, `bound-groups.ts`, `cold-branches.ts`).
  */
-const staysAtItsUse = (instr: IrInstr): boolean =>
-  instr.kind === "coerce.to_externref" || (instr.kind === "intrinsic" && KIND_QUESTIONS.has(instr.id));
+const staysAtItsUse = (instr: IrInstr): boolean => instr.kind === "coerce.to_externref" || asksKind(instr);
 
 /** Whether an instruction with a result does nothing but answer it, and is worth a local. */
 function numberable(instr: IrInstr, fx: IrEffects): boolean {
   if (staysAtItsUse(instr)) return false;
   const touchesSlots = fx.allSlots || fx.readSlots.size > 0 || fx.writeSlots.size > 0;
-  return instr.alloc === undefined && !fx.creates && !fx.control && !touchesSlots && !writesMemory(fx);
-}
-
-function hasNestedBuffers(instr: IrInstr): boolean {
-  let found = false;
-  forEachNestedBuffer(instr, () => {
-    found = true;
-  });
-  return found;
+  return instr.alloc === undefined && !fx.creates && !fx.control && !fx.throws && !touchesSlots && !writesMemory(fx);
 }
 
 /** The poison stand-in for a numeric duplicate, or null when not poisonable. */
