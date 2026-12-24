@@ -25,13 +25,20 @@
  * - (#8162) A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`) whose object has no home, or that has an
  *   export with none, or whose exports the reader may read before the exporting module has run, as above. (#8894) So
  *   does an `import()` that may answer such an object.
+ * - (#9014) A statement whose attributes no module has, or whose file one source requests under two types.
  */
 import { ts } from "../../ts-api.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
-import { isResolvedBinding, type ExportResolution, type ModuleExports } from "./module-export-resolution.js";
+import { requestedType } from "../../shared/requested-module.js";
+import {
+  checkedModule,
+  isResolvedBinding,
+  type ExportResolution,
+  type ModuleExports,
+} from "./module-export-resolution.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { type DynamicImports, isImportCall } from "./dynamic-imports.js";
 import { isInertDefaultExport } from "./inert-default-export.js";
@@ -144,6 +151,21 @@ export function unlinkedName(moduleExports: ModuleExports, node: ts.Node): strin
     : undefined;
 }
 
+/**
+ * (#9014) Why the attributes of `node`, an `import` or an `export … from`, cannot be served: none a module has, or a
+ * type its file has no module of, or not the one the checker binds its names to (`checkedModule`).
+ */
+function attributesRefusal({ input, moduleExports }: RefusalContext, node: ts.Node): string | undefined {
+  const specifier = ts.isImportDeclaration(node) || ts.isExportDeclaration(node) ? node.moduleSpecifier : undefined;
+  if (!specifier) return undefined;
+  const type = requestedType(specifier);
+  if (type === "other") return "an import attribute is not supported";
+  const checked = checkedModule(input.checker, specifier);
+  return checked && moduleExports.moduleOf(specifier) !== checked && input.sourceFiles.includes(checked)
+    ? `${specifier.getText()} is requested as ${type}, and the program holds or requests it under another type`
+    : undefined;
+}
+
 /** Refuse what the module comment lists, owned by the unit that holds the refused code (`refuse`). */
 export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrPlanningDiagnosticOwner): void {
   const input: RefusalContext = { ...plan, diagnostic };
@@ -228,6 +250,8 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
   const visit = (node: ts.Node): void => {
     const unlinked = unlinkedName(moduleExports, node);
     if (unlinked) refuse(input, node, unlinked);
+    const mistyped = attributesRefusal(input, node);
+    if (mistyped) refuse(input, node, mistyped);
     if (ts.isIdentifier(node)) visitIdentifier(node);
     else if (isImportCall(node))
       imports.sitesOf

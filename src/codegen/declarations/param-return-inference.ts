@@ -7,6 +7,7 @@
 import type { DtsSeedAtom } from "../../checker/dts-entrypoint-seeds.js";
 import { widenJsDefaultGuessSymbolSlot } from "../js-default-param-type-guess.js";
 import { isVoidType, unwrapPromiseType } from "../../checker/type-mapper.js";
+import { bodyUsesParameterAsNumber } from "../../checker/numeric-parameter-use.js";
 import { isSyntacticallyBooleanExpr } from "../../checker/oracle.js";
 import { fnctorCtorParamTypesFlagEnabled, numericReturnsFlagEnabled } from "../../derivation-flags.js";
 import { forEachChild, ts } from "../../ts-api.js";
@@ -185,7 +186,7 @@ function dtsSeedValTypeForArgIdentifier(ctx: CodegenContext, arg: ts.Identifier)
  *    (an exported/host-only entrypoint — body inference is the only signal)
  *    from "called, but with polymorphic/`any` args" (the function is invoked
  *    internally with runtime values whose type we cannot pin — body inference
- *    would be UNSOUND, see `inferParamTypeFromBody`). (#3471)
+ *    would be UNSOUND, see `bodyUsesParameterAsNumber`). (#3471)
  */
 export interface CallSiteParamInference {
   type: ValType | null;
@@ -370,6 +371,7 @@ function forwardedParamAbiType(ctx: CodegenContext, arg: ts.Identifier): ValType
   const owner = decl.parent;
   if (!ts.isFunctionDeclaration(owner) || !owner.name || !owner.body) return undefined;
   if (forwardedParamsInProgress.has(decl)) return undefined;
+  if (ts.getJSDocType(decl) !== undefined) return null; // (#8932) declared `any`: it can hold anything
   forwardedParamsInProgress.add(decl);
   try {
     return inferImplicitAnyParamType(ctx, owner.name.text, decl, owner.getSourceFile(), owner);
@@ -433,7 +435,7 @@ function isStandaloneCollectionNativeProtoArgument(ctx: CodegenContext, expressi
  * `type` is null if no call site found, types disagree, or the body writes the
  * parameter (the sites then describe only its incoming value); `sawCallSite` reports
  * whether the function is called internally at all (see #3471 and
- * {@link inferParamTypeFromBody}).
+ * {@link bodyUsesParameterAsNumber}).
  */
 export function inferParamTypeFromCallSites(
   ctx: CodegenContext,
@@ -880,220 +882,6 @@ function fnctorHasReconstructedObjectSite(ctx: CodegenContext, fnctorName: strin
 }
 
 /**
- * #1121: Fallback param-type inference from body usage. Used ONLY when
- * `inferParamTypeFromCallSites` finds **zero** call sites (e.g. an exported
- * entrypoint that is only called from JS host) — the caller gates this on
- * `!sawCallSite` (#3471). It must NOT run when the function is called
- * internally with `any`/polymorphic args: seeing a single numeric use of the
- * param (`1 / a`) here is NOT proof the param is always a number at runtime.
- * A polymorphic helper (e.g. test262's `isSameValue(a, b)`, which does
- * `1 / a` but is also called with strings/objects) would be narrowed to f64,
- * coercing every non-number arg to `NaN` at the call boundary — silently
- * corrupting comparisons like `a !== a`. So this fallback is sound only for
- * the truly-uncalled case where the body is the sole signal.
- *
- * Recognises three numeric-flow patterns:
- *  1. `param` passed as an argument to a function whose return is in
- *     `ctx.numericReturnTypes` (the recursive numeric kernels detected
- *     by inferNumericReturnTypes).
- *  2. `param` used as an operand of a numeric binary operator
- *     (+, -, *, /, %, **, |, &, ^, <<, >>, >>>, ToInt32 coercion).
- *  3. `param` used as a numeric loop bound / comparison operand
- *     (<, <=, >, >=).
- *
- * Returns null if none of those patterns are found, leaving the param
- * unchanged. This is intentionally conservative — the call-site path
- * is still preferred when it has information.
- */
-export function inferParamTypeFromBody(
-  ctx: CodegenContext,
-  decl: ts.FunctionLikeDeclaration,
-  paramIndex: number,
-): ValType | null {
-  if (!decl.body) return null;
-  const param = decl.parameters[paramIndex];
-  if (!param || !ts.isIdentifier(param.name)) return null;
-
-  const isReferenceTo = (expression: ts.Expression, parameter: ts.ParameterDeclaration): boolean =>
-    ts.isIdentifier(expression) && ctx.oracle.valueDeclarationOf(expression) === parameter;
-
-  const hasDirectNumericUse = (owner: ts.FunctionLikeDeclaration, parameterIndex: number): boolean => {
-    const parameter = owner.parameters[parameterIndex];
-    if (!owner.body || !parameter || !ts.isIdentifier(parameter.name)) return false;
-    let numeric = false;
-    const visitDirect = (node: ts.Node): void => {
-      if (numeric) return;
-      if (
-        node !== owner &&
-        (ts.isFunctionDeclaration(node) ||
-          ts.isFunctionExpression(node) ||
-          ts.isArrowFunction(node) ||
-          ts.isMethodDeclaration(node) ||
-          ts.isAccessor(node) ||
-          ts.isConstructorDeclaration(node))
-      ) {
-        return;
-      }
-      if (ts.isBinaryExpression(node)) {
-        const op = node.operatorToken.kind;
-        const numericOps = new Set<ts.SyntaxKind>([
-          ts.SyntaxKind.PlusToken,
-          ts.SyntaxKind.MinusToken,
-          ts.SyntaxKind.AsteriskToken,
-          ts.SyntaxKind.AsteriskAsteriskToken,
-          ts.SyntaxKind.SlashToken,
-          ts.SyntaxKind.PercentToken,
-          ts.SyntaxKind.AmpersandToken,
-          ts.SyntaxKind.BarToken,
-          ts.SyntaxKind.CaretToken,
-          ts.SyntaxKind.LessThanLessThanToken,
-          ts.SyntaxKind.GreaterThanGreaterThanToken,
-          ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken,
-          ts.SyntaxKind.LessThanToken,
-          ts.SyntaxKind.LessThanEqualsToken,
-          ts.SyntaxKind.GreaterThanToken,
-          ts.SyntaxKind.GreaterThanEqualsToken,
-        ]);
-        if (numericOps.has(op)) {
-          const left = isReferenceTo(node.left, parameter);
-          const right = isReferenceTo(node.right, parameter);
-          if (
-            (op !== ts.SyntaxKind.PlusToken && (left || right)) ||
-            (op === ts.SyntaxKind.PlusToken &&
-              ((left && !ts.isStringLiteral(node.right)) || (right && !ts.isStringLiteral(node.left))))
-          ) {
-            numeric = true;
-            return;
-          }
-        }
-      }
-      forEachChild(node, visitDirect);
-    };
-    forEachChild(owner.body, visitDirect);
-    return numeric;
-  };
-
-  let foundNumericUse = false;
-  let foundNullishSensitiveUse = false;
-  function visit(node: ts.Node) {
-    if (foundNumericUse && foundNullishSensitiveUse) return;
-    // Don't descend into nested functions — the param doesn't propagate there
-    // unless captured, and we don't track capture flow here.
-    if (
-      node !== decl &&
-      (ts.isFunctionDeclaration(node) ||
-        ts.isFunctionExpression(node) ||
-        ts.isArrowFunction(node) ||
-        ts.isMethodDeclaration(node) ||
-        ts.isAccessor(node) ||
-        ts.isConstructorDeclaration(node))
-    ) {
-      return;
-    }
-
-    // (1) Param forwarded into a proven numeric FORMAL of a known numeric
-    // function. A numeric RETURN alone says nothing about its inputs: UUID's
-    // `v7()` forwarded its byte buffer to `v7Bytes()`, whose return happened to
-    // be misclassified numeric, and the old rule narrowed that buffer to f64.
-    // Require the corresponding callee parameter itself to have a direct
-    // numeric use. This retains the `run(n) { return fib(n) }` fast path while
-    // refusing unrelated object/vector parameters.
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      const calleeName = node.expression.text;
-      if (ctx.numericReturnTypes?.has(calleeName)) {
-        const target = ctx.oracle.valueDeclarationOf(node.expression);
-        const callee = target && ts.isFunctionDeclaration(target) ? target : null;
-        for (let argumentIndex = 0; argumentIndex < node.arguments.length; argumentIndex++) {
-          const arg = node.arguments[argumentIndex]!;
-          if (isReferenceTo(arg, param) && callee && hasDirectNumericUse(callee, argumentIndex)) {
-            foundNumericUse = true;
-            return;
-          }
-        }
-      }
-    }
-
-    // (1b) `typeof x` — the same unrepresentable distinction as `??`, one
-    // operator over. An f64 slot cannot carry `undefined`: a call that omits
-    // the argument pads the slot with `0`, so `typeof size` answers `"number"`
-    // where the program requires `"undefined"`. Worse than a wrong answer, the
-    // `typeof` lowering takes an **externref**, so an f64-narrowed parameter
-    // emits an INVALID module — `call[0] expected type externref, found
-    // local.get of type f64`. Measured on webpack's `formatSize`:
-    //
-    //   function f(size) {
-    //     if (typeof size !== "number") return "unknown size";
-    //     if (size <= 0) return "0 bytes";   // ← the numeric use that narrowed
-    //     …
-    //   }
-    //
-    // The arrow-function spelling of the same body already stayed dynamic and
-    // answered correctly, so this only aligns the declaration form with it.
-    if (ts.isTypeOfExpression(node) && isReferenceTo(node.expression, param)) {
-      foundNullishSensitiveUse = true;
-    }
-
-    // (2) param used in a numeric binary expression
-    if (ts.isBinaryExpression(node)) {
-      const op = node.operatorToken.kind;
-      if (
-        (op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.QuestionQuestionEqualsToken) &&
-        isReferenceTo(node.left, param)
-      ) {
-        // f64 cannot preserve the distinction this operation observes:
-        // unboxing `undefined` yields NaN, but `undefined ?? fallback` must
-        // select the fallback while `NaN ?? fallback` must not. Keep this
-        // parameter dynamic even when later arithmetic proves that every
-        // present value is numeric.
-        foundNullishSensitiveUse = true;
-      }
-      const numericOps = new Set<ts.SyntaxKind>([
-        ts.SyntaxKind.PlusToken,
-        ts.SyntaxKind.MinusToken,
-        ts.SyntaxKind.AsteriskToken,
-        ts.SyntaxKind.AsteriskAsteriskToken,
-        ts.SyntaxKind.SlashToken,
-        ts.SyntaxKind.PercentToken,
-        ts.SyntaxKind.AmpersandToken,
-        ts.SyntaxKind.BarToken,
-        ts.SyntaxKind.CaretToken,
-        ts.SyntaxKind.LessThanLessThanToken,
-        ts.SyntaxKind.GreaterThanGreaterThanToken,
-        ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken,
-        ts.SyntaxKind.LessThanToken,
-        ts.SyntaxKind.LessThanEqualsToken,
-        ts.SyntaxKind.GreaterThanToken,
-        ts.SyntaxKind.GreaterThanEqualsToken,
-      ]);
-      if (numericOps.has(op)) {
-        const isParamId = (e: ts.Expression): boolean => isReferenceTo(e, param);
-        // Skip when the OTHER operand is a string literal — `+` could mean
-        // string concatenation. The TS checker will already have given us
-        // a string-typed param in that case, so this guard is defensive.
-        if (op === ts.SyntaxKind.PlusToken) {
-          if (
-            (isParamId(node.left) && !ts.isStringLiteral(node.right)) ||
-            (isParamId(node.right) && !ts.isStringLiteral(node.left))
-          ) {
-            foundNumericUse = true;
-            return;
-          }
-        } else {
-          if (isParamId(node.left) || isParamId(node.right)) {
-            foundNumericUse = true;
-            return;
-          }
-        }
-      }
-    }
-
-    forEachChild(node, visit);
-  }
-  forEachChild(decl.body, visit);
-  return foundNumericUse && !foundNullishSensitiveUse ? { kind: "f64" } : null;
-}
-
-/**
  * (#3471) Resolve a concrete wasm type for an implicit-`any` parameter, combining
  * both inference sources with the correct precedence and soundness gate:
  *  1. Call-site inference — if every conclusive call site agrees, use that type.
@@ -1161,7 +949,11 @@ export function inferImplicitAnyParamType(
   // contract about those unseen callers, so it outranks both the escape
   // heuristic and the body heuristic. Only the unseeded position falls through.
   if (callSites.escapesAsValue) return null;
-  return inferParamTypeFromBody(ctx, decl, paramIndex);
+  return bodyUsesParameterAsNumber(ctx.oracle, decl, paramIndex, {
+    isNumericFunction: (name) => ctx.numericReturnTypes?.has(name) === true,
+  })
+    ? { kind: "f64" }
+    : null;
 }
 
 /**
