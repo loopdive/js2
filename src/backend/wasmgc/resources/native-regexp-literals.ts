@@ -8,6 +8,7 @@ import {
   emitNativeRegExpCreation,
   regExpI32ArrayInstrs,
 } from "../../../runtime/wasmgc/values/regexp-carrier-layouts.js";
+import { madeOnceBody } from "../../../runtime/wasmgc/values/made-once-body.js";
 import { REGEXP_I32_ARRAY_CHUNK, type NativeRegExpLiteralProgram } from "../../../runtime/contracts/regexp-bytecode.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
@@ -17,28 +18,28 @@ import {
   requireNativeDeclaredReservation,
 } from "./native-resource-declarations.js";
 
-const PROGRAM_FIELDS = ["prog", "class_table"] as const;
-type ProgramField = (typeof PROGRAM_FIELDS)[number];
+/** (#8969) A constant expression holds one chunk of words, so a longer table is made by code, at its first read. */
+const isLong = (words: readonly number[]): boolean => words.length > REGEXP_I32_ARRAY_CHUNK;
 
-const wordsOf = (program: NativeRegExpLiteralProgram, field: ProgramField): readonly number[] =>
-  field === "prog" ? program.prog : program.classTable;
+/** The tables of `program` that have a slot. A short names table is written where the literal is created. */
+function slottedTables({ prog, classTable, captureNames }: NativeRegExpLiteralProgram) {
+  return [
+    ["prog", prog],
+    ["class_table", classTable],
+    ...(captureNames && isLong(captureNames) ? [["names", captureNames] as const] : []),
+  ] as const;
+}
 
-/** (#8969) A constant expression holds one chunk, so a longer array is made by code, at its first read. */
-const madeAtFirstRead = (values: readonly number[]): boolean => values.length > REGEXP_I32_ARRAY_CHUNK;
-
-/** The array of a program field, by its words (#8584): equal arrays share one slot. */
-const wordsGlobalKey = (key: string, values: readonly number[]) => `${key}:words:${values.join(",")}`;
-/** (#8969) The function that makes a {@link madeAtFirstRead} array once and answers it. */
-const wordsReaderKey = (key: string, values: readonly number[]) => `${wordsGlobalKey(key, values)}:reader`;
+/** The slot of a table, by its words (#8584): equal tables share one. */
+const slotKey = (key: string, words: readonly number[]) => `${key}:words:${words.join(",")}`;
+/** (#8969) The function that answers a long table's slot. */
+const readerKey = (slot: string) => `${slot}:reader`;
 
 /** (#8640) The constructor takes the number of a literal in this table, so its key says which literals, in order. */
 const matcherKey = (key: string, programs: readonly NativeRegExpLiteralProgram[]) =>
   `${key}:matcher:${JSON.stringify(programs.map(({ originalSource, source, flags }) => [originalSource ?? source, flags]))}`;
 
-/** The matcher's local for a names table of more than one chunk; its parameter is the selector. */
-const CAPTURE_NAMES_LOCAL = 1;
-
-/** One constructor for the whole table, and a slot for each distinct program array. */
+/** One constructor for the whole table, and a slot for each distinct table. */
 export function declareNativeRegExpLiteralResources(
   key: string,
   wordsKey: string,
@@ -63,26 +64,25 @@ export function declareNativeRegExpLiteralResources(
   ];
   const slots = new Set<string>();
   for (const [index, program] of programs.entries()) {
-    for (const field of PROGRAM_FIELDS) {
-      const values = wordsOf(program, field);
-      const slotKey = wordsGlobalKey(key, values);
-      if (slots.has(slotKey)) continue;
-      slots.add(slotKey);
-      const late = madeAtFirstRead(values);
+    for (const [table, words] of slottedTables(program)) {
+      const slot = slotKey(key, words);
+      if (slots.has(slot)) continue;
+      slots.add(slot);
+      const long = isLong(words);
       declarations.push({
-        key: slotKey,
-        role: ["regexp-literals", String(index), field],
+        key: slot,
+        role: ["regexp-literals", String(index), table],
         space: "global",
-        name: `__regexp_${field}_${index}`,
-        valueType: { kind: late ? "ref_null" : "ref", typeKey: wordsKey },
-        mutable: late,
+        name: `__regexp_${table}_${index}`,
+        valueType: { kind: long ? "ref_null" : "ref", typeKey: wordsKey },
+        mutable: long,
       });
-      if (late)
+      if (long)
         declarations.push({
-          key: wordsReaderKey(key, values),
-          role: ["regexp-literals", String(index), field, "reader"],
+          key: readerKey(slot),
+          role: ["regexp-literals", String(index), table, "reader"],
           space: "function",
-          name: `__regexp_read_${field}_${index}`,
+          name: `__regexp_read_${table}_${index}`,
           signature: { params: [], results: [{ kind: "ref", typeKey: wordsKey }] },
         });
     }
@@ -122,63 +122,44 @@ export function reserveNativeRegExpLiteralResources(
   );
   const carrier = requireNativeDeclaredReservation(records, key + ":carrier", "type");
   const matcher = requireNativeDeclaredReservation(records, matcherKey(key, selected), "function");
-  const slotOf = (values: readonly number[]) => ({
-    values,
-    global: requireNativeDeclaredReservation(records, wordsGlobalKey(key, values), "global"),
-    reader: madeAtFirstRead(values)
-      ? requireNativeDeclaredReservation(records, wordsReaderKey(key, values), "function")
-      : undefined,
-  });
-  const rows = selected.map((program) => ({
-    program,
-    prog: slotOf(program.prog),
-    class_table: slotOf(program.classTable),
-  }));
-  const slots = new Map(rows.flatMap((row) => PROGRAM_FIELDS.map((field) => [row[field].global, row[field]] as const)));
+  const slots = new Map(
+    selected.flatMap(slottedTables).map(([, table]) => {
+      const slot = slotKey(key, table);
+      const global = requireNativeDeclaredReservation(records, slot, "global");
+      const reader = isLong(table) ? requireNativeDeclaredReservation(records, readerKey(slot), "function") : undefined;
+      return [slot, { table, global, reader }] as const;
+    }),
+  );
 
-  function fillSlot({ values, global, reader }: ReturnType<typeof slotOf>): void {
-    if (!reader) {
-      tx.fillGlobal(global, regExpI32ArrayInstrs(words.typeIndex, values));
-      return;
+  const readTable = (table: readonly number[]): NeutralInstr => {
+    const { global, reader } = slots.get(slotKey(key, table))!;
+    return reader ? { op: "call", funcIdx: reader.handle } : { op: "global.get", index: tx.physicalIndex(global) };
+  };
+
+  function fillSlots(): void {
+    const local = { name: "words", type: { kind: "ref", typeIdx: words.typeIndex } } as const;
+    for (const { table, global, reader } of slots.values()) {
+      const make = regExpI32ArrayInstrs(words.typeIndex, table, () => 0);
+      tx.fillGlobal(global, reader ? [{ op: "object.null", type: words.typeIndex }] : make);
+      if (reader) tx.fillFunction(reader, madeOnceBody(tx.physicalIndex(global), [local], make));
     }
-    tx.fillGlobal(global, [{ op: "object.null", type: words.typeIndex }]);
-    const index = tx.physicalIndex(global);
-    tx.fillFunction(reader, {
-      locals: [{ name: "words", type: { kind: "ref_null", typeIdx: words.typeIndex } }],
-      body: [
-        { op: "global.get", index },
-        { op: "object.is_null" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [...regExpI32ArrayInstrs(words.typeIndex, values, () => 0), { op: "global.set", index }],
-          else: [],
-        },
-        { op: "global.get", index },
-        { op: "object.non_null" },
-      ],
-    });
   }
 
   function fill(emitSource: (source: string) => readonly NeutralInstr[]) {
-    for (const slot of slots.values()) fillSlot(slot);
+    fillSlots();
     const body: NeutralInstr[] = [];
-    for (const [index, row] of rows.entries()) {
+    for (const [index, program] of selected.entries()) {
+      const names = program.captureNames ?? [0];
       const arm: NeutralInstr[] = [];
-      emitNativeRegExpCreation(carrier.typeIndex, row.program, {
+      emitNativeRegExpCreation(carrier.typeIndex, program, {
         emit: (...instructions) => arm.push(...instructions),
-        words: (field) => {
-          const { global, reader } = row[field];
-          arm.push(
-            reader ? { op: "call", funcIdx: reader.handle } : { op: "global.get", index: tx.physicalIndex(global) },
-          );
-        },
+        words: (field) => arm.push(readTable(field === "prog" ? program.prog : program.classTable)),
         preparedFields: () => [
-          ...regExpI32ArrayInstrs(words.typeIndex, row.program.captureNames ?? [0], () => CAPTURE_NAMES_LOCAL),
-          ...emitSource(row.program.originalSource ?? row.program.source),
+          ...(isLong(names) ? [readTable(names)] : regExpI32ArrayInstrs(words.typeIndex, names)),
+          ...emitSource(program.originalSource ?? program.source),
         ],
         source: () => {
-          for (const instruction of emitSource(row.program.source)) arm.push(instruction);
+          for (const instruction of emitSource(program.source)) arm.push(instruction);
           return true;
         },
       });
@@ -191,11 +172,7 @@ export function reserveNativeRegExpLiteralResources(
       );
     }
     body.push({ op: "unreachable" });
-    const longNames = rows.some(({ program }) => madeAtFirstRead(program.captureNames ?? []));
-    tx.fillFunction(matcher, {
-      locals: longNames ? [{ name: "names", type: { kind: "ref_null", typeIdx: words.typeIndex } }] : [],
-      body,
-    });
+    tx.fillFunction(matcher, { locals: [], body });
   }
 
   return Object.freeze({

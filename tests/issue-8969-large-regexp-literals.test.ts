@@ -10,6 +10,8 @@ const agrees = (body: string) => agreesWithNode(body, true, runnerOptions(), fre
 
 /** he's table of entities: one alternative per name, about 9 words of program each. */
 const NAMES = Array.from({ length: 1500 }, (_, i) => `w${i}x`).join("|");
+/** A names table of exactly `words` words: the count, the group, the length and the name. */
+const named = (words: number) => `(?<${"n".repeat(words - 3)}>q)`;
 /** Every second code unit is a range of its own, two words of class table each. */
 const CLASS = Array.from({ length: 4200 }, (_, i) => `\\u${(0x100 + 2 * i).toString(16).padStart(4, "0")}`).join("");
 /** Three groups with names of 3001 code units. */
@@ -33,6 +35,12 @@ var out = [member("\\u0100"), member("\\u0101"), member("\\u21ce"), member("\\u2
       "long group names",
       `var groups = /^${GROUPS}y$/.exec("xxxy").groups;
 var out = Object.keys(groups).map(function (k) { return k.length + k[0] + groups[k]; }).join();`,
+    ],
+    [
+      "names tables of one chunk, of one word more, and of more words than a call has arguments",
+      `function first(s) { return Object.keys(/${named(8192)}/.exec(s).groups)[0].length; }
+function second(s) { return Object.keys(/${named(8193)}/.exec(s).groups)[0].length; }
+var out = [first("q"), second("q"), second("q"), Object.keys(/${named(130_000)}/.exec("q").groups)[0].length].join();`,
     ],
     [
       "Unicode properties, as marked writes them",
