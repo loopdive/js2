@@ -112,14 +112,14 @@ export const boundCodeStrictness =
   (
     codeStrictness: ProgramLane["codeStrictness"],
     bindsThis: boolean,
-    receiverFree: LiteralDynamicCodeSites["isolatedEvalOwners"],
+    receiverFree: (code: ts.Node) => boolean,
   ): CodeStrictness =>
   (code) => {
     const functionCodeStrict = codeStrictness?.(code);
     return bindsThis &&
       functionCodeStrict !== undefined &&
       isReceiverBindingFunction(code) &&
-      !receiverFree?.has(code) &&
+      !receiverFree(code) &&
       (readsAmbientThisGlobal(code) || usesSuperProperty(code))
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
@@ -135,6 +135,8 @@ export interface ProgramFactsInput {
   readonly functionObjects: boolean;
   /** The program reads one of its functions as a value. */
   readonly holdsFunctionValues: boolean;
+  /** The function takes no receiver, though its code may read `this`. */
+  readonly receiverFree: (code: ts.Node) => boolean;
   readonly topLevelThis: TopLevelThisPlan;
   readonly resolvesScriptVar: ((node: ts.Identifier) => boolean) | undefined;
   readonly lane: ProgramLane;
@@ -147,6 +149,7 @@ export function programFacts({
   absent,
   functionObjects,
   holdsFunctionValues,
+  receiverFree,
   topLevelThis,
   resolvesScriptVar,
   lane,
@@ -171,7 +174,7 @@ export function programFacts({
   } = receiverBindings(
     checker,
     sourceFiles,
-    boundCodeStrictness(lane.codeStrictness, functionObjects && functions, literalCode.isolatedEvalOwners),
+    boundCodeStrictness(lane.codeStrictness, functionObjects && functions, receiverFree),
     literalCode,
   );
   return {

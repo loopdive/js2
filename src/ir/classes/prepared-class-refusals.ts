@@ -33,6 +33,7 @@ import {
   isErasedField,
   isStaticElement,
 } from "../../shared/class-syntax.js";
+import { rejectsLiteralEvalText } from "../eval/literal-dynamic-code.js";
 import { refersToPrivateName } from "../../shared/private-names.js";
 import type { IrClassId } from "../identity.js";
 import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
@@ -251,16 +252,19 @@ function fieldRefusal(field: ts.PropertyDeclaration): string | undefined {
 const declaresResources = (node: ts.Node): boolean =>
   ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.Using) !== 0;
 
-/** What the code of an initializer (`where`) has no lowering for: a direct `eval`. */
+/** A direct `eval` that may run its text. (#8949) One whose text PerformEval rejects throws the SyntaxError anywhere. */
+const runsEvalText = (node: ts.Node): boolean => isDirectEvalCall(node) && !rejectsLiteralEvalText(node);
+
+/** What the code of an initializer (`where`) has no lowering for: {@link runsEvalText}. */
 function initializerRefusal(code: ts.Node, where: string): string | undefined {
-  return anyNode(code, isDirectEvalCall) ? `a direct \`eval\` call in ${where}` : undefined;
+  return anyNode(code, runsEvalText) ? `a direct \`eval\` call in ${where}` : undefined;
 }
 
 /**
  * (#7844) What a member unit's body lowering (`lowerFunctionAstToIr`) refuses, refused here first so the unit is never
  * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), an `arguments` use outside a
  * constructor's, an accessor's, an ordinary method's or a sync generator method's entry frame (`arguments-object.ts`),
- * and a direct `eval` (a program with a literal eval site is refused above, so any other has no eval provider).
+ * and a direct `eval` that may run its text ({@link runsEvalText}).
  */
 function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   const parameter = entryBindingRefusal(member.parameters, member.body!);
@@ -271,7 +275,7 @@ function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
     !materializesStableArguments(member, true)
   )
     return "an `arguments` use";
-  return holds(member, isDirectEvalCall) ? "a direct `eval` call" : undefined;
+  return holds(member, runsEvalText) ? "a direct `eval` call" : undefined;
 }
 
 /** Whether the member's code, nested functions and arrows included (a nested class's not), holds a node `test` accepts. */

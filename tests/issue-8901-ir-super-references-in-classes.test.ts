@@ -249,6 +249,56 @@ class Beside { m() { return [o.m(), o.a(), t(() => o.d()), o.k].join(); } }
 print(new Beside().m());`,
   ],
   [
+    "built-in methods of Object.prototype through a class's home, by name, computed, static and in a field",
+    `class K { constructor() { this.s = super.toString.call(1); } a() { return super.toString(); } b() { return super.hasOwnProperty("s"); } c() { return super.valueOf() === this; } static d() { return super.hasOwnProperty("d"); } e(k) { return super[k](); } f() { return (() => super.isPrototypeOf({}))(); } g() { return super.propertyIsEnumerable("s"); } h = super.toString(); }
+var k = new K(); print(k.s); print(k.a()); print(k.b()); print(k.c()); print(K.d()); print(k.e("toString")); print(k.f()); print(k.g()); print(k.h);`,
+  ],
+  [
+    "a store through super on a primitive this calls an inherited setter; without one, class code gets the TypeError",
+    `var log = [];
+class A {
+  get acc() { "use strict"; log.push("get " + typeof this); return 5; }
+  set acc(v) { log.push("set " + typeof this + v); }
+  get ro() { return 1; }
+}
+A.prototype.data = 1;
+class B extends A {
+  put(v) { super.acc = v; return "ok"; }
+  key(k, v) { super[k] = v; return "ok"; }
+  add() { return super.acc += 2; }
+  inc() { return super.acc++ + "," + --super.acc; }
+  or() { super.acc &&= 9; return "ok"; }
+  nul() { super.acc ??= 9; return "none"; }
+  destr() { [super.acc] = [3]; return "ok"; }
+  ro() { super.ro = 2; }
+  data() { super.data = 2; }
+  miss() { super.miss = 2; }
+}
+for (const v of [1, "s", true, 1n, Symbol("q")]) {
+  const c = (n, ...a) => t(() => B.prototype[n].call(v, ...a));
+  print([c("put", 1), c("key", "acc", 2), c("add"), c("inc"), c("or"), c("nul"), c("destr"), c("ro"), c("data"), c("miss")].join());
+}
+for (const v of [null, undefined]) print(["put", "add", "inc", "data", "miss"].map((n) => t(() => B.prototype[n].call(v, 1))).join());
+print(log.join("|"));`,
+  ],
+  [
+    "the same in object literals, from sloppy and strict methods to sloppy and strict setters",
+    `var log = [];
+var base = { get acc() { log.push("get " + typeof this); return 5; }, set acc(v) { log.push("set " + typeof this + v); },
+  get strict() { "use strict"; return typeof this; }, set strict(v) { "use strict"; log.push("strict " + typeof this + v); }, get ro() { return 1; }, data: 1 };
+Object.defineProperty(base, "fix", { value: 1, writable: false });
+var sloppy = { __proto__: base,
+  put(v) { super.acc = v; return "ok"; }, st(v) { super.strict = v; return "ok"; }, add() { return super.acc += 2; }, inc() { return super.acc++; },
+  own() { super.data = 2; return "ok"; }, miss() { super.miss = 2; return "ok"; }, ro() { super.ro = 2; return "ok"; }, fix() { super.fix = 2; return "ok"; }, self() { return typeof this; } };
+var strict = { __proto__: base,
+  put(v) { "use strict"; super.acc = v; return "ok"; }, st(v) { "use strict"; super.strict = v; return "ok"; }, add() { "use strict"; return super.acc += 2; }, inc() { "use strict"; return super.acc++; },
+  own() { "use strict"; super.data = 2; return "ok"; }, miss() { "use strict"; super.miss = 2; return "ok"; }, ro() { "use strict"; super.ro = 2; return "ok"; }, fix() { "use strict"; super.fix = 2; return "ok"; }, self() { "use strict"; return typeof this; } };
+for (const o of [sloppy, strict]) for (const v of [1, "s", true, 1n, Symbol("q"), {}]) {
+  print(["self", "put", "st", "add", "inc", "own", "miss", "ro", "fix"].map((n) => t(() => o[n].call(v, 1))).join());
+}
+print(log.join("|"));`,
+  ],
+  [
     "new.target beside super: none in a member called through super, the outermost class in an arrow's super(…)",
     `var seen = "unset";
 class A { constructor() { this.t = new.target; } get attr() { seen = new.target; return "attr"; } m() { return new.target; } }

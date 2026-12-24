@@ -69,7 +69,7 @@ Lists and IR runs of this lane (`measure-ir.sh`, standalone, interpreter for `ev
 
 | List | Before | After |
 |---|---|---|
-| gap, 48 files | 0 pass | 41 pass; 44 pass with main e21fcb2a59 merged |
+| gap, 48 files | 0 pass | 41 pass; 44 pass with main e21fcb2a59, and with d85e64513b, merged |
 | guard, 120 files | 120 pass (CI at cbb0964c) | 120 pass (27 timed out in the first run on the busy box; all of them passed when run again); every third one, 40, with main merged: 40 pass |
 
 What is left of the gap needs other work:
@@ -91,3 +91,9 @@ placement in `class-record.ts`. Its extra file, `new.target/value-via-super-prop
 **Bytes.** Before main was merged, 140 proving programs (rows 0–44, 300–329, 600–629, 770–804 of `prepared-byte-identity.mts`): no difference.
 
 **Not supported, refused by name:** a tagged template through `super`, a `for (super.x in o)` head (as any member there).
+
+**Checked after the review of #8947** (main d85e64513b merged), with a test for each:
+
+- `super.toString()` and the other methods of `Object.prototype` in a class: the realm keeps them for every home.
+- A store through `super` on a primitive `this` calls an inherited setter, in classes and literals, compound forms
+  included; without a setter it fails as OrdinarySet does: a TypeError in strict code, nothing in sloppy code.
