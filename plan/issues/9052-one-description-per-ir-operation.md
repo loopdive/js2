@@ -52,13 +52,17 @@ place, or it does not compile.
 - **Speed: no measurable change.** Thirteen programs, minimum of interleaved rounds, geometric mean new / base: 1.00 on
   WasmGC, 0.99 on linear memory. An earlier run said 0.98; more runs showed that this was noise (`nbody` has the same
   minimum on both, and medians that differ by up to 9 % from run to run).
-- **Size** after `wasm-opt`: 0.4 % smaller to 0.4 % larger (`richards`).
+- **Size** after `wasm-opt`: within 0.1 % (15 programs).
 - **test262 found one mistake.** The first sample (every 60th path, standalone IR path) lost
   `Array/prototype/Symbol.unscopables/array-find-from-last.js`. `js.object.intrinsic` had a row, so the unread `Symbol` in
   `Array.prototype[Symbol.unscopables]` was dropped, and the realm, which builds what the program names, left the
   property out. The two rows that name realm objects are gone, with the reason in the file and the program in the tests.
   Now 1,454 paths in two samples (the second without Temporal and Intl, which run out of memory here on main as well)
   give the same verdict as main.
+- **Kind tests stay at their use.** The rule of #9051 also covers the operations whose row says they only ask for a
+  kind or a brand (`asksKind`). With them merged, `bound-groups.ts` found no pair of writes (`issue-8102`).
+- **A new object goes straight to its use.** `record-construction.ts` knew only the form with a local in between and
+  stopped specializing constructors (`issue-8084`). It now takes the direct form, the only one that is left.
 - **What changes in the output.** An unused `Object.create(null)` or `{}` is no longer created. Test programs that relied
   on one staying now read it. The run-time abort no longer counts as pure, so a conditional that holds one is computed at
   its place, into a local: small programs grow by up to 0.7 % (review).

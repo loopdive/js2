@@ -8,6 +8,7 @@
  * realm, but the realm builds what the program names (`native-realm-requirements.ts`), also where nothing reads the
  * answer: without the `Symbol` in `Array.prototype[Symbol.unscopables]` that property is missing.
  */
+import { KIND_QUESTIONS } from "../core/intrinsics.js";
 import { calledIntrinsic } from "../core/node-questions.js";
 import type { IrInstr } from "../core/nodes.js";
 import { memoryOf, NO_MEMORY, type IrMemory } from "./memory-kinds.js";
@@ -20,18 +21,19 @@ export interface RuntimeOperation {
 
 /** It answers the same for the same operands whenever it is asked. */
 const CONSTANT: RuntimeOperation = { reads: NO_MEMORY, creates: false, throws: false };
+/** A question about the kind of a value, or its brand, which are given where the value is made. */
+const ASKS_KIND: RuntimeOperation = { ...CONSTANT };
 /** Its answer depends on what an object holds: its properties, its prototype, its internal slots. */
 const READS_OBJECT: RuntimeOperation = { ...CONSTANT, reads: memoryOf("object state") };
 const CREATES: RuntimeOperation = { ...CONSTANT, creates: true };
 
 export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
-  // The kind of a value, and its brand, are given where it is made.
-  "js.object.is-ordinary-carrier": CONSTANT,
-  "js.object.has-brand": CONSTANT,
-  "js.object.has-source-closure-layout": CONSTANT,
-  "js.object.is-constructor": CONSTANT,
-  "js.object.is-symbol": CONSTANT,
-  "js.object.is-proxy": CONSTANT,
+  "js.object.is-ordinary-carrier": ASKS_KIND,
+  "js.object.has-brand": ASKS_KIND,
+  "js.object.has-source-closure-layout": ASKS_KIND,
+  "js.object.is-constructor": ASKS_KIND,
+  "js.object.is-symbol": ASKS_KIND,
+  "js.object.is-proxy": ASKS_KIND,
   "js.object.same-value": CONSTANT,
   // Strings never change, and one that is still being filled (`string-buffer-put`) is not read before it is done.
   "js.object.string-char-code-at": CONSTANT,
@@ -60,4 +62,9 @@ export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
 
 export function runtimeOperation(instr: IrInstr): RuntimeOperation | undefined {
   return RUNTIME_OPERATIONS[calledIntrinsic(instr) ?? ""];
+}
+
+/** Whether it only asks for the kind of a value, or its brand. */
+export function asksKind(instr: IrInstr): boolean {
+  return runtimeOperation(instr) === ASKS_KIND || (instr.kind === "intrinsic" && KIND_QUESTIONS.has(instr.id));
 }

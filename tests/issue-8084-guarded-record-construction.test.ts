@@ -109,19 +109,14 @@ function checkProof(
       probe((_body, ops, i) => {
         const { at, branch } = allocation(ops);
         const use = ops[operand === "callee" ? at + 3 : i - 1];
-        const nested = branch.else?.find((op) => op.op === "if");
-        const arm = nested?.else;
-        const call = arm?.[1];
-        if (
-          use?.op !== "local.get" ||
-          call?.op !== "call" ||
-          call.funcIdx !== sites.factory ||
-          arm?.[2]?.op !== "local.set" ||
-          arm[3]?.op !== "local.get"
-        )
+        const other = branch.else ?? [];
+        const nested = other.findIndex((op) => op.op === "if");
+        const save = other[nested + 1];
+        const load = other[nested + 2];
+        if (use?.op !== "local.get" || nested < 0 || save?.op !== "local.set" || load?.op !== "local.get")
           throw new Error("Missing ordinary allocation or constructor operand");
-        arm[2].index = use.index;
-        arm[3].index = use.index;
+        save.index = use.index;
+        load.index = use.index;
       }),
     ).toBe(false);
   }

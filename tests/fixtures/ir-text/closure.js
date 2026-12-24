@@ -10,7 +10,9 @@ function counter() { //| func @counter() -> externref {
                      //|   %7: i32 = const i32 0
                      //|   %8: bool = const bool false
                      //|   call @js.object.init-function (%4, %6, %0, %7, %8)
-                     //|   return %4
+                     //|   %9: callable()->externref = coerce.to_externref %2
+                     //|   %10: externref = coerce.to_externref %9
+                     //|   return %10
                      //| }
                      //| func @counter__closure_0(%0: closure()->externref __self) -> externref {
                      //|   %1: boxed<f64> = closure.cap %0 index=0
@@ -34,9 +36,11 @@ counter()();         //| func @<module-init>() {
                      //|   %7: i32 = const i32 0
                      //|   %8: bool = const bool false
                      //|   call @js.object.init-function (%4, %6, %0, %7, %8)
-                     //|   %9: externref = intrinsic js.value.undefined ()
+                     //|   %9: callable()->externref = coerce.to_externref %2
                      //|   %10: externref = coerce.to_externref %9
-                     //|   %11: externref = coerce.to_externref %4
-                     //|   %12: externref = call @js.closure.call:0 (%10, %11)
+                     //|   %11: externref = intrinsic js.value.undefined ()
+                     //|   %12: externref = coerce.to_externref %11
+                     //|   %13: externref = coerce.to_externref %10
+                     //|   %14: externref = call @js.closure.call:0 (%12, %13)
                      //|   return
                      //| }
