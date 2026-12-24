@@ -19,6 +19,7 @@ import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js"
 import { codePointAt, stringAt } from "./dynamic-string-code-point.js";
 import { stringConcat } from "./dynamic-string-concat.js";
 import { createHtml } from "./dynamic-string-html.js";
+import { normalize } from "./dynamic-string-normalize.js";
 import { pad } from "./dynamic-string-pad.js";
 import { repeat } from "./dynamic-string-repeat.js";
 import { replace, replaceAll } from "./dynamic-string-replace.js";
@@ -141,6 +142,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   // (#9144) §22.1.3.10, §22.1.3.31 (`dynamic-string-well-formed.ts`).
   isWellFormed: { algorithm: isWellFormed },
   toWellFormed: { algorithm: toWellFormed, answer: "string" },
+  // (#9164) §22.1.3.15 (`dynamic-string-normalize.ts`).
+  normalize: { algorithm: normalize },
   // (#8411) §22.1.3.14 (`regexp-match-all.ts`).
   matchAll: { algorithm: stringMatchAll },
   // (#8429) §22.1.3.20 (`dynamic-string-replace.ts`).

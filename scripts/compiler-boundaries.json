@@ -23035,6 +23035,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-string-normalize.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-string-pad.ts",
       "state": "clean",
       "layer": "ir-program"
