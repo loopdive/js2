@@ -65,16 +65,20 @@ export function prepareIrProgramAbiEntries(
     nextOrder.set(sourceId, declarationOrder + 1);
     return { sourceOrder, declarationOrder };
   };
+  const sourceIds = new Map(
+    [...input.derivedUnits, ...input.inventory.allUnits].map((unit): [IrUnitId, IrSourceId] => [
+      unit.id,
+      unit.sourceId,
+    ]),
+  );
   const sourceOf = (unitId: IrUnitId): IrSourceId => {
-    const record =
-      input.inventory.allUnits.find((unit) => unit.id === unitId) ??
-      input.derivedUnits.find((unit) => unit.id === unitId);
-    if (!record)
+    const sourceId = sourceIds.get(unitId);
+    if (!sourceId)
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",
         `ABI body ${unitId} has no declared provenance`,
       );
-    return record.sourceId;
+    return sourceId;
   };
   for (const fn of input.ir.functions) {
     const ref = irUnitFuncRef(fn);

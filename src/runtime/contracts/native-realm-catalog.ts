@@ -103,11 +103,9 @@ import {
   BUFFER_ACCESSORS,
   BUFFER_CONSTRUCTORS,
   BUFFER_GETTER_IDS,
-  BUFFER_RESIZE_ID,
-  BUFFER_RESIZE_METHOD,
+  BUFFER_RESIZE_METHODS,
   BUFFER_TRANSFER_IDS,
   BUFFER_TRANSFER_METHODS,
-  BUFFER_UNMODELLED,
   NAMED_BUFFER_ACCESSORS,
   NAMED_BUFFER_GETTER_IDS,
   DATA_VIEW_METHODS,
@@ -363,6 +361,8 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
 export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
 export const REGEXP_TEST_METHOD = "test";
+/** (#8847) §22.2.5.1, the one method of %RegExp% itself. */
+export const REGEXP_ESCAPE_METHOD = "escape";
 export const REGEXP_EXEC_METHOD = "exec";
 /** (#8423) Annex B.2.4.1. */
 export const REGEXP_COMPILE_METHOD = "compile";
@@ -532,13 +532,14 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   Symbol: SYMBOL_STATICS,
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
+  RegExp: [REGEXP_ESCAPE_METHOD],
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, REGEXP_COMPILE_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
   ...Object.fromEntries(
     WEAK_HOLDERS.map(({ name, methods }) => [`${name}.prototype`, methods.map(([method]) => method)]),
   ),
-  "ArrayBuffer.prototype": ["slice", ...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHOD],
-  "SharedArrayBuffer.prototype": ["slice"],
+  "ArrayBuffer.prototype": ["slice", ...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHODS.ArrayBuffer],
+  "SharedArrayBuffer.prototype": ["slice", BUFFER_RESIZE_METHODS.SharedArrayBuffer],
   "DataView.prototype": DATA_VIEW_METHODS,
   ArrayBuffer: [ARRAY_BUFFER_IS_VIEW],
   TypedArray: TYPED_ARRAY_STATICS,
@@ -599,6 +600,8 @@ export const ASYNC_GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) =>
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
 export const REGEXP_COMPILE_ID = realmMethodId("RegExp.prototype", REGEXP_COMPILE_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
+export const REGEXP_ESCAPE_ID = realmMethodId("RegExp", REGEXP_ESCAPE_METHOD);
+const regexpStatics: readonly Method[] = [[REGEXP_ESCAPE_METHOD, 1, ["EncodeForRegExpEscape"]]];
 const regexpMethods: readonly Method[] = [
   [REGEXP_EXEC_METHOD, 1, ["ToString", "RegExpBuiltinExec"]],
   [REGEXP_TEST_METHOD, 1, ["ToString", "RegExpExec"]],
@@ -1498,7 +1501,12 @@ function symbolRows(): NativeRealmIntrinsic[] {
 /** RegExp identities used by native pattern allocation and ordinary method lookup. */
 function regexpRows(): NativeRealmIntrinsic[] {
   // (#8150) §22.2.5 and the legacy statics: the row lists every own property of %RegExp%, so the realm models it whole.
-  const { identityOnly: _whole, ...ctor } = familyConstructor("RegExp", 2, ["RegExpAlloc", "RegExpInitialize"]);
+  const { identityOnly: _whole, ...ctor } = familyConstructor(
+    "RegExp",
+    2,
+    ["RegExpAlloc", "RegExpInitialize"],
+    regexpStatics,
+  );
   const legacy = REGEXP_LEGACY_STATICS.map(([name, settable]) =>
     accessor(name, regexpLegacyId("get", name), settable ? regexpLegacyId("set", name) : undefined),
   );
@@ -1532,6 +1540,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
       // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
       guarded: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
+    ...members("RegExp", regexpStatics),
     ...members("RegExp.prototype", methods),
     ...REGEXP_SYMBOL_METHODS.map((m) =>
       callable(m.id, `[${m.key}]`, m.length, `RegExp.prototype [ @@${m.name} ]`, m.operations),
@@ -1829,7 +1838,7 @@ function bufferRows(
     {
       ...familyPrototype(owner, {}, prototype),
       identityOnly: keys,
-      initialStringKeys: [...keys, ...BUFFER_UNMODELLED[owner]],
+      initialStringKeys: keys,
     },
     ...[...BUFFER_ACCESSORS[owner], ...NAMED_BUFFER_ACCESSORS[owner]].map((accessorName) =>
       accessorFunction(
@@ -1847,8 +1856,11 @@ function bufferRows(
 }
 /** §25.1.6.6, §25.2.5.6: `slice`, of either buffer that owns its bytes. */
 const BUFFER_SLICE: readonly Method[] = [["slice", 2, ["SpeciesConstructor", "ToNumber"]]];
-/** (#8692) §25.1.6.5. */
-const BUFFER_RESIZE: Method = [BUFFER_RESIZE_METHOD, 1, ["ToIndex", "HostResizeArrayBuffer"]];
+/** (#8692) §25.1.6.5, (#8929) §25.2.5.3. */
+const BUFFER_RESIZES = {
+  ArrayBuffer: [BUFFER_RESIZE_METHODS.ArrayBuffer, 1, ["ToIndex", "HostResizeArrayBuffer"]],
+  SharedArrayBuffer: [BUFFER_RESIZE_METHODS.SharedArrayBuffer, 1, ["ToIndex", "HostGrowSharedArrayBuffer"]],
+} as const satisfies Record<string, Method>;
 /** (#8571) §25.1.6.7-8: ArrayBufferCopyAndDetach, whose length argument is optional. */
 const BUFFER_TRANSFERS: readonly Method[] = BUFFER_TRANSFER_METHODS.map((name) => [
   name,
@@ -1911,7 +1923,10 @@ const typedArrayRows = (): NativeRealmIntrinsic[] => [
 ];
 /** (#8365) §25.2.3-5: SharedArrayBuffer (its @@species: `withSymbolKeys`) and its prototype. */
 const sharedBufferRows = () =>
-  bufferRows("SharedArrayBuffer", { length: 1, requires: ["ToIndex", "AllocateSharedArrayBuffer"] }, BUFFER_SLICE);
+  bufferRows("SharedArrayBuffer", { length: 1, requires: ["ToIndex", "AllocateSharedArrayBuffer"] }, [
+    ...BUFFER_SLICE,
+    BUFFER_RESIZES.SharedArrayBuffer,
+  ]);
 function catalog(): readonly NativeRealmIntrinsic[] {
   const rows = withSymbolKeys([
     {
@@ -2028,7 +2043,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...bufferRows(
       "ArrayBuffer",
       { length: 1, requires: ["ToIndex", "AllocateArrayBuffer"], statics: ARRAY_BUFFER_STATICS },
-      [...BUFFER_SLICE, ...BUFFER_TRANSFERS, BUFFER_RESIZE],
+      [...BUFFER_SLICE, ...BUFFER_TRANSFERS, BUFFER_RESIZES.ArrayBuffer],
     ),
     ...bufferRows(
       "DataView",
@@ -2185,7 +2200,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8571) Beside their family.
   ...BUFFER_TRANSFER_IDS,
   ...NAMED_BUFFER_GETTER_IDS,
-  BUFFER_RESIZE_ID,
+  realmMethodId("ArrayBuffer.prototype", BUFFER_RESIZE_METHODS.ArrayBuffer),
   ...REGEXP_SYMBOL_METHODS.map(({ id }) => id),
   // (#8353) Appended, so no earlier selector moves.
   realmMethodId("Error", ERROR_IS_ERROR),
@@ -2211,6 +2226,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...lazyIteratorIds("wrapper"),
   // (#8927) Appended alike.
   ERROR_CAPTURE_STACK_TRACE_ID,
+  // (#8847) Appended alike.
+  REGEXP_ESCAPE_ID,
 ]);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
