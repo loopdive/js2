@@ -5,10 +5,11 @@
  * the result: a proxy's traps are the program's to call. The realm answers that walk a parse record of the text
  * (`JSON_RECORD`), which knows the source text of each primitive the reviver has not replaced.
  */
+import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { JSON_RECORD, JSON_RESULT } from "../../shared/contracts/json-parse-record.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall, Call } from "./builtin-method-algorithms.js";
-import { createDataProperty, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { lengthOfArrayLike } from "./dynamic-array-like.js";
 import { isArrayValue } from "./dynamic-array-species.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import { indexKey } from "./dynamic-index-operations.js";
@@ -27,7 +28,7 @@ import {
 } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { objectKinds } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, booleanConst, carried, nullConst, numberConst, statementIf } from "./dynamic-value-types.js";
 import { forEachKey } from "./own-key-loop.js";
 import { withProxies } from "./proxy-dispatch.js";
 import { sharedCall } from "./shared-function-family.js";
@@ -35,7 +36,7 @@ import { stringObjectOwnsIndex } from "./string-own-properties.js";
 import { JSON_REVIVE_HELPER } from "./to-primitive-variants.js";
 import { defineTypedArrayElement, whereTypedArrayElement } from "./typed-array-element-keys.js";
 
-const noRecord: Arm = (r) => [{ kind: "const", value: { kind: "null", ty: CARRIER }, result: r, resultType: CARRIER }];
+const noRecord: Arm = (r) => [nullConst(r)];
 
 const recordField = (
   b: ObjectStaticBuilders,
@@ -85,49 +86,26 @@ function storeRevived(
     b.kinds.learn(attributes, ["object"]);
     return (r) => [...newDataProperty(b, instr, value, attributes), ...define(attributes)(r)];
   };
-  const refuse: Arm = (r) => [booleanConst(false, r)];
-  // The realm's define of an ordinary object runs no program code, so all it can throw is its refusal. It does not know
-  // the characters of a String object, which refuse too.
+  // The realm's defines run no program code, so all one can throw is its refusal.
+  const defined =
+    (contract: "js.object.define-data" | "js.object.function-define-data", target: IrValueId): Arm =>
+    (r) => {
+      const word = b.fresh();
+      const define = [numberConst(FULL_DATA_DESCRIPTOR, word), realmCall(contract, [target, key, value, word])];
+      return [attempt(b, "refused define", define, () => []), booleanConst(true, r)];
+    };
+  // The define of an ordinary object does not know the characters of a String object, which refuse too.
   const onObject = (target: IrValueId): Arm => {
-    const define: Arm = (r) => [
-      attempt(b, "refused define", createDataProperty(b, target, key, value), () => []),
-      booleanConst(true, r),
-    ];
+    const define = defined("js.object.define-data", target);
     if (!b.program.objects.mayHoldStringObjects) return define;
     return (r) => {
       const character = b.fresh();
       return [
         ...stringObjectOwnsIndex(b, instr, target, key, character),
-        b.branch(character, refuse, define, r, BOOLEAN),
+        b.branch(character, (s) => [booleanConst(false, s)], define, r, BOOLEAN),
       ];
     };
   };
-  // The realm has no such define of a function: its [[Set]], below an object that holds nothing, is one but for a
-  // configurable property that is an accessor or read-only.
-  const onFunction =
-    (target: IrValueId): Arm =>
-    (r) => {
-      const [nothing, set] = [b.fresh(), b.fresh()];
-      const refused: Arm = (s) => {
-        const configurable = b.fresh();
-        return [
-          realmCall("js.object.delete", [target, key], configurable),
-          b.branch(
-            configurable,
-            (t) =>
-              b.abortAs(instr, "JSON.parse's reviver over an accessor or read-only property of a function", t, BOOLEAN),
-            refuse,
-            s,
-            BOOLEAN,
-          ),
-        ];
-      };
-      return [
-        realmCall("js.object.create-null", [], nothing),
-        realmCall("js.object.set", [nothing, key, value, target], set),
-        b.branch(set, (s) => [booleanConst(true, s)], refused, r, BOOLEAN),
-      ];
-    };
   const onOrdinary = (target: IrValueId): Arm => {
     const element = () => described((attributes) => defineTypedArrayElement(target, key, attributes));
     const named: Arm = (r) =>
@@ -135,7 +113,7 @@ function storeRevived(
         instr,
         target,
         (kind) => kind === "function",
-        onFunction(target),
+        defined("js.object.function-define-data", target),
         () => onObject(target),
         r,
         BOOLEAN,

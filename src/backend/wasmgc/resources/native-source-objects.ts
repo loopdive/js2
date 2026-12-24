@@ -538,7 +538,6 @@ const stringTrimRow = (narrow: typeof trimStringBounds): Row => ({
   body: ({ kernel, flatten }, tx) =>
     buildStringTrimDefinition(stringLayout(tx, kernel), flatten.flatten.handle, narrow),
 });
-/** (#8572) A URI function's row: Encode or Decode (`build`) of param 0, `component` or not. */
 /** An adapter that calls its one helper, the entry of a pack bound at reservation, then runs `after`. */
 const packEntryRow = (signature: Signature, after: readonly NeutralInstr[] = []): Row => ({
   signature,
@@ -551,6 +550,7 @@ const packEntryRow = (signature: Signature, after: readonly NeutralInstr[] = [])
     ],
   }),
 });
+/** (#8572) A URI function's row: Encode or Decode (`build`) of param 0, `component` or not. */
 const uriRow = (build: typeof buildUriEncodeDefinition, component: boolean): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
   literals: [URI_MALFORMED],
@@ -1458,7 +1458,7 @@ const ownedHelpers = ({
   toPropertyDescriptor,
 }: Owner): readonly FunctionReservation[] => [
   ...helpers.values(),
-  ...(json ? [...Object.values(json.f)] : []),
+  ...(json ? Object.values(json.f) : []),
   ...(casing?.functions ?? []),
   ...(random ? [random.next] : []),
   ...(toPropertyDescriptor ? [toPropertyDescriptor] : []),

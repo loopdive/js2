@@ -37,3 +37,18 @@ was a hand-written Wasm body of the realm, which cannot call a proxy's traps: it
 
 Acceptance criteria: the nine files pass and none is lost; one implementation of the walk; no program without a reviver
 gets slower or notably larger; modules without JSON.parse stay byte-identical.
+
+A property of a function in the result is defined through `js.object.function-define-data`, `define-data` on the
+function's bag: `Object.defineProperty`'s realm half takes a function as well, but it makes the realm hold more built-ins
+(+32 KB, 15 % slower).
+
+## Result
+
+- 166 test262 files that name JSON.parse, JSON.stringify or a reviver, against CI's IR run on main 570228524: 12 more
+  pass (nine from this change, three from other work on main since), none lost.
+- `tests/issue-9137-json-reviver-proxy.test.ts` compares ten walks with Node.
+- 805 programs of `scripts/prepared-byte-identity.mts`: byte-identical to main 29992042c.
+- A small program with a reviver grows by 0.8 KB (77,730 to 78,532 bytes) and runs in 650 ms instead of 690 ms.
+
+Not covered, as before: a built-in as the reviver (`JSON.parse("[1]", parseInt)`), a walk over the global object, and a
+cyclic result, which overflows the stack without a RangeError.

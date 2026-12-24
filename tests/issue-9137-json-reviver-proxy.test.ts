@@ -49,6 +49,15 @@ describe("#9137 a reviver's walk", () => {
       `${replacing(`Object.assign(new String("ab"), { q: 1 })`, "7")} var out = value + value[0] + value.q;
        ${replacing(`Object.assign(function () {}, { x: 1, y: 2 })`, `k === "x" ? undefined : 7`)} out += ("x" in value) + value.y;`,
     ],
+    [
+      "a function whose properties are redefined, or cannot be",
+      `var f = function () {}, out = ""; f.x = 1; f.y = 2; f.z = 3;
+       Object.defineProperty(f, "a", { get() { return 3; }, enumerable: true, configurable: true });
+       Object.defineProperty(f, "r", { value: 3, enumerable: true, configurable: true });
+       JSON.parse("[0,0]", function (k, v) { if (k === "0" && v === 0) this[1] = f; if (v === f) return v;
+         if (k === "x") { Object.defineProperty(f, "y", { enumerable: false }); delete f.z; Object.preventExtensions(f); } return 7; });
+       ["a", "r", "x", "y", "z"].forEach(function (k) { out += k + JSON.stringify(Object.getOwnPropertyDescriptor(f, k)); });`,
+    ],
     ["the elements of a TypedArray", `${replacing("new Uint8Array([4, 2])", "v + 1")} var out = value.join();`],
     [
       "the source text of what is still the parsed value",

@@ -533,6 +533,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.parse-int": declaration("js.object.parse-int", [EXTERNAL, FLAGS], [FLAGS]),
   // (#7771) JSON.parse of a string without a reviver, or (#9137) the parse record of it (`JSON_RESULT`).
   "js.object.json-parse": declaration("js.object.json-parse", [EXTERNAL, I32], [EXTERNAL]),
+  // (#9137) `define-data` of a property of a function.
+  "js.object.function-define-data": declaration(
+    "js.object.function-define-data",
+    [EXTERNAL, EXTERNAL, EXTERNAL, FLAGS],
+    [],
+  ),
   // (#9137) A field of a parse record (`JSON_RECORD`).
   "js.object.json-record": declaration("js.object.json-record", [EXTERNAL, I32], [EXTERNAL]),
   // (#8363) QuoteJSONString (§25.5.2.3) of a native string.
