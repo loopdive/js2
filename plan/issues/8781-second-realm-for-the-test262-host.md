@@ -312,3 +312,38 @@ built-in the realm cannot call", 4 other. Per-file verdicts: `plan/log/8781-seco
 Open: slice 2 (GetFunctionRealm, `new other.Function()`), slice 3 (`other.eval`), composed names off another realm.
 
 Tests: `tests/issue-8781-second-realm.test.ts`.
+
+## Second review round (2026-12-24)
+
+Verdict FIX-FIRST. Findings and what changed:
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 | blocker: the copy's global object listed realm 0's Script `var`s (`Object.keys`, `for-in`, `Object.assign`, `getOwnPropertyNames`, descriptor, define) | Fixed at the cause. The global object's key table is one of the realm's globals, so each copy got a copy of the program's table, and the copy's initializer stored the Script's declared keys as properties. A copy now gets the realm's table without the Scripts' declarations (`nativeRealmCopyGlobalKeys`, `native-builtin-functions.ts`; `RealmCopySlots.globalKeys`). Tracing it found a second wrong answer of the same kind: the rows that refuse a partial receiver (the own-key lists and the integrity rows) compared the receiver with their own realm's held objects only, so `Object.getOwnPropertyNames(other.Array.prototype)` answered 6 names (node: 40). Each realm's version of those rows now refuses every other realm's receivers too (`nativePartialReceiverRefusals`, one table `PARTIAL_RECEIVER_ROWS` for both the bodies and the pass; `refuseEveryRealm`), including the realm root and `Function.prototype`, which the front end refuses by identity only for its own realm (`PARTIAL_PROTOTYPES`). Such a receiver without a row of its own stops in `realm-copies:partial-receiver-of-another-realm`. |
+| 2 | major: p3 compiles in 139.5 s / 2.56 GB | Not reproduced in a clean process: the probe runner runs the source in node inside the compiler's process first, and p3 writes `Array.prototype.q`, which turns off the settled verdicts. Same tree, same bytes (sha256 `86a346…`): 131.7 s / 2.48 GB with the in-process node run, 11.8 s / 1.06 GB without (peak RSS of the process tree). `--cpu-prof` of the clean run: 10.0 s in `compile`, of which 4.1 s `materializePhysicalProgram`, 2.8 s `prepareWholeIrProgram`, 1.0 s `finalizePipelineModule` (the copy pass included); no phase stands out. After this round: 12.0 s, 1.00 GB, 1,154,243 bytes. |
+| 3 | minor: a missed name's stop does not say which key | The key is a run-time value (`other[TA.name]`), which a trap cannot carry without becoming an answer. Each copy now has its own unmodelled rows' stops, so the innermost frame names the realm: `native-realm:builtins:unmodelled:%GlobalObject%:realm-1`. The census now tells those stops from realm 0's. The doc in `global-names-by-key.ts` says what the stop names. |
+| 4 | minor: two near-identical walks in `global-names-by-key.ts` | One walk fills both sets (`globalNamesByKey` answers `byKey` and `otherRealm`). |
+| 5 | minor: stale `makesRealms` doc | Rewritten: points at `globalNamesByKey`'s `otherRealm` and `methodValueSurvey`. |
+| 6 | minor: other realms' names go into `stored`, not `escaped`/`live` | Why-comment at the use (`builtin-global-binding.ts`): no bare name reads them, and every member write of the program's own global object stops. Probed: `globalThis.Map = 1` and `this.Set = 2` in a program that reads `other.Map` stop. |
+| 7 | minor: no test for a missed name, none for finding 1 | Tests: `Object.keys`/`for-in` of the copy's global object, and nine stops (own names, descriptor, define, assign of the copy's global object; own names of the copy's `Array.prototype` and `Object.prototype`; realm 1's own names of realm 0's root; `other['Ma' + 'p']`; `with (other)`). |
+| 8 | nit: `record.new`'s `sourceClosure.target` is not renamed | Comment at `calleeOf`: it is metadata no body calls (`guarded-prototype-methods.ts` reads its `method`). |
+| 9 | process: 13 commits behind main | Merged main f04c42c8a5. |
+
+Measured 2026-12-24 on this box, base main f04c42c8a5 (a fresh `git archive`), `prepared-census.mts --harness real --jobs 1`:
+
+| What | Main | Branch |
+|---|---|---|
+| 188 createRealm files | 0 pass | **46 pass**, 0 lost (the same 46 as before this round) |
+| ES5 sample files naming `$262` or `global` (230 of `s5.txt`) | 184 | 184 (0 lost, 0 won) |
+| 805 proving programs (`prepared-byte-identity.mts`) | | same bytes |
+
+The 142 others: 64 `new` with a function `prototype` (slice 2), 37 `unmodelled:%GlobalObject%:realm-1`, 25 `unmodelled:%Proxy%:realm-1`, 9 JavaScript exceptions, 3 "call through a value of a built-in the realm cannot call", 4 other.
+
+Size and compile time of a program that makes a realm (bytes, unoptimized; a fresh `tsx` process, start-up included):
+
+| File | Main | Branch |
+|---|---|---|
+| RegExp/prototype/global/cross-realm.js | 159,282 (6.9 s) | 638,604 (10.2 s) |
+| Symbol/for/cross-realm.js | 164,403 (7.0 s) | 496,714 (9.9 s) |
+| harness/assert-throws-same-realm.js | 146,327 (6.7 s) | 431,011 (9.4 s) |
+| Array/prototype/map/create-proto-from-ctor-realm-non-array.js | 241,087 (7.5 s) | 725,122 (11.8 s) |
