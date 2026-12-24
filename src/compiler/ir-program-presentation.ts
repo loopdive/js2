@@ -516,12 +516,15 @@ function checkAbiExports(
   const dynamic = (type: IrType | undefined) => native && type?.kind === "val" && type.val.kind === "externref";
   const carried = (type: IrType) => (type.kind === "val" && numeric(type.val)) || dynamic(type);
   const inCall = (type: IrType) => type.kind === "string" || carried(type);
+  const closureBodies = new Set<IrUnitId | undefined>(
+    native ? program.ir.functions.filter((fn) => fn.closureSubtype).map((fn) => fn.unitId) : [],
+  );
   for (const entry of program.abi.entries) {
     const { plan, contract } = entry;
     if (contract.kind === "callable") {
       const unitId =
         plan.intent.kind === "callable" && plan.intent.origin === "source" ? plan.intent.unitId : undefined;
-      if (contract.promise || !callableCarried(program, contract, inCall, native ? unitId : undefined))
+      if (contract.promise || !callableCarried(program, contract, inCall, closureBodies.has(unitId)))
         gap(
           "abi.callable",
           "non-numeric-contract",

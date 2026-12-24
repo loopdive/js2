@@ -568,7 +568,8 @@ function nativeStringSetup(
   const bindings: NativeStringValueAbiBinding[] = [];
   let formatterScratch: Extract<IrType, { kind: "support-ref" }> | undefined;
   const owners = new Map<string, IrBindingId>(),
-    keys = new Map<IrBindingId, string>();
+    keys = new Map<IrBindingId, string>(),
+    added = new Map<string, Set<string>>();
   const add = (binding: NativeStringValueAbiBinding) => {
     const owner = owners.get(binding.resourceKey),
       key = keys.get(binding.entry.id);
@@ -576,14 +577,10 @@ function nativeStringSetup(
       nativeInvalid("two independent required roots cannot own one token, or one root two tokens");
     owners.set(binding.resourceKey, binding.entry.id);
     keys.set(binding.entry.id, binding.resourceKey);
-    if (
-      !bindings.some(
-        (row) =>
-          row.resourceKey === binding.resourceKey &&
-          nativeReferenceKey(row.reference) === nativeReferenceKey(binding.reference),
-      )
-    )
-      bindings.push(binding);
+    const references = added.get(binding.resourceKey) ?? new Set();
+    const reference = nativeReferenceKey(binding.reference);
+    if (!references.has(reference)) bindings.push(binding);
+    added.set(binding.resourceKey, references.add(reference));
   };
   if (program.runtimeSupport?.batches.length) {
     const integerBeforeScratch = options.numberFormat?.integerBeforeScratch;
