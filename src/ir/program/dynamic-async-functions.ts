@@ -9,6 +9,7 @@
  */
 import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
 import { AWAIT_FUNCTIONS, PROMISE_STATE, type AbstractFunction } from "../../shared/contracts/promise-members.js";
+import { ASYNC_FUNCTION_PROTOTYPE_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -131,6 +132,16 @@ export function startCoroutine(
     carried(promise, result),
   ];
 }
+
+/** Give the function object `fn` the realm's `id` as its [[Prototype]]. */
+export function linkFunctionPrototype(b: ObjectStaticBuilders, fn: IrValueId, id: string): IrInstr[] {
+  const prototype = b.fresh();
+  return [...b.realmIntrinsic(id, prototype), realmCall("js.object.link-constructor-heritage", [fn, prototype])];
+}
+
+/** `IR_DYN_ASYNC_FUNCTION(function)`: the [[Prototype]] a new async function has (§15.8.2, §15.8.3, §15.9.4). */
+export const asyncFunction = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  linkFunctionPrototype(b, instr.args[0]!, ASYNC_FUNCTION_PROTOTYPE_ID);
 
 /**
  * `IR_DYN_ASYNC_REJECTED(error)`: the promise EvaluateAsyncFunctionBody (§15.8.4) and EvaluateAsyncConciseBody (§15.9.3)

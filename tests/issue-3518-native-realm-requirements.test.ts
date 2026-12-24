@@ -569,6 +569,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%AsyncGeneratorResumeFunctions%",
       "%AsyncGeneratorSettleFunctions%",
       "%AsyncGeneratorServeFunctions%",
+      // (#8368) the constructor of async functions
+      "%AsyncFunction%",
       // (#8572) the URI functions
       "%decodeURI%",
       "%decodeURIComponent%",

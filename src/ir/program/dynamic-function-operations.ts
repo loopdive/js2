@@ -42,10 +42,10 @@ import {
 import {
   ERROR_ID,
   FUNCTION_PROTOTYPE_ID,
-  GENERATOR_FUNCTIONS,
+  FUNCTION_KINDS,
   HAS_INSTANCE_ID,
   OBJECT_PROTOTYPE_ID,
-  heldGeneratorFunctions,
+  heldFunctionConstructors,
   isCatalogConstructor,
 } from "./builtin-prototype-keys.js";
 import {
@@ -646,9 +646,10 @@ export function functionChainAnswer(
     return [...own.instrs, b.branch(own.cond, own.answer, yes, s, resultType)];
   };
   // `prototype` is the realm's `id`, on `fn`'s chain only as its [[Prototype]]: only the immediate one is read. That is
-  // exact while no function's chain reaches one of `GENERATOR_FUNCTIONS`' prototypes or %Function% further up: (#8167) a class
-  // whose heritage is a generator function throws (no constructor), one whose heritage is %GeneratorFunction% or
-  // `Function` is refused at select (its `extends` clause), and Object.setPrototypeOf of a function aborts
+  // exact while no function's chain reaches one of `FUNCTION_KINDS`' prototypes or %Function% further up: (#8167) a class
+  // whose heritage is a generator function throws (no constructor), one that names `Function` as its heritage is
+  // refused at select (its `extends` clause), one of a held %GeneratorFunction% has that as its immediate one, and
+  // Object.setPrototypeOf of a function aborts
   // (tests/issue-8138-ir-generator-function-constructor.test.ts).
   const parentTest = (id: string) => () =>
     identityTest(b, instr, id, prototype, (s) => {
@@ -661,10 +662,8 @@ export function functionChainAnswer(
     });
   const tests = [
     ...(holdsFamily(program, "object") ? [() => identityTest(b, instr, OBJECT_PROTOTYPE_ID, prototype, yes)] : []),
-    ...GENERATOR_FUNCTIONS.filter(({ family }) => holdsFamily(program, family)).map(({ prototype: id }) =>
-      parentTest(id),
-    ),
-    ...(heldGeneratorFunctions((family) => holdsFamily(program, family)).length ? [parentTest("%Function%")] : []),
+    ...FUNCTION_KINDS.filter(({ family }) => holdsFamily(program, family)).map(({ prototype: id }) => parentTest(id)),
+    ...(heldFunctionConstructors((family) => holdsFamily(program, family)).length ? [parentTest("%Function%")] : []),
     ...(holdsFamily(program, "function")
       ? [() => identityTest(b, instr, FUNCTION_PROTOTYPE_ID, prototype, functionPrototype)]
       : []),

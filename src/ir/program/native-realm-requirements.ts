@@ -76,6 +76,7 @@ import {
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_MATCH_CONTRACTS,
+  ASYNC_FUNCTION_PROTOTYPE_ID,
   ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID,
   ASYNC_GENERATOR_METHOD_IDS,
   ASYNC_GENERATOR_PROTOTYPE_ID,
@@ -125,7 +126,7 @@ import {
   objectPrototypeConversion,
   objectPrototypeMethodId,
   V8_ERROR_KEYS,
-  heldGeneratorFunctions,
+  heldFunctionConstructors,
   type IteratorObjectKind,
 } from "./builtin-prototype-keys.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
@@ -575,6 +576,12 @@ const ASYNC_GENERATOR_IDS = [
   ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID,
   ...ASYNC_GENERATOR_METHOD_IDS,
 ];
+/** (#8333, #8368) What a new async function names, and its start: its [[Prototype]] and Await's closures. */
+const ASYNC_FUNCTION_FAMILY: HeldFamily = {
+  members: [ASYNC_FUNCTION_PROTOTYPE_ID, ...Object.values(AWAIT_FUNCTIONS).map(({ id }) => id)],
+  contracts: new Set(),
+  base: [],
+};
 /** (#8386) The async generator family alike, and the drivers its algorithms name. */
 const ASYNC_GENERATOR_FAMILY: HeldFamily = {
   members: [...ASYNC_GENERATOR_IDS, ...Object.values(ASYNC_GENERATOR_FUNCTIONS).map(({ id }) => id)],
@@ -863,8 +870,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     pinned: pinnedMembers([OBJECT_PROTOTYPE]),
   },
   FUNCTION_FAMILY,
-  // (#8333) Await's closures, which only the start of an async function names.
-  { members: Object.values(AWAIT_FUNCTIONS).map(({ id }) => id), contracts: new Set(), base: [] },
+  ASYNC_FUNCTION_FAMILY,
   ASYNC_GENERATOR_FAMILY,
   // (#8612) Annex B's global functions of a string, each alone; their contracts throw nothing.
   { members: ANNEX_B_STRING_FUNCTION_NAMES.map(intrinsicId), contracts: new Set(), base: [] },
@@ -899,7 +905,12 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
       family.implied?.(program) === true,
   );
   const thrown = used.flatMap((family) => family.throws ?? []);
-  const linked = { function: FUNCTION_FAMILY, generator: GENERATOR_FAMILY, asyncGenerator: ASYNC_GENERATOR_FAMILY };
+  const linked = {
+    function: FUNCTION_FAMILY,
+    generator: GENERATOR_FAMILY,
+    asyncGenerator: ASYNC_GENERATOR_FAMILY,
+    asyncFunction: ASYNC_FUNCTION_FAMILY,
+  };
   return new Set([
     ...used.flatMap(({ brought }) => (brought ? [...brought.base, ...(brought.pinned?.(uses, named) ?? [])] : [])),
     ...used.flatMap((family) => [
@@ -907,7 +918,7 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
       ...family.members.filter((id) => named.has(id) || thrown.includes(id)),
       ...(family.pinned?.(uses, named) ?? []),
     ]),
-    ...heldGeneratorFunctions((family) => used.includes(linked[family])),
+    ...heldFunctionConstructors((family) => used.includes(linked[family])),
   ]);
 }
 /**

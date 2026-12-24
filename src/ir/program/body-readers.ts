@@ -2,18 +2,13 @@
 //
 // (#8748) One walk over the instructions of a set of functions for any number of questions about them.
 
-import { forEachInstrDeep, type IrFunction, type IrInstr } from "../core/nodes.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
+import type { IrFunction, IrInstr } from "../core/nodes.js";
 
 /** One question about a set of functions: reads each of their instructions once, then answers. */
 export interface BodyReader<T> {
   read(instruction: IrInstr): void;
   result(): T;
-}
-
-/** Every instruction of a function: nested ones and those of its semantic async states included. */
-export function forEachBodyInstruction(fn: IrFunction, visit: (instruction: IrInstr) => void): void {
-  for (const block of fn.blocks) for (const root of block.instrs) forEachInstrDeep(root, visit);
-  for (const state of fn.asyncPlan?.states ?? []) for (const root of state.body) forEachInstrDeep(root, visit);
 }
 
 type Answers<R> = { [K in keyof R]: R[K] extends BodyReader<infer T> ? T : never };
