@@ -677,7 +677,7 @@ import {
 } from "./functions/this-binding.js";
 import { derivedSuperCall, takesDerivedFrame } from "./classes/derived-constructors.js";
 import type { TopLevelThisPlan } from "./functions/this-binding.js";
-import { withLiteralHome, literalSuper } from "./objects/literal-super.js";
+import { withHomeObject, superReference } from "./objects/literal-super.js";
 import {
   emitClassValue,
   isMemberClosure,
@@ -5286,7 +5286,7 @@ function lowerAmbientIntrinsicValue(expr: ts.Identifier, cx: LowerCtx): IrValueI
 function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerExprUnchecked(expr, cx, hint));
-  const fromSuper = literalSuper(cx, expr, lowerDynamicStoreOperand);
+  const fromSuper = superReference(cx, expr, lowerDynamicStoreOperand);
   if (fromSuper !== undefined) return fromSuper;
   if (ts.isParenthesizedExpression(expr)) {
     return lowerExpr(expr.expression, cx, hint);
@@ -6683,7 +6683,7 @@ function lowerOrdinaryObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerC
     lowerDynamic: (e) => lowerDynamicStoreOperand(e, cx),
     lowerNamed: (e, name) => lowerNamedDefinition(e, name, cx, IR_F64),
     lowerClosure: (e, name, home) =>
-      lowerClosureExpression(e, home === undefined ? cx : withLiteralHome(cx, home), name),
+      lowerClosureExpression(e, home === undefined ? cx : withHomeObject(cx, home), name),
     box: (value) => boundaryBox(value, cx.builder.typeOf(value), cx),
   });
 }
@@ -7009,7 +7009,7 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
       : lowerExpr(rhs, cx, IR_F64),
   );
   if (intoBuffer !== undefined) return intoBuffer;
-  const fromSuper = literalSuper(cx, lhs, lowerDynamicStoreOperand, { rhs });
+  const fromSuper = superReference(cx, lhs, lowerDynamicStoreOperand, { rhs });
   if (fromSuper !== undefined) return fromSuper;
   if (lhs.questionDotToken) {
     demoteToLegacy(
@@ -7762,7 +7762,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   if (chain !== undefined) return chain;
   const fromSuper = expr.questionDotToken
     ? undefined
-    : literalSuper(cx, peelParensExpr(expr.expression), lowerDynamicStoreOperand, { args: expr.arguments });
+    : superReference(cx, peelParensExpr(expr.expression), lowerDynamicStoreOperand, { args: expr.arguments });
   if (fromSuper !== undefined) return fromSuper;
   const ownPropertyMethod = admittedOwnPropertyCallMethod(expr);
   if (ownPropertyMethod !== undefined) return lowerOwnPropertyMethodCall(expr, ownPropertyMethod, cx);
@@ -10242,7 +10242,7 @@ function lowerPropertyAssignment(expr: ts.BinaryExpression, cx: LowerCtx, receiv
     return withNodeSourceSite(cx, expr, () => lowerPropertyAssignment(expr, cx, receiver));
   }
   const lhs = peelParensExpr(expr.left);
-  const fromSuper = literalSuper(cx, lhs, lowerDynamicStoreOperand, { rhs: expr.right });
+  const fromSuper = superReference(cx, lhs, lowerDynamicStoreOperand, { rhs: expr.right });
   if (fromSuper !== undefined) return fromSuper;
   // #3000 — private-field write (`this.#x = v`). Same mangling as the read
   // path so the write targets the identical legacy struct slot.

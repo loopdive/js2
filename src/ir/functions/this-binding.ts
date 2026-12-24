@@ -242,10 +242,9 @@ function lowerThis(
     readonly funcName: string;
   },
 ): IrValueId {
-  const record = derivedThisRecord(cx.scope);
-  if (record !== undefined) return derivedThisRead(cx.builder, record);
-  const bound = cx.scope.get("this");
-  if (bound === undefined) {
+  const bound = boundThis(cx);
+  if (bound !== undefined) return bound;
+  if (!cx.scope.has("this")) {
     const goal = cx.resolver?.topLevelThis?.(expr);
     if (goal === "script") return cx.builder.emitDynGlobalObject();
     if (goal === "module") return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
@@ -256,10 +255,22 @@ function lowerThis(
         : `ir/from-ast: 'this' reference outside an instance method body (${cx.funcName})`,
     );
   }
-  if (bound.kind !== "local")
-    demoteToLegacy(
-      "body-shape-rejected",
-      `ir/from-ast: unexpected 'this' binding kind ${bound.kind} in ${cx.funcName}`,
-    );
-  return bound.value;
+  return demoteToLegacy(
+    "body-shape-rejected",
+    `ir/from-ast: unexpected 'this' binding kind ${cx.scope.get("this")!.kind} in ${cx.funcName}`,
+  );
+}
+
+/**
+ * ResolveThisBinding where the function's environment binds `this` (§9.1.1.3.4): the entry's binding, or (#8167) a
+ * derived constructor's through its record; `undefined` where `scope` holds no local one.
+ */
+export function boundThis(cx: {
+  readonly scope: ReadonlyMap<string, ScopeBinding>;
+  readonly builder: IrFunctionBuilder;
+}): IrValueId | undefined {
+  const record = derivedThisRecord(cx.scope);
+  if (record !== undefined) return derivedThisRead(cx.builder, record);
+  const bound = cx.scope.get("this");
+  return bound?.kind === "local" ? bound.value : undefined;
 }

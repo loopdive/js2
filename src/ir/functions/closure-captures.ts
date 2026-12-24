@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { LITERAL_HOME, usesLiteralHome } from "../objects/literal-super.js";
+import { homeBindings } from "../objects/literal-super.js";
 import { isBindingObjectName, pastBinding, type ObjectEnvironment } from "../lowering/object-environment.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { identifierValueSymbol, isNonReferenceName, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
@@ -354,10 +354,7 @@ export interface CaptureAnalysisHost {
 function inheritedNames(fn: CapturingFunction, host: CaptureAnalysisHost): string[] {
   const names = isDerivedConstructor(fn) ? [instanceInitializerName(fn.parent as ts.ClassLikeDeclaration)] : [];
   if (ts.isArrowFunction(fn)) names.push(...arrowInheritedBindings(fn));
-  if (host.scope.has(LITERAL_HOME) && usesLiteralHome(fn)) {
-    names.push(LITERAL_HOME);
-    if (ts.isArrowFunction(fn)) names.push("this");
-  }
+  names.push(...homeBindings(fn, host.scope));
   return names;
 }
 

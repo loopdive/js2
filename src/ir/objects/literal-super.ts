@@ -1,7 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
-import { isStoreTarget } from "../../shared/binding-writes.js";
+import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { forEachOwnScopeUse } from "../../shared/body-references-own-this.js";
+import { homeClass, homeOwner, usesHomeObject } from "../../shared/home-object-references.js";
+import { placementOf } from "../../shared/class-syntax.js";
+import { classHomeObject, classRecordName } from "../classes/class-record.js";
+import { throwRealmError } from "../functions/function-object-lowering.js";
+import { boundThis } from "../functions/this-binding.js";
+import { emitThrowTypeErrorIf } from "../realm/throw-type-error.js";
 import type { ScopeBinding } from "../from-ast.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
@@ -12,23 +18,20 @@ import { irDynamic, type IrValueId } from "../nodes.js";
 import { PROPERTY_KEY_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 
 /** An internal environment slot, never a property or a source identifier. */
-export const LITERAL_HOME = "[[HomeObject]]";
+const HOME_OBJECT = "[[HomeObject]]";
 
-/** Arrows inherit super. Nested methods have their own home, except in computed names. */
-export function usesLiteralHome(fn: ts.Node): boolean {
-  if (
-    !ts.isArrowFunction(fn) &&
-    !((ts.isMethodDeclaration(fn) || ts.isAccessor(fn)) && ts.isObjectLiteralExpression(fn.parent))
-  )
-    return false;
-  return (
-    !!fn.body &&
-    forEachOwnScopeUse(
-      [...fn.parameters, fn.body],
-      (node) => node.kind === ts.SyntaxKind.SuperKeyword,
-      () => true,
-    ) === true
-  );
+/**
+ * The bindings a closure's super references read from the code around it (`analyseClosureCaptures`): an object
+ * method's home, and an arrow's `this` with its function's home, an object literal's or (#8947) its class's record. A
+ * class member receives its record as a leading parameter (`classRecordContract`).
+ */
+export function homeBindings(fn: ts.Node, scope: ReadonlyMap<string, unknown>): readonly string[] {
+  if (!usesHomeObject(fn)) return [];
+  const arrow = ts.isArrowFunction(fn);
+  const cls = homeClass(arrow ? homeOwner(fn) : fn);
+  const home = cls ? classRecordName(cls) : HOME_OBJECT;
+  if ((cls && !arrow) || !scope.has(home)) return [];
+  return arrow ? [home, "this"] : [home];
 }
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
@@ -40,21 +43,24 @@ function isSuperAccess(expr: ts.Expression): expr is Access {
   );
 }
 
-/** Refuse references that need an update, deletion or a different call protocol before admission. */
-export function unsupportedLiteralSuper(fn: ts.FunctionLikeDeclaration): boolean {
-  if (!fn.body || !(ts.isMethodDeclaration(fn) || ts.isAccessor(fn)) || !ts.isObjectLiteralExpression(fn.parent))
-    return false;
+/**
+ * Whether a `super` of `code`'s own is one no lowering takes: a property reference that needs an update or a different
+ * call protocol, or any other `super`, but for a `super(…)` call where `admitsCall` (a class member's, which select
+ * vets, `prepared-class-refusals.ts`).
+ */
+export function unsupportedSuperUse(code: ts.FunctionLikeDeclaration, admitsCall: boolean): boolean {
   return (
     forEachOwnScopeUse(
-      [...fn.parameters, fn.body],
+      [...code.parameters, code.body!],
       (node) => node.kind === ts.SyntaxKind.SuperKeyword,
       (use) => {
         const access = use.parent;
+        if (admitsCall && ts.isCallExpression(access) && access.expression === use) return undefined;
         if (!ts.isPropertyAccessExpression(access) && !ts.isElementAccessExpression(access)) return true;
         let reference: ts.Expression = access;
         while (ts.isParenthesizedExpression(reference.parent)) reference = reference.parent;
         const site = reference.parent;
-        if (ts.isDeleteExpression(site) || (ts.isTaggedTemplateExpression(site) && site.tag === reference)) return true;
+        if (ts.isTaggedTemplateExpression(site) && site.tag === reference) return true;
         if (
           ts.isCallExpression(site) &&
           site.expression === reference &&
@@ -76,32 +82,37 @@ export function unsupportedLiteralSuper(fn: ts.FunctionLikeDeclaration): boolean
   );
 }
 
-function throwWhen(b: IrFunctionBuilder, cond: IrValueId, message: string): void {
-  const then = b.collectBodyInstrs(() => {
-    const text = b.emitCoerceToExternref(b.emitStringConst(message));
-    b.emitThrow(b.emitCall(irIntrinsicFuncRef(REALM_TYPE_ERROR), [text], irDynamic())!);
-  });
-  b.emitIfStmt({ cond, then, else: [] });
-}
+/** {@link unsupportedSuperUse} of an object method or accessor, refused before admission. */
+export const unsupportedLiteralSuper = (fn: ts.FunctionLikeDeclaration): boolean =>
+  !!fn.body &&
+  (ts.isMethodDeclaration(fn) || ts.isAccessor(fn)) &&
+  ts.isObjectLiteralExpression(fn.parent) &&
+  unsupportedSuperUse(fn, false);
 
-/** MakeSuperPropertyReference takes the base after evaluating the key expression.
- * GetValue and PutValue convert the key only when consuming the reference, after
- * the assignment RHS. The receiver remains the current this even on a borrowed method.
+type SuperOperation = { args: readonly ts.Expression[] } | { rhs: ts.Expression } | { delete: true };
+
+/**
+ * The receiver first (GetThisBinding, a ReferenceError before a derived constructor's `super(…)`), then the key
+ * expression, then MakeSuperPropertyReference's base, [[HomeObject]].[[GetPrototypeOf]]() at this access. GetValue
+ * and PutValue convert the key only when consuming the reference, after the assignment RHS; `delete` consumes none
+ * (§13.5.1.2: a ReferenceError). The receiver remains the current this even on a borrowed method.
  */
-function emitLiteralSuper(
+function emitSuperReference(
   b: IrFunctionBuilder,
   home: IrValueId,
   receiver: IrValueId,
   access: Access,
   lower: (e: ts.Expression) => IrValueId,
   strict: boolean,
-  operation?: { args: readonly ts.Expression[] } | { rhs: ts.Expression },
+  operation?: SuperOperation,
 ): IrValueId {
   const self = b.emitCoerceToExternref(receiver);
   const computed = ts.isElementAccessExpression(access) ? lower(access.argumentExpression) : undefined;
   const base = b.emitCall(irIntrinsicFuncRef("js.object.get-prototype-of"), [home], irDynamic())!;
+  if (operation && "delete" in operation)
+    return throwRealmError("%ReferenceError%", "Unsupported reference to 'super'", b);
   const value = operation && "rhs" in operation ? lower(operation.rhs) : undefined;
-  throwWhen(b, b.emitTagTest(base, JS_TAG_IDS.Null), "Cannot access property of null");
+  emitThrowTypeErrorIf(b, b.emitTagTest(base, JS_TAG_IDS.Null), "Cannot access property of null", REALM_TYPE_ERROR);
   const property = ts.isPropertyAccessExpression(access)
     ? b.emitStringConst(access.name.text)
     : b.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [computed!], irDynamic())!;
@@ -113,7 +124,8 @@ function emitLiteralSuper(
       [target, key, b.emitCoerceToExternref(value), self],
       irBool(),
     )!;
-    if (strict) throwWhen(b, b.emitUnary("i32.eqz", ok, irBool()), "Cannot assign to property");
+    if (strict)
+      emitThrowTypeErrorIf(b, b.emitUnary("i32.eqz", ok, irBool()), "Cannot assign to property", REALM_TYPE_ERROR);
     return value;
   }
   const result = b.emitCall(irIntrinsicFuncRef("js.object.get"), [target, key, self], irDynamic())!;
@@ -129,30 +141,51 @@ interface HomeContext {
   functionCodeStrict?: boolean;
 }
 
-export function withLiteralHome<T extends HomeContext>(cx: T, object: IrValueId): T {
+export function withHomeObject<T extends HomeContext>(cx: T, object: IrValueId): T {
   const scope = new Map(cx.scope);
-  scope.set(LITERAL_HOME, { kind: "local", value: object, type: cx.builder.typeOf(object) });
+  scope.set(HOME_OBJECT, { kind: "local", value: object, type: cx.builder.typeOf(object) });
   return { ...cx, scope };
 }
 
-export function literalSuper<T extends HomeContext>(
+/**
+ * The [[HomeObject]] of the function a `super` in `node` belongs to: (#8947) a class member's, kept in its class's
+ * record, or an object method's, bound in scope; `undefined` where `cx` has neither (off the Prepared lane).
+ */
+function homeObject(cx: HomeContext, node: ts.Node): IrValueId | undefined {
+  const owner = homeOwner(node);
+  const cls = homeClass(owner);
+  const bound = cx.scope.get(cls ? classRecordName(cls) : HOME_OBJECT);
+  if (bound?.kind !== "local") return undefined;
+  if (!cls) return bound.value;
+  return cx.builder.emitCoerceToExternref(
+    classHomeObject(cx.builder, bound.value, placementOf(owner as ts.ClassElement)),
+  );
+}
+
+/**
+ * The value of `expr` where it is a super property reference, or `delete` of one, with `operation` its call or its
+ * assignment; `undefined` for any other expression.
+ */
+export function superReference<T extends HomeContext>(
   cx: T,
   expr: ts.Expression,
   lower: (e: ts.Expression, cx: T) => IrValueId,
-  operation?: { args: readonly ts.Expression[] } | { rhs: ts.Expression },
+  operation?: Exclude<SuperOperation, { delete: true }>,
 ): IrValueId | undefined {
-  if (!isSuperAccess(expr)) return;
-  const home = cx.scope.get(LITERAL_HOME);
-  if (home?.kind !== "local") return;
-  const receiver = cx.scope.get("this");
-  if (receiver?.kind !== "local") throw new Error("Missing receiver for object method super");
-  return emitLiteralSuper(
+  const deleted = ts.isDeleteExpression(expr);
+  const access = deleted ? skipOuterExpressions(expr.expression) : expr;
+  if (!isSuperAccess(access)) return;
+  const home = homeObject(cx, access.expression);
+  if (home === undefined) return;
+  const receiver = boundThis(cx);
+  if (receiver === undefined) throw new Error("Missing receiver for a super reference");
+  return emitSuperReference(
     cx.builder,
-    home.value,
-    receiver.value,
-    expr,
+    home,
+    receiver,
+    access,
     (e) => lower(e, cx),
     cx.functionCodeStrict === true,
-    operation,
+    deleted ? { delete: true } : operation,
   );
 }

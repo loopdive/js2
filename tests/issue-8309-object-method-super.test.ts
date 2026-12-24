@@ -162,7 +162,7 @@ var out="";Object.prototype.x=3;var a={get x(){return super.x;},set y(v){super.z
   180000,
 );
 
-it.each(["super.x++", "super[k] += 1", "delete super.x", "super.m(...xs)"])(
+it.each(["super.x++", "super[k] += 1", "super.m(...xs)"])(
   "refuses unsupported super operation %s before emission",
   async (operation) => {
     const result = await compile(

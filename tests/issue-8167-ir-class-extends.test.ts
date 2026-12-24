@@ -162,8 +162,8 @@ it.each([
 it.each([
   ["a dynamic-code heritage", "class A extends Function {}\nnew A();", "extends the realm global `Function`"],
   [
-    "a super property",
-    "class B { m() {} }\nclass C extends B { m() { return super.m(); } }\nnew C().m();",
+    "an update of a super property",
+    "class B { m() {} }\nclass C extends B { m() { return (super.v += 1); } }\nnew C().m();",
     "a `super` reference",
   ],
   [

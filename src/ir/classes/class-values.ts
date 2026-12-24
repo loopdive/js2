@@ -42,7 +42,7 @@ import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js"
 import { emitComputedElementKey, emitPropertyKey } from "../objects/element-key.js";
 import { emitRecord, setRecordSlot } from "../objects/realm-record.js";
 import { instanceInitializerName, runInitializer, type ClassInitializer } from "./class-initializer-units.js";
-import { classRecordContract, holdsClassRecord, keepClassOfRecord, takesClassRecord } from "./class-record.js";
+import { classRecordContract, holdsClassRecord, keepHomesOfRecord, takesClassRecord } from "./class-record.js";
 import { DERIVED_FRAME, derivedConstructorContract } from "./derived-constructors.js";
 import { privateMethodSlot } from "./private-elements.js";
 import {
@@ -219,18 +219,17 @@ function defineClass(
   const record = holdsClassRecord(node) ? emitRecord(b) : undefined;
   const own = sourceCallable(cx, node, { heritage, record, initializer: instanceInitializer(cx, node) });
   const classValue = emitSourceCallableObject(cx, own.callable, name, own.captures);
-  if (record !== undefined) keepClassOfRecord(b, node, record, classValue);
+  const prototype = () =>
+    b.emitCoerceToExternref(
+      b.emitDynMemberGet(classValue, b.emitBox(b.emitStringConst("prototype"), irDynamic(JS_TAG_IDS.String))),
+    );
+  if (record !== undefined) keepHomesOfRecord(b, node, record, { static: () => classValue, instance: prototype });
   const elements = node.members.filter(isClassElement).filter((member) => !isPrivateMethod(member));
   // A value id of 0 is a value: the first one a module-init chunk makes.
   const derived = heritage !== undefined;
   const homes = {
     constructor: elements.some(isStaticElement) || derived ? b.emitCoerceToExternref(classValue) : undefined,
-    prototype:
-      elements.every(isStaticElement) && !derived
-        ? undefined
-        : b.emitCoerceToExternref(
-            b.emitDynMemberGet(classValue, b.emitBox(b.emitStringConst("prototype"), irDynamic(JS_TAG_IDS.String))),
-          ),
+    prototype: elements.every(isStaticElement) && !derived ? undefined : prototype(),
   };
   if (derived)
     b.emitCall(irRuntimeFuncRef(CLASS_HERITAGE_HELPER), [heritage, homes.prototype!, homes.constructor!], DYNAMIC);

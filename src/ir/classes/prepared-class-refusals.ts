@@ -23,6 +23,8 @@ import { ts } from "../../ts-api.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
+import { homeOwner } from "../../shared/home-object-references.js";
+import { unsupportedLiteralSuper, unsupportedSuperUse } from "../objects/literal-super.js";
 import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions, directFunctionKey } from "./class-definition-expressions.js";
@@ -254,16 +256,16 @@ function initializerRefusal(code: ts.Node, where: string): string | undefined {
 
 /**
  * (#7844) What a member unit's body lowering (`lowerFunctionAstToIr`) refuses, refused here first so the unit is never
- * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), a `super` reference (its
- * [[HomeObject]] comes with the extends work, #7488), an `arguments` use outside a constructor's, an ordinary
+ * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), a `super` reference no lowering
+ * takes ({@link superAndThisRefusal}), an `arguments` use outside a constructor's, an ordinary
  * method's or a sync generator method's entry frame (`arguments-object.ts`), and a direct `eval` (a program with a
  * literal eval site is refused above, so any other has no eval provider).
  */
 function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   const parameter = entryBindingRefusal(member.parameters, member.body!);
   if (parameter) return parameter;
-  const derived = derivedConstructorRefusal(member);
-  if (derived) return derived;
+  const superOrThis = superAndThisRefusal(member);
+  if (superOrThis) return superOrThis;
   if (
     ownArgumentsObjectUse(member) !== "none" &&
     !readsOwnArgumentsEntry(member) &&
@@ -282,15 +284,25 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
 
 /**
  * (#8167) The `super` and `this` uses a member's lowering takes: a derived constructor's own `super(…)` call and its
- * own `this`, read through its record (`derived-constructors.ts`). A `super` property (the home object), a `super` or
- * `this` inside a nested function or arrow of a derived constructor (its record is no capture), and any other `super`
- * are refused.
+ * own `this`, read through its record (`derived-constructors.ts`), and (#8947) a super property reference of the
+ * member's own, arrows included, in a form `unsupportedSuperUse` admits (its home is in the class's record), or of an
+ * object method inside it in a form `unsupportedLiteralSuper` admits. A `super` or `this` inside a nested function or
+ * arrow of a derived constructor (its record is no capture), and any other `super` are refused.
  */
-function derivedConstructorRefusal(member: ClassMemberDeclaration): string | undefined {
+function superAndThisRefusal(member: ClassMemberDeclaration): string | undefined {
   const derived = isDerivedConstructor(member);
   const ownCall = (node: ts.Node) => ts.isCallExpression(node.parent) && node.parent.expression === node;
   const nested = (node: ts.Node) => ts.findAncestor(node.parent, ts.isFunctionLike) !== member;
-  if (holds(member, (node) => node.kind === ts.SyntaxKind.SuperKeyword && (!derived || !ownCall(node) || nested(node))))
+  const admitted = (node: ts.Node) => {
+    if (ownCall(node)) return derived && !nested(node);
+    const owner = homeOwner(node);
+    if (owner === member) return !(derived && nested(node));
+    return owner !== undefined && ts.isObjectLiteralExpression(owner.parent) && !unsupportedLiteralSuper(owner);
+  };
+  if (
+    holds(member, (node) => node.kind === ts.SyntaxKind.SuperKeyword && !admitted(node)) ||
+    unsupportedSuperUse(member, true)
+  )
     return "a `super` reference other than a derived constructor's own `super(…)` call (#8167)";
   if (derived && holds(member, (node) => node.kind === ts.SyntaxKind.ThisKeyword && nested(node)))
     return "a closure over a derived constructor's `this` (#8167)";
