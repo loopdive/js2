@@ -229,6 +229,14 @@ describe("#9045 direct calls on instances of sealed constructors", { timeout: 12
     );
   });
 
+  it("keeps a top-level loop variable in the type of its global", async () => {
+    await check(
+      `${POINT} var seen = []; for (var i = 0, list = [9, 10]; i < list.length; i += 1) { var each = list[i]; seen[each] = true; }
+      function test() { var p = new P(1, 2); p.move(3); return [p.x, seen.length].join(); }`,
+      ["p.move"],
+    );
+  });
+
   it("gives the reads that are left no caches for records where most objects are structs", async () => {
     const program = (code: string) => `${POINT} function R(a, b, c) { this.a = a; this.b = b; this.c = c; }
       function test() { var r = new R(1, 2, 3), n = new String("text"), s = 0; ${code}
