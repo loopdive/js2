@@ -12,6 +12,7 @@ import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isEqualityOperator, isGlobalUndefinedIdentifier } from "../analysis/operand-admissibility.js";
 import { immutableBindingOf } from "./const-binding-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
+import { isGlobalFunctionValueSite } from "../realm/global-function-values.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import {
   nativeObjectPrototypeMethod,
@@ -118,6 +119,7 @@ export function classifyIdentifierRead<Binding>(
   if (moduleBinding) return { kind: "module-binding", binding: moduleBinding };
   if (resolver?.isPristineBuiltinGlobal && readsGlobalThisObject(expr, resolver.isPristineBuiltinGlobal))
     return { kind: "global-object" };
+  if (readsGlobalFunction(expr, resolver)) return { kind: "global-object-property", typeofRead: isTypeofOperand(expr) };
   const intrinsic = realmIntrinsicRead(expr, resolver);
   if (intrinsic !== undefined) return { kind: "realm-intrinsic", id: intrinsic };
   // Selector-admitted on the dynamic host-free lanes only.
@@ -173,6 +175,15 @@ export function realmIntrinsicRead(
   return method !== undefined && resolver.unboundGlobalName?.(expr) === "object-prototype"
     ? objectPrototypeMethodId(method)
     : undefined;
+}
+
+// Keep direct calls on their dedicated lowering path, especially direct eval.
+export function readsGlobalFunction(expr: ts.Identifier, resolver: IrFromAstResolver | undefined): boolean {
+  return (
+    resolver?.createsFunctionObjects?.() === true &&
+    isGlobalFunctionValueSite(expr) &&
+    resolver.isPristineBuiltinGlobal?.(expr) === true
+  );
 }
 
 /** Whether a read of a name no binding holds answers the carrier: an unresolvable one's throw, the global object. */

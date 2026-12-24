@@ -42,6 +42,7 @@ import type {
 } from "./prepared-contracts.js";
 import { INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
 import { forEachPreparedIrInstruction } from "../runtime/prepared-instructions.js";
+import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalog.js";
 import { HELD_GLOBALS } from "./builtin-prototype-keys.js";
 import { containsDynamic } from "./dynamic-carrier-types.js";
 import {
@@ -76,9 +77,12 @@ function invalidGlobalKeys(plan: IrModuleInitPlan, stored: ReadonlySet<string>):
   );
 }
 
-/** (#8679) Built-ins a source's global object cannot store, or a bare read of one it does not store. */
-const invalidGlobalNames = ({ globalNames: { stored, live } = { stored: [], live: [] } }: IrModuleInitPlan): boolean =>
-  new Set(stored).size !== stored.length ||
+/** (#8679) Built-ins a source's global object cannot store or (#8213) leave out, or a bare read of one it does not store. */
+const invalidGlobalNames = ({
+  globalNames: { stored, live, unseeded } = { stored: [], live: [], unseeded: [] },
+}: IrModuleInitPlan): boolean =>
+  new Set([...stored, ...unseeded]).size !== stored.length + unseeded.length ||
+  !unseeded.every((name) => GLOBAL_FUNCTION_IDS.has(name)) ||
   live.some((name) => !stored.includes(name)) ||
   !stored.every((name) => HELD_GLOBALS.has(name));
 
