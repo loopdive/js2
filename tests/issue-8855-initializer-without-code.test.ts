@@ -7,6 +7,7 @@ import { typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import type { CompileResult } from "../src/index.js";
 import { compile, compileMulti, requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
+import { modulesPrintAsNode } from "./helpers/prepared-module-agreement.js";
 import { preparedOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 240_000;
@@ -189,6 +190,19 @@ it("the call of such a function aborts", async () => {
   });
   expect(() => answerOf(result)).toThrow(WebAssembly.RuntimeError);
 });
+
+it(
+  "a module of functions alone that only `import()` loads makes its function values",
+  () =>
+    modulesPrintAsNode({
+      "deferred.mjs": `import { twice } from "./leaf.mjs";
+        function double(x) { return x * 2; }
+        export function all(list) { return list.map(double).map(Math.abs).map(twice).join(); }`,
+      "leaf.mjs": `export function twice(x) { return x + "" + x; }`,
+      "entry.mjs": `import("./deferred.mjs").then((ns) => console.log(ns.all([1, -2]), ns.all === ns.all, Object.keys(ns).join()));`,
+    }),
+  SLOW,
+);
 
 it("a program that needs neither has no initializer", async () => {
   const { binary } = await compiled({ "m.js": "export function run() { return 2; }" });
