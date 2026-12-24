@@ -11,7 +11,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { reachesIteratorPrototype, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { reachesIteratorConstructor, type LegalizationProgram } from "./dynamic-value-kinds.js";
 
 export const abstractIterator =
   (b: ObjectStaticBuilders, instr: IrInstr): Arm =>
@@ -20,7 +20,7 @@ export const abstractIterator =
 
 /** The rung of its [[Call]], which only the realm's caller reaches; `new` of itself ends there too. */
 export const iteratorConstructorRungs = (program: LegalizationProgram): BuiltinRung[] =>
-  reachesIteratorPrototype(program)
+  reachesIteratorConstructor(program)
     ? [
         {
           constructible: true,

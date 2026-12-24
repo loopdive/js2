@@ -10,14 +10,13 @@ import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import { ITERATOR_PROTOTYPE_ID, LAZY_ITERATOR_OBJECTS, REALM_BRAND } from "./builtin-prototype-keys.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { iteratorMethodOf } from "./dynamic-for-of.js";
-import { isIterable } from "./dynamic-iterator-concat.js";
 import { openedPair, pairOf, recordIn } from "./dynamic-iterator-helper-object.js";
 import { exhausted } from "./dynamic-iterator-objects.js";
 import { iteratorMethodCall, selfIterator } from "./dynamic-iterator-protocol.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, article, holdsFamily, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, article, holdsFamily, isIterable, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 
 /**

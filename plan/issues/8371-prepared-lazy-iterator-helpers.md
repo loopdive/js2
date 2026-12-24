@@ -98,4 +98,26 @@ The caller alone does not bring them down (8 `Array.from`: 548,720), since the f
 every iteration; the member test does. The caller still pays where a program has both: three `Array.from`, `[1].map(f)`
 and `g().map(f)` take 192,664 bytes instead of 289,487.
 
+## Merged with main (2026-12-24)
+
+Main got a lazy iterator object of its own with `Iterator.concat` (#8361). The helpers are now kinds of that object, so what
+points 2, 3 and "Code quality" say about the state and the modules is replaced by:
+
+- **State:** « inner, source ». `source` is « iterator, next, callback » for a helper; `inner` is `undefined` before the
+  first `next`, which `return` needs, and `null` between inner iterators.
+- **Modules:** `dynamic-lazy-helpers.ts` holds the five helpers and their steps, `dynamic-lazy-iterators.ts` (main's) `next`
+  and `return` of every kind, `dynamic-iterator-from.ts` Iterator.from, `dynamic-iterator-helper-calls.ts` what eager and lazy
+  helpers start with.
+- A program's `next` and `return` hold only the kinds it names.
+
+**Measured** on main `b71167afa4`, official runner (IR, standalone), 306 files of `built-ins/Iterator` (the five helpers,
+`from`, `concat`, `reduce`, `toArray` and the constructor's own): 126 pass on main, **290** here, none lost.
+
+**Size** against that main: Array and untyped `map` calls in a program without an iterator keep their bytes. Beside a generator,
+an untyped `x.map(f)` grows by 19 % (73,550 to 87,762): it may be the generator's. More iteration sites cost more (Array.from of
+a Map, a Set and a Uint8Array with an untyped `x.map`: 296 KB to 494 KB), where `from` or `flatMap` is named too.
+
+**Run-time aborts that remain** (main aborts there too): a helper reached by a key computed at run time, by `Reflect.get` or
+from a descriptor; `flatMap` and Iterator.from over a Proxy.
+
 **Limit.** `take` and `drop` refuse a finite limit above 2^53 - 1 with a RangeError, as the current specification asks; node 25 accepts it.

@@ -14,13 +14,10 @@ import { helperObject, openedPair, type HelperStep } from "./dynamic-iterator-he
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, article, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, article, isIterable, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 const CONCAT = "Iterator.concat";
-
-/** The kinds of the objects whose @@iterator the realm reads. */
-export const isIterable = (kind: CarrierKind): boolean => isOrdinaryObject(kind) || kind === "function";
 
 /** The @@iterator of `item` into `result`: `item` must be an Object and the method callable, else the TypeError. */
 function openMethod(b: ObjectStaticBuilders, instr: IrInstr, item: IrValueId, result: IrValueId): IrInstr[] {

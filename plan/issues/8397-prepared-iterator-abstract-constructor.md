@@ -66,3 +66,13 @@ named abort.
 **Size.** An iterator program that changes grows by about 200 bytes (`g().map(f)`: 99,102 to 99,302), one with
 `Reflect.construct` by up to 515 and one with a derived class by up to 11 (the last two measured in the review);
 `Array.from(g())` and a program without either keep their size.
+
+## Merged with main (2026-12-24)
+
+Main has since gathered the [[Construct]] of every built-in for another new.target in `dynamic-builtin-construction.ts`
+(#8441, #8593). %Iterator%'s is one of them now, for `super()` and `Reflect.construct` alike, so points 1 to 3 of the plan are
+replaced: `dynamic-iterator-constructor.ts` holds its [[Call]] only, and there is no `createLinked`. It is held only where the
+source reads a `constructor` (by name, by a computed key or from a descriptor), the one way to %Iterator%.
+
+Two cases abort: a new.target whose `prototype` is a function, and `Reflect.construct(C, [], N)` for a class `C` that extends
+%Iterator% where `N.prototype` is no object.

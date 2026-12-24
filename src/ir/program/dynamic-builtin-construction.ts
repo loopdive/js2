@@ -39,7 +39,7 @@ import {
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { typedArrayConstructorTest } from "./dynamic-typed-array.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, holdsFamily, isOrdinaryObject, reachesIteratorPrototype } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, holdsFamily, isOrdinaryObject, reachesIteratorConstructor } from "./dynamic-value-kinds.js";
 import { CARRIER, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 
 /** The operands of a `super(…)`: the parent, the new object's prototype by new.target, and the argument vector. */
@@ -79,12 +79,13 @@ export function builtinSuperTests(
   { instr, parent, prototype, list }: SuperOperands,
 ): (() => BuiltinMethodTest)[] {
   const link = (object: IrValueId): IrInstr[] => [realmCall("js.object.set-prototype-link", [object, prototype])];
+  const heir: Arm = (r) => [realmCall("js.object.create-with-prototype", [prototype], r)];
   const operands: Operands = {
     instr,
     callee: parent,
     list,
     prototype: () => ({ instrs: [], link }),
-    object: () => (r) => [realmCall("js.object.create-with-prototype", [prototype], r)],
+    object: () => heir,
   };
   const ownPrototype = (id: string, construct: Arm) =>
     identityTest(b, instr, id, parent, unlessDefaultPrototype(b, instr, prototype, construct));
@@ -93,9 +94,7 @@ export function builtinSuperTests(
     ...namedConstructors(b)
       .filter(({ id }) => id !== OBJECT.id)
       .map((ctor) => () => ownPrototype(ctor.id, constructed(b, operands, ctor))),
-    ...(reachesIteratorPrototype(b.program)
-      ? [() => ownPrototype(ITERATOR_ID, (r) => [realmCall("js.object.create-with-prototype", [prototype], r)])]
-      : []),
+    ...(reachesIteratorConstructor(b.program) ? [() => ownPrototype(ITERATOR_ID, heir)] : []),
   ];
 }
 
@@ -145,7 +144,7 @@ export const constructBuiltin =
       .filter((ctor) => !isTypedArrayFamily(ctor.family) && ctor.family !== "regexp" && (known ?? ctor).id === ctor.id)
       .map((ctor) => () => identityTest(b, instr, ctor.id, callee, constructed(b, operands, ctor)));
     const iterator =
-      known === undefined && reachesIteratorPrototype(b.program)
+      known === undefined && reachesIteratorConstructor(b.program)
         ? [() => identityTest(b, instr, ITERATOR_ID, callee, iteratorConstruct(b, instr, newTarget))]
         : [];
     return builtinMethodChain(

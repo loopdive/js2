@@ -94,6 +94,20 @@ var W = Object.getPrototypeOf(w); note(thrown(function () { W.next.call({}); }))
     ],
   ])("%s", (_, body) => agreesWithNode(`${setup}${body}\nvar out = log.join(" ");`), SLOW);
 
+  // Node 22 has no Iterator.concat, so the program asserts the log the specification's steps give.
+  it(
+    "Iterator.concat and the helpers run over each other",
+    async () => {
+      const source = `${setup}
+note(I.concat([1, 2], it(1, "a")).map(function (x) { return x * 2; }).toArray().join());
+note(I.concat(it(2, "b").take(1), it(1, "c").flatMap(function (x) { return [x, x]; })).toArray().join());
+var c = I.concat(it(3, "d").map(function (x) { return x; })); c.next(); c.return(); note(c.next().done);
+if (log.join(" ") !== "an an 2,4,2 bn br cn cn 1,1,1 dn dr true") throw new Error(log.join(" "));`;
+      expect(await runPrepared(source)).toBe("returned");
+    },
+    SLOW,
+  );
+
   // ES2025 refuses a finite limit over 2^53 - 1 (tc39/ecma262 step 7 of drop and take); node 25 does not yet.
   it(
     "take and drop refuse a finite limit that is no safe integer",
@@ -148,8 +162,10 @@ if (log.join() !== [one, one, one, one, "on,in,return,TypeError,or,true"].join()
     ["an Array's map", "[1, 2].map(function (v) { return v; });", "[1, 2].some(function (v) { return v; });", 1_000],
     ["Array.from", "Array.from([1]);", "Array.of([1]);", 16_000],
     ["the program's own property", "var o = { from: 3 }; o.from;", "var o = { form: 3 }; o.form;", 2_000],
+    // Of unknown type it may be the iterator's `take`; that alone holds no Array.
+    ["an untyped take", "(function (o) { o.take; })({ take: 1 });", "(function (o) { o.took; })({ took: 1 });", 20_000],
   ])(
-    "%s brings no lazy iterator into a program that iterates a generator",
+    "%s grows a program that iterates a generator by little",
     async (_, uses, without, most) => {
       const loop = "function* g() { yield 1; } for (var x of g()) x;";
       const size = async (body: string) => (await compileAfterRpc(`${loop}\n${body}`, preparedOptions())).binary.length;
