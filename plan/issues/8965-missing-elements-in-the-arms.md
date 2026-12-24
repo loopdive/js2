@@ -38,6 +38,8 @@ int32, and the engine cannot tell that the index decides the comparison where th
   The last one runs in the same place, whatever it does. `branchOnOperands` (#8997) asks it too, for the test of the index of
   a store, which stands before the value that is stored. The other operand runs in one arm only, so it moves only where dead
   code elimination could drop it (`isSideEffecting`).
+- A sum with an element ends in an `if` now: `n + BYTES[i & 63]` is the sum in one arm and NaN in the other. `LoopGrowth` (#8892), which
+  bounds a sum by the passes of its loop, follows the arms that the ranges leave possible. `ValueRanges` names them for both.
 - Not taken: an operator on the answer of a folded one, such as `a[i] - b[i] < 100`. Its operand is a number or NaN as before. Folding on
   would nest a chain of sums as deep as it is long; 300 of them did not compile within 90 s. #8964 computes such a number as an i64.
 
@@ -68,5 +70,5 @@ or, for 4 of them, the same abort as before the change.
 
 ## Tests
 
-`tests/issue-8965-missing-elements-in-the-arms.test.ts`: four loops without an f64, the shape of one of them, and 15 programs against the JS
+`tests/issue-8965-missing-elements-in-the-arms.test.ts`: five loops without an f64, the shape of one of them, and 17 programs against the JS
 engine on both backends. Each of the four guards of a move, taken out, makes a test fail.

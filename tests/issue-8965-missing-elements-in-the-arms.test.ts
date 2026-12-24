@@ -11,6 +11,7 @@ const INTEGERS: Record<string, string> = {
   "a number that is not an element": `let n = 0; for (let i = 0; i < 99; i++) if (n !== INTS[i]) n = (n + i) | 0; return n;`,
   "two elements": `let n = 0; for (let i = 0; i < 99; i++) if (BYTES[i] >= INTS[i]) n = (n + i) | 0; return n;`,
   "an element in the head of the loop": `let n = 0; for (let i = 0; i < 99 && BYTES[i] !== 7; i++) n = (n + i) | 0; return n;`,
+  "a sum that grows by an element of one arm or the other": `let at = 0; let h = 0; for (let i = 0; i < 64; i++) { h = h ^ at; at = i & 1 ? at + BYTES[i] : 3 + at; } return h;`,
 };
 
 const PROGRAMS: Record<string, string> = {
@@ -28,6 +29,8 @@ const PROGRAMS: Record<string, string> = {
   "constants chosen by a condition": `let n = 0; for (let i = 0; i < 40; i++) { const sign = i % 3 === 0 ? -1 : 1; if (-sign > 0) n = n + i; if ((i & 1 ? 4 : NaN) !== (i & 2 ? 4 : i)) n = n * 3 % 1000003; if ((i & 4 ? 0 : -0) * i === 0) n = n + (1 / ((i & 8 ? 0 : -0) * 2) > 0 ? 7 : 9); } return n;`,
   "a sum of elements in a comparison": `let n = 0; for (let i = 8; i < 20; i++) { if (INTS[i] - WORDS[i] < 100) n = n * 3 + 1; if (BYTES[i] + INTS[i] + WORDS[i] >= 9) n = n * 3 % 1000003 + 2; } return n;`,
   "a break behind a choice that writes": `let n = 0; let k = 0; for (let i = 0; i < 9; i++) { const chosen = i & 1 ? (k = k + 1) : NaN; if (i === 7) break; if (chosen < 9) n = n + 1; } return n * 100 + k;`,
+  "a sum that starts again in one arm": `let at = 0; let h = 0; for (let i = 0; i < 99; i++) { h = (h * 3 + at) % 1000003; at = i % 9 === 0 ? -40000000 : i % 7 === 0 ? at : at * 2 + BYTES[i & 63]; } return h;`,
+  "a sum that passes 32 bits by one of the arms": `let at = 0; let h = 0; for (let i = 0; i < 64; i++) { h = (h * 3 + at) % 1000003; at = i & 1 ? at + 1 : at + 100000000; } return h;`,
   "a store whose index is tested before its value": `for (let i = 12; i < 20; i++) INTS[i] = (i * 7) ^ INTS[i - 4]; let n = 0; for (let i = 0; i < 16; i++) n = (n * 31 + INTS[i]) | 0; return n;`,
 };
 
