@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   applyTruthinessProfile,
   recordTruthinessCarrier,
@@ -10,11 +10,16 @@ import {
 } from "../src/backend/wasmgc/program/truthiness-profile.js";
 import { type ValType } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
+import { keepStartCode } from "./helpers/local-types.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
+afterEach(() => vi.restoreAllMocks());
+
 it("maps a Prepared truth use and guards trained carriers without projecting escaping values", async () => {
+  // The start calls nothing, and `inspect` is inlined where it is called: its own body is what this test reads.
+  keepStartCode();
   const subject = `
     var saved: any = null;
     var reads = 0;
