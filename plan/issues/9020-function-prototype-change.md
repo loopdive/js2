@@ -36,6 +36,8 @@ lookup and [[GetPrototypeOf]] follow it.
   function's. Both take the same checks: current link, extensible, cycle. The function's may hold a function.
 - `js.object.function-inherits`: the walk of `js.object.inherits`, from a function. Same body, one parameter, so the
   one that `instanceof` runs keeps its short step.
+- What assumed that a function's links are fixed asks for `setsPrototypeOf`: `functionChainAnswer` (`instanceof`,
+  `isPrototypeOf`) then walks the links, `bind` takes the target's prototype, an array operation reads `@@species`.
 - `js.object.owns-read-only`: whether a function's `prototype` is read-only, which tells a class.
 
 Acceptance:

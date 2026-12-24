@@ -107,8 +107,8 @@ export interface BuiltinFunctionBodyOperands extends Pick<
    */
   readonly generatorFunctionPrototype?: number;
   /**
-   * (#8167) Where the program defines derived classes: the type of a derived constructor's bag, which holds its
-   * [[Prototype]] ({@link sourceClosurePrototype}).
+   * (#8167) Where the program defines derived classes or (#9020) changes the [[Prototype]] of a function: the type of
+   * the bag that holds a derived constructor's, or the changed one ({@link sourceClosurePrototype}).
    */
   readonly derivedConstructorBag?: number;
 }

@@ -189,7 +189,7 @@ export function buildHintedDataGet(
         ...(d.generatorFunctionPrototype !== undefined
           ? [...testBrand(objectField(OBJECT_FIELD.flags), REALM_BRAND.generatorFunction), miss]
           : []),
-        // (#8167) Nor is a derived class's constructor's, its heritage: the full lookup walks there.
+        // (#8167) Nor is a derived class's constructor's, its heritage, nor (#9020) a changed one: the full lookup walks there.
         ...(d.derivedConstructorBag !== undefined
           ? [get(base), { op: "object.is", type: d.derivedConstructorBag } as const, miss]
           : []),

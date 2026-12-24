@@ -41,6 +41,33 @@ check(function () { return set(a, 5); });
 out = out.join("|");`,
   ],
   [
+    "instanceof, isPrototypeOf and bind follow the changed link",
+    `${OUTCOME}
+function C() {} function b() {} b.k = 3;
+function seen(f) { return [f instanceof Function, f instanceof Object, f instanceof C, b.isPrototypeOf(f),
+  Function.prototype.isPrototypeOf(f), Object.prototype.isPrototypeOf(f)].join(); }
+function fresh() { return function f() {}; }
+check(function () { return seen(fresh()); });
+check(function () { return seen(set(fresh(), b)); });
+check(function () { return seen(set(fresh(), null)); });
+check(function () { return seen(set(fresh(), {})); });
+check(function () { return seen(set(fresh(), new C())); });
+check(function () { return seen(set(set(fresh(), null), Function.prototype)); });
+check(function () { var bound = set(fresh(), b).bind(null); return [get(bound) === b, bound.k]; });
+check(function () { return [seen(Map), seen(b.bind(null))]; });
+out = out.join("|");`,
+  ],
+  [
+    "an inherited @@species, and the text of a function that changed twice",
+    `${OUTCOME}
+function F(n) { this.length = n; }
+check(function () { set(F, Array); var a = [1, 2]; a.constructor = F; var m = a.map(function (x) { return x + 1; });
+  return [m instanceof F, Array.isArray(m), m[1]]; });
+function text() { return 1; }
+check(function () { set(text, F); set(text, Function.prototype); return Function.prototype.toString.call(text); });
+out = out.join("|");`,
+  ],
+  [
     "constructors in the way util.inherits and Buffer use them, bound functions and generators",
     `${OUTCOME}
 function X() { Y.call(this); } function Y() { this.y = 1; } Y.make = function () { return new this(); };
