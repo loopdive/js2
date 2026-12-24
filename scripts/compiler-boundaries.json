@@ -2644,6 +2644,14 @@
       "nextBoundary": "The text a source function keeps, read from its syntax node; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/functions/private-entries.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Frontend evaluation of a call of one of js2's own functions (AST in, IR builder out); moves with from-ast's frontend half."
+    },
+    {
       "path": "src/ir/functions/spread-arguments.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -21685,6 +21693,11 @@
     },
     {
       "path": "src/ir/program/dynamic-iterable-list.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-internal-slots.ts",
       "state": "clean",
       "layer": "ir-program"
     },
