@@ -146,50 +146,30 @@ it("a module of a class and a function", async () => {
   expect(await run({ "m.js": source })).toBe(1);
 });
 
-// (#8855) With the caller functions are values, so a plain call would have to install the receiver, which it does not.
+// With the realm's built-in caller functions are values, so a call by name installs the receiver that `k` reads.
 const CALLER = "export function each(s) { return s.map(Math.abs); }";
 
-it.each<[string, Readonly<Record<string, string>>, string]>([
+it.each<[string, Readonly<Record<string, string>>]>([
   [
     "that reads `this`",
     {
-      "m.js": `function k() { return this; } export function a() { return k(); } ${CALLER} export function run() { return 2; }`,
+      "m.js": `function k() { return this; } ${CALLER} export function run() { return k() === undefined ? each([-2])[0] : 0; }`,
     },
-    "k",
   ],
   [
-    "that holds an eval",
+    "whose arrow reads `this`",
     {
-      "m.js": `function k() { return eval('1+2'); } export function a() { return k(); } ${CALLER} export function run() { return 2; }`,
+      "m.js": `function k() { return (() => this)(); } ${CALLER} export function run() { return k() === undefined ? 2 : 0; }`,
     },
-    "k",
   ],
   [
     "of another module, beside top-level code",
     {
       "k.js": "export function k() { return this; }",
-      "m.js": `import { k } from './k.js'; var q = [2]; export function a() { return k(); } ${CALLER} export function run() { return q[0]; }`,
+      "m.js": `import { k } from './k.js'; var q = [2]; ${CALLER} export function run() { return k() === undefined ? q[0] : 0; }`,
     },
-    "k",
   ],
-])(
-  "a function %s, called by name, is an abort body in a program that runs",
-  async (_label, files, name) => {
-    const result = await compileFiles(files);
-    expect(requiredPreparedAbortBodies(result)?.map((row) => [row.name, row.detail])).toEqual([
-      [name, `a direct call of ${name} installs no receiver for its 'this'`],
-    ]);
-    expect(answerOf(result)).toBe(2);
-  },
-  SLOW,
-);
-
-it("the call of such a function aborts", async () => {
-  const result = await compileFiles({
-    "m.js": `function k() { return (() => this)(); } ${CALLER} export function run() { return k() === undefined ? 1 : 2; }`,
-  });
-  expect(() => answerOf(result)).toThrow(WebAssembly.RuntimeError);
-});
+])("a function %s, called by name", async (_label, files) => expect(await run(files)).toBe(2), SLOW);
 
 it(
   "a module of functions alone that only `import()` loads makes its function values",
