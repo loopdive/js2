@@ -219,7 +219,7 @@ log = log * 10 + 3;
       await expectRefusal(
         nsRun("a.mjs", "return (ns.y === undefined ? 1 : 2) + n;"),
         cycle,
-        /ns reads an export with no Prepared home/,
+        /ns reads the namespace of a.\S+ with no Prepared home/,
       );
     });
 

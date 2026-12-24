@@ -18,3 +18,17 @@ export function parseUserSource(...args: Parameters<typeof ts.createSourceFile>)
     Object.assign(source, { statements: ts.setTextRange(ts.factory.createNodeArray(statements), source.statements) });
   return source;
 }
+
+/** The options that parse a file as a Module where neither an import nor an export makes it one. */
+export function asModule(options: ts.ScriptTarget | ts.CreateSourceFileOptions): ts.CreateSourceFileOptions {
+  const given = typeof options === "object" ? options : { languageVersion: options };
+  return {
+    ...given,
+    setExternalModuleIndicator(file) {
+      given.setExternalModuleIndicator?.(file);
+      Object.assign(file, {
+        externalModuleIndicator: (file as { externalModuleIndicator?: unknown }).externalModuleIndicator ?? true,
+      });
+    },
+  };
+}
