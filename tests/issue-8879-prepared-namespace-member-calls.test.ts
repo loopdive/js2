@@ -66,11 +66,14 @@ describe("#8879 calls of a namespace import's member", { timeout: 240_000 }, () 
     });
   });
 
+  it("binds the namespace object of a module that runs no top-level code (#8855)", () =>
+    modulesAgreeWithNode({
+      "lib.mjs": `export function f() { return this; }`,
+      "entry.mjs": `import * as ns from "./lib.mjs"; var out = String(ns.f(1) === ns);`,
+    }));
+
   it("refuses the call where the namespace object cannot be made", async () => {
     const entry = `import * as ns from "./lib.mjs"; var out = ns.f(1);`;
-    expect(await modulesRefusal({ "lib.mjs": `export function f() { return this; }`, "entry.mjs": entry })).toMatch(
-      /namespace object of a module that runs no top-level code/,
-    );
     expect(
       await modulesRefusal({ "lib.mjs": `export const f = (x) => x; export default (x) => x;`, "entry.mjs": entry }),
     ).toMatch(/no Prepared home/);
