@@ -2591,6 +2591,14 @@
       "nextBoundary": "Separate source-level block shadowing and capture proofs from the IR binding scope with the frontend lowering."
     },
     {
+      "path": "src/ir/bindings/binding-evaluation-order.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9102",
+      "nextBoundary": "Move the TypeScript for-of head scope and capture analysis to frontend binding resolution."
+    },
+    {
       "path": "src/ir/bindings/for-of-lexical.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
