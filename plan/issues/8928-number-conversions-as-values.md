@@ -56,6 +56,10 @@ Quality: no second list of names, no second ToInt32, no guard in front of the fo
 
 ## Result
 
+The corpus of #8906 on this branch (`251ba16bf`, 2026-12-24, main `7fadac3a4` merged): 81 of 134 packages have every
+call right, was 73 on main `93444e9a1`; 167 of 264 calls, was 148; no call lost. The gain includes what main gained in
+between (PR 8532). This change's own: redux, color-convert, color-string, ansi-styles, dot-prop.
+
 Held where the program spells `parseInt` or `parseFloat` other than in a planned call: about 3 KB, also for a string
 `"parseInt"`, which a computed read may use.
 
