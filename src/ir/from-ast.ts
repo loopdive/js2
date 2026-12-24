@@ -1928,6 +1928,16 @@ function sourceMapResult(scope: FrontendSourceScope) {
     ? { sourceMapDerivedSources: Object.freeze([...scope.sourceMapState.derived]) }
     : undefined;
 }
+/** (#9115) The storage that the facts give a parameter which arrives as a dynamic value and lives in no cell. */
+const typedParameterStorage = (
+  parameter: ts.ParameterDeclaration,
+  type: IrType,
+  cx: Pick<AstToIrOptions, "checker" | "resolver">,
+) =>
+  type.kind === "dynamic" && sharedStorageOf(parameter, cx) !== "cell"
+    ? cx.resolver?.sealedSites?.parameterStorage(parameter)
+    : undefined;
+
 function lowerMutableParameterStorage(
   param: { name: string; type: IrType; value: IrValueId },
   options: Pick<AstToIrOptions, "logicalVectorTypes" | "resolver">,
@@ -2286,7 +2296,7 @@ export function lowerFunctionAstToIr(
   // openBlock destructure preamble.
   const parameterValues: IrValueId[] = [];
   const pendingDestructures: { pattern: ts.BindingPattern; value: IrValueId }[] = [];
-  const pendingMutableParams: { name: string; type: IrType; value: IrValueId }[] = [];
+  const pendingParameters: (() => void)[] = [];
   const pendingBindings: PendingParameterBinding[] = [];
   const tdzDefaults = refuseParameterTdzReads(
     fn.parameters,
@@ -2310,11 +2320,20 @@ export function lowerFunctionAstToIr(
       pendingDestructures.push({ pattern: astParam.name, value: v });
       continue;
     }
-    if (mutableParameter(astParam, p.name)) {
-      pendingMutableParams.push({ name: p.name, type: p.type, value: v });
-    } else {
+    const param = { name: p.name, type: p.type, value: v };
+    const isWritten = mutableParameter(astParam, p.name);
+    const content = typedParameterStorage(astParam, p.type, options);
+    if (!isWritten && !content) {
       scope.set(p.name, { kind: "local", value: v, type: p.type });
+      continue;
     }
+    const store = (): void => {
+      if (content) scope.set(p.name, bindParameter(builder, p.name, content, v, isWritten));
+      else lowerMutableParameterStorage(param, options, name, scope, builder);
+    };
+    pendingParameters.push(() =>
+      sourceScope ? withGeneratedSourceSite(sourceScope, "binding-scaffold", astParam, store) : store(),
+    );
   }
   let constructorInitSelf: IrValueId | undefined;
   if (options.constructorInitClassShape) {
@@ -2329,17 +2348,8 @@ export function lowerFunctionAstToIr(
   // A parameter that is reassigned reads through mutable storage like a reassigned `let`: seed one slot from the
   // incoming SSA value before any user-body instruction. Selection admits scalar/string parameters plus dynamic ones
   // whose assignments can be boxed into the canonical carrier, so every accepted type has an exact slot.
-  for (const param of pendingMutableParams) {
-    if (sourceScope) {
-      const parameter = fn.parameters.find(
-        (parameter) => ts.isIdentifier(parameter.name) && parameter.name.text === param.name,
-      );
-      if (!parameter) return sourceMapLoweringUnsupported("missing mutable parameter cause");
-      withGeneratedSourceSite(sourceScope, "binding-scaffold", parameter, () =>
-        lowerMutableParameterStorage(param, options, name, scope, builder),
-      );
-    } else lowerMutableParameterStorage(param, options, name, scope, builder);
-  }
+  // (#9115) One whose type the facts give is taken out of its carrier here once.
+  for (const storeParameter of pendingParameters) storeParameter();
 
   if (eagerGenerator) refuseIrGenerator(name);
   // (#1373b C-1) An async fn needs no prologue: `await` lowers per lane in lower.ts. (#8125) A generator's body is
@@ -16969,12 +16979,11 @@ function liftClosureBody(
     const binding = scope.get(parameter.name.text);
     const isWritten =
       Boolean(functionMemberClosure || writtenParameterSlots) && mutableParameter(parameter, parameter.name.text);
-    if (binding?.kind === "local" && binding.type.kind === "dynamic" && sharedStorageOf(parameter, cx) !== "cell") {
-      const [name, content] = [parameter.name.text, cx.resolver?.sealedSites?.parameterStorage(parameter)];
-      if (content) {
-        scaffold(parameter, () => scope.set(name, bindParameter(builder, name, content, binding.value, isWritten)));
-        return;
-      }
+    const content = binding?.kind === "local" ? typedParameterStorage(parameter, binding.type, cx) : undefined;
+    if (binding?.kind === "local" && content) {
+      const { text } = parameter.name;
+      scaffold(parameter, () => scope.set(text, bindParameter(builder, text, content, binding.value, isWritten)));
+      return;
     }
     if (!isWritten) return;
     if (binding?.kind !== "local") demoteToLegacy("body-shape-rejected", "function-member closure parameter binding");

@@ -7,10 +7,6 @@ import type { IrBindingId, IrClassId, IrUnitId } from "../../shared/contracts/ir
 import type { ValType } from "../types.js";
 import type { PhysicalModuleReservations } from "../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
-import {
-  nativeVectorPhysicalType,
-  type NativeVectorTypeReservations,
-} from "../../backend/wasmgc/resources/native-vectors.js";
 import type { TypeDef } from "../../wasm/model/module-records.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import { forEachInstrDeep, type IrBlock, type IrInstr, type IrValueId } from "../core/nodes.js";
@@ -97,7 +93,7 @@ export function reserveSealedClasses(
   types: readonly TypeDef[],
   classes: readonly PhysicalSealedClass[],
   stringType: ValType | undefined,
-  vectors: NativeVectorTypeReservations | undefined,
+  vectorType: (type: IrType) => ValType | undefined,
 ): SealedClassTypes | undefined {
   if (!classes.length) return undefined;
   const [header, ...instances] = classes.map((row) => row.shape);
@@ -109,7 +105,7 @@ export function reserveSealedClasses(
   const structOf = (classId: IrClassId): number => indexOf.get(classId) ?? root;
   const fieldType = (type: IrType): ValType => {
     if (type.kind === "string" && stringType) return stringType;
-    const vector = vectors && nativeVectorPhysicalType(vectors, type);
+    const vector = vectorType(type);
     if (vector) return vector;
     if (type.kind !== "val") throw new Error(`a sealed instance has no slot for ${type.kind}`);
     if (type.typeRef?.binding.kind === "class")

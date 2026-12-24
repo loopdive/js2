@@ -99,7 +99,9 @@ export function parameterStorage(
 ): SlotStorage | undefined {
   const { name, initializer, dotDotDotToken, type, parent } = parameter;
   if (!api.isIdentifier(name) || initializer || dotDotDotToken || type || hasOwnFrame(parent)) return undefined;
-  return typed(storageOf(typeOfLocal(parameter)));
+  const storage = typed(storageOf(typeOfLocal(parameter)));
+  // The dynamic value of a Boolean is no allocation, and most uses take that.
+  return storage?.kind === "boolean" ? undefined : storage;
 }
 
 /**
