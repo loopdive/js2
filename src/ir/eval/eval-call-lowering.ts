@@ -40,6 +40,12 @@ export function lowerCertifiedGlobalEval(
   );
 }
 
+/** The shape of a direct `eval` whose text is known only when it runs. */
+export function runTimeTextEval(call: ts.CallExpression): ExactGlobalEvalCall | undefined {
+  const shape = exactGlobalEvalCall(call);
+  return shape?.direct && constantStringValue(shape.source) === undefined ? shape : undefined;
+}
+
 /**
  * (#8981) A direct call of the realm's `eval` whose text is known only when it runs. Nothing can run that text, so a
  * String stops the program there and not at the start of the function that holds the call. Any other argument is the
@@ -51,8 +57,8 @@ export function lowerRunTimeTextEval(
   host: () => Pick<FunctionObjectLoweringHost, "builder" | "isPristineGlobal">,
   lowerDynamic: (expression: ts.Expression) => IrValueId,
 ): IrValueId | undefined {
-  const shape = exactGlobalEvalCall(call);
-  if (!shape?.direct || constantStringValue(shape.source) !== undefined) return undefined;
+  const shape = runTimeTextEval(call);
+  if (!shape) return undefined;
   const { builder, isPristineGlobal } = host();
   if (!isPristineGlobal(shape.evalIdentifier)) return undefined;
   const value = lowerDynamic(shape.source);
