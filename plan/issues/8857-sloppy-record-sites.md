@@ -158,3 +158,11 @@ materializer, and the record arms of Get and Set).
   which no site cache answers.
 - New row: an array in a module variable, whose elements leave the dense storage (#8536), and an array as a prototype.
 - An assignment to `__proto__` still ends at the abort on main, so no row tests one against the caches.
+
+### raytrace, which compiles on this main
+
+The merge alone made raytrace slower: 90.3 ms against main's 62.7 ms per run. A constructor of `Class.create` reads
+`this.initialize` before its object has a field. Such an object has the empty shape, which a record also got when it became
+an ordinary object, so no site remembered it. The site gave up, and the generic Get turned every new object into an
+ordinary one. A record that became an ordinary object now has a shape of its own (`leftShape`), and sites remember the
+empty one: 53.1 ms (CPU time, three variants alternating in one process, minimum of 10, box at load 28). A row covers it.

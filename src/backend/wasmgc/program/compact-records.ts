@@ -188,6 +188,7 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     record,
     offset: parent.fields.length,
     emptyShape: mod.globals.length,
+    leftShape: mod.globals.length + (slots.recordsOnly ? 3 : 0),
     transition: mod.functions.length + 2,
     shadows: slots.recordsOnly ? mod.functions.length + 3 : undefined,
   };

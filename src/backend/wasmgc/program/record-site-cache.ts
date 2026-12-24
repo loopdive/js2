@@ -255,8 +255,8 @@ export function fillSite(d: RecordLayout, t: SiteTypes, typeIdx: number): WasmFu
       tee(at.owner),
       field(d.record, d.offset),
       tee(at.shape),
-      // A record that became an ordinary object keeps the empty shape, whatever its keys are.
-      { op: "global.get", index: d.emptyShape },
+      // Its shape says nothing about the keys of a record that became an ordinary object.
+      { op: "global.get", index: d.leftShape },
       { op: "object.same" },
       ifEmpty(unknown),
       ...recordSlots.flatMap((i): NeutralInstr[] => [
