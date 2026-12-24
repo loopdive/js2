@@ -2,8 +2,8 @@
 //
 // #8760 — on the standalone Prepared path a class's static blocks run in its static initializer, in the source's order
 // with its static fields (§15.7.14 step 31): `this` is the class, and each block has `var` and lexical bindings of its
-// own (§15.7.11). A `super` property, a direct `eval` and a `using` in one stay refused at select. Each compile takes
-// seconds, so the sub-checks are batched.
+// own (§15.7.11). A direct `eval` in one stays refused at select. Each compile takes seconds, so the
+// sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -129,15 +129,8 @@ var out = r.join();`,
   SLOW,
 );
 
-it.each([
-  [
-    "a super property",
-    "class B {} class C extends B { static { super.x = 1; } }",
-    "has a `super` reference in a static block",
-  ],
-  ["a direct eval", "class C { static { eval('1'); } }", "eval"],
-])(
-  "refuses %s in a static block at select",
-  async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),
+it(
+  "refuses a direct eval in a static block at select",
+  async () => expect(await refusal("class C { static { eval('1'); } }", runnerOptions())).toContain("eval"),
   SLOW,
 );
