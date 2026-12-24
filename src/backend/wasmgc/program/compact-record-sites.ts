@@ -3,7 +3,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { callOperands } from "./call-operands.js";
+import { callOperands, type CallOperands } from "./call-operands.js";
 import { RECORD_WIDTH } from "./compact-record-storage.js";
 import { receiverPrologue } from "./receiver-helper-sites.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
@@ -21,47 +21,84 @@ function target(mod: PhysicalModuleStorage<NeutralInstr>, op?: NeutralInstr) {
   return op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
 }
 
-function smallConstructor(
-  mod: PhysicalModuleStorage<NeutralInstr>,
-  slots: NativeReceiverSlots,
-  source: RecordSlots,
-  prologue: ReturnType<typeof receiverPrologue>,
-  index: number,
-  everywhere: boolean,
-) {
-  let fn = mod.functions[index]!;
-  let receiver = prologue?.(fn);
-  if (!receiver) {
-    // A constructor used as a value can have a forwarding entry before its receiver prologue. That of a class first
-    // tests for `new`, with calls of its own, and refuses in the only `if` before it forwards.
-    const entry = fn.body.slice(fn.body.findIndex((op) => op.op === "if") + 1);
-    const call = entry.findIndex((op) => op.op === "call");
-    if (call < 1 || !entry.slice(0, call).every((op) => op.op === "local.get")) return;
-    const forwarded = target(mod, entry[call]);
-    if (forwarded === undefined || !mod.functions[forwarded]) return;
-    index = forwarded;
-    fn = mod.functions[index]!;
-    receiver = prologue?.(fn);
+// What stands between the calls of an entry: arguments, and what its closure captured.
+const PASSES_OPERANDS: ReadonlySet<string> = new Set(["local.get", "local.set", "record.get", "object.as"]);
+
+/** Code that `new` runs on the object it made: a function, the write it uses, and how the function names the object. */
+interface ConstructorPart {
+  readonly index: number;
+  readonly write: number;
+  readonly isReceiver: (origin: NeutralInstr | undefined) => boolean;
+  readonly sloppy?: boolean;
+}
+
+/** How the parts of a constructor are found and what they write. */
+interface ConstructorReader {
+  readonly mod: PhysicalModuleStorage<NeutralInstr>;
+  readonly calls: CallOperands;
+  readonly source: RecordSlots;
+  readonly prologue: ReturnType<typeof receiverPrologue>;
+  readonly hashedString: number;
+}
+
+/**
+ * What `new` runs on the object after it entered the function `entry`: a class's field initializer, then the
+ * constructor's body, either of which can be missing. A constructor used as a value can have a forwarding entry before
+ * the body. That of a class first tests for `new`, with calls of its own, and refuses in the only `if` before it
+ * forwards.
+ */
+function constructorParts({ mod, calls, source, prologue }: ConstructorReader, entry: number): ConstructorPart[] {
+  const bodyAt = (index: number): ConstructorPart | undefined => {
+    const fn = mod.functions[index]!;
+    const receiver = prologue?.(fn);
+    if (!receiver) return undefined;
+    const saved = fn.body[receiver.end - 2];
+    return { index, write: source.set, isReceiver: (origin) => origin === saved, sloppy: receiver.sloppy };
+  };
+  const direct = bodyAt(entry);
+  if (direct) return [direct];
+  const { define } = source;
+  const { body } = mod.functions[entry]!;
+  const parts: ConstructorPart[] = [];
+  for (const op of body.slice(body.findIndex(({ op }) => op === "if") + 1)) {
+    if (PASSES_OPERANDS.has(op.op)) continue;
+    const index = calls.target(op);
+    if (index === undefined || !mod.functions[index]) break;
+    const forwarded = bodyAt(index);
+    if (forwarded) return [...parts, forwarded];
+    // An initializer takes the object as its first parameter.
+    if (define !== undefined && mod.functions[index]!.body.some((inner) => calls.target(inner) === define))
+      parts.push({ index, write: define, isReceiver: (origin) => origin?.op === "local.get" && origin.index === 0 });
   }
-  if (!receiver || (receiver.sloppy && !everywhere)) return;
-  const saved = receiver.index;
-  const keys: NeutralInstr[] = [];
-  const { definition } = localOrigins(fn, (ops, i, op) => {
-    if (target(mod, op) !== source.set) return;
-    const base = ops[i - 4],
-      owner = ops[i - 1];
-    if (base?.op === "local.get" && base.index === saved && owner?.op === "local.get" && owner.index === saved)
-      keys.push(ops[i - 3]!);
+  return parts;
+}
+
+/** The globals of the literal keys that `part` writes on the new object, `undefined` where one is not known. */
+function writtenKeys({ mod, calls, hashedString }: ConstructorReader, part: ConstructorPart): number[] | undefined {
+  const writes: Site[] = [];
+  const { origin } = localOrigins(mod.functions[part.index]!, (ops, i, op) => {
+    if (calls.target(op) === part.write) writes.push([ops, i]);
   });
-  const distinct = new Set<number>();
-  for (const input of keys) {
-    const key = input.op === "global.get" ? input : resolve(definition(input));
-    if (key?.op !== "global.get") return;
-    if (!literalPropertyKey(mod.globals[key.index], slots.hashedString)) return;
-    distinct.add(key.index);
+  const keys: number[] = [];
+  for (const [ops, at] of writes) {
+    const object = calls.operand(ops, at, 4);
+    if (object !== undefined && !part.isReceiver(origin(ops, object))) continue;
+    const key = origin(ops, calls.operand(ops, at, 3));
+    if (key?.op !== "global.get" || !literalPropertyKey(mod.globals[key.index], hashedString)) return undefined;
+    keys.push(key.index);
   }
-  if (distinct.size >= (everywhere ? 0 : MIN_FIELDS) && distinct.size <= RECORD_WIDTH)
-    return { body: index, keys: [...distinct] };
+  return keys;
+}
+
+/** The body of the constructor `entry` and the keys of its objects, unless they are too few, too many or not known. */
+function smallConstructor(reader: ConstructorReader, entry: number, everywhere: boolean) {
+  const parts = constructorParts(reader, entry);
+  if (parts.length === 0 || (parts.some(({ sloppy }) => sloppy) && !everywhere)) return;
+  const written = parts.map((part) => writtenKeys(reader, part));
+  if (written.includes(undefined)) return;
+  const keys = [...new Set(written.flatMap((each) => each!))];
+  if (keys.length >= (everywhere ? 0 : MIN_FIELDS) && keys.length <= RECORD_WIDTH)
+    return { body: parts.at(-1)!.index, keys };
 }
 
 /** An allocation and the global of each constructor that a call names for it, `undefined` for one no global names. */
@@ -169,13 +206,19 @@ export function specializeRecordAllocations(
   }
   const entryOf = (binding: number | undefined) => (binding === undefined ? undefined : constructors.get(binding));
   const everywhere = slots.recordsOnly === true && mostlyKnown([...candidates.values()].flat(), entryOf);
-  const prologue = receiverPrologue(mod, slots);
+  const reader: ConstructorReader = {
+    mod,
+    calls,
+    source,
+    prologue: receiverPrologue(mod, slots),
+    hashedString: slots.hashedString,
+  };
   const factory = functions.length;
   const eligible = new Map<number, number[] | undefined>();
   const constructorLayouts = new Map<number, readonly number[]>();
   const isSmall = (entry: number): boolean => {
     if (!eligible.has(entry)) {
-      const layout = smallConstructor(mod, slots, source, prologue, entry, everywhere);
+      const layout = smallConstructor(reader, entry, everywhere);
       eligible.set(entry, layout?.keys);
       if (layout) constructorLayouts.set(layout.body, layout.keys);
     }

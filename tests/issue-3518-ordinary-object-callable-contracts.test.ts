@@ -43,6 +43,7 @@ const CONTRACTS = [
   // (#7354 O1) the realm's half of Object.defineProperty / defineProperties / getOwnPropertyDescriptor
   ["js.object.reflect-array-length", [REF, REF, REF], [BOOL]],
   ["js.object.descriptor-define", [REF, REF, REF], []],
+  ["js.object.define-element-data", [REF, REF, REF, FLAGS], []],
   ["js.object.descriptors-define", [REF, REF], []],
   ["js.object.own-descriptor", [REF, REF], [REF]],
   // (#7471) OrdinaryDelete of a canonical key

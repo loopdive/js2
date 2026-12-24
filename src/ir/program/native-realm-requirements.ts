@@ -354,6 +354,7 @@ export const COMPUTED_KEY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.has-own",
   "js.object.own-descriptor",
   "js.object.descriptor-define",
+  "js.object.define-element-data",
   "js.object.reflect-array-length",
 ]);
 /**

@@ -28,13 +28,16 @@ export function localOrigins(
   });
   /** Where the only assignment of the local `op` reads gets its value: `null` for several, `undefined` for none. */
   const definition = (op: NeutralInstr | undefined) => (op?.op === "local.get" ? definitions.get(op.index) : undefined);
-  /** The instruction that computes the value which `ops[at]` leaves, behind copies from local to local. */
+  /**
+   * The instruction that computes the value which `ops[at]` leaves, behind copies from local to local; a
+   * read of a parameter stands for its value.
+   */
   const origin = (ops: NeutralInstr[], at: number | undefined): NeutralInstr | undefined => {
     let site: Site | null | undefined = at === undefined ? undefined : [ops, at];
     for (let copies = 0; site && copies < MAX_COPIES; copies++) {
       const op = resolve(site);
       if (op?.op === "local.tee") site = [site[0], site[1] - 1];
-      else if (op?.op === "local.get") site = definition(op);
+      else if (op?.op === "local.get" && definition(op) !== undefined) site = definition(op);
       else return op;
     }
     return undefined;
