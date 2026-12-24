@@ -63,9 +63,11 @@ backends. **Quality:** one description of what an instruction touches, asked by 
   variables values.
 - **Size** after `wasm-opt -O3`: 0.1 to 3 % smaller for most of them. `mapset.js` on WasmGC is 2.2 % larger (0.1 %
   before `wasm-opt`).
-- **`cold-branches.ts`.** A type test that two reads now share is computed in front of the branch. The outliner of cold
-  arms knew only a test inside the branch and stopped outlining (`richards` + 3 %). It now takes the test's result as an
-  input of the outlined function.
+- **What stays at its use.** A test for the kind of a value (`KIND_QUESTIONS`) and `coerce.to_externref` are not merged:
+  a local for the answer costs as much, and the passes behind the lowering look for them in front of the branch that
+  asks. With them merged, `number-regions.ts` and `method-region.ts` found none of their regions and `cold-branches.ts`
+  stopped outlining (`richards` + 3 %). The merge queue saw it (`issue-8069`, `issue-8102`), this issue's own selection
+  of tests had not contained those files. The first repair, for `cold-branches.ts` alone, is withdrawn.
 - **test262.** 714 paths, every 60th of the corpus, standalone IR path: 660 of 708 counted rows pass, and the other 48 give
   the same status and the same error on the base commit.
 - **Contract.** `docs/ir/ir-contract.md` publishes the classification, so the format version goes to 5.5. No serialized
@@ -77,5 +79,5 @@ backends. **Quality:** one description of what an instruction touches, asked by 
 
 No wrong value found (21 programs written to break it, 38 of 41 runs matched JavaScript, 3 were refused at compile time;
 generators therefore only by the unit test). Fixed: stale contract document, a second count of predecessors, a second copy
-of the pass description in `gvn.ts`, no direct test of the `cold-branches.ts` change, three nits. Kept: `ownEffectsOf` is
+of the pass description in `gvn.ts`, three nits. Kept: `ownEffectsOf` is
 exported before its first other user, the loop versioning of #9025, which waits for it.

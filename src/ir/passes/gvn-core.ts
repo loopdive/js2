@@ -51,7 +51,8 @@
 //     sites). A NEW instruction kind is a full barrier there until classified,
 //     so it is inert here by default,
 //   - it has no nested buffers (structural instrs are not values to reuse),
-//   - it reads no memory, or only memory of known kinds.
+//   - it reads no memory, or only memory of known kinds,
+//   - it is worth a local (`staysAtItsUse`).
 //
 // The key serializes the WHOLE instruction minus `result`/`site`/`alloc`
 // (a replacer drops those and stringifies bigints). Over-keying (an
@@ -84,6 +85,7 @@
 // mechanism that never fired closes a door that was never opened (#4157,
 // twice in one session).
 
+import { KIND_QUESTIONS } from "../core/intrinsics.js";
 import { suspendsFunction } from "../core/node-questions.js";
 import type { IrBlock, IrFunction, IrInstr, IrValueId } from "../nodes.js";
 import { forEachNestedBuffer, mapNestedBuffers } from "../nodes.js";
@@ -127,8 +129,17 @@ function keyOf(instr: IrInstr): string | null {
   }
 }
 
-/** Whether an instruction with a result does nothing but answer it. */
+/**
+ * A question about the kind of a value, and a conversion that emits nothing: a local for the answer costs as much, and
+ * the passes behind the lowering look for them in front of the branch that asks (`number-regions.ts`,
+ * `method-region.ts`, `cold-branches.ts`).
+ */
+const staysAtItsUse = (instr: IrInstr): boolean =>
+  instr.kind === "coerce.to_externref" || (instr.kind === "intrinsic" && KIND_QUESTIONS.has(instr.id));
+
+/** Whether an instruction with a result does nothing but answer it, and is worth a local. */
 function numberable(instr: IrInstr, fx: IrEffects): boolean {
+  if (staysAtItsUse(instr)) return false;
   const touchesSlots = fx.allSlots || fx.readSlots.size > 0 || fx.writeSlots.size > 0;
   return instr.alloc === undefined && !fx.creates && !fx.control && !touchesSlots && !writesMemory(fx);
 }
