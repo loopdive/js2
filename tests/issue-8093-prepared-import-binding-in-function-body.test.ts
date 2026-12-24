@@ -177,6 +177,31 @@ log = log * 10 + 3;
       });
   });
 
+  const nsRun = (module: string, body: string) =>
+    `import * as ns from "./${module}";\nexport function run(n) { ${body} }`;
+  const ambiguous = {
+    "mid.mjs": `export * from "./a.mjs";\nexport * from "./b.mjs";\n`,
+    "a.mjs": `export let x = 10;\nexport function f() { return 10; }\n`,
+    "b.mjs": `export let x = 20;\nexport function f() { return 20; }\n`,
+  };
+
+  it("answers a name two `export *` provide as absent from the namespace", async () => {
+    // Node's answers, written out: vitest loads the modules itself, and its loader keeps the first `export *`.
+    const read = nsRun("mid.mjs", "return (ns.x === undefined ? 1 : ns.x) + n;");
+    expect(await preparedRun(read, ambiguous, 3)).toBe(4);
+    const call = nsRun("mid.mjs", "try { return ns.f(); } catch (e) { return e instanceof TypeError ? 7 : 8; }");
+    expect(await preparedRun(call, ambiguous, 3)).toBe(7);
+  });
+
+  it("passes the namespace object to a member call, of a module that runs no top-level code too", async () => {
+    await expectNodeResult("ns-value", nsRun("m.mjs", "return (ns.default() === ns ? 1 : 2) + n;"), {
+      "m.mjs": `export default function () { return this; }`,
+    });
+    await expectNodeResult("ns-this", nsRun("pkg.mjs", "return ns.t() + n;"), {
+      "pkg.mjs": `export function t() { return this === undefined ? 100 : 200; }`,
+    });
+  });
+
   describe("refuses at planning what it cannot answer as Node does (never an abort body)", () => {
     async function expectRefusal(driver: string, files: Files, reason: RegExp) {
       const program = typedEntryProgram(driver, [{ name: "run", arity: 1 }]);
@@ -188,25 +213,7 @@ log = log * 10 + 3;
         new RegExp(`^refused: .*${reason.source}`),
       );
     }
-    const nsRun = (module: string, body: string) =>
-      `import * as ns from "./${module}";\nexport function run(n) { ${body} }`;
-    const ambiguous = {
-      "mid.mjs": `export * from "./a.mjs";\nexport * from "./b.mjs";\n`,
-      "a.mjs": `export let x = 10;\nexport function f() { return 10; }\n`,
-      "b.mjs": `export let x = 20;\nexport function f() { return 20; }\n`,
-    };
-
-    it("a name two `export *` provide (§16.2.1.6.3 ResolveExport is ambiguous)", async () => {
-      await expectRefusal(
-        nsRun("mid.mjs", "return (ns.x === undefined ? 1 : ns.x) + n;"),
-        ambiguous,
-        /namespace object of a module that runs no top-level code/,
-      );
-      await expectRefusal(
-        nsRun("mid.mjs", "return ns.f() + n;"),
-        ambiguous,
-        /namespace object of a module that runs no top-level code/,
-      );
+    it("an import of a name two `export *` provide (§16.2.1.6.3 ResolveExport is ambiguous)", async () => {
       const named = `import { x } from "./mid.mjs";\nexport function run(n) { return x + n; }`;
       await expectRefusal(named, ambiguous, /import of x resolves to no binding \(ambiguous\)/);
     });
@@ -220,24 +227,6 @@ log = log * 10 + 3;
         nsRun("a.mjs", "return (ns.y === undefined ? 1 : 2) + n;"),
         cycle,
         /ns reads the namespace of a.\S+ with no Prepared home/,
-      );
-    });
-
-    it("the namespace of a module that runs no top-level code, read as a value", async () => {
-      const files = { "m.mjs": `export default function () { return this; }` };
-      await expectRefusal(
-        nsRun("m.mjs", "return (ns.default() === ns ? 1 : 2) + n;"),
-        files,
-        /namespace object of a module that runs no top-level code/,
-      );
-    });
-
-    it("a namespace member call of a function that reads `this` (the namespace object)", async () => {
-      const pkg = `export function t() { return this === undefined ? 100 : 200; }`;
-      await expectRefusal(
-        nsRun("pkg.mjs", "return ns.t() + n;"),
-        { "pkg.mjs": pkg },
-        /namespace object of a module that runs no top-level code/,
       );
     });
 
