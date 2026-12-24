@@ -36,7 +36,7 @@ export const reserveNativeRealmProxies = (
   layouts: NativeObjectLayoutReservations,
 ): TypeReservation => tx.reserveType(key, createProxyCarrierType(hasOptionalFields(layouts)));
 
-interface RealmKernel {
+export interface RealmKernel {
   readonly kernel: NativeBuiltinFunctionReservations;
 }
 
