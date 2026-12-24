@@ -6,7 +6,7 @@ import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { forEachInstrDeep, irVal, type IrFunction, type IrInstr, type IrValueId } from "../src/ir/nodes.js";
 import { constantFold } from "../src/ir/passes/constant-fold.js";
 import { deadCode } from "../src/ir/passes/dead-code.js";
-import { forwardInt32Words } from "../src/ir/passes/forward-int32-words.js";
+import { narrowIntegers } from "../src/ir/passes/narrow-integers.js";
 import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -16,6 +16,8 @@ import { requireProgram, sourcePacket, typedOptions } from "./helpers/typed-prog
 const ids = createTestIrFunctionIdentityFactory("forward-int32-words");
 const F64 = irVal({ kind: "f64" });
 const I32 = irVal({ kind: "i32" });
+
+const narrowed = (fn: IrFunction): IrFunction => narrowIntegers([fn])[0]!;
 
 type Build = (b: IrFunctionBuilder, word: IrValueId, number: IrValueId) => IrValueId;
 function functionOf(build: Build): IrFunction {
@@ -31,9 +33,9 @@ function functionOf(build: Build): IrFunction {
 function operations(build: Build): string[] {
   const fn = functionOf(build);
   expect(verifyIrFunction(fn)).toEqual([]);
-  const after = forwardInt32Words(fn);
+  const after = narrowed(fn);
   expect(verifyIrFunction(after)).toEqual([]);
-  expect(forwardInt32Words(deadCode(after))).toEqual(deadCode(after));
+  expect(narrowed(deadCode(after))).toEqual(deadCode(after));
   return opsOf(deadCode(after));
 }
 function opsOf(fn: IrFunction): string[] {
@@ -99,7 +101,7 @@ it("leaves a function without int32 values alone", () => {
   b.openBlock();
   b.terminate({ kind: "return", values: [over(b, x, 5)] });
   const fn = b.finish();
-  expect(forwardInt32Words(fn)).toBe(fn);
+  expect(narrowed(fn)).toBe(fn);
 });
 
 it(

@@ -597,13 +597,17 @@ export function emitVecIndex(
   if (asVal(b.typeOf(key))?.kind === "i32") return key;
   const index = b.emitUnary("i32.trunc_sat_f64_s", key, IR_I32);
   if (integral) return index;
-  const exact = b.emitBinary("f64.eq", b.emitUnary("f64.convert_i32_s", index, IR_F64), key, IR_I32);
   return b.emitIfElseValue(
-    exact,
+    emitIsExactIndex(index, key, b),
     () => index,
     () => inexactVecIndex(key, index, b),
     IR_I32,
   );
+}
+
+/** Whether `i32.trunc_sat_f64_s` carried the f64 `key` to `index` exactly. */
+export function emitIsExactIndex(index: IrValueId, key: IrValueId, b: IrFunctionBuilder): IrValueId {
+  return b.emitBinary("f64.eq", b.emitUnary("f64.convert_i32_s", index, IR_F64), key, IR_I32);
 }
 
 /**

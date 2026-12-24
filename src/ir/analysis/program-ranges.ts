@@ -1,0 +1,123 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * Which integers the globals and the number buffers of a program can hold.
+ *
+ * Every write to either is an instruction of some function, so a place holds the union of what is written to it, and
+ * what it starts with. A value that is written may rest on the place itself, or on another one: the fixpoint of
+ * `IntegerRanges` goes on through the whole program. A function runs again when a place it reads has grown.
+ */
+import { irGlobalBindingKey } from "../core/global-binding-keys.js";
+import { instructionBuffersOf } from "../core/node-questions.js";
+import {
+  forEachInstrDeep,
+  type IrFunction,
+  type IrInstr,
+  type IrInstrBufferGet,
+  type IrInstrBufferSet,
+  type IrInstrGlobalGet,
+  type IrInstrGlobalSet,
+  type IrValueId,
+} from "../core/nodes.js";
+import { BUFFER_LAYOUTS, type IrNumberBuffer } from "../core/number-buffers.js";
+import { RangeJoin, unionOfFound, type Found } from "./range-join.js";
+import { ELEMENT_RANGES, IntegerRanges } from "./value-ranges.js";
+
+/** Two rounds bring a counter back to its bound, and what is computed from it. */
+const NARROWING_ROUNDS = 2;
+
+type PlaceRead = IrInstrGlobalGet | IrInstrBufferGet;
+type PlaceWrite = IrInstrGlobalSet | IrInstrBufferSet;
+
+interface Place {
+  readonly join: RangeJoin;
+  readonly initial: Found;
+  /** Absent for a global. */
+  readonly buffer?: IrNumberBuffer;
+  readonly writes: { readonly ranges: IntegerRanges; readonly value: IrValueId }[];
+  readonly readers: Set<IntegerRanges>;
+}
+
+export class ProgramRanges {
+  private readonly places = new Map<string, Place>();
+  private readonly functions = new Map<IrFunction, IntegerRanges>();
+  private readonly written = new Map<IntegerRanges, Set<Place>>();
+
+  constructor(functions: readonly IrFunction[]) {
+    for (const fn of functions) this.addFunction(fn);
+    const waiting = new Set(this.functions.values());
+    for (const ranges of waiting) {
+      waiting.delete(ranges);
+      ranges.grow();
+      for (const place of this.written.get(ranges)!)
+        if (place.join.update(this.flowingTo(place), true)) for (const reader of place.readers) waiting.add(reader);
+    }
+    for (let round = 0; round < NARROWING_ROUNDS; round++) {
+      for (const ranges of this.functions.values()) ranges.narrow();
+      for (const place of this.places.values()) place.join.update(this.flowingTo(place), false);
+    }
+    for (const ranges of this.functions.values()) ranges.narrow();
+  }
+
+  /** The ranges of a function of the program. */
+  rangesOf(fn: IrFunction): IntegerRanges {
+    return this.functions.get(fn)!;
+  }
+
+  private addFunction(fn: IrFunction): void {
+    const ranges = new IntegerRanges(fn, (read) => this.held(read));
+    const written = new Set<Place>();
+    const visit = (instr: IrInstr): void => {
+      if (instr.kind === "global.get" || instr.kind === "buffer.get") this.placeOf(instr)?.readers.add(ranges);
+      if (instr.kind !== "global.set" && instr.kind !== "buffer.set") return;
+      const place = this.placeOf(instr);
+      if (!place) return;
+      place.writes.push({ ranges, value: instr.kind === "global.set" ? instr.value : instr.newValue });
+      written.add(place);
+    };
+    for (const buffer of instructionBuffersOf(fn)) for (const instr of buffer) forEachInstrDeep(instr, visit);
+    this.functions.set(fn, ranges);
+    this.written.set(ranges, written);
+  }
+
+  private placeOf(access: PlaceRead | PlaceWrite): Place | undefined {
+    const buffer = "buffer" in access ? access.buffer : undefined;
+    if ("target" in access && access.target.binding.kind !== "source") return undefined;
+    const key = "target" in access ? irGlobalBindingKey(access.target.binding) : `buffer|${access.buffer.id}`;
+    let place = this.places.get(key);
+    if (!place) {
+      const initial = buffer?.contents ? storedRange(buffer, contentsRange(buffer.contents))! : ZERO;
+      place = { join: new RangeJoin(), initial, buffer, writes: [], readers: new Set() };
+      place.join.update(initial, true);
+      this.places.set(key, place);
+    }
+    return place;
+  }
+
+  private held(read: PlaceRead): Found | undefined {
+    const place = this.placeOf(read);
+    return place ? place.join.found : null;
+  }
+
+  private flowingTo({ initial, writes, buffer }: Place): Found | undefined {
+    const written = writes.map(({ ranges, value }) => {
+      const found = ranges.found(value);
+      return buffer ? storedRange(buffer, found) : found;
+    });
+    return unionOfFound([initial, ...written]);
+  }
+}
+
+const ZERO: Found = { min: 0, max: 0 };
+
+function contentsRange(contents: readonly number[]): Found {
+  const areIntegers = contents.every((value) => Number.isSafeInteger(value) && !Object.is(value, -0));
+  return areIntegers ? { min: Math.min(...contents), max: Math.max(...contents) } : null;
+}
+
+/** What a read answers for an element that got `value`: an integer one keeps the low bits of a number it cannot hold. */
+function storedRange({ element }: IrNumberBuffer, value: Found | undefined): Found | undefined {
+  const { storage } = BUFFER_LAYOUTS[element];
+  const whole = ELEMENT_RANGES.get(storage);
+  if (value === undefined || !whole) return storage === "f64" ? value : null;
+  return value && value.min >= whole.min && value.max <= whole.max ? value : whole;
+}

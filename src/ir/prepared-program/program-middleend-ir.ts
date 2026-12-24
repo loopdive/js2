@@ -6,17 +6,16 @@ import { analyzeEscape } from "../analysis/escape.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
 import type { IrFunction, IrModule } from "../nodes.js";
 import { constantFold } from "../passes/constant-fold.js";
-import { forwardInt32Words } from "../passes/forward-int32-words.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { projectTruth } from "../passes/project-truth.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js";
 import { deadCode } from "../passes/dead-code.js";
+import { takeDecidedBranches } from "../passes/decided-branches.js";
 import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { monomorphize } from "../passes/monomorphize.js";
-import { narrowCounters } from "../passes/narrow-counters.js";
-import { narrowBitwiseResults } from "../passes/narrow-bitwise-results.js";
+import { narrowIntegers } from "../passes/narrow-integers.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
@@ -51,7 +50,7 @@ export function runHygienePassesIr(
 ): IrFunction {
   let current = fn;
   for (let iteration = 0; iteration < 10 && !finished.has(current); iteration++) {
-    const folded = constantFold(current, registry);
+    const folded = takeDecidedBranches(constantFold(current, registry), registry);
     const numbered = mode === "off" ? folded : gvnCore(folded, { poison: mode === "poison" }, counters);
     const next = simplifyCFG(deadCode(numbered, registry));
     if (next === current) finished.add(current);
@@ -93,7 +92,7 @@ export function optimizePreparedIrProgramIr(
   const hygienic = input.ir.functions.map((fn) => {
     const forwarded = nativeNumbers ? forwardBoxedNumbers(fn) : fn;
     const clean = hygiene(standalone ? projectTruth(forwarded) : forwarded);
-    return validate(hygiene(unrollAndJam(hygiene(narrowCounters(clean)))));
+    return validate(clean);
   });
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
   const inlined = { ...input.ir, ...inlineSmall({ ...input.ir, functions: hygienic }, allocations) };
@@ -133,8 +132,8 @@ export function optimizePreparedIrProgramIr(
   const ir = {
     ...inlined,
     ...tagged.module,
-    functions: tagged.module.functions.map((fn) => {
-      const optimized = hygiene(nativeNumbers ? forwardInt32Words(narrowBitwiseResults(fn)) : fn);
+    functions: narrowIntegers(tagged.module.functions).map((fn) => {
+      const optimized = hygiene(unrollAndJam(hygiene(fn)));
       return validate(
         batch === "off"
           ? optimized

@@ -70,6 +70,7 @@ import {
   lowerNumberBufferRead,
   lowerNumberBufferStore,
   lowerNumberBufferUpdate,
+  type ElementKey,
   type NumberBufferLoweringHost,
   type NumberBufferResolver,
 } from "./arrays/number-buffer-lowering.js";
@@ -6864,9 +6865,22 @@ function lowerElementIndex(
   cx: LowerCtx,
   rejectKey: (detail: string) => never,
 ): ElementSlot {
+  const { key, integral, proven, staticIndex } = lowerElementKey(access, cx, rejectKey);
+  return { index: emitVecIndex(key, integral, cx), proven, staticIndex };
+}
+
+/** The key of an element access, before {@link lowerElementIndex} makes a vec index of it. */
+function lowerElementKey(
+  access: ts.ElementAccessExpression,
+  cx: LowerCtx,
+  rejectKey: (detail: string) => never,
+): ElementKey & Pick<ElementSlot, "staticIndex"> {
   const proven = isProvenInBoundsIr(access, cx) || cx.resolver?.elementExists?.(access) === true;
   const range = int32ExactRange(staticRangeContextOf(cx), access.argumentExpression);
-  if (range) return { index: emitI32PureExpr(access.argumentExpression, cx), proven, staticIndex: range.min >= 0 };
+  if (range) {
+    const key = emitI32PureExpr(access.argumentExpression, cx);
+    return { key, integral: true, proven, staticIndex: range.min >= 0 };
+  }
   const key = lowerExpr(access.argumentExpression, cx, IR_F64);
   const keyType = cx.builder.typeOf(key);
   const scalar = asVal(keyType)?.kind;
@@ -6881,7 +6895,7 @@ function lowerElementIndex(
   );
   const isInteger = proven || staticIndex || readsAtInteger(access);
   const integral = isInteger || isI32Pure(access.argumentExpression, cx);
-  return { index: emitVecIndex(key, integral, cx), proven, staticIndex };
+  return { key, integral, proven, staticIndex };
 }
 
 /**
@@ -7219,8 +7233,8 @@ function numberBufferHost(cx: LowerCtx): NumberBufferLoweringHost {
       const binding = cx.resolver?.resolveModuleBinding?.(name);
       if (binding) lowerResolvedModuleBindingTdzCheck(name.text, binding, cx);
     },
-    lowerIndex: (access) =>
-      lowerElementIndex(access, cx, (detail) => demoteToLegacy("element-access-unsupported", `ir/from-ast: ${detail}`)),
+    lowerKey: (access) =>
+      lowerElementKey(access, cx, (detail) => demoteToLegacy("element-access-unsupported", `ir/from-ast: ${detail}`)),
   };
 }
 

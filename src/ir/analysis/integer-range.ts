@@ -12,7 +12,7 @@ export interface IntegerRange {
  * The range of an f64 result that is exact. Past the safe integers it is rounded, and i32 arithmetic, which keeps the value
  * modulo 2^32, would no longer agree with it (`int32ExactRange`).
  */
-function exactRange(min: number, max: number): IntegerRange | undefined {
+export function exactRange(min: number, max: number): IntegerRange | undefined {
   return Number.isSafeInteger(min) && Number.isSafeInteger(max) ? { min, max } : undefined;
 }
 
@@ -32,4 +32,14 @@ export function multiplyRanges(left: IntegerRange, right: IntegerRange): Integer
 /** `range` when every integer in it is an int32. */
 export function int32Range(range: IntegerRange | undefined): IntegerRange | undefined {
   return range && fitsInt32(range.min) && fitsInt32(range.max) ? range : undefined;
+}
+
+/** `range` when every integer in it is a uint32. */
+export function uint32Range(range: IntegerRange | undefined): IntegerRange | undefined {
+  return range && range.min >= 0 && range.max < 2 ** 32 ? range : undefined;
+}
+
+/** The range of a value that is one of two. */
+export function unionRange(left: IntegerRange, right: IntegerRange): IntegerRange {
+  return { min: Math.min(left.min, right.min), max: Math.max(left.max, right.max) };
 }
