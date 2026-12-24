@@ -20,7 +20,7 @@ import {
   type PrimitiveObjectConstructor,
 } from "../../runtime/contracts/primitive-object-constructors.js";
 import { functionPrototypeSurvey } from "./function-prototypes.js";
-import { hasArgumentsFrame, materializesStableArguments } from "../analysis/ast-scope.js";
+import { hasArgumentsFrame, materializesStableArguments, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
 import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
@@ -484,6 +484,15 @@ function takenStringMethod(node: ts.Node, stringTyped: ProgramLane["stringTyped"
   return taken && stringTyped?.(taken.value) === true ? key : undefined;
 }
 
+/** (#9090) Whether `node` reads a conversion method by its bare name, which the global object inherits. */
+const namesGlobalConversion = (node: ts.Node): boolean =>
+  ts.isIdentifier(node) &&
+  objectPrototypeConversion(node.text) !== undefined &&
+  !ts.isImportSpecifier(node.parent) &&
+  !ts.isExportSpecifier(node.parent) &&
+  !isNonReferenceName(node) &&
+  !resolvesToSourceBinding(node);
+
 /**
  * (#8692) Whether `node` may name the option `maxByteLength` of an object: any spelling of it (within a string literal,
  * which JSON.parse may read, too) but the read of a member, a buffer's getter.
@@ -872,7 +881,8 @@ export function programObjects(
     copiesProperties ||= objectStatic === "assign" || copiesDataProperties(node);
     listsOwnKeys ||= objectStatic === DESCRIPTORS_READ || staticValues.has(DESCRIPTORS_READ);
     deletes ||= ts.isDeleteExpression(node);
-    if (deletesRootConversion(node) || takesConversion(node)) realmFamilies.add("object");
+    if (deletesRootConversion(node) || takesConversion(node) || namesGlobalConversion(node))
+      realmFamilies.add("object");
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     functionPrototypes.note(node, objectStatic === "create" ? (node as ts.CallExpression).arguments[0] : undefined);
     setsPrototypeOf ||= isNameOrText(node) && node.text === "setPrototypeOf";
