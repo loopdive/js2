@@ -12,7 +12,7 @@ import { ts } from "../../ts-api.js";
 import { isBuiltInFunction } from "./eval-value-calls.js";
 import { guessedTexts } from "./guessed-texts.js";
 import { knownFunctionPieces } from "./known-function-texts.js";
-import { argumentTexts } from "./literal-dynamic-code.js";
+import { argumentTexts } from "./function-site-texts.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 const CALLEE = `${WRITTEN_NAME_PREFIX}function`;

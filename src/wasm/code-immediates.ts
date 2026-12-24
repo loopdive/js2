@@ -1,0 +1,287 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * A spec-table walker over a code section payload that reports every function,
+ * global, tag and concrete type index immediate with its offset and LEB width.
+ * It is written from the binary format's opcode tables, not from
+ * `src/emit/binary.ts`, so object tests can check relocation completeness
+ * against an independent decode (#8082). Unknown SIMD instructions fail closed.
+ */
+
+export type ImmediateKind = "func" | "global" | "tag" | "type";
+
+export interface CodeImmediate {
+  kind: ImmediateKind;
+  /** Offset of the LEB within the code section payload. */
+  offset: number;
+  width: number;
+  value: number;
+}
+
+export class Reader {
+  pos = 0;
+  constructor(readonly bytes: Uint8Array) {}
+  byte(): number {
+    if (this.pos >= this.bytes.length) throw new Error("code section truncated");
+    return this.bytes[this.pos++]!;
+  }
+  u32(): number {
+    let value = 0;
+    for (let shift = 0; ; shift += 7) {
+      const b = this.byte();
+      if (shift === 28 && b > 15) throw new Error("invalid Wasm u32");
+      value += (b & 0x7f) * 2 ** shift;
+      if ((b & 0x80) === 0) return value;
+    }
+  }
+  /** Signed LEB (s32/s33/s64); the value is exact only below 2^53. */
+  sleb(): number {
+    let value = 0;
+    let shift = 0;
+    let b: number;
+    do {
+      b = this.byte();
+      value += (b & 0x7f) * 2 ** shift;
+      shift += 7;
+    } while (b & 0x80);
+    return b & 0x40 ? value - 2 ** shift : value;
+  }
+  blob(): Uint8Array {
+    const size = this.u32(),
+      start = this.pos;
+    this.skip(size);
+    return this.bytes.subarray(start, this.pos);
+  }
+  skip(n: number): void {
+    if (n > this.bytes.length - this.pos) throw new Error("truncated Wasm section");
+    this.pos += n;
+  }
+}
+
+/** Bodies start at the locals vector and exclude their encoded size. */
+export function* emittedFunctionBodies(binary: Uint8Array): IterableIterator<Uint8Array> {
+  const sections = new Reader(binary);
+  sections.skip(8);
+  while (sections.pos < binary.length) {
+    const id = sections.byte();
+    const payload = sections.blob();
+    if (id !== 10) continue;
+    const code = new Reader(payload);
+    for (let count = code.u32(); count > 0; count--) yield code.blob();
+    if (code.pos !== payload.length) throw new Error("Invalid Wasm code section length");
+    return;
+  }
+}
+
+/** One immediate operand shape of the binary format. */
+type Operand =
+  | ImmediateKind
+  | "heap" // s33 heap type
+  | "block" // block type
+  | "u32"
+  | "byte"
+  | "sleb"
+  | "f32"
+  | "f64"
+  | "memarg"
+  | "br_table"
+  | "select_types"
+  | "try_table_catches";
+
+const range = (from: number, to: number, operands: Operand[]) =>
+  Array.from({ length: to - from + 1 }, (_, i) => [from + i, operands] as const);
+
+/** Opcodes with immediates; every other single-byte opcode up to 0xd6 has none. */
+const OPERANDS = new Map<number, Operand[]>([
+  ...range(0x02, 0x04, ["block"]),
+  [0x06, ["block"]], // try
+  [0x07, ["tag"]], // catch
+  [0x08, ["tag"]], // throw
+  [0x09, ["u32"]], // rethrow
+  [0x0c, ["u32"]],
+  [0x0d, ["u32"]],
+  [0x0e, ["br_table"]],
+  [0x10, ["func"]],
+  [0x11, ["type", "u32"]],
+  [0x12, ["func"]],
+  [0x13, ["type", "u32"]],
+  [0x14, ["type"]],
+  [0x15, ["type"]],
+  [0x18, ["u32"]], // delegate
+  [0x1c, ["select_types"]],
+  [0x1f, ["block", "try_table_catches"]],
+  ...range(0x20, 0x22, ["u32"]),
+  [0x23, ["global"]],
+  [0x24, ["global"]],
+  [0x25, ["u32"]],
+  [0x26, ["u32"]],
+  ...range(0x28, 0x3e, ["memarg"]),
+  [0x3f, ["u32"]],
+  [0x40, ["u32"]],
+  [0x41, ["sleb"]],
+  [0x42, ["sleb"]],
+  [0x43, ["f32"]],
+  [0x44, ["f64"]],
+  [0xd0, ["heap"]],
+  [0xd2, ["func"]],
+  [0xd5, ["u32"]],
+  [0xd6, ["u32"]],
+]);
+
+/** 0xFB (GC) sub-opcodes 0..30; absent entries have no immediate. */
+const GC_OPERANDS = new Map<number, Operand[]>([
+  [0, ["type"]],
+  [1, ["type"]],
+  ...range(2, 5, ["type", "u32"]),
+  [6, ["type"]],
+  [7, ["type"]],
+  ...range(8, 10, ["type", "u32"]),
+  ...range(11, 14, ["type"]),
+  [16, ["type"]],
+  [17, ["type", "type"]],
+  [18, ["type", "u32"]],
+  [19, ["type", "u32"]],
+  ...range(20, 23, ["heap"]),
+  [24, ["byte", "u32", "heap", "heap"]],
+  [25, ["byte", "u32", "heap", "heap"]],
+]);
+
+/** 0xFC (misc) sub-opcodes 0..17; absent entries have no immediate. */
+const MISC_OPERANDS = new Map<number, Operand[]>([
+  [8, ["u32", "u32"]],
+  [9, ["u32"]],
+  [10, ["u32", "u32"]],
+  [11, ["u32"]],
+  [12, ["u32", "u32"]],
+  [13, ["u32"]],
+  [14, ["u32", "u32"]],
+  ...range(15, 17, ["u32"]),
+]);
+
+// Vector operations emitted by the linear string scanner, including after O4.
+// Unlike the GC and misc tables, missing entries here must reject the module.
+const SIMD_OPERANDS = new Map<number, Operand[]>([
+  [0x00, ["memarg"]], // v128.load
+  [0x08, ["memarg"]], // v128.load16_splat
+  [0x1d, ["byte"]], // i64x2.extract_lane
+  [0x2d, []], // i16x8.eq
+  [0x4e, []], // v128.and
+  [0x51, []], // v128.xor
+  [0x53, []], // v128.any_true
+  [0x65, []], // i8x16.narrow_i16x8_s
+]);
+
+export function isDecodedSimdOpcode(sub: number): boolean {
+  return SIMD_OPERANDS.has(sub);
+}
+
+/** Decode every index immediate of a code section payload, in order. */
+export function codeImmediates(
+  payload: Uint8Array,
+  visit?: (offset: number, opcode: number, subopcode: number | undefined, fn: number) => void,
+  collect = true,
+): CodeImmediate[] {
+  const r = new Reader(payload);
+  const out: CodeImmediate[] = [];
+  const index = (kind: ImmediateKind) => {
+    const offset = r.pos;
+    const value = r.u32();
+    if (collect) out.push({ kind, offset, width: r.pos - offset, value });
+  };
+  /** An s33 heap type or block type index: only a non-negative value is a type index. */
+  const s33Type = () => {
+    const offset = r.pos;
+    const value = r.sleb();
+    if (collect && value >= 0) out.push({ kind: "type", offset, width: r.pos - offset, value });
+  };
+  const valType = () => {
+    const b = r.byte();
+    if (b === 0x63 || b === 0x64) s33Type();
+  };
+  const operand = (shape: Operand) => {
+    switch (shape) {
+      case "func":
+      case "global":
+      case "tag":
+      case "type":
+        index(shape);
+        break;
+      case "heap":
+        s33Type();
+        break;
+      case "block": {
+        const b = r.bytes[r.pos]!;
+        if (b === 0x63 || b === 0x64) valType();
+        else if (b >= 0x40 && b < 0x80)
+          r.skip(1); // empty (0x40) or a one-byte value type
+        else s33Type();
+        break;
+      }
+      case "u32":
+        r.u32();
+        break;
+      case "byte":
+        r.skip(1);
+        break;
+      case "sleb":
+        r.sleb();
+        break;
+      case "f32":
+        r.skip(4);
+        break;
+      case "f64":
+        r.skip(8);
+        break;
+      case "memarg":
+        if (r.u32() & 64) r.u32();
+        r.u32();
+        break;
+      case "br_table":
+        for (let n = r.u32(); n >= 0; n--) r.u32(); // targets plus the default
+        break;
+      case "select_types":
+        for (let n = r.u32(); n > 0; n--) valType();
+        break;
+      case "try_table_catches":
+        for (let n = r.u32(); n > 0; n--) {
+          const kind = r.byte();
+          if (kind === 0x00 || kind === 0x01) index("tag");
+          r.u32();
+        }
+        break;
+    }
+  };
+  const instruction = (fn: number) => {
+    const offset = r.pos;
+    const op = r.byte();
+    let operands: Operand[] | undefined;
+    if (op === 0xfd) {
+      const sub = r.u32();
+      operands = SIMD_OPERANDS.get(sub);
+      if (!operands) throw new Error("unsupported SIMD opcode " + sub);
+      visit?.(offset, op, sub, fn);
+    } else if (op === 0xfb || op === 0xfc) {
+      const sub = r.u32();
+      if (sub > (op === 0xfb ? 30 : 17)) throw new Error("unsupported prefixed Wasm opcode");
+      visit?.(offset, op, sub, fn);
+      operands = (op === 0xfb ? GC_OPERANDS : MISC_OPERANDS).get(sub);
+    } else if (op > 0xd6) throw new Error(`opcode 0x${op.toString(16)} is not decoded`);
+    else {
+      visit?.(offset, op, undefined, fn);
+      operands = OPERANDS.get(op);
+    }
+    for (const shape of operands ?? []) operand(shape);
+  };
+
+  const count = r.u32();
+  for (let f = 0; f < count; f++) {
+    const size = r.u32();
+    const end = r.pos + size;
+    for (let groups = r.u32(); groups > 0; groups--) {
+      r.u32();
+      valType();
+    }
+    while (r.pos < end) instruction(f);
+    if (r.pos !== end) throw new Error(`function ${f} body overran its size`);
+  }
+  return out;
+}

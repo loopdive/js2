@@ -33,6 +33,10 @@ export interface ScriptVarPropertyInput {
   readonly sources: readonly ts.SourceFile[];
   readonly isScriptThis: (node: ts.Expression) => boolean;
   readonly globals: RealmGlobals;
+  /**
+   * The program is the Script and the functions `Function` makes of its literal texts, no eval's text. So `sources`
+   * holds every write of a global name, (#9143) and one in such a function creates a property as the Script's do.
+   */
   readonly scriptReceiverWrites: boolean;
   readonly scriptGoal: boolean;
   readonly evalGlobalNames: ReadonlySet<string>;

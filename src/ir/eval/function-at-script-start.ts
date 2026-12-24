@@ -4,7 +4,7 @@ import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { textMark } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
-import { functionLeavingItsScope } from "./literal-dynamic-code.js";
+import { functionLeavingItsScope } from "./function-site-texts.js";
 import { withOwnEvals } from "./nested-eval-texts.js";
 import { hasOtherMeaningInCaller } from "./text-at-call.js";
 

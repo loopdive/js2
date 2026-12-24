@@ -52,7 +52,9 @@ structure led to the shared steps in `inlined-text.ts` and to `function-text-sco
 
 ## Result
 
-RESULT
+2026-12-24, IR path, standalone, against CI's run on main `cbb0964c`: 846 test262 files (all that name `eval`, `Function`
+or `arguments` in the directories above, and the 64 ES5 files that were still open) on this branch before its last merge
+with main. 350 that failed pass, which includes the wins of #9075, and none that passed is lost. 748 of the 846 pass.
 
 ## Left out
 

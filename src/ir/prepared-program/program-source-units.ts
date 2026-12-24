@@ -15,7 +15,7 @@ import {
 } from "../backend/legality.js";
 import { ts } from "../../ts-api.js";
 import { staticRegExpPairEngineCompiles } from "../../regexp-compiler/static-pair.js";
-import type { BlockFunctionHomes } from "../functions/annexb-block-function-values.js";
+import type { BlockFunctionVars } from "../functions/annexb-block-function-values.js";
 import { sourceBooleanAnyResult, assertSourceBooleanAnyReturns } from "../../frontend/boolean-return-boundary.js";
 import { completesWithUndefined } from "../eval/eval-completion.js";
 import {
@@ -60,11 +60,8 @@ import { sourceCallableUnit, type FunctionValueGlobal } from "../functions/funct
 import { readsInnerClassName } from "../classes/class-binding-reads.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
 import { classInitializerCode, classInitializerOf } from "../classes/class-initializer-units.js";
-import {
-  isLiteralFunctionSite,
-  literalFunctionDeclaration,
-  type LiteralDynamicCodeReceipt,
-} from "../eval/literal-dynamic-code.js";
+import { isLiteralFunctionSite, type LiteralDynamicCodeReceipt } from "../eval/literal-dynamic-code.js";
+import { literalFunctionDeclaration } from "../eval/function-site-texts.js";
 import type { SourceClosureInvocationPlan } from "../functions/source-closure-invocation.js";
 import type { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
 import { prepareNativeStringOutputResolver } from "../../frontend/builtins/prepare-string-output.js";
@@ -107,7 +104,7 @@ export interface SourceUnitLowering {
   readonly closureInvocations: ReadonlyMap<ts.CallExpression, SourceClosureInvocationPlan>;
   readonly closureCallableParameters: ReadonlySet<ts.Node | undefined>;
   readonly functionValues: ReturnType<NonNullable<IrFromAstResolver["moduleInitFunctionValues"]>>;
-  readonly blockFunctionHomes: BlockFunctionHomes | undefined;
+  readonly blockFunctionVars: BlockFunctionVars | undefined;
   readonly directCalls: ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan>;
   /** (#8855) `receiverlessFunctions` of the direct calls. */
   readonly receiverless: ReadonlySet<ts.Node>;
@@ -218,7 +215,7 @@ function lowerUnitOnce(
       return matches.length === 1 ? lowering.globalByDeclaration.get(matches[0]!) : undefined;
     };
     const global =
-      lowering.blockFunctionHomes?.resolve(node, symbol) ??
+      lowering.blockFunctionVars?.resolve(node, symbol) ??
       (shorthand && symbol?.valueDeclaration ? lowering.globalByDeclaration.get(symbol.valueDeclaration) : undefined) ??
       declarations.map((declaration) => declaration && lowering.globalByDeclaration.get(declaration)).find(Boolean) ??
       scriptLexical();
@@ -266,7 +263,6 @@ function lowerUnitOnce(
     moduleInitFunctionValues: () =>
       lowering.functionValues.filter((value) => value.declaration.getSourceFile() === source),
     moduleInitNamespaceObject: () => moduleNamespaceObject(source, lowering.moduleExports, homeOf),
-    isLexicalEvalBlockFunction: (fn) => lowering.literalCode.publishingEvalSources.has(fn.getSourceFile()),
     literalLocalEvalVar: (call) => lowering.literalCode.localEvalVars.get(call),
     literalEvalCalledInit: (call) => {
       const outcome = lowering.literalCode.privateEvalSites.get(call);
@@ -329,7 +325,8 @@ function lowerUnitOnce(
       );
     },
     sourceCallableUnit: (declaration) => sourceCallableUnit(identity, lowering.signatures, declaration),
-    annexBBlockFunctionHomes: (declaration) => lowering.blockFunctionHomes?.homesOf(declaration),
+    scriptBlockFunctionVar: (declaration) =>
+      resolver.ownsEvalVar!(declaration) ? "property" : lowering.blockFunctionVars?.writtenBy(declaration),
     preparedAsyncAwaitSite: (awaitExpression) => {
       const resultType = checkerScalar(input.checker, awaitExpression);
       const operand = awaitExpression.expression;
@@ -485,7 +482,7 @@ export function appendLiftedSourceProvenance(
 
 /**
  * (#7777) The lowered `functions` with the program's shared functions (`shared-functions.ts`), lifted
- * into the entry's initializer `owner`, and the helpers' provenance. A derived unit's id is its parent and ordinal,
+ * into their unit `owner` (`sharedFunctionOwners`), and the helpers' provenance. A derived unit's id is its parent and ordinal,
  * and `derivedUnits` holds every one the initializer's own lowering made, so the ordinals past its greatest are free
  * (a source closure numbered from the same counter is an inventory unit, with an id of its own).
  */

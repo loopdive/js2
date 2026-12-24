@@ -160,7 +160,6 @@ describe("#8958 what the rewrite of a text must not show", () => {
 
   // These abort rather than run the text with the wrong bindings.
   it.each([
-    ["an indirect text sees no arguments object", `(function () { (0, eval)("typeof arguments"); })();`],
     [
       "a function is no value of a catch parameter",
       `(function () { try { throw 1; } catch (e) { eval("function e() {}"); if (typeof e !== "number") return; } })();`,

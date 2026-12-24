@@ -61,6 +61,11 @@ describe("#9143 the function that runs a sloppy text", () => {
       print([f(), this.arguments].join()); print("end");`));
 });
 
+it("an indirect text sees no arguments object of its caller", () =>
+  printsAsNode(`
+    (function () { print([(0, eval)("typeof arguments"), typeof arguments].join()); })(1);
+    (function () { try { (0, eval)("arguments.length"); } catch (e) { print(e.name); } })(1);`));
+
 describe("#9143 a replaced eval in sloppy code", () => {
   it("is what a literal call after the store runs", () =>
     printsAsNode(`

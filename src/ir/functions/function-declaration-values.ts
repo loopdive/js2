@@ -336,7 +336,6 @@ export function declarationValueBindings(
   sourceId: IrSourceId,
   declarations: readonly ValueDeclaration[],
   firstOrdinal: number,
-  functionKind: "var" | "block-function" = "var",
   needsTdzSlot: (declaration: ts.ClassDeclaration | ts.SourceFile) => boolean = () => false,
 ): IrModuleInitBindingIntent[] {
   return declarations.map((declaration, index) => {
@@ -348,7 +347,7 @@ export function declarationValueBindings(
     return Object.freeze({
       declarationOrdinal: ordinal,
       names: Object.freeze([valueBindingName(declaration)]),
-      declarationKind: lexical ? ("const" as const) : functionKind,
+      declarationKind: lexical ? ("const" as const) : ("var" as const),
       mutable: !lexical,
       initialization: lexical ? ("tdz" as const) : ("undefined-at-instantiation" as const),
       globalBindingId: irModuleGlobalBindingId(sourceId, ordinal),
@@ -372,6 +371,7 @@ export interface SourceCallableUnit {
     | ts.FunctionDeclaration
     | ts.MethodDeclaration
     | ts.AccessorDeclaration
+    | ts.ConstructorDeclaration
     | ts.ClassLikeDeclaration;
   readonly unit: { readonly id: IrUnitId; readonly name: string } | undefined;
   readonly contract: UnitContract;
@@ -532,7 +532,7 @@ function hasSecondDeclaration(checker: ts.TypeChecker, declaration: ts.FunctionD
 
 /**
  * A home in the dynamic carrier: a module-init global named `adapterName` (the key its storage is found by), owned
- * and stored by the module-init. (#7372 2a) An Annex B block function's homes are built the same way.
+ * and stored by the module-init. (#7372 2a) The var binding of an Annex B block function is built the same way.
  */
 export function moduleInitDynamicHome(
   moduleInit: IrUnitId,

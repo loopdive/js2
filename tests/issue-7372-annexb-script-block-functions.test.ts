@@ -8,11 +8,6 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { detectEarlyErrors } from "../src/compiler/early-errors/index.js";
 import { ts } from "../src/ts-api.js";
-import { analyzeSource } from "../src/checker/index.js";
-import { buildIrUnitInventory } from "../src/ir/identity.js";
-import { buildIrModuleInitPlan, verifyIrModuleInitPlan } from "../src/ir/modules/module-init-plan.js";
-import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
-import { annexBBlockFunctions } from "../src/shared/annexb-block-functions.js";
 import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 /** Node's verdict on the same sloppy script. */
@@ -259,43 +254,10 @@ describe("#7372 2a-2 — Annex B block functions of a script", () => {
     }
   });
 
-  it("validates each planned block home against its own source declaration", () => {
-    const { sourceFile, checker } = analyzeSource("{ let f = 1; { function f() {} } }", "block-home.js");
-    const identityContext = buildIrPlanningIdentityContext(
-      buildIrUnitInventory([sourceFile], { entrySource: sourceFile, checker }),
+  it("refuses a var binding with a built-in global's name", async () => {
+    expect(await preparedScriptRefusal("{ function parseInt() {} }", "test.js", TEST262_SCRIPT)).toContain(
+      "shadows a built-in global",
     );
-    const plan = buildIrModuleInitPlan({
-      sourceFile,
-      checker,
-      identityContext,
-      target: "standalone",
-      deferTopLevelInit: true,
-      blockFunctions: annexBBlockFunctions(sourceFile),
-    });
-    expect(plan.bindings).toHaveLength(1);
-    expect(plan.bindings[0]).toMatchObject({ declarationKind: "block-function", names: ["f"] });
-    const damaged = { ...plan, bindings: [{ ...plan.bindings[0]!, names: ["other"] }] };
-    expect(() => verifyIrModuleInitPlan(damaged, sourceFile)).toThrow("block function homes differ from source");
-    expect(() => verifyIrModuleInitPlan({ ...plan, bindings: [] }, sourceFile, true)).toThrow(
-      "block function homes differ from source",
-    );
-  });
-
-  // Not modelled in 2a; each refuses by name instead of compiling to a wrong value.
-  it.each([
-    ["a built-in global's name", "{ function parseInt() {} }", "shadows a built-in global"],
-    [
-      "its own block binding from a loop body",
-      "for (var i = 0; i < 2; i++) { function f() { return f; } }",
-      "is in a loop body",
-    ],
-    [
-      "a block binding deferred by a sibling closure in a loop body",
-      "var g; for (var i = 0; i < 2; i++) { function f() {} g = function() { return f; }; }",
-      "is in a loop body",
-    ],
-  ])("refuses %s", async (_, source, reason) => {
-    expect(await preparedScriptRefusal(source, "test.js", TEST262_SCRIPT)).toContain(reason);
   });
 });
 

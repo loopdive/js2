@@ -8,7 +8,7 @@
  * has no other callers, so the arguments decide.
  *
  * Asked before the program is prepared, because the checker types every use of the parameter: the answer becomes the
- * parameter's type (`withNumberParameters`). So this proof stands on its own, on the syntax and on which binding a name
+ * parameter's type (`checker/declared-types.ts`). So this proof stands on its own, on the syntax and on which binding a name
  * reads, never on the checker's types: it takes a value for a number only where the operators, literals and stores in
  * the source make it one, or (#8968) the built-in `Math` answers it. Every question asks for what may be no number, so
  * numbers that only depend on each other (a recursive call's argument) stay numbers.
@@ -37,7 +37,7 @@ import { TYPED_ARRAY_CONSTRUCTORS, objectPrototypeConversion } from "../program/
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import { numberMathCallee } from "../realm/math-method-table.js";
 import { prototypesArePristine } from "../realm/pristine-prototypes.js";
-import { type NamedFunction, callsInSight, passedArguments } from "./calls-in-sight.js";
+import { type CallsInSight, type NamedFunction, calledFunction, passedArguments } from "./calls-in-sight.js";
 import { returnedExpressions } from "./function-body-shape.js";
 import { missingShown } from "./missing-element-uses.js";
 
@@ -56,15 +56,22 @@ function readsRealmMember(name: string, node: ts.Node): boolean {
   return forEachChild(node, (child) => readsRealmMember(name, child)) === true;
 }
 
+/** (#9065) `x: number`: the host and every call hand it a number, whatever the caller held. */
+export const isDeclaredNumber = ({ type, questionToken }: ts.ParameterDeclaration): boolean =>
+  type?.kind === ts.SyntaxKind.NumberKeyword && !questionToken;
+
+/** The parameter has no type yet, and one of its own takes no member of the realm away from it. */
+export const takesProvenType = ({ parent, name, type }: ts.ParameterDeclaration): boolean =>
+  ts.isIdentifier(name) && !type && !readsRealmMember(name.text, parent);
+
 const NUMBER_ARRAYS: ReadonlySet<string> = new Set(TYPED_ARRAY_CONSTRUCTORS);
 
-/** The parameters of `sources`, all files of the program, that only ever hold a number. */
+/** The parameters of `sources`, all files of the program, that only ever hold a number. `calls` are theirs. */
 export function numberParameters(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
+  calls: CallsInSight,
 ): readonly ts.ParameterDeclaration[] {
-  const calls = callsInSight(checker, sources);
-  if (calls.size === 0) return [];
   const isBuiltinMath = foldsBuiltinMember(checker, sources);
   const isBuiltinConstructor = pristineBuiltinGlobal(checker, sources);
   const solved = leastFixpointOfQuestions();
@@ -91,7 +98,7 @@ export function numberParameters(
   const bindingIsNumber = (name: ts.Identifier): boolean => {
     const declaration = declarationOf(name);
     if (declaration === undefined) return false;
-    if (ts.isParameter(declaration)) return !parameterMayBeOther(declaration);
+    if (ts.isParameter(declaration)) return isDeclaredNumber(declaration) || !parameterMayBeOther(declaration);
     return ts.isVariableDeclaration(declaration) && !variableMayBeOther(declaration);
   };
   /**
@@ -174,8 +181,8 @@ export function numberParameters(
   };
   const callIsNumber = (call: ts.CallExpression): boolean => {
     if (isMathCall(call)) return true;
-    const callee = ts.isIdentifier(call.expression) ? declarationOf(call.expression) : undefined;
-    return callee !== undefined && calls.has(callee) && !resultMayBeOther(callee as NamedFunction);
+    const callee = calledFunction(call, calls, declarationOf);
+    return callee !== undefined && !resultMayBeOther(callee);
   };
   const resultMayBeOther = solved((fn: NamedFunction): boolean => returnedExpressions(fn)?.every(isNumber) !== true);
   const showsMissing = missingShown({
@@ -191,11 +198,13 @@ export function numberParameters(
     isNumberParameter: (parameter) => !parameterMayBeOther(parameter),
   });
   const parameterMayBeOther = solved((parameter: ts.ParameterDeclaration): boolean => {
-    const { parent: fn, name, type } = parameter;
-    if (!ts.isIdentifier(name) || type || readsRealmMember(name.text, fn)) return true;
+    if (!takesProvenType(parameter)) return true;
     const isPassable = (argument: ts.Expression): boolean =>
       isNumber(argument) || (isNumberOrMissing(argument) && !showsMissing(parameter));
-    return passedArguments(parameter, calls)?.every(isPassable) !== true || !onlyStores(name, isNumber);
+    return (
+      passedArguments(parameter, calls)?.every(isPassable) !== true ||
+      !onlyStores(parameter.name as ts.Identifier, isNumber)
+    );
   });
   return [...calls.keys()].flatMap((fn) =>
     (fn as NamedFunction).parameters.filter((parameter) => !parameterMayBeOther(parameter)),
