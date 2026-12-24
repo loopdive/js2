@@ -648,6 +648,7 @@ function reserveKernelRegExp(
           words: pack.strings.regexp.words,
           carrier: pack.strings.regexp.literals.carrier,
           flatten,
+          texts: pack.strings.strings.literals.map(({ text }) => text),
         })
       : undefined;
   const regexp = regexpLiterals
