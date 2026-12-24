@@ -299,6 +299,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8565) A new pending DisposableStack over its resources (`null`: none), whether one is disposed, its resources,
   // the write of them with a new one on top, and their removal, which leaves the stack disposed.
   "js.object.create-disposable-stack": declaration("js.object.create-disposable-stack", [EXTERNAL], [EXTERNAL]),
+  // (#8898) An AsyncDisposableStack alike, of the same slots.
+  "js.object.create-async-disposable-stack": declaration(
+    "js.object.create-async-disposable-stack",
+    [EXTERNAL],
+    [EXTERNAL],
+  ),
   "js.object.disposable-stack-disposed": declaration("js.object.disposable-stack-disposed", [EXTERNAL], [BOOLEAN]),
   "js.object.disposable-stack-capability": declaration("js.object.disposable-stack-capability", [EXTERNAL], [EXTERNAL]),
   "js.object.dispose-capability-resources": declaration(

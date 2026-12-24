@@ -147,6 +147,7 @@ type InstrBase =
   | { op: "i32.shr_s" }
   | { op: "i32.shr_u" }
   | { op: "i32.clz" }
+  | { op: "i64.clz" }
   | { op: "i64.ctz" }
   | { op: "i32.wrap_i64" }
   | { op: "i32.trunc_f64_u" }
