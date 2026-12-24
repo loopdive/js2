@@ -1192,15 +1192,14 @@ jobs:
             exit 1
           fi
           echo "All equivalence shards passed their local baseline gates."
-      # #6785 — the gate script and baseline need only node builtins; the
+      # #6785 — the gate script needs only node builtins and its own modules; the
       # equivalence directory lets the merge name a test file that exists but
       # reached no shard's report.
       - uses: actions/checkout@v5
         with:
           sparse-checkout: |
-            scripts/equivalence-gate.mjs
-            scripts/equivalence-baseline.json
-            tests/equivalence/
+            /scripts/
+            /tests/equivalence/
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v7
         with:
