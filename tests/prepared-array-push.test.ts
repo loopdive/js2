@@ -81,7 +81,9 @@ it("borrows push on array-likes through call and apply, setting each element bef
       set 1(v) { log += "1" + v; },
       set 2(v) { log += "2" + v; }
     };
-    out += ":" + String(push.call(t, "p", "q")) + ":" + log;
+    var inherits = Object.create({ set 0(v) { log += "0" + v; } });
+    inherits.length = 0;
+    out += ":" + String(push.call(t, "p", "q")) + String(push.call(inherits, "s")) + ":" + log + String(inherits[0]);
   `));
 
 it("throws the TypeError for String, nullish, oversized and read-only receivers", () =>
@@ -160,7 +162,7 @@ it("keeps live lengths across table growth and observes inherited index descript
     out += ":" + sparse[1073741822] + sparse[1073741823];
   `));
 
-it("seeds ArrayCreate length directly and uses native insertion for a proven push", async () => {
+it("makes an array with its length and stores a pushed element without a property definition", async () => {
   // The errors are told by their constructor: `instanceof` beside `Reflect.ownKeys` waits for #8589.
   const subject = `
     var array = new Array(-0), descriptor = Reflect.getOwnPropertyDescriptor(array, "length");
@@ -204,7 +206,9 @@ it("seeds ArrayCreate length directly and uses native insertion for a proven pus
     }
     try { aliased.push(lockLength()); } catch (e) { out += ":" + String(e.constructor === TypeError); }
     out += ":" + aliased.length + ":" + String(aliased.hasOwnProperty("0"));
-
+    // The recursion keeps this a function of its own.
+    function pushOnto(target, n, again) { return again ? pushOnto(target, n) : target.push(n); }
+    out += ":" + pushOnto(growing, 3);
   `;
   const expected = freshRealmOut(subject);
   const spy = vi.spyOn(emitter, "emitBinary");
@@ -216,28 +220,23 @@ it("seeds ArrayCreate length directly and uses native insertion for a proven pus
     expect(result.errors.map(({ message }) => message)).toEqual([]);
     expect(requiredPreparedEmission(result)?.target).toBe("standalone");
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = spy.mock.calls.at(-1)?.[0];
-    const create = mod?.functions.find(({ name }) => name.endsWith(":array-create"));
-    if (!mod || !create) throw new Error("Missing native ArrayCreate");
-    const calls: string[] = [];
-    let seeds = 0;
-    walkInstructionDag(create.body, (op) => {
-      if (op.op === "array.set") seeds++;
-      if (op.op === "call") calls.push(mod.functions[absoluteFuncIndex(mod, op.funcIdx)]!.name);
-    });
-    expect(seeds).toBe(1);
-    expect(calls).toContain("__ordinary_object_createWithPrototype");
-    expect(calls).not.toContain("__ordinary_object_data_body");
-    expect(calls).not.toContain("__ordinary_object_insert");
-    const push = mod.functions.find(({ name }) => name.endsWith("source-objects:js.object.try-array-push-one"));
-    if (!push) throw new Error("Missing guarded ArrayPush");
-    const writes: string[] = [];
-    walkInstructionDag(push.body, (op) => {
-      if (op.op === "call") writes.push(mod.functions[absoluteFuncIndex(mod, op.funcIdx)]!.name);
-    });
-    expect(writes).toContain("__ordinary_object_grow");
-    expect(writes).toContain("__ordinary_object_insert");
-    expect(writes).not.toContain("__ordinary_object_data_body");
+    const mod = spy.mock.calls.at(-1)![0];
+    const callsOf = (name: string) => {
+      const calls = new Set<string>();
+      walkInstructionDag(mod.functions.find((fn) => fn.name.endsWith(name))!.body, (op) => {
+        if (op.op === "call") calls.add(mod.functions[absoluteFuncIndex(mod, op.funcIdx)]!.name);
+      });
+      return [...calls];
+    };
+    // Neither a new array's `length` nor a pushed element goes through a define.
+    const definesProperty = (name: string) => /^__ordinary_object_(insert|define|data)/.test(name);
+    expect(callsOf(":array-create").filter(definesProperty)).toEqual([]);
+    expect(callsOf("js.object.try-array-push-one")).toEqual([
+      expect.stringMatching(/:dense:index-free-chain$/),
+      expect.stringMatching(/:dense:append$/),
+    ]);
+    expect(callsOf(":dense:append")).toEqual([]);
+    expect(callsOf("pushOnto")).toContain("__read_array_method");
     const wasm = new WebAssembly.Module(Uint8Array.from(result.binary));
     (new WebAssembly.Instance(wasm).exports.__module_init as () => void)();
   } finally {

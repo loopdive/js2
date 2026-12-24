@@ -2,7 +2,6 @@
 
 import { expect, it } from "vitest";
 import { preparedPresentationPolicy } from "../src/compiler/prepared-provider-census.js";
-import { slotSsaOf } from "../src/ir/analysis/slot-ssa.js";
 import { irBool } from "../src/ir/numeric/boolean-brand.js";
 import { irUnitFuncRef, irRuntimeFuncRef } from "../src/ir/core/callable-bindings.js";
 import { specializePreparedKindTests } from "../src/ir/program/dynamic-value-chains.js";
@@ -529,7 +528,7 @@ it("propagates finite Number intervals through slot loop merges, exact calls, an
   expect(graph(1, NaN)).toMatchObject({ kind: "intrinsic", id: "js.value.to_boolean" });
 });
 
-it("joins Prepared slot definitions across a CFG diamond without assuming an unwritten input", () => {
+it("joins Prepared slot definitions across a CFG diamond: an unwritten input counts, an unreached one does not", () => {
   function graph(writesBoth: boolean) {
     const b = new IrFunctionBuilder(ids.next("slot-diamond"), [i32]);
     const flag = b.addParam("flag", i32);
@@ -537,7 +536,9 @@ it("joins Prepared slot definitions across a CFG diamond without assuming an unw
     b.openBlock();
     const left = b.reserveBlockId();
     const right = b.reserveBlockId();
+    const unreached = b.reserveBlockId();
     const merge = b.reserveBlockId();
+    const toMerge = () => b.terminate({ kind: "br", branch: { target: merge, args: [] } });
     b.terminate({
       kind: "br_if",
       condition: flag,
@@ -551,16 +552,17 @@ it("joins Prepared slot definitions across a CFG diamond without assuming an unw
       );
     b.openReservedBlock(left, []);
     write(3);
-    b.terminate({ kind: "br", branch: { target: merge, args: [] } });
+    toMerge();
     b.openReservedBlock(right, []);
     if (writesBoth) write(7);
-    b.terminate({ kind: "br", branch: { target: merge, args: [] } });
+    toMerge();
+    b.openReservedBlock(unreached, []);
+    write(0);
+    toMerge();
     b.openReservedBlock(merge, []);
     b.terminate({ kind: "return", values: [truth(b, b.emitSlotRead(slot))] });
     const source = b.finish();
     expect(verifyIrFunction(source)).toEqual([]);
-    expect(slotSsaOf(source)).toBeUndefined();
-    expect(slotSsaOf({ ...source, funcKind: "generator" }, { cfg: true })).toBeUndefined();
     const [rewritten] = specializePreparedKindTests([source], false);
     expect(verifyIrFunction(rewritten!)).toEqual([]);
     return rewritten!.blocks[merge]!.instrs.at(-1)!;
@@ -568,48 +570,6 @@ it("joins Prepared slot definitions across a CFG diamond without assuming an unw
 
   expect(graph(true)).toMatchObject({ kind: "const", value: { kind: "i32", value: 1 } });
   expect(graph(false)).toMatchObject({ kind: "intrinsic", id: "js.value.to_boolean" });
-});
-
-it("widens Prepared slot facts over CFG backedges while excluding disconnected predecessors", () => {
-  function graph(unknownBackedge: boolean) {
-    const b = new IrFunctionBuilder(ids.next("slot-cfg-loop"), [i32]);
-    const flag = b.addParam("flag", i32);
-    const unknown = b.addParam("unknown", ref);
-    const slot = b.declareSlot("number", { kind: "externref" });
-    b.openBlock();
-    const header = b.reserveBlockId();
-    const update = b.reserveBlockId();
-    const exit = b.reserveBlockId();
-    const dead = b.reserveBlockId();
-    const box = (value: number) =>
-      b.emitIntrinsic("js.number.box", [b.emitConst({ kind: "f64", value }, irVal({ kind: "f64" }))]);
-    b.emitSlotWrite(slot, box(11));
-    b.terminate({ kind: "br", branch: { target: header, args: [flag] } });
-    b.openReservedBlock(header, [i32]);
-    b.terminate({
-      kind: "br_if",
-      condition: b.blockArg(0),
-      ifTrue: { target: update, args: [] },
-      ifFalse: { target: exit, args: [] },
-    });
-    b.openReservedBlock(update, []);
-    b.emitSlotWrite(slot, unknownBackedge ? unknown : box(29));
-    const done = b.emitConst({ kind: "i32", value: 0 }, i32);
-    b.terminate({ kind: "br", branch: { target: header, args: [done] } });
-    b.openReservedBlock(exit, []);
-    b.terminate({ kind: "return", values: [truth(b, b.emitSlotRead(slot))] });
-    b.openReservedBlock(dead, []);
-    b.emitSlotWrite(slot, unknown);
-    b.terminate({ kind: "br", branch: { target: exit, args: [] } });
-    const source = b.finish();
-    expect(verifyIrFunction(source)).toEqual([]);
-    const [rewritten] = specializePreparedKindTests([source], false);
-    expect(verifyIrFunction(rewritten!)).toEqual([]);
-    return rewritten!.blocks[exit]!.instrs.at(-1)!;
-  }
-
-  expect(graph(false)).toMatchObject({ kind: "const", value: { kind: "i32", value: 1 } });
-  expect(graph(true)).toMatchObject({ kind: "intrinsic", id: "js.value.to_boolean" });
 });
 
 it("tracks boxed string literals and closure values through exact identity-returning calls", () => {
@@ -691,15 +651,16 @@ it("removes a dynamic Number test across real Prepared source-unit returns", asy
   expect(requiredPreparedAbortBodies(result)).toEqual([]);
   const functions = result.wat!.split(/^ {2}\(func /m).slice(1);
   const numberTest = functions.findIndex((fn) => fn.startsWith("$__typeof_number "));
-  const relay = functions.findIndex((fn) => fn.startsWith("$relay "));
+  const leaf = functions.findIndex((fn) => fn.startsWith("$leaf "));
   const known = functions.find((fn) => fn.startsWith("$known "))!;
   const mixed = functions.find((fn) => fn.startsWith("$mixed "))!;
   const always = functions.find((fn) => fn.startsWith("$always "))!;
   const truthTest = functions.findIndex((fn) => fn.startsWith("$__is_truthy "));
   const call = (index: number) => new RegExp(`call ${index}\\s*$`, "m");
   expect(numberTest).toBeGreaterThanOrEqual(0);
-  expect(relay).toBeGreaterThanOrEqual(0);
-  expect(known).toMatch(call(relay));
+  expect(leaf).toBeGreaterThanOrEqual(0);
+  // `relay` is copied into `known`; the call that is left still returns a boxed Number.
+  expect(known).toMatch(call(leaf));
   expect(known).not.toMatch(call(numberTest));
   expect(mixed).toMatch(call(numberTest));
   expect(truthTest).toBeGreaterThanOrEqual(0);

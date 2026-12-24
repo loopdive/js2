@@ -9,108 +9,113 @@ import { inlineSmall } from "../src/ir/passes/inline-small.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
-import { irVal, type IrValueId, type IrFunction, type IrInstr } from "../src/ir/core/nodes.js";
+import { forEachInstrDeep, irVal, type IrFunction, type IrInstr, type IrValueId } from "../src/ir/core/nodes.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const ids = createTestIrFunctionIdentityFactory("structured-inline");
 const f64 = irVal({ kind: "f64" }),
   i32 = irVal({ kind: "i32" });
-const lit = (b: IrFunctionBuilder, value: number) => b.emitConst({ kind: "f64", value }, f64);
+type Body = (b: IrFunctionBuilder, x: IrValueId) => IrValueId;
 function finish(b: IrFunctionBuilder, v: IrValueId) {
   b.terminate({ kind: "return", values: [v] });
   return b.finish();
 }
-function scenario(nested: boolean, returnInput = false) {
-  const b = new IrFunctionBuilder(ids.next("arithmetic"), [f64]);
+function numeric(name: string, body: Body): IrFunction {
+  const b = new IrFunctionBuilder(ids.next(name), [f64]);
   const x = b.addParam("x", f64);
   b.openBlock();
-  let sum = x;
-  for (let i = 1; i <= 8; i++) sum = b.emitBinary("f64.add", sum, lit(b, i), f64);
-  const target = finish(b, returnInput ? x : sum);
-  const c = new IrFunctionBuilder(ids.next("caller"), [f64]);
-  const input = c.addParam("input", f64);
-  const cond = c.addParam("cond", i32);
-  c.openBlock();
-  const call = () => c.emitCall(irUnitFuncRef(target), [input], f64);
-  const first = nested ? input : call();
-  const value = c.emitIfElseValue(
-    cond,
-    () => c.emitBinary("f64.add", nested ? call() : first, lit(c, 1)),
-    () => lit(c, 7),
-    f64,
-  );
-  const caller = finish(c, value);
-  const functions = [caller, target];
-  const run = (hits: number, shared = false) =>
-    inlineSmall({ functions }, undefined, {
-      cfg: true,
-      sharedReadBase: shared ? target.unitId : undefined,
-      hotCalls: preparedCallPlan(functions, () => hits),
-    }).functions[0]!;
-  return { caller, run };
+  return finish(b, body(b, x));
+}
+const lit = (b: IrFunctionBuilder, value: number) => b.emitConst({ kind: "f64", value }, f64);
+const isNegative = (b: IrFunctionBuilder, x: IrValueId) => b.emitBinary("f64.lt", x, lit(b, 0), i32);
+const callOf =
+  (target: IrFunction, count = 1): Body =>
+  (b, x) => {
+    for (let i = 0; i < count; i++) x = b.emitCall(irUnitFuncRef(target), [x], f64)!;
+    return x;
+  };
+
+/** `count` operations; without a profile, a callee of more than ten stays a call. */
+const adding = (count: number, hasSlot = false) =>
+  numeric(`adding${count}`, (b, x) => {
+    if (hasSlot) {
+      const slot = b.declareSlot("temp", { kind: "f64" });
+      b.emitSlotWrite(slot, x);
+      x = b.emitSlotRead(slot);
+    }
+    for (let i = 1; i <= count; i++) x = b.emitBinary("f64.add", x, lit(b, i), f64);
+    return x;
+  });
+/** The cost of `adding(11)`: the additions, their constants, the block and the parameter. */
+const COST = 24;
+
+/** What each of `callers` still calls after the pass, with the profile's hits of the callees. */
+function callsLeft(callers: IrFunction[], hits: ReadonlyMap<IrFunction, number>, sharedReadBase?: IrFunction) {
+  const functions = [...callers, ...hits.keys()];
+  const hotCalls = preparedCallPlan(functions, (_, __, target) => hits.get(target)!);
+  const out = inlineSmall({ functions }, undefined, { cfg: true, hotCalls, sharedReadBase: sharedReadBase?.unitId });
+  return out.functions.slice(0, callers.length).map((fn) => {
+    expect(verifyIrFunction(fn)).toEqual([]);
+    const targets: string[] = [];
+    const visit = (instr: IrInstr) => void (instr.kind === "call" && targets.push(instr.target.name));
+    for (const { instrs } of fn.blocks) for (const instr of instrs) forEachInstrDeep(instr, visit);
+    return targets;
+  });
 }
 
-it.each([false, true])("keeps the original call result in a structured caller (nested=%s)", (nested) => {
-  const { caller, run } = scenario(nested);
-  expect(verifyIrFunction(caller)).toEqual([]);
-  expect(run(63)).toBe(caller);
-  expect(run(100)).toBe(caller);
-  expect(run(1000, true)).toBe(caller);
-  const result = run(1000);
-  expect(result).not.toBe(caller);
-  expect(verifyIrFunction(result)).toEqual([]);
-  const before = caller.blocks[0]!.instrs;
-  const after = result.blocks[0]!.instrs;
-  const arm = (ops: readonly IrInstr[]) => {
-    const branch = ops.find((op) => op.kind === "if");
-    if (branch?.kind !== "if") throw Error("missing branch");
-    return branch.then;
-  };
-  const source = nested ? arm(before) : before;
-  const dest = nested ? arm(after) : after;
-  const call = source.find((op) => op.kind === "call")!;
-  expect(call).toBeDefined();
-  expect(dest.some((op) => op.kind === "call")).toBe(false);
-  expect(dest.filter((op) => op.result === call.result)).toHaveLength(1);
-  expect(arm(after).at(-1)).toBe(arm(before).at(-1));
-  expect(result.valueCount).toBe(caller.valueCount + 15);
-});
-it("declines a returned argument with no local definition", () => {
-  const { caller, run } = scenario(true, true);
-  expect(run(1000)).toBe(caller);
+const PLACES: Record<string, (call: Body) => Body> = {
+  "a caller without branches": (call) => call,
+  "a caller, next to a branch": (call) => (b, x) => {
+    const value = call(b, x);
+    const double = () => b.emitBinary("f64.add", value, value, f64);
+    return b.emitIfElseValue(isNegative(b, x), double, () => x, f64);
+  },
+  "an arm": (call) => (b, x) => {
+    const sum = () => b.emitBinary("f64.add", call(b, x), x, f64);
+    return b.emitIfElseValue(isNegative(b, x), sum, () => x, f64);
+  },
+  "an arm that throws": (call) => (b, x) => {
+    const then = b.collectBodyInstrs(() => b.emitThrow(b.emitCoerceToExternref(call(b, x))));
+    b.emitIfStmt({ cond: isNegative(b, x), then, else: [] });
+    return x;
+  },
+};
+
+it.each(Object.keys(PLACES))("copies a larger callee into %s only with enough hits", (place) => {
+  const target = adding(11);
+  const caller = numeric("caller", PLACES[place]!(callOf(target)));
+  const calls = (hits: number, base?: IrFunction) => callsLeft([caller], new Map([[target, hits]]), base)[0]!.length;
+  const isStructured = place !== "a caller without branches";
+  const enough = isStructured ? 16 * COST : 64;
+  expect(calls(enough - 1)).toBe(1);
+  expect(calls(enough)).toBe(0);
+  // Only in structured callers does the backend look for the calls of the shared read base.
+  expect(calls(1e6, target)).toBe(isStructured ? 1 : 0);
 });
 
-it.each([false, true])("keeps a profiled call inside its loop and rejects slot reuse (slots=%s)", (slots) => {
-  const b = new IrFunctionBuilder(ids.next("step"), [f64]);
-  const x = b.addParam("x", f64);
-  const slot = slots ? b.declareSlot("temp", { kind: "f64" }) : undefined;
-  b.openBlock();
-  let sum = x;
-  if (slot !== undefined) {
-    b.emitSlotWrite(slot, x);
-    sum = b.emitSlotRead(slot);
-  }
-  for (let i = 1; i <= 8; i++) sum = b.emitBinary("f64.add", sum, lit(b, i), f64);
-  const target = finish(b, sum);
-  const c = new IrFunctionBuilder(ids.next("loop"), [f64]);
-  const input = c.addParam("input", f64);
-  const cond = c.addParam("cond", i32);
-  c.openBlock();
-  const body = c.collectBodyInstrs(() => {
-    const a = c.emitCall(irUnitFuncRef(target), [input], f64);
-    c.emitBinary("f64.add", a, input, f64);
+it("a callee with a slot stays a call in a loop and leaves the budget to the next callee", () => {
+  const slotted = adding(50, true),
+    plain = adding(20);
+  const caller = numeric("caller", (b, x) => {
+    const condValue = isNegative(b, x);
+    const body = b.collectBodyInstrs(() => callOf(plain)(b, callOf(slotted, 3)(b, x)));
+    b.emitWhileLoop({ cond: [], condValue, body });
+    return callOf(slotted)(b, x);
   });
-  c.emitWhileLoop({ cond: [], condValue: cond, body });
-  const caller = finish(c, input),
-    functions = [caller, target];
-  const result = inlineSmall({ functions }, undefined, { cfg: true, hotCalls: preparedCallPlan(functions, () => 1000) })
-    .functions[0]!;
-  expect(verifyIrFunction(result)).toEqual([]);
-  const loop = result.blocks[0]!.instrs[0]!;
-  if (loop.kind !== "while.loop") throw Error("loop missing");
-  expect(loop.body.some((op) => op.kind === "call")).toBe(slots);
-  expect(loop.body.at(-1)).toBe(body.at(-1));
-  if (slots) expect(result).toBe(caller);
+  const hits = new Map([
+    [slotted, 1e6],
+    [plain, 1e5],
+  ]);
+  expect(callsLeft([caller], hits)).toEqual([Array(3).fill(slotted.name)]);
+});
+
+it("stops at the growth allowed for a caller and for the program", () => {
+  const target = adding(11);
+  const copies = Math.floor(320 / COST);
+  // Seven callers use up the 2200 of the program.
+  const callers = Array.from({ length: 8 }, () => numeric("caller", callOf(target, copies + 1)));
+  const left = callsLeft(callers, new Map([[target, 1e6]])).map((targets) => targets.length);
+  expect(left).toEqual([...Array(7).fill(1), copies + 1]);
 });
 
 it.each([false, true])("forks live call allocations before retirement (outer first=%s)", (outerFirst) => {

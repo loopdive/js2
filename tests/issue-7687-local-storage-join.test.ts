@@ -194,12 +194,12 @@ describe("#7687 a local's storage is the join of its stores", () => {
 
   it("keeps locals stored typed values typed, a cycle through a script var too", async () => {
     expect(await slots(TYPED_STORES, ["nLen", "mNext", "bNaN", "cAnd", "iPost", "jPost"])).toEqual([
-      "nLen:f64",
-      "mNext:f64",
+      "nLen:i32",
+      "mNext:i32",
       "bNaN:i32",
       "cAnd:i32",
-      "iPost:f64",
-      "jPost:f64",
+      "iPost:i32",
+      "jPost:i32",
     ]);
     expect(await slots(SCRIPT_VAR_CYCLES, ["cInc", "aSwap"])).toEqual(["cInc:f64", "aSwap:f64"]);
   }, 120_000);

@@ -631,7 +631,8 @@ describe("#7354 Str — the census on a typed string program", () => {
   const program =
     "function cat(a: string, b: string): string { return a + b; }\n" +
     "function eq(a: string, b: string): boolean { return a === b; }\n" +
-    "export function main(): number { const s = cat('a', 'bc'); return (s.length === 3 ? 1 : 0) + (eq(s, 'abc') ? 2 : 0); }";
+    // The choice is made at run time: the concatenation of two constants would leave one literal.
+    "export function main(n: number): number { const s = cat(n > 0 ? 'x' : 'a', 'bc'); return (s.length === 3 ? 1 : 0) + (eq(s, 'abc') ? 2 : 0); }";
   const refusal = async () => {
     const result = await compile(program, options("standalone", "entry.ts"));
     expect(result.success).toBe(false);

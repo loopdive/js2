@@ -45,3 +45,6 @@ export const hintedLookupFeatures = new Set<string>([
   "js.object.try-regexp-test",
   "js.object.try-regexp-line-terminator-range",
 ]);
+
+/** The intrinsics of the methods that `specializeArrayMethodReads` reads from Array.prototype. */
+export const arrayMethodFeatures = new Set<string>(["js.object.try-array-push-one", "js.object.try-array-pop"]);

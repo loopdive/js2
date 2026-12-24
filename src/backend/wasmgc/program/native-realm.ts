@@ -14,6 +14,7 @@ import {
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import type { BuiltinSingletonReadSlots } from "./builtin-singleton-reads.js";
 import {
+  arrayMethodFeatures,
   cursorFeatures,
   functionInitializers,
   hintedLookupFeatures,
@@ -1328,6 +1329,10 @@ export function requireCompletedNativeRuntimeSlots(
   const cursors = intrinsicIndices(cursorFeatures);
   const hintedLookups = intrinsicIndices(hintedLookupFeatures);
   const receiver = invocation?.receiver;
+  const usesLayout =
+    (receiver && (methods || records || cursors.length > 0)) ||
+    hintedLookups.length > 0 ||
+    intrinsicIndices(arrayMethodFeatures).length > 0;
   const sourceCallProbe = intrinsicIndex("js.object.try-read-function-prototype-data");
   // (#8327) A program calls the functions with a text, where it has any.
   const sourceTextInit = intrinsicIndex("js.object.init-source-function");
@@ -1358,7 +1363,7 @@ export function requireCompletedNativeRuntimeSlots(
     }),
     ...(pack &&
       k &&
-      ((receiver && (methods || records || cursors.length > 0)) || hintedLookups.length > 0) && {
+      usesLayout && {
         receiverLayout: {
           records: receiver ? records : undefined,
           recordsOnly: !receiver || !methods,

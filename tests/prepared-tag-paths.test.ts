@@ -298,8 +298,8 @@ it("does not reuse initial slot or block-argument evidence across a loop backedg
     ifFalse: { target: fail, args: [] },
   });
   b.openReservedBlock(initial, []);
-  const known = str(x);
-  b.terminate({ kind: "br", branch: { target: header, args: [x] } });
+  const known = str(saved);
+  b.terminate({ kind: "br", branch: { target: header, args: [saved] } });
   b.openReservedBlock(header, [ref]);
   const current = [str(b.emitSlotRead(slot)), str(b.blockArg(0))];
   b.terminate({

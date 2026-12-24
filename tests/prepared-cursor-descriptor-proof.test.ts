@@ -13,7 +13,7 @@ import {
   localSet as set,
   localTee as tee,
 } from "../src/runtime/wasmgc/values/emit-idioms.js";
-import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
+import { PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../src/runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { asciiTokenRegionOperand } from "../src/shared/contracts/ascii-token-region.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
@@ -24,10 +24,9 @@ const slots = {
   propEntry: 6,
   findOwn: 0,
   insert: 1,
-  descriptorWriters: { data: 2, accessor: 3, delete: 4, pop: 5 },
+  descriptorWriters: { data: 2, accessor: 3, delete: 4 },
 } as NativeReceiverSlots;
 const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
-const empty = { kind: "empty" } as const;
 
 it("requires four distinct live own cells and no intervening effects", () => {
   const ops: NeutralInstr[] = [];
@@ -122,27 +121,16 @@ it("groups adjacent checked scanner cells with mixed writable and read-only guar
   expect(selected()).toBeUndefined();
 });
 
-it("invalidates only known descriptor owners and keeps audited exotic pop out of the hot invalidator", () => {
+it("invalidates only the owners of the known descriptor writers and knows no other writer", () => {
   const mod = neutralModule();
   const write: NeutralInstr = { op: "record.set", type: slots.propEntry, field: PROP_ENTRY_FIELD.flags };
   const fn = (name: string, body: NeutralInstr[]) => ({ name, typeIdx: 0, exported: false, locals: [], body });
-  const popGuard: NeutralInstr[] = [
-    get(0),
-    set(3),
-    get(3),
-    { op: "record.get", type: slots.object, field: OBJECT_FIELD.flags },
-    n(flags.arrayExotic),
-    { op: "i32.and" },
-    { op: "i32.eqz" },
-    { op: "br_if", depth: 0 },
-  ];
   mod.functions.push(
     fn("find", []),
     fn("insert", [write]),
     fn("data", [write]),
     fn("accessor", [write]),
     fn("delete", [get(0), tee(2), { op: "object.non_null" }, get(1), call(0), write]),
-    fn("pop", [{ op: "block", blockType: empty, body: [...popGuard, write] }]),
   );
   expect(cursorDescriptorWriters(mod, slots)).toEqual(
     new Map([
@@ -152,10 +140,10 @@ it("invalidates only known descriptor owners and keeps audited exotic pop out of
       [4, 2],
     ]),
   );
-  const pop = mod.functions[5]!;
-  pop.body = [write, ...pop.body];
+  const data = mod.functions[2]!;
+  data.body = [get(1), set(0), write];
   expect(cursorDescriptorWriters(mod, slots)).toBeUndefined();
-  pop.body.shift();
+  data.body = [write];
   mod.functions.push(fn("unknown", [write]));
   expect(cursorDescriptorWriters(mod, slots)).toBeUndefined();
 });

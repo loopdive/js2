@@ -93,7 +93,8 @@ describe("#8584 resource keys from content", () => {
   it("gives one key to one resource in programs compiled apart", async () => {
     const one = await ledger("one.js", FUNCTIONS.join("\n"));
     const two = await ledger("dir/two.js", [...FUNCTIONS].reverse().join("\n"));
-    const three = await ledger("three.js", FUNCTIONS[1]!);
+    // With the list: the type of an ordinary object is open in a program with arrays, which are its subtype.
+    const three = await ledger("three.js", [FUNCTIONS[1], FUNCTIONS[3]].join("\n"));
     expect(closureKeys(one.keys()).filter((key) => key.startsWith("closure-capture:")).length).toBeGreaterThan(0);
     expect(closureKeys(two.keys())).toEqual(closureKeys(one.keys()));
     expect(closureKeys(one.keys())).toEqual(expect.arrayContaining(closureKeys(three.keys())));

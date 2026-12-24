@@ -1,8 +1,8 @@
 ---
 id: 8409
 title: "Keep short array stacks dense across tail reads and mutations"
-status: done
-completed: 2026-12-23
+status: wont-fix
+completed: 2026-12-24
 sprint: current
 created: 2026-12-22
 priority: high
@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: performance
 area: ir
 goal: performance
-related: [8396, 8362, 7682]
+related: [8396, 8362, 7682, 8536]
 assignee: "ttraenkler/codex"
 ---
 
@@ -52,3 +52,11 @@ The raw and optimized binaries matched all 23 ASTs, 41,890 tokens, two API cases
 All 47 pinned Test262 push and pop cases reached verified standalone IR. Verdicts and source hashes match the parent, including the sole failure in `push/throws-with-string-receiver.js`. This is a scoped run. Four default standalone examples preserved their bytes and the retired JS-host option produced the same rejection. Mutation controls cover holes, null, aliases, overflow, length edits, inherited setters, a method getter, a receiver getter with changing results and descriptor replacement.
 
 Covered by `tests/issue-7983-compact-records.test.ts`. Landed with the combined Acorn stack of #7682.
+
+## Superseded on 24 December 2026
+
+This storage never reached main. The dense arrays of #8536 landed first. They keep the elements
+of an array in a sequence on both backends, so the packed arrays of WasmGC and the passes tied to
+their layout were removed when #7682's stack took over main.
+
+The measurement is in #8396.

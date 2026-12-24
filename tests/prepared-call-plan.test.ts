@@ -70,7 +70,7 @@ it("models omitted trailing arguments without inventing a value id or alias", ()
   expect(method(1, true).plan.edges.size).toBe(0);
 });
 
-it.each([true, false])("solves slot identity across CFG backedges and direct calls (same=%s)", (same) => {
+it.each([true, false])("solves slot identity across loop passes and direct calls (same=%s)", (same) => {
   const b = new IrFunctionBuilder(ids.next("loop"), [ref]);
   const slot = b.declareSlot("saved", { kind: "externref" });
   const x = b.addParam("x", ref),
@@ -78,20 +78,9 @@ it.each([true, false])("solves slot identity across CFG backedges and direct cal
     cond = b.addParam("cond", i32);
   b.openBlock();
   b.emitSlotWrite(slot, x);
-  const head = b.reserveBlockId(),
-    exit = b.reserveBlockId();
-  b.terminate({ kind: "br", branch: { target: head, args: [] } });
-  b.openReservedBlock(head, []);
-  const read = b.emitSlotRead(slot);
-  b.emitSlotWrite(slot, same ? read : y);
-  b.terminate({
-    kind: "br_if",
-    condition: cond,
-    ifTrue: { target: exit, args: [] },
-    ifFalse: { target: head, args: [] },
-  });
-  b.openReservedBlock(exit, []);
-  b.terminate({ kind: "return", values: [read] });
+  const body = b.collectBodyInstrs(() => b.emitSlotWrite(slot, same ? b.emitSlotRead(slot) : y));
+  b.emitWhileLoop({ cond: [], condValue: cond, body });
+  b.terminate({ kind: "return", values: [b.emitSlotRead(slot)] });
   const loop = b.finish();
   const c = new IrFunctionBuilder(ids.next("forward"), [ref]);
   const a = c.addParam("a", ref),
@@ -399,72 +388,6 @@ it.each([
   const edge = plan.candidates[0]!;
   expect(edge.carry).toBeUndefined();
   expect(edge.conditionalRead).toEqual(mode === "selector" || mode === "direct" ? { key: "a" } : undefined);
-});
-
-it.each([
-  "tail",
-  "wrong-symbol",
-  "wrong-receiver",
-  "wrong-key",
-  "wrong-test",
-  "wrong-arm",
-  "effect-before",
-  "effect-on-hit",
-  "effect-after",
-  "other-result",
-  "other-return",
-  "ambiguous",
-  "unit",
-] as const)("summarizes only the checked non-null return of a receiver array tail (%s)", (mode) => {
-  const signature = { params: [], returnType: ref };
-  const b = new IrFunctionBuilder(ids.next("tail"), [ref]);
-  b.addParam("closure", { kind: "closure", signature });
-  b.openBlock();
-  const receiver = b.emitCall(irIntrinsicFuncRef("js.closure.receiver"), [], ref);
-  const owner = b.emitCoerceToExternref(receiver);
-  const key = b.emitCoerceToExternref(b.emitStringConst("items"));
-  const effect = () => b.emitCall(irIntrinsicFuncRef("js.object.get"), [owner, key, owner], ref);
-  if (mode === "effect-before") effect();
-  const symbol = "js.object.try-array-tail-read";
-  const probe = b.emitCall(
-    irIntrinsicFuncRef(mode === "wrong-symbol" ? "js.object.try-element-field-read" : symbol, symbol),
-    [mode === "wrong-receiver" ? key : owner, mode === "wrong-key" ? owner : key],
-    ref,
-  );
-  const miss = b.emitRefIsNull(mode === "wrong-test" ? owner : probe);
-  const hit = () => {
-    if (mode === "effect-on-hit") effect();
-    return b.emitCoerceToExternref(mode === "other-result" ? owner : probe);
-  };
-  const value =
-    mode === "wrong-arm" ? b.emitIfElseValue(miss, hit, effect, ref) : b.emitIfElseValue(miss, effect, hit, ref);
-  if (mode === "effect-after") effect();
-  b.terminate({ kind: "return", values: [mode === "other-return" ? owner : value] });
-  const target = b.finish();
-  const c = new IrFunctionBuilder(ids.next("caller"), [ref]);
-  const input = c.addParam("input", ref);
-  c.openBlock();
-  const prototypeMethod = "source:tail";
-  const closure = c.emitClosureNew(irUnitFuncRef(target), signature, [], [], { prototypeMethod });
-  const other = { ...target, ...ids.next("other") };
-  if (mode === "ambiguous") c.emitClosureNew(irUnitFuncRef(other), signature, [], [], { prototypeMethod });
-  const answer =
-    mode === "unit"
-      ? c.emitCall(irUnitFuncRef(target), [closure], ref)
-      : c.emitCall(irClosureMethodReference(0), [input, c.emitCoerceToExternref(closure)], ref, prototypeMethod);
-  c.terminate({ kind: "return", values: [answer] });
-  const plan = preparedCallPlan([c.finish(), target, ...(mode === "ambiguous" ? [other] : [])]);
-  expect(plan.edges.size).toBe(mode === "ambiguous" ? 0 : 1);
-  if (mode === "ambiguous") return;
-  const edge = plan.candidates[0]!;
-  if (mode !== "tail") {
-    expect(edge.arrayTailRead).toBeUndefined();
-    return;
-  }
-  expect(edge.target).toBe(target);
-  expect(edge.arrayTailRead?.key).toBe("items");
-  expect(edge.arrayTailRead?.probe.result).toBe(probe);
-  expect(edge.arrayTailRead?.branch.result).toBe(value);
 });
 
 it.each(["checked", "raw", "wrong-base", "effect-before-read"] as const)(

@@ -1,8 +1,8 @@
 ---
 id: 8479
 title: "Keep growing dense arrays packed across indexed and method reads"
-status: done
-completed: 2026-12-22
+status: wont-fix
+completed: 2026-12-24
 sprint: current
 created: 2026-12-22
 priority: high
@@ -11,7 +11,7 @@ feasibility: medium
 task_type: performance
 area: ir
 goal: performance
-related: [8461, 8452]
+related: [8461, 8452, 8536]
 assignee: "ttraenkler/codex"
 ---
 
@@ -116,3 +116,11 @@ from 2,421,892 to 2,422,653 bytes before optimization and profile replay.
 - Source SHA-256 `efb0124a960b34d53f9928c4926bfcfd300bb6a3d7ab64ee949b3a8bed1c7e5f`
 - Parent SHA-256 `655246f56f7e360032e71fcd0542ba285423c719f5beaf55ed478529b93d62a1`
 - Candidate SHA-256 `5e4f84f60fd7d9276fead469fa475a79c655b8d7ad1206f3300e371d7d189999`
+
+## Superseded on 24 December 2026
+
+This storage never reached main. The dense arrays of #8536 landed first. They keep the elements
+of an array in a sequence on both backends, so the packed arrays of WasmGC and the passes tied to
+their layout were removed when #7682's stack took over main.
+
+The measurement is in #8396.
