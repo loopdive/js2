@@ -250,7 +250,7 @@ export interface ProgramObjects {
   readonly iteratorKey?: true;
   /** (#8358) The source may hold an iterator object: it has a generator, or names what answers one. */
   readonly holdsIterators?: true;
-  /** (#8397) The source may reach %Iterator%, whose one way in is %IteratorPrototype%'s `constructor`. */
+  /** (#8397) The source may reach %Iterator%, by its name or as %IteratorPrototype%'s `constructor`. */
   readonly reachesIterator?: true;
   /**
    * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, and @@unscopables where a
@@ -389,9 +389,11 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
 export const holdsDisposableStacks = (families: ReadonlySet<RealmFamily>): boolean =>
   DISPOSABLE_STACK_FAMILIES.some((family) => families.has(family));
 
-/** Whether `families` hold generator objects, or iterator objects of any kind. */
+/** Whether `families` hold generator objects, iterator objects of any kind, or (#8961) %Iterator% by its name. */
 export const holdsIteratorFamily = (families: ReadonlySet<RealmFamily>): boolean =>
-  families.has("generator") || Object.values(ITERATOR_OBJECT_FAMILIES).some((family) => families.has(family));
+  families.has("generator") ||
+  families.has("iterator") ||
+  Object.values(ITERATOR_OBJECT_FAMILIES).some((family) => families.has(family));
 
 /**
  * (#8109) Whether a value of the program may be iterated other than by the default array iterator: it spells
@@ -541,6 +543,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsFamily(program, "generator") ||
         holdsFamily(program, "promise") ||
         holdsDisposableStacks(program.objects.realmFamilies) ||
+        holdsFamily(program, "iterator") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins) &&
