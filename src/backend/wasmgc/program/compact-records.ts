@@ -190,8 +190,8 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   const creator = allocation(mod.functions[source.create]!, mod, d);
   if (!creator) return old;
   const readers = mapReaders(mod, d);
-  if (!readers?.has(slots.findOwn) || !readers.has(getter) || !readers.has(fused) || !readers.has(source.fresh))
-    return old;
+  if (!readers || ![slots.findOwn, getter, fused].every((reader) => readers.has(reader))) return old;
+  if (source.fresh !== undefined && !readers.has(source.fresh)) return old;
   const types = [...mod.types, tailType(), shapeType(d), recordType(parent, d)];
   const ids = canonicalTypes(types, new Map(), { id: 0 });
   for (const i of [shape, record, d.object, d.propMap, d.propEntry, d.hashedString]) {

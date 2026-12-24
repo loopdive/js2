@@ -1353,10 +1353,10 @@ export function requireCompletedNativeRuntimeSlots(
     .map(({ token }) => tx.physicalIndex(token));
   const prototypeKey = pack?.strings.strings.literals.find((literal) => literal.text === "prototype");
   const records =
-    create && fresh && set && values && initFunctions.length > 0 && prototypeKey?.kind === "global"
+    create && set && values && initFunctions.length > 0 && prototypeKey?.kind === "global"
       ? {
           create: tx.physicalIndex(create.token),
-          fresh: tx.physicalIndex(fresh.token),
+          fresh: fresh && tx.physicalIndex(fresh.token),
           initFunctions,
           construction,
           closure: k &&

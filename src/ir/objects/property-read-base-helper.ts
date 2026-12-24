@@ -10,7 +10,7 @@ import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import { IrFunctionBuilder } from "../builder.js";
 import type { IrFunction, IrInstr, IrValueId } from "../core/nodes.js";
-import { primitiveBase } from "../program/dynamic-member-reads.js";
+import { sharedReadBase } from "../program/dynamic-member-reads.js";
 import { throwPropertyError } from "../program/dynamic-property-errors.js";
 import { chainBuilders, knownKinds } from "../program/dynamic-value-chains.js";
 import {
@@ -50,7 +50,7 @@ export function buildSharedPropertyReadBase(
         ...throwPropertyError(b, site, { access: "read", kind, name: key }),
         b.intrinsic(site, "js.value.undefined", [], value),
       ];
-    return b.realmIntrinsic(primitiveBase(prototypes, kind)!, value);
+    return b.realmIntrinsic(sharedReadBase(prototypes, kind), value);
   };
   // Functions and objects have the same base. The last, object arm already covers both.
   const kinds = admitted.filter((kind) => kind !== "function");

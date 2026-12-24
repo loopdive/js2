@@ -1,43 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { firstOperandReader } from "./call-operands.js";
 import { RECORD_WIDTH } from "./compact-record-storage.js";
 import { bindsReceiver, savedReceiver } from "./receiver-helper-sites.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { constructorsPassedTo } from "./shared-constructions.js";
+import { localOrigins, resolve, type Site } from "./local-origins.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 
-type Site = readonly [NeutralInstr[], number];
 type RecordSlots = NonNullable<NativeReceiverSlots["records"]>;
 export type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 
 // Unless most objects are records, a smaller one costs more to search than it saves.
 const MIN_FIELDS = 3;
-
-// This pass only predicts the allocation cost. None of these observations can
-// discharge a JS guard, even for a binding with one syntactic assignment.
-function inspect(body: NeutralInstr[], visit: (op: NeutralInstr, ops: NeutralInstr[], i: number) => void) {
-  const definitions = new Map<number, Site | null>();
-  const seen = new WeakSet<NeutralInstr[]>();
-  function scan(ops: NeutralInstr[]): void {
-    if (seen.has(ops)) return;
-    seen.add(ops);
-    for (const [i, op] of ops.entries()) {
-      if (op.op === "local.set" || op.op === "local.tee")
-        definitions.set(op.index, definitions.has(op.index) ? null : [ops, i - 1]);
-      visit(op, ops, i);
-      walkChildren(op, scan);
-    }
-  }
-  scan(body);
-  return (op: NeutralInstr | undefined) => (op?.op === "local.get" ? definitions.get(op.index) : undefined);
-}
-
-function resolve(site: Site | null | undefined) {
-  return site && site[0][site[1]];
-}
 
 function target(mod: PhysicalModuleStorage<NeutralInstr>, op?: NeutralInstr) {
   return op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
@@ -50,18 +28,20 @@ function smallConstructor(
   index: number,
   everywhere: boolean,
 ) {
-  // A constructor used as a value can have a forwarding entry before its receiver prologue.
+  // A constructor used as a value can have a forwarding entry before its receiver prologue, and the entry of a class
+  // first refuses a call without `new`.
   let fn = mod.functions[index]!;
   if (!bindsReceiver(mod, slots, fn.body[1])) {
-    const call = fn.body.findIndex((op) => op.op === "call");
-    if (call < 1 || !fn.body.slice(0, call).every((op) => op.op === "local.get")) return;
-    fn = mod.functions[target(mod, fn.body[call])!]!;
+    const entry = fn.body.slice(fn.body.findIndex((op) => op.op === "if") + 1);
+    const call = entry.findIndex((op) => op.op === "call");
+    if (call < 1 || !entry.slice(0, call).every((op) => op.op === "local.get")) return;
+    fn = mod.functions[target(mod, entry[call])!]!;
   }
   if (!everywhere && target(mod, fn.body[1]) === slots.sloppyReceiver) return;
   const receiver = savedReceiver(mod, slots, fn);
   if (receiver === undefined) return;
   const keys: NeutralInstr[] = [];
-  const definition = inspect(fn.body, (op, ops, i) => {
+  const { definition } = localOrigins(fn.body, (op, ops, i) => {
     if (target(mod, op) !== source.set) return;
     const base = ops[i - 4],
       owner = ops[i - 1];
@@ -78,7 +58,11 @@ function smallConstructor(
   if (distinct.size >= (everywhere ? 0 : MIN_FIELDS) && distinct.size <= RECORD_WIDTH) return [...distinct];
 }
 
-type Allocation = { readonly site: Site; readonly binding: number | undefined };
+/** An allocation and the global of each constructor that reaches it, `undefined` for one no global names. */
+interface Allocation {
+  readonly site: Site;
+  bindings: readonly (number | undefined)[];
+}
 
 /**
  * Whether at least half of the `new` sites name a constructor whose code is known. A record costs every access of an
@@ -90,7 +74,10 @@ type Allocation = { readonly site: Site; readonly binding: number | undefined };
 const mostlyKnown = (
   allocations: readonly Allocation[],
   entryOf: (binding: number | undefined) => number | null | undefined,
-): boolean => 2 * allocations.filter(({ binding }) => entryOf(binding) != null).length >= allocations.length;
+): boolean => {
+  const constructed = allocations.flatMap(({ bindings }) => bindings);
+  return 2 * constructed.filter((binding) => entryOf(binding) != null).length >= constructed.length;
+};
 
 // Collect the source closure registrations and allocations together. A closure
 // global can have an undefined placeholder before its single initialization.
@@ -104,41 +91,40 @@ export function specializeRecordAllocations(
   creator: WasmFunction<NeutralInstr>,
   children: Children,
 ) {
+  const firstOperand = firstOperandReader(mod);
   const readers = new Set<number>();
   const constructors = new Map<number, number | null>();
   const candidates = new Map<number, Allocation[]>();
+  /** The allocations of a function that takes its constructor as the first parameter, by function. */
+  const shared = new Map<number, Allocation>();
   for (const [index, fn] of mod.functions.entries()) {
     const writes: Site[] = [],
+      initializations: Site[] = [],
       allocations: Site[] = [];
-    const definition = inspect(fn.body, (op, ops, i) => {
+    const { definition, origin } = localOrigins(fn.body, (op, ops, i) => {
       if (op.op === "global.set") writes.push([ops, i]);
-      if (target(mod, op) === source.create) allocations.push([ops, i]);
+      const callee = target(mod, op);
+      if (callee !== undefined && source.initFunctions.includes(callee)) initializations.push([ops, i]);
+      if (callee === source.create) allocations.push([ops, i]);
       if (op.op === "call" && op.funcIdx === fused) {
         const previous = ops[i - 5];
         if (previous?.op === "call" && previous.funcIdx === fused) readers.add(index);
       }
     });
+    const initialized = new Set(initializations.map(([ops, i]) => origin(ops, firstOperand(ops, i))));
     for (const [ops, i] of writes) {
-      const write = ops[i]!,
-        value = ops[i - 1];
+      const write = ops[i]!;
       if (write.op !== "global.set") continue;
-      const origin = resolve(definition(value));
-      if (origin?.op === "call") {
-        const body = mod.functions[target(mod, origin)!]!.body,
+      const value = origin(ops, i - 1);
+      if (value?.op === "call") {
+        const body = mod.functions[target(mod, value)!]!.body,
           first = body[0];
         if (body.length === 1 && first?.op === "global.get" && first.index === source.undefinedGlobal) continue;
       }
       // The allocation knows its lifted entry regardless of capture count,
       // receiver storage or an extra private tag emitted for direct calls.
-      const closure = origin?.op === "record.new" && origin.sourceClosure;
-      const initializer = target(mod, ops[i - 2]);
-      const entry =
-        closure &&
-        !constructors.has(write.index) &&
-        initializer !== undefined &&
-        source.initFunctions.includes(initializer)
-          ? physicalFunctionIndex(mod, closure.target)
-          : null;
+      const closure = value?.op === "record.new" && initialized.has(value) && value.sourceClosure;
+      const entry = closure && !constructors.has(write.index) ? physicalFunctionIndex(mod, closure.target) : null;
       constructors.set(write.index, entry);
     }
     for (const [ops, i] of allocations) {
@@ -160,29 +146,38 @@ export function specializeRecordAllocations(
       const callee = resolve(definition(base));
       if (callee?.op !== "global.get" && !slots.recordsOnly) continue;
       const sites = candidates.get(index) ?? [];
-      sites.push({ site: [ops, i], binding: callee?.op === "global.get" ? callee.index : undefined });
+      const allocation: Allocation = {
+        site: [ops, i],
+        bindings: [callee?.op === "global.get" ? callee.index : undefined],
+      };
+      sites.push(allocation);
       candidates.set(index, sites);
+      if (callee === undefined && base.index === 0) shared.set(index, allocation);
     }
+  }
+  for (const [index, bindings] of constructorsPassedTo(mod, new Set(shared.keys()))) {
+    shared.get(index)!.bindings = bindings;
   }
   const entryOf = (binding: number | undefined) => (binding === undefined ? undefined : constructors.get(binding));
   const everywhere = slots.recordsOnly === true && mostlyKnown([...candidates.values()].flat(), entryOf);
   const factory = functions.length;
   const eligible = new Map<number, number[] | undefined>();
+  const isSmall = (entry: number): boolean => {
+    if (!eligible.has(entry)) eligible.set(entry, smallConstructor(mod, slots, source, entry, everywhere));
+    return eligible.get(entry) !== undefined;
+  };
   const callers = new Set<number>();
   for (const [index, sites] of candidates) {
     const selected = new WeakMap<NeutralInstr[], Set<number>>();
     let matched = false;
     for (const {
       site: [ops, i],
-      binding,
+      bindings,
     } of sites) {
       // Without a known constructor nothing speaks against a record: a wide object leaves it at the first key too many.
-      const entry = entryOf(binding);
-      if (entry == null && !everywhere) continue;
-      if (entry != null) {
-        if (!eligible.has(entry)) eligible.set(entry, smallConstructor(mod, slots, source, entry, everywhere));
-        if (!eligible.get(entry)) continue;
-      }
+      const entries = bindings.map(entryOf).filter((entry) => entry != null);
+      if (entries.length < bindings.length && !everywhere) continue;
+      if (2 * entries.filter(isSmall).length < entries.length) continue;
       const offsets = selected.get(ops) ?? new Set<number>();
       selected.set(ops, offsets.add(i));
       matched = true;

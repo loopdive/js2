@@ -55,6 +55,13 @@ export const readsWithoutPrototype = (b: Pick<PrimitiveBases, "objects">, kind: 
 export const primitiveBase = (b: PrimitiveBases, kind: CarrierKind): string | undefined =>
   heldPrototype(b, kind) ?? (b.root ? OBJECT_PROTOTYPE_ID : undefined);
 
+/**
+ * (#9025) The object the one [[Get]] of a read off any kind starts on for a primitive of `kind`. Where the program can
+ * obtain no prototype of the primitive, nothing of its own is on the root, so a key the built-ins lack misses there too.
+ */
+export const sharedReadBase = (b: PrimitiveBases, kind: CarrierKind): string =>
+  primitiveBase(b, kind) ?? OBJECT_PROTOTYPE_ID;
+
 /** A [[Get]] of `key` with `recv`, a value of `kind`, as the receiver. */
 interface PropertyGet {
   readonly recv: IrValueId;
