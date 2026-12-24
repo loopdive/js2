@@ -49,7 +49,7 @@ import { inPlaceCall } from "../functions/in-place-callback.js";
 import { prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { missingNumbers } from "./missing-numbers.js";
 import { normalCompletion } from "./normal-completion.js";
-import { isUpdate, numberConsumers } from "./number-consumers.js";
+import { isUpdate, type NumberConsumption, numberConsumers } from "./number-consumers.js";
 import { type VectorGroup, vectorElements } from "./number-vector-elements.js";
 import { type InitializedLocal, isMemberRead, type NumberSources, provenNumbers } from "./proven-numbers.js";
 import {
@@ -60,7 +60,7 @@ import {
 } from "./source-number-buffers.js";
 import { parameterOwner, vectorMethodCalls } from "./vector-method-calls.js";
 
-export interface SourceNumberVectors {
+export interface SourceNumberVectors extends Pick<NumberConsumption, "convertsArguments"> {
   /** `expression` is a number vector: what allocates it, or a name every value of which is one. */
   readonly isVector: (expression: ts.Expression) => boolean;
   /** The array is one, or (#8886) a number buffer. */
@@ -94,7 +94,10 @@ export interface SourceNumberVectors {
 }
 
 export interface NumberVectorProgram
-  extends Pick<NumberSources, "carries" | "otherWrites">, Pick<NumberBufferProgram, "isPristineGlobal"> {
+  extends
+    Pick<NumberSources, "carries" | "otherWrites">,
+    Pick<NumberBufferProgram, "isPristineGlobal">,
+    Pick<NumberConsumption, "convertsArguments"> {
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly oracle: TypeOracle;
   /** The fixpoint `carries` is answered by. */
@@ -119,12 +122,14 @@ const NO_NUMBER_VECTORS: SourceNumberVectors = {
   hasElement: () => false,
   roomOf: () => undefined,
   isInPlace: () => false,
+  convertsArguments: () => false,
 };
 
 /** Without a `program` (a lane without the dynamic carrier) there is none. */
 export function sourceNumberVectors(program: NumberVectorProgram | undefined): SourceNumberVectors {
   if (program === undefined) return NO_NUMBER_VECTORS;
-  const { sourceFiles, oracle, solved, carries, otherWrites, isHoisted, isPristineGlobal, calls } = program;
+  const { sourceFiles, oracle, solved, carries, otherWrites, isHoisted, isPristineGlobal, calls, convertsArguments } =
+    program;
   const inferences = new Map<VectorFunction, EmptyArrayElementInference>();
   const owners = new Map<VectorGroup, VectorFunction>();
 
@@ -221,6 +226,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     mayBeMissing,
     mayBeNaN,
     tellsMissingApart: buffers.tellsMissingApart,
+    convertsArguments,
     answeredTo: (value) => answeredTo(value),
     argumentOf: (value) => argumentOf(value),
     isDiscarded: (value) => isDiscarded(value),
@@ -345,6 +351,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
       mayAnswerNumber,
     ),
     isInPlace,
+    convertsArguments,
     isNumber,
     onlyHoldsNumbers: (local) => isInitializedLocal(local) && onlyHoldsNumbers(local),
     hasElement: (access) => (isVector(access.expression) ? hasElement(access) : buffers.hasElement(access)),

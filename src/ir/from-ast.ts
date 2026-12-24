@@ -7705,7 +7705,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     foldsBuiltinMember: (identifier) => cx.resolver?.foldsBuiltinMember?.(identifier) === true,
     requireOwner: (ownerUnitId) =>
       requireMatchingLoweringPlanOwner("top-level function value", ownerUnitId, cx.ownerUnitId, cx.funcName),
-    lowerExpression: (source) => lowerExpr(source, cx, irDynamic()),
+    lowerExpression: (source, expected = irDynamic()) => lowerExpr(source, cx, expected),
     boxConcrete: (value, type, source) => boxConcreteToDynamic(value, type, source, cx),
     toStringOf: (value, source) => toStringOfOperand(value, source, cx),
   };

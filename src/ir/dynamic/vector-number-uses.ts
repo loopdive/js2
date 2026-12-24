@@ -47,7 +47,10 @@ export function vectorNumberForUser(
 
 export interface VectorNumberProgram {
   readonly oracle: TypeOracle;
-  readonly vectors: Pick<SourceNumberVectors, "holdsNumbers" | "isNumber" | "onlyHoldsNumbers" | "isInPlace">;
+  readonly vectors: Pick<
+    SourceNumberVectors,
+    "holdsNumbers" | "isNumber" | "onlyHoldsNumbers" | "isInPlace" | "convertsArguments"
+  >;
   /** The value is read out of a number vector or buffer. The answer never changes. */
   readonly readsNumber: (value: ts.Expression) => boolean;
   readonly otherWrites: (name: ts.Identifier) => readonly IdentifierWrite[] | undefined;
@@ -56,8 +59,6 @@ export interface VectorNumberProgram {
   readonly parameterIsDynamic: (declaration: ts.FunctionDeclaration, parameter: ts.ParameterDeclaration) => boolean;
   /** The variable is a global of a typed home. */
   readonly isTypedGlobal: (declaration: ts.VariableDeclaration) => boolean;
-  /** The name is the realm's own global, which no code replaces. */
-  readonly isPristineGlobal: (name: ts.Identifier) => boolean;
 }
 
 /** The value comes out of a number vector or buffer, and its user may take any value. */
@@ -131,7 +132,6 @@ function numberUsers({
   calleeOf,
   parameterIsDynamic,
   isTypedGlobal,
-  isPristineGlobal,
 }: VectorNumberProgram): (value: ts.Expression) => boolean {
   /** The variable has a slot for numbers. A typed global gets its slot by its declared type. */
   const holdsNumbers = (variable: ts.VariableDeclaration): boolean =>
@@ -176,11 +176,8 @@ function numberUsers({
     everyReturn(fn.body!, (value) => value !== undefined && vectors.isNumber(value));
   const takesNumberArgument = (call: ts.CallExpression, argument: ts.Expression): boolean => {
     const { expression: callee, arguments: args } = call;
-    if (ts.isPropertyAccessExpression(callee)) {
-      const { expression: receiver } = callee;
-      const isMath = ts.isIdentifier(receiver) && receiver.text === "Math" && isPristineGlobal(receiver);
-      return isMath || vectors.holdsNumbers(receiver);
-    }
+    if (ts.isPropertyAccessExpression(callee))
+      return vectors.convertsArguments(call) || vectors.holdsNumbers(callee.expression);
     const declaration = calleeOf(call);
     const parameter = args.some(ts.isSpreadElement) ? undefined : declaration?.parameters[args.indexOf(argument)];
     return parameter !== undefined && !parameter.dotDotDotToken && !parameterIsDynamic(declaration!, parameter);

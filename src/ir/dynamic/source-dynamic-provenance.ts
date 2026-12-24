@@ -54,7 +54,7 @@ import {
   type IrModuleBindingResolverOptions,
   type IrScriptVarHome,
 } from "../modules/module-bindings.js";
-import { answersRealmNumber, realmConstantRead, type RealmGlobals } from "../realm/realm-static-call.js";
+import { answersRealmNumber, realmConstantRead, type RealmGlobals, realmMathPlan } from "../realm/realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
 import { memberIsRealms, prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { typedNumbers } from "./proven-numbers.js";
@@ -401,6 +401,7 @@ function provenanceWith(
             isHoisted: (declaration) => isHoistedVar(declaration, checker),
             isPristineGlobal: pristine,
             calls: () => callsInSight(checker, sourceFiles, entrySource),
+            convertsArguments: (call) => realmMathPlan(call, foldsBuiltinMember) !== undefined,
           }
         : undefined,
     );
@@ -415,7 +416,6 @@ function provenanceWith(
     parameterIsDynamic,
     isTypedGlobal: (declaration) =>
       isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads") && !mayCarry(declaration),
-    isPristineGlobal: pristine,
   });
   const localNeedsDynamicCarrier = (declaration: ts.VariableDeclaration): boolean =>
     isLocal(declaration) && locals.widened(declaration);

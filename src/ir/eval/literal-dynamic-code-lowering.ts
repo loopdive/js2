@@ -102,7 +102,11 @@ export function lowerLiteralDynamicCodeSite(
   // (#7363) The eval's text, a function of the program called with its caller's current parameter values.
   const callerEval = ts.isCallExpression(site) ? cx.resolver?.literalCallerEval?.(site) : undefined;
   if (callerEval) {
-    cx.builder.emitCall(callerEval.callee, callerEval.inputs.map(host().lowerExpression), callerEval.returnType);
+    cx.builder.emitCall(
+      callerEval.callee,
+      callerEval.inputs.map((name) => host().lowerExpression(name)),
+      callerEval.returnType,
+    );
     return null;
   }
   // (#8134, #8141) PerformEval or CreateDynamicFunction rejects the text before running it; the literal arguments

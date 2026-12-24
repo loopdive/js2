@@ -39,6 +39,8 @@ export interface NumberConsumption
   readonly isBuffer: (array: ts.Expression) => boolean;
   /** Both operands of the equality are elements that differ from a missing one. */
   readonly tellsMissingApart: (equality: ts.BinaryExpression) => boolean;
+  /** (#9127) The call takes each of its arguments for a number, or drops it. */
+  readonly convertsArguments: (call: ts.CallExpression) => boolean;
 }
 
 /**
@@ -47,7 +49,8 @@ export interface NumberConsumption
  */
 export function numberConsumers(program: NumberConsumption): (value: ts.Expression) => boolean {
   const { oracle, solved, isNumber, holdsNumbers, mayBeMissing, mayBeNaN, tellsMissingApart } = program;
-  const { answeredTo, argumentOf, isDiscarded, isBuffer, isInitializedLocal, onlyHoldsNumbers } = program;
+  const { answeredTo, argumentOf, convertsArguments, isDiscarded, isBuffer } = program;
+  const { isInitializedLocal, onlyHoldsNumbers } = program;
 
   const isConsumedAsNumber = (consumed: ts.Expression): boolean => {
     const value = outermostParenthesized(consumed);
@@ -63,7 +66,11 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
     if (isCondition(value)) return true;
     // A value stored into such an array: it reads it back as a number.
     if (ts.isCallExpression(user))
-      return ["stored", "converted"].includes(argumentOf(value) as string) || isPassedAsProven(value, oracle);
+      return (
+        ["stored", "converted"].includes(argumentOf(value) as string) ||
+        isPassedAsProven(value, oracle) ||
+        convertsArguments(user)
+      );
     // Neither key names an element, but a store creates the property `undefined` names.
     if (ts.isElementAccessExpression(user))
       return user.argumentExpression === value && (isStoreTarget(user) ? isBuffer : holdsNumbers)(user.expression);
