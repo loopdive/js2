@@ -30,9 +30,15 @@ module, and the first class of the program is then refused as a Script's (measur
   file. A call that does pass such a name to `require` meets the abort of a computed name, as for any name the graph
   never saw.
 
-Quality: one condition at the place that collects the names.
+- The rewrite writes `import("unsupported: …")` where a CommonJS file needs what no loader provides (a computed
+  `require`, `require.resolve`, `module.parent`, `__dirname`), because no path lowered `import()`. Since #8894 one does:
+  the program went on with a promise, a silent wrong answer (five rows of the #8815 test fail on main for it).
+  `src/shared/contracts/unsupported-call.ts` holds the text and its test, and `isImportCall` leaves such a call out, so
+  the function that holds it is again one the build cannot compile.
 
-Acceptance: the row in `tests/issue-8815-cjs-loader-graph.test.ts`; jest gets past its first class.
+Quality: one condition at the place that collects the names; the rewrite and the lowering share one contract.
+
+Acceptance: the row in `tests/issue-8815-cjs-loader-graph.test.ts`; jest gets past its first class; the five rows pass.
 
 ## Result
 

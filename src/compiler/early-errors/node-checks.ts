@@ -14,7 +14,7 @@ import {
   isVarDeclarationList,
 } from "../../shared/var-declaration-lists.js";
 import type { EarlyErrorContext } from "./context.js";
-import { refuseMisplacedAwait } from "./misplaced-await.js";
+import { refuseMisplacedAwait, reservesAwait } from "./misplaced-await.js";
 import { registerModuleNameChecks } from "./module-names.js";
 import { registerLegacyOctalChecks } from "./legacy-octals.js";
 import { registerRequiredSyntaxChecks } from "./required-syntax.js";
@@ -1584,16 +1584,15 @@ on([ts.SyntaxKind.ClassStaticBlockDeclaration], (ctx, node) => {
 on([ts.SyntaxKind.AwaitExpression], (ctx, node) => {
   if (ts.isAwaitExpression(node)) {
     const operand = node.expression;
-    if (ts.isIdentifier(operand) && operand.text === "") {
-      if (isInsideAsyncFunction(node) || isInsideClassStaticBlock(node)) {
-        ctx.addError(node, "'await' is not allowed as an identifier in this context");
-      }
+    const isReserved = reservesAwait(node);
+    if (isReserved && ts.isIdentifier(operand) && operand.text === "") {
+      ctx.addError(node, "'await' is not allowed as an identifier in this context");
     }
     // Also check await: label pattern (TS parses await: as AwaitExpression + colon).
     // Don't flag if the await is inside a ConditionalExpression (ternary ? await x : y)
     // — the trailing colon there is the ternary's, not a label colon (mirrors the
     // identical yield-as-label guard below).
-    if (isInsideAsyncFunction(node) || isInsideClassStaticBlock(node)) {
+    if (isReserved) {
       const endPos = node.end;
       const afterText = ctx.sourceFile.text.substring(endPos, endPos + 5).trimStart();
       if (afterText.startsWith(":")) {
