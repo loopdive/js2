@@ -14,6 +14,7 @@ import {
   type CarrierExportProgram,
   type ValueDeclaration,
 } from "../functions/function-declaration-values.js";
+import { templateBindings } from "../arrays/template-homes.js";
 import { blockFunctionBindings, blockFunctionFirstOrdinal } from "../functions/annexb-block-function-values.js";
 import { annexBBlockFunctions, type AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
 import { importsName } from "./module-declares.js";
@@ -115,6 +116,8 @@ export interface BuildIrModuleInitPlanInput {
   readonly repeatsGlobal?: (declaration: ts.Node) => boolean;
   /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
+  /** (#8955) The source's tagged templates, whose homes come last (`templateBindings`). */
+  readonly templateSites?: readonly ts.TaggedTemplateExpression[];
 }
 
 export interface LegacyModuleInitStaticEntry {
@@ -580,11 +583,12 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     ),
   );
   bindings.push(...valueBindings);
-  const { blockFunctions = [], scriptVarProperty } = input;
+  const { blockFunctions = [], scriptVarProperty, templateSites = [] } = input;
   const blockFunctionOrdinal = blockFunctionFirstOrdinal(sourceFile, declarationValues, scriptVarModel);
   bindings.push(
     ...blockFunctionBindings(sourceFile, sourceId, blockFunctions, blockFunctionOrdinal, scriptVarProperty),
   );
+  bindings.push(...templateBindings(sourceFile, sourceId, templateSites, bindings));
 
   collectLiveSeeds(input, liveSeeds);
   // A bare "let undefined;" throws even though it has no initializer to evaluate.

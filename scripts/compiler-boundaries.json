@@ -8244,6 +8244,14 @@
       "nextBoundary": "Prove stable numeric counter keys for script binding visibility and activation observation."
     },
     {
+      "path": "src/shared/template-texts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8955",
+      "nextBoundary": "The cooked and raw texts of a template, read off the TypeScript tree for both front ends."
+    },
+    {
       "path": "src/shared/literal-string-value.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -21743,6 +21751,14 @@
       "destination": "ir-core",
       "owner": "7579",
       "nextBoundary": "Source lowering of a list with a spread on the Prepared path; moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/arrays/template-homes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8955",
+      "nextBoundary": "The scan for tagged templates moves to the frontend; the startup bindings and homes stay with the other module-init homes."
     },
     {
       "path": "src/ir/arrays/prepared-array-literal.ts",

@@ -24,7 +24,6 @@ import { legalizeDynamicGlobals } from "../program/dynamic-value-legalization.js
 import { dropUnreadSourceTexts } from "../program/function-source-demand.js";
 import { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "../abi-bindings.js";
-import { irUnitCallableBindingId } from "../callable-bindings.js";
 import { lowerFunctionAstToIr, type IrFunctionSourceMapContext, type IrSourceMapNodeProjection } from "../from-ast.js";
 import { buildIrUnitInventory, getIrInventoryScannerMetadata, type BuildIrUnitInventoryOptions } from "../identity.js";
 import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
@@ -42,7 +41,7 @@ import type {
 import { assertPreparedSourceMap } from "../program/validation.js";
 import { PositionMap } from "../../position-map.js";
 import { buildIrPlanningIdentityContext, type IrPlanningDiagnosticOwner } from "../planning-identity.js";
-import { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.js";
+import { buildIrProgramCallableBindingGraph, entryExportedUnits } from "./program-callable-bindings.js";
 import type { IrProgramCallableBindingRecord } from "../program/callable-bindings.js";
 import { buildIrUnitTypeMap } from "../propagate.js";
 import { buildIrModuleInitPlan } from "../modules/module-init-plan.js";
@@ -75,6 +74,7 @@ import {
   isFunctionDeclarationValue,
   type FunctionValueGlobal,
 } from "../functions/function-declaration-values.js";
+import { templateHomes } from "../arrays/template-homes.js";
 import { scriptBlockFunctionHomes } from "../functions/annexb-block-function-values.js";
 import { makeIrPromiseDelayResolver } from "../async/promise-delay.js";
 import { prepareNativeAsyncSourceFamilies } from "./program-native-async-source.js";
@@ -1405,7 +1405,7 @@ export function prepareIrProgramSources(
       },
       identity,
     );
-    const { scriptVarProperties, ambientThisMayBeGlobal, blockFunctions } = dynamicContracts;
+    const { scriptVarProperties, ambientThisMayBeGlobal, blockFunctions, templateSites } = dynamicContracts;
     const propertyBackedDeclaration = (node: ts.Node) =>
       code.publishingEvalSources.has(node.getSourceFile()) || dynamicContracts.declaresGlobalProperty(node);
     const undefinedStores = prepareSourceGlobals(
@@ -1443,6 +1443,7 @@ export function prepareIrProgramSources(
           storesUndefined: undefinedStores.has(sourceFile),
           ...dynamicContracts.globalKeyPlan(sourceFile, ambientThisMayBeGlobal),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
+          templateSites: templateSites.filter((site) => site.getSourceFile() === sourceFile),
         }),
       );
     }
@@ -1453,18 +1454,7 @@ export function prepareIrProgramSources(
       sourceMapProjector && new Map(sourceMapProjector.sourceMap.sources.map((row) => [row.sourceId, row]));
     diagnostic.active = undefined;
     const postStartupUnits = postStartupCallableUnits(input.checker, identity, moduleInitStatements, startup);
-    const exportedBindings = new Set(
-      startup
-        .find((plan) => plan.sourceId === entryId)!
-        .exports.flatMap((entry) => (entry.targetBindingId ? [entry.targetBindingId] : [])),
-    );
-    const exportedUnits = new Set(
-      callGraph.records
-        .filter((record) => record.sourceId === entryId && record.kind === "export-alias")
-        .map((record) => record.targetUnitId),
-    );
-    for (const unit of inventory.terminalUnits)
-      if (exportedBindings.has(irUnitCallableBindingId(unit.id))) exportedUnits.add(unit.id);
+    const exportedUnits = entryExportedUnits(entryId, startup, callGraph, inventory);
     if (nativeDelay)
       prepareNativePromiseDelaySourcePlans(input.checker, sourceFiles, inventory, identity, delayPlans, diagnostic);
     const nativeFamily = nativeAsyncFamily
@@ -1501,7 +1491,8 @@ export function prepareIrProgramSources(
       dynamicContracts,
       globalByDeclaration,
     );
-    for (const global of blockFunctionHomes?.globals ?? [])
+    const templates = templateHomes(templateSites, startup, identity.sourceIdBySourceFile);
+    for (const global of [...(blockFunctionHomes?.globals ?? []), ...templates.values()])
       globalById.set(global.binding.globalRef.binding.bindingId, global);
     const globals = [...globalById.values()];
     const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles, identity, diagnostic);
@@ -1540,6 +1531,7 @@ export function prepareIrProgramSources(
       closureCallableParameters,
       functionValues,
       blockFunctionHomes,
+      templateHomes: templates,
       directCalls,
       nativeFamily,
       nativeStringValues,

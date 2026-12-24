@@ -9,9 +9,10 @@
 import { ts } from "../../ts-api.js";
 import { irUnitCallableBindingId } from "../callable-bindings.js";
 import { createIrBindingId, type IrBindingId, type IrSourceId, type IrUnitId } from "../identity.js";
-import type { IrTerminalUnitRecord } from "../identity.js";
+import type { IrTerminalUnitRecord, IrUnitInventory } from "../identity.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrProgramCallableBindingRecord } from "../program/callable-bindings.js";
+import type { IrModuleInitPlan } from "../program/startup.js";
 import { createModuleExports, symbolAt, type ModuleExports } from "../modules/module-export-resolution.js";
 import { resolveNamespaceMemberFunctionTarget } from "../modules/imported-functions.js";
 export type { IrProgramCallableBindingKind, IrProgramCallableBindingRecord } from "../program/callable-bindings.js";
@@ -901,4 +902,18 @@ export function buildIrProgramCallableBindingGraph(
     aliasCollection.namespaceImports,
   );
   return finalizeCallableGraph(input, aliasIndex.finalRecords, useIndex);
+}
+
+/** The units the entry source exports, by a binding of its startup plan or by an alias. */
+export function entryExportedUnits(
+  entryId: IrSourceId,
+  startup: readonly IrModuleInitPlan[],
+  callGraph: Pick<IrProgramCallableBindingGraph, "records">,
+  inventory: Pick<IrUnitInventory, "terminalUnits">,
+): ReadonlySet<IrUnitId> {
+  const { exports } = startup.find((plan) => plan.sourceId === entryId)!;
+  const bindings = new Set(exports.flatMap(({ targetBindingId }) => targetBindingId ?? []));
+  const bound = inventory.terminalUnits.filter((unit) => bindings.has(irUnitCallableBindingId(unit.id)));
+  const aliases = callGraph.records.filter((record) => record.sourceId === entryId && record.kind === "export-alias");
+  return new Set([...aliases.map((record) => record.targetUnitId), ...bound.map((unit) => unit.id)]);
 }
