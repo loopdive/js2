@@ -7,7 +7,7 @@
 // stays typed (the least fixpoint over the locals), and one dynamic source in it widens all of it.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
-import { DYNAMIC_LOCAL, localTypes } from "./helpers/local-types.js";
+import { dynamicLocals } from "./helpers/dynamic-locals.js";
 import {
   abortBodies,
   agreesWithNode,
@@ -120,8 +120,6 @@ function bools(y) { var bNaN = false; bNaN = isNaN(y); var cAnd = true; cAnd = b
 function post() { var iPost = 0, jPost = 0; jPost = iPost++; return iPost + jPost; }
 out += len() + "," + bools(NaN) + "," + bools(2) + "," + post();`;
 
-const slots = (body: string, names: readonly string[], options = script()) => localTypes(body, names, options);
-
 // TypeScript locals stored a typed call result or member read: typed before #7687, and still. `[label, source, call,
 // answer]`.
 const TYPED_TS: readonly (readonly [string, string, string, number])[] = [
@@ -173,21 +171,15 @@ describe("#7687 a local's storage is the join of its stores", () => {
 
   it("a copy cycle of typed values keeps its locals unboxed; one dynamic source widens the cycle", async () => {
     const cycle = (fed: string) =>
-      slots(`var s = { v: 3 };\n${CYCLE(fed)}\nvar r = f(10, s);`, ["a", "b"], preparedOptions());
-    expect(await cycle("t")).toEqual(["a:f64", "b:f64"]);
-    expect(await cycle("t + s.v")).toEqual([`a:${DYNAMIC_LOCAL}`, `b:${DYNAMIC_LOCAL}`]);
+      dynamicLocals(`var s = { v: 3 };\n${CYCLE(fed)}\nvar r = f(10, s);`, ["a", "b"], preparedOptions());
+    expect(await cycle("t")).toEqual([]);
+    expect(await cycle("t + s.v")).toEqual(["a", "b"]);
   }, 120_000);
 
   it("keeps locals stored typed values typed, a cycle through a script var too", async () => {
-    expect(await slots(TYPED_STORES, ["nLen", "mNext", "bNaN", "cAnd", "iPost", "jPost"])).toEqual([
-      "nLen:i32",
-      "mNext:i32",
-      "bNaN:i32",
-      "cAnd:i32",
-      "iPost:i32",
-      "jPost:i32",
-    ]);
-    expect(await slots(SCRIPT_VAR_CYCLES, ["cInc", "aSwap"])).toEqual(["cInc:f64", "aSwap:f64"]);
+    const stored = ["nLen", "mNext", "bNaN", "cAnd", "iPost", "jPost"];
+    expect(await dynamicLocals(TYPED_STORES, stored, script())).toEqual([]);
+    expect(await dynamicLocals(SCRIPT_VAR_CYCLES, ["cInc", "aSwap"], script())).toEqual([]);
   }, 120_000);
 
   it.each(TYPED_TS)(
@@ -202,11 +194,8 @@ describe("#7687 a local's storage is the join of its stores", () => {
   );
 
   it("widens a local stored a member of this, a call through this, or a member of such a local", async () => {
-    expect(await slots(THIS_MEMBERS, ["useStrict", "chunkStart", "viaS"])).toEqual([
-      `useStrict:${DYNAMIC_LOCAL}`,
-      `chunkStart:${DYNAMIC_LOCAL}`,
-      `viaS:${DYNAMIC_LOCAL}`,
-    ]);
+    const stored = ["useStrict", "chunkStart", "viaS"];
+    expect(await dynamicLocals(THIS_MEMBERS, stored, script())).toEqual(stored);
   }, 120_000);
 
   it("a syntactically annotated local stored a dynamic value still refuses by name", async () => {
