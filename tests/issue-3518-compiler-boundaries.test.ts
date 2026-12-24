@@ -1,6 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, describe, expect, it } from "vitest";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -674,6 +683,22 @@ describe("#3518 real compiler boundary detector", () => {
     f.policy.layers[0].status = "planned";
     f.policy.files[0].state = "unmigrated";
     expect(codes(f.run())).toContain("activation-demoted");
+  });
+
+  it("lets an activated entry leave only for its new home in the same layer", () => {
+    const f = fixture();
+    const commit = history(f);
+    const base = commit();
+    const [{ path, ...row }] = f.policy.files;
+    const home = "src/foundation/moved.ts";
+    renameSync(resolve(f.root, path), resolve(f.root, home));
+    f.policy.files[0] = { path: home, ...row };
+    f.policy.layers[0].entries = f.policy.layers[0].entries.map((entry: string) => (entry === path ? home : entry));
+    expect(codes(f.run("inventory", true, base))).toContain("activation-demoted");
+    f.policy.moves = [{ from: path, to: home }];
+    expect(codes(f.run("inventory", true, base))).not.toContain("activation-demoted");
+    f.policy.moves = [{ from: path, to: "src/foundation/other.ts" }];
+    expect(codes(f.run("inventory", true, base))).toContain("activation-demoted");
   });
 
   it("rejects committed demotion and erased history against an independently pinned base", () => {

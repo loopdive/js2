@@ -46,7 +46,8 @@ import {
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
-import { isSimpleParameterList } from "../../shared/is-strict-function.js";
+import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
+import { isModuleSourceFile, isSimpleParameterList } from "../../shared/is-strict-function.js";
 import { isFunctionScopeBoundary, opensVarScope, type VarScope } from "../../shared/var-scopes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
@@ -255,6 +256,12 @@ export function resolvesToSourceBinding(identifier: ts.Identifier): boolean {
   return bindingScope(identifier, false) !== undefined;
 }
 
+/** Whether `identifier` resolves to a binding its own source declares outside a script's global scope. */
+export function resolvesToNonGlobalBinding(identifier: ts.Identifier): boolean {
+  const scope = bindingScope(identifier, false);
+  return scope !== undefined && (!ts.isSourceFile(scope) || isModuleSourceFile(scope));
+}
+
 const lexicalDeclarators = new WeakMap<ts.Node, ReadonlyMap<string, ts.VariableDeclaration>>();
 
 /** The `let` or `const` declaration `identifier` names, when a declarator binds that name by itself. */
@@ -443,33 +450,18 @@ export function bindsBelow(identifier: ts.Identifier, boundary: ts.Node): boolea
 
 /** Names that could bind a reference between this call site and the shared script environment. */
 export function namesBeforeScript(site: ts.Node): ReadonlySet<string> {
-  return namesBelowScript(site, true);
-}
-
-/**
- * The names the scopes between `node` and its script bind, the implicit block of an `if` clause's function (B.3.4)
- * included. Without `functionScopes` a function's own scope is left out: {@link scopeNames} over-approximates it.
- */
-function namesBelowScript(node: ts.Node, functionScopes: boolean): ReadonlySet<string> {
   const names = new Set<string>();
-  for (let scope = node.parent; scope && !ts.isSourceFile(scope); scope = scope.parent) {
-    if (ts.isFunctionDeclaration(scope) && scope.name && annexBDeclaringRange(scope) === scope)
-      names.add(scope.name.text);
-    if (functionScopes || !isFunctionScopeBoundary(scope)) for (const name of scopeNames(scope, false)) names.add(name);
+  for (let scope = site.parent; scope && !ts.isSourceFile(scope); scope = scope.parent) {
+    const clauseFunction = ifClauseFunctionName(scope);
+    if (clauseFunction !== undefined) names.add(clauseFunction);
+    for (const name of scopeNames(scope, false)) names.add(name);
   }
   return names;
 }
 
-/**
- * (#7363) Whether `identifier` names a permanent binding of an enclosing function's variable environment: a
- * parameter, a body `var`, a top-level function or class, or an Annex B block function that writes its var binding.
- * Unlike {@link resolvesToSourceBinding} it never over-approximates, so a store to a name it rejects may create a
- * global. Only a body edge is asked: a parameter initializer does not see body declarations.
- */
-export function resolvesInFunctionVarEnvironment(identifier: ts.Identifier): boolean {
-  for (let child: ts.Node = identifier, scope = child.parent; scope; child = scope, scope = child.parent)
-    if (functionBodyBinds(scope, child, identifier.text)) return true;
-  return false;
+/** The name the implicit block of an `if` clause's function binds (B.3.4). */
+function ifClauseFunctionName(scope: ts.Node): string | undefined {
+  return ts.isFunctionDeclaration(scope) && annexBDeclaringRange(scope) === scope ? scope.name?.text : undefined;
 }
 
 /**
@@ -483,11 +475,46 @@ export function functionBodyBinds(scope: ts.Node, child: ts.Node, name: string):
 /**
  * (#7980) Whether `identifier` names a binding a scope below its script declares: a block's, switch's, loop head's,
  * catch's or static block's own declaration, the implicit block of an `if` clause's function (B.3.4), or an enclosing
- * function's variable environment ({@link resolvesInFunctionVarEnvironment}). Never over-approximates, so a store it
+ * function's variable environment ({@link functionBodyBinds}; a parameter initializer does not see body declarations).
+ * Unlike {@link resolvesToSourceBinding} it never over-approximates, so a store it
  * rejects may reach the script's binding or the global object.
  */
 export function resolvesBelowScript(identifier: ts.Identifier): boolean {
-  return namesBelowScript(identifier, false).has(identifier.text) || resolvesInFunctionVarEnvironment(identifier);
+  const { text } = identifier;
+  for (let child: ts.Node = identifier, scope = child.parent; scope; child = scope, scope = child.parent) {
+    if (ts.isSourceFile(scope)) return false;
+    if (functionBodyBinds(scope, child, text) || ifClauseFunctionName(scope) === text) return true;
+    // The `scopeNames` of a function or static block over-approximate its variable environment.
+    if (!opensVarScope(scope) && scopeNames(scope, false).has(text)) return true;
+  }
+  return false;
+}
+
+/**
+ * (#8806) Whether `identifier` names a binding below the global environment: {@link resolvesBelowScript}, or a binding
+ * of its module's top level. Never over-approximates either, but for a type-only import, whose write is a type error.
+ */
+export function resolvesBelowGlobal(identifier: ts.Identifier): boolean {
+  if (resolvesBelowScript(identifier)) return true;
+  const file = identifier.getSourceFile();
+  return isModuleSourceFile(file) && moduleEnvironment(file).has(identifier.text);
+}
+
+const moduleEnvironments = new WeakMap<ts.SourceFile, ReadonlySet<string>>();
+
+/** The names a module's top level binds. A `declare` binds none: the name it types is the global's. */
+function moduleEnvironment(module: ts.SourceFile): ReadonlySet<string> {
+  let names = moduleEnvironments.get(module);
+  if (!names) {
+    const own = new Set<string>();
+    for (const statement of module.statements) {
+      if (isAmbientDeclaration(statement)) continue;
+      collectVarAndTopLevelDecls(statement, own, true, opensVarScope);
+      addLexicalNames(statement, own);
+    }
+    moduleEnvironments.set(module, (names = own));
+  }
+  return names;
 }
 
 /** The names the body of `scope` binds itself, by its variable environment or a lexical declaration at its top. */
@@ -623,8 +650,8 @@ const argumentObjectShapes = new WeakMap<ArgumentsFrameOwner, false | ReadonlySe
 
 /**
  * (#8464) A function whose Prepared entry can take its invocation's arguments: a declaration, an expression, and an
- * object literal's method or accessor, a synchronous generator method (#8314), or (#8229) a class constructor or
- * ordinary method.
+ * object literal's method or accessor, a synchronous generator method (#8314), or (#8229) a class constructor,
+ * ordinary method or accessor.
  */
 export type ArgumentsFrameOwner =
   | ts.FunctionDeclaration
@@ -644,15 +671,14 @@ export function hasArgumentsFrame(fn: ts.Node): fn is ArgumentsFrameOwner {
 }
 
 /**
- * (#8229) A class constructor or ordinary method, whose entry takes its arguments as a function expression's does.
- * Class code is strict: no index aliases a parameter.
+ * (#8229) A class constructor, ordinary method or (#8885) accessor, whose entry takes its arguments as a function
+ * expression's does. Class code is strict: no index aliases a parameter.
  */
 export function hasClassArgumentsFrame(fn: ts.Node): boolean {
   if (ts.isConstructorDeclaration(fn)) return true;
   return (
-    ts.isMethodDeclaration(fn) &&
+    (ts.isAccessor(fn) || (ts.isMethodDeclaration(fn) && !fn.asteriskToken)) &&
     ts.isClassLike(fn.parent) &&
-    !fn.asteriskToken &&
     !(ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async)
   );
 }
@@ -672,12 +698,11 @@ function isNestedDeclaration(fn: ts.SignatureDeclaration): boolean {
 
 /**
  * The formals a materialized arguments object must alias in sloppy code. An empty set needs only ordinary storage.
- * (#8229) A constructor's object maps none; an ordinary class method's entry builds no object.
+ * (#8229) A class member's object maps none: class code is strict.
  */
 export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
   if (
     !hasArgumentsFrame(fn) ||
-    (ts.isMethodDeclaration(fn) && hasClassArgumentsFrame(fn)) ||
     !fn.body ||
     fn.asteriskToken ||
     fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
@@ -686,9 +711,11 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
     return false;
   const cached = argumentObjectShapes.get(fn);
   if (cached !== undefined) return cached;
-  // (#8464) Only a simple list's formals are mapped (§10.2.11 step 22).
+  // (#8464) Only a simple list's formals are mapped (§10.2.11 step 22), and none in class code.
   const formals = new Set(
-    isSimpleParameterList(fn.parameters) ? fn.parameters.map((p) => (p.name as ts.Identifier).text) : [],
+    !hasClassArgumentsFrame(fn) && isSimpleParameterList(fn.parameters)
+      ? fn.parameters.map((p) => (p.name as ts.Identifier).text)
+      : [],
   );
   // An unconditional deletion on entry severs this index's parameter mapping before it can be observed.
   for (const statement of fn.body.statements) {
@@ -735,9 +762,8 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
     return forEachChild(node, (child) => visit(child, nested));
   };
   const names = [...fn.parameters, fn.body].some((part) => visit(part, false)) ? false : observed;
-  const mapped = names && ts.isConstructorDeclaration(fn) ? new Set<string>() : names;
-  argumentObjectShapes.set(fn, mapped);
-  return mapped;
+  argumentObjectShapes.set(fn, names);
+  return names;
 }
 
 /** (#8269) The entry builds `fn`'s arguments object as the binding its body's `var arguments` or `=` rebinds. */

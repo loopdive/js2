@@ -344,7 +344,7 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
   the old 02:23 slot) and dispatch:**
   the full legacy matrix runs with its gates (high-water floor, edition
   ratchet, #1897 guard), then baseline promotion, plus the full-corpus IR
-  measurement. Both matrices are capped at `max-parallel: 40`, so the queue
+  measurement. Both matrices are capped at `max-parallel: 20`, so the queue
   keeps runners.
   - A regression in the legacy lane, or in another edition, is therefore
     **detected after the fact, not blocked**. The scheduled run fails, and its

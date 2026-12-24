@@ -53,14 +53,16 @@ export interface IrIdentityImportedFunctionResolver {
 /**
  * (#8093) The function `ns.f(…)` calls, for `ns` a namespace import of a program module whose export `f` resolves
  * (`ModuleExports.namespaceMember`) to a top-level function declaration: the call graph's namespace arm and the
- * direct-call plans of the code it does not visit ask the same question.
+ * direct-call plans of the code it does not visit ask the same question. None for a call that takes the namespace
+ * object as its receiver (`ModuleExports.readsNamespaceObject`).
  */
 export function resolveNamespaceMemberFunctionTarget(
   moduleExports: ModuleExports,
   identityContext: Pick<IrPlanningIdentityContext, "unitIdByDeclaration" | "terminalByUnitId">,
   callee: ts.PropertyAccessExpression,
 ): Pick<IrIdentityResolvedFunctionTarget, "targetUnitId" | "targetName"> | undefined {
-  const declaration = callee.questionDotToken ? undefined : moduleExports.namespaceMember(callee);
+  const direct = ts.isIdentifier(callee.expression) && !moduleExports.readsNamespaceObject(callee.expression);
+  const declaration = direct ? moduleExports.namespaceMember(callee) : undefined;
   if (!declaration || !isResolvedBinding(declaration) || !ts.isFunctionDeclaration(declaration)) return undefined;
   const unitId = identityContext.unitIdByDeclaration.get(declaration);
   const terminal = unitId && identityContext.terminalByUnitId.get(unitId);

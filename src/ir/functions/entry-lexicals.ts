@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8477) The `let` and `const` bindings a Block or a CaseBlock makes at its entry (§14.2.3 BlockDeclarationInstantiation)
+ * (#8477) The `let`, `const` and (#8925) class bindings a Block or a CaseBlock makes at its entry (§14.2.3 BlockDeclarationInstantiation)
  * because code names them before the declaration ran: a function declaration of the list, or anything that stands before
  * the end of what it declares. Such a binding is a cell of the dynamic value, new at each entry, which the
  * declaration initializes. Any other binding is made where its declaration stands (`shared-bindings.ts`).
  */
 import { ts } from "../../ts-api.js";
 import { blockScopeStatements } from "../../shared/annexb-block-functions.js";
+import { isClassDefinition } from "../../shared/class-syntax.js";
 import { hasDynamicScope, identifierValueSymbol, stripParens } from "../../shared/binding-writes.js";
 import { patternLeaves } from "../bindings/binding-pattern-plan.js";
 import { hasNoAnnotation } from "./effective-type-annotations.js";
@@ -14,7 +15,9 @@ import { enclosingFunctionBody } from "./function-declaration-values.js";
 import { runsLater } from "./shared-bindings.js";
 
 /** A declaration that binds one lexical name. */
-export type LexicalDeclaration = (ts.VariableDeclaration | ts.BindingElement) & { readonly name: ts.Identifier };
+export type LexicalDeclaration = (ts.VariableDeclaration | ts.BindingElement | ts.ClassDeclaration) & {
+  readonly name: ts.Identifier;
+};
 type LexicalList = ts.Block | ts.CaseBlock;
 
 /** How a binding made at entry is read: `checked` where a read or write may come before the initialization. */
@@ -78,7 +81,7 @@ function madeAtEntry(
   const visit = (node: ts.Node, fn: ts.Node | undefined): void => {
     const symbol = ts.isIdentifier(node) ? identifierValueSymbol(checker, node) : undefined;
     const declaration = symbol && declared.get(symbol);
-    if (declaration !== undefined && node !== declaration.name) refer(declaration, node as ts.Identifier, fn);
+    if (declaration !== undefined && !namesItself(node, declaration)) refer(declaration, node as ts.Identifier, fn);
     ts.forEachChild(node, (part) => visit(part, fn ?? (runsLater(part, node) ? node : undefined)));
   };
   visit(list, undefined);
@@ -89,11 +92,12 @@ function madeAtEntry(
   );
 }
 
-/** What the `let` and `const` statements of `list` declare. */
+/** What the `let`, `const` and class statements of `list` declare. */
 export function lexicalNames(list: LexicalList): LexicalDeclaration[] {
-  return blockScopeStatements(list).flatMap((statement) =>
-    ts.isVariableStatement(statement) ? lexicalListNames(statement.declarationList) : [],
-  );
+  return blockScopeStatements(list).flatMap((statement) => {
+    if (ts.isClassDeclaration(statement)) return isClassDefinition(statement) ? [statement as LexicalDeclaration] : [];
+    return ts.isVariableStatement(statement) ? lexicalListNames(statement.declarationList) : [];
+  });
 }
 
 /** What `list` declares if it is a `let` or `const` list. */
@@ -105,13 +109,20 @@ export function lexicalListNames({ flags, declarations }: ts.VariableDeclaration
   );
 }
 
+/** Whether `name` is the declared name, or stands in the class it names, whose own binding it reads (§15.7.14 step 3). */
+const namesItself = (name: ts.Node, declaration: LexicalDeclaration): boolean =>
+  name === declaration.name ||
+  (ts.isClassDeclaration(declaration) && ts.findAncestor(name, (node) => node === declaration) !== undefined);
+
 /** The clause of a CaseBlock `node` stands in; a Block has none. */
 const clauseOf = (node: ts.Node, list: LexicalList): ts.Node | undefined =>
   ts.isCaseBlock(list) ? ts.findAncestor(node, ({ parent }) => parent === list) : undefined;
 
 /** The function that is the whole initializer: nothing calls it before the binding has its value. */
-function functionValueOf({ initializer }: LexicalDeclaration): ts.Node | undefined {
-  return initializer && stripParens(initializer);
+function functionValueOf(declaration: LexicalDeclaration): ts.Node | undefined {
+  return ts.isClassDeclaration(declaration) || !declaration.initializer
+    ? undefined
+    : stripParens(declaration.initializer);
 }
 
 /**
