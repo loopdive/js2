@@ -44,11 +44,15 @@ export function lowerImportCall<C extends { readonly builder: IrFunctionBuilder 
   return cx.builder.emitCall(importModule, operands, DYNAMIC);
 }
 
-/** A module an `import()` may load, as its function reads it. */
-export interface ImportedModule {
+/** How an `import()` names a module of the program. */
+export interface ModuleNames {
   readonly specifiers: readonly string[];
   /** Undefined: JavaScript. */
   readonly type: ModuleType | undefined;
+}
+
+/** A module an `import()` may load, as its function reads it. */
+export interface ImportedModule extends ModuleNames {
   /** The deferred modules its evaluation runs, by their place in the inventory. */
   readonly evaluates: readonly number[];
   readonly namespace: ModuleBindingGlobal;
@@ -68,6 +72,8 @@ export interface DeferredModule {
 /** The `import()` calls of one source. */
 export interface SourceImports {
   readonly modules: readonly ImportedModule[];
+  /** (#9089) The modules the program holds and does not prepare for these calls: to name one is the run-time abort. */
+  readonly unloadable: readonly ModuleNames[];
   readonly takeOptions: boolean;
 }
 
@@ -100,15 +106,15 @@ const REQUEST = [
   ["type", STRING],
 ] as const;
 
-function liftImportCall(host: LiftedFunctionHost, { modules, takeOptions }: SourceImports): IrFuncRef {
+function liftImportCall(host: LiftedFunctionHost, imports: SourceImports): IrFuncRef {
   const load = liftFunction(host, "__load_module", REQUEST, [DYNAMIC], (builder, [specifier, type]) => [
-    loadModule(builder, specifier!, type!, modules),
+    loadModule(builder, specifier!, type!, imports),
   ]);
   const steps = liftFunction(host, "__import_module", PARAMETERS, [DYNAMIC], (builder, [specifier, options]) => {
     builder.setFuncKind("generator");
     emitCoroutineStart(builder);
     const name = builder.emitDynToString(specifier!);
-    const type = takeOptions ? emitRequestedModuleType(builder, options!) : builder.emitStringConst("");
+    const type = imports.takeOptions ? emitRequestedModuleType(builder, options!) : builder.emitStringConst("");
     builder.emitGenYield(builder.emitDynUndefined());
     return [builder.emitCall(load, [name, type], DYNAMIC)!];
   });
@@ -122,22 +128,26 @@ function loadModule(
   builder: IrFunctionBuilder,
   specifier: IrValueId,
   requestedType: IrValueId,
-  modules: readonly ImportedModule[],
+  { modules, unloadable }: SourceImports,
 ): IrValueId {
-  for (const { specifiers, type = "", evaluates, namespace } of modules)
+  const where = ({ specifiers, type }: ModuleNames, answer: () => void): void => {
     for (const text of specifiers) {
       const cond = builder.emitBinary(
         "i32.and",
         isText(builder, specifier, text),
-        isText(builder, requestedType, type),
+        isText(builder, requestedType, type ?? ""),
         irBool(),
       );
-      const then = builder.collectBodyInstrs(() => {
-        for (const module of evaluates) builder.emitCall(irRuntimeFuncRef(evaluateModuleHelper(module)), [], null);
-        builder.emitEarlyReturn(builder.emitGlobalGet(namespace.globalRef, namespace.type));
-      });
-      builder.emitIfStmt({ cond, then, else: [] });
+      builder.emitIfStmt({ cond, then: builder.collectBodyInstrs(answer), else: [] });
     }
+  };
+  for (const module of modules)
+    where(module, () => {
+      for (const evaluated of module.evaluates)
+        builder.emitCall(irRuntimeFuncRef(evaluateModuleHelper(evaluated)), [], null);
+      builder.emitEarlyReturn(builder.emitGlobalGet(module.namespace.globalRef, module.namespace.type));
+    });
+  for (const module of unloadable) where(module, () => void builder.emitIntrinsic("js.value.unsupported", []));
   emitThrowTypeErrorAlways(builder, "Cannot find module", REALM_TYPE_ERROR);
   return builder.emitDynUndefined();
 }

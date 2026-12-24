@@ -72,4 +72,11 @@ describe("#8879 calls of a namespace import's member", { timeout: 240_000 }, () 
       "entry.mjs": `import * as ns from "./lib.mjs"; console.log(ns.f(1) === ns, Object.keys(ns.f()).join());`,
     });
   });
+
+  it("makes the namespace object of a module whose default is an expression (#8974)", async () => {
+    await modulesPrintAsNode({
+      "lib.mjs": `export const f = (x) => x; export default (x) => x;`,
+      "entry.mjs": `import * as ns from "./lib.mjs"; console.log(ns.f(1), ns.default(2));`,
+    });
+  });
 });
