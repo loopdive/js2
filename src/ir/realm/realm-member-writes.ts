@@ -20,7 +20,15 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { isStaticElement } from "../../shared/class-syntax.js";
-import { exactKey, keyValues, union, widen, type KeyValue, type KeyValues } from "../objects/key-values.js";
+import {
+  exactKey,
+  keyValues,
+  union,
+  widen,
+  type KeyValue,
+  type KeyValues,
+  type NameKnowledge,
+} from "../objects/key-values.js";
 
 /** One store or definition: its receiver and its key, each `undefined` where the source does not spell it. */
 interface MemberStore {
@@ -78,16 +86,40 @@ const KEY_WRITERS: ReadonlyMap<string, KeyWriter> = new Map<string, KeyWriter>([
 const isWriterName = (name: string): boolean => name === "Reflect" || KEY_WRITERS.has(name);
 
 /**
- * How fresh a value is: `"fresh"`, a fresh object or a primitive (a literal, `void`, a function or class expression);
- * `"created"`, an `Object.create(…)` result, fresh while `Object.create` is the built-in.
+ * What a fresh object or primitive rests on: the names that must still mean the built-in. Empty for a literal, `void`,
+ * a function or class expression; `create` for an `Object.create(…)` result, the constructor for `new Uint8Array(…)`.
  */
-type Freshness = "fresh" | "created";
+type Freshness = readonly string[];
 
 /** The freshness of `value`, `undefined` when it may be any value. */
 function freshnessOf(value: ts.Expression): Freshness | undefined {
-  if (isFreshValue(value)) return "fresh";
-  return objectCreateCallee(value) ? "created" : undefined;
+  if (isFreshValue(value)) return [];
+  if (objectCreateCallee(value)) return ["create"];
+  const constructed = constructedName(value);
+  return constructed !== undefined && FRESH_CONSTRUCTORS.has(constructed) ? [constructed] : undefined;
 }
+
+/** `X` of `new X(…)`. */
+function constructedName(value: ts.Expression): string | undefined {
+  const node = skipOuterExpressions(value);
+  return ts.isNewExpression(node) && ts.isIdentifier(node.expression) ? node.expression.text : undefined;
+}
+
+const TYPED_ARRAYS: ReadonlySet<string> = new Set([
+  "Int8Array",
+  "Uint8Array",
+  "Uint8ClampedArray",
+  "Int16Array",
+  "Uint16Array",
+  "Int32Array",
+  "Uint32Array",
+  "Float32Array",
+  "Float64Array",
+  "BigInt64Array",
+  "BigUint64Array",
+]);
+/** Built-in constructors whose `new` always answers an object of its own, and which programs write to by key. */
+const FRESH_CONSTRUCTORS: ReadonlySet<string> = new Set(["Array", ...TYPED_ARRAYS]);
 
 /** The `Object` of `value` when it is an `Object.create(…)` call. */
 export function objectCreateCallee(value: ts.Expression): ts.Identifier | undefined {
@@ -250,7 +282,8 @@ interface StoredName {
 export function nameKeyValues(
   bindings: ReadonlyMap<string, readonly NameBinding[]>,
   rebound: ReadonlySet<string>,
-): (name: ts.Identifier) => KeyValues {
+  isTypedArray?: NameKnowledge["isTypedArray"],
+): NameKnowledge {
   const current = new Map<string, KeyValues>();
   const queue = new Set<StoredName>();
   for (const [name, records] of bindings) {
@@ -272,14 +305,14 @@ export function nameKeyValues(
     };
     let after: KeyValues = new Set<KeyValue>();
     for (const value of stored.values) {
-      after = union(after, widen(keyValues(value, lookup)));
+      after = union(after, widen(keyValues(value, { values: lookup, isTypedArray })));
       if (after === undefined) break;
     }
     if (after !== undefined && after.size === before.size) continue;
     current.set(stored.name, after);
     readers.get(stored.name)?.forEach((reader) => queue.add(reader));
   }
-  return (name) => current.get(name.text);
+  return { values: (name) => current.get(name.text), isTypedArray };
 }
 
 const namesWriter = (value: KeyValue): boolean => typeof value === "string" && isWriterName(value);
@@ -302,8 +335,9 @@ function computedReadFacts(
   keys: readonly ts.Expression[],
   bindings: ReadonlyMap<string, readonly NameBinding[]>,
   writtenKeys: ReadonlySet<string>,
+  isTypedArray: NameKnowledge["isTypedArray"],
 ): RealmMemberFacts {
-  const names = nameKeyValues(bindings, writtenKeys);
+  const names = nameKeyValues(bindings, writtenKeys, isTypedArray);
   const readKeys = readKeyValues(keys, names);
   const unspelledReadKeys = readKeyValues(keys.filter(isUnspelledKey), names);
   if (readKeys === undefined || [...readKeys].some(namesWriter)) return unknownWrites(unspelledReadKeys);
@@ -316,7 +350,7 @@ function computedReadFacts(
 const isUnspelledKey = (key: ts.Expression): boolean => !ts.isStringLiteralLike(skipOuterExpressions(key));
 
 /** The values the key expressions `keys` may evaluate to, `undefined` where one may be any value. */
-function readKeyValues(keys: readonly ts.Expression[], names?: (name: ts.Identifier) => KeyValues): KeyValues {
+function readKeyValues(keys: readonly ts.Expression[], names?: NameKnowledge): KeyValues {
   const all = new Set<KeyValue>();
   for (const key of keys) {
     const values = keyValues(key, names);
@@ -328,16 +362,15 @@ function readKeyValues(keys: readonly ts.Expression[], names?: (name: ts.Identif
 
 /**
  * The names every binding of which holds a fresh value, by freshness: a function or class name, or a variable whose
- * initializer is fresh (`"created"` when one holds an `Object.create(…)` result).
+ * initializer is fresh.
  */
 function freshNames(bindings: ReadonlyMap<string, readonly NameBinding[]>): Map<string, Freshness> {
   const fresh = new Map<string, Freshness>();
   for (const [name, records] of bindings) {
     const freshness = records.map((binding) =>
-      binding.kind === "fresh" ? "fresh" : binding.kind === "initializer" ? freshnessOf(binding.value) : undefined,
+      binding.kind === "fresh" ? [] : binding.kind === "initializer" ? freshnessOf(binding.value) : undefined,
     );
-    if (freshness.every((each) => each !== undefined))
-      fresh.set(name, freshness.includes("created") ? "created" : "fresh");
+    if (freshness.every((each) => each !== undefined)) fresh.set(name, freshness.flat());
   }
   return fresh;
 }
@@ -360,12 +393,18 @@ export function realmMemberFacts(
   const stores = writes.filter((write): write is MemberStore => "receiver" in write);
   const computedKeys = writes.flatMap((write) => ("computedKey" in write ? [write.computedKey] : []));
   const fresh = freshNames(bindings);
-  let created = createIsBuiltin;
+  const replaced = new Set(createIsBuiltin ? [] : ["create"]);
+  const isBuiltin = (name: string): boolean => !replaced.has(name) && (name === "create" || !bindings.has(name));
   const holdsFresh = (receiver: ts.Expression): boolean => {
     const node = skipOuterExpressions(receiver);
     const freshness = freshnessOf(node) ?? (ts.isIdentifier(node) ? fresh.get(node.text) : undefined);
-    return freshness === "fresh" || (freshness === "created" && created);
+    return freshness !== undefined && freshness.every(isBuiltin);
   };
+  const isTypedArray = ({ text }: ts.Identifier): boolean =>
+    fresh.get(text)?.every(isBuiltin) === true &&
+    bindings
+      .get(text)!
+      .every((binding) => binding.kind === "initializer" && TYPED_ARRAYS.has(constructedName(binding.value) ?? ""));
   for (;;) {
     const reaching = stores.filter(({ receiver }) => receiver === undefined || !holdsFresh(receiver));
     const keys = new Set<string>();
@@ -374,9 +413,10 @@ export function realmMemberFacts(
       keys.add(key);
     }
     const rebound = [...fresh.keys()].filter((name) => keys.has(name));
-    const createWritten = created && keys.has("create");
-    if (rebound.length === 0 && !createWritten) return computedReadFacts(computedKeys, bindings, keys);
+    const written = ["create", ...FRESH_CONSTRUCTORS].filter((name) => keys.has(name) && !replaced.has(name));
+    if (rebound.length === 0 && written.length === 0)
+      return computedReadFacts(computedKeys, bindings, keys, isTypedArray);
     rebound.forEach((name) => fresh.delete(name));
-    if (createWritten) created = false;
+    written.forEach((name) => replaced.add(name));
   }
 }

@@ -132,16 +132,28 @@ function binaryValues(node: ts.BinaryExpression, values: (operand: ts.Expression
   return product(left, right, (leftValue, rightValue) => arithmetic(operator, leftValue, rightValue));
 }
 
-/** The values of `expression`; `nameValues` answers a name (by default: any value). */
-export function keyValues(
-  expression: ts.Expression,
-  nameValues: (name: ts.Identifier) => KeyValues = () => undefined,
-): KeyValues {
+/** What is known of the names in a key. */
+export interface NameKnowledge {
+  readonly values: (name: ts.Identifier) => KeyValues;
+  /** The name only ever holds typed arrays: an element of one is a number, or `undefined`. */
+  readonly isTypedArray?: (name: ts.Identifier) => boolean;
+}
+
+const NOTHING_KNOWN: NameKnowledge = { values: () => undefined };
+
+/** The values of `expression`. */
+export function keyValues(expression: ts.Expression, names: NameKnowledge = NOTHING_KNOWN): KeyValues {
   const node = skipOuterExpressions(expression);
-  const values = (operand: ts.Expression): KeyValues => keyValues(operand, nameValues);
+  const values = (operand: ts.Expression): KeyValues => keyValues(operand, names);
   if (ts.isStringLiteralLike(node)) return new Set([node.text]);
   if (ts.isNumericLiteral(node)) return new Set([Number(node.text)]);
-  if (ts.isIdentifier(node)) return nameValues(node);
+  if (ts.isIdentifier(node)) return names.values(node);
+  if (ts.isElementAccessExpression(node)) {
+    const array = skipOuterExpressions(node.expression);
+    const isElement = ts.isIdentifier(array) && names.isTypedArray?.(array);
+    const key = isElement ? values(node.argumentExpression) : undefined;
+    return key && [...key].every(isNumber) ? ONE_SOME_NUMBER : undefined;
+  }
   if (ts.isTemplateExpression(node)) {
     let text: KeyValues = new Set([node.head.text]);
     for (const span of node.templateSpans)
