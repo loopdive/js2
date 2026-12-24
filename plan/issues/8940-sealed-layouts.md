@@ -1,9 +1,10 @@
 ---
 id: 8940
 title: "Sealed layouts: which constructors make objects with fixed, typed fields, proven before lowering"
-status: in-progress
+status: done
 created: 2026-12-24
 updated: 2026-12-24
+completed: 2026-12-24
 priority: high
 horizon: m
 feasibility: hard
@@ -12,7 +13,7 @@ area: ir
 goal: ir-full-coverage
 sprint: current
 parent: 8837
-related: [8839, 8869, 8606]
+related: [8839, 8869, 8606, 8942, 8943]
 assignee: "ttraenkler/claude-octane"
 ---
 
@@ -34,3 +35,29 @@ of this constructor has these fields, and this field is always a number".
 - **Quality criterion:** the proof reads the finished flow and does not evaluate code a second time; each refusal is one
   row; no module above 400 lines.
 - **Check:** a test runs programs with every claim checked at run time, on the benches and on hostile small programs.
+
+## Result (2026-12-24, on main 685d94bc61)
+
+`sealedLayoutsOf` in `src/ir/analysis/object-flow/sealed-objects.ts` gives the facts. Nothing calls it yet.
+
+| Program | Sealed | Why the others are open | Processor time |
+| --- | --- | --- | --- |
+| richards | 9 of 9 | | 0.6 s |
+| deltablue | 11 of 12 | `Inheriter` is made by a helper that runs once per class | 0.6 s |
+| crypto | 9 of 9 | | 2.5 s |
+| splay | 2 of 4 | a field has its default on the prototype | not measured |
+| raytrace | 2 of 3 | `Class.create` makes all classes with one function | 1.1 s |
+| Acorn 8.16 | 7 of 11 | accessors on the prototype, `for in`, a test of a RegExp on the instance | 8 s |
+
+`tests/issue-8940-sealed-layouts.test.ts` runs hostile programs and, where the sources are there, the benches, and compares
+every object, access, parameter and result with the claims. None was wrong.
+
+### Limits
+
+- The unit is the function in the source. One function that makes several constructors stays open.
+- A field that holds both null and undefined, or numbers and strings, is `dynamic`.
+- A name declared at the top of a script is also a property of the global object. Where the script may write there, what
+  the name holds has left the program. Modules do not have this.
+- An export hands its value to code outside. ES2015 classes stay open.
+- Which properties the built-ins have is read off the engine that runs the compiler.
+- `SealedMethod.target` is not filled yet.

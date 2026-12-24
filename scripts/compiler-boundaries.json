@@ -21427,7 +21427,23 @@
       "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
     },
     {
+      "path": "src/ir/analysis/object-flow/instance-layouts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8940",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
       "path": "src/ir/analysis/object-flow/int32-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8940",
+      "nextBoundary": "Object flow analysis over the TypeScript AST (#8869); moves to the frontend with the source planners, its result in src/ir/program/sealed-layouts.ts is already free of the AST."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/sealed-objects.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
