@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { INDEX, readSlot, slotLoop, successor } from "./dynamic-index-loop.js";
+import { indexSearch } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { CARRIER, STRING, carried, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, STRING, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 import { codeUnitAt } from "./string-operands.js";
-import { positions } from "./string-positions.js";
+import { positions, stringLength } from "./string-positions.js";
 
 /** Each normalization form with the first code unit that it may change (UAX #15), alone or beside another. */
 const FORMS = [
@@ -60,23 +60,20 @@ export function normalize(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
 const unchanged =
   (b: ObjectStaticBuilders, instr: IrInstr, subject: IrValueId, text: IrValueId, firstChanged: IrValueId): Arm =>
   (result) => {
-    const [start, reached, isChanged] = [b.fresh(), b.fresh(), b.fresh()];
-    const slot = b.slot("code unit", INDEX);
-    const scan: IrInstr[] = [numberConst(0, start)];
-    const length = positions(b.fresh, scan).length(text);
-    const isUnchanged = (index: IrValueId, answer: IrValueId): IrInstr[] => {
+    const [start, length, reached, isChanged] = Array.from({ length: 4 }, b.fresh);
+    const mayChange = (index: IrValueId, answer: IrValueId): IrInstr[] => {
       const test: IrInstr[] = [];
       const p = positions(b.fresh, test);
-      const at = p.integer(index);
-      p.both(p.below(at, length), p.below(codeUnitAt(b, test, subject, at), firstChanged), answer);
+      const unit = codeUnitAt(b, test, subject, p.integer(index));
+      p.below(p.sub(firstChanged, p.constant(1)), unit, answer);
       return test;
     };
-    scan.push(
-      ...slotLoop(b, slot, start, isUnchanged, (index, next) => successor(b, index, next)),
-      readSlot(slot, reached),
-    );
-    const p = positions(b.fresh, scan);
-    p.below(p.integer(reached), length, isChanged);
+    const scan: IrInstr[] = [
+      numberConst(0, start),
+      stringLength(text, length),
+      ...indexSearch(b, "code unit", start, length, mayChange, reached),
+      booleanOf("f64.lt", reached, length, isChanged),
+    ];
     const needsTables: Arm = (r) =>
       b.abort(instr, "normalize of a text the form may change: the realm has no tables", r);
     return [...scan, b.branch(isChanged, needsTables, (r) => [carried(text, r)], result, CARRIER)];

@@ -34,5 +34,6 @@ var out = [name("a", "nfc"), name("a", null), name("a", Symbol()), name(null, "N
       `function n(s) { return s.normalize("NFD"); }
 var out = n("\\u00e9");`,
       runnerOptions(),
+      "normalize of a text the form may change: the realm has no tables",
     ));
 });

@@ -37,7 +37,9 @@ measure its width, so on js2 it could not print one (#9038).
   NFKD U+00A0) is its own answer. Any other text aborts by name: a wrong answer
   is worse than a stop.
 - One row in `string-method-algorithms.ts` and one name in the catalog.
-- Reuses `unlessUndefined`, `codeUnitAt`, `slotLoop` and `positions`; no new
+- `namesOwnKey` (`source-plain-objects.ts`) counts `normalize` among the names
+  that are common as plain keys, so a class with its own method holds none.
+- Reuses `unlessUndefined`, `codeUnitAt`, `indexSearch` and `positions`; no new
   helper.
 - Left out: the Unicode tables. The ordinary pipeline has them
   (`src/codegen/normalize-native.ts`, about 30 KB); moving them to the shared
@@ -48,3 +50,7 @@ measure its width, so on js2 it could not print one (#9038).
 `tests/issue-9164-string-normalize.test.ts`: each form up to its last unchanged
 code unit, the default form, the conversions' order and the errors agree with
 Node; a text the form may change stops the program.
+
+Fresh-context review: no wrong answer (all code units and pairs below each bound
+checked in Node); its findings are fixed: the result is known to be a string,
+the scan uses `indexSearch`, the test names the stop it expects.

@@ -143,7 +143,7 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   isWellFormed: { algorithm: isWellFormed },
   toWellFormed: { algorithm: toWellFormed, answer: "string" },
   // (#9164) §22.1.3.15 (`dynamic-string-normalize.ts`).
-  normalize: { algorithm: normalize },
+  normalize: { algorithm: normalize, answer: "string" },
   // (#8411) §22.1.3.14 (`regexp-match-all.ts`).
   matchAll: { algorithm: stringMatchAll },
   // (#8429) §22.1.3.20 (`dynamic-string-replace.ts`).
