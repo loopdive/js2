@@ -200,7 +200,12 @@ export const heldStringFunction =
     return [...argumentString(b, instr, args[0], string), realmCall(REALM_STRING_FUNCTIONS[name], [string], result)];
   };
 
-const constant =
+/** An arm that answers `undefined`. */
+export const undefinedAnswer =
+  (b: ObjectStaticBuilders, instr: IrInstr): Arm =>
+  (result) => [b.intrinsic(instr, "js.value.undefined", [], result)];
+
+export const constant =
   (answer: boolean) =>
   (result: IrValueId): IrInstr[] => [booleanConst(answer, result)];
 
