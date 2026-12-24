@@ -74,7 +74,8 @@ keeps its lowering.
 ## Result
 
 - test262, Prepared path standalone, 2026-12-24 against main 26ca525146: 22 of the 23 files pass (0 before). None of the 90
-  other files of the same directories is lost.
+  other files of the same directories is lost, and a sample of 650 more (statements, block scope, function code, Annex B)
+  has the same verdicts on both.
 - `scripts/prepared-byte-identity.mts`: all 805 programs as on main.
 - `tests/issue-9101-lexical-scopes.test.ts` compares with Node, on both backends for one loop. The refusals that
   `tests/issue-8489.test.ts` and `tests/issue-8490.test.ts` pinned for a closure in the head are agreements now.
