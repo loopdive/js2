@@ -62,7 +62,6 @@ a known concrete type when first boxed.
 
 - No branch on the encoding outside `value-code.ts` and the choice in `declared-types.ts`. The two
   shortcuts for a zero null in `heap.ts` and `function-lowering.ts` ask `encoding.nil`.
-
 - A widened reference preserves identity, its concrete subtype and its null behavior.
   Writes into older objects keep the target alive across exported calls.
 - Numbers built from arbitrary bits stay numbers. Modules that expose a reference keep
@@ -95,3 +94,17 @@ Both builds passed all 23 AST comparisons, 41,890 tokens, two API cases, three
 runtime input replacements and seven mutation cases. TypeScript and 179 focused tests
 passed. The new test reads the stored tag and feeds the same bit pattern back as
 a NaN through a dynamic field. No edition-wide test262 score is claimed.
+
+### On top of the Acorn stack and of main 4d79badb8 (2026-12-24)
+
+This issue, 8674 and 8678 together, Acorn 8.16.0 parsing its own source, Node 25.9.0, x64, CPU time per parse,
+median of three groups of six interleaved blocks. V8 took 5.94 ms in the same run.
+
+| Module | Acorn stack 56a1d751e | with the three issues | Change |
+|---|---|---|---|
+| wasm-opt O4 | 21.19 ms, 2,093,656 bytes | 17.78 ms, 1,923,713 bytes | 16 % less time, 8 % smaller |
+| O4 and branch profile from esbuild and Axios | 13.77 ms | 12.02 ms | 13 % less time |
+
+Main has run top-level code at compile time since #9024. `src/backend/linear/live-heap.ts` copies the objects that
+are left, and asks `holdsAddress` of `value-code.ts` which values refer to one. It shares its list of tags with
+`isAddress`, the test in the emitted code. Without it three programs of `tests/issue-9024-evaluated-startup.test.ts` trap.
