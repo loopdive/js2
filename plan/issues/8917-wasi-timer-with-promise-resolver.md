@@ -86,3 +86,42 @@ program without timers and promises keeps its bytes.
   warning that `env.setTimeout` was dropped still appears; a busy loop that
   outlasts a 0 ms timer can change the order against node, which reads its clock
   once per turn.
+
+## Prepared path (2026-12-24)
+
+Measured on main `be2e654e7`: `setTimeout` did not exist there (ReferenceError).
+This part adds the timers to the Prepared path; the section above is the ordinary
+pipeline.
+
+### Implementation Plan
+
+- `src/stdlib/timers/index.ts`: `setTimeout`, `setInterval`, `clearTimeout` and
+  `clearInterval` in TypeScript over `Atomics.waitAsync` (#8846), whose waiters
+  already run after the queued jobs and in the order of their deadlines.
+- `src/compiler/timer-library.ts` supplies it as a realm library (#8373) to a
+  program one of whose sources names one of the four. No backend code.
+
+Acceptance: node's order for jobs, timers, intervals, `clear*`, `ref`, `unref`
+and `refresh`; a promise resolved by `setTimeout` itself, in a function, at the
+top level and in an imported module; WasmGC and linear memory; a program that
+names no timer is byte-identical.
+
+### Result
+
+- `tests/issue-8917-prepared-timers.test.ts`: all of the above print as in node.
+- Cost on standalone: `setTimeout(() => console.log("x"), 1)` is 350 kB before
+  `wasm-opt`; the same `console.log` in a `Promise` reaction is 86 kB.
+- Open: time stands still between timers, so `Date.now()` does not move and a
+  program does not really wait (#8920 connects a clock). An exception thrown in
+  a callback, like every unhandled rejection, ends silently. A timer has no
+  numeric id, and `setImmediate` is absent. An async `main` on linear memory is
+  refused (`coerce.to_externref`), with or without timers. An `unref`ed timer
+  that shares its deadline with the last awaited one does not run, and a program
+  that replaces `Promise.prototype.then` gets no timers. The TypeError for a
+  callback that is no function has node's text only up to what was received, and
+  no `code`.
+- Conditions: the library is JavaScript, so a program compiled without `allowJs`
+  gets no timers. A Script that declares a global the library reads (`Number`,
+  `Date`, `Object`) and names a timer is refused, as with every realm library.
+- An `unref`ed timer waits only while another keeps the program running, so it does
+  not delay the end of a program with a clock (#8920).

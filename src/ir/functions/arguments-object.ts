@@ -17,6 +17,7 @@ import {
   mappedArgumentNames,
   needsArgumentsObject,
   rebindsStableArguments,
+  withinWith,
 } from "../analysis/ast-scope.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
@@ -292,7 +293,9 @@ export function argumentsLengthRead(
 ): IrValueId | undefined {
   const receiver = argumentsLengthReceiver(expr);
   const owner = receiver && argumentsObjectOwner(receiver);
-  if (owner === undefined || (needsArgumentsObject(owner) && scope.has("arguments"))) return undefined;
+  if (receiver === undefined || owner === undefined) return undefined;
+  // (#9100) A `with` body reads the name through the statement's object.
+  if (needsArgumentsObject(owner) && (scope.has("arguments") || withinWith(receiver, owner))) return undefined;
   const entry = argumentsFrame?.count;
   const use = ownArgumentsObjectUse(owner);
   if (entry === undefined || (use !== "length" && use !== "indexed"))

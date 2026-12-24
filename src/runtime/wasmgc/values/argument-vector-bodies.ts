@@ -190,7 +190,7 @@ export function argumentVectorElement(
 
 /**
  * (#7377) `body` at every `step`-th position of a vector, the position in the i32 local `index`. The length is read
- * before every pass, so `body` may push onto the vector it walks.
+ * before every pass, so `body` may push onto the vector it walks. `end` stops the walk earlier.
  */
 export function argumentVectorEach(
   d: ArgumentVectorTypes,
@@ -198,6 +198,7 @@ export function argumentVectorEach(
   index: number,
   step: number,
   body: readonly NeutralInstr[],
+  end: readonly NeutralInstr[] = argumentVectorLength(d, vector),
 ): NeutralInstr[] {
   return [
     { op: "i32.const", value: 0 },
@@ -211,7 +212,7 @@ export function argumentVectorEach(
           blockType: { kind: "empty" },
           body: [
             { op: "local.get", index },
-            ...argumentVectorLength(d, vector),
+            ...end,
             { op: "i32.ge_u" },
             { op: "br_if", depth: 1 },
             ...body,
