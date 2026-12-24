@@ -1659,6 +1659,7 @@ export async function compileSource(
   // async — notably the JS `eval` host shim in runtime-eval.ts, which never
   // optimizes.
   const result = compileSourceSync(source, withDefaultIrCompileRoute(options, "compile"), languageService);
+
   return applyOptimize(result, options);
 }
 
