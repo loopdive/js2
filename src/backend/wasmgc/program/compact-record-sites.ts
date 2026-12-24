@@ -113,8 +113,11 @@ export function specializeRecordAllocations(
       }
     });
     for (const [ops, i] of writes) {
+      // (#9008) A value that is read again is saved in a local on its way (#9051).
+      let at = i - 1;
+      while (ops[at]?.op === "local.tee") at--;
       const write = ops[i]!,
-        value = ops[i - 1];
+        value = ops[at];
       if (write.op !== "global.set") continue;
       // The placeholder comes straight from its call where a closure reads the binding first.
       const origin = resolve(definition(value)) ?? value;
@@ -126,7 +129,7 @@ export function specializeRecordAllocations(
       // The allocation knows its lifted entry regardless of capture count,
       // receiver storage or an extra private tag emitted for direct calls.
       const closure = origin?.op === "record.new" && origin.sourceClosure;
-      const initializer = target(mod, ops[i - 2]);
+      const initializer = target(mod, ops[at - 1]);
       const entry =
         closure &&
         !constructors.has(write.index) &&
