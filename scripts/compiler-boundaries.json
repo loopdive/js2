@@ -21727,6 +21727,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-math-hypot.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-iterator-record.ts",
       "state": "clean",
       "layer": "ir-program"
