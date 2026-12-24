@@ -1,0 +1,236 @@
+name: Test262 protected tests
+
+# #8864 (project-lead decision 2026-12-23): a test262 test that was ever green
+# on the standalone IR path stays green. The merge queue gates every edition up
+# to ES2015 (`gatedThrough` in scripts/test262-current-edition.json); this lane
+# measures the ever-green tests of everything else on main after the merge.
+#
+# One run at a time, the newest merge next: a waiting run that a newer merge
+# replaces is cancelled, and the newer one covers its PRs. A test that passed in
+# the last measurement and fails now, also alone on one worker, turns the run
+# red and labels the PRs since then (scripts/test262-post-merge-alarm.mjs).
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/test262-protected.yml"
+      - ".github/actions/setup-node-pnpm/action.yml"
+      - ".github/actions/test262-runner-setup/action.yml"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "tsconfig.json"
+      - "vitest.config.ts"
+      - "src/**"
+      - "scripts/build-test262-bundles.sh"
+      - "scripts/compiler-fork-worker.mjs"
+      - "scripts/compiler-pool.ts"
+      - "scripts/generate-editions.ts"
+      - "scripts/quickjs-artifact/**"
+      - "scripts/test262-*"
+      - "tests/test262-*"
+  workflow_dispatch:
+
+concurrency:
+  group: test262-protected-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  CHUNKS: "12"
+  MEASUREMENT: test262-ir-standalone-protected-measurement
+  # What judges a row: the queue's IR shards (`test262-ir-measurement-shard` in
+  # test262-sharded.yml) use the same values.
+  TEST262_COMPILER_PATH: ir
+  TEST262_TARGET: standalone
+  TEST262_ORACLE_MODE: honest
+  JS2WASM_EVAL_ENGINE: quickjs
+  TEST262_IT_TIMEOUT_MS: "300000"
+  TEST262_INCLUDE_PROPOSALS: "1"
+  VITEST_FORK_MAX_OLD_SPACE_SIZE: "1024"
+  TEST262_WORKER_MAX_OLD_SPACE_SIZE: "1024"
+
+jobs:
+  select:
+    name: select the protected tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Collect the ever-green list and the scope's paths
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir scope
+          node --experimental-strip-types scripts/test262-evergreen.ts collect --out scope/evergreen.json
+          TEST262_EVERGREEN_FILE=scope/evergreen.json node --experimental-strip-types \
+            scripts/test262-edition-scope.ts paths --editions protected --test262 test262 --out scope/paths.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: test262-protected-scope
+          path: scope
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+      - id: matrix
+        run: echo "matrix=[$(seq -s, 1 "$CHUNKS")]" >> "$GITHUB_OUTPUT"
+
+  shard:
+    name: test262 protected shard ${{ matrix.chunk }}
+    needs: select
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      # The merge queue needs the other runners of the ~120.
+      max-parallel: 6
+      matrix:
+        chunk: ${{ fromJSON(needs.select.outputs.matrix) }}
+    env:
+      COMPILER_POOL_SIZE: "4"
+      TEST262_RESULT_PREFIX: test262-protected
+      RUN_TIMESTAMP: ${{ github.run_id }}-${{ github.run_attempt }}-chunk${{ matrix.chunk }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-pnpm
+      - uses: ./.github/actions/test262-runner-setup
+        with:
+          providers: "false"
+      - uses: actions/download-artifact@v7
+        with:
+          name: test262-protected-scope
+          path: scope
+      - name: Run shard
+        run: |
+          export TEST262_CHUNK_TOTAL="$CHUNKS" TEST262_PATH_FILTER_FILE="$PWD/scope/paths.txt"
+          scripts/test262-run-shard.sh ${{ matrix.chunk }} protected
+      - uses: actions/upload-artifact@v6
+        with:
+          name: test262-protected-shard-${{ matrix.chunk }}
+          path: benchmarks/results/test262-protected-results-*
+          retention-days: 1
+          if-no-files-found: error
+          # A re-run of failed shards replaces their first attempt.
+          overwrite: true
+
+  verdict:
+    name: protected test262 tests stay green
+    needs: shard
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          # The baseline is searched on the first-parent lineage.
+          fetch-depth: 30
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-pnpm
+      - uses: ./.github/actions/test262-runner-setup
+        with:
+          providers: "false"
+      - uses: actions/download-artifact@v7
+        with:
+          name: test262-protected-scope
+          path: scope
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: test262-protected-shard-*
+          path: shards
+          merge-multiple: true
+      - name: Merge the shards, all of them and exactly the scope
+        run: |
+          mkdir measurement
+          cat shards/*.jsonl > measurement/results.jsonl
+          manifests=()
+          for manifest in shards/*.complete.json; do manifests+=(--manifest "$manifest"); done
+          node scripts/validate-test262-completeness.mjs --input measurement/results.jsonl \
+            "${manifests[@]}" --expected-shards "$CHUNKS" --expected-paths-file scope/paths.txt
+      - name: Compare with the last measurement, re-checking every loss alone
+        id: report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST262_EVERGREEN_FILE: scope/evergreen.json
+        run: |
+          scope_ts=scripts/test262-edition-scope.ts
+          node --experimental-strip-types "$scope_ts" meta --scope edition --editions protected \
+            --compiler-path ir --target standalone --source-sha "$GITHUB_SHA" \
+            --test262-sha "$(git submodule status test262 | awk '{print $1}' | tr -d '+-')" \
+            --eval-engine "$JS2WASM_EVAL_ENGINE" --out measurement/scope.json
+          node --experimental-strip-types "$scope_ts" fetch-baseline --artifact "$MEASUREMENT" \
+            --from HEAD^ --meta measurement/scope.json --dest baseline
+          from=$(node -p "require('./baseline/baseline-ref.json').sha" 2>/dev/null || echo HEAD^)
+          node scripts/test262-post-merge-alarm.mjs pr-set --from "$from" --to HEAD --out measurement/prs.json
+          code=0
+          scripts/test262-edition-verdict.sh measurement/results.jsonl measurement/scope.json protected \
+            baseline measurement/prs.json measurement || code=$?
+          # 3 = a protected test was lost; anything else non-zero is a crash and ends the job here.
+          if [ "$code" != 0 ] && [ "$code" != 3 ]; then exit "$code"; fi
+          cat measurement/edition-report.md >> "$GITHUB_STEP_SUMMARY"
+          node --experimental-strip-types scripts/test262-evergreen.ts add --list scope/evergreen.json \
+            --results measurement/results.jsonl
+          cp scope/evergreen.json measurement/
+          echo "lost=$([ "$code" = 3 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      # Before the failure below: a red measurement is still the next run's baseline.
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ env.MEASUREMENT }}
+          path: measurement
+          retention-days: 90
+          if-no-files-found: error
+          overwrite: true
+      - name: Fail on a lost test
+        if: steps.report.outputs.lost == 'true'
+        run: |
+          echo "::error::protected test262 tests stopped passing on the IR path; the job summary lists them"
+          exit 1
+
+  # The only job that can write. It runs main's own scripts and no measured code.
+  alarm:
+    name: label the PRs that lost a protected test
+    needs: verdict
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.verdict.result == 'success' || needs.verdict.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # PR numbers are checked against main's merge subjects.
+          fetch-depth: 200
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "25"
+      - id: measurement
+        continue-on-error: true # a crashed verdict uploaded nothing
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ env.MEASUREMENT }}
+          path: measurement
+      - if: steps.measurement.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node scripts/test262-post-merge-alarm.mjs alarm --report measurement/edition-report.json --lane protected \
+            --prs measurement/prs.json --run-url "$RUN_URL" --measured-on main
