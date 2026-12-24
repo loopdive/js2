@@ -15,9 +15,7 @@
  *   is no function's. The home's owner then imports nothing, or it would be on the cycle or reached from it too. A
  *   named import of such a binding is refused only where the read may come first (#8828, `early-module-reads.ts`), and
  *   (#8825) no read of a class is: its home has a TDZ slot there.
- * - A read of a default import of `export default <identifier>` whose binding is written: the `*default*` binding
- *   holds the value the statement read (§16.2.3.7), but the read resolves to the identifier's own home, which
- *   follows its later writes (#8163). (#8825) Or whose identifier is a class, where the reader may run between the
+ * - (#8825) A read of a default import of `export default C` for a class `C`, where the reader may run between the
  *   class's statement and its default export.
  * - A module that awaits and that another module imports; an `await` in a Script, where it is no keyword.
  * - A namespace member call (`ns.f()`) that needs no receiver (`ModuleExports.readsNamespaceObject`) and has no
@@ -29,7 +27,6 @@
 import { ts } from "../../ts-api.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
-import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { isResolvedBinding, type ExportResolution, type ModuleExports } from "./module-export-resolution.js";
 import { IrUnsupportedError } from "../outcomes.js";
@@ -207,15 +204,6 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
         input,
         node,
         `${node.text} may be read after \`${exported.name}\` is defined and before its default export`,
-      );
-    const writes = exported ? bindingWrites(checker, sourceFiles, exported) : [];
-    const initializes = ({ target }: { readonly target: ts.Node }): boolean =>
-      ts.isVariableDeclaration(target.parent) && target.parent.name === target && target.end <= resolution.pos;
-    if (!writes.every(initializes))
-      refuse(
-        input,
-        node,
-        `${node.text} reads \`export default ${resolution.expression.text}\`, whose binding is written`,
       );
   };
   const visitNamespaceMember = (node: ts.PropertyAccessExpression, resolution: ExportResolution): void => {

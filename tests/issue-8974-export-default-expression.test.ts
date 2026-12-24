@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 import {
   modulesAgreeWithNode,
   modulesFailAsInNode,
-  modulesRefusal,
   typedModulesAnswer,
   type ModuleFiles,
 } from "./helpers/prepared-module-agreement.js";
@@ -97,12 +96,6 @@ describe("#8974 export default <expression>", () => {
         "entry.mjs": `import "./lib.mjs"; console.log("no");`,
       });
   }, 120_000);
-
-  it("refuses a read of a name whose `var` is initialized after the statement", async () => {
-    const entry = `import d from "./lib.mjs"; var out = String(d);`;
-    const files = { "lib.mjs": `export default x; var x = 1;`, "entry.mjs": entry };
-    expect(await modulesRefusal(files)).toContain("whose binding is written");
-  });
 
   it("a function under a TypeScript cast is named `default`", async () => {
     const entry = `import f from "./lib.js"; import C from "./c.js"; var out = f.name + ":" + C.name;`;

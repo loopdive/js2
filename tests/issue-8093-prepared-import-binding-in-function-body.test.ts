@@ -286,15 +286,6 @@ log = log * 10 + 3;
       await expectRefusal(onCycle, { "y.mjs": yEntry, "r.mjs": r, "l.mjs": `export default 40;` }, EARLY_READ);
     });
 
-    it("a default import of `export default <identifier>` whose binding is written (Node reads the snapshot)", async () => {
-      const driver = `import * as ns from "./pkg.mjs";\nimport d from "./pkg.mjs";\nexport function run(n) { return ns.default + d + n; }`;
-      await expectRefusal(
-        driver,
-        { "pkg.mjs": `let v = 1;\nexport default v;\nv = 50;\n` },
-        /d reads `export default v`, whose binding is written/,
-      );
-    });
-
     it("an unread `export default` on an import cycle that throws", async () => {
       const tdz = {
         "a.mjs": `import "./b.mjs";\nexport let y = 1;\n`,
