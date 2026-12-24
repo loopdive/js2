@@ -179,6 +179,8 @@ export interface BuildIrUnitInventoryOptions {
    * closures as its members are. The initializer of an erased field (`isErasedField`) runs nowhere and has no unit.
    */
   readonly classValues?: boolean;
+  /** (#8855) The sources that own a module-init unit without top-level code (`startup-prologues.ts`). */
+  readonly initializedWithoutCode?: ReadonlySet<ts.SourceFile>;
   /** (#8825) The class declaration that gives a source a module initializer where no other statement does. */
   readonly evaluatedClass?: (sourceFile: ts.SourceFile) => ts.ClassDeclaration | undefined;
   /** (#8894) The modules an `import()` may load: each has a module initializer, for its namespace object at least. */
@@ -769,7 +771,9 @@ class SourceInventoryBuilder {
       startup ??
       firstStaticInitialization ??
       moduleInitExportAssignment(this.sourceFile) ??
-      (this.options.importable?.has(this.sourceFile) ? this.sourceFile.endOfFileToken : undefined);
+      (this.options.initializedWithoutCode?.has(this.sourceFile) || this.options.importable?.has(this.sourceFile)
+        ? this.sourceFile.endOfFileToken
+        : undefined);
     if (anchor) {
       const terminal = this.addTerminalUnit(
         "module-init",

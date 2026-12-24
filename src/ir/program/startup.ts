@@ -102,10 +102,20 @@ export interface IrModuleInitPlan {
    */
   readonly readsUnstoredGlobalKey?: true;
   /**
-   * (#8679) On the program's first own source: the built-ins the global object stores for the keys the source spells
-   * beside it, and those of them a bare name reads from the object, since code may write them; absent: none.
+   * (#8855) The initializer has a prologue, which no statement of the source asks for: it makes the source's function
+   * objects or installs the realm's built-in caller (`startup-prologues.ts`).
    */
-  readonly globalNames?: { readonly stored: readonly string[]; readonly live: readonly string[] };
+  readonly prologue?: true;
+  /**
+   * (#8679) On the program's first own source: the built-ins the global object stores for the keys the source spells
+   * beside it, those of them a bare name reads from the object, since code may write them, and (#8213) the global
+   * functions whose property it leaves out (`realm/global-function-values.ts`); absent: none.
+   */
+  readonly globalNames?: {
+    readonly stored: readonly string[];
+    readonly live: readonly string[];
+    readonly unseeded: readonly string[];
+  };
   /** (#8862) The source owns a global of the dynamic value, which a module-init sets to `undefined` first (`instantiatingUnit`). */
   readonly storesUndefined?: true;
   /** (#8894) An `import()` may answer the module's namespace object, so its init runs, if only to say that it has. */
@@ -122,6 +132,7 @@ export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] 
     "globalNames",
     "storesUndefined",
     "importable",
+    "prologue",
   ].filter((field) => Object.hasOwn(plan, field)),
 ];
 
@@ -174,7 +185,7 @@ export function moduleEnforcesStartup(policy: IrModuleInitInvocationPolicy): boo
 export function hasStartupWork(
   plan: Pick<
     IrModuleInitPlan,
-    "evaluations" | "liveSeeds" | "restrictedGlobalConflict" | "storesUndefined" | "importable"
+    "evaluations" | "liveSeeds" | "restrictedGlobalConflict" | "storesUndefined" | "importable" | "prologue"
   >,
 ): boolean {
   return (
@@ -182,6 +193,7 @@ export function hasStartupWork(
     plan.liveSeeds.length > 0 ||
     plan.restrictedGlobalConflict === true ||
     plan.storesUndefined === true ||
-    plan.importable === true
+    plan.importable === true ||
+    plan.prologue === true
   );
 }
