@@ -25,7 +25,6 @@ import {
   ITERATOR_OBJECT_FAMILIES,
   REALM_OBJECT_ROWS,
   isFamilyPrimitive,
-  type FamilyPrimitive,
   type HeritageConstructor,
   type RealmFamily,
 } from "./builtin-prototype-keys.js";
@@ -53,6 +52,9 @@ export const TYPEOF_NAME = {
 export type CarrierKind = keyof typeof TYPEOF_NAME;
 /** "a number", "an object": the kind as a refusal names a value of it. */
 export const article = (kind: CarrierKind) => (kind === "object" ? "an object" : `a ${kind}`);
+/** Whether `typeof` of a `kind` can answer `answer` (`equal`), or something else. A proxy answers what its target does. */
+export const typeofCanAnswer = (kind: CarrierKind, answer: string, equal: boolean): boolean =>
+  kind === "proxy" ? !equal || answer === "object" || answer === "function" : (TYPEOF_NAME[kind] === answer) === equal;
 /** The kinds each `typeof` answer stands for: `TYPEOF_NAME` read backwards. */
 export const KINDS_OF_TYPEOF: ReadonlyMap<string, readonly CarrierKind[]> = new Map(
   [...new Set(Object.values(TYPEOF_NAME))].map((answer) => [
@@ -265,7 +267,8 @@ export interface ProgramObjects {
   readonly rawJson?: true;
   /**
    * The realm constructors whose object may take another constructor's `prototype`: (#8441) those a class names as its
-   * heritage, whose object a `super(…)` makes, and (#8593) those a `Reflect.construct` names as its target.
+   * heritage, whose object a `super(…)` makes, (#8593) those a `Reflect.construct` names as its target, and (#9040)
+   * those that a parameter in one of the two places may hold.
    */
   readonly newTargetConstructors?: ReadonlySet<HeritageConstructor>;
   readonly mathOwnProperties?: boolean;
@@ -591,8 +594,11 @@ export function carrierKindOf(
     feature === "js.object.get" ||
     feature === "js.object.get-index" ||
     feature === "js.object.scan-ascii-word" ||
+    feature === "js.object.try-ascii-word-entry" ||
     feature === "js.object.date-iso-string" ||
     feature === "js.object.try-element-field-read" ||
+    feature === "js.object.try-array-backward-mask-scan" ||
+    feature === "js.object.try-cursor-slice-advance" ||
     feature === "js.object.try-array-tail-read"
   )
     return "dynamic";

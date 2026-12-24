@@ -2,12 +2,11 @@
 //
 // (#9051) Effects name the kinds of memory they touch, and value numbering reuses a read as long as nothing on the way
 // wrote its kind.
-import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { asBlockId, asLabelId, asValueId, irVal, irVec, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import { effectsConflict, effectsOf, ownEffectsOf, writesMemory } from "../src/ir/effects.js";
 import { createGvnCounters, gvnCore } from "../src/ir/passes/gvn-core.js";
+import { itAnswersLikeJavaScript } from "./helpers/program-answers.js";
 import { f64, identityFunction } from "./helpers/typed-middleend-fixtures.js";
 
 const i32 = irVal({ kind: "i32" });
@@ -204,7 +203,7 @@ describe("#9051 — a read is reused until its kind of memory is written", () =>
 });
 
 describe("#9051 — compiled programs answer what JavaScript answers", () => {
-  const PROGRAMS: Record<string, string> = {
+  itAnswersLikeJavaScript({
     "a global that a called function changes": `
       let g = 1; let h = 2;
       function bump(n) { g = g + n; return g; }
@@ -231,20 +230,5 @@ describe("#9051 — compiled programs answer what JavaScript answers", () => {
     "a getter between two reads": `
       let g = 1;
       export function run(n) { const o = { get x() { g = g + n; return 1; } }; let s = g; s = s * 100 + o.x; return s * 100 + g; }`,
-  };
-
-  it.each(Object.entries(PROGRAMS))("%s", async (_, source) => {
-    const expected = [1, 2, 3, 4].map((n) => runInNewContext(`${source.replaceAll("export ", "")}\nrun`)(n) as number);
-    for (const lane of ["standalone", "linear"] as const) {
-      const built = await compilePreparedBenchmark(typedEntryProgram(source, [{ name: "run", arity: 1 }]), {
-        target: lane,
-      });
-      if (!built.ok) throw new Error(built.error);
-      const answers = [1, 2, 3, 4].map((n) => {
-        const { exports } = new WebAssembly.Instance(new WebAssembly.Module(built.binary as BufferSource));
-        return (exports.run as (n: number) => number)(n);
-      });
-      expect(answers, lane).toEqual(expected);
-    }
   });
 });

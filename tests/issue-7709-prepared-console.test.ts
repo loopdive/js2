@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#7709) On the Prepared path `console` is the standalone realm's console object (#6671), like `Math`: an object
-// whose log/warn/error/info/debug print their primitive arguments as node does, joined by spaces, as one stdout line.
+// whose log/warn/error/info/debug print their arguments as node does, joined by spaces, as one stdout line. Objects and
+// format strings are `issue-7172-prepared-console-objects.test.ts`.
 import { spawnSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +15,6 @@ import {
   agreesWithNode,
   preparedOptions,
   runPrepared,
-  runnerOptions,
   yieldToRpc,
 } from "./helpers/prepared-node-agreement.js";
 
@@ -102,31 +102,10 @@ f();
 console.warn.call(console, "c", -0, "d");`);
   }, 120_000);
 
-  it("aborts on an object argument, which node prints by inspection", async () => {
-    await abortsAtRunTime(
-      `console.log({ a: 1 });`,
-      runnerOptions(),
-      "console output of an object: node prints it by inspection",
-    );
-  }, 120_000);
-
-  it("aborts on a format string followed by more arguments, which node formats", async () => {
-    // A `%` that is no directive, a directive alone, or one in a later argument prints as it is.
-    await printsAsNode(`console.log("50%"); console.log("50% done", 1); console.log("%x", 2);
-console.log("a", "b%s"); var f = console.log; f("%d"); f("100% sure", 3);`);
-    const formatted: Readonly<Record<string, string>> = {
-      'console.log("a%sb", 1);': "a1b\n",
-      'console.log("50%%", 1);': "50% 1\n",
-      'var f = console.log; f("%d items", 3);': "3 items\n",
-    };
-    for (const [source, printed] of Object.entries(formatted)) {
-      expect(nodeOutput(source)).toBe(printed);
-      await abortsAtRunTime(
-        source,
-        runnerOptions(),
-        "console output of a format string: node formats it with util.format",
-      );
-    }
+  it("prints an object and a format string through each method, detached and through call", async () => {
+    await printsAsNode(`console.warn({ a: 1 }); console.error("a%sb", 1); console.log("50%%", 1);
+var f = console.log; f("%d items", 3, [1]); f.call(null, "50%"); f("100% sure", 3); console.info.call(console, [2]);
+console.log("50% done", 1); console.debug("%x", 2); console.log("a", "b%s");`);
   }, 120_000);
 
   it("still throws for a read of an undeclared global", async () => {
