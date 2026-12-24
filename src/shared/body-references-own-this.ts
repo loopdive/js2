@@ -76,6 +76,26 @@ function enclosingScopeParts(node: ts.FunctionLikeDeclaration | ts.ClassLikeDecl
 }
 
 /**
+ * The inverse of {@link forEachOwnScopeUse}: the function, class (for a field's or a static block's code) or source file
+ * whose `this` a `this` at `use` reads; undefined for a node without a source.
+ */
+export function ownThisBinder(
+  use: ts.Node,
+): ts.FunctionLikeDeclaration | ts.ClassLikeDeclaration | ts.SourceFile | undefined {
+  const path = new Set<ts.Node>();
+  for (let node: ts.Node | undefined = use; node !== undefined; node = node.parent) {
+    if (ts.isSourceFile(node)) return node;
+    if (
+      (isReceiverBindingFunction(node) || ts.isClassLike(node)) &&
+      !enclosingScopeParts(node).some((part) => path.has(part))
+    )
+      return node;
+    path.add(node);
+  }
+  return undefined;
+}
+
+/**
  * Return one `this` node belonging to the scanned lexical function body. The node is used when codegen must
  * materialize a lexical receiver so source-sensitive sloppy-IIFE rules see the original AST position rather than a
  * detached synthetic node.
