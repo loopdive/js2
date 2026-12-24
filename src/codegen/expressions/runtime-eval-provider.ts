@@ -258,21 +258,6 @@ function reserveRuntimeEvalGlobalBindingSync(ctx: CodegenContext): void {
 }
 
 /**
- * §19.1 value properties of the global object. These are non-writable AND
- * non-configurable, so a define that specifies any attribute throws — which
- * the module mirror's `configurable: true` does.
- *
- * `var undefined;` at module scope is a common idiom in published packages
- * (axios pulls in several through `get-intrinsic`/`function-bind`). These
- * names therefore keep the pre-existing `configurable: false` spelling, which
- * matches the descriptor already there and so defines without throwing. They
- * are dropped from the MODULE carve-out only, never from the mirror itself —
- * the push and pull helpers must publish the same set of names or the pull's
- * lexical-cell invariant traps.
- */
-const IMMUTABLE_GLOBAL_PROPERTY_NAMES: ReadonlySet<string> = new Set(["undefined", "NaN", "Infinity"]);
-
-/**
  * (#7106 A1) Does the global push publish each top-level function through its
  * cached singleton? Preparation plans that singleton before a component seals
  * (`collectPreparedTopLevelFunctionValueTargetUnitIds`); the per-site closure

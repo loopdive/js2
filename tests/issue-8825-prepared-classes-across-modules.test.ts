@@ -223,6 +223,11 @@ class A extends (log.push("extends"), Object) {}
 export class B { [(log.push("m"), "m")]() { return 1; } static get [(log.push("s"), "s")]() { return 2; } }`,
       },
     ],
+    [
+      "a new.target another module reads",
+      `import { A } from "./a.mjs"; class B extends A {} export function run() { return new B().n + new A().n; }`,
+      { "a.mjs": `export class A { constructor() { this.n = new.target.name; } }` },
+    ],
   ])("%s", (_label, main, modules) => agreesWithNode(main, modules), SLOW);
 
   it.each(ELEMENTS)(
