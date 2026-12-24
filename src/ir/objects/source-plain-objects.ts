@@ -787,12 +787,7 @@ export function programObjects(
     const symbolKey = wellKnownSymbolRead(node);
     if (symbolKey !== undefined) symbolKeys.add(symbolKey);
     iteratorKey ||= symbolKey === "iterator";
-    namesSymbol ||=
-      ts.isIdentifier(node) &&
-      node.text === "Symbol" &&
-      !isNonReferenceName(node) &&
-      !resolvesBelowScript(node) &&
-      !foldsSymbol(node);
+    namesSymbol ||= readsNamedSymbol(node) && !resolvesBelowScript(node) && !foldsSymbol(node);
     globalObject ||=
       topLevelThis(node) === "script" ||
       readsGlobalThisObject(node, globals.isPristineGlobal) ||
@@ -1026,6 +1021,10 @@ const memberName = (access: ts.PropertyAccessExpression | ts.ElementAccessExpres
   return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression.text : undefined;
 };
 
+/** Whether `node` is a reference spelled `Symbol`, whatever it is bound to. */
+const readsNamedSymbol = (node: ts.Node): node is ts.Identifier =>
+  ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node);
+
 /** The member of the identifier `Symbol` that `node` reads by its name. */
 const symbolMember = (node: ts.Node): string | undefined => {
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return undefined;
@@ -1050,7 +1049,7 @@ function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet
     handedOn ||=
       member === "prototype" ||
       ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && SYMBOL_KEY_STATICS.has(node.text)) ||
-      (ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node) && !isInertIntrinsicUse(node));
+      (readsNamedSymbol(node) && !isInertIntrinsicUse(node));
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);

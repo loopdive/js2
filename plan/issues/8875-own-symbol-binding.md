@@ -65,3 +65,7 @@ Not part of this: a `Symbol` the script itself declares at its top level, which 
 `tests/issue-8875-own-symbol-binding.test.ts`: 17 tests, 13 of them fail without the change (the other four are the three
 refusals and the program with only the global `Symbol`). `scripts/prepared-byte-identity.mts` over all 805 proving
 programs is byte-identical to main 5bbb7fae62: none of them binds the name.
+
+Reviewed 2026-12-24 with 31 further programs against node (static members of an own `Symbol`, loop heads, `case` blocks,
+destructured and default parameters, a write to a function expression's own name): no wrong answer. A direct `eval` that
+declares or deletes the name stops at run time.
