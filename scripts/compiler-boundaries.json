@@ -21395,6 +21395,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/sealed-layouts.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/own-key-loop.ts",
       "state": "clean",
       "layer": "ir-program"
