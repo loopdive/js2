@@ -15,7 +15,7 @@ import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } fro
 import { buildModuleDecls } from "./node-capability-map.js";
 import { bindRequireResultsAsVariables } from "./ordinary-require.js";
 import { withDeclaredTypes } from "./declared-types.js";
-import type { ProvenDeclaration } from "../shared/contracts/proven-types.js";
+import type { ProvenDeclaration } from "../shared/proven-types.js";
 import { inEvaluationOrder } from "./evaluation-order.js";
 import { withFixedWidthTypes } from "./fixed-width-types.js";
 import { programTypeChecker } from "./program-type-checker.js";

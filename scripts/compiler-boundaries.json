@@ -17337,7 +17337,7 @@
       "layer": "foundation"
     },
     {
-      "path": "src/shared/contracts/proven-types.ts",
+      "path": "src/shared/proven-types.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",

@@ -4,7 +4,7 @@
  * the source said `: number`. A checker keeps the types it has answered, so the declared program gets a checker of its
  * own. `shared/passed-as-proven.ts` finds the arguments such parameters take.
  */
-import type { ProvenDeclaration, ProvenType } from "../shared/contracts/proven-types.js";
+import type { ProvenDeclaration, ProvenType } from "../shared/proven-types.js";
 import { ts } from "../ts-api.js";
 
 const KEYWORDS: Readonly<Record<ProvenType, ts.KeywordTypeSyntaxKind>> = {

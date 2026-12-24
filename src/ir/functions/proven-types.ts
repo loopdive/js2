@@ -7,7 +7,7 @@
  * one file. Each answer is declared as if the source said it (`checker/declared-types.ts`), so the lowering has no
  * special case. Only functions all of whose calls are in sight count: another caller would hand over a dynamic value.
  */
-import type { ProvenDeclaration, ProvenType } from "../../shared/contracts/proven-types.js";
+import type { ProvenDeclaration, ProvenType } from "../../shared/proven-types.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isNumber, type Known } from "../analysis/object-flow/known.js";
