@@ -16,15 +16,18 @@ import {
   MISSING_STATUS,
   REGRESSION_EXIT_CODE,
   type ScopeMeta,
+  addGatedRows,
   baselineCandidates,
   buildReport,
   candidateRejection,
   compareEditionRuns,
   editionScope,
+  gatedScope,
   readCurrentEdition,
   readReclassified,
   regressionAnnotation,
   renderSummary,
+  restScope,
   scopePaths,
 } from "../scripts/test262-edition-scope.ts";
 import { FULL_RUN_JOBS, isFullRun, lastFullRun } from "../scripts/test262-last-full-run.mjs";
@@ -83,6 +86,34 @@ describe("#7551 edition path list", () => {
       writeFileSync(bad, JSON.stringify(config));
       expect(() => readCurrentEdition(bad)).toThrow();
     }
+  });
+});
+
+describe("#9061 a full run completed with the queue's measurement", () => {
+  it("splits the corpus into the gated editions and the rest", () => {
+    for (const year of [5, 2015]) {
+      const halves = [gatedScope("", year), restScope(year)].flatMap((scope) => scopePaths(root, scope));
+      expect(halves.sort()).toEqual(scopePaths(root, { label: "all", includes: () => true }));
+    }
+  });
+
+  const row = (file: string) => ({ file, status: "pass" });
+  const rest = { rows: [row(ES2015)], meta: meta({ scope: "full" }) };
+  const gated = { rows: [row(ES5_A), row(ES5_B)], meta: meta({}), paths: new Set([ES5_A, ES5_B]) };
+
+  it("adds the queue's rows of the same commit", () => {
+    expect(addGatedRows(rest, gated)).toEqual([row(ES2015), row(ES5_A), row(ES5_B)]);
+  });
+
+  it("refuses another commit's rows, and rows that are not exactly the gated scope", () => {
+    for (const bad of [
+      { ...gated, meta: meta({ sourceSha: "other" }) },
+      { ...gated, meta: meta({ evalEngine: "interpreter" }) },
+      { ...gated, rows: [row(ES5_A)] },
+      { ...gated, rows: [...gated.rows, row(ES2015)] },
+      { ...gated, rows: [...gated.rows, row(ES5_A)] },
+    ])
+      expect(() => addGatedRows(rest, bad)).toThrow(/the queue's measurement/);
   });
 });
 

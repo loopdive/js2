@@ -340,6 +340,32 @@ test("a full measurement dispatch leaves the merge queue as many runners as the 
   assert.equal(outputs.max_parallel, "20");
   assert.equal(outputs.artifact, "test262-ir-standalone-measurement");
 });
+test("a full run takes the gated editions from the queue's measurement of the same commit (#9061)", async () => {
+  const dispatch = { MEASUREMENT: "true", COMPILER_PATH: "ir", MEASUREMENT_TARGET: "standalone" };
+  const plan = async (event, inputs) => (await planMeasurement(event, 1, { ...dispatch, ...inputs })).outputs;
+  for (const event of ["schedule", "workflow_dispatch"]) {
+    const reused = await plan(event, { QUEUE_RUN: "42", QUEUE_INPUTS: "true" });
+    assert.deepEqual([reused.scope, reused.editions, reused.reuse_run], ["full", "rest", "42"]);
+    assert.ok(Number(reused.chunks) < 102);
+    // No measurement of this commit, or one of other inputs: measure the whole corpus.
+    for (const inputs of [
+      { QUEUE_RUN: "", QUEUE_INPUTS: "true" },
+      { QUEUE_RUN: "42", QUEUE_INPUTS: "false" },
+    ]) {
+      const whole = await plan(event, inputs);
+      assert.deepEqual([whole.editions, whole.reuse_run, whole.chunks], ["", "", "102"]);
+    }
+  }
+  assert.equal((await plan("merge_group", { RUN_SHARDS: "true" })).editions, "gated");
+});
+test("a full run takes 40 runners only when the merge queue is idle (#9061)", async () => {
+  for (const [QUEUE_IDLE, expected] of [
+    ["true", "40"],
+    ["false", "20"],
+    ["", "20"],
+  ])
+    assert.equal((await planMeasurement("schedule", 1, { QUEUE_IDLE })).outputs.max_parallel, expected);
+});
 test("every merge to main measures only the configured current edition, under its own artifact name", async () => {
   const { edition, chunks } = JSON.parse(currentEdition);
   const { selected, outputs } = await planMeasurement("push", 3, { ACTOR: "a-developer" });
@@ -377,22 +403,16 @@ test("the merge queue measures the current edition; the push after it reuses tha
     assert.equal(outputs.artifact, "test262-ir-standalone-edition-measurement");
   }
   // The queue already measured this exact commit: the push runs nothing.
-  assert.equal(
-    (await selectMeasurement("push", 1, { ACTOR: "github-merge-queue[bot]", QUEUE_MEASURED: "true" })).run,
-    false,
-  );
+  assert.equal((await selectMeasurement("push", 1, { ACTOR: "github-merge-queue[bot]", QUEUE_RUN: "42" })).run, false);
   // A direct push, or a probe miss, measures.
-  assert.deepEqual(
-    (await selectMeasurement("push", 1, { ACTOR: "a-developer", QUEUE_MEASURED: "false" })).cells,
-    edition_cell,
-  );
+  assert.deepEqual((await selectMeasurement("push", 1, { ACTOR: "a-developer", QUEUE_RUN: "" })).cells, edition_cell);
   // The probe looks for exactly the artifact name the plan assigns to edition runs.
   const plan = workflow.slice(
     workflow.indexOf("  compiler-path-measurement-plan:"),
     workflow.indexOf("  test262-ir-measurement-shard:"),
   );
   assert.match(plan, /ART_NAME: test262-ir-standalone-edition-measurement\n/);
-  assert.match(plan, /QUEUE_MEASURED: \$\{\{ steps\.probe\.outputs\.measured \}\}/);
+  assert.match(plan, /QUEUE_RUN: \$\{\{ steps\.probe\.outputs\.run \}\}/);
 });
 test("one full_run dispatch runs what the daily schedule runs (#7551)", async () => {
   const dispatch = { COMPILER_PATH: "ir", MEASUREMENT_TARGET: "standalone" };
@@ -631,7 +651,7 @@ test("IR merge keeps the site-facing reports to the full scope and gates the edi
     /--expected-paths-file "\$RUNNER_TEMP\/edition-paths\.txt"/,
   );
 });
-test("IR shards take their partition from the plan and filter to the edition only in edition scope", () => {
+test("IR shards take their partition from the plan and filter to the editions it names", () => {
   const shard = workflow.slice(
     workflow.indexOf("  test262-ir-measurement-shard:"),
     workflow.indexOf("  merge-ir-measurement:"),
@@ -642,10 +662,10 @@ test("IR shards take their partition from the plan and filter to the edition onl
     shard,
     /max-parallel: \$\{\{ fromJSON\(needs\.compiler-path-measurement-plan\.outputs\.max_parallel\) \}\}/,
   );
-  const select = shard.slice(shard.indexOf("      - name: Select the gated editions' tests"));
-  assert.match(select, /if: needs\.compiler-path-measurement-plan\.outputs\.scope == 'edition'/);
+  const select = shard.slice(shard.indexOf("      - name: Select the planned editions' tests"));
+  assert.match(select, /if: needs\.compiler-path-measurement-plan\.outputs\.editions != ''/);
   assert.match(select, /TEST262_PATH_FILTER_FILE=/);
-  assert.ok(shard.indexOf("Select the gated editions' tests") < shard.indexOf("      - name: Run shard"));
+  assert.ok(shard.indexOf("Select the planned editions' tests") < shard.indexOf("      - name: Run shard"));
 });
 // main's first-parent line, newest first: "head" landed after the full run's "source", "older" before it.
 const MAIN_LINE = ["head", "source", "older"];
