@@ -4,20 +4,28 @@
  * value into one name, and each read sees one of them.
  *
  * One walk in source order over the block of the declaration. Only a statement `v = …;` replaces what was written
- * before; any other write adds to it. A statement whose parts may run in another order than they are written, or be left
- * early (a loop, a `switch`, a `try`, a label), may let each part and the code after it see every write inside.
+ * before, and (#9049) a test that only a number passes empties it; any other write adds to it. A statement whose parts
+ * may run in another order than they are written, or be left early (a loop, a `switch`, a `try`, a label), may let each
+ * part and the code after it see every write inside.
  */
+import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { enclosingFunctionBody } from "../functions/function-declaration-values.js";
+import { isRelationalOperator } from "./operand-admissibility.js";
 import { isDeferred } from "./static-numeric-range.js";
 
 /** The name a write stores into: the declaration's own, or the target of an assignment or an update. */
 type Writes = ReadonlySet<ts.Identifier>;
 
-/** For a read of `local`, the names in `targets` and its own whose writes the read may see. */
+/**
+ * For a read of `local`, the names in `targets` and its own whose writes the read may see. (#9049) None where a test just
+ * showed that the local holds a number: every write it could see stored one.
+ * `names` tells the names of the local.
+ */
 export function reachingWrites(
   local: ts.VariableDeclaration & { readonly name: ts.Identifier },
   targets: readonly ts.Identifier[],
+  names: (name: ts.Identifier) => boolean,
 ): (read: ts.Identifier) => Writes {
   const every: Writes = new Set([local.name, ...targets]);
   const code = ts.findAncestor(local, ownsCode);
@@ -34,15 +42,20 @@ export function reachingWrites(
       seen.set(node, before);
       return every.has(node) ? new Set([...before, node]) : before;
     }
-    if (ts.isIfStatement(node)) {
-      const tested = visit(node.expression, before);
-      const arms = [node.thenStatement, node.elseStatement].map((arm) => (arm ? visit(arm, tested) : tested));
-      return new Set(arms.flatMap((arm) => [...arm]));
-    }
+    const test = testOf(node);
     if (runsOutOfOrder(node)) {
       const inside: Writes = new Set([...before, ...writesIn(node)]);
-      ts.forEachChild(node, (part) => void visit(part, inside));
+      ts.forEachChild(
+        node,
+        (part) => void visit(part, part === test?.whenTrue ? behind(test.condition, inside) : inside),
+      );
       return inside;
+    }
+    if (test) {
+      const tested = visit(test.condition, before);
+      const arms = [visit(test.whenTrue, behind(test.condition, tested))];
+      arms.push(test.whenFalse ? visit(test.whenFalse, tested) : tested);
+      return new Set(arms.flatMap((arm) => [...arm]));
     }
     let after = before;
     ts.forEachChild(node, (part) => {
@@ -51,6 +64,8 @@ export function reachingWrites(
     const replaced = replacedBy(node);
     return replaced && every.has(replaced) ? new Set([replaced]) : after;
   };
+  const behind = (condition: ts.Expression, tested: Writes): Writes =>
+    writesIn(condition).length === 0 && showsNumber(condition, names) ? new Set() : tested;
   visit(blockOf(local), new Set());
   return (read) => seen.get(read) ?? every;
 }
@@ -63,6 +78,38 @@ const runsOutOfOrder = (node: ts.Node): boolean =>
   ts.isCaseBlock(node) ||
   ts.isTryStatement(node) ||
   ts.isLabeledStatement(node);
+
+interface Test {
+  readonly condition: ts.Expression;
+  readonly whenTrue: ts.Node;
+  readonly whenFalse?: ts.Node;
+}
+
+/** The condition `node` tests, and what runs or is evaluated next. */
+function testOf(node: ts.Node): Test | undefined {
+  if (ts.isIfStatement(node))
+    return { condition: node.expression, whenTrue: node.thenStatement, whenFalse: node.elseStatement };
+  if (ts.isConditionalExpression(node)) return node;
+  if (ts.isWhileStatement(node)) return { condition: node.expression, whenTrue: node.statement };
+  if (ts.isForStatement(node)) return node.condition && { condition: node.condition, whenTrue: node.statement };
+  return ts.isBinaryExpression(node) && isConjunction(node)
+    ? { condition: node.left, whenTrue: node.right }
+    : undefined;
+}
+
+const isConjunction = ({ operatorToken }: ts.BinaryExpression): boolean =>
+  operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
+
+/** Neither `undefined` nor NaN passes the condition for the variable `names` tells: `v`, `v < x`, `x >= v`. */
+function showsNumber(condition: ts.Expression, names: (name: ts.Identifier) => boolean): boolean {
+  const test = skipOuterExpressions(condition);
+  if (ts.isIdentifier(test)) return names(test);
+  if (!ts.isBinaryExpression(test)) return false;
+  const operands = [test.left, test.right];
+  if (isConjunction(test)) return operands.some((operand) => showsNumber(operand, names));
+  if (!isRelationalOperator(test.operatorToken.kind)) return false;
+  return operands.map(skipOuterExpressions).some((operand) => ts.isIdentifier(operand) && names(operand));
+}
 
 /** The name whose value the end of `node` surely replaces. */
 function replacedBy(node: ts.Node): ts.Identifier | undefined {

@@ -30,6 +30,16 @@ export const PROMISES: Record<string, Row> = {
     const promises = objectsOf(first(call)).filter(({ name }) => name === PROMISE);
     return join(call.in.promise(call.at, first(call)), only(...promises));
   },
+  "Promise.withResolvers": ({ at, in: builtIns }) => {
+    const promise = builtIns.promise(at, NONE);
+    const [resolve, reject] = builtIns.settlers(at, "with resolvers", (value) => {
+      for (const { elements } of objectsOf(promise)) elements.add(value);
+    });
+    const made = only(builtIns.object(at, "with resolvers"));
+    for (const [name, value] of Object.entries({ promise, resolve: resolve!, reject: reject! }))
+      builtIns.machine.store(made, name, value);
+    return made;
+  },
   "Promise.reject": (call) => {
     call.in.machine.thrown.add(first(call));
     return call.in.promise(call.at, NONE);
