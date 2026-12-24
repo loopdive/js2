@@ -899,10 +899,14 @@ export const familiesOfMethodValue = (name: string): readonly RealmFamily[] =>
         ...FAMILY_PROTOTYPE_METHODS.filter(([, methods]) => methods.includes(name)).map(([family]) => family),
         ...(name === ERROR_STACK || name === ERROR_CAPTURE_STACK_TRACE ? (["error"] as const) : []),
       ];
+/** The methods and statics of the keyed collections. */
+export const COLLECTION_METHOD_NAMES: readonly string[] = KEYED_COLLECTIONS.flatMap((collection) =>
+  nativeCollectionMembers(collection).map(([name]) => name),
+);
 export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
   ...UNGATED_VALUE_NAMES,
   ...REALM_OBJECT_ROWS.flatMap((object) => object.methods),
-  ...KEYED_COLLECTIONS.flatMap((collection) => nativeCollectionMembers(collection).map(([name]) => name)),
+  ...COLLECTION_METHOD_NAMES,
   ...FAMILY_PROTOTYPE_METHODS.flatMap(([, methods]) => methods),
 ]);
 
