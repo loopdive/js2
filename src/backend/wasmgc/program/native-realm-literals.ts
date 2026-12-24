@@ -64,7 +64,12 @@ export function planNativeRealmLiterals(
       // (#7932) The buffer bodies' messages, where the realm holds the buffer family.
       ...(heldIds.has(ARRAY_BUFFER_PROTOTYPE_ID) ? Object.values(REALM_BUFFER_LITERALS) : []),
       // (#7978) The TypedArray bodies' messages and tags, where the realm holds the TypedArrays.
-      ...(heldIds.has(TYPED_ARRAY_PROTOTYPE_ID) ? realmTypedArrayLiterals(heldIds.has(BIGINT_ARRAY_PROTOTYPE_ID)) : []),
+      ...(heldIds.has(TYPED_ARRAY_PROTOTYPE_ID)
+        ? realmTypedArrayLiterals(
+            heldIds.has(BIGINT_ARRAY_PROTOTYPE_ID),
+            requirements.description.features.includes("js.object.set-integrity"),
+          )
+        : []),
       // (#7739) The `source` getter's answer for %RegExp.prototype%.
       ...(heldIds.has(regexpGetterId("source")) ? [REGEXP_PROTOTYPE_SOURCE] : []),
       // (#7934) The `description` getter's answers for the well-known symbols.

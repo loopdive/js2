@@ -66,11 +66,24 @@ const MESSAGES = [
   "Byte length of the typed array should be a multiple of its element size",
   "Start offset is outside the bounds of the buffer",
 ] as const;
+/** (#8902) The TypeErrors of Object.seal and Object.freeze of a TypedArray with elements. */
+export const INTEGRITY = {
+  sealed: "Cannot seal array buffer views with elements",
+  frozen: "Cannot freeze array buffer views with elements",
+} as const;
 const [LENGTH, OFFSET_ALIGNMENT, LENGTH_ALIGNMENT, OFFSET] = MESSAGES;
-/** What these bodies throw and answer in a realm that holds the BigInt arrays or (`bigints` false) does not. */
-export function realmTypedArrayLiterals(bigints: boolean): readonly string[] {
+/**
+ * What these bodies throw and answer in a realm that holds the BigInt arrays or (`bigints` false) does not, and that
+ * sets integrity levels or (`integrity` false) does not.
+ */
+export function realmTypedArrayLiterals(bigints: boolean, integrity: boolean): readonly string[] {
   const elements = realmArrayElements(bigints);
-  return [...MESSAGES, ...elements.map(tagOf), ...elements.map((element) => `${element}Array`)];
+  return [
+    ...MESSAGES,
+    ...(integrity ? Object.values(INTEGRITY) : []),
+    ...elements.map(tagOf),
+    ...elements.map((element) => `${element}Array`),
+  ];
 }
 
 const empty = { kind: "empty" } as const;

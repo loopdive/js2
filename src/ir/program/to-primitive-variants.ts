@@ -18,6 +18,7 @@ import {
   UNARY_NUMERIC_OPERATORS,
 } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { SHARED_OBJECT_OPERATION } from "./dynamic-object-operations.js";
+import { SHARED_ELEMENT_OPERATION } from "./typed-array-element-keys.js";
 import { SHARED_MEMBER_ACCESS } from "./dynamic-shared-member-access.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, F64 } from "./dynamic-value-types.js";
@@ -143,6 +144,7 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   ...operatorRows(NUMERIC_OPERATORS, OPERANDS),
   ...operatorRows(UNARY_NUMERIC_OPERATORS, VALUE),
   ...SHARED_OBJECT_OPERATION.functions,
+  ...SHARED_ELEMENT_OPERATION.functions,
   ...SHARED_MEMBER_ACCESS.functions,
 ]);
 
