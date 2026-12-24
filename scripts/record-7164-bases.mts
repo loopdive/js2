@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#7164) Records — or checks — the four origin/main fixtures that
-// tests/equivalence/issue-7164-generated-sweeps.test.ts and
+// tests/equivalence/issue-7164-generated-sweeps.test.ts, issue-7164-marker-leaks.test.ts and
 // tests/equivalence/issue-7164-escape-and-target-sweeps.test.ts compare head
 // against:
 //

@@ -438,9 +438,9 @@ type GraphCompile = (
 ) => CompileResult;
 /**
  * (#7363, #7487) The compile of `files` plus one script per qualifying literal dynamic-code site of the entry
- * (`<eval:N>.js`, `<function:N>.js`) that succeeds, trying every text first and then the eval texts alone; otherwise
- * the compile of `files` with `without`, its analysis, where every site keeps its refusal at select. The second try
- * keeps a failing `Function` text from taking the eval texts with it: a program never fares worse than with its eval
+ * (`<eval:N>.js`, `<function:N>.js`) that succeeds, trying every text first, then the ones that are no candidates
+ * (#8907), and then the eval texts alone; otherwise the compile of `files` with `without`, its analysis, where every
+ * site keeps its refusal at select. A candidate is a guess, so it takes no other text with it. The last try keeps a failing `Function` text from taking the eval texts with it: a program never fares worse than with its eval
  * texts alone (#7363). A failure with texts falls back this way, whatever its cause: a text the IR cannot lower fails
  * the program even where its site never runs, and so does (#7363 A4, #7487) a site refused at select for a global
  * `eval` or `Function` that may not be pristine, which a site in dead code must not do either. When every try fails,
@@ -454,10 +454,13 @@ function withLiteralDynamicCodeSources(
   options: Test262CompileOptions,
   compileGraph: GraphCompile,
 ): CompileResult {
-  const evalTexts = texts.filter(({ kind }) => kind !== "function");
-  const tries = evalTexts.length > 0 && evalTexts.length < texts.length ? [texts, evalTexts] : [texts];
+  const literalTexts = texts.filter(({ pieces }) => !pieces);
+  const evalTexts = literalTexts.filter(({ kind }) => kind !== "function");
+  const tries = [texts, literalTexts, evalTexts].filter(
+    (tried, index, all) => tried.length > 0 && tried.length !== all[index - 1]?.length,
+  );
   const failures: CompileResult[] = [];
-  for (const added of tries.filter((tried) => tried.length > 0)) {
+  for (const added of tries) {
     const joined = joinLiteralDynamicCodeSources(files, without, added, analyze, options, compileGraph);
     if (joined?.success) return joined;
     if (joined) failures.push(joined);
