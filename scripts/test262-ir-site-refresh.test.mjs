@@ -1,4 +1,4 @@
-// #8155, #8636: the six-hourly refresh of the site's IR standalone figures.
+// #8155, #8636, #9060: the two-hourly refresh of the site's IR standalone figures.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { dirname, join } from "node:path";
@@ -28,7 +28,13 @@ const run = (fields) => ({
 const deploy = { created_at: "2026-12-22T11:10:05Z", conclusion: null };
 /** The step `sinceStart` milliseconds after START. */
 const step = (sinceStart, runs, deploys = [deploy]) =>
-  decide({ tip: TIP, now: Date.parse(START) + sinceStart, runs, deploys }).action;
+  decide({
+    tip: TIP,
+    now: Date.parse(START) + sinceStart,
+    runs,
+    deploys,
+    unchangedSince: (sha) => sha === TIP || sha === "docs-only",
+  }).action;
 
 test("a full run in flight makes the refresh wait, however long ago it started", () => {
   for (const event of ["workflow_dispatch", "schedule"])
@@ -48,6 +54,10 @@ test("a new tip is measured only once the interval has passed since the last att
 test("a tip that was attempted is not measured again, so a real failure cannot loop", () => {
   for (const producer of ["success", "failure"])
     assert.equal(step(2 * REFRESH_INTERVAL_MS, [run({ head_sha: TIP, producer })]), "none");
+});
+
+test("a tip that differs from the last attempt only in docs is not measured (#9060)", () => {
+  assert.equal(step(2 * REFRESH_INTERVAL_MS, [run({ head_sha: "docs-only" })]), "none");
 });
 
 test("a finished measurement is deployed once, also when main moved on meanwhile", () => {
@@ -110,6 +120,26 @@ test("refresh reads the producer job of completed runs and deploys after a succe
   // A fork's run never counts.
   const fork = fakeGh({ runs: [{ ...runs[0], head_repository: { full_name: "someone/js2" } }], jobs });
   assert.equal(refresh({ repository: "loopdive/js2", gh: fork.gh, log: () => {} }).action, "measure");
+});
+
+test("refresh reads no jobs of runs older than the newest measured one (#9060)", () => {
+  const runs = [1, 2, 3].map((id) => ({
+    ...run({ id, created_at: `2026-12-22T0${id}:00:00Z` }),
+    head_repository: repo,
+  }));
+  const jobs = {
+    3: [{ name: PRODUCER_JOB, conclusion: "failure" }],
+    2: [{ name: PRODUCER_JOB, conclusion: "success" }],
+  };
+  const { gh } = fakeGh({ runs, jobs });
+  const read = new Set();
+  const counting = (args) => {
+    const id = args[1]?.match(/runs\/(\d+)\/jobs/)?.[1];
+    if (id) read.add(id);
+    return gh(args);
+  };
+  refresh({ repository: "loopdive/js2", gh: counting, log: () => {} });
+  assert.deepEqual([...read], ["3", "2"]);
 });
 
 test("the producer job name and the dispatch input exist in the measurement workflow", () => {
