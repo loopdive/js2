@@ -43,11 +43,9 @@ runner reports them as standard.
   records and element functions are the same for both. `withResolvers` stands beside `reject`.
 - `src/ir/program/dynamic-copy-properties.ts`: the visit of an object's own enumerable properties is the walk that spread,
   `Object.assign` and `Object.entries` run, with the signature of `forEachIterated`, so the shared shape takes either.
-- `src/ir/program/dynamic-promise-capability.ts`: Invoke(value, "then") of a primitive reads what the program defines on
-  the prototype the primitive reads through, instead of the run-time abort.
-- `src/ir/objects/source-plain-objects.ts`: the statics that iterate their first argument become one table with the
-  combinators in it, so a direct call `Promise.all(v)` on a value
-  typed as a string finds the String iterator.
+- `src/ir/objects/source-plain-objects.ts`: the combinators are a row of the statics that iterate their first argument, so
+  a direct call `Promise.all(v)` on a value typed as a string finds the String iterator. A program that names a keyed
+  combinator makes an object without a prototype, so it holds the root, as one with `Object.groupBy` does.
 - The keyed combinators' element functions are rows of their own, which only a program that names one of the two holds,
   as Await's closures are. The selectors of the five new ids stand past the second
   `%Object%`, beside `%AggregateError%`, not at the end of the list, so that landings do not conflict.
@@ -88,6 +86,7 @@ traps, so a proxy is an argument like any other object now.
 
 ## Limits
 
+- An `arguments` object as the argument of `allKeyed` or `allSettledKeyed` traps, as `{ ...arguments }` does on main.
 - A TypedArray as the argument of `allKeyed` or `allSettledKeyed` is the named run-time abort: the realm lists no index
   keys of a TypedArray (#8174).
 - A string as the argument of `all`, `allSettled`, `any` or `race` iterates only in a direct call on a value typed as a

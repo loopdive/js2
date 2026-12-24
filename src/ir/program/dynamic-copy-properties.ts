@@ -3,10 +3,11 @@
  * The walk over a source's own enumerable properties, written once ({@link copyOwnEnumerable}), and the
  * operations that are that walk with a different store: CopyDataProperties (§7.3.26; an object spread and an object
  * rest element, `COPY_DATA_PROPERTIES_HELPER`), which defines each property on its target, `Object.assign`
- * (§20.1.2.1), which sets it, and (#8507) `Object.entries` and `Object.values` (EnumerableOwnProperties, §7.3.23),
- * which append it to a list, and (#8586) the visit of a keyed Promise combinator. Every step is the realm's own operation in the specification's order: ToObject of the
- * source, [[OwnPropertyKeys]] once, then per key [[GetOwnProperty]], [[Get]] and the store, a proxy's by its traps. A
- * source the realm cannot list (a TypedArray) is that operation's run-time abort.
+ * (§20.1.2.1), which sets it, (#8507) `Object.entries` and `Object.values` (EnumerableOwnProperties, §7.3.23), which
+ * append it to a list, and (#8586) a keyed Promise combinator, which takes it as an element. Every step is the realm's
+ * own operation in the specification's order: ToObject of the source, [[OwnPropertyKeys]] once, then per key
+ * [[GetOwnProperty]], [[Get]] and the store, a proxy's by its traps. A source the realm cannot list (a TypedArray) is
+ * that operation's run-time abort.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { OwnKeyListContract } from "../runtime/contracts/manifest.js";

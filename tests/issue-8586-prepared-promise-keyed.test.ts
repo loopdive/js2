@@ -82,7 +82,10 @@ Promise.allKeyed(input).then(function (v) {
   var d = Object.getOwnPropertyDescriptor(v, "b"); print("" + d.writable + d.enumerable + d.configurable);
 });
 late("late");
-Promise.allKeyed({}).then(function (v) { print("empty " + Object.keys(v).length); });
+Promise.allKeyed({}).then(function (v) {
+  print("empty " + Object.keys(v).length);
+  try { print("text " + v); } catch (e) { print("no conversion " + (e.constructor === TypeError)); }
+});
 Promise.allKeyed({ a: 1, b: Promise.reject("no") }).then(null, function (e) { print("reason " + e); });
 Promise.allKeyed({ get a() { throw "getter"; } }).then(null, function (e) { print(e); });
 [undefined, null, 1, "ab", true].forEach(function (v) {

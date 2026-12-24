@@ -15,8 +15,8 @@ import { runnerOptions } from "./prepared-node-agreement.js";
 const PRINT = "var print = function (value) { console.log(value); };\n";
 
 /**
- * The lines node prints for `body`, after `prelude`, once its jobs have run. A realm of its own, because the compiler trusts no check it
- * has made once a program has changed the prototypes of the realm it runs in.
+ * The lines node prints for `body`, after `prelude`, once its jobs have run. A realm of its own, because the compiler
+ * trusts no check it has made once a program has changed the prototypes of the realm it runs in.
  */
 async function nodeLines(body: string, prelude: string): Promise<string[]> {
   const lines: string[] = [];

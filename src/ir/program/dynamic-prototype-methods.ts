@@ -656,7 +656,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       ? AWAIT_ALGORITHMS.map(({ id, algorithm }) => identityRung(id, algorithm, {}))
       : []),
     // (#8586) The keyed combinators' element functions, which those create.
-    ...(holdsFamily(program, "promise") && holdsFamily(program, "keyedPromise")
+    ...(holdsFamily(program, "keyedPromise")
       ? KEYED_ELEMENT_ALGORITHMS.map(({ id, algorithm }) => identityRung(id, algorithm, {}))
       : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {
