@@ -154,9 +154,6 @@ it("keeps typed spills, unmatched reloads, unsupported effects and escaping retu
     mismatched(arm) {
       arm[arm.length - 1] = get(2);
     },
-    scalarInput(arm) {
-      arm.splice(0, 2, get(1), call(1));
-    },
     effect(arm) {
       arm.splice(3, 0, n(7), { op: "global.set", index: 0 });
     },
@@ -236,6 +233,29 @@ it("keeps throws from both outlined arms inside the callers' try_table handlers"
       const fallback = {};
       assert.equal(entry(null, 0, fallback), fallback);
       assert.equal(entry(null, 1, fallback), null);
+    }
+  }
+});
+
+it("shares arms whose test stands in front of them, with its answer as an input", () => {
+  const { m, arms } = fixture();
+  for (const [i, arm] of arms.entries()) {
+    const fn = m.functions[i + 2]!;
+    fn.locals.push({ name: "is null", type: i32 });
+    fn.body.unshift(...arm.splice(0, 2, get(4)), { op: "local.set", index: 4 });
+  }
+  const out = outlineFailureArms(m);
+  assert.equal(out.functions.length, 5);
+  for (const mod of [m, out]) {
+    const x = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod)))).exports;
+    const b = {};
+    for (const [name, code] of Object.entries({ entry2: 41, entry3: 42 })) {
+      const entry = x[name] as (a: unknown, hot: number, b: unknown) => unknown;
+      assert.equal(entry({}, 0, b), b);
+      assert.throws(
+        () => entry(null, 0, b),
+        (error: unknown) => (error as { getArg(tag: unknown, n: number): unknown }).getArg(x.failure, 0) === code,
+      );
     }
   }
 });

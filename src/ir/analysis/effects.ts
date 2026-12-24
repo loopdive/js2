@@ -42,6 +42,17 @@
 
 import { forEachInstrDeep, forEachNestedBuffer, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { RUN_TIME_ABORT_INTRINSICS } from "../core/intrinsics.js";
+import {
+  bufferMemory,
+  fieldMemory,
+  globalMemory,
+  joinMemory,
+  memoryOf,
+  memoryOverlaps,
+  NO_MEMORY,
+  touchesMemory,
+  type IrMemory,
+} from "./memory-kinds.js";
 
 /**
  * Per-instruction effect summary. (#1982 introduced this as `SchedFx`,
@@ -49,18 +60,14 @@ import { RUN_TIME_ABORT_INTRINSICS } from "../core/intrinsics.js";
  * `control` facet.)
  */
 export interface IrEffects {
-  /** Reads mutable heap state (struct fields, globals, vec elements, host objects). */
-  readsHeap: boolean;
-  /** Writes heap state or has arbitrary effects (calls, iterator advance, throw). */
-  writesHeap: boolean;
-  /**
-   * Control effect — throw / await / async completion. Cannot be re-ordered
-   * OR dropped. (#2134) Carried as its own facet: the scheduler already
-   * treats these as full barriers via `readsHeap+writesHeap` (unchanged
-   * behavior), but DCE and future consumers need "cannot drop" distinct
-   * from "touches heap".
-   */
+  /** The mutable memory it reads (struct fields, globals, vec elements, host objects). */
+  reads: IrMemory;
+  /** The memory it writes; `"any"` if it may run code the IR does not see (calls, iterator advance). */
+  writes: IrMemory;
+  /** Throw / await / async completion / jump: a barrier for everything that touches memory, and never dropped. */
   control: boolean;
+  /** Creates an object with an identity of its own, so that a second one cannot stand for the first. */
+  creates: boolean;
   /** Touches statically-unknown slots (raw.wasm may local.set; gen.* use func-level slots). */
   allSlots: boolean;
   readSlots: Set<number>;
@@ -68,15 +75,37 @@ export interface IrEffects {
 }
 
 /**
- * Classify one instruction (recursing into nested buffers). Memoize with the
- * caller-provided cache — the scheduler calls this O(n²) per block.
+ * What an instruction does, its nested buffers included. Memoize with the caller-provided cache: the scheduler asks
+ * O(n²) times per block.
+ */
+export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new Map()): IrEffects {
+  const hit = cache.get(instr);
+  if (hit) return hit;
+  const fx = ownEffectsOf(instr);
+  forEachNestedBuffer(instr, (body) => {
+    for (const sub of body) {
+      const s = effectsOf(sub, cache);
+      fx.reads = joinMemory(fx.reads, s.reads);
+      fx.writes = joinMemory(fx.writes, s.writes);
+      fx.control ||= s.control;
+      fx.creates ||= s.creates;
+      fx.allSlots ||= s.allSlots;
+      for (const x of s.readSlots) fx.readSlots.add(x);
+      for (const x of s.writeSlots) fx.writeSlots.add(x);
+    }
+  });
+  cache.set(instr, fx);
+  return fx;
+}
+
+/**
+ * What an instruction does itself, without what its nested buffers do.
  *
- * Classification groups (verbatim from the #1982 `schedFxOf`):
+ * Classification groups:
  *  - pure: constants, arithmetic, fresh allocation, immutable string ops;
- *  - heap reads: global/object/class/vec/refcell/closure-capture reads;
- *  - heap writes: global/object/class/refcell writes;
- *  - call-like full barrier: calls, extern ops, iterator protocol, throw,
- *    await/async (also `control: true` for throw/await/async.*);
+ *  - reads and writes of one kind of memory (`memory-kinds.ts`);
+ *  - call-like, all memory: calls, extern ops, iterator protocol, await/async;
+ *  - control: throw, jumps, await/async;
  *  - slot-precise: slot.read / slot.write by index; loop headers write their
  *    pre-allocated state slots; gen.* / raw.wasm touch unknown slots.
  *
@@ -84,30 +113,15 @@ export interface IrEffects {
  * runtime full barrier until classified — it can never silently become
  * re-orderable (#2134's founding requirement).
  */
-export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new Map()): IrEffects {
-  const hit = cache.get(instr);
-  if (hit) return hit;
+export function ownEffectsOf(instr: IrInstr): IrEffects {
   const fx: IrEffects = {
-    readsHeap: false,
-    writesHeap: false,
+    reads: NO_MEMORY,
+    writes: NO_MEMORY,
     control: false,
+    creates: false,
     allSlots: false,
     readSlots: new Set(),
-    writeSlots: new Set(),
-  };
-  // Memoize BEFORE recursing — buffers cannot be cyclic, but this keeps the
-  // walk linear in total instr count.
-  cache.set(instr, fx);
-  const mergeBuffer = (body: readonly IrInstr[]): void => {
-    for (const sub of body) {
-      const s = effectsOf(sub, cache);
-      fx.readsHeap ||= s.readsHeap;
-      fx.writesHeap ||= s.writesHeap;
-      fx.control ||= s.control;
-      fx.allSlots ||= s.allSlots;
-      for (const x of s.readSlots) fx.readSlots.add(x);
-      for (const x of s.writeSlots) fx.writeSlots.add(x);
-    }
+    writeSlots: new Set(stateSlotsOf(instr)),
   };
   switch (instr.kind) {
     // Pure: constants, arithmetic, allocation of fresh objects, immutable
@@ -135,41 +149,68 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
     case "string.len":
     case "string.char_at":
     case "string.char_code_at":
+      break;
     case "object.new":
     case "vec.new_fixed": // #1804 — fresh vec allocation, pure (like object.new)
     case "refcell.new":
     case "closure.new":
     case "extern.regex": // NOTE: DCE-kept (may throw) — see KNOWN DIVERGENCE above.
+      fx.creates = true;
       break;
-    // Reads of mutable heap state.
     case "global.get":
-    case "object.get":
-    case "class.get":
-    case "class.instanceof": // (#3144) reads the receiver's __tag struct field
-    case "vec.get":
-    case "vec.len":
-    case "buffer.get":
-    case "refcell.get":
-    case "closure.cap":
-    case "fnctor.get":
-      fx.readsHeap = true;
+      fx.reads = memoryOf(globalMemory(instr.target));
       break;
-    // Writes of heap state (void-result, so only ever hazards).
     case "global.set":
+      fx.writes = memoryOf(globalMemory(instr.target));
+      break;
+    case "object.get":
+      fx.reads = memoryOf(fieldMemory(instr.name));
+      break;
     case "object.set":
+      fx.writes = memoryOf(fieldMemory(instr.name));
+      break;
+    case "class.get":
+    case "fnctor.get":
+      fx.reads = memoryOf(fieldMemory(instr.fieldName));
+      break;
     case "class.set":
+      fx.writes = memoryOf(fieldMemory(instr.fieldName));
+      break;
+    case "class.instanceof": // (#3144) reads the receiver's __tag struct field
+      fx.reads = memoryOf(fieldMemory("__tag"));
+      break;
+    case "refcell.get":
+      fx.reads = memoryOf("cell");
+      break;
     case "refcell.set":
-    case "vec.set":
+      fx.writes = memoryOf("cell");
+      break;
+    case "closure.cap":
+      fx.reads = memoryOf("capture");
+      break;
+    case "vec.len":
+      fx.reads = memoryOf("vector length");
+      break;
     case "vec.set_length":
+      fx.writes = memoryOf("vector length");
+      break;
+    case "vec.get":
+      fx.reads = memoryOf("vector elements");
+      break;
+    case "vec.set":
+      fx.writes = memoryOf("vector elements");
+      break;
+    case "buffer.get":
+      fx.reads = memoryOf(bufferMemory(instr.buffer));
+      break;
     case "buffer.set":
-      fx.writesHeap = true;
+      fx.writes = memoryOf(bufferMemory(instr.buffer));
       break;
     // #6921 — loose `==` with an Object operand runs ToPrimitive (§7.2.14
     // steps 10-11): call-like. Strict `===` (§7.2.15) never enters user code,
     // so `loose: false` stays pure (#2949 S5.2).
     case "dyn.eq":
-      fx.readsHeap = instr.loose;
-      fx.writesHeap = instr.loose;
+      if (instr.loose) fx.reads = fx.writes = "any";
       break;
     // Call-like: may read AND write arbitrary heap state. `extern.prop` can
     // trigger a host getter; iterator ops advance host iterator state.
@@ -218,42 +259,33 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
     case "iter.done":
     case "iter.value":
     case "iter.return":
-      fx.readsHeap = true;
-      fx.writesHeap = true;
+      fx.reads = fx.writes = "any";
       break;
-    // Control effects: throw is a control effect treated as a full heap
-    // barrier; await / async completions suspend/complete observably.
-    // #2952 slice 2 — br.label is a pure control transfer (no heap access),
-    // but like throw it must never be re-ordered across OR dropped, and
-    // `effectsConflict` only consults the heap/slot facets, so it carries
-    // the same full-barrier classification.
+    // Control that touches no memory: never re-ordered with an access to memory, never dropped.
     case "throw":
-    case "string.repeat":
+    case "string.repeat": // throws for a negative or an infinite count
     case "br.label":
+    case "early.return":
+      fx.control = true;
+      break;
+    // A suspension, or the completion of an async function: other code runs.
     case "await":
     case "gen.start":
     case "gen.yield":
     case "async.return":
     case "async.throw":
-      fx.readsHeap = true;
-      fx.writesHeap = true;
+      fx.reads = fx.writes = "any";
       fx.control = true;
-      for (const s of stateSlotsOf(instr)) fx.writeSlots.add(s);
       break;
     // Generator ops read/write the function-level buffer/pendingThrow slots
     // (slot indices live on IrFunction, not on the instr) plus the heap.
+    // Raw embedded Wasm may contain arbitrary ops including local.set.
     case "gen.push":
     case "gen.epilogue":
     case "gen.yieldStar":
     case "gen.setReturn":
-      fx.readsHeap = true;
-      fx.writesHeap = true;
-      fx.allSlots = true;
-      break;
-    // Raw embedded Wasm may contain arbitrary ops including local.set.
     case "raw.wasm":
-      fx.readsHeap = true;
-      fx.writesHeap = true;
+      fx.reads = fx.writes = "any";
       fx.allSlots = true;
       break;
     case "slot.read":
@@ -262,72 +294,30 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
     case "slot.write":
       fx.writeSlots.add(instr.slotIndex);
       break;
-    // Loop headers write their pre-allocated state slots every iteration;
-    // body/cond/update effects merge in recursively.
     case "forof.vec":
-      fx.readsHeap = true;
-      for (const s of stateSlotsOf(instr)) fx.writeSlots.add(s);
-      mergeBuffer(instr.body);
+      fx.reads = memoryOf("vector length", "vector elements");
       break;
-    case "forof.iter":
-      fx.readsHeap = true;
-      fx.writesHeap = true; // iterator protocol host calls
-      for (const s of stateSlotsOf(instr)) fx.writeSlots.add(s);
-      mergeBuffer(instr.body);
+    case "forof.iter": // iterator protocol host calls
+      fx.reads = fx.writes = "any";
       break;
     case "forof.string":
-      fx.readsHeap = true;
-      for (const s of stateSlotsOf(instr)) fx.writeSlots.add(s);
-      mergeBuffer(instr.body);
+      fx.reads = "any";
       break;
+    // These do nothing but run their buffers and write their state slots.
     case "while.loop":
-      mergeBuffer(instr.cond);
-      mergeBuffer(instr.body);
-      break;
     case "for.loop":
-      mergeBuffer(instr.cond);
-      mergeBuffer(instr.body);
-      mergeBuffer(instr.update);
-      break;
     case "try":
-      for (const s of stateSlotsOf(instr)) fx.writeSlots.add(s);
-      mergeBuffer(instr.body);
-      if (instr.catchClause) mergeBuffer(instr.catchClause.body);
-      if (instr.finallyBody) mergeBuffer(instr.finallyBody);
-      break;
     case "if":
-      mergeBuffer(instr.then);
-      mergeBuffer(instr.else);
-      break;
-    // #2952 slice 2 — statement-level if: effects are the union of both
-    // arm buffers (cond is a plain SSA use, surfaced via directUses).
     case "if.stmt":
-      mergeBuffer(instr.then);
-      mergeBuffer(instr.else);
-      break;
-    // #2952 slice 4 — labeled block / switch: union of clause buffers
-    // (disc is a plain SSA use, surfaced via directUses).
     case "labeled.block":
-      mergeBuffer(instr.body);
-      break;
     case "switch":
-      for (const s of stateSlotsOf(instr)) fx.writeSlots.add(s);
-      for (const body of instr.bodies) mergeBuffer(body);
-      break;
-    // (#2856) Early return is a control effect (like throw): never
-    // reordered, CSE'd, or dropped — treat as a full barrier.
-    case "early.return":
-      fx.readsHeap = true;
-      fx.writesHeap = true;
-      fx.control = true;
       break;
     default: {
       // Future instruction kinds default to a full barrier so a new kind can
       // never silently become re-orderable.
       const _exhaustive: never = instr;
       void _exhaustive;
-      fx.readsHeap = true;
-      fx.writesHeap = true;
+      fx.reads = fx.writes = "any";
       fx.control = true;
       fx.allSlots = true;
       break;
@@ -336,11 +326,16 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
   return fx;
 }
 
+/** Whether it stores into memory, or runs code that could: user code, a getter, a `valueOf`, a call nothing describes. */
+export function writesMemory(fx: IrEffects): boolean {
+  return touchesMemory(fx.writes);
+}
+
 /** No observable effects at all — freely re-orderable and droppable. */
 export function effectsArePure(fx: IrEffects): boolean {
   return (
-    !fx.readsHeap &&
-    !fx.writesHeap &&
+    !touchesMemory(fx.reads) &&
+    !writesMemory(fx) &&
     !fx.control &&
     !fx.allSlots &&
     fx.readSlots.size === 0 &&
@@ -348,10 +343,15 @@ export function effectsArePure(fx: IrEffects): boolean {
   );
 }
 
+/** Whether it must stay on its side of a throw, a jump or a suspension. */
+function isOrderedWithControl(fx: IrEffects): boolean {
+  return fx.control || writesMemory(fx) || touchesMemory(fx.reads);
+}
+
 /** May re-ordering `a` across `b` change observable behavior? */
 export function effectsConflict(a: IrEffects, b: IrEffects): boolean {
-  if (a.writesHeap && (b.readsHeap || b.writesHeap)) return true;
-  if (b.writesHeap && a.readsHeap) return true;
+  if (memoryOverlaps(a.writes, joinMemory(b.reads, b.writes)) || memoryOverlaps(b.writes, a.reads)) return true;
+  if ((a.control && isOrderedWithControl(b)) || (b.control && isOrderedWithControl(a))) return true;
   const aTouchesSlots = a.allSlots || a.readSlots.size > 0 || a.writeSlots.size > 0;
   const bTouchesSlots = b.allSlots || b.readSlots.size > 0 || b.writeSlots.size > 0;
   if (a.allSlots && bTouchesSlots) return true;
@@ -370,7 +370,7 @@ export function effectsConflict(a: IrEffects, b: IrEffects): boolean {
  * vector first, and a push in the index or the value may give the vector new data.
  */
 export function canRunInside(operand: IrEffects, consumer: IrInstr): boolean {
-  return !operand.writesHeap || (consumer.kind !== "vec.get" && consumer.kind !== "vec.set");
+  return !writesMemory(operand) || (consumer.kind !== "vec.get" && consumer.kind !== "vec.set");
 }
 
 // ── #2134 slice 2 — emission-schedule verification ──────────────────────────
@@ -670,8 +670,8 @@ export function isSideEffecting(i: IrInstr, cache: Map<IrInstr, IrEffects> = new
     i.kind === "early.return";
   if (listed) return true;
   // (#7359) An instruction that runs nested buffers is as side-effecting as what it runs, and `effectsOf` is the
-  // one authority on what that is: it is kept when its buffers write the heap or a slot (`effectsOf` gives every
-  // throw, control transfer and opaque op `writesHeap` too); buffers that only read go with an unused result. The statement-level control kinds listed above stay kept
+  // one authority on what that is: it is kept when its buffers write memory or a slot, throw or jump; buffers
+  // that only read go with an unused result. The statement-level control kinds listed above stay kept
   // whatever their buffers hold; this rule keeps a value `if` (`a && f();`, an unread `c ? f() : 0`), which DCE and
   // the lowerer used to drop with the call in its arm. `cache` is the caller's `effectsOf` cache, so a nested chain
   // is classified once, not once per level.
@@ -681,7 +681,7 @@ export function isSideEffecting(i: IrInstr, cache: Map<IrInstr, IrEffects> = new
   });
   if (!runsBuffers) return false;
   const fx = effectsOf(i, cache);
-  if (fx.writesHeap || fx.writeSlots.size > 0) return true;
+  if (writesMemory(fx) || fx.control || fx.writeSlots.size > 0) return true;
   // (#7352 r2) The run-time abort keeps what runs it, as it keeps itself: an unread `o.m()` whose arms are only pure
   // tests and the abort must still end the program there.
   let aborts = false;

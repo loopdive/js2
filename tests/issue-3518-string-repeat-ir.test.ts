@@ -389,7 +389,7 @@ describe("#3518 Transaction B — typed string.repeat foundation", () => {
     expect(after).toBe(fn);
     expect(after.blocks[0]!.instrs.some((instruction) => instruction.kind === "string.repeat")).toBe(true);
     expect(isSideEffecting(node)).toBe(true);
-    expect(effectsOf(node)).toMatchObject({ readsHeap: true, writesHeap: true, control: true });
+    expect(effectsOf(node)).toMatchObject({ control: true });
 
     const prepared = attachIrStringSupport(after, {
       storageForConst: () => undefined,
