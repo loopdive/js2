@@ -26,7 +26,7 @@ import {
 import { argumentArray } from "./dynamic-array-like.js";
 import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { dateOfArguments } from "./dynamic-date.js";
-import { getPrototype, type BuiltinConstruct } from "./dynamic-function-operations.js";
+import { getPrototype, type ListConstruct } from "./dynamic-function-operations.js";
 import { abstractIterator } from "./dynamic-iterator-constructor.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -127,7 +127,7 @@ function iteratorConstruct(b: ObjectStaticBuilders, instr: IrInstr, newTarget: I
  * `prototype` between its reads of the pattern, and its construction refuses a program that names `Symbol`.
  */
 export const constructBuiltin =
-  (b: ObjectStaticBuilders, instr: IrInstr, known: RealmConstructor | undefined): BuiltinConstruct =>
+  (b: ObjectStaticBuilders, instr: IrInstr, known: RealmConstructor | undefined): ListConstruct =>
   (callee, list, newTarget) => {
     const prototype = (): PrototypeRead => prototypeOf(b, instr, newTarget);
     const object = (intrinsic: Arm): Arm => {
@@ -261,6 +261,7 @@ function constructed(b: ObjectStaticBuilders, operands: Operands, ctor: Concrete
     case "bigint":
       return over(0);
     case "disposableStack":
+    case "asyncDisposableStack":
       return first(over(0));
   }
 }

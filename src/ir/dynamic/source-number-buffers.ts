@@ -5,9 +5,8 @@
  *
  * Such an array is no value of the program if every use of its name reads or stores an element by a number, reads its
  * `length`, or is a `fill` statement: nothing then sees its identity, its other properties or its prototype. A typed
- * array takes no element past its end, so an index out of range reads `undefined` and stores nothing. A store asks more
- * of its index than a read: a missing element used as one is `undefined`, which names a property, and a store would
- * create it.
+ * array takes no element past its end, so an index out of range reads `undefined` and stores nothing. A missing element
+ * used as an index is `undefined`, which names a property (`undefined-property.ts`).
  *
  * Fail-closed: a use this module does not model keeps the realm array.
  */
@@ -20,6 +19,7 @@ import {
   isStoreTarget,
   outermostParenthesized,
   skipOuterExpressions,
+  storedValue,
 } from "../../shared/binding-writes.js";
 import { identifierIndex } from "../../shared/callee-name-index.js";
 import { ts } from "../../ts-api.js";
@@ -36,7 +36,9 @@ import {
   type NumberBufferElement,
 } from "../core/number-buffers.js";
 import { enclosingFunction } from "../functions/function-declaration-values.js";
+import type { MissingNumbers } from "./missing-numbers.js";
 import { isUpdate } from "./number-consumers.js";
+import { propertyBuffer, undefinedProperties } from "./undefined-property.js";
 
 export interface NumberBufferAccess {
   readonly buffer: IrNumberBuffer;
@@ -45,6 +47,8 @@ export interface NumberBufferAccess {
    * of two elements the number neither can hold.
    */
   readonly missing: "undefined" | number;
+  /** (#8993) Holds the property "undefined" of the array, if the key may be missing and a store may have made it. */
+  readonly property?: IrNumberBuffer;
 }
 
 export interface NumberBufferFill {
@@ -62,6 +66,10 @@ export interface SourceNumberBuffers {
   readonly hasElement: (access: ts.ElementAccessExpression) => boolean;
   /** The element may be missing, for a user that sees it is. */
   readonly answersUndefined: (access: ts.ElementAccessExpression) => boolean;
+  /** (#8993) An element or that property may be NaN. */
+  readonly holdsNaN: (array: ts.Expression) => boolean;
+  /** Both operands of the equality are elements that differ from a missing one. */
+  readonly tellsMissingApart: (equality: ts.BinaryExpression) => boolean;
   /** How a member of a buffer is read or stored. */
   readonly accessOf: (
     member: ts.ElementAccessExpression | ts.PropertyAccessExpression,
@@ -75,11 +83,13 @@ export const NO_NUMBER_BUFFERS: SourceNumberBuffers = {
   mayBeBuffer: () => false,
   hasElement: () => false,
   answersUndefined: () => false,
+  holdsNaN: () => true,
+  tellsMissingApart: () => false,
   accessOf: () => undefined,
   fillOf: () => undefined,
 };
 
-export interface NumberBufferProgram {
+export interface NumberBufferProgram extends MissingNumbers {
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly oracle: TypeOracle;
   readonly solved: FixpointQuestions;
@@ -115,6 +125,7 @@ const MAX_TABLE_LENGTH = 2 ** 12;
 
 export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberBuffers {
   const { sourceFiles, oracle, solved, isPristineGlobal, isNumber, isReadAsNumber, prototypesArePristine } = program;
+  const { mayBeMissing, mayBeNaN } = program;
   const described = new Map<ts.VariableDeclaration, IrNumberBuffer | undefined>();
 
   /** The declaration `array` names, if it allocates a buffer, whatever is done with it. */
@@ -157,6 +168,13 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     return start >= 0 && start % elementBytes === 0 ? elements : undefined;
   };
 
+  const property = undefinedProperties({
+    solved,
+    declarationOf,
+    mayBeMissing,
+    mayBeNaN,
+    usesOf: (declaration) => referencesTo((declaration.name as ts.Identifier).text, declaration.getSourceFile()),
+  });
   const isUsedOtherwise = solved((declaration: ts.VariableDeclaration): boolean => {
     const { allocator, source } = allocationIn(declaration.initializer!)!;
     // The elements of a table are inherited where it has none; a typed array takes them out of a literal by its iterator.
@@ -175,7 +193,21 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     if (ts.isPropertyAccessExpression(access)) return isProvenMember(access, allocator);
     if (!ts.isElementAccessExpression(access) || access.expression !== name || !isNumber(access.argumentExpression))
       return false;
-    return !isStoreTarget(access) || (allocator !== undefined && storesNumber(access));
+    if (isStoreTarget(access) && (allocator === undefined || !storesNumber(access))) return false;
+    if (!mayBeMissing(access.argumentExpression)) return true;
+    return keepsMembers(allocator) && (!property.isNamedBy(access) || isProvenProperty(access));
+  };
+  /** (#8993) The key is NaN only where it is missing. The property holds what is stored as it is: a number or NaN. */
+  const isProvenProperty = (access: ts.ElementAccessExpression): boolean => {
+    if (mayBeNaN(access.argumentExpression) || answersUndefined(access)) return false;
+    return !isPlainAssignmentTarget(access) || isNumber(storedValue(access)!);
+  };
+  const holdsNaN = (array: ts.Expression): boolean => {
+    const declaration = declarationOf(array);
+    const buffer = declaration && described.get(declaration);
+    if (!buffer || property.mayBeNaN(declaration)) return true;
+    // Nothing stores into a table.
+    return !holdsIntegers(buffer) && allocationIn(declaration.initializer!)!.allocator !== undefined;
   };
   const isProvenMember = (member: ts.PropertyAccessExpression, allocator: ts.Identifier | undefined): boolean => {
     if (!keepsMembers(allocator)) return false;
@@ -202,6 +234,20 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     return isNumberCompoundAssignOperator(user.operatorToken.kind) && isNumber(user.right);
   };
 
+  const tellsMissingApart = (equality: ts.BinaryExpression): boolean =>
+    comparedReads(equality).every((read) => {
+      const buffer = read && bufferOf(read.expression);
+      return buffer !== undefined && holdsIntegers(buffer) && !property.isNamedBy(read!);
+    });
+  /** Where the read is an operand of such a comparison, the number above every element of both buffers. */
+  const missingMarker = (read: ts.ElementAccessExpression): number | undefined => {
+    const user = outermostParenthesized(read).parent;
+    if (!ts.isBinaryExpression(user) || !isEqualityOperator(user.operatorToken.kind)) return undefined;
+    if (!tellsMissingApart(user)) return undefined;
+    const layouts = comparedReads(user).map((compared) => BUFFER_LAYOUTS[bufferOf(compared!.expression)!.element]);
+    return layouts.some(({ storage }) => storage === "i32") ? 2 ** 32 : 2 ** 16;
+  };
+
   const bufferOf = (array: ts.Expression): IrNumberBuffer | undefined => {
     const declaration = declarationOf(array);
     return declaration && !isUsedOtherwise(declaration) ? described.get(declaration) : undefined;
@@ -220,12 +266,15 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     mayBeBuffer: (array) => declarationOf(array) !== undefined,
     hasElement,
     answersUndefined,
+    holdsNaN,
+    tellsMissingApart,
     accessOf: (member) => {
       const buffer = bufferOf(member.expression);
       if (!buffer) return undefined;
       if (!ts.isElementAccessExpression(member)) return { buffer, missing: NaN };
       if (answersUndefined(member)) return { buffer, missing: "undefined" };
-      return { buffer, missing: missingMarker(member, bufferOf) ?? NaN };
+      if (property.isNamedBy(member)) return { buffer, missing: NaN, property: propertyBuffer(buffer) };
+      return { buffer, missing: missingMarker(member) ?? NaN };
     },
     fillOf: (call) => {
       const fill = fillStatement(call);
@@ -235,31 +284,11 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
   };
 }
 
-/** Both reads are of buffers of integers, whose elements leave room for a number that says "missing". */
-export function comparesIntegerElements(
-  comparison: ts.BinaryExpression,
-  bufferOf: SourceNumberBuffers["bufferOf"],
-): boolean {
-  return comparedBuffers(comparison, bufferOf).every((buffer) => buffer !== undefined && holdsIntegers(buffer));
-}
-
-function comparedBuffers({ left, right }: ts.BinaryExpression, bufferOf: SourceNumberBuffers["bufferOf"]) {
+function comparedReads({ left, right }: ts.BinaryExpression): readonly (ts.ElementAccessExpression | undefined)[] {
   return [left, right].map((side) => {
     const read = skipOuterExpressions(side);
-    return ts.isElementAccessExpression(read) ? bufferOf(read.expression) : undefined;
+    return ts.isElementAccessExpression(read) ? read : undefined;
   });
-}
-
-/** Where the read is an operand of such a comparison, the number above every element of both buffers. */
-function missingMarker(
-  read: ts.ElementAccessExpression,
-  bufferOf: SourceNumberBuffers["bufferOf"],
-): number | undefined {
-  const user = outermostParenthesized(read).parent;
-  if (!ts.isBinaryExpression(user) || !isEqualityOperator(user.operatorToken.kind)) return undefined;
-  if (!comparesIntegerElements(user, bufferOf)) return undefined;
-  const layouts = comparedBuffers(user, bufferOf).map((buffer) => BUFFER_LAYOUTS[buffer!.element]);
-  return layouts.some(({ storage }) => storage === "i32") ? 2 ** 32 : 2 ** 16;
 }
 
 interface Allocation {
