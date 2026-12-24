@@ -140,6 +140,7 @@
         "src/ir/analysis/allocation-evidence",
         "src/ir/analysis/alloc-registry.ts",
         "src/ir/analysis/effects.ts",
+        "src/ir/analysis/memory-kinds.ts",
         "src/ir/analysis/intrinsics.ts",
         "src/ir/analysis/async-plan.ts",
         "src/ir/analysis/async-plan-graph.ts",
@@ -178,6 +179,7 @@
         "src/ir/analysis/contracts/allocations.ts",
         "src/ir/analysis/alloc-registry.ts",
         "src/ir/analysis/effects.ts",
+        "src/ir/analysis/memory-kinds.ts",
         "src/ir/analysis/intrinsics.ts",
         "src/ir/analysis/async-plan.ts",
         "src/ir/analysis/lattice.ts",
@@ -911,6 +913,7 @@
         "src/ir/analysis/contracts/allocations.ts",
         "src/ir/analysis/alloc-registry.ts",
         "src/ir/analysis/effects.ts",
+        "src/ir/analysis/memory-kinds.ts",
         "src/ir/analysis/intrinsics.ts",
         "src/ir/analysis/async-plan.ts",
         "src/ir/analysis/lattice.ts",
@@ -1712,6 +1715,7 @@
         "src/ir/analysis/contracts/allocations.ts",
         "src/ir/analysis/alloc-registry.ts",
         "src/ir/analysis/effects.ts",
+        "src/ir/analysis/memory-kinds.ts",
         "src/ir/analysis/intrinsics.ts",
         "src/ir/analysis/async-plan.ts"
       ],
@@ -3726,6 +3730,11 @@
       "path": "src/ir/core/callable-bindings.ts",
       "state": "clean",
       "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/analysis/memory-kinds.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
     },
     {
       "path": "src/ir/analysis/effects.ts",
@@ -16070,6 +16079,22 @@
       "destination": "ir-passes",
       "owner": "3518-coordinator",
       "nextBoundary": "Unroll-and-jam still rewrites the mixed src/ir/nodes.ts aliases; move it to ir-passes once it reads only src/ir/core/nodes.ts."
+    },
+    {
+      "path": "src/ir/passes/memory-versions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Only gvn-core.ts uses it; place both in ir-passes together."
+    },
+    {
+      "path": "src/ir/passes/stored-reads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Only gvn-core.ts uses it; place both in ir-passes together."
     },
     {
       "path": "src/ir/passes/gvn-core.ts",
