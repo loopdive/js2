@@ -6,22 +6,21 @@
  */
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { firstOperandReader } from "./call-operands.js";
+import type { CallOperands } from "./call-operands.js";
 import { localOrigins, type Site } from "./local-origins.js";
 
-/** The global that each call of a function of `shared` passes first, `undefined` where that is no global. */
+/** The global that each direct call of a function of `shared` passes first, `undefined` where that is no global. */
 export function constructorsPassedTo(
   mod: PhysicalModuleStorage<NeutralInstr>,
   shared: ReadonlySet<number>,
+  { target, firstOperand }: CallOperands,
 ): ReadonlyMap<number, readonly (number | undefined)[]> {
   const passed = new Map<number, (number | undefined)[]>();
   if (shared.size === 0) return passed;
-  const firstOperand = firstOperandReader(mod);
   for (const fn of mod.functions) {
     const calls: { readonly site: Site; readonly callee: number }[] = [];
-    const { origin } = localOrigins(fn.body, (op, ops, i) => {
-      const callee = op.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
+    const { origin } = localOrigins(fn, (ops, i, op) => {
+      const callee = target(op);
       if (callee !== undefined && shared.has(callee)) calls.push({ site: [ops, i], callee });
     });
     for (const {

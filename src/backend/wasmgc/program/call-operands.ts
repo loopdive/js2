@@ -1,58 +1,86 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9025) Where the first operand of a call is computed, for the passes that predict what a call receives. */
+/** What the calls of a module take, for the passes that predict or follow what a call receives. */
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { FuncTypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 
-/** Answers, for the call at `ops[at]`, the place of the instruction that leaves its first operand on the stack. */
-export function firstOperandReader(mod: PhysicalModuleStorage<NeutralInstr>) {
+const MAX_DISTANCE = 96;
+
+export type CallOperands = ReturnType<typeof callOperands>;
+
+export function callOperands(mod: PhysicalModuleStorage<NeutralInstr>) {
   const types = indexPhysicalTypes(mod.types).entries;
-  /** What a call of `funcIdx` takes, if it answers one value or none. */
-  const signature = (call: Extract<NeutralInstr, { op: "call" }>) => {
-    const callee = mod.functions[physicalFunctionIndex(mod, call.funcIdx)];
-    const type = callee && types[callee.typeIdx]?.definition;
+  const target = (op: NeutralInstr | undefined): number | undefined =>
+    op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
+  const signature = (index: number | undefined): FuncTypeDef | undefined => {
+    const fn = index === undefined ? undefined : mod.functions[index];
+    const type = fn && types[fn.typeIdx]?.definition;
     return type?.kind === "func" ? type : undefined;
   };
-  /** How many operands an instruction that leaves one value takes, `undefined` for any other instruction. */
-  const operandCount = (op: NeutralInstr): number | undefined => {
-    switch (op.op) {
-      case "local.get":
-      case "global.get":
-      case "i32.const":
-      case "f64.const":
-      case "object.null":
-        return 0;
-      case "local.tee":
-      case "object.as":
-      case "f64.neg":
-      case "f64.convert_i32_s":
-      case "f64.convert_i32_u":
-        return 1;
-      case "f64.add":
-      case "f64.sub":
-      case "f64.mul":
-      case "f64.div":
-        return 2;
-      case "call": {
-        const type = signature(op);
-        return type?.results.length === 1 ? type.params.length : undefined;
+
+  /**
+   * The place of the instruction that leaves the operand `fromEnd` (1 for the last) of the instruction at `ops[at]`.
+   * It walks backward over single-result expressions only, and an unsupported producer has no answer. Nothing is
+   * evaluated here or moved across a call or branch.
+   */
+  function operand(ops: readonly NeutralInstr[], at: number, fromEnd: number): number | undefined {
+    let remaining = fromEnd;
+    for (let i = at - 1; i >= 0 && i >= at - MAX_DISTANCE; i--) {
+      const op = ops[i]!;
+      if (remaining === 1) return i;
+      switch (op.op) {
+        case "local.get":
+        case "global.get":
+        case "i32.const":
+        case "f64.const":
+        case "i64.const":
+        case "object.null":
+          remaining--;
+          break;
+        case "record.get":
+        case "local.tee":
+        case "object.as":
+        case "object.is":
+        case "object.is_null":
+        case "object.non_null":
+        case "i32.eqz":
+        case "f64.neg":
+        case "f64.convert_i32_s":
+        case "f64.convert_i32_u":
+          break;
+        case "sequence.get":
+        case "i32.and":
+        case "i32.ne":
+        case "i32.eq":
+        case "i32.add":
+        case "f64.add":
+        case "f64.sub":
+        case "f64.mul":
+        case "f64.div":
+          remaining++;
+          break;
+        case "if":
+          if (op.blockType.kind !== "val") return;
+          break;
+        case "block":
+          if (op.blockType.kind !== "val") return;
+          remaining--;
+          break;
+        case "call": {
+          const called = signature(target(op));
+          if (called?.results.length !== 1) return;
+          remaining += called.params.length - 1;
+          break;
+        }
+        default:
+          return;
       }
-      default:
-        return undefined;
     }
-  };
-  return (ops: readonly NeutralInstr[], at: number): number | undefined => {
-    const call = ops[at];
-    const count = call?.op === "call" ? signature(call)?.params.length : undefined;
-    if (!count) return undefined;
-    let next = at;
-    for (let pending = count - 1; pending > 0; ) {
-      const op = ops[--next];
-      const operands = op && operandCount(op);
-      if (operands === undefined) return undefined;
-      pending += operands - 1;
-    }
-    return next > 0 ? next - 1 : undefined;
-  };
+  }
+  /** The place of the first operand of the call at `ops[at]`, which takes at least one. */
+  const firstOperand = (ops: readonly NeutralInstr[], at: number): number | undefined =>
+    operand(ops, at, signature(target(ops[at]))!.params.length);
+  return { types, target, signature, operand, firstOperand };
 }

@@ -56,11 +56,26 @@ export const primitiveBase = (b: PrimitiveBases, kind: CarrierKind): string | un
   heldPrototype(b, kind) ?? (b.root ? OBJECT_PROTOTYPE_ID : undefined);
 
 /**
- * (#9025) The object the one [[Get]] of a read off any kind starts on for a primitive of `kind`. Where the program can
- * obtain no prototype of the primitive, nothing of its own is on the root, so a key the built-ins lack misses there too.
+ * (#9025) Whether the one [[Get]] of a read off any kind, from {@link sharedReadBase}, answers `name` off a primitive of
+ * `kind`: not where {@link primitiveRead} answers a method of a prototype that the program does not hold.
  */
-export const sharedReadBase = (b: PrimitiveBases, kind: CarrierKind): string =>
-  primitiveBase(b, kind) ?? OBJECT_PROTOTYPE_ID;
+export const sharesRead = (b: PrimitiveBases, kind: CarrierKind, name: string): boolean =>
+  !readsWithoutPrototype(b, kind, name) &&
+  (primitiveBase(b, kind) !== undefined || nativeObjectPrototypeMethod(name) === undefined);
+
+/**
+ * (#9025) The object the one [[Get]] of a read off any kind starts on for a primitive of `kind`. Where the program can
+ * obtain no prototype of the primitive, no key that {@link sharesRead} admits is on its chain, so the read must miss:
+ * naming the root here would bring its family into a realm that the rest of the legalization took to hold none.
+ */
+export function sharedReadBase(
+  b: PrimitiveBases & Pick<MemberAccessBuilders, "realmIntrinsic">,
+  kind: CarrierKind,
+  r: IrValueId,
+): IrInstr[] {
+  const held = primitiveBase(b, kind);
+  return held === undefined ? [realmCall("js.object.create-null", [], r)] : b.realmIntrinsic(held, r);
+}
 
 /** A [[Get]] of `key` with `recv`, a value of `kind`, as the receiver. */
 interface PropertyGet {

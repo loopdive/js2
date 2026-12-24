@@ -21,7 +21,10 @@ import {
 } from "../program/dynamic-value-kinds.js";
 import { CARRIER, carried } from "../program/dynamic-value-types.js";
 
-/** One cold base selector for sites whose complete admitted kind set uses the same [[Get]]. */
+/**
+ * One cold base selector for the sites whose kinds all use the same [[Get]]. It has an arm for every admitted kind; a
+ * site calls it only where none of its own kinds needs another read (`constantRead`), so the other arms never run.
+ */
 export function buildSharedPropertyReadBase(
   identity: IrFunctionIdentity,
   allocations: AllocSiteRegistry,
@@ -39,8 +42,9 @@ export function buildSharedPropertyReadBase(
     ...chainBuilders(fn, allocations, known, admitted, () => undefined),
     carrier: CARRIER,
     sharedPropertyErrors: program.sharedToPrimitive === true,
+    root: holdsFamily(program, "object"),
+    objects: program.objects,
   };
-  const prototypes = { root: holdsFamily(program, "object"), objects: program.objects };
   const result = b.fresh();
   const site = carried(receiver, result);
   const arm = (kind: CarrierKind, value: IrValueId): IrInstr[] => {
@@ -50,7 +54,7 @@ export function buildSharedPropertyReadBase(
         ...throwPropertyError(b, site, { access: "read", kind, name: key }),
         b.intrinsic(site, "js.value.undefined", [], value),
       ];
-    return b.realmIntrinsic(sharedReadBase(prototypes, kind), value);
+    return sharedReadBase(b, kind, value);
   };
   // Functions and objects have the same base. The last, object arm already covers both.
   const kinds = admitted.filter((kind) => kind !== "function");

@@ -82,10 +82,11 @@ import {
   heldPrototype,
   objectRead,
   readOwnBeforeInherited,
-  readsWithoutPrototype,
   primitiveBase,
   primitiveRead,
+  readsWithoutPrototype,
   sharedReadBase,
+  sharesRead,
   type Abort,
 } from "./dynamic-member-reads.js";
 
@@ -486,7 +487,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       (kind) =>
         !access.missing(kind) &&
         !isStringOwnKey(kind, name) &&
-        (MEMBER_ACCESS_ARM[kind] !== "primitive" || !readsWithoutPrototype(b, kind, name)),
+        (MEMBER_ACCESS_ARM[kind] !== "primitive" || sharesRead(b, kind, name)),
     )
   ) {
     const get = (base: IrValueId) => realmCall("js.object.get", [base, instr.key, instr.recv], result);
@@ -497,7 +498,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       ...access,
       object: sameReceiver,
       function: sameReceiver,
-      primitive: (kind, r) => b.realmIntrinsic(sharedReadBase(b, kind), r),
+      primitive: (kind, r) => sharedReadBase(b, kind, r),
     };
     const target = b.propertyReadBase?.();
     const cold = (r: IrValueId) =>

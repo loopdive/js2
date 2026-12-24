@@ -83,6 +83,23 @@ put(getX(make(5, 6))); put(Object.keys(make(5, 6)).length);`,
   ],
 ];
 
+// The program can obtain no built-in prototype, so its realm holds none, whatever a read of a primitive starts on.
+const CONVERSIONS = `"use strict";
+var out = "";
+class Plain { constructor(x) { this.x = x; } }
+class Valued { constructor(x) { this.x = x; } valueOf() { return this.x; } }
+class Named { constructor(x) { this.x = x; } toString() { return "named" + this.x; } }
+function getX(o) { return o.x; }
+var values = [new Plain(1), new Valued(2), new Named(3), { x: 4 }, {}, "text", 5, true];
+for (var i = 0; i < values.length; i++) {
+  var v = values[i], keyed = {};
+  keyed[v] = getX(v);
+  for (var k in keyed) out += k + "=" + keyed[k] + ";";
+  out += v; out += [v + 1, v * 2, v < 3, v == 2, \`\${v}\`, getX(v)] + ";";
+}
+try { out += { x: 1, toString: 1, valueOf: 1 }; } catch (e) { out += e instanceof TypeError; }
+try { out += { x: 1, toString: 1 }; } catch (e) { out += e instanceof TypeError; }`;
+
 const compileWat = async (source: string): Promise<string> => {
   const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
@@ -95,6 +112,12 @@ describe("#9025 instances of classes", () => {
     async (_, source) => {
       await agreesWithNode(CLASSES + source, true, runnerOptions(), freshRealmOut);
     },
+    SLOW,
+  );
+
+  it(
+    "objects and instances become strings, numbers and keys in a program that reads names off primitives",
+    () => agreesWithNode(CONVERSIONS, true, runnerOptions(), freshRealmOut),
     SLOW,
   );
 

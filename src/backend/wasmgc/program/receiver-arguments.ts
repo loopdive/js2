@@ -11,8 +11,8 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import type { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { callOperands, type CallOperands } from "./call-operands.js";
 
 export interface ReceiverArgumentLayout {
   readonly receiverType: number;
@@ -21,8 +21,7 @@ export interface ReceiverArgumentLayout {
   readonly receiver: number;
   readonly propMap: number;
 }
-type Signature = (index: number) => FuncTypeDef | undefined;
-type Target = (o: NeutralInstr | undefined) => number | undefined;
+type Target = CallOperands["target"];
 type Block = Extract<NeutralInstr, { op: "block" }>;
 const local = (o: NeutralInstr | undefined, i: number) => o?.op === "local.get" && o.index === i;
 const layoutType = (type: ValType | undefined, d: ReceiverArgumentLayout) =>
@@ -109,63 +108,6 @@ export function guardedBridge(block: Block, types: ReturnType<typeof indexPhysic
   return field?.mutable === false && field.type.kind === "i32";
 }
 
-// Walk backward over single-result expressions only. An unsupported producer
-// loses the edge. Nothing is evaluated here or moved across a call or branch.
-function operand(
-  ops: NeutralInstr[],
-  at: number,
-  remaining: number,
-  signature: Signature,
-  target: (o: NeutralInstr) => number | undefined,
-) {
-  for (let i = at - 1; i >= 0 && i >= at - 96; i--) {
-    const op = ops[i]!;
-    if (remaining === 1) return op.op === "local.get" ? op.index : undefined;
-    switch (op.op) {
-      case "local.get":
-      case "global.get":
-      case "i32.const":
-      case "f64.const":
-      case "i64.const":
-      case "object.null":
-        remaining--;
-        break;
-      case "record.get":
-      case "local.tee":
-      case "object.as":
-      case "object.is":
-      case "object.is_null":
-      case "object.non_null":
-      case "i32.eqz":
-      case "f64.convert_i32_s":
-        break;
-      case "sequence.get":
-      case "i32.and":
-      case "i32.ne":
-      case "i32.eq":
-      case "i32.add":
-        remaining++;
-        break;
-      case "if":
-        if (op.blockType.kind !== "val") return;
-        break;
-      case "block":
-        if (op.blockType.kind !== "val") return;
-        remaining--;
-        break;
-      case "call": {
-        const id = target(op);
-        const sig = id === undefined ? undefined : signature(id);
-        if (sig?.results.length !== 1) return;
-        remaining += sig.params.length - 1;
-        break;
-      }
-      default:
-        return;
-    }
-  }
-}
-
 // A physical instruction list can have several parents. Rewrite each list
 // once per function, including exception handlers, without recursive descent.
 function rewriteBody(
@@ -210,10 +152,8 @@ function remap(ops: NeutralInstr[], map: (i: number) => number): NeutralInstr[] 
 
 function findBridges(
   functions: WasmFunction<NeutralInstr>[],
-  types: ReturnType<typeof indexPhysicalTypes>["entries"],
   views: ReadonlyMap<number, View>,
-  signature: Signature,
-  target: Target,
+  { types, target, signature, operand }: CallOperands,
 ) {
   const bridges = new Map<number, { entry: number; call: number; block: Block; sig: FuncTypeDef }>();
   // The receiver used by the direct target must be parameter zero of the
@@ -240,7 +180,8 @@ function findBridges(
       const entry = target(op);
       if (entry === undefined) continue;
       const view = views.get(entry);
-      if (!view || operand(block.body, call, view.sig.params.length - view.argument, signature, target) !== 0) continue;
+      const passed = view && operand(block.body, call, view.sig.params.length - view.argument);
+      if (passed === undefined || !local(block.body[passed], 0)) continue;
       bridges.set(i, { entry, call, block, sig });
       break;
     }
@@ -255,7 +196,8 @@ export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, 
   const functions = mod.functions;
   const normalizer = functions[d.receiver]?.body;
   if (mod.imports.length || normalizer?.length !== 1 || !local(normalizer[0], 0)) return;
-  const types = indexPhysicalTypes(mod.types).entries;
+  const calls = callOperands(mod);
+  const { types, target, signature, operand } = calls;
   const receiver = types[d.receiverType]?.definition;
   const slot = receiver?.kind === "struct" ? receiver.fields[d.field] : undefined;
   const misses = mod.globals[d.misses];
@@ -267,12 +209,6 @@ export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, 
     misses.type.typeIdx !== d.propMap
   )
     return;
-  const target: Target = (o) => (o?.op === "call" ? physicalFunctionIndex(mod, o.funcIdx) : undefined);
-  const signature: Signature = (i) => {
-    const fn = functions[i];
-    const t = fn && types[fn.typeIdx]?.definition;
-    return t?.kind === "func" ? t : undefined;
-  };
   const norm = signature(d.receiver);
   if (
     norm?.params.length !== 1 ||
@@ -288,7 +224,7 @@ export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, 
     const v = receiverView(fn, sig, d, target);
     if (v) views.set(i, v);
   }
-  const bridges = findBridges(functions, types, views, signature, target);
+  const bridges = findBridges(functions, views, calls);
   if (!bridges.size) return;
   let next = types.length;
   const entries = new Map<number, number>(),
@@ -307,9 +243,8 @@ export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, 
     const body = rewriteBody(v.rest, (op, ops, k, out) => {
       const id = target(op),
         bridge = id === undefined ? undefined : bridges.get(id);
-      if (id === undefined || !bridge || operand(ops, k, bridge.sig.params.length, signature, target) !== v.owner) {
-        return false;
-      }
+      const passed = bridge && operand(ops, k, bridge.sig.params.length);
+      if (id === undefined || !bridge || passed === undefined || !local(ops[passed], v.owner)) return false;
       let wrapper = wrappers.get(id);
       if (wrapper === undefined) {
         let entry = entries.get(bridge.entry);

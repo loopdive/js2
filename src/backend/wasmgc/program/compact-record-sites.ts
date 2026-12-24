@@ -3,7 +3,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { firstOperandReader } from "./call-operands.js";
+import { callOperands } from "./call-operands.js";
 import { RECORD_WIDTH } from "./compact-record-storage.js";
 import { bindsReceiver, savedReceiver } from "./receiver-helper-sites.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
@@ -28,8 +28,8 @@ function smallConstructor(
   index: number,
   everywhere: boolean,
 ) {
-  // A constructor used as a value can have a forwarding entry before its receiver prologue, and the entry of a class
-  // first refuses a call without `new`.
+  // A constructor used as a value can have a forwarding entry before its receiver prologue. That of a class first tests
+  // for `new`, with calls of its own, and refuses in the only `if` before it forwards.
   let fn = mod.functions[index]!;
   if (!bindsReceiver(mod, slots, fn.body[1])) {
     const entry = fn.body.slice(fn.body.findIndex((op) => op.op === "if") + 1);
@@ -41,7 +41,7 @@ function smallConstructor(
   const receiver = savedReceiver(mod, slots, fn);
   if (receiver === undefined) return;
   const keys: NeutralInstr[] = [];
-  const { definition } = localOrigins(fn.body, (op, ops, i) => {
+  const { definition } = localOrigins(fn, (ops, i, op) => {
     if (target(mod, op) !== source.set) return;
     const base = ops[i - 4],
       owner = ops[i - 1];
@@ -58,14 +58,14 @@ function smallConstructor(
   if (distinct.size >= (everywhere ? 0 : MIN_FIELDS) && distinct.size <= RECORD_WIDTH) return [...distinct];
 }
 
-/** An allocation and the global of each constructor that reaches it, `undefined` for one no global names. */
+/** An allocation and the global of each constructor that a call names for it, `undefined` for one no global names. */
 interface Allocation {
   readonly site: Site;
   bindings: readonly (number | undefined)[];
 }
 
 /**
- * Whether at least half of the `new` sites name a constructor whose code is known. A record costs every access of an
+ * Whether at least half of the `new` sites and of the calls of shared construct functions name a constructor whose code is known. A record costs every access of an
  * ordinary object a test, and its fields are predicted from the known constructors. Octane's raytrace makes nearly all
  * its objects through one forwarding function (`Class.create()`), and records for all of them made it a quarter slower.
  * Below the half, only the large strict constructors allocate records: records for the few known sloppy ones still cost
@@ -91,17 +91,17 @@ export function specializeRecordAllocations(
   creator: WasmFunction<NeutralInstr>,
   children: Children,
 ) {
-  const firstOperand = firstOperandReader(mod);
+  const calls = callOperands(mod);
   const readers = new Set<number>();
   const constructors = new Map<number, number | null>();
   const candidates = new Map<number, Allocation[]>();
-  /** The allocations of a function that takes its constructor as the first parameter, by function. */
-  const shared = new Map<number, Allocation>();
+  /** The allocations of a function that takes their constructor as its first parameter, by function. */
+  const shared = new Map<number, Allocation[]>();
   for (const [index, fn] of mod.functions.entries()) {
     const writes: Site[] = [],
       initializations: Site[] = [],
       allocations: Site[] = [];
-    const { definition, origin } = localOrigins(fn.body, (op, ops, i) => {
+    const { definition, origin } = localOrigins(fn, (ops, i, op) => {
       if (op.op === "global.set") writes.push([ops, i]);
       const callee = target(mod, op);
       if (callee !== undefined && source.initFunctions.includes(callee)) initializations.push([ops, i]);
@@ -111,7 +111,7 @@ export function specializeRecordAllocations(
         if (previous?.op === "call" && previous.funcIdx === fused) readers.add(index);
       }
     });
-    const initialized = new Set(initializations.map(([ops, i]) => origin(ops, firstOperand(ops, i))));
+    const initialized = new Set(initializations.map(([ops, i]) => origin(ops, calls.firstOperand(ops, i))));
     for (const [ops, i] of writes) {
       const write = ops[i]!;
       if (write.op !== "global.set") continue;
@@ -143,7 +143,8 @@ export function specializeRecordAllocations(
         base.index !== owner.index
       )
         continue;
-      const callee = resolve(definition(base));
+      const named = definition(base),
+        callee = resolve(named);
       if (callee?.op !== "global.get" && !slots.recordsOnly) continue;
       const sites = candidates.get(index) ?? [];
       const allocation: Allocation = {
@@ -152,11 +153,11 @@ export function specializeRecordAllocations(
       };
       sites.push(allocation);
       candidates.set(index, sites);
-      if (callee === undefined && base.index === 0) shared.set(index, allocation);
+      if (named === undefined && base.index === 0) shared.set(index, [...(shared.get(index) ?? []), allocation]);
     }
   }
-  for (const [index, bindings] of constructorsPassedTo(mod, new Set(shared.keys()))) {
-    shared.get(index)!.bindings = bindings;
+  for (const [index, bindings] of constructorsPassedTo(mod, new Set(shared.keys()), calls)) {
+    for (const allocation of shared.get(index)!) allocation.bindings = bindings;
   }
   const entryOf = (binding: number | undefined) => (binding === undefined ? undefined : constructors.get(binding));
   const everywhere = slots.recordsOnly === true && mostlyKnown([...candidates.values()].flat(), entryOf);
