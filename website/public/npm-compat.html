@@ -71,6 +71,30 @@
         font-weight: 600;
         letter-spacing: -0.02em;
       }
+      .package-sets {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 24px;
+        padding-top: 14px;
+        font-size: 13px;
+      }
+      .package-sets a {
+        color: var(--accent);
+      }
+      .package-set {
+        padding-top: 32px;
+        scroll-margin-top: 64px;
+      }
+      .package-set h2 {
+        font-size: 18px;
+        letter-spacing: -0.02em;
+      }
+      .package-set > p {
+        max-width: 80ch;
+        margin-top: 6px;
+        color: var(--fg-soft);
+        font-size: 13px;
+      }
       header h1 img {
         width: 76px;
         height: auto;
@@ -133,10 +157,30 @@
       </div>
     </header>
 
-    <npm-compat-chart
-      src="./benchmarks/results/npm-compat.json"
-      history-src="./benchmarks/results/npm-compat-history.json"
-    ></npm-compat-chart>
+    <nav class="package-sets" aria-label="Tested packages">
+      <a href="#own-tests">Tested with their own test suites</a>
+      <a href="#sample-calls">Tested with sample calls</a>
+    </nav>
+
+    <section class="package-set" id="own-tests">
+      <h2>Tested with their own test suites</h2>
+      <p>
+        Well-known packages, measured in depth: their own tests where they publish them, and their speed against Node.
+      </p>
+      <npm-compat-chart
+        src="./benchmarks/results/npm-compat.json"
+        history-src="./benchmarks/results/npm-compat-history.json"
+      ></npm-compat-chart>
+    </section>
+
+    <section class="package-set" id="sample-calls">
+      <h2>Tested with sample calls</h2>
+      <p>
+        More popular packages, with one to seven typical calls each. Every result is compared with the same package in
+        Node. This is a quick check: a package can match on every call and still fail some of its own tests.
+      </p>
+      <npm-sample-calls src="./benchmarks/results/npm-sample-calls.json"></npm-sample-calls>
+    </section>
 
     <footer>
       <div>
@@ -182,5 +226,6 @@
 
     <script type="module" src="./components/site-nav.js"></script>
     <script type="module" src="./components/npm-compat-chart.js"></script>
+    <script type="module" src="./components/npm-sample-calls.js"></script>
   </body>
 </html>
