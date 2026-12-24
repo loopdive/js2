@@ -33,7 +33,6 @@ import { inheritedPair, preservesPair, readInheritedPair } from "./inherited-lay
 import { type HelperLookup, helperLayout } from "./receiver-helper-lookup.js";
 import {
   type HelperSites,
-  inspectReceiverSites,
   nativeCursorReceiver,
   receiverHelperSites,
   receiverPrologue,

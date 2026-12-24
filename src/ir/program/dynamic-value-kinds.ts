@@ -24,7 +24,6 @@ import {
   ITERATOR_OBJECT_FAMILIES,
   REALM_OBJECT_ROWS,
   isFamilyPrimitive,
-  type FamilyPrimitive,
   type HeritageConstructor,
   type RealmFamily,
 } from "./builtin-prototype-keys.js";

@@ -8,11 +8,8 @@ import {
   localSlotTable,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { proveHashedOwnAbsence } from "../../../runtime/wasmgc/values/hashed-own-absence.js";
-import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
-import {
-  maskOwnDataEntryFlags,
-  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
-} from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";

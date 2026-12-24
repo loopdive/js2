@@ -111,7 +111,6 @@ import {
   conversionMethods,
   functionMethodTest,
   identityRung,
-  identityTest,
   localeStringRungs,
   numberMethodRung,
   type Algorithm,
@@ -135,7 +134,7 @@ import {
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
 import { isArray } from "./dynamic-array-species.js";
-import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
   holdsFamily,

@@ -13,7 +13,7 @@ import {
   nullableRef,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
-import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { literalPropertyKey } from "./literal-property-key.js";

@@ -8,7 +8,7 @@ import {
   NATIVE_OBJECT_INITIAL_CAPACITY,
 } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
-import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";

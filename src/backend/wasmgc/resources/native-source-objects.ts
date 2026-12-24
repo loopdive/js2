@@ -348,6 +348,11 @@ interface OwnHelper {
   readonly servedAs?: OrdinaryObjectRuntimeFeature;
 }
 export type NativeSourceObjectOwnHelper = OwnHelper;
+/** An operation that is a row of its own where the program calls it, and a helper of the adapters that call it. */
+export interface NativeSourceObjectOperation {
+  readonly signature: Signature;
+  readonly body: (dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) => NeutralFunction;
+}
 /** (#7354 O1) The operands of the `Object` statics' bodies: the kernel's roles and the realm's layouts. */
 function objectStaticOperands(
   dependencies: NativeSourceObjectDependencies,
@@ -582,13 +587,20 @@ const uriRow = (build: typeof buildUriEncodeDefinition, component: boolean): Row
   },
 });
 /** String.prototype.indexOf's adapter, which String split calls too. */
-const STRING_INDEX_OF = {
+const STRING_INDEX_OF: NativeSourceObjectOperation = {
   signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
   body: ({ kernel, flatten }, tx) => {
     const layout = stringLayout(tx, kernel);
     return buildStringIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
   },
-} as const satisfies Pick<OwnHelper, "signature" | "body">;
+};
+const STRING_SUBSTRING: NativeSourceObjectOperation = {
+  signature: { params: [EXTERNREF, I32, I32], results: [EXTERNREF] },
+  body: ({ kernel, flatten }, tx) => {
+    const layout = stringLayout(tx, kernel);
+    return buildStringSubstringDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
+  },
+};
 /** (#7932) Only a realm that holds the buffer family serves its contracts. */
 const BUFFER_ROWS = Object.fromEntries(
   BUFFER_FAMILY_CONTRACTS.map((name) => [name, { binds: ({ buffers }) => buffers!.contracts[name]! } satisfies Row]),
@@ -832,13 +844,7 @@ const ROWS = {
       return buildStringLastIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
     },
   },
-  "js.object.string-substring": {
-    signature: { params: [EXTERNREF, I32, I32], results: [EXTERNREF] },
-    body: ({ kernel, flatten }, tx) => {
-      const layout = stringLayout(tx, kernel);
-      return buildStringSubstringDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
-    },
-  },
+  "js.object.string-substring": STRING_SUBSTRING,
   "js.object.string-starts-with": stringAffixRow("start"),
   "js.object.string-ends-with": stringAffixRow("end"),
   "js.object.string-repeat": {
@@ -1103,7 +1109,7 @@ const ROWS = {
     body: ({ kernel }, tx) => buildSourceObjectGetPrototypeOfDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   ...ARRAY_ACCESS_ROWS,
-  ...guardedDataRows(literalKey),
+  ...guardedDataRows(literalKey, STRING_SUBSTRING),
   "js.object.key-path-unresolved": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32], results: [I32] },
     body: ({ kernel }, tx) => buildSourceKeyPathUnresolved(nativeBuiltinFunctionOperands(tx, kernel)),
@@ -1352,16 +1358,7 @@ export function reserveNativeSourceObjectResources(
   features: readonly OrdinaryObjectRuntimeFeature[],
   dependencies: NativeSourceObjectDependencies,
 ): NativeSourceObjectReservations {
-  const planned = new Set(features);
-  if (planned.has("js.object.try-array-backward-mask-scan")) {
-    // Its reads of the elements' fields are the served probe, which the compact records know how to answer.
-    planned.add("js.object.try-element-field-read");
-  }
-  if (planned.has("js.object.try-cursor-slice-advance")) {
-    planned.add("js.object.try-read-string-prototype-data");
-    planned.add("js.object.string-substring");
-  }
-  const served = [...planned]
+  const served = [...new Set(features)]
     .filter(isServed)
     .sort()
     .map((feature) => {

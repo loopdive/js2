@@ -41,8 +41,8 @@
 //   - in an arm of a recursive function, outside its loops: every copy's values
 //     make the frame larger, and the recursion runs out of stack earlier.
 //
-// With a profile, the calls that run most are copied up to a larger size, also
-// from the last two places (`selectHotCalls`).
+// With a profile, the calls of larger callees that run most are copied too, also
+// from the last two places, within a growth of their own (`selectHotCalls`).
 //
 // ## Algorithm
 //
@@ -65,6 +65,8 @@
 // included) across all inline decisions. The floor lets a trivially-small
 // caller (e.g. a one-instr thunk `return abs(n);`) absorb one or two small
 // callees that would otherwise be blocked by the strict multiplicative bound.
+// The copies a profile selects are bounded by `MAX_PROFILED_CALLER_GROWTH` and,
+// for the program, `MAX_PROFILED_PROGRAM_GROWTH`.
 //
 // ## Post-conditions
 //
@@ -233,7 +235,7 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry, options
   return functions === mod.functions ? mod : { functions };
 }
 
-/** The calls of a profile whose larger callees are worth a copy. The small ones are copied without a profile. */
+/** The calls of a profile whose larger callees are worth a copy. `inlineCall` asks no other budget for them. */
 function selectHotCalls(
   plan: ReturnType<typeof preparedCallPlan>,
   bodyOf: (callee: IrFunction) => InlineBody | undefined,
@@ -241,33 +243,44 @@ function selectHotCalls(
   sharedReadBase: IrUnitId | undefined,
 ): ReadonlySet<IrInstr> {
   const selected = new Set<IrInstr>();
-  const callerCosts = new Map<IrFunction, number>();
+  const callers = new Map<IrFunction, ReturnType<typeof callPlaces> & { growth: number }>();
   let remaining = MAX_PROFILED_PROGRAM_GROWTH;
   for (const { kind, caller, call, target, heat, cost } of plan.candidates) {
     if (kind !== "unit" || heat < MIN_PROFILED_HITS || cost > remaining) continue;
     if (provenanceBearingUnitIds.has(caller.unitId)) continue;
-    const total = (callerCosts.get(caller) ?? 0) + cost;
-    if (total > MAX_PROFILED_CALLER_GROWTH) continue;
+    let places = callers.get(caller);
+    if (!places) callers.set(caller, (places = { ...callPlaces(caller), growth: 0 }));
+    if (places.growth + cost > MAX_PROFILED_CALLER_GROWTH) continue;
     const body = bodyOf(target);
-    if (!body || body.operations <= MAX_CALLEE_INSTRS) continue;
-    if (isStructured(caller) && (target.unitId === sharedReadBase || heat < MIN_STRUCTURED_HITS_PER_COST * cost))
-      continue;
+    if (!body || body.operations <= MAX_CALLEE_INSTRS || !canCopy(target, places.repeated.has(call))) continue;
+    if (places.structured && (target.unitId === sharedReadBase || heat < MIN_STRUCTURED_HITS_PER_COST * cost)) continue;
     selected.add(call);
-    callerCosts.set(caller, total);
+    places.growth += cost;
     remaining -= cost;
   }
   return selected;
 }
 
-/** Whether an instruction of `fn` has buffers of its own: a loop, a branch or a `try`. */
-function isStructured(fn: IrFunction): boolean {
+/** Whether `fn` has a loop, a branch or a `try`, and its calls that can run more than once in one call of it. */
+function callPlaces(fn: IrFunction): { readonly structured: boolean; readonly repeated: ReadonlySet<IrInstr> } {
+  const repeated = new Set<IrInstr>();
   let structured = false;
-  for (const { instrs } of fn.blocks)
-    for (const instr of instrs)
-      forEachNestedBuffer(instr, () => {
+  const visit = (buffer: readonly IrInstr[], repeats: boolean): void => {
+    for (const instr of buffer) {
+      if (repeats && instr.kind === "call") repeated.add(instr);
+      forEachNestedBuffer(instr, (nested) => {
         structured = true;
+        visit(nested, repeats || isLoop(instr));
       });
-  return structured;
+    }
+  };
+  for (const { instrs } of fn.blocks) visit(instrs, false);
+  return { structured, repeated };
+}
+
+/** A slot starts out as zero in every call, but only once in a copy that runs again. */
+function canCopy(callee: IrFunction, repeats: boolean): boolean {
+  return !repeats || !callee.slots?.length;
 }
 
 // ---------------------------------------------------------------------------
@@ -318,8 +331,7 @@ function inlineIntoFunction(
     if (!body || (!sites.isHot(original) && currentSize + body.size > budget)) return undefined;
     // An arity mismatch would be a bug upstream.
     if (call.args.length !== callee.params.length) return undefined;
-    // A slot starts out as zero in every call, but only once in a copy that runs again.
-    if (repeats && callee.slots?.length) return undefined;
+    if (!canCopy(callee, repeats)) return undefined;
     // After every other bailout, so a rejected site leaves the table untouched.
     const slotOffset = appendCalleeSlots(callee, callerSlots);
     if (slotOffset === null) return undefined;

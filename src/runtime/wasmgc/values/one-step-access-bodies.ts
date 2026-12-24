@@ -39,10 +39,10 @@ export const orNull = (body: NeutralInstr[]): NeutralInstr[] => [
 export const ownFieldLocals = (d: ObjectOperands): LocalDef[] => [
   { name: "value", type: { kind: "anyref" } },
   { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
+  { name: "object", type: { kind: "ref_null", typeIdx: d.objectTypeIdx } },
 ];
 export function ownField(d: ObjectOperands, value: number): NeutralInstr[] {
-  const entry = value + 1;
-  const object: NeutralInstr[] = [get(value), { op: "object.as", type: d.objectTypeIdx }];
+  const [entry, object] = [value + 1, value + 2];
   return [
     { op: "global.get", index: d.state },
     i32Const(BUILTIN_REALM_INITIALIZED),
@@ -54,10 +54,14 @@ export function ownField(d: ObjectOperands, value: number): NeutralInstr[] {
     { op: "object.is", type: d.objectTypeIdx },
     { op: "i32.eqz" },
     miss,
-    ...object,
+    get(value),
+    { op: "object.as", type: d.objectTypeIdx },
+    // One saved receiver: where the caller knows its layout, `receiverHelperSites` finds the lookup by it.
+    tee(object),
     { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
     miss,
-    ...object,
+    get(object),
+    { op: "object.non_null" },
     get(1),
     { op: "call", funcIdx: d.findOrdinary },
     tee(entry),

@@ -50,7 +50,6 @@ import {
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
-import { programObjects } from "../objects/source-plain-objects.js";
 import { onlyRegExpPatterns } from "../regexp/regexp-pattern-operands.js";
 import { heldGlobalFunction, realmObjectOf } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
@@ -58,9 +57,7 @@ import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape
 import {
   unboundProgramGlobal,
   type UnboundGlobalName,
-  foldsBuiltinMember,
   mayReadComputedKey,
-  pristineBuiltinGlobal,
   programGlobalNames,
   type GlobalNamesByKey,
   readsGlobalThisObject,

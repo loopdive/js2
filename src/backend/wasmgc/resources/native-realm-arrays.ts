@@ -21,7 +21,7 @@ import {
 } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import { scopeScanGuardParameters } from "../../../shared/contracts/scope-scan-guard.js";
-import type { NativeSourceObjectRow as Row } from "./native-source-objects.js";
+import type { NativeSourceObjectOperation, NativeSourceObjectRow as Row } from "./native-source-objects.js";
 import type {
   FunctionReservation,
   GlobalReservation,
@@ -283,18 +283,18 @@ export function nativeRealmOwnKeyListDefinition(
 }
 
 const I32 = { kind: "i32" } as const;
-type Body = Extract<Row, { body: unknown }>["body"];
 const MISSED: SourceObjectDefinition = { locals: [], body: [{ op: "value.null" }] };
 
-/** An operation on a dense array: a program without arrays has none that it applies to. */
-function arrayOperation(
+/** An operation on a dense array, as a row or a helper: a program without arrays has none that it applies to. */
+const arrayOperation = (
   params: readonly ValType[],
   build: (dense: NativeDenseArrays, operands: () => BuiltinFunctionPrototypeOperands) => SourceObjectDefinition,
-): Row {
-  const body: Body = ({ kernel, arrays }, tx) =>
-    arrays ? build(arrays.dense, () => nativeBuiltinFunctionOperands(tx, kernel)) : MISSED;
-  return { signature: { params, results: [EXTERNREF] }, body };
-}
+): NativeSourceObjectOperation => ({
+  signature: { params, results: [EXTERNREF] },
+  body: ({ kernel, arrays }, tx) =>
+    arrays ? build(arrays.dense, () => nativeBuiltinFunctionOperands(tx, kernel)) : MISSED,
+});
+const ELEMENT_FIELD_READ = arrayOperation([EXTERNREF, EXTERNREF], (_, operands) => buildFieldRead(operands()));
 
 export const ARRAY_ACCESS_ROWS: Record<
   | "js.object.try-array-push-one"
@@ -316,14 +316,7 @@ export const ARRAY_ACCESS_ROWS: Record<
   ),
   "js.object.try-array-backward-mask-scan": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32, EXTERNREF], results: [EXTERNREF] },
-    own: [
-      {
-        name: "backward-scan-field",
-        signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-        servedAs: "js.object.try-element-field-read",
-        body: () => MISSED,
-      },
-    ],
+    own: [{ name: "backward-scan-field", ...ELEMENT_FIELD_READ, servedAs: "js.object.try-element-field-read" }],
     body: ({ kernel, arrays }, tx, _records, [fieldRead]) =>
       arrays && fieldRead !== undefined
         ? buildBackwardArrayScan(nativeBuiltinFunctionOperands(tx, kernel), arrays.dense.types, fieldRead)
@@ -333,9 +326,7 @@ export const ARRAY_ACCESS_ROWS: Record<
     signature: { params: scopeScanGuardParameters<ValType>(EXTERNREF, I32), results: [I32] },
     body: () => ({ locals: [], body: [{ op: "i32.const", value: 0 }] }),
   },
-  "js.object.try-element-field-read": arrayOperation([EXTERNREF, EXTERNREF], (_, operands) =>
-    buildFieldRead(operands()),
-  ),
+  "js.object.try-element-field-read": ELEMENT_FIELD_READ,
 };
 
 /** (#7574, #7710) The row of an own-key list `contract`, a fresh realm array of the object's keys. */

@@ -211,16 +211,18 @@ function appendSites(
 
   // One syntactic assignment is a selection hint, never a proof that a
   // particular runtime object or key reaches a write.
-  const producer = (id: number) => {
-    const seen = new Set<number>();
-    for (let local = id; !seen.has(local); ) {
-      seen.add(local);
-      const op = defs.get(local);
-      if (op?.op === "call") return local;
-      if (op?.op !== "local.get") return;
-      local = op.index;
-    }
+  const producer = (id: number, seen = new Set<number>()): number | undefined => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    const op = defs.get(id);
+    if (op?.op === "local.get") return producer(op.index, seen);
+    return isCallResult(op, seen) ? id : undefined;
   };
+  // Inlining turns a call that chooses between factories into an `if` with a call in each arm.
+  const isCallResult = (op: NeutralInstr | undefined, seen: Set<number>): boolean =>
+    op?.op === "call" ||
+    (op?.op === "local.get" && producer(op.index, seen) !== undefined) ||
+    (op?.op === "if" && isCallResult(op.then.at(-1), seen) && isCallResult(op.else?.at(-1), seen));
   const writes = new Map<number, Site[]>();
   for (const site of possible) {
     const origin = producer(site.base);

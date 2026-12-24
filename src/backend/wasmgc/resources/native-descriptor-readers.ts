@@ -11,7 +11,11 @@ import { nativeBuiltinFunctionOperands, nativeBuiltinFunctionSingletonBinding } 
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
-import type { NativeSourceObjectDependencies, NativeSourceObjectRow } from "./native-source-objects.js";
+import type {
+  NativeSourceObjectDependencies,
+  NativeSourceObjectOperation,
+  NativeSourceObjectRow,
+} from "./native-source-objects.js";
 import { DESCRIPTOR_RECORD_LITERALS } from "../../../runtime/wasmgc/values/descriptor-record-bodies.js";
 import {
   buildDescriptorDefineDefinition,
@@ -75,12 +79,25 @@ export function descriptorReaders(
   };
 }
 
+/** The method the realm's String prototype holds under a name, where a read of it can run no code. */
+const STRING_PROTOTYPE_DATA: NativeSourceObjectOperation = {
+  signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+  body: ({ kernel, flatten }, tx) => {
+    const operands = nativeBuiltinFunctionOperands(tx, kernel);
+    const prototype = operands.objects.find(({ id }) => id === "%String.prototype%");
+    return prototype
+      ? buildStringPrototypeDataRead(operands, flatten.stringPack.layout.anyStrTypeIdx, prototype.global)
+      : { locals: [], body: [{ op: "value.null" }] };
+  },
+};
+
 /** Guarded data-property operations, including the String method probe shared with cursor advancement. */
 export function guardedDataRows(
   literalKey: (
     tx: PhysicalModuleReservations,
     dependencies: NativeSourceObjectDependencies,
   ) => (text: string) => NeutralInstr[],
+  substring: NativeSourceObjectOperation,
 ): Record<
   | "js.object.try-read-string-prototype-data"
   | "js.object.try-cursor-slice-advance"
@@ -92,32 +109,17 @@ export function guardedDataRows(
   NativeSourceObjectRow
 > {
   return {
-    "js.object.try-read-string-prototype-data": {
-      signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-      body: ({ kernel, flatten }, tx) => {
-        const operands = nativeBuiltinFunctionOperands(tx, kernel);
-        const prototype = operands.objects.find(({ id }) => id === "%String.prototype%");
-        return prototype
-          ? buildStringPrototypeDataRead(operands, flatten.stringPack.layout.anyStrTypeIdx, prototype.global)
-          : { locals: [], body: [{ op: "value.null" }] };
-      },
-    },
+    "js.object.try-read-string-prototype-data": STRING_PROTOTYPE_DATA,
     "js.object.try-cursor-slice-advance": {
       signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
       literals: ["slice"],
       own: [
         {
           name: "cursor-primitive-string-method",
-          signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+          ...STRING_PROTOTYPE_DATA,
           servedAs: "js.object.try-read-string-prototype-data",
-          body: () => ({ locals: [], body: [{ op: "value.null" }] }),
         },
-        {
-          name: "cursor-substring",
-          signature: { params: [EXTERNREF, I32, I32], results: [EXTERNREF] },
-          servedAs: "js.object.string-substring",
-          body: () => ({ locals: [], body: [{ op: "value.null" }] }),
-        },
+        { name: "cursor-substring", ...substring, servedAs: "js.object.string-substring" },
       ],
       body: (dependencies, tx, _records, [probe, substring]) => {
         const { kernel, flatten } = dependencies;

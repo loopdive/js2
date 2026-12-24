@@ -65,7 +65,7 @@ function leaf(i: IrInstr): PreparedResult {
   return unknown;
 }
 
-// Slot SSA models both structured backedges and CFG phis. Follow every
+// Slot SSA merges at loop headers and where blocks join. Follow every
 // predecessor, including the default entry; never choose the last write.
 function inputs(def: SlotDef | undefined) {
   if (!def) return;

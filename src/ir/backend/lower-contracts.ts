@@ -18,7 +18,7 @@ import type {
 import type { IrNumberBuffer } from "../core/number-buffers.js";
 import type { IrStringConcatMode, IrStringEncoding } from "../string-runtime.js";
 import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
-import type { FuncTypeDef, Instr, ValType, WasmFunction } from "../types.js";
+import type { FuncTypeDef, ValType, WasmFunction } from "../types.js";
 import type { StringBuilderLowering } from "../../backend/wasmgc/lowering/wasm-string-builder.js";
 import type {
   IrBoxedLowering,

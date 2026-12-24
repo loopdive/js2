@@ -17,7 +17,7 @@ import {
   DISTINCT_RECORD_INITIALIZER,
   type FreshRecordInitializer,
 } from "../../../shared/contracts/ordinary-record-layout.js";
-import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { literalPropertyKey } from "./literal-property-key.js";

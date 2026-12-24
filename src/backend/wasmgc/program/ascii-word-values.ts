@@ -113,8 +113,6 @@ function dispatchValues(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, { flat
   ];
 }
 
-/** Add one enclosing if without redirecting the native helper's prior miss
- * branches. Internal structured branches retain their old depths. */
 /** The exact ordinary receiver and initialized realm prefix used by native
  * scanners. The first 14 instructions touch only these two scratch locals. */
 function scannerOwnerPrefix(ops: NeutralInstr[], slots: NativeReceiverSlots) {
@@ -160,6 +158,8 @@ function scannerOwnerPrefix(ops: NeutralInstr[], slots: NativeReceiverSlots) {
   return { end: 14, raw, receiver, objectCast };
 }
 
+/** Add one enclosing if without redirecting the native helper's prior miss
+ * branches. Internal structured branches retain their old depths. */
 function rebase(buf: NeutralInstr[], nesting = 0): NeutralInstr[] {
   return buf.map((op): NeutralInstr => {
     if ((op.op === "br" || op.op === "br_if") && op.depth >= nesting) return { ...op, depth: op.depth + 1 };

@@ -185,7 +185,6 @@ import {
   isArrayLiteralCall,
   realmConstructorOf,
   sourceRealmSelector,
-  vectorOf,
   globalObjectSelector,
 } from "./dynamic-realm-calls.js";
 import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from "./dynamic-builtin-call.js";
@@ -224,7 +223,6 @@ import {
   knownKinds,
   valueDefinitions,
   type AbortSite,
-  type Arm,
 } from "./dynamic-value-chains.js";
 import {
   NO_OBJECTS,
