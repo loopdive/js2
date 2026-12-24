@@ -22,7 +22,7 @@ import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import { REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorAlways } from "../realm/throw-type-error.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import { emitRequestedModuleType } from "./import-attributes.js";
+import { emitRequestedModuleType, isText } from "./import-attributes.js";
 
 /** The property of a failed module's state that holds its error. */
 const ERROR = "error";
@@ -122,10 +122,14 @@ function loadModule(
   requestedType: IrValueId,
   modules: readonly ImportedModule[],
 ): IrValueId {
-  const is = (value: IrValueId, text: string) => builder.emitStringEq(value, builder.emitStringConst(text), false);
   for (const { specifiers, type = "", evaluates, namespace } of modules)
     for (const text of specifiers) {
-      const cond = builder.emitBinary("i32.and", is(specifier, text), is(requestedType, type), irBool());
+      const cond = builder.emitBinary(
+        "i32.and",
+        isText(builder, specifier, text),
+        isText(builder, requestedType, type),
+        irBool(),
+      );
       const then = builder.collectBodyInstrs(() => {
         for (const module of evaluates) builder.emitCall(irRuntimeFuncRef(evaluateModuleHelper(module)), [], null);
         builder.emitEarlyReturn(builder.emitGlobalGet(namespace.globalRef, namespace.type));

@@ -19,10 +19,15 @@ export function requestedType({ parent }: ts.Node): RequestedType {
   return attributes ? typeOfAttributes(attributes) : "other";
 }
 
-/** The name the module `specifier` requests is resolved by. */
-export function requestedModuleName(specifier: ts.StringLiteralLike): string {
+/**
+ * The names the module `specifier` requests is looked up by: as its attributes ask, else the file under any type.
+ * TypeScript resolves a specifier once per source, so what it finds says which file; `programModuleOf` picks the type.
+ */
+export function requestedModuleNames(specifier: ts.StringLiteralLike): readonly string[] {
   const type = requestedType(specifier);
-  return type === "javascript" || type === "other" ? specifier.text : typedModuleName(specifier.text, type);
+  const typed = MODULE_TYPES.map((other) => typedModuleName(specifier.text, other));
+  const names = [specifier.text, ...typed];
+  return type === "javascript" || type === "other" ? names : [typedModuleName(specifier.text, type), ...names];
 }
 
 type Attribute = readonly [name: ts.Identifier | ts.StringLiteral, value: ts.Expression];

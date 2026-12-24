@@ -18,7 +18,6 @@ const DYNAMIC = irDynamic();
 export function emitRequestedModuleType(builder: IrFunctionBuilder, options: IrValueId): IrValueId {
   const get = (object: IrValueId, name: string): IrValueId =>
     builder.emitDynMemberGet(object, builder.emitBox(builder.emitStringConst(name), irDynamic(JS_TAG_IDS.String)));
-  const is = (value: IrValueId, text: string) => builder.emitStringEq(value, builder.emitStringConst(text), false);
   const refuseUnless = (supported: IrValueId): void =>
     emitThrowTypeErrorIf(builder, not(builder, supported), "Import attribute is not supported", REALM_TYPE_ERROR);
   const requested = builder.declareSlot("__module_type", { kind: "externref" });
@@ -31,8 +30,8 @@ export function emitRequestedModuleType(builder: IrFunctionBuilder, options: IrV
         const first = get(entries, "0");
         const type = get(first, "1");
         refuseUnless(not(builder, builder.emitDynTruthy(get(entries, "1"))));
-        refuseUnless(is(builder.emitDynToString(get(first, "0")), "type"));
-        refuseUnless(is(builder.emitDynTypeof(type), "string"));
+        refuseUnless(isText(builder, builder.emitDynToString(get(first, "0")), "type"));
+        refuseUnless(isText(builder, builder.emitDynTypeof(type), "string"));
         refuseUnless(builder.emitDynTruthy(type));
         builder.emitSlotWrite(requested, type);
       });
@@ -44,6 +43,10 @@ export function emitRequestedModuleType(builder: IrFunctionBuilder, options: IrV
 
 const not = (builder: IrFunctionBuilder, condition: IrValueId): IrValueId =>
   builder.emitUnary("i32.eqz", condition, irVal({ kind: "i32" }));
+
+/** Whether the string `value` is `text`. */
+export const isText = (builder: IrFunctionBuilder, value: IrValueId, text: string): IrValueId =>
+  builder.emitStringEq(value, builder.emitStringConst(text), false);
 
 /** `then` where `value` is an object, nothing where it is `undefined`, else a TypeError with `message`. */
 function ifObject(builder: IrFunctionBuilder, value: IrValueId, message: string, then: () => void): void {

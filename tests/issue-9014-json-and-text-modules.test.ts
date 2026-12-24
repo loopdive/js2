@@ -1,8 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9014) JSON and text modules on the strict Prepared entry; Node answers for JSON, and has no text modules.
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { discoverFixtureGraph } from "../scripts/test262-fixture-graph.mjs";
+import { compileProject } from "../src/index.js";
 import { typedModuleName, typedModuleSource } from "../src/shared/contracts/typed-module.js";
 import {
   modulesAgreeWithNode,
@@ -30,10 +34,12 @@ var out = JSON.stringify(data) + Object.is(data.b[1], -0) + Object.keys(data) + 
     null: " null\n",
     array: "[[], {}, [1]]",
     false: "false",
+    "number beyond the range of a double": "[1e999, -1e999, 5e-324]",
+    "value after a byte order mark": "\ufeff[1]",
   }))
     it(`holds a ${kind}`, () =>
       modulesAgreeWithNode({
-        "entry.mjs": `import v from "./v.json" with { type: "json" }; var out = typeof v + JSON.stringify(v);`,
+        "entry.mjs": `import v from "./v.json" with { type: "json" }; var out = typeof v + JSON.stringify(v) + String(v);`,
         "v.json": text,
       }));
 
@@ -100,6 +106,54 @@ import("./data.json", { with: { type: "json", kind: "json" } }).catch((e) => con
     }));
 });
 
+describe("#9014 one file under several types", () => {
+  const files = { "c.mjs": "export const n = 1;", "d.json": `{ "n": 7 }` };
+  const show = `const show = (p) => p.then((m) => console.log(m.n ?? m.default.n), (e) => console.log(e.constructor.name));`;
+  const typed = `{ with: { type: "json" } }`;
+
+  for (const [name, calls] of Object.entries({
+    "without, then with a type": [`import("./c.mjs")`, `import("./c.mjs", ${typed})`],
+    "with, then without a type": [`import("./c.mjs", ${typed})`, `import("./c.mjs")`],
+    "options only the run time knows": [`import("./c.mjs", none)`, `import("./c.mjs", ${typed})`],
+    "JSON with, then without its type": [`import("./d.json", ${typed})`, `import("./d.json")`],
+    "a specifier that is not canonical": [`import("././d.json", asJson)`, `import("./x/../d.json", ${typed})`],
+  }))
+    it(name, () =>
+      scriptPrintsAsNode(
+        `${show} const none = {}, asJson = ${typed}; show(${calls[0]}).then(() => show(${calls[1]}));`,
+        files,
+      ),
+    );
+
+  it("a static import beside import() of the same file", () =>
+    modulesPrintAsNode({
+      "entry.mjs": `import { n } from "./c.mjs"; import d from "./d.json" with { type: "json" }; ${show}
+const asJson = ${typed};
+show(import("./c.mjs", ${typed})).then(() => show(import("./d.json", asJson))).then(() => console.log(n, d.n));`,
+      ...files,
+    }));
+});
+
+describe("#9014 a program on disk", () => {
+  it("imports JSON with its type", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "json-modules-"));
+    try {
+      writeFileSync(join(directory, "d.json"), `{ "n": 7 }`);
+      const entry = join(directory, "entry.ts");
+      writeFileSync(
+        entry,
+        `import d from "./d.json" with { type: "json" }; export function f(): number { return d.n; }`,
+      );
+      const result = await compileProject(entry);
+      expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
+      const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
+      expect((instance.exports.f as () => number)()).toBe(7);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("#9014 a program that does not link", () => {
   const refusal = (statement: string, json = `{ "n": 7 }`) =>
     modulesRefusal({
@@ -114,7 +168,7 @@ describe("#9014 a program that does not link", () => {
     ));
   it("imports a file that is no JSON", async () =>
     expect(await refusal(`import v from "./data.json" with { type: "json" }; v;`, "{ notJson: 0 }")).toMatch(
-      /notJson/,
+      /resolves to no binding/,
     ));
   it("asks for an attribute no module has", async () => {
     expect(await refusal(`import v from "./code.mjs" with { type: "css" }; v;`)).toMatch(/attribute is not supported/);
@@ -127,7 +181,7 @@ describe("#9014 a program that does not link", () => {
 describe("#9014 a text module", () => {
   const code = `throw "never runs"; // "quoted" \\ and \u2028`;
   const asText = (name: string, text: string) => ({
-    [typedModuleName(name, "text")]: typedModuleSource(text, "text"),
+    [typedModuleName(name, "text")]: typedModuleSource(name, text, "text"),
   });
 
   it("is the text of the file, which is never run", () =>
@@ -158,7 +212,7 @@ var out = Object.getOwnPropertyNames(ns) + text;`,
         "n.mjs": "export default 1;",
         ...asText("n.mjs", "export default 1;"),
       }),
-    ).toMatch(/under two types/));
+    ).toMatch(/requested as/));
 });
 
 describe("#9014 `globalThis` in a program of modules", () => {

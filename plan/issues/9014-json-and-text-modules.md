@@ -36,10 +36,12 @@ was a TypeError.
   (`resolveMultiFileModule`) takes the specifier's node instead of its text, so its three callers ask the same way.
 - **`import()`:** `import-attributes.ts` answers the type the options ask for, and the load compares it beside the
   specifier. An attribute other than `type`, or a type no module has, is a TypeError when the call runs.
+- **Census script:** it now hands the fixtures of `import()` to the compiler, as the CI worker does.
 - **Refused by name:** an attribute no module has in an `import` statement; a file one source requests under two types,
-  since TypeScript resolves a specifier once per file.
-- **Not in it:** `type: "bytes"` (needs immutable buffers), and reading `.json` from disk for `import` in
-  `compileProject`.
+  where one of the requests is a statement, since TypeScript binds names by one resolution of a specifier per source.
+  `import()` calls bind no names and may ask for both.
+- **Not in it:** `type: "bytes"` (needs immutable buffers), and a type check of `import()` for the `.json` files that
+  `compileProject` reads: its loader supplies them under their own names, which `import … with` still finds.
 
 ### Acceptance
 
@@ -49,8 +51,9 @@ was a TypeError.
 
 ## Result
 
-- IR path, standalone, 2026-12-24, against main `eb211c5066`: 14 more files of `import-attributes` pass (all but
-  `2nd-param-await-expr.js`, whose awaited options have a type the lane does not convert).
+- IR path, standalone, 2026-12-24, against main `eb211c5066`: 14 more positive files of `import-attributes` pass (all but
+  `2nd-param-await-expr.js`, whose awaited options have a type the lane does not convert). The census skips negative
+  files; `json-invalid.js` and `json-named-bindings.js` are refused, as every link error is on this path.
 - **`globalThis.f = f` in a module:** TypeScript declares a symbol for the object of such a store, which read as a
   binding of the program's own, so every `globalThis` of the module was refused. It binds nothing now; 9 more files pass
   (`json-idempotency.js`, `export-expname-*`).
@@ -61,4 +64,15 @@ was a TypeError.
 
 ## Review
 
-A reader with fresh context: pending.
+A reader with fresh context ran about 100 programs against Node 25 and main and said "fix first".
+
+| Finding | Answer |
+| --- | --- |
+| `compileProject` no longer found a JSON file imported with its type | fixed: a request falls back to the file's own name; test on disk |
+| `import()` of one file with and without a type in one source: both rejected | fixed: the type is picked per request; a statement beside it is refused by name where it would bind the wrong module |
+| `1e999` became `null` | fixed |
+| `import("././d.json", options)` rejected | fixed: the written specifier counts |
+| Two negative test262 files met a second early error in the stand-in for a file that is no JSON | fixed: the stand-in parses and does not link |
+| A byte order mark | fixed: dropped, as UTF-8 decoding does |
+| 2,000 nested arrays overflow TypeScript's parser | left: it does so for the same literal in source |
+| The fixture patterns disagree; one comparison helper twice; a positional boolean | fixed |

@@ -21,17 +21,19 @@ export const moduleTypeOf = (name: string): ModuleType | undefined => SUFFIX.exe
 /** The file a module's name stands for. */
 export const moduleFile = (name: string): string => name.replace(SUFFIX, "");
 
-/** What stands for a file that is no JSON: a module that is a SyntaxError too, and names the reason. */
-const NOT_JSON = "let notJson; let notJson; export default notJson;\n";
-
-/** The JavaScript of the module `text` is under `type`. */
-export function typedModuleSource(text: string, type: ModuleType): string {
-  if (type === "text") return moduleOf(JSON.stringify(text));
+/**
+ * The JavaScript of `file` under `type`, whose content is `text`. What is no JSON becomes a module that parses and cannot
+ * be linked, a SyntaxError of the same phase (ParseJSONModule runs at the load): it re-exports a name it does not export.
+ */
+export function typedModuleSource(file: string, text: string, type: ModuleType): string {
+  const content = text.replace(/^\uFEFF/, "");
+  if (type === "text") return moduleOf(JSON.stringify(content));
   let value: unknown;
   try {
-    value = JSON.parse(text);
+    value = JSON.parse(content);
   } catch {
-    return NOT_JSON;
+    const itself = JSON.stringify(`./${file.replace(/^.*\//, "")}`);
+    return `export { isNoJson as default } from ${itself} with { type: "json" };\n`;
   }
   return moduleOf(literal(value));
 }
@@ -42,7 +44,9 @@ const moduleOf = (value: string): string => `const value = ${value};\nexport { v
 function literal(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(literal).join(", ")}]`;
   if (typeof value === "object" && value !== null) return `({ ${Object.entries(value).map(property).join(", ")} })`;
-  return Object.is(value, -0) ? "-0" : JSON.stringify(value);
+  if (typeof value !== "number") return JSON.stringify(value);
+  // What `JSON.stringify` loses: -0, and a number too large, which reads as an infinity.
+  return Object.is(value, -0) ? "-0" : String(value).replace("Infinity", "1e999");
 }
 
 /** A plain `"__proto__": value` would set the prototype. */

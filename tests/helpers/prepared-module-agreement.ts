@@ -43,7 +43,7 @@ const withEntryTail = (files: ModuleFiles, tail: string): ModuleFiles => ({
 const supplied = (files: Readonly<Record<string, string>>): Record<string, string> =>
   Object.fromEntries(
     Object.entries(files).map(([name, text]) =>
-      name.endsWith(".json") ? [typedModuleName(name, "json"), typedModuleSource(text, "json")] : [name, text],
+      name.endsWith(".json") ? [typedModuleName(name, "json"), typedModuleSource(name, text, "json")] : [name, text],
     ),
   );
 
