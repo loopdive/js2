@@ -16106,6 +16106,14 @@
       "nextBoundary": "Lowers import() and lifts its functions (#8894). Only lowerImportCall reads the AST; the lifted functions move to ir-core with the other shared functions (src/ir/objects/shared-functions.ts)."
     },
     {
+      "path": "src/ir/modules/import-meta.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8990",
+      "nextBoundary": "Declares, makes and reads a module's import.meta object (#8990). Move with module-init-chunk-lowering.ts when the frontend is split from ir-core."
+    },
+    {
       "path": "src/ir/modules/import-attributes.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
