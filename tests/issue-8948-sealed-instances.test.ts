@@ -55,6 +55,7 @@ async function run(source: string): Promise<{ answer: string; binary: Uint8Array
 
 /** The program answers as in the JS engine, with the instances of `sealed` as structs and with none. */
 async function check(source: string, sealed: readonly string[]) {
+  analysis.sealed = [];
   const expected = String(runInContext(`${source}\ntest()`, createContext({})));
   analysis.runs = false;
   const generic = await run(source);
@@ -176,5 +177,17 @@ describe("#8948 instances of sealed constructors", { timeout: 120_000 }, () => {
         return out.join(" "); }`,
       ["P", "A", "B"],
     );
+  });
+
+  it.each([
+    ["new.target", "function N(x) { this.x = x; this.own = new.target === N; }", "new N(1).own"],
+    [
+      "Symbol.hasInstance",
+      `function N(x) { this.x = x; } Object.defineProperty(N, Symbol.hasInstance, { value: function (v) { return v.x === 2; } });`,
+      "[new N(1) instanceof N, new N(2) instanceof N]",
+    ],
+    ["getPrototypeOf", "function N(x) { this.x = x; }", "Object.getPrototypeOf(new N(1)) === N.prototype"],
+  ])("makes no structs in a program that uses %s", async (_, declaration, value) => {
+    await check(`${declaration} function test() { var n = new N(3); return n.x + " " + ${value}; }`, []);
   });
 });

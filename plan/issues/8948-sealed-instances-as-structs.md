@@ -69,7 +69,7 @@ CPU time of one run on 2026-12-24, best of many, on a busy machine, against main
 | richards  | 2,775 us | 1,180 us     | 210,859 → 203,855 |
 | deltablue | 4,880 us | 2,360 us     | 243,559 → 235,262 |
 
-Not done: an `int32` field is stored as `f64`; class constructors are open in 8940; a method call goes through
+Not done: a program that spells `new.target`, `hasInstance` or `getPrototypeOf` makes no structs; an `int32` field is stored as `f64`; class constructors are open in 8940; a method call goes through
 `__call_fn_method_N` with its function kept in a global; a local that is assigned twice boxes a field's number.
 
 ## Typed calls (the next step)

@@ -33,6 +33,12 @@ export interface SealedProgramStorage {
 
 const NO_SITES: SealedSource = { accesses: new Map(), constructions: new Map() };
 
+/** What the proof allows on an instance and its struct does not answer yet. */
+const NOT_LOWERED = /\b(?:new\s*\.\s*target|hasInstance|getPrototypeOf)\b/;
+
+const spells = (sources: readonly ts.SourceFile[], what: RegExp): boolean =>
+  sources.some(({ text }) => what.test(text));
+
 /** Undefined where no constructor is sealed; the storage is then as it was. */
 export function prepareSealedProgram(
   sources: readonly ts.SourceFile[],
@@ -41,7 +47,7 @@ export function prepareSealedProgram(
   storage: SealedProgramStorage,
 ): SealedProgram | undefined {
   // The proof takes about as long as checking the types, so a program without a `new` does without it.
-  if (!sources.some(({ text }) => /\bnew\b/.test(text))) return undefined;
+  if (!spells(sources, /\bnew\b/) || spells(sources, NOT_LOWERED)) return undefined;
   const layouts = sealedLayoutsOf(sources, checker, identity);
   const shapes = sealedShapes(layouts, (id) => identity.unitByUnitId.get(id as IrUnitId)?.displayName);
   if (!shapes) return undefined;
