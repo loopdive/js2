@@ -7,13 +7,10 @@ function counter() { //| func @counter() -> externref {
                      //|   %4: externref = coerce.to_externref %3
                      //|   %5: string = string.const ""
                      //|   %6: externref = coerce.to_externref %5
-                     //|   %7: f64 = const f64 0
-                     //|   %8: i32 = const i32 0
-                     //|   %9: bool = const bool false
-                     //|   call @js.object.init-function (%4, %6, %7, %8, %9)
-                     //|   %10: callable()->externref = coerce.to_externref %2
-                     //|   %11: externref = coerce.to_externref %10
-                     //|   return %11
+                     //|   %7: i32 = const i32 0
+                     //|   %8: bool = const bool false
+                     //|   call @js.object.init-function (%4, %6, %0, %7, %8)
+                     //|   return %4
                      //| }
                      //| func @counter__closure_0(%0: closure()->externref __self) -> externref {
                      //|   %1: boxed<f64> = closure.cap %0 index=0
@@ -21,9 +18,8 @@ function counter() { //| func @counter() -> externref {
                      //|   %3: f64 = const f64 1
                      //|   %4: f64 = binary f64.add %2, %3
                      //|   refcell.set %1, %4
-    return count;    //|   %5: f64 = refcell.get %1
-                     //|   %6: externref = intrinsic js.number.box (%5)
-                     //|   return %6
+    return count;    //|   %5: externref = intrinsic js.number.box (%4)
+                     //|   return %5
                      //| }
   };
 }
@@ -35,15 +31,12 @@ counter()();         //| func @<module-init>() {
                      //|   %4: externref = coerce.to_externref %3
                      //|   %5: string = string.const ""
                      //|   %6: externref = coerce.to_externref %5
-                     //|   %7: f64 = const f64 0
-                     //|   %8: i32 = const i32 0
-                     //|   %9: bool = const bool false
-                     //|   call @js.object.init-function (%4, %6, %7, %8, %9)
-                     //|   %10: callable()->externref = coerce.to_externref %2
-                     //|   %11: externref = coerce.to_externref %10
-                     //|   %12: externref = intrinsic js.value.undefined ()
-                     //|   %13: externref = coerce.to_externref %12
-                     //|   %14: externref = coerce.to_externref %11
-                     //|   %15: externref = call @js.closure.call:0 (%13, %14)
+                     //|   %7: i32 = const i32 0
+                     //|   %8: bool = const bool false
+                     //|   call @js.object.init-function (%4, %6, %0, %7, %8)
+                     //|   %9: externref = intrinsic js.value.undefined ()
+                     //|   %10: externref = coerce.to_externref %9
+                     //|   %11: externref = coerce.to_externref %4
+                     //|   %12: externref = call @js.closure.call:0 (%10, %11)
                      //|   return
                      //| }
