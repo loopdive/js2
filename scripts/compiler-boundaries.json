@@ -15862,6 +15862,14 @@
       "nextBoundary": "Record replacement shares operand renaming with the mixed inliner. Isolate it before activating the pass in ir-passes."
     },
     {
+      "path": "src/ir/passes/sink-boxed-numbers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9044",
+      "nextBoundary": "The pass reads only the IR core, which still names the instruction model. It moves once the core's node module does not."
+    },
+    {
       "path": "src/ir/passes/simplify-cfg.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

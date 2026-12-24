@@ -8,6 +8,7 @@ import type { IrFunction, IrModule } from "../nodes.js";
 import { constantFold } from "../passes/constant-fold.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { projectTruth } from "../passes/project-truth.js";
+import { sinkBoxedNumbers } from "../passes/sink-boxed-numbers.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js";
 import { deadCode } from "../passes/dead-code.js";
@@ -137,12 +138,10 @@ export function optimizePreparedIrProgramIr(
     ...inlined,
     ...tagged.module,
     functions: narrowIntegers(tagged.module.functions).map((fn) => {
-      const optimized = hygiene(unrollAndJam(hygiene(fn)));
-      return validate(
-        batch === "off"
-          ? optimized
-          : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch))),
-      );
+      const unrolled = hygiene(unrollAndJam(hygiene(fn)));
+      const optimized =
+        batch === "off" ? unrolled : hygiene(batchStringConcat(unrolled, allocations, stringConcatManyArityCap(batch)));
+      return validate(nativeNumbers ? sinkBoxedNumbers(optimized) : optimized);
     }),
   };
   assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });
