@@ -104,9 +104,14 @@ full run of 2026-12-24 at `cbb0964c`
     end of a typed array it is `0` (*).
   - `join` on a `Uint32Array` writes values from 2^31 on as negative numbers (*).
   - `JSON.stringify` writes an `undefined` property as `null`.
+  - Data typed with an `interface`: a missing optional number is right in
+    comparisons and with `??`, but prints as `NaN`, and a `null` in a `number`
+    property reads as `0`. A callback with a typed parameter on untyped parsed
+    JSON traps, as in `data.lines.filter((l: Line) => …)`
+    ([issue 8916](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8916-parsed-json-read-through-a-declared-type)).
   - `++` on an `Int32Array` element does not wrap around.
 
-  0.71.0 has all of them with `target: "standalone"`. **Those with (*) worked with
+  0.71.0 fails on all of them too with `target: "standalone"`. **Those with (*) worked with
   its default target**, so check them when you upgrade.
   [Issue 8937](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8937-ordinary-pipeline-wrong-results)
   has the whole list. Tagged templates with your own function, and
@@ -114,7 +119,14 @@ full run of 2026-12-24 at `cbb0964c`
 - **`eval` and `new Function` with a string built at run time** need a provider
   module that the package does not contain. Such a module does not instantiate
   with `{}`.
-- `Intl` is limited to `Intl.ListFormat`. `setTimeout` still needs a host import.
+- `Intl` is limited to `Intl.ListFormat`.
+- **Timers do not work.** With `standalone`, `setTimeout` needs a host import. With
+  `wasi`, a program that waits for `new Promise((r) => setTimeout(r, ms))` ends
+  without an error and without the rest of its output
+  ([issue 8917](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8917-wasi-timer-with-promise-resolver)).
+  With `ir: true`, `setTimeout` is not defined.
+- With `--target wasi` a module is a program: its exports do not take or return
+  strings, arrays or objects.
 - `--target linear` supports a small part of the language on the default path. With
   `--ir` it runs the same programs as `standalone`, without input or output.
 
