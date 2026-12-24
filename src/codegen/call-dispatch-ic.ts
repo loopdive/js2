@@ -151,6 +151,7 @@ function scanRegion(instrs: Instr[], outDepth: number, used: Set<number>): strin
         return "try-frame";
       case "br":
       case "br_if":
+      case "br_on_non_null":
         // Depths 0..outDepth-1 target frames inside the copied region or the
         // recreated `if`; depth == outDepth would target the dispatcher's
         // implicit function frame — reproduced by the wrapping block, but a

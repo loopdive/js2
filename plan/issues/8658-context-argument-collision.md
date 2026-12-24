@@ -23,7 +23,7 @@ related: [7772, 7981, 7996, 8538]
 
 `liftInvocationContext` (7772) turns the global variables that carry `this`, the argument count and the extra
 arguments of a call into arguments, for the functions that need them. Later passes read `this.x` fast only from that
-form (`savedReceiver` in `receiver-helper-sites.ts`).
+form (`receiverPrologue` in `receiver-helper-sites.ts`).
 
 An added argument can make two function types equal. If the functions of two arguments need `this` and those of three
 do not, both become a type of three. The pass then returns the module unchanged, so the whole program keeps `this` in

@@ -11,12 +11,14 @@ module.exports = {
   env: {},
   noDeprecation: undefined,
   cwd: () => cwd,
+  // js2 has no such stream; Node's modules ask whether it is a terminal, to color their messages.
+  stderr: { isTTY: false, columns: undefined },
 };
 // prettier-ignore
 absentValues(module.exports, [
   "_eval", "_events", "_eventsCount", "_exiting", "_maxListeners", "_preload_modules", "allowedNodeEnvironmentFlags",
   "argv", "argv0", "config", "debugPort", "domain", "execArgv", "execPath", "exitCode", "finalization",
-  "moduleLoadList", "pid", "ppid", "release", "report", "sourceMapsEnabled", "stderr", "stdin", "stdout", "title",
+  "moduleLoadList", "pid", "ppid", "release", "report", "sourceMapsEnabled", "stdin", "stdout", "title",
   "version",
 ]);
 // prettier-ignore
@@ -36,3 +38,4 @@ absent(module.exports, [
   "resourceUsage", "setMaxListeners", "setSourceMapsEnabled", "setUncaughtExceptionCaptureCallback", "setegid",
   "seteuid", "setgid", "setgroups", "setuid", "threadCpuUsage", "umask", "unref", "uptime",
 ]);
+absent(module.exports.stderr, ["getColorDepth", "hasColors", "write"]);
