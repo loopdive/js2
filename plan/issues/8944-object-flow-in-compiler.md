@@ -51,4 +51,40 @@ same question.
 
 - Emitted Wasm stays the same for every program: nothing reads the facts yet.
 - 0 wrong claims in the test programs, in Acorn and in a sample of test262.
-- Fixed fields for 9 of 9 constructors in `richards`, 11 of 11 in `deltablue`, 9 of 9 in `crypto`, pinned by a test.
+- Fixed fields for 9 of 9 constructors in `richards`, 11 of 11 in `deltablue`, 9 of 9 in `crypto`. The benchmarks are
+  not in the repository, so a test pins the same patterns in small programs.
+
+## Result (2026-12-24)
+
+Constructors with fixed fields; the rest get a reason. `Inheriter` in `deltablue` is one helper that counts once for
+each of its calls. Times are for the analysis alone, on the cloud machine of the session.
+
+| Program | Fixed fields | Accesses with one layout | Calls with one target | Time |
+| --- | --- | --- | --- | --- |
+| richards | 9 of 9 | 205 of 433 | 39 of 89 | 0.2 s |
+| deltablue | 11 of 11, `Inheriter` 5 of 6 | 202 of 671 | 81 of 200 | 0.4 s |
+| crypto | 9 of 9 | 578 of 1,198 | 212 of 473 | 0.6 s |
+| raytrace | 14 of 16 | 293 of 982 | 22 of 165 | 0.5 s |
+| splay | 4 of 4 | 119 of 332 | 30 of 94 | 0.2 s |
+| Acorn | 10 of 11 | 2,713 of 4,602 | 317 of 1,721 | 2.7 s |
+
+What it took besides the plan, each in a module of its own:
+
+- `clock.ts`, `property-values.ts`: when code can run first. A statement at the top of the file that stores a property
+  replaces earlier values for all code that runs after it (`F.prototype = {…}`, `Strength.REQUIRED = …`).
+- `constructor-fields.ts`: follows `this.initialize(…)`, `Base.call(this, …)` and `super(…)` into the functions they
+  run, so a field that a parent stores counts as stored from the start.
+- `conversions.ts`: a `toString` or `valueOf` of the file runs unseen only for objects that something converts.
+- A field whose first value comes from the prototype (`Tree.prototype.root = null`) is allowed where the prototype no
+  longer changes once an object exists; the layout marks it `isInherited`.
+
+**For the backend:** an object with fixed fields can still be converted to text or a number, which reads `toString`
+and `valueOf` by name. A type says what a read of the field gives after the constructor is done.
+
+**Checks:** every program in `tests/fixtures/type-view/programs` runs with each value compared to its type, and each
+object to its layout. The same check on a sample of test262, on five Octane benchmarks and on Acorn found no wrong
+claim but one older one (`yield*` whose generator is ended with a value), fixed here with a test program.
+
+**Known gaps:** the namespace pattern `if (typeof A == "undefined") A = {}` leaves `undefined` in every method of
+`raytrace`, which costs it most of its direct calls; in a script (not a module) a function that returns `this` counts
+as handing out the global object, and with it the constructors.

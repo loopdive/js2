@@ -96,6 +96,7 @@ export class Statements {
   #forIn(node: ts.ForInStatement): void {
     const from = this.evaluation.expression(node.expression);
     if (from.types.size === 0 && !from.open) return;
+    this.evaluation.flow.list(from, "for-in", node);
     this.#assignLoop(node.initializer, STRING);
     const target = api.isVariableDeclarationList(node.initializer) ? node.initializer.declarations[0]?.name : undefined;
     const symbol = target && this.checker.getSymbolAtLocation(target);

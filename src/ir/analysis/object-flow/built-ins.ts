@@ -43,6 +43,7 @@ import { RESULTS } from "./built-ins/primitive-results.js";
 import { PROMISES } from "./built-ins/promises.js";
 import { STRINGS } from "./built-ins/strings.js";
 import { AFTER_THE_FILE, type Clock } from "./clock.js";
+import { convertedBy } from "./conversions.js";
 import { engineIterator, engineProperty, isEngineFunction } from "./engine-properties.js";
 import type { Outside } from "./outside.js";
 
@@ -63,6 +64,8 @@ export interface Machine {
   stored(of: Known, key: Key, at: ts.Node): Known;
   store(into: Known, key: Key, value: Known): void;
   remove(from: Known, key: Key): void;
+  list(values: Known, reason: string, at: ts.Node): void;
+  convert(values: Known, reason: string, at: ts.Node): void;
   iterate(value: Known, at: ts.Node): Known;
   /** What an array, or an object like one, holds under its indexes. */
   elements(of: Known, at: ts.Node): Known;
@@ -197,6 +200,7 @@ export class BuiltIns {
 
   /** Stores the own properties of `from`, as a spread does. */
   copy(from: Known, into: Known, at: ts.Node): void {
+    this.machine.list(from, "copy of its properties", at);
     for (const object of objectsOf(from))
       for (const key of object.names() ?? ([ANY] as const))
         this.machine.store(into, key, this.machine.read(only(object), key, at));
@@ -271,6 +275,7 @@ export class BuiltIns {
       call,
       create: (at) => this.#make(path, made, at),
       construct: (self, args, at) => {
+        this.#convert(path, NONE, args, at);
         made.fill?.({ self, args, at, in: this });
         return UNDEFINED;
       },
@@ -294,6 +299,7 @@ export class BuiltIns {
     if (global === "Object" && args.listed.length === 0 && !args.more) return only(this.object(at, "new"));
     const made = global && constructorAt(path);
     if (made) {
+      this.#convert(path, NONE, args, at);
       const object = only(this.#make(path, made, at));
       made.fill?.({ ...call, self: object });
       // `RegExp(r)` gives `r` itself.
@@ -301,8 +307,13 @@ export class BuiltIns {
       return path === "RegExp" ? join(object, only(...given)) : object;
     }
     this.machine.outside.touch(join(self, argumentsFrom(args, 0)));
+    this.#convert(path, self, args, at);
     if (path.startsWith("RegExp.prototype.")) this.machine.store(self, "lastIndex", NUMBER);
     return this.#run(path, call);
+  }
+
+  #convert(path: string, self: Known, args: Arguments, at: ts.Node): void {
+    this.machine.convert(convertedBy(path, self, args), `use by the built-in ${path}`, at);
   }
 
   /** What the tables say of a function, or anything that can come of its arguments. */
@@ -387,13 +398,3 @@ export class BuiltIns {
     return only(promise);
   }
 }
-
-/** The prototype whose properties a primitive value has, for all but undefined and null. */
-export const PROTOTYPE_OWNERS: Readonly<Record<string, string>> = {
-  string: "String",
-  number: "Number",
-  int32: "Number",
-  boolean: "Boolean",
-  bigint: "BigInt",
-  symbol: "Symbol",
-};

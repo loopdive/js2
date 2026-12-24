@@ -12,6 +12,7 @@ const forKeys = (call: Call, run: (key: Key) => void): void =>
 
 function defineProperty({ at, in: { machine } }: Call, target: Known, key: Key, descriptor: Known): void {
   machine.store(target, key, machine.stored(descriptor, "value", at));
+  if (typeof key === "string") for (const object of objectsOf(target)) object.fix(key);
   for (const accessor of ["get", "set"] as const)
     define(machine, target, accessor, key, machine.read(descriptor, accessor, at));
 }
@@ -58,6 +59,12 @@ const getPrototype = (call: Call): Known => {
 const ownValues = (call: Call): Known => call.in.machine.read(first(call), ANY, call.at);
 const names: Row = (call) => call.in.array(call.at, STRING);
 
+/** Later stores can fail. */
+const freeze: Row = (call) => {
+  for (const object of objectsOf(first(call))) object.list("frozen object", call.at);
+  return first(call);
+};
+
 export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   "Function.prototype.call": ({ self, args: { listed, more }, at, in: { machine } }) =>
     machine.call(self, argument({ listed, more }, 0), { listed: listed.slice(1), more }, at),
@@ -100,9 +107,9 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   },
   "Object.prototype.__defineGetter__": defineAccessor("get"),
   "Object.prototype.__defineSetter__": defineAccessor("set"),
-  "Object.freeze": first,
-  "Object.seal": first,
-  "Object.preventExtensions": first,
+  "Object.freeze": freeze,
+  "Object.seal": freeze,
+  "Object.preventExtensions": freeze,
   "Object.getPrototypeOf": getPrototype,
   "Object.setPrototypeOf": setPrototype(first),
   "Object.keys": names,

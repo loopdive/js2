@@ -2,10 +2,10 @@
 //
 // (#8869) What the type view knows of objects, methods, built-ins and code outside the file. Each program runs too: a
 // value of a type that the view does not name is a wrong claim.
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { typeName, viewTypes } from "../scripts/lib/type-view/spots.mts";
 import { checkClaims } from "./helpers/type-claims.ts";
+import { programsIn } from "./helpers/type-view-programs.ts";
 
 /** The type of the last expression statement: of the elements, where it is an array literal. */
 function typesAtEnd(source: string): string[] {
@@ -20,12 +20,6 @@ function typesAtEnd(source: string): string[] {
     if (spot.known.open) return `any, ${spot.known.open.reason}`;
     return typeName(spot.known, "expression") || "never";
   });
-}
-
-/** Small programs, each after a line with its name. */
-function programsIn(file: string): [name: string, source: string][] {
-  const text = readFileSync(new URL(`./fixtures/type-view/programs/${file}.js`, import.meta.url), "utf8");
-  return [...text.matchAll(/^\/\/\/\/ (.*)\n((?:(?!\/\/\/\/ ).*\n)*)/gm)].map(([, name, source]) => [name!, source!]);
 }
 
 /** An unknown key is taken to be none that every object inherits, and this program counts the word "constructor". */
@@ -54,7 +48,7 @@ const PROGRAMS: [what: string, source: string, types: string[]][] = [
     `class A { get size() { return this.n; } set size(v) { this.n = v; } }
      class B extends A { constructor() { super(); this.n = 1; } }
      const b = new B(); b.size = 's'; const r = b.size; [r]`,
-    ["number | string | undefined"],
+    ["number | string"],
   ],
   [
     "copies what for-in and Object.assign step through",
@@ -112,7 +106,7 @@ describe("#8869 — the types of objects", () => {
     expect((await checkClaims(source)).wrong).toEqual([]);
   });
 
-  it.each(["built-ins", "calls", "everyday", "libraries", "methods", "numbers", "properties", "start-up"])(
+  it.each(["built-ins", "calls", "everyday", "libraries", "methods", "numbers", "properties", "start-up", "layouts"])(
     "states no type that a value does not have: %s",
     async (file) => {
       const wrong: string[] = [];

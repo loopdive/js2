@@ -10,6 +10,7 @@ import { type FunctionNode, hasModifier } from "./source-index.js";
 export interface Context {
   readonly fn: FunctionNode;
   readonly copies: Map<object, object>;
+  readonly call: ts.CallExpression;
 }
 
 export class Contexts {
@@ -46,8 +47,18 @@ export class Contexts {
     if (!isPlain || !api.isCallExpression(at) || !runsOnce(at) || isInside(fn, at)) return undefined;
     if (!this.#ofFunction.has(fn)) this.#ofFunction.set(fn, new Map());
     const contexts = this.#ofFunction.get(fn)!;
-    if (!contexts.has(at)) contexts.set(at, { fn, copies: new Map() });
+    if (!contexts.has(at)) contexts.set(at, { fn, copies: new Map(), call: at });
     return contexts.get(at);
+  }
+
+  /** Whether what `node` creates here is one object: it stands in no loop, and in no function that can run again. */
+  isOnlyOne(node: ts.Node): boolean {
+    const context = this.at(node);
+    for (let at = node.parent; at; at = at.parent) {
+      if (at === context?.fn) return isAtTop(context.call);
+      if (repeats(at)) return false;
+    }
+    return true;
   }
 
   /** What `get` gives for `node` in each context it can run in. */
@@ -67,6 +78,14 @@ function copyIn(context: Context | undefined, item: object): object {
 }
 
 export const isInside = (node: ts.Node, outer: ts.Node): boolean => node.pos >= outer.pos && node.end <= outer.end;
+
+const repeats = (node: ts.Node): boolean =>
+  api.isIterationStatement(node, false) || api.isFunctionLike(node) || api.isClassLike(node);
+
+function isAtTop(node: ts.Node): boolean {
+  for (let at = node.parent; at; at = at.parent) if (repeats(at)) return false;
+  return true;
+}
 
 /** Start-up code: at the top of the file or in a function that is called where it is written, and in no loop. */
 function runsOnce(node: ts.Node): boolean {

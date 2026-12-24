@@ -45,7 +45,7 @@ const PRIMITIVES: ReadonlySet<Type> = new Set([
   "bigint",
   "symbol",
 ]);
-const isNullish = (type: Type): boolean => type === "undefined" || type === "null";
+export const isNullish = (type: Type): boolean => type === "undefined" || type === "null";
 export const isPrimitive = (type: Type): type is string => PRIMITIVES.has(type);
 export const isNumber = (type: Type): boolean => type === "number" || type === "int32";
 const canBeFalsy = (type: Type): boolean => PRIMITIVES.has(type) && type !== "symbol";
@@ -129,3 +129,13 @@ export function logical(operator: ShortCircuitOperator, left: Known, right: Know
   const isAnd = operator === api.SyntaxKind.AmpersandAmpersandToken;
   return join(isAnd ? keep(left, canBeFalsy) : present(left), right);
 }
+
+/** The prototype whose properties a primitive value has, for all but undefined and null. */
+export const PROTOTYPE_OWNERS: Readonly<Record<string, string>> = {
+  string: "String",
+  number: "Number",
+  int32: "Number",
+  boolean: "Boolean",
+  bigint: "BigInt",
+  symbol: "Symbol",
+};

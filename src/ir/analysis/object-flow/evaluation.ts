@@ -28,7 +28,7 @@ import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
 import { keysOfType, textOfConstant } from "./keys.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
-import { isTruth, shortCircuitOperator } from "./operators.js";
+import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
 import type { Names } from "./names.js";
 import type { Activation } from "./functions.js";
 import { ProgramFlow } from "./program-flow.js";
@@ -73,7 +73,7 @@ export class Evaluation {
     private readonly refine: (node: ts.Node, value: Known) => Known,
     names: (flow: ProgramFlow) => Names,
   ) {
-    this.flow = new ProgramFlow(source, (at, index, value) => {
+    this.flow = new ProgramFlow(source, this.valueOf, (at, index, value) => {
       const spelled = (at as Partial<ts.CallExpression>).arguments?.[index];
       return this.#keys(spelled, value);
     });
@@ -84,15 +84,13 @@ export class Evaluation {
   }
 
   /** What the walked code gave `node`: nothing where no value reaches it. */
-  valueOf(node: ts.Expression): Known {
-    return this.#values.get(skipOuterExpressions(node)) ?? NONE;
-  }
+  readonly valueOf = (node: ts.Expression): Known => this.#values.get(skipOuterExpressions(node)) ?? NONE;
 
   /** One round over all code that is reached so far. */
   round(functions: readonly ts.Node[]): void {
     this.place = {};
     for (const statement of this.source.statements)
-      this.flow.clock.at(statement.pos, () => this.statements.statement(statement));
+      this.flow.clock.at(statement.pos, () => this.statements.statement(statement), true);
     for (const fn of functions)
       if (isFunction(fn))
         this.flow.contexts.each(fn, () => this.flow.functions.whenReached(fn, () => this.definitions.body(fn)));
@@ -118,7 +116,9 @@ export class Evaluation {
 
   /** The keys an expression can spell: none while no value reaches it. */
   keysOf(node: ts.Expression): readonly Key[] {
-    return this.#keys(node, this.expression(node));
+    const value = this.expression(node);
+    this.flow.conversions.add(value);
+    return this.#keys(node, value);
   }
 
   #keys(spelled: ts.Expression | undefined, { types, open: unknown }: Known): readonly Key[] {
@@ -169,7 +169,7 @@ export class Evaluation {
       return this.flow.builtIns.array(node, ...listed, more ?? NONE);
     }
     if (api.isTemplateExpression(node)) {
-      for (const { expression } of node.templateSpans) this.expression(expression);
+      for (const { expression } of node.templateSpans) this.flow.conversions.add(this.expression(expression));
       return STRING;
     }
     if (api.isTaggedTemplateExpression(node)) return this.#taggedTemplate(node);
@@ -261,6 +261,7 @@ export class Evaluation {
     }
     const [a, b] = [this.expression(left), this.expression(right)];
     if (kind === api.SyntaxKind.CommaToken) return b;
+    if (convertsOperands(node, a, b)) this.flow.conversions.add(join(a, b));
     if (kind === api.SyntaxKind.InstanceOfKeyword) this.read(b, ["prototype"], node);
     if (isTruth(node)) return BOOLEAN;
     const shortCircuit = shortCircuitOperator(node);
@@ -280,6 +281,7 @@ export class Evaluation {
   #unary(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): Known {
     const value = this.expression(node.operand);
     if (node.operator === api.SyntaxKind.ExclamationToken) return BOOLEAN;
+    this.flow.conversions.add(value);
     if (node.operator === api.SyntaxKind.PlusToken) return isOnlyInt32(value) ? value : NUMBER;
     if (node.operator === api.SyntaxKind.TildeToken) return toInt32(value);
     if (isNegativeInt32(node)) return INT32;

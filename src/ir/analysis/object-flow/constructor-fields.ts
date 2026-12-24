@@ -1,59 +1,207 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8869) Which fields a constructor always gives its object.
+// (#8869, #8944) Which fields a constructor always gives its object before anything can read them.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 
-/** What runs on a new object, in order, for a class without a parent or a constructor function. */
+/** What runs on a new object, in order: that of a parent with `super(…)`, or first where there is no body. */
 export interface Start {
   readonly fields?: readonly ts.PropertyDeclaration[];
   readonly parameters?: readonly ts.ParameterDeclaration[];
-  readonly body?: ts.Block;
+  readonly body?: ts.ConciseBody;
+  /** What a class with a parent can inherit from, or undefined where the file does not show all of it. */
+  readonly parents?: () => readonly Start[] | undefined;
 }
 
-/**
- * The fields that are stored before anything else can see the new object: those of the class and of the leading
- * statements, up to the first code that hands out `this` or can leave.
- */
-export function fieldsFromTheStart({ fields = [], parameters = [], body }: Start): Set<string> {
-  const stored = new Set<string>();
-  /** Fields that the code reads before it has stored them. */
-  const early = new Set<string>();
-  const store = (name: string): void => {
-    if (!early.has(name)) stored.add(name);
-  };
-  /** False where `this` is handed out or the constructor can leave. */
-  const scan = (node: ts.Node): boolean => {
-    if (node.kind === api.SyntaxKind.SuperKeyword || api.isReturnStatement(node)) return false;
-    if (isFieldOfThis(node)) {
-      if (api.isCallExpression(node.parent) && node.parent.expression === node) return false;
-      if (!stored.has(node.name.text)) early.add(node.name.text);
-      return true;
-    }
-    if (node.kind === api.SyntaxKind.ThisKeyword) return false;
-    if (api.isFunctionLike(node) && !api.isArrowFunction(node)) return true;
-    return api.forEachChild(node, (child) => !scan(child)) !== true;
-  };
-
-  for (const { name, initializer } of fields) {
-    if (!scan(name) || (initializer && !scan(initializer))) return stored;
-    if (api.isIdentifier(name) || api.isStringLiteral(name) || api.isPrivateIdentifier(name)) store(name.text);
-  }
-  if (!parameters.every(scan)) return stored;
-  for (const statement of body?.statements ?? []) {
-    let value: ts.Node = api.isExpressionStatement(statement) ? statement.expression : statement;
-    const targets: string[] = [];
-    while (api.isBinaryExpression(value) && value.operatorToken.kind === api.SyntaxKind.EqualsToken) {
-      const { left } = value;
-      if (isFieldOfThis(left)) targets.push(left.name.text);
-      else if (!scan(left)) return stored;
-      value = value.right;
-    }
-    if (!scan(value)) return stored;
-    targets.forEach(store);
-  }
-  return stored;
+/** What the walk asks about the new object. */
+export interface NewObject {
+  /** The functions that `callee` can be, or undefined where code can run that the file does not show. */
+  functions(callee: ts.Expression): readonly ts.FunctionLikeDeclaration[] | undefined;
+  /** `callee` is `call` or `apply` of the language. */
+  isCallOrApply(callee: ts.Expression): boolean;
+  /** Reading or storing the field calls a function. */
+  hasAccessor(name: string): boolean;
 }
 
-const isFieldOfThis = (node: ts.Node): node is ts.PropertyAccessExpression =>
-  api.isPropertyAccessExpression(node) && node.expression.kind === api.SyntaxKind.ThisKeyword;
+/** Fields that are stored: all of them where no code arrives. */
+export type Fields = ReadonlySet<string> | "all";
+
+const both = (a: Fields, b: Fields): Fields =>
+  a === "all" ? b : b === "all" ? a : new Set([...a].filter((name) => b.has(name)));
+
+interface Called {
+  readonly callee: ts.Expression;
+  readonly args: readonly ts.Expression[];
+}
+
+class Walk {
+  #stored: Fields = new Set();
+  /** Fields that code reads before it has stored them. */
+  readonly #early = new Set<string>();
+  /** Something can see the object from here on, so later stores come too late. */
+  #isSeen = false;
+  /** A function that is walked may have returned already. */
+  #mayBeOver = false;
+  readonly #running = new Set<object>();
+  /** The classes whose constructors run, the innermost last: what their `super(…)` means. */
+  readonly #waiting: Start[] = [];
+
+  constructor(private readonly object: NewObject) {}
+
+  get stored(): Fields {
+    return this.#stored === "all" ? "all" : new Set([...this.#stored].filter((name) => !this.#early.has(name)));
+  }
+
+  start(start: Start): void {
+    const { parameters = [], body } = start;
+    const isDerived = start.parents !== undefined && body !== undefined;
+    if (isDerived) this.#waiting.push(start);
+    else this.#create(start);
+    parameters.forEach(this.#read);
+    if (body) this.#read(body);
+    if (isDerived) this.#waiting.pop();
+  }
+
+  /** Runs the parent, and then the fields of the class. */
+  #create({ fields = [], parents }: Start): void {
+    if (parents) this.#oneOf(parents(), (parent) => this.start(parent));
+    for (const { name, initializer } of fields) {
+      this.#read(name);
+      if (initializer) this.#read(initializer);
+      if (api.isIdentifier(name) || api.isStringLiteral(name) || api.isPrivateIdentifier(name)) this.#store(name.text);
+    }
+  }
+
+  /** Runs one of `callees`, whose `return` does not end the code around it. */
+  #oneOf<T extends object>(callees: readonly T[] | undefined, run: (callee: T) => void): void {
+    if (!callees || callees.some((callee) => this.#running.has(callee))) {
+      this.#isSeen = true;
+      return;
+    }
+    const mayBeOver = this.#mayBeOver;
+    const runs = callees.map((callee) => () => {
+      this.#running.add(callee);
+      run(callee);
+      this.#running.delete(callee);
+      this.#mayBeOver = mayBeOver;
+    });
+    this.#ways(runs);
+  }
+
+  #store(name: string): void {
+    if (this.object.hasAccessor(name)) this.#isSeen = true;
+    if (this.#isSeen || this.#mayBeOver || this.#stored === "all") return;
+    this.#stored = new Set([...this.#stored, name]);
+  }
+
+  readonly #read = (node: ts.Node): void => {
+    if (this.#isSeen) return;
+    if (api.isBinaryExpression(node) && node.operatorToken.kind === api.SyntaxKind.EqualsToken) this.#assign(node);
+    else if (isFieldOfThis(node)) this.#load(node.name.text);
+    else if (showsThis(node)) this.#isSeen = true;
+    else if (api.isCallExpression(node)) this.#call(node);
+    else if (api.isIfStatement(node)) this.#branch(node.expression, node.thenStatement, node.elseStatement);
+    else if (api.isConditionalExpression(node)) this.#branch(node.condition, node.whenTrue, node.whenFalse);
+    else if (api.isReturnStatement(node)) {
+      if (node.expression) this.#read(node.expression);
+      this.#mayBeOver = true;
+    } else if (runsAlways(node)) api.forEachChild(node, this.#read);
+    else if (!api.isFunctionLike(node) || api.isArrowFunction(node))
+      api.forEachChild(node, (child) => this.#ways([() => this.#read(child), () => {}]));
+  };
+
+  #load(name: string): void {
+    if (this.#stored !== "all" && !this.#stored.has(name)) this.#early.add(name);
+    if (this.object.hasAccessor(name)) this.#isSeen = true;
+  }
+
+  #assign({ left, right }: ts.BinaryExpression): void {
+    if (!isFieldOfThis(left)) this.#read(left);
+    this.#read(right);
+    if (isFieldOfThis(left)) this.#store(left.name.text);
+  }
+
+  #branch(condition: ts.Node, ...ways: readonly (ts.Node | undefined)[]): void {
+    this.#read(condition);
+    this.#ways(ways.map((way) => () => way && this.#read(way)));
+  }
+
+  /** One of them runs. */
+  #ways(ways: readonly (() => void)[]): void {
+    const before = this.#stored;
+    let after: Fields = "all";
+    for (const way of ways) {
+      this.#stored = before;
+      way();
+      after = both(after, this.#stored);
+    }
+    this.#stored = after;
+  }
+
+  #call(node: ts.CallExpression): void {
+    const created = node.expression.kind === api.SyntaxKind.SuperKeyword ? this.#waiting.at(-1) : undefined;
+    if (created) {
+      node.arguments.forEach(this.#read);
+      this.#create(created);
+      return;
+    }
+    const { callee, args } = this.#calledOnThis(node) ?? {};
+    if (!callee) {
+      api.forEachChild(node, this.#read);
+      return;
+    }
+    this.#read(callee);
+    args!.forEach(this.#read);
+    this.#oneOf(this.object.functions(callee), ({ parameters, body }) => this.start({ parameters, body }));
+  }
+
+  /** `this.f(…)`, `f.call(this, …)` or `f.apply(this, …)`. */
+  #calledOnThis({ expression, arguments: args }: ts.CallExpression): Called | undefined {
+    if (!api.isPropertyAccessExpression(expression)) return undefined;
+    if (isThis(expression.expression)) return { callee: expression, args };
+    const [self, ...others] = args;
+    return isThis(self) && this.object.isCallOrApply(expression)
+      ? { callee: expression.expression, args: others }
+      : undefined;
+  }
+}
+
+/** The fields that are stored before anything else can see the new object, and before the constructor can leave. */
+export function fieldsFromTheStart(start: Start, object: NewObject): Fields {
+  const walk = new Walk(object);
+  walk.start(start);
+  return walk.stored;
+}
+
+const isThis = (node: ts.Node | undefined): boolean => node?.kind === api.SyntaxKind.ThisKeyword;
+
+export const isFieldOfThis = (node: ts.Node): node is ts.PropertyAccessExpression =>
+  api.isPropertyAccessExpression(node) && isThis(node.expression);
+
+/** The object leaves the walked code, or `eval` can reach it. */
+const showsThis = (node: ts.Node): boolean =>
+  isThis(node) || node.kind === api.SyntaxKind.SuperKeyword || (api.isIdentifier(node) && node.text === "eval");
+
+const SHORT_CIRCUIT: ReadonlySet<ts.SyntaxKind> = new Set([
+  api.SyntaxKind.AmpersandAmpersandToken,
+  api.SyntaxKind.BarBarToken,
+  api.SyntaxKind.QuestionQuestionToken,
+  api.SyntaxKind.AmpersandAmpersandEqualsToken,
+  api.SyntaxKind.BarBarEqualsToken,
+  api.SyntaxKind.QuestionQuestionEqualsToken,
+]);
+
+/** All its parts run, in order, where it is reached and nothing throws. */
+const runsAlways = (node: ts.Node): boolean =>
+  api.isBlock(node) ||
+  api.isExpressionStatement(node) ||
+  api.isVariableStatement(node) ||
+  api.isVariableDeclarationList(node) ||
+  api.isVariableDeclaration(node) ||
+  api.isParenthesizedExpression(node) ||
+  api.isNewExpression(node) ||
+  api.isArrayLiteralExpression(node) ||
+  api.isObjectLiteralExpression(node) ||
+  api.isPropertyAssignment(node) ||
+  api.isPrefixUnaryExpression(node) ||
+  (api.isBinaryExpression(node) && !SHORT_CIRCUIT.has(node.operatorToken.kind));

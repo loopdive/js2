@@ -21,6 +21,7 @@ import {
   SYMBOL,
 } from "./objects.js";
 import { AFTER_THE_FILE } from "./clock.js";
+import { CONVERSIONS } from "./conversions.js";
 import type { ProgramFlow } from "./program-flow.js";
 
 const fromOutside = (at: ts.Node): Known => open("value from outside the file", at);
@@ -58,7 +59,9 @@ export class Outside {
   /** The first moment at which it can be used from outside. */
   readonly #since = new Map<AbstractObject, number>();
   readonly #touched = new Set<AbstractObject>();
+  /** Functions that the language calls by name, and those of them that not only a conversion does. */
   readonly #unseen = new Set<AbstractObject>();
+  readonly #unspelled = new Set<AbstractObject>();
 
   constructor(
     private readonly flow: ProgramFlow,
@@ -66,9 +69,9 @@ export class Outside {
   ) {
     this.anything = fromOutside(source);
     this.#anyHandedOut = new AbstractObject(
-      { at: "outside", site: "outside" },
+      { at: "outside", site: "outside", isOnlyOne: false },
       { name: OBJECT, isIterable: true },
-      flow.growth,
+      flow,
     );
   }
 
@@ -125,9 +128,12 @@ export class Outside {
   }
 
   /** The language itself may call the functions, as it does `toString`; what they give stays in the file. */
-  callUnseen(functions: Known): void {
-    for (const object of objectsOf(functions))
-      if (!object.isBuiltIn && object.code) this.#give(object, this.#unseen, () => this.#unseen.add(object));
+  callUnseen(functions: Known, key: Key): void {
+    for (const object of objectsOf(functions)) {
+      if (object.isBuiltIn || !object.code) continue;
+      this.#give(object, this.#unseen, () => this.#unseen.add(object));
+      if (!CONVERSIONS.has(key)) this.#give(object, this.#unspelled, () => this.#unspelled.add(object));
+    }
   }
 
   /** Runs what was handed out, each at the first moment that it can. */
@@ -138,8 +144,12 @@ export class Outside {
     };
     runEach(this.#touched, (object) => this.#runAccessors(object));
     const holdersOf = this.#holders();
+    const converted = this.flow.conversions.reached();
+    const canConvert = (object: AbstractObject): boolean =>
+      object.isBuiltIn || object.isHandedOut || converted.has(object);
     runEach(this.#unseen, (object) => {
       const self = holdersOf(object) ?? this.anything;
+      if (!this.#unspelled.has(object) && !self.open && !objectsOf(self).some(canConvert)) return;
       this.touch(object.code!.call(self, { listed: [], more: this.anything }, this.source));
     });
     runEach(this.#handedOut.keys(), (object) => this.#use(object, holdersOf(object)));

@@ -13,7 +13,7 @@ import { isOnlyInt32 } from "./numbers.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { indexSource, isBinding, isFunction, type Solved } from "./source-index.js";
 
-interface KnownTypes {
+export interface KnownTypes {
   readonly flow: ProgramFlow;
   expression(node: ts.Expression): Known;
   /** What a name is bound to, or what a function returns. */

@@ -11,16 +11,22 @@ export const AFTER_THE_FILE = Number.POSITIVE_INFINITY;
 export class Clock {
   /** The position of the statement at the top of the file that runs. */
   #now = BEFORE_THE_FILE;
+  #isExact = false;
 
   get now(): number {
     return this.#now;
   }
 
-  at<T>(moment: number, run: () => T): T {
-    const outer = this.#now;
-    this.#now = moment;
+  /** The code runs at this very moment and never again, unlike a function that can be called later too. */
+  get isExact(): boolean {
+    return this.#isExact;
+  }
+
+  at<T>(moment: number, run: () => T, isExact = false): T {
+    const outer = [this.#now, this.#isExact] as const;
+    [this.#now, this.#isExact] = [moment, isExact];
     const result = run();
-    this.#now = outer;
+    [this.#now, this.#isExact] = outer;
     return result;
   }
 

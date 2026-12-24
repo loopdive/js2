@@ -5,6 +5,7 @@
 import { createRequire } from "node:module";
 import type { Known } from "../../src/ir/analysis/object-flow/known.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
+import { type FieldType, type SealedLayout, sealedLayouts } from "../../src/ir/program/sealed-layouts.ts";
 import { typeName } from "../../scripts/lib/type-view/spots.mts";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { isStoreTarget } from "../../src/shared/binding-writes.ts";
@@ -75,6 +76,29 @@ function instrument(source: string, stated: readonly { readonly node: ts.Node }[
   return out + source.slice(from);
 }
 
+/** What an object has that its layout does not say; before its constructor is done, fields can still be missing. */
+export function differsFrom({ fields }: SealedLayout, value: object, isDone: boolean): string | undefined {
+  const own = Object.getOwnPropertyDescriptors(value);
+  const other = Object.keys(own).find((name) => !fields.some((field) => field.name === name));
+  if (other) return `has the field ${other}`;
+  for (const { name, type } of fields) {
+    // Only its class can look at a private field.
+    if (name.startsWith("#")) continue;
+    if (own[name] ? !own[name].writable : !isDone) continue;
+    const held = (value as Record<string, unknown>)[name];
+    if (!fits(type, held)) return `has ${String(held)} in ${name}, which is ${type.kind}`;
+  }
+  return undefined;
+}
+
+function fits({ kind, nullable }: FieldType, value: unknown): boolean {
+  if (value === undefined) return nullable === "undefined" || nullable === "both";
+  if (value === null) return nullable === "null" || nullable === "both";
+  if (kind === "int32") return Object.is(value, (value as number) | 0);
+  const real: string = typeof value;
+  return kind === "dynamic" || real === (kind === "instance" ? "object" : kind);
+}
+
 const turnsOfTheEventLoop = (): Promise<void> => new Promise((done) => setTimeout(done, 20));
 
 export async function checkClaims(source: string): Promise<Checked> {
@@ -82,6 +106,7 @@ export async function checkClaims(source: string): Promise<Checked> {
     allowJs: true,
   });
   const types = knownTypes(entryFile, checker);
+  const sealed = sealedLayouts(types);
   const stated: { node: ts.Expression; known: Known }[] = [];
   const visit = (node: ts.Node): void => {
     if (isValue(node) && canWrap(node)) {
@@ -93,12 +118,22 @@ export async function checkClaims(source: string): Promise<Checked> {
   visit(entryFile);
   const reached = new Set<number>();
   const wrong = new Set<string>();
+  const made = new Map<object, readonly SealedLayout[]>();
+  const checkLayout = (value: object, layouts: readonly SealedLayout[], isDone: boolean): void => {
+    const found = layouts.map((layout) => differsFrom(layout, value, isDone));
+    if (found.every((difference) => difference)) wrong.add(`${layouts[0]!.name} ${found[0]}`);
+  };
   const check = (index: number, value: unknown): unknown => {
     const { known, node } = stated[index]!;
     reached.add(index);
     if (!holds(known, value)) {
       const real = Array.isArray(value) ? "array" : value === null ? "null" : typeof value;
       wrong.add(`${node.getText()}: ${typeName(known, "expression") || "never"}, but it is ${real}`);
+    }
+    const type = sealed.typeOf(node);
+    if (type.kind === "instance" && typeof value === "object" && value !== null) {
+      made.set(value, type.layouts);
+      checkLayout(value, type.layouts, false);
     }
     return value;
   };
@@ -116,5 +151,6 @@ export async function checkClaims(source: string): Promise<Checked> {
     thrown = error;
   }
   await turnsOfTheEventLoop();
+  for (const [value, layouts] of made) checkLayout(value, layouts, true);
   return { reached: reached.size, wrong: [...wrong], thrown };
 }

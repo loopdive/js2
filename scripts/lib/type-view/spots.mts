@@ -5,6 +5,7 @@
 // them erased and none of TypeScript's types.
 import { stripTypeScriptTypes } from "node:module";
 import type ts from "typescript";
+import { type SealedLayouts, sealedLayouts } from "../../../src/ir/program/sealed-layouts.ts";
 import { ts as api } from "../../../src/ts-api.ts";
 import { type Known, withoutInt32 } from "../../../src/ir/analysis/object-flow/known.ts";
 import { contradicts, knownTypes } from "../../../src/ir/analysis/object-flow/known-types.ts";
@@ -47,6 +48,8 @@ export interface TypeView {
   readonly spots: readonly Spot[];
   /** The functions the compiler cannot lower, by their start, with its reason. */
   readonly refused: ReadonlyMap<number, string>;
+  /** What each constructor makes, for a compiler that uses all that is known. */
+  readonly layouts: SealedLayouts["all"];
 }
 
 export function viewTypes(fileName: string, text: string): TypeView {
@@ -92,7 +95,7 @@ export function viewTypes(fileName: string, text: string): TypeView {
     api.forEachChild(node, visit);
   };
   visit(bare.source);
-  return { spots, refused: written.refused };
+  return { spots, refused: written.refused, layouts: sealedLayouts(known).all };
 }
 
 const hasResult = (fn: FunctionNode): boolean => !api.isConstructorDeclaration(fn) && !api.isSetAccessorDeclaration(fn);

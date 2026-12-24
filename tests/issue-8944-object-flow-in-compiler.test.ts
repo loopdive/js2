@@ -1,9 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8944) The list of what the built-in objects have, against the engine that runs the test.
+// (#8944) The list of what the built-in objects have, against the engine that runs the test, and which constructors have
+// fixed fields. `issue-8869-object-flow.test.ts` runs the same programs and compares the fields with the real objects.
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
+import { analyzeMultiSource } from "../src/checker/index.js";
 import { engineIterator, engineProperty, isEngineFunction } from "../src/ir/analysis/object-flow/engine-properties.js";
+import { knownTypes } from "../src/ir/analysis/object-flow/known-types.js";
+import { type FieldType, sealedLayouts } from "../src/ir/program/sealed-layouts.js";
+import { programsIn } from "./helpers/type-view-programs.js";
 
 const ENGINE = runInNewContext("globalThis") as object;
 
@@ -30,8 +35,65 @@ function differences(path: string, object: object, seen = new Set<object>()): st
   return found;
 }
 
+const NULLABLE: Record<FieldType["nullable"], string> = { never: "", null: "?null", undefined: "?", both: "??" };
+
+const nameOf = (type: FieldType): string =>
+  (type.kind === "instance" ? type.layouts.map(({ name }) => name).join("|") : type.kind) + NULLABLE[type.nullable];
+
+/** One line for each constructor; `^` marks a field that starts with the value of the prototype. */
+function layoutsOf(source: string): string[] {
+  const { entryFile, checker } = analyzeMultiSource({ "./source.js": source }, "./source.js", undefined, {
+    allowJs: true,
+  });
+  return sealedLayouts(knownTypes(entryFile, checker)).all.map((layout) => {
+    if ("refused" in layout) return `${layout.name}: ${layout.refused}`;
+    const fields = layout.fields.map(
+      ({ name, type, isInherited }) => `${name}${isInherited ? "^" : ""} ${nameOf(type)}`,
+    );
+    return `${layout.name} { ${fields.join(", ")} }`;
+  });
+}
+
+/** By the name of the program in `fixtures/type-view/programs/layouts.js`. */
+const LAYOUTS: Record<string, string[]> = {
+  "layout-accessor": ["Watched: `a` can change in the prototype"],
+  "layout-branches": ["Either { a int32, b string, late boolean? }"],
+  "layout-class": [
+    "Item { next Item|Special??, count number, #secret string }",
+    "Special { count number, extra number, #secret string, next Item|Special?? }",
+  ],
+  "layout-class-prototype": ["Fixed {  }"],
+  "layout-conditional-store": [],
+  "layout-converts": ["Money { n int32 }"],
+  "layout-converts-unseen": ["Count: use by the built-in Array.prototype.slice"],
+  "layout-default": ["Tree { root^ dynamic??, size^ number? }"],
+  "layout-default-changes": ["Late: `v` can change in the prototype"],
+  "layout-eval": ["Hidden: code outside the file gets it"],
+  "layout-frozen": [],
+  "layout-helper": [
+    "Base { setup^ dynamic?, name string, state int32 }",
+    "Derived { own number, name string, state int32 }",
+  ],
+  "layout-listed": ["Bag: for-in"],
+  "layout-loop-store": [],
+  "layout-never-converts": ["Shown { n int32 }"],
+  "layout-plain": ["Point { x number, y number }"],
+  "layout-read-early": ["Early { copy int32?, v int32?, both dynamic, first int32?, w int32? }"],
+  "layout-replaced": ["Shape {  }"],
+  "layout-stored-again": [],
+  "layout-super": [
+    "Leaf { last int32?, kind dynamic, first int32? }",
+    "Bare { last int32?, kind dynamic, more dynamic, first int32? }",
+  ],
+};
+
 describe("#8944 — object flow in the compiler", () => {
   it("lists what the engine has", () => {
     expect(differences("", ENGINE)).toEqual([]);
+  });
+
+  it("gives each constructor fixed fields or the reason why not", () => {
+    const programs = programsIn("layouts").map(([name, source]) => [name, layoutsOf(source)]);
+    expect(Object.fromEntries(programs)).toEqual(LAYOUTS);
   });
 });

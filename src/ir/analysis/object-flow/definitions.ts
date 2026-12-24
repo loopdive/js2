@@ -78,7 +78,11 @@ export class Definitions {
       this.evaluation.within(place, () => {
         if (api.isClassStaticBlockDeclaration(member)) return this.evaluation.statements.statement(member.body);
         if (api.isPropertyDeclaration(member)) {
-          const value = member.initializer ? this.evaluation.expression(member.initializer) : UNDEFINED;
+          const { clock } = this.evaluation.flow;
+          const initial = (): Known =>
+            member.initializer ? this.evaluation.expression(member.initializer) : UNDEFINED;
+          // That of an instance runs for each `new`.
+          const value = clock.at(clock.now, initial, isStatic && clock.isExact);
           this.define(isStatic ? made : own.self, keys, value, false);
         } else if (isFunction(member) && !api.isConstructorDeclaration(member)) this.member(only(home), keys, member);
         else if (isFunction(member)) this.#enclosed(member);
