@@ -24,15 +24,9 @@ import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEn
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
-import { classDefinitionExpressions, directFunctionKey } from "./class-definition-expressions.js";
+import { classDefinitionExpressions } from "./class-definition-expressions.js";
 import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
-import {
-  classHeritage,
-  evaluatedKey,
-  isClassDefinition,
-  isErasedField,
-  isStaticElement,
-} from "../../shared/class-syntax.js";
+import { classHeritage, isClassDefinition, isErasedField, isStaticElement } from "../../shared/class-syntax.js";
 import { rejectsLiteralEvalText } from "../eval/literal-dynamic-code.js";
 import type { IrClassId } from "../identity.js";
 import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
@@ -218,28 +212,17 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
     const isParameterProperty = (parameter: ts.ParameterDeclaration) =>
       ts.getCombinedModifierFlags(parameter) & ts.ModifierFlags.ParameterPropertyModifier;
     if (member.parameters.some(isParameterProperty)) return "a parameter property";
-  } else {
-    const key = keyRefusal(member.name);
-    if (key) return key;
   }
   return bodyRefusal(member);
 }
 
-/** What an element's computed key has no lowering for. */
-function keyRefusal(name: ts.PropertyName): string | undefined {
-  const key = evaluatedKey(name);
-  if (!key) return undefined;
-  // (#8159) The inventory owns a function made inside a key's expression by the class, which is no unit to lift it in.
-  return holds(name, ts.isFunctionLike) && !directFunctionKey(key) ? "a computed key that makes a function" : undefined;
-}
-
 /**
- * (#8336) A field the value path does not define (`class-initializers.ts`): an auto-accessor (its own step), a key
- * {@link keyRefusal} refuses, or what {@link initializerRefusal} names.
+ * (#8336) A field the value path does not define (`class-initializers.ts`): an auto-accessor (its own step),
+ * or what {@link initializerRefusal} names.
  */
 function fieldRefusal(field: ts.PropertyDeclaration): string | undefined {
   if (ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Accessor) return "an auto-accessor";
-  return keyRefusal(field.name) ?? (field.initializer && initializerRefusal(field.initializer, "a field initializer"));
+  return field.initializer && initializerRefusal(field.initializer, "a field initializer");
 }
 
 /** A direct `eval` that may run its text. (#8949) One whose text PerformEval rejects throws the SyntaxError anywhere. */
@@ -268,23 +251,26 @@ function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   return holds(member, runsEvalText) ? "a direct `eval` call" : undefined;
 }
 
-/** Whether the member's code, nested functions and arrows included (a nested class's not), holds a node `test` accepts. */
+/**
+ * Whether the member's code holds a node `test` accepts: nested functions and arrows included, and of a nested class what
+ * its definition evaluates.
+ */
 function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
   const visit = (child: ts.Node): boolean =>
-    test(child) || (!ts.isClassLike(child) && (ts.forEachChild(child, visit) ?? false));
+    test(child) ||
+    (ts.isClassLike(child)
+      ? classDefinitionExpressions(child).some(({ expression }) => visit(expression))
+      : (ts.forEachChild(child, visit) ?? false));
   return ts.forEachChild(member, visit) ?? false;
 }
 
 /**
- * (#8167) A heritage the class value does not take: one that makes a function (the inventory owns it by the class),
- * and (#8441) a realm global whose object `super(…)` does not make. `undefined` and any other non-constructor is
- * ClassDefinitionEvaluation's TypeError at run time.
+ * (#8441) A heritage the class value does not take: a realm global whose object `super(…)` does not make. `undefined`
+ * and any other non-constructor is ClassDefinitionEvaluation's TypeError at run time.
  */
 function heritageRefusal(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): string | undefined {
   const heritage = classHeritage(node);
   if (!heritage) return undefined;
-  if (anyNode(heritage, (child) => ts.isFunctionLike(child) || ts.isClassLike(child)))
-    return "has a heritage that makes a function, which no unit lifts (#8167)";
   if (heritage.kind === ts.SyntaxKind.NullKeyword) return undefined;
   const ctor = ts.isIdentifier(heritage) ? realmConstructorId(heritage.text) : undefined;
   if (ts.isIdentifier(heritage) && !(ctor && isHeritageConstructor(ctor))) {
