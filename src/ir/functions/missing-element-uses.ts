@@ -7,10 +7,9 @@ import { isNumericCompoundAssignment, outermostParenthesized } from "../../share
 import { forEachChild, ts } from "../../ts-api.js";
 import { isCondition } from "../analysis/i32-slots.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
+import { SUMS } from "../analysis/number-operations.js";
 import { isNumericReaderOperator } from "../analysis/operand-admissibility.js";
 import type { CallsInSight, NamedFunction } from "./calls-in-sight.js";
-
-export const SUMS: ReadonlySet<ts.SyntaxKind> = new Set([ts.SyntaxKind.PlusToken, ts.SyntaxKind.PlusEqualsToken]);
 
 export interface MissingElementProgram {
   readonly solved: FixpointQuestions;
