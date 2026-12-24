@@ -41,13 +41,16 @@ them for this reason alone.
 - **Names the rewrite makes** share one prefix (`written-names.ts`). Until now any `__js2wasm_` in a file kept its evals
   from being written, and the harness's prelude has such names.
 - **Global names of other environments.** `global`, `self` and `window` are ordinary global names in standalone:
-  `excludedGlobalKey` asks `realmGlobalMayHold`, as the eval's own check does. This removes a second list.
+  `excludedGlobalKey` asks `realmGlobalMayHold`, as the eval's own check does. That list is gone.
 
 Quality: one module per concern; the analysis and writing steps of `withInlinedEvals` run in one shared function.
 
 ## Result
 
-RESULT
+Measured 2026-12-24 on the Prepared path against CI's run on main `cbb0964c`, together with #8958, #8995 and #9035:
+
+- Of the 222 ES5 files that still failed with those, 66 more pass; 156 of 8,987 are left.
+- Control: 2,046 test runs of every file that names `eval` or `Function` code, none of the passing ones lost.
 
 ## Left out
 

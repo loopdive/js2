@@ -149,6 +149,10 @@ describe("#8958 what the rewrite of a text must not show", () => {
         eval("var late = 1;"); if (late !== 1) throw 2;
       })();`,
     ],
+    [
+      "an indirect text sees no var of a direct one",
+      `(function () { eval("var y = 1;"); if ((0, eval)("typeof y") + y !== "undefined1") throw 1; })();`,
+    ],
     ["a default value that reads a later parameter, never called", `(function (a = eval("b"), b = 2) { return a; });`],
   ])("%s", async (_title, source) => {
     expect(await runPreparedScript(source, "test.js", TEST262_SCRIPT)).toBe("returned");
@@ -156,10 +160,6 @@ describe("#8958 what the rewrite of a text must not show", () => {
 
   // These abort rather than run the text with the wrong bindings.
   it.each([
-    [
-      "an indirect text sees no var of a direct one",
-      `(function () { eval("var y = 1;"); return (0, eval)("typeof y") + y; })();`,
-    ],
     ["an indirect text sees no arguments object", `(function () { (0, eval)("typeof arguments"); })();`],
     [
       "a function is no value of a catch parameter",
@@ -168,7 +168,7 @@ describe("#8958 what the rewrite of a text must not show", () => {
     ["a held text may change", `(function () { let t = "1"; eval("\\u0074 = '2'"); return eval(t); })();`],
     [
       "a name of the rewrite is the program's",
-      `(function () { var __js2wasm_completion = 5; return eval("if (1) 2"); })();`,
+      `(function () { var __js2wasm_inlined_completion = 5; return eval("if (1) 2"); })();`,
     ],
   ])("%s", async (_title, source) => {
     await expect(runPreparedScript(source, "test.js", TEST262_SCRIPT)).rejects.toThrow("RuntimeError");

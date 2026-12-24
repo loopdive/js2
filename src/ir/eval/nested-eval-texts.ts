@@ -21,7 +21,7 @@ export function withOwnEvals(text: string, mayReplaceEval: boolean): string {
       return;
     }
     const call = node as ts.CallExpression;
-    edits.push(callReplacement(call, mayReplaceEval ? guardedEvalCall(call, inlined) : inlined));
+    edits.push(callReplacement(call, mayReplaceEval ? guardedEvalCall(call, inlined, false) : inlined));
   };
   visit(file);
   return applyEdits(text, edits);

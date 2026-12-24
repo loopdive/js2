@@ -2399,6 +2399,14 @@
       "nextBoundary": "Move the check of a text run from strict code to the frontend with literal eval admission."
     },
     {
+      "path": "src/ir/eval/text-at-call.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9075",
+      "nextBoundary": "Move the meaning of a text at its call to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/functions/counted-arguments.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
