@@ -110,15 +110,19 @@ function importText(call: ts.CallExpression): string {
   return isNode ? `(${wrapped})` : `(${exports}.__esModule ? ${exports} : ${wrapped})`;
 }
 
-/** `var __helper = …`, which esbuild puts in front of the code. */
-function helperNames(source: ts.SourceFile): string[] {
-  return source.statements.flatMap(
-    (each) => /^var (__\w+) = /.exec(commonJsModule(each) ? "" : each.getText())?.[1] ?? [],
+/** `var __helper = …`, which esbuild puts in front of the code; a comment with its path starts the first file. */
+function helpersOf(source: ts.SourceFile): ts.VariableStatement[] {
+  const end = source.statements.findIndex(
+    (each) => commonJsModule(each) || each.getFullText().trimStart().startsWith("//"),
   );
+  return source.statements.slice(0, end === -1 ? undefined : end).filter(ts.isVariableStatement);
 }
 
 /** Fails where a helper is left that `editsOf` does not write out: without its definition, it would mean anything. */
-function assertNoHelper(text: string, names: readonly string[]): void {
+function assertNoHelper(text: string, helpers: readonly ts.VariableStatement[]): void {
+  const names = helpers.flatMap(({ declarationList }) =>
+    declarationList.declarations.map(({ name }) => name.getText()),
+  );
   const left = names.find((name) => new RegExp(`(?<![\\w$.])${name.replaceAll("$", "\\$")}(?=\\()`).test(text));
   if (left) throw new Error(`the helper ${left} of esbuild is not written out`);
 }
@@ -136,13 +140,10 @@ function editsOf(source: ts.SourceFile): Edit[] {
       edits.push({ start: call.getStart(), end: call.end, text });
     } else ts.forEachChild(node, visit);
   };
-  const isHelper = (each: ts.Statement): boolean => /^var __\w+ = /.test(each.getText()) && !commonJsModule(each);
-  let isBeforeCode = true;
-  for (const statement of source.statements) {
-    isBeforeCode &&= isHelper(statement) || ts.isExpressionStatement(statement);
-    if (isBeforeCode && isHelper(statement)) edits.push({ start: statement.getStart(), end: statement.end, text: "" });
+  const helpers: readonly ts.Statement[] = helpersOf(source);
+  for (const statement of source.statements)
+    if (helpers.includes(statement)) edits.push({ start: statement.getStart(), end: statement.end, text: "" });
     else visit(statement);
-  }
   for (const module of modules.values()) edits.push(...moduleEdits(module, inOrder.has(module.name)));
   return edits.sort((a, b) => a.start - b.start);
 }
@@ -198,7 +199,7 @@ export async function linkPackage(specifier: string, directory: string): Promise
   const map = new SourceMap(JSON.parse(file(".map")));
   const isCommonJs = source.statements.some(commonJsModule);
   const { text, positionBefore } = applied(source.text, editsOf(source));
-  assertNoHelper(text, helperNames(source));
+  assertNoHelper(text, helpersOf(source));
   // Files of the `import` kind are strict, and their names are no properties of the global object. Of the others, only
   // those that say so are strict; what `import` files there are next to them is then taken for sloppy too.
   const before = isCommonJs ? "(function () {\n" : "";
