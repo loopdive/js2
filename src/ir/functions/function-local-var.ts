@@ -27,12 +27,14 @@ function addBindingNames(name: ts.BindingName, counts: Map<string, number>): voi
 
 /**
  * Every binding of a function body (or script) outside nested functions: each name's count over parameters,
- * variable, function, class and catch declarations at any block depth, and the `var` declarations.
+ * variable, function, class and catch declarations at any block depth, and the `var` declarations. With
+ * `overlappingOnly` the count is of a `var` of the body's own statements: a block's `let`, `const` or class of its name
+ * and a catch's plain parameter are other bindings, which hide it where they are in scope (`block-shadowing.ts`).
  */
 function collectBindings(
   body: ts.Node,
   parameterNames: Iterable<string>,
-  separateCatch = false,
+  overlappingOnly = false,
 ): { bindingCounts: Map<string, number>; varDeclarations: ts.VariableDeclaration[]; containsForOf: boolean } {
   const bindingCounts = new Map<string, number>();
   for (const name of parameterNames) bindingCounts.set(name, 1);
@@ -47,15 +49,13 @@ function collectBindings(
     }
     if (ts.isForOfStatement(node)) containsForOf = true;
     if (ts.isVariableDeclaration(node)) {
-      if (separateCatch && ts.isCatchClause(node.parent) && ts.isIdentifier(node.name)) return;
-      addBindingNames(node.name, bindingCounts);
-      if (ts.isVariableDeclarationList(node.parent) && isVarDeclarationList(node.parent)) {
-        varDeclarations.push(node);
-      }
-    } else if (ts.isClassDeclaration(node) && node.name) {
+      const isVar = ts.isVariableDeclarationList(node.parent) && isVarDeclarationList(node.parent);
+      if (isVar) varDeclarations.push(node);
+      if (isVar || !overlappingOnly) addBindingNames(node.name, bindingCounts);
+    } else if (ts.isClassDeclaration(node) && node.name && !overlappingOnly) {
       bindingCounts.set(node.name.text, (bindingCounts.get(node.name.text) ?? 0) + 1);
     } else if (ts.isCatchClause(node) && node.variableDeclaration) {
-      if (!separateCatch || !ts.isIdentifier(node.variableDeclaration.name))
+      if (!overlappingOnly || !ts.isIdentifier(node.variableDeclaration.name))
         addBindingNames(node.variableDeclaration.name, bindingCounts);
     }
     forEachChild(node, visit);
