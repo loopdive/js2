@@ -3,7 +3,8 @@
  * (#8547) The own members of the built-ins that the realm catalog's rows leave out, by owner. A key of a catalog row
  * counts in every program: a read of that name may then reach a built-in (`isRealmCatalogKey`). These count only where
  * a program lists a built-in's own keys and so holds its complete row (`completeRow`). No function here has an
- * algorithm: its call aborts, "call through a value of a built-in the realm cannot call".
+ * algorithm but (#8927) Error.captureStackTrace, where the program names it: its call aborts, "call through a value of a
+ * built-in the realm cannot call".
  */
 import type { RealmMethod } from "../../shared/contracts/realm-method.js";
 import {
@@ -21,6 +22,7 @@ import {
   iteratorPrototypeId,
   lazyIteratorPrototypeId,
 } from "./iterator-objects.js";
+import { ERROR_CAPTURE_STACK_TRACE, ERROR_STACK_TRACE_LIMIT } from "./realm-error-family.js";
 import type { WellKnownSymbolName } from "./well-known-symbols.js";
 
 interface UnlistedMembers {
@@ -55,8 +57,8 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%Date.prototype%": [symbolMethod("Date.prototype", false)("toPrimitive", 1, ["OrdinaryToPrimitive"])],
   // V8's additions, not the specification's: Node's and Deno's primordials copy them, and a missing key would be silent.
   "%Error%": [
-    method("Error")(["captureStackTrace", 2, ["RequireObject"]]),
-    { properties: [data("stackTraceLimit", { kind: "number", value: 10 }, true, true, true)], rows: [] },
+    method("Error")([ERROR_CAPTURE_STACK_TRACE, 2, ["RequireObject"]]),
+    { properties: [data(ERROR_STACK_TRACE_LIMIT, { kind: "number", value: 10 }, true, true, true)], rows: [] },
   ],
   "%IteratorPrototype%": [symbolMethod("IteratorPrototype")("dispose", 0, ["GetMethod", "Call"])],
   "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
@@ -84,7 +86,7 @@ const COMPLETE_CONSTRUCTORS = [
 export const COMPLETE_ROW_IDS: ReadonlySet<string> = new Set([
   ...COMPLETE_CONSTRUCTORS.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
   // Proxy has no `prototype`.
-  ...["%Math%", "%JSON%", "%Reflect%", "%Proxy%", "%Error%"],
+  ...["%Math%", "%JSON%", "%Reflect%", "%Atomics%", "%Proxy%", "%Error%"],
   ...["%IteratorPrototype%", "%GeneratorPrototype%", "%GeneratorFunction.prototype%"],
   ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
   ...LAZY_ITERATOR_KINDS.map(lazyIteratorPrototypeId),

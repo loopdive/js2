@@ -309,6 +309,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.promise-record-set": declaration("js.object.promise-record-set", [EXTERNAL, FLAGS, EXTERNAL], []),
   "js.object.enqueue-job": declaration("js.object.enqueue-job", [EXTERNAL], []),
   "js.object.take-jobs": declaration("js.object.take-jobs", [], [EXTERNAL]),
+  // (#8846) The head of the agent's waiters: the one the first call passed.
+  "js.object.agent-waiters": declaration("js.object.agent-waiters", [EXTERNAL], [EXTERNAL]),
   // (#7354 G1) A new error of the Error constructor `selector` (its index in `NATIVE_ERROR_CONSTRUCTORS`), with the
   // already converted `message`, or none for null; and Error.prototype.toString of an object (§20.5.3.4).
   "js.object.create-error": declaration("js.object.create-error", [EXTERNAL, I32], [EXTERNAL]),

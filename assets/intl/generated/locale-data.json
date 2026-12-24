@@ -13960,6 +13960,20 @@
         "bytes": 220093
       },
       {
+        "path": "pinned-input/transform-destination.json",
+        "sourcePath": "cldr-json/cldr-bcp47/bcp47/transform-destination.json",
+        "url": "https://raw.githubusercontent.com/unicode-org/cldr-json/bb334e8d6250c9363e957e131bf7e6d08ec72f91/cldr-json/cldr-bcp47/bcp47/transform-destination.json",
+        "sha256": "7486e03deb1836f307b89911c683a7f5842050f65f224913d064325fbe60e2df",
+        "bytes": 4551
+      },
+      {
+        "path": "pinned-input/transform.json",
+        "sourcePath": "cldr-json/cldr-bcp47/bcp47/transform.json",
+        "url": "https://raw.githubusercontent.com/unicode-org/cldr-json/bb334e8d6250c9363e957e131bf7e6d08ec72f91/cldr-json/cldr-bcp47/bcp47/transform.json",
+        "sha256": "a9774cdb983dcf2f2cefd65d8181b9ccc36e9c68036f0f9e97ce3cf7056bf472",
+        "bytes": 4767
+      },
+      {
         "path": "pinned-input/unicode-calendar.json",
         "sourcePath": "cldr-json/cldr-bcp47/bcp47/calendar.json",
         "url": "https://raw.githubusercontent.com/unicode-org/cldr-json/bb334e8d6250c9363e957e131bf7e6d08ec72f91/cldr-json/cldr-bcp47/bcp47/calendar.json",
@@ -14022,6 +14036,390 @@
       "sha256": "220ba0e1c43b99530d2d5bdb892a99dca0989414f51ab695ecd90163eaa1ec3b",
       "sourcePath": "LICENSE",
       "url": "https://raw.githubusercontent.com/unicode-org/cldr-json/bb334e8d6250c9363e957e131bf7e6d08ec72f91/LICENSE"
+    }
+  },
+  "transformedExtension": {
+    "keyAliases": {},
+    "keys": {
+      "d0": {
+        "aliases": [],
+        "deprecated": false,
+        "placeholders": {},
+        "preferred": null,
+        "typeAliases": {
+          "fullwidth": "fwidth",
+          "halfwidth": "hwidth",
+          "name": "charname",
+          "numericPinyin": "npinyin",
+          "publishing": "publish"
+        },
+        "types": {
+          "accents": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "ascii": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "casefold": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "charname": {
+            "aliases": [
+              "name"
+            ],
+            "deprecated": false,
+            "preferred": null
+          },
+          "digit": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "fcc": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "fcd": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "fwidth": {
+            "aliases": [
+              "fullwidth"
+            ],
+            "deprecated": false,
+            "preferred": null
+          },
+          "hex": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "hwidth": {
+            "aliases": [
+              "halfwidth"
+            ],
+            "deprecated": false,
+            "preferred": null
+          },
+          "lower": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "morse": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "nfc": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "nfd": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "nfkc": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "nfkd": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "npinyin": {
+            "aliases": [
+              "numericPinyin"
+            ],
+            "deprecated": false,
+            "preferred": null
+          },
+          "null": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "publish": {
+            "aliases": [
+              "publishing"
+            ],
+            "deprecated": false,
+            "preferred": null
+          },
+          "remove": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "title": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "upper": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "zawgyi": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          }
+        },
+        "valueType": null
+      },
+      "m0": {
+        "aliases": [],
+        "deprecated": false,
+        "placeholders": {},
+        "preferred": null,
+        "typeAliases": {
+          "beta-metsehaf": "betamets",
+          "c": "c11",
+          "ies-jes": "iesjes",
+          "names": "prprname",
+          "tekie-alibekit": "tekieali"
+        },
+        "types": {
+          "aethiopi": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "alaloc": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "betamets": {
+            "aliases": [
+              "beta-metsehaf"
+            ],
+            "deprecated": false,
+            "preferred": null
+          },
+          "bgn": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "buckwalt": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "c11": {
+            "aliases": [
+              "c"
+            ],
+            "deprecated": false,
+            "preferred": null
+          },
+          "css": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "din": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "es3842": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "ewts": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "gost": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "gurage": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "gutgarts": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "iast": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "iesjes": {
+            "aliases": [
+              "ies-jes"
+            ],
+            "deprecated": false,
+            "preferred": null
+          },
+          "iso": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "java": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "lambdin": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "mcst": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "mns": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "percent": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "perl": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "plain": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "prprname": {
+            "aliases": [
+              "names"
+            ],
+            "deprecated": false,
+            "preferred": null
+          },
+          "satts": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "sera": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "tekieali": {
+            "aliases": [
+              "tekie-alibekit"
+            ],
+            "deprecated": false,
+            "preferred": null
+          },
+          "ungegn": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "unicode": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "xaleget": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "xml": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "xml10": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          }
+        },
+        "valueType": null
+      },
+      "s0": {
+        "aliases": [],
+        "deprecated": false,
+        "placeholders": {},
+        "preferred": null,
+        "typeAliases": {
+          "numericPinyin": "npinyin",
+          "publishing": "publish"
+        },
+        "types": {
+          "accents": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "ascii": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "hex": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "morse": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          },
+          "npinyin": {
+            "aliases": [
+              "numericPinyin"
+            ],
+            "deprecated": false,
+            "preferred": null
+          },
+          "publish": {
+            "aliases": [
+              "publishing"
+            ],
+            "deprecated": false,
+            "preferred": null
+          },
+          "zawgyi": {
+            "aliases": [],
+            "deprecated": false,
+            "preferred": null
+          }
+        },
+        "valueType": null
+      }
     }
   },
   "unicodeExtension": {

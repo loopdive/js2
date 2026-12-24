@@ -3,8 +3,8 @@
 // #8375 — ISO 8601 duration strings (the goal TemporalDurationString).
 import { toIntegerWithTruncation } from "./abstract-ops.js";
 import type { DurationRecord } from "./duration-record.js";
-import { rangeError, sliceText } from "./intrinsics.js";
-import { floor } from "./mathematical.js";
+import { rangeError, sliceText } from "../shared/intrinsics.js";
+import { floor } from "../shared/mathematical.js";
 import {
   type TextCursor,
   atDecimalSeparator,

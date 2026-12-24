@@ -127,6 +127,11 @@ import {
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import { sourceComputedGlobalReads } from "../../shared/intrinsic-prototype-writes.js";
 import {
+  declarationsCalledByName,
+  hasUndefinedReceiver,
+  isCalledWithoutReceiver,
+} from "../functions/receiverless-calls.js";
+import {
   planSourceGoal,
   planTopLevelThis,
   type SourceGoalPlan,
@@ -616,6 +621,64 @@ const takesDynamicValues = (checker: ts.TypeChecker, policy: LanePolicy, fn: ts.
   fn.parameters.every((parameter) => sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic");
 
 /**
+ * The declarations that have a function value, and (#8813) what `this` is where a call passes no receiver:
+ * `undefinedReceiver`, for a declaration without a value, whether it is always `undefined`; `receivesGlobalObject`
+ * whether some such call binds the global object.
+ */
+function declarationReceivers(
+  { checker, codeStrictness }: DynamicSourceInput,
+  policy: LanePolicy,
+  {
+    startupSources,
+    beside,
+    moduleExports,
+    exportedAsValue,
+    runsTopLevelCode,
+    imports,
+  }: {
+    readonly startupSources: readonly ts.SourceFile[];
+    /** The sources that share the Script's bindings. */
+    readonly beside: readonly ts.SourceFile[];
+    readonly moduleExports: ModuleExports;
+    readonly exportedAsValue: (declaration: ts.FunctionDeclaration) => boolean;
+    readonly runsTopLevelCode: (file: ts.SourceFile) => boolean;
+    readonly imports: DynamicImports;
+  },
+) {
+  const functionObjects = createsFunctionObjects(policy);
+  const ownStartup = ownSources(startupSources);
+  const ownParts = importingParts(ownStartup, imports);
+  // A Script's certified dynamic sources share its bindings.
+  const callsByName = new Map(
+    [...ownParts, ...programParts(startupSources).slice(1)].map((part) => [
+      part,
+      declarationsCalledByName(checker, part === ownStartup && !part.every(ts.isExternalModule) ? beside : part),
+    ]),
+  );
+  const isStrict = (code: ts.Node): boolean => codeStrictness?.(code) === true;
+  const declarationValues = functionObjects
+    ? [...callsByName].flatMap(([part, calledByName]) =>
+        declarationsReadAsValues(checker, part, {
+          calledByName,
+          moduleExports,
+          isStrict,
+          canHaveHome: (fn) => runsTopLevelCode(fn.getSourceFile()) && takesDynamicValues(checker, policy, fn),
+          exportedAsValue,
+          namespaces: imports.importable,
+        }),
+      )
+    : [];
+  const homes = new Set<ts.Node>(declarationValues);
+  return {
+    declarationValues,
+    undefinedReceiver: (code: ts.Node): boolean =>
+      functionObjects && !homes.has(code) && hasUndefinedReceiver(code, isStrict(code)),
+    receivesGlobalObject: (fn: ts.Node): boolean =>
+      !isStrict(fn) && ownParts.some((part) => isCalledWithoutReceiver(checker, callsByName.get(part)!, fn)),
+  };
+}
+
+/**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
  * the producer's: its checker, policy and the compiler's answer to the strictness of a piece of code. (#7363 A3)
  * `startupSources` are the sources startup runs, every one but the literal dynamic-code sources (#7487). The answers
@@ -666,20 +729,16 @@ export function programDynamicContracts(
   const ownStartup = ownSources(startupSources);
   // (#8894) A module an `import()` runs has bindings of its own and reaches the Script's names through its global object.
   const beside = own.filter((source) => !imports.deferred.has(source));
-  const declarationValues = functionObjects
-    ? [...importingParts(ownStartup, imports), ...programParts(startupSources).slice(1)].flatMap((part) =>
-        declarationsReadAsValues(
-          checker,
-          part,
-          part === ownStartup ? beside : part,
-          moduleExports,
-          (fn) =>
-            identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) && takesDynamicValues(checker, policy, fn),
-          exportedAsValue,
-          imports.importable,
-        ),
-      )
-    : [];
+  const { declarationValues, undefinedReceiver, receivesGlobalObject } = declarationReceivers(input, policy, {
+    startupSources,
+    beside,
+    moduleExports,
+    exportedAsValue,
+    runsTopLevelCode: (file) => identity.moduleInitUnitIdBySourceFile.has(file),
+    imports,
+  });
+  const receiverFree = (code: ts.Node): boolean =>
+    literalCode.isolatedEvalOwners?.has(code) === true || undefinedReceiver(code);
   const blockFunctions = functionObjects ? scriptBlockFunctions(ownStartup) : [];
   const sourceGoal = planSourceGoal(input.entrySource ?? ownStartup[0], input.entrySourceGoal, ownStartup);
   // Every verified global eval text executes against the entry's global object. Only the
@@ -699,20 +758,21 @@ export function programDynamicContracts(
   const { globals, isolatedSymbolBinding } = absent;
   const globalNames = programGlobalNames(checker, sourceFiles);
   const conversions = programConversions(checker, sourceFiles, globals.isPristineGlobal);
-  const topLevelThis = planTopLevelThis(sourceGoal);
+  const topLevelThis = planTopLevelThis(sourceGoal, undefinedReceiver);
   const evalGlobalNames = publishedNames(literalCode);
   const propertyVars = ownsGlobalObject
-    ? scriptVarProperties(
+    ? scriptVarProperties({
         checker,
-        ownStartup[0]!,
-        own,
-        (node) => topLevelThis(node) === "script",
+        script: entry!,
+        sources: own,
+        isScriptThis: (node) => topLevelThis(node) === "script",
         globals,
         scriptReceiverWrites,
-        isScript,
+        scriptGoal: isScript,
         evalGlobalNames,
-        libraryGlobals(sourceFiles),
-      )
+        libraryNames: libraryGlobals(sourceFiles),
+        receivesGlobalObject,
+      })
     : undefined;
   const closureIsDynamic = closureContract(policy);
   // (#8537) Asked while the program's facts are gathered: which callbacks are in place decides whether it creates functions.
@@ -746,6 +806,7 @@ export function programDynamicContracts(
       declarationValues.some((declaration) => !ts.isExportAssignment(declaration)) ||
       blockFunctions.length > 0 ||
       (functionObjects && makesLiteralCodeFunctions(literalCode)),
+    receiverFree,
     topLevelThis,
     resolvesScriptVar: propertyVars?.resolves,
     lane: {
@@ -768,11 +829,7 @@ export function programDynamicContracts(
       ? { ref: irUnitFuncRef(propertyReadBase), usedBy: new WeakSet<IrFunction>() }
       : undefined;
   const literalCallees = literalDynamicCodeCallees(literalCode);
-  const codeStrictness = boundCodeStrictness(
-    input.codeStrictness,
-    functionObjects && objects.functions,
-    literalCode.isolatedEvalOwners,
-  );
+  const codeStrictness = boundCodeStrictness(input.codeStrictness, functionObjects && objects.functions, receiverFree);
   const provenance = provenanceOf(objects.realmFamilies.has("bigint"));
   // An entry without an initializer: Array.toString can call join, whose length and elements may themselves
   // require ToPrimitive, (#8424) so may the source and flags RegExp.toString reads, and (#8363) JSON.stringify's

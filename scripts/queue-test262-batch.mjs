@@ -2,6 +2,9 @@
 // Two-entry HEADGREEN batches. Never publish a verdict on an unmeasured prefix.
 // Only the first two entries can share a run, however many the queue builds
 // (#8819): a tip that deferred in turn would leave the head without a verdict.
+// An entry that starts while the one ahead is already measuring waits for it to
+// land instead of measuring beside it (#8956). It holds one runner, not the
+// whole matrix, and then shares the run of the entry that starts next.
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -9,7 +12,13 @@ import { pathToFileURL } from "node:url";
 const sha = /^[a-f0-9]{40}$/;
 const path = ".github/workflows/test262-sharded.yml";
 const marker = /^merge shard reports deferred to ([0-9a-f]{40})$/;
-const ttl = 30 * 60 * 1000;
+const irShard = /^test262 IR standalone measurement shard \d+$/;
+const minute = 60 * 1000;
+const ttl = 30 * minute;
+const maxWait = 20 * minute;
+// The time GitHub gets to start the next group once this one leads the queue.
+const successorGrace = 3 * minute;
+const pollInterval = minute / 2;
 
 export function successor(repo, head) {
   const queue = repo?.mergeQueue;
@@ -61,6 +70,32 @@ export function selectTip(repo, env, runs) {
     : null;
 }
 
+// What an entry does about test262: measure, wait for the entry ahead, defer to
+// the next one, or skip because all it is stacked on has landed and its own
+// change cannot move test262. Every state this does not recognise measures.
+export function planStep(repo, env, { waiting, leadingFor, tipRuns, aheadIsMeasuring }) {
+  const { nodes } = repo.mergeQueue.entries;
+  const own = nodes.find((entry) => entry?.headCommit?.oid === env.GITHUB_SHA);
+  if (!own) return { action: "measure" };
+  const parent = own.headCommit.parents?.nodes?.[0]?.oid;
+  const ownChangeIsNeutral = env.OWN_SHARDS === "false";
+  if (own.position === 1 && parent === repo.defaultBranchRef.target.oid) {
+    if (ownChangeIsNeutral) return { action: "skip" };
+    const tip = selectTip(repo, env, tipRuns(successor(repo, env.GITHUB_SHA)));
+    if (tip) return { action: "defer", tip };
+    return { action: waiting && nodes[1] && leadingFor < successorGrace ? "wait" : "measure" };
+  }
+  // Main and the queue positions do not move in one step, so a wait goes on.
+  if (waiting) return { action: "wait" };
+  const worthWaiting = ownChangeIsNeutral || Boolean(nodes[2]);
+  return {
+    action:
+      own.position === 2 && parent === nodes[0]?.headCommit?.oid && worthWaiting && aheadIsMeasuring(parent)
+        ? "wait"
+        : "measure",
+  };
+}
+
 // A green tip may merge the pair. A red, missing or rebuilt one needs an
 // independent prefix verdict. The existing sweeper also bounds a lost event
 // or a queue implementation that waits for the prefix despite HEADGREEN.
@@ -81,7 +116,8 @@ export function shouldResume(repo, run, jobs, tipRuns, now) {
   const deferred = jobs.filter((j) => marker.test(j.name) && j.conclusion === "success");
   if (deferred.length !== 1) return false;
   const tip = marker.exec(deferred[0].name)[1];
-  if (!Number.isFinite(Date.parse(run.created_at)) || now - Date.parse(run.created_at) >= ttl) return true;
+  const deferredAt = Date.parse(deferred[0].completed_at);
+  if (!Number.isFinite(deferredAt) || now - deferredAt >= ttl) return true;
   const second = repo.mergeQueue.entries.nodes[1];
   if (second?.headCommit?.oid === tip && ["MERGEABLE", "LOCKED"].includes(second.state)) return false;
   if (tip !== successor(repo, head)) return true;
@@ -109,7 +145,7 @@ function snapshot(api, repository) {
   // Some installation tokens can read PRs but not Repository.mergeQueue.
   let repo;
   try {
-    repo = read(`mergeQueue(branch:"main"){entries(first:2){nodes{${fields}}}}`);
+    repo = read(`mergeQueue(branch:"main"){entries(first:3){nodes{${fields}}}}`);
   } catch (error) {
     if (!/Resource not accessible by integration/.test(error.message)) throw error;
   }
@@ -126,7 +162,7 @@ function snapshot(api, repository) {
         throw Error("main moved during queue lookup");
       repo = page;
       for (const { mergeQueueEntry: entry } of page.pullRequests.nodes) {
-        if (entry?.position !== 1 && entry?.position !== 2) continue;
+        if (!entry || entry.position > 3) continue;
         if (nodes[entry.position - 1]) throw Error("ambiguous queue position");
         nodes[entry.position - 1] = entry;
       }
@@ -150,16 +186,65 @@ function snapshot(api, repository) {
     };
   return repo;
 }
-export function coordinate(mode, env, api, writeOutput = appendFileSync) {
+function readJobs(api, root, runId) {
+  return api(
+    root + "/actions/runs/" + runId + "/jobs?per_page=100",
+    "--paginate",
+    "--jq",
+    ".jobs[] | {name, conclusion, completed_at}",
+  )
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** Polls until the entry stops waiting; a wait that runs out measures. */
+function awaitStep(env, api, runs, root, { sleep, now }) {
+  const started = now();
+  let waiting = false;
+  let leadingSince;
+  while (now() - started < maxWait) {
+    const repo = snapshot(api, env.GITHUB_REPOSITORY);
+    if (repo.mergeQueue.entries.nodes[0]?.headCommit?.oid === env.GITHUB_SHA) leadingSince ??= now();
+    const step = planStep(repo, env, {
+      waiting,
+      leadingFor: now() - leadingSince,
+      tipRuns: (tip) => (tip ? runs(tip) : []),
+      aheadIsMeasuring(head) {
+        const [run, ...others] = runs(head).filter((r) => exact(r, head));
+        return Boolean(run) && others.length === 0 && readJobs(api, root, run.id).some((job) => irShard.test(job.name));
+      },
+    });
+    if (step.action !== "wait") return { ...step, repo };
+    if (!waiting) console.log("Waiting for the entry ahead to land before measuring.");
+    waiting = true;
+    sleep(pollInterval);
+  }
+  return { action: "measure" };
+}
+
+export function coordinate(
+  mode,
+  env,
+  api,
+  writeOutput = appendFileSync,
+  clock = { sleep: sleepSync, now: () => Date.now() },
+) {
   const root = "repos/" + env.GITHUB_REPOSITORY;
-  const repo = snapshot(api, env.GITHUB_REPOSITORY);
   const runs = (head) =>
     JSON.parse(
       api(root + "/actions/workflows/test262-sharded.yml/runs?event=merge_group&head_sha=" + head + "&per_page=100"),
     ).workflow_runs;
   if (mode === "plan") {
-    const tip = successor(repo, env.GITHUB_SHA);
-    if (!tip || !selectTip(repo, env, runs(tip))) return;
+    const { action, tip, repo } = awaitStep(env, api, runs, root, clock);
+    if (action === "skip") {
+      console.log("Everything below this entry has landed and its own change cannot move Test262.");
+      writeOutput(env.GITHUB_OUTPUT, "neutral=true\n");
+    }
+    if (action !== "defer") return;
     // Recovery must be able to resolve this exact run unambiguously.
     const own = runs(env.GITHUB_SHA).filter((r) => exact(r, env.GITHUB_SHA));
     if (own.length !== 1 || String(own[0].id) !== env.GITHUB_RUN_ID) return;
@@ -175,21 +260,14 @@ export function coordinate(mode, env, api, writeOutput = appendFileSync) {
     return;
   }
   if (mode !== "recover") throw new Error("expected plan or recover");
+  const repo = snapshot(api, env.GITHUB_REPOSITORY);
   const head = repo.mergeQueue?.entries?.nodes?.[0]?.headCommit?.oid;
   if (!sha.test(head)) return;
   const prefixRuns = runs(head).filter((r) => exact(r, head));
   if (prefixRuns.length !== 1) return;
   const [run] = prefixRuns;
   if (run.status !== "completed" || run.run_attempt !== 1 || run.conclusion !== "success") return;
-  const jobs = api(
-    root + "/actions/runs/" + run.id + "/jobs?per_page=30",
-    "--paginate",
-    "--jq",
-    ".jobs[] | {name, conclusion}",
-  )
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
+  const jobs = readJobs(api, root, run.id);
   const tip = successor(repo, head);
   if (!shouldResume(repo, run, jobs, tip ? runs(tip) : [], Date.now())) return;
   // Rerun the immutable original event. Attempt two always measures on its own.

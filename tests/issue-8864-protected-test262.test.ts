@@ -235,9 +235,9 @@ describe("#8864 workflow", () => {
     }
   });
 
-  it("leaves the runners to the merge queue: one run at a time, six shards, never on a PR", () => {
+  it("leaves the runners to the merge queue: one run at a time, eight shards, never on a PR", () => {
     expect(lane).toContain("cancel-in-progress: false");
-    expect(lane).toContain("max-parallel: 6");
+    expect(lane).toContain("max-parallel: 8");
     expect(lane).not.toMatch(/^ {2}(pull_request|merge_group):/m);
   });
 

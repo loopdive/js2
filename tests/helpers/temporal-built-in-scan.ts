@@ -1,17 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8579 — finds functions of the Temporal library that name a built-in or use syntax that calls one. Only `intrinsics.ts` may: it
+// #8579 — finds functions of a library that name a built-in or use syntax that calls one. Only its `intrinsics.ts` may: it
 // takes each of them once, when the library starts. The scan also sees code that no test runs, but not a key that is
 // computed or a value of type `any`. Those show at run time (./built-in-trace.ts).
 import { basename } from "node:path";
-import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { TEMPORAL_MODULES } from "./temporal-library.js";
+import { moduleFile } from "./temporal-library.js";
 
-/** Every module that the rule holds for. */
-export const RULED_MODULES = TEMPORAL_MODULES.filter((name) => name !== "intrinsics").map((name) =>
-  fileURLToPath(new URL(`../../src/stdlib/temporal/${name}.ts`, import.meta.url)),
-);
+/** The files of `modules` that the rule holds for. */
+export const ruledFiles = (modules: readonly string[]): string[] =>
+  modules.filter((name) => !name.endsWith("/intrinsics")).map(moduleFile);
 
 /** An own property of every array and text, and values that no program can change. */
 const FIXED = new Set(["length", "Infinity", "undefined"]);
