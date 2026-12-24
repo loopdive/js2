@@ -87,7 +87,7 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
   );
 }
 
-/** The new object of a `super(…)` whose parent is a TypedArray or a built-in the program names; any other is the abort. */
+/** The new object of a `super(…)` whose parent is a TypedArray or one of `newTargetConstructors`; any other is the abort. */
 function builtinSuper(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
   const f = b.functionOperations;
   const unnamed = "super() of a realm built-in constructor no class names as its heritage";
