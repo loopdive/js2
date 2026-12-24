@@ -115,7 +115,8 @@ Not changed, or refused now:
 
 `tests/issue-8941-comparison-in-a-variable.test.ts` compares 18 uses of such a variable with JavaScript on both
 backends: the five of the table, sums with each kind of value, `+=` and `-=`, bits, a copy into another variable, a number
-that a loop computes from it, and an array that a loop fills. It also covers TypeScript's cast to a number and pins that
+that a loop computes from it, and an array that a loop fills. A second list of 14 sums adds booleans to numbers, `null`,
+`undefined`, casts and elements that may be missing, on the ordinary path as well. It also covers TypeScript's cast to a number and pins that
 the sums whose bits are taken are i32 additions without a box. `tests/issue-8010-prepared-number-forwarding.test.ts` pins
 the boolean box. The view of a program's types (`tests/fixtures/type-view/report.*`) now shows that four more types follow
 from the file itself: with TypeScript's types erased, `const size = width * height` was refused before.
