@@ -9,7 +9,7 @@
 // One module so the IR queue gate (test262-edition-scope.ts) and the legacy
 // completed-edition check (test262-edition-ratchet.ts) judge rows alike.
 
-/** Measured under a raised compile timeout because it is watched (section 3 of #7537). */
+/** A watched row is measured alone, under this ceiling (section 3 of #7537): 22 s for the slowest Temporal files (#8908). */
 export const RECHECK_COMPILE_TIMEOUT_MS = 60_000;
 
 /**
