@@ -14,6 +14,7 @@ import {
   type ScopeMeta,
   baselineCandidates,
   buildReport,
+  editionScope,
   overrideRows,
   readCompletedYears,
   recheckCandidates,
@@ -223,7 +224,7 @@ describe("#7537 the legacy lane's completed-edition scope", () => {
       JSON.stringify({ editions: { "5": { completed: true, ratcheted: true }, "2015": { ratcheted: true } } }),
     );
     expect(readCompletedYears(baseline)).toEqual([5]);
-    expect(scopePaths(root, { label: "ES5", years: [5] })).toEqual([B, A].sort());
+    expect(scopePaths(root, editionScope("ES5", [5]))).toEqual([B, A].sort());
   });
 
   it("refuses a baseline with no completed edition", () => {
