@@ -397,6 +397,18 @@ function iteratedOperand(node: ts.Node): ts.Expression | undefined {
     : undefined;
 }
 
+/** Whether the head of the loop `node` is an array pattern that takes apart a string: a for-in's key, or an element. */
+function headIteratesString(
+  node: ts.ForInStatement | ts.ForOfStatement,
+  stringTyped: ProgramLane["stringTyped"],
+): boolean {
+  const { initializer, expression } = node;
+  const head = ts.isVariableDeclarationList(initializer) ? initializer.declarations[0]?.name : initializer;
+  if (!head || !(ts.isArrayBindingPattern(head) || ts.isArrayLiteralExpression(head))) return false;
+  if (ts.isForInStatement(node)) return true;
+  return ts.isArrayLiteralExpression(expression) && expression.elements.some((element) => stringTyped?.(element));
+}
+
 /** (#8129) Whether the source at `node` iterates a value `stringTyped` types as a string. */
 function iteratesStringAt(node: ts.Node, stringTyped: ProgramLane["stringTyped"]): boolean {
   // A catch binding has no initializer to inspect. Any nested array pattern may receive a string.
@@ -406,6 +418,7 @@ function iteratesStringAt(node: ts.Node, stringTyped: ProgramLane["stringTyped"]
       owner = owner.parent;
     if (ts.isVariableDeclaration(owner) && ts.isCatchClause(owner.parent)) return true;
   }
+  if ((ts.isForInStatement(node) || ts.isForOfStatement(node)) && headIteratesString(node, stringTyped)) return true;
   const operand = iteratedOperand(node);
   return operand !== undefined && stringTyped?.(operand) === true;
 }

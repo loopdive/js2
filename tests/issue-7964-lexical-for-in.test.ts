@@ -55,13 +55,23 @@ describe("Prepared lexical for-in declarations", () => {
     );
   });
 
-  it("refuses observable receiver effects, and retained uninitialized environments", async () => {
-    for (const source of [
-      "var calls=0; for(let x in {first:++calls, x}) {}",
-      "var read; for(let x in (read=function(){return x;}, {a:1})) {}",
-    ]) {
-      expect(await refusal(source, runnerOptions())).toContain("uninitialized lexical binding");
-    }
-    expect(await refusal("for(let x in {a:1}) eval('x');", runnerOptions())).toMatch(/eval/);
+  // (#9110) The receiver reads the head's name after its own effects, and a closure keeps the uninitialized binding.
+  it("throws on a receiver's read where it happens, and on one a closure makes later", async () => {
+    await agreesWithNode(
+      `
+      var calls = 0, read, out = "";
+      try { for (let x in {first: ++calls, x}) out += "bad"; } catch (e) { out += e instanceof ReferenceError; }
+      for (let x in (read = function () { return x; }, {a: 1})) out += x;
+      try { read(); out += "bad"; } catch (e) { out += e instanceof ReferenceError; }
+      out += calls;
+    `,
+      true,
+      runnerOptions(),
+    );
+  });
+
+  it("refuses an eval that could reach the binding", async () => {
+    for (const source of ["for(let x in {a:1}) eval('x');", "for(let x in {a:eval('x')}) {}"])
+      expect(await refusal(source, runnerOptions())).toMatch(/eval/);
   });
 });

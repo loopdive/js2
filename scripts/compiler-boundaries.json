@@ -2594,20 +2594,12 @@
       "nextBoundary": "Separate source-level block shadowing and capture proofs from the IR binding scope with the frontend lowering."
     },
     {
-      "path": "src/ir/bindings/for-of-lexical.ts",
+      "path": "src/ir/bindings/for-head-lexical.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "8322",
-      "nextBoundary": "Move the TypeScript for-of head scope and capture analysis to frontend binding resolution."
-    },
-    {
-      "path": "src/ir/bindings/for-in-lexical.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-core",
-      "owner": "7964",
-      "nextBoundary": "Frontend lexical for-in declaration planning, receiver TDZ checks and per-iteration binding initialization follow from-ast's frontend half."
+      "nextBoundary": "Move the TypeScript for-in and for-of head scope and capture analysis to frontend binding resolution."
     },
     {
       "path": "src/ir/functions/arguments-object.ts",
