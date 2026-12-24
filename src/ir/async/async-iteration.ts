@@ -29,6 +29,12 @@ import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 /** Suspend the frame until `value` settles; the result is what it is resumed with. */
 export type EmitAwait = (value: IrValueId) => IrValueId;
 
+/** The {@link EmitAwait} of a frame that `cx` lowers: an async generator's marks its awaits apart from its yields. */
+export const awaitIn =
+  (cx: { readonly builder: IrFunctionBuilder; readonly asyncGenerator?: unknown }): EmitAwait =>
+  (value) =>
+    cx.builder.emitGenYield(value, cx.asyncGenerator ? { mark: "awaited" } : {});
+
 const I32 = irVal({ kind: "i32" });
 
 /** A call of the iterator's method: the resume mode that names it, and what a `yield*` passes on. */

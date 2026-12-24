@@ -22,7 +22,7 @@ import {
 import { hasArgumentsFrame, materializesStableArguments } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
-import { isUsingDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
 import {
   delegatingFunction,
   isAsyncFunction,
@@ -582,8 +582,8 @@ const wellKnownSymbolRead = (node: ts.Node): WellKnownSymbolName | undefined => 
   return member === undefined ? undefined : wellKnownSymbolNamed(member);
 };
 
-/** (#8591) Whether `node` declares resources, whose disposal calls the method it reads by `Symbol.dispose`. */
-const disposes = (node: ts.Node): boolean => ts.isVariableDeclarationList(node) && isUsingDeclarationList(node);
+/** (#8591) Whether `node` declares resources, whose disposal calls the method it reads by a well-known symbol. */
+const disposes = (node: ts.Node): boolean => ts.isVariableDeclarationList(node) && isResourceDeclarationList(node);
 
 /** Whether evaluating `node` makes a function value. */
 const makesFunction = (node: ts.Node): boolean =>

@@ -2499,6 +2499,14 @@
       "nextBoundary": "Frontend emit helper for the async iteration a coroutine's frame runs (`for await`, `yield*`); moves with dynamic-iteration.ts, whose iteration steps it answers."
     },
     {
+      "path": "src/ir/async/async-disposal.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8973",
+      "nextBoundary": "Frontend emit helper for the awaiting end of a scope with an `await using`, run by a coroutine's frame; moves with async-iteration.ts and dynamic-disposal.ts, which calls it."
+    },
+    {
       "path": "src/ir/async/array-from-async.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
