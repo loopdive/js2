@@ -37,7 +37,7 @@ import { isPassedAsNumber } from "../../shared/passed-as-number.js";
 import { ts } from "../../ts-api.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction } from "../core/nodes.js";
-import { irIntrinsicFuncRef, irUnitFuncRef } from "../core/callable-bindings.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef, irUnitFuncRef } from "../core/callable-bindings.js";
 import { buildSharedPropertyReadBase } from "../objects/property-read-base-helper.js";
 import type { AbortAnswer } from "../program/dynamic-value-chains.js";
 import { IrUnsupportedError } from "../outcomes.js";
@@ -71,6 +71,7 @@ import {
   scriptVarOfRealmGlobal,
   unchangedGlobalMember,
 } from "../realm/builtin-global-binding.js";
+import { SHARED_OBJECT_OPERATION } from "../program/dynamic-object-operations.js";
 import { iteratesByProtocol, type LegalizationProgram } from "../program/dynamic-value-kinds.js";
 import type { IrFunctionIdentity, IrSourceId } from "../../shared/contracts/ir-identity.js";
 import { numberFormatRadixSupportDeclarations } from "../program/formatter-support.js";
@@ -159,6 +160,12 @@ const FOR_IN_PLAN = Object.freeze({
   len: irIntrinsicFuncRef("js.object.key-list-length"),
   get: irIntrinsicFuncRef("js.object.key-list-get"),
   has: irIntrinsicFuncRef("js.object.has"),
+});
+/** (#9116) {@link FOR_IN_PLAN} where a proxy may be on the receiver's prototype chain. */
+const PROXY_FOR_IN_PLAN = Object.freeze({
+  ...FOR_IN_PLAN,
+  keys: irRuntimeFuncRef(SHARED_OBJECT_OPERATION.helperOf("for-in-keys")),
+  has: irRuntimeFuncRef(SHARED_OBJECT_OPERATION.helperOf("for-in-visits")),
 });
 
 /** Canonical any identity excludes TypeScript's separate error-any recovery type. */
@@ -520,7 +527,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     /** (#7471) A function-local object reaches a delete as the raw externref, which is the carrier's value. */
     readonly dynamicDeleteBoxesExternref?: () => boolean;
     /** (#7377) for-in over a dynamic receiver through the realm's key snapshot (`FOR_IN_PLAN`). */
-    readonly dynamicForInPlan?: () => typeof FOR_IN_PLAN;
+    readonly dynamicForInPlan?: () => typeof FOR_IN_PLAN | typeof PROXY_FOR_IN_PLAN;
     /** (#7609) The source's top-level `this` binding. */
     readonly topLevelThis?: TopLevelThisPlan;
   };
@@ -939,7 +946,7 @@ export function programDynamicContracts(
           realmJobs: () => builtinCaller && objects.realmFamilies.has("promise"),
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
-          dynamicForInPlan: () => FOR_IN_PLAN,
+          dynamicForInPlan: () => (objects.realmFamilies.has("proxy") ? PROXY_FOR_IN_PLAN : FOR_IN_PLAN),
           topLevelThis,
         }
       : {},
