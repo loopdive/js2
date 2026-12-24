@@ -2026,16 +2026,18 @@ function producerPolicyOptions(options: Pick<AstToIrOptions, "stringNumericCoerc
 }
 
 /**
- * The rest of an entry that answers the object over its frame. (#8124) A class method receives its function object; a
+ * The entry of a function that answers the object over its frame, from its parameters' binding on. (#8124) A class method receives its function object; a
  * declaration reads its module home.
  */
 function lowerFrameFunction(
   fn: ts.Node,
+  bindEntry: () => void,
   statements: readonly ts.Statement[],
   functionObject: IrValueId | undefined,
   home: AstToIrOptions["ownFunctionObject"],
   cx: LowerCtx,
 ): void {
+  generatorClosures.bindFrameEntry(fn, cx.builder, bindEntry);
   const self = functionObject ?? lowerResolvedModuleBindingRead(cx.funcName, generatorHome(home, cx.funcName), cx);
   lowerGeneratorClosureStart((body) => lowerStatementList(statements, body), undefined, self, cx, frameKindOf(fn));
 }
@@ -2404,11 +2406,12 @@ export function lowerFunctionAstToIr(
     lowerEntryParameterBindings(entryBindings, cx, sourceScope, ({ parameter, ...bound }) => {
       if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
     });
-  if (answersFrame) generatorClosures.bindFrameEntry(fn, builder, bindEntry);
-  else bindEntry();
-  if (answersFrame) lowerFrameFunction(fn, stmts, functionObject, options.ownFunctionObject, cx);
-  else if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
-  else lowerStatementList(stmts, cx);
+  if (answersFrame) lowerFrameFunction(fn, bindEntry, stmts, functionObject, options.ownFunctionObject, cx);
+  else {
+    bindEntry();
+    if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
+    else lowerStatementList(stmts, cx);
+  }
   checkLogicalVectorConsumption(cx);
   const expectedCountedStringAppends = [...(options.countedStringAppends?.values() ?? [])].filter(
     (plan) => plan.ownerUnitId === options.ownerUnitId,

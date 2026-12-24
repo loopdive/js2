@@ -66,12 +66,14 @@ without such a parameter keep their bytes.
 | 2 | a class static block or static initializer |
 
 **Limits.** A function is no longer refused for its parameters alone. These stop by name or as a run-time abort, never with a
-wrong answer: a parameter that a closure of a default writes, a captured parameter that the body reassigns, a rest parameter of
-a method or of a function expression a variable holds, `arguments[i]`, and a body `var` with an initializer that has a
-parameter's name.
+wrong answer: a parameter that a closure of a default writes, or shares while the body reassigns it, `arguments[i]` with a
+computed index, and a body `var` with an initializer that has a parameter's name.
 
 ## Merge with main (2026-12-24)
 
 Four files conflicted, each where main had grown beside this change; nothing of it had to be redone. Main now has async
 private methods (#8385), which take the same entry, with a test row; the row that expected their refusal is gone. The start
 of a frame is `lowerFrameFunction` in `from-ast.ts` now, which keeps `lowerFunctionAstToIr` inside its size.
+
+test262 on the Prepared path, 138 files with async functions, 2026-12-24, against main 0abe1c1b6d: 97 → 112 pass, none
+lost. The 124 files above were not run again.
