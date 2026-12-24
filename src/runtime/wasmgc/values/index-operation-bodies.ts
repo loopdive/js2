@@ -16,6 +16,7 @@ import {
   dropLastElement,
   LARGEST_DENSE_LENGTH,
   requireDense,
+  requireFillingElement,
 } from "./dense-array-bodies.js";
 import {
   f64Const as f64,
@@ -147,23 +148,14 @@ function fillingArms(
   { array, elements }: { readonly array: number; readonly elements: number },
   index: number,
 ): NeutralInstr[] {
-  const leave: NeutralInstr = { op: "br_if", depth: 0 };
-  const element: NeutralInstr[] = [get(elements), get(index), { op: "sequence.get", type: d.elementsTypeIdx }];
   const arms: Partial<Record<IndexOperation, NeutralInstr[]>> = {
     get: [
       denseArrayField(d, "filling"),
-      tee(elements),
-      { op: "object.is_null" },
-      leave,
-      get(index),
+      set(elements),
+      ...requireFillingElement(d, { filling: elements, index }, [{ op: "br", depth: 1 }]),
       get(elements),
-      { op: "sequence.length" },
-      { op: "i32.ge_u" },
-      leave,
-      ...element,
-      { op: "object.is_null" },
-      leave,
-      ...element,
+      get(index),
+      { op: "sequence.get", type: d.elementsTypeIdx },
       { op: "return" },
     ],
     set: [
@@ -185,7 +177,7 @@ function fillingArms(
         ...object,
         { op: "object.is", type: d.arrayTypeIdx },
         { op: "i32.eqz" },
-        leave,
+        { op: "br_if", depth: 0 },
         get(INDEX),
         { op: "i32.trunc_sat_f64_u" },
         set(index),

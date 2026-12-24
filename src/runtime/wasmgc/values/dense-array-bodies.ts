@@ -133,6 +133,30 @@ export const denseLocals = (d: DenseArrayTypes, first: number) => ({
   ] satisfies LocalDef[],
 });
 
+/**
+ * `otherwise`, which leaves, unless the sequence of a filling array in the local `filling` holds an element at the index in
+ * the local `index`. A null `filling` is that of any other array.
+ */
+export const requireFillingElement = (
+  d: DenseArrayTypes,
+  { filling, index }: { readonly filling: number; readonly index: number },
+  otherwise: NeutralInstr[],
+): NeutralInstr[] => [
+  get(filling),
+  { op: "object.is_null" },
+  ifEmpty(otherwise),
+  get(index),
+  get(filling),
+  { op: "sequence.length" },
+  { op: "i32.ge_u" },
+  ifEmpty(otherwise),
+  get(filling),
+  get(index),
+  { op: "sequence.get", type: d.elementsTypeIdx },
+  { op: "object.is_null" },
+  ifEmpty(otherwise),
+];
+
 /** `(object: ref, key) -> entry`: the answer of the search for an own entry that found none in the table of an array. */
 export function buildDenseArrayFind(
   d: DenseArrayTypes & {
@@ -142,40 +166,26 @@ export function buildDenseArrayFind(
     readonly findOwn: FuncHandle;
   },
 ): Definition {
-  const [index, filling] = [2, 3];
+  const at = { index: 2, filling: 3 };
   const array: NeutralInstr[] = [get(0), { op: "object.as", type: d.arrayTypeIdx }];
-  const none: NeutralInstr[] = [{ op: "object.null", type: d.entryTypeIdx }, { op: "return" }];
   return {
     locals: [
-      { name: "index", type: { kind: "i64" } },
+      { name: "index", type: I32 },
       { name: "filling", type: nullable(d.elementsTypeIdx) },
     ],
     body: [
       get(1),
       call(d.arrayIndex),
-      tee(index),
+      { op: "i32.wrap_i64" },
+      tee(at.index), // That of no index, -1, is above every size.
       ...array,
       denseArrayField(d, "size"),
-      { op: "i64.extend_i32_u" },
-      { op: "i64.ge_u" },
+      { op: "i32.ge_u" },
       ifEmpty([
         ...array,
         denseArrayField(d, "filling"),
-        tee(filling),
-        { op: "object.is_null" },
-        ifEmpty(none),
-        get(index),
-        get(filling),
-        { op: "sequence.length" },
-        { op: "i64.extend_i32_u" },
-        { op: "i64.ge_u" },
-        ifEmpty(none),
-        get(filling),
-        get(index),
-        { op: "i32.wrap_i64" },
-        { op: "sequence.get", type: d.elementsTypeIdx },
-        { op: "object.is_null" },
-        ifEmpty(none),
+        set(at.filling),
+        ...requireFillingElement(d, at, [{ op: "object.null", type: d.entryTypeIdx }, { op: "return" }]),
       ]),
       get(0),
       call(d.expose),
@@ -191,7 +201,7 @@ export function buildDenseArrayExpose(
   d: DenseArrayTypes & { readonly indexKey: FuncHandle; readonly defineData: FuncHandle },
 ): Definition {
   const { at, locals } = denseLocals(d, 1);
-  const [size, index, holes] = [3, 4, 5];
+  const [size, index, filling] = [3, 4, 5];
   const element: NeutralInstr[] = [get(at.elements), get(index), { op: "sequence.get", type: d.elementsTypeIdx }];
   const forget = (field: "elements" | "filling"): NeutralInstr[] => [
     get(at.array),
@@ -199,7 +209,7 @@ export function buildDenseArrayExpose(
     writeDenseArrayField(d, field),
   ];
   return {
-    locals: [...locals, { name: "size", type: I32 }, { name: "index", type: I32 }, { name: "holes", type: I32 }],
+    locals: [...locals, { name: "size", type: I32 }, { name: "index", type: I32 }, { name: "filling", type: I32 }],
     body: [
       get(0),
       { op: "object.is", type: d.arrayTypeIdx },
@@ -214,7 +224,7 @@ export function buildDenseArrayExpose(
       denseArrayField(d, "elements"),
       tee(at.elements),
       { op: "object.is_null" },
-      tee(holes),
+      tee(filling),
       ifEmpty([
         get(at.array),
         denseArrayField(d, "filling"),
@@ -235,7 +245,8 @@ export function buildDenseArrayExpose(
         i: index,
         bound: [get(size)],
         body: [
-          get(holes),
+          // A null is a hole in a filling array alone.
+          get(filling),
           ...element,
           { op: "object.is_null" },
           { op: "i32.and" },

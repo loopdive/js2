@@ -46,7 +46,7 @@ A third state between the dense array and the one in the table: **filling**.
 | `realm-array-bodies.ts` | a define exposes at one place each instead of inside the arm for dense arrays, which a filling one never enters |
 | `builtin-function-property-bodies.ts` | the list of own keys exposes a filling array first |
 
-Only an array of at most 1,024 elements is filled: a single element of a longer one would take the room of all.
+Only an array of at most 512 elements is filled: a single element of a longer one would take the room of all.
 
 **Acceptance:** node's answers whatever happens to the array between two writes; the random programs of #8536 with two more
 actions; dense arrays pay nothing; one module knows the state, and `expose` stays the only way into the table.
@@ -63,5 +63,19 @@ arrays keep their bytes.
 The first version read the length of an array in the table as a small integer and trapped at `a[4294967294] = 1; a[1] = 1`; the
 tests of #8536 found it.
 
-Not covered: an array longer than 1,024 elements, one that holds null, `push` on an array with holes, and a loop that asks for
+Not covered: an array longer than 512 elements, one that holds null, `push` on an array with holes, and a loop that asks for
 keys by text in between. They go to the table as before.
+
+## Review (2026-12-24, fresh context)
+
+About 80 programs against node beside the tests (holes and stored undefined, prototypes with indices, closed arrays, lengths,
+walks that fill the array, indices beyond 32 bits, subclasses), and the random programs of #8536 with three further seeds on
+both backends: no wrong answer. Found and fixed:
+
+- **Memory:** one element at 1000 took 4 KB, and 20,000 such arrays took five times the time of main. The limit is now 512
+  elements (V8 begins to ask at 500), so 2 KB at most. Crypto's integers have fewer than 100.
+- **Duplication:** the search for an own entry and the read at an index each wrote out the test for an element of a filling
+  array, one with 64-bit and one with 32-bit indices: `requireFillingElement`.
+- **Names:** `holes` held a flag in `expose`, and `length` the number of holes in `fill`.
+- **Tests:** added a length nobody can write, `seal`, `Reflect.set` with another receiver, indices beyond 32 bits, a walk that
+  fills, a filling array as the prototype, a subclass with an accessor at an index, a read-only index, and the limit.

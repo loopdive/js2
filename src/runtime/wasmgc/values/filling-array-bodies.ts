@@ -27,8 +27,8 @@ import {
   localTee as tee,
 } from "./emit-idioms.js";
 
-/** A longer array is not filled: one element of a sparse one would take the room of all. */
-const LONGEST_FILLING = 1024;
+/** A longer array is not filled: one element of a sparse one would take the room of all, 2 KB at most. V8 asks from 500. */
+const LONGEST_FILLING = 512;
 
 const isNull: NeutralInstr = { op: "object.is_null" };
 const answer = (value: number): NeutralInstr[] => [i32Const(value), { op: "return" }];
@@ -39,7 +39,7 @@ const refuse = ifEmpty(answer(0));
  * It starts to fill a dense array, or goes on to fill one. A hole asks the prototypes for a setter first.
  */
 export function buildFillArray(d: DenseArrayTypes & { readonly indexFreeChain: FuncHandle }): Definition {
-  const [index, value, filling, length, elements, size, copied] = [1, 2, 3, 4, 5, 6, 7];
+  const [index, value, filling, length, elements, size, copied, holes] = [1, 2, 3, 4, 5, 6, 7, 8];
   const requireFreeChain: NeutralInstr[] = [
     get(0),
     { op: "call", funcIdx: d.indexFreeChain },
@@ -133,6 +133,7 @@ export function buildFillArray(d: DenseArrayTypes & { readonly indexFreeChain: F
       { name: "elements", type: nullable(d.elementsTypeIdx) },
       i32Local("size"),
       i32Local("copied"),
+      i32Local("holes"),
     ],
     body: [
       get(value),
@@ -149,9 +150,9 @@ export function buildFillArray(d: DenseArrayTypes & { readonly indexFreeChain: F
       denseArrayField(d, "holes"),
       i32Const(1),
       { op: "i32.sub" },
-      tee(length),
+      tee(holes),
       writeDenseArrayField(d, "holes"),
-      get(length),
+      get(holes),
       { op: "i32.eqz" },
       ifEmpty(becomeDense),
       i32Const(1),

@@ -50,6 +50,15 @@ const MOMENTS: Readonly<Record<string, string>> = {
     "Object.freeze(a); for (const i of [1, 4]) try { put(a, i, 1); } catch (e) { say(e instanceof TypeError); }",
   "another prototype":
     "Object.setPrototypeOf(a, { 1: 'inherited', set 2(v) { say('setter', v); } }); say(a[1]); put(a, 2, 2); put(a, 1, 1); a = Array.from(a);",
+  "a length nobody can write":
+    "Object.defineProperty(a, 'length', { writable: false }); for (const i of [6, 1]) try { put(a, i, 1); } catch (e) { say(e instanceof TypeError); }",
+  "a sealed one":
+    "Object.seal(a); for (const i of [1, 4]) try { put(a, i, 1); } catch (e) { say(e instanceof TypeError); } say(Reflect.deleteProperty(a, 4), Object.isSealed(a));",
+  "indices that 32 bits do not hold":
+    "say(a[4294967296 + 4], a[4294967295], a[2147483648 + 4]); put(a, 4294967296 + 1, 'far'); say(a[1], a.length);",
+  "a write that ends elsewhere":
+    "const o = {}; say(Reflect.set(a, 1, 'q', o), Reflect.set(a, 4, 'q', o), Object.keys(o).join(), Reflect.set({}, 1, 'q', a));",
+  "a walk that fills it": "for (const k in a) { say(k); put(a, 0, k); put(a, 1, k); }",
   "an object that inherits from it":
     "const o = Object.create(a); say(o[3], o[1], 4 in o); o[1] = 'own'; o[4] = 'o4'; say(all(a), o[1], o[4], o.length);",
 };
@@ -91,6 +100,28 @@ say(d[1], all(d)); put(d, 1, "s"); put(d, 0, 0); put(d, 2, 2); say(all(d), seen)
 say(all(put([], 2, 1)));
 delete Array.prototype[1];
 put(d, 1, 1); say(all(d));`,
+      BACKENDS,
+    ),
+  600_000,
+);
+
+it(
+  "#8946 inherits from a filling array, has a class of its own, and stops at the longest that is filled",
+  () =>
+    printsAsNode(
+      `${HELPERS}
+const parent = put(put([], 3, "P3"), 2, "P2"), child = put([], 5, 5);
+Object.setPrototypeOf(child, parent);
+say(child[2], child[3], child[1]); put(child, 2, "own"); say(child[2], parent[2], Object.keys(child).join());
+class Watched extends Array { get 1() { return "watched"; } set 1(v) { this.seen = v; } }
+const w = new Watched(); for (let i = 3; i >= 0; i--) put(w, i, i); say(w.length, w[1], w.seen, Object.keys(w).join());
+for (const n of [510, 511, 512, 513]) for (const c of [[], new Array(n)]) {
+  for (let i = n - 1; i >= 0; i--) put(c, i, i);
+  c.push("end"); say(c.length, c[0], c[n - 1], c[n], Object.keys(c).length);
+}
+Object.defineProperty(Array.prototype, 2, { value: "fixed", writable: false, configurable: true });
+const r = put([], 4, 4);
+for (const c of [r, []]) try { put(c, 2, 2); } catch (e) { say(e instanceof TypeError, c[2], Object.keys(c).join()); }`,
       BACKENDS,
     ),
   600_000,
