@@ -56,6 +56,8 @@ Acceptance:
 
 Measured 2026-12-24 against main a31fe50bea.
 
+- Octane's earley-boyer compiles, initializes, runs and tears down. On main it is refused: `parseInt` is not in scope in
+  the module's top-level code.
 - `scripts/prepared-byte-identity.mts`: all 805 programs are byte-identical.
 - Older tests that pinned the refusal of the two names (#7697, #7350, #7354, #7561, #8812, #8826) now pin node's answer or name another
   function. `Array.fromAsync = 1`, which #8812 expected to be refused, compiles on main since #8415; the row is gone.
