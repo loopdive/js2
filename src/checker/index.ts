@@ -1224,7 +1224,7 @@ export function analyzeMultiSource(
     resolveModuleNameLiterals(moduleLiterals, containingFile) {
       return moduleLiterals.map((literal) => ({
         resolvedModule: resolveMultiFileModule(
-          literal.text,
+          literal,
           containingFile,
           normalizedFiles,
           bareSpecifierLookup,
