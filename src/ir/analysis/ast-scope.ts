@@ -42,6 +42,7 @@ import {
   hasDynamicScope,
   identifierWritesOf,
   occurrenceIsWriteTarget,
+  isDeleteOperand,
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
@@ -853,7 +854,7 @@ function argumentsBindingWrite(node: ts.Identifier): "rebind" | "other" | undefi
     return ts.isVariableStatement(parent.parent.parent) ? "rebind" : "other";
   if (ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)
     return "rebind";
-  if (ts.isDeleteExpression(outermostParenthesized(node).parent)) return undefined;
+  if (isDeleteOperand(node)) return undefined;
   return occurrenceIsWriteTarget(node) ? "other" : undefined;
 }
 

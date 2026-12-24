@@ -174,6 +174,25 @@ note("not callable", function () { return own.call(new Proxy({}, {}), a); });
       "dyn.instanceof of a Proxy",
     ));
 
+  it("is a grouping, flattening and searching callback, a comparator of a copy and a disposer", () =>
+    agrees(`
+var down = new Proxy(function (a, b) { return b - a; }, { apply: function (t, self, args) { return t(args[0], args[1]); } });
+var odd = PP(function (x) { return x % 2 === 1; }), seen = [];
+note("groupBy", function () { return Object.groupBy([1, 2, 3], odd).true; });
+note("flatMap", function () { return [1, 2].flatMap(P(function (x) { return [x, x]; })); });
+note("findLast", function () { return [3, 4].findLast(odd) + "" + [3, 4].findLastIndex(odd); });
+note("toSorted", function () { return [1, 3, 2].toSorted(down); });
+note("defer", function () { var s = new DisposableStack(); s.defer(P(function () { seen.push("d"); })); s.dispose(); return seen; });
+note("adopt", function () { var s = new DisposableStack(); s.adopt(7, P(function (v) { seen.push(v); })); s.dispose(); return seen; });
+note("use", function () { var s = new DisposableStack(); s.use({ [Symbol.dispose]: P(function () { seen.push("u"); }) }); s.dispose(); return seen; });
+note("iterator helper", function () { [3, 4].values().forEach(P(function (x) { seen.push(x); })); return seen + "" + [3, 4].values().some(odd); });
+note("set algebra", function () {
+  var like = { size: 1, has: P(function (x) { return x === 2; }), keys: P(function () { return [2].values(); }) };
+  return [...new Set([1, 2]).intersection(like)] + "" + [...new Set([1]).union(like)];
+});
+note("not callable", function () { new DisposableStack().defer(new Proxy({}, {})); });
+`));
+
   // Not a TypeError, which a program could catch and take for an answer.
   it("ends at a named abort where a bound proxy is constructed", () =>
     abortsAtRunTime(

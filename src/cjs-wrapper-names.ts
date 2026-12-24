@@ -1,0 +1,190 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8815) What a CommonJS file does with the names Node's module wrapper gives it: `require`, `module`, `exports`,
+// `__filename`, `__dirname` and the wrapper's own `arguments`. A name means the wrapper's parameter where no scope
+// below the file binds it. A `var` of the file is the parameter itself, as in Node; a function declaration replaces it.
+
+import { argumentsObjectOwner, bindsBelow, resolvesToSourceBinding } from "./ir/analysis/ast-scope.js";
+import { identifierWritesOf, isNonReferenceName } from "./shared/binding-writes.js";
+import { ts } from "./ts-api.js";
+
+type WrapperName = "require" | "module" | "exports" | "__filename" | "__dirname" | "arguments";
+
+const WRAPPER_NAMES: ReadonlySet<string> = new Set<WrapperName>([
+  "require",
+  "module",
+  "exports",
+  "__filename",
+  "__dirname",
+  "arguments",
+]);
+
+/** Members of Node's `module` that the loaders do not provide. */
+const MODULE_MEMBERS = new Set(["children", "filename", "id", "isPreloading", "loaded", "parent", "path", "paths"]);
+
+export interface RequireCall {
+  readonly specifier: string;
+  readonly call: ts.CallExpression;
+}
+
+/** An expression that needs more of Node's module system than the loaders have. */
+export interface UnsupportedUse {
+  /** The callee of a call, or the first part of any other use: with an abort there, the rest is never evaluated. */
+  readonly node: ts.Expression;
+  readonly isCallee: boolean;
+  readonly what: string;
+}
+
+export interface WrapperNames {
+  /** `require("x")` and `module.require("x")` on the wrapper's names: calls of a known module. */
+  readonly requires: readonly RequireCall[];
+  /** `require` is a value or is called with a computed name, so it can be called with any name. */
+  readonly passesRequire: boolean;
+  /** With `passesRequire`: the names in calls that may be calls of that value. */
+  readonly passedSpecifiers: ReadonlySet<string>;
+  /** `require` is left in the text, if only in `typeof require`. */
+  readonly keepsRequire: boolean;
+  /** `module.require` is reached through a value, so the module object needs the member. */
+  readonly readsModuleRequire: boolean;
+  readonly unsupported: readonly UnsupportedUse[];
+  /** The wrapper's names the file binds again, `var` declarations without a value aside. */
+  readonly replaced: ReadonlySet<string>;
+  /** The wrapper's names the file declares, `var`s included. */
+  readonly declared: ReadonlySet<string>;
+  /** `require.main`, which is undefined in a program whose entry is an ES module. */
+  readonly mainReads: readonly ts.Expression[];
+}
+
+/** The name of `object.name` and `object["name"]`. */
+export function memberName(node: ts.Node): string | undefined {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  if (!ts.isElementAccessExpression(node)) return undefined;
+  return ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined;
+}
+
+/** Whether `node` is the wrapper's `name`, or the file's own `var` for it. */
+export function isWrapperName(node: ts.Node, name: WrapperName, source: ts.SourceFile): node is ts.Identifier {
+  if (!ts.isIdentifier(node) || node.text !== name || isNonReferenceName(node)) return false;
+  return name === "arguments" ? argumentsObjectOwner(node) === undefined : !bindsBelow(node, source);
+}
+
+const literalArgument = (call: ts.CallExpression | ts.NewExpression): string | undefined => {
+  const first = call.arguments?.[0];
+  return first && ts.isStringLiteralLike(first) ? first.text : undefined;
+};
+
+class WrapperNamesReader implements WrapperNames {
+  readonly requires: RequireCall[] = [];
+  readonly passedSpecifiers = new Set<string>();
+  readonly unsupported: UnsupportedUse[] = [];
+  readonly replaced = new Set<string>();
+  readonly declared = new Set<string>();
+  readonly mainReads: ts.Expression[] = [];
+  passesRequire = false;
+  keepsRequire = false;
+  readsModuleRequire = false;
+  /** The file's own functions with these names: no use of them is one of the wrapper's. */
+  private readonly functions = new Set<string>();
+  private passesModule = false;
+  private readsRequireMember = false;
+
+  constructor(private readonly source: ts.SourceFile) {
+    this.readBindings(source);
+    for (const name of this.functions) this.replaced.add(name);
+    this.readUses(source);
+    if (this.passesModule && this.readsRequireMember)
+      this.readsModuleRequire = this.keepsRequire = this.passesRequire = true;
+  }
+
+  /** The file's bindings first: what a name means does not depend on the order of the text. */
+  private readBindings(node: ts.Node): void {
+    if (ts.isFunctionDeclaration(node) && node.parent === this.source && node.name)
+      if (WRAPPER_NAMES.has(node.name.text)) this.functions.add(node.name.text);
+    for (const { target } of identifierWritesOf(node))
+      if (WRAPPER_NAMES.has(target.text) && !bindsBelow(target, this.source)) this.replaced.add(target.text);
+    if (ts.isIdentifier(node) && WRAPPER_NAMES.has(node.text) && !bindsBelow(node, this.source))
+      if (resolvesToSourceBinding(node)) this.declared.add(node.text);
+    ts.forEachChild(node, (child) => this.readBindings(child));
+  }
+
+  private is(node: ts.Node, name: WrapperName): boolean {
+    return !this.replaced.has(name) && isWrapperName(node, name, this.source);
+  }
+
+  private readUses(node: ts.Node): void {
+    if (ts.isIdentifier(node)) this.readName(node);
+    else if (memberName(node) === "require") this.readRequireMember(node as ts.AccessExpression);
+    else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+      const specifier = literalArgument(node);
+      const callee = ts.isIdentifier(node.expression) || memberName(node.expression) === "require";
+      if (specifier !== undefined && callee) this.passedSpecifiers.add(specifier);
+    }
+    ts.forEachChild(node, (child) => this.readUses(child));
+  }
+
+  private readName(name: ts.Identifier): void {
+    if (this.functions.has(name.text)) return;
+    const { text } = name;
+    const member = memberName(name.parent);
+    if (isWrapperName(name, "require", this.source)) this.readRequire(name, member);
+    else if (isWrapperName(name, "module", this.source)) this.readModule(name, member);
+    else if (this.is(name, "__filename") || this.is(name, "__dirname") || this.is(name, "arguments"))
+      this.unsupported.push({
+        node: name,
+        isCallee: false,
+        what: text === "arguments" ? "arguments of the module" : text,
+      });
+  }
+
+  private readModule(name: ts.Identifier, member: string | undefined): void {
+    const isReplaced = this.replaced.has("module");
+    this.passesModule ||= isReplaced || member === undefined;
+    if (!isReplaced && member !== undefined && MODULE_MEMBERS.has(member)) this.refuseMember(name, `module.${member}`);
+  }
+
+  private refuseMember(object: ts.Identifier, what: string): void {
+    const { parent } = object;
+    const isCallee = ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+    this.unsupported.push({ node: isCallee ? (parent as ts.Expression) : object, isCallee, what });
+  }
+
+  private readRequire(name: ts.Identifier, member: string | undefined): void {
+    // The file's `var require` starts as the wrapper's and may be anything later.
+    if (this.replaced.has("require")) {
+      const { parent } = name;
+      const isStore = ts.isBinaryExpression(parent) && parent.left === name;
+      if (!isStore) this.keepsRequire = this.passesRequire = true;
+    } else if (this.linkCall(name)) return;
+    else if (member === "main") this.mainReads.push(name.parent as ts.Expression);
+    else if (member !== undefined && (name.parent as ts.AccessExpression).expression === name)
+      this.refuseMember(name, `require.${member}`);
+    else {
+      this.keepsRequire = true;
+      this.passesRequire ||= !ts.isTypeOfExpression(name.parent);
+    }
+  }
+
+  private readRequireMember(access: ts.AccessExpression): void {
+    if (!this.is(access.expression, "module")) this.readsRequireMember = true;
+    // `module.require` as a value, or called with a computed name.
+    else if (!this.linkCall(access)) this.passesModule = this.readsRequireMember = true;
+  }
+
+  /** Whether `callee` is called with the name of a module, which makes the call one of {@link requires}. */
+  private linkCall(callee: ts.Expression): boolean {
+    const call = callee.parent;
+    const isDirect = ts.isIdentifier(callee) || !this.declared.has("require");
+    const specifier =
+      isDirect && ts.isCallExpression(call) && call.expression === callee ? literalArgument(call) : undefined;
+    if (specifier !== undefined) this.requires.push({ specifier, call: call as ts.CallExpression });
+    return specifier !== undefined;
+  }
+}
+
+const read = new WeakMap<ts.SourceFile, WrapperNames>();
+
+export function wrapperNames(source: ts.SourceFile): WrapperNames {
+  let names = read.get(source);
+  if (!names) read.set(source, (names = new WrapperNamesReader(source)));
+  return names;
+}

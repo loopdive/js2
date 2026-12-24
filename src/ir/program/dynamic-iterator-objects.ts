@@ -18,7 +18,8 @@ import {
   type IteratorObjectKind,
 } from "./builtin-prototype-keys.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
-import { createDataElement, emptyArray } from "./dynamic-array-like.js";
+import { emptyArray } from "./dynamic-array-like.js";
+import { createIndex } from "./dynamic-index-operations.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { doneResult, iterResult } from "./dynamic-generators.js";
 import { successor } from "./dynamic-index-loop.js";
@@ -74,9 +75,9 @@ function kindResult(b: ObjectStaticBuilders, kind: IterationKind, key: Arm, valu
       ...value(second),
       ...emptyArray(b, r),
       numberConst(0, zero),
-      ...createDataElement(b, r, zero, first),
+      createIndex(r, zero, first),
       numberConst(1, one),
-      ...createDataElement(b, r, one, second),
+      createIndex(r, one, second),
     ];
   };
 }

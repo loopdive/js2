@@ -220,9 +220,10 @@ describe("#3760 the range of a for counter", () => {
     ["for (let i = 0; i < d.length; i++) { if (i < 5) d.push(i); s = (s * 3 + d[i]) % 1009; }", 1, 1],
     ["for (let i = 0; i < d.length; i++) for (let k = 0; k < 5; k++) s = (s * 3 + d[i] * b[k]) % 1009;", 2, 2],
     ["for (let i = 0; i < d.length; i++) for (let k = 0; k < b.length; k++) s = (s * 3 + d[i] * b[k]) % 1009;", 2, 2],
-    // After its last iteration the counter is 2^30 - 1 + 2^29 at most, and in the next line 2^31.
+    // After its last iteration the counter is 2^30 - 1 + 2^29 at most, and in the next line 2^31: an i32 holds it
+    // without a sign.
     ["for (let i = 0; i < d.length; i += 536870912) s = (s * 3 + d[i]) % 1009;", 1, 1],
-    ["for (let i = 0; i <= d.length; i += 1073741824) s = (s * 3 + (d[i] > 4 ? 1 : 2)) % 1009;", 1, 0],
+    ["for (let i = 0; i <= d.length; i += 1073741824) s = (s * 3 + (d[i] > 4 ? 1 : 2)) % 1009;", 1, 1],
     [`for (let i = 0; i < d.length; i++) for (let k = 0; k < a.length; k += 1000000000) { ${LIMITED} }`, 2, 1],
     [
       `for (let k = 0; k < a.length; k += 1000000000) { for (let i = 0; i < d.length; i++) s += d[i] & 1; ${LIMITED} }`,

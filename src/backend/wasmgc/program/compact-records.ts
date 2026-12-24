@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { i32Const as n, ifEmpty, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { OBJECT_FIELD as O, OBJECT_FIELD_COUNT } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
   DISTINCT_RECORD_INITIALIZER,
   SHARED_RECORD_INITIALIZER,
@@ -151,7 +151,7 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     parent?.kind !== "struct" ||
     parent.final ||
     parent.superTypeIdx !== -1 ||
-    parent.fields.length !== Object.keys(O).length
+    parent.fields.length < OBJECT_FIELD_COUNT
   )
     return old;
   const props = parent.fields[O.props]?.type;

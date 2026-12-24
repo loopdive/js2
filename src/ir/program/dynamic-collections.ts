@@ -42,7 +42,7 @@ import {
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { setAlgebraMethod } from "./dynamic-set-algebra.js";
-import { holdsObject, type Arm } from "./dynamic-value-chains.js";
+import { type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, isSymbolKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, statementIf } from "./dynamic-value-types.js";
 

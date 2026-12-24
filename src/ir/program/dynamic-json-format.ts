@@ -5,7 +5,8 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { createDataElement, emptyArray, getIndex, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { emptyArray, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { isArrayValue } from "./dynamic-array-species.js";
 import { INDEX, VALUE, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { forEachEqual, literal, root, serialize, textOfKind, unwrapped } from "./dynamic-json-stringify.js";
@@ -49,7 +50,7 @@ const propertyList =
     const append = (name: IrValueId, size: IrValueId): IrInstr[] => {
       const [one, next] = [b.fresh(), b.fresh()];
       return [
-        ...createDataElement(b, list, size, name),
+        createIndex(list, size, name),
         numberConst(1, one),
         { kind: "binary", op: "f64.add", lhs: size, rhs: one, result: next, resultType: F64 },
         writeSlot(count, next),

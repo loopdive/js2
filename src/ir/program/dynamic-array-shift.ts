@@ -5,8 +5,6 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   arrayLikeReceiver,
   deleteOrThrow,
-  getIndex,
-  indexKey,
   lengthOfArrayLike,
   presentElement,
   setLength,
@@ -17,6 +15,7 @@ import {
 } from "./dynamic-array-like.js";
 import { insertArguments } from "./dynamic-array-push.js";
 import { DOWN, descending, indexLoop } from "./dynamic-index-loop.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BOOLEAN, difference, numberConst, statementIf, sum } from "./dynamic-value-types.js";
 
@@ -28,18 +27,13 @@ export function moveElement(
   from: IrValueId,
   to: IrValueId,
 ): IrInstr[] {
-  const [fromKey, toKey] = [b.fresh(), b.fresh()];
-  return [
-    ...indexKey(b, from, fromKey),
-    ...indexKey(b, to, toKey),
-    ...presentElement(
-      b,
-      object,
-      fromKey,
-      (value) => setOrThrow(b, method, object, toKey, value),
-      deleteOrThrow(b, method, object, toKey),
-    ),
-  ];
+  return presentElement(
+    b,
+    object,
+    from,
+    (value) => setOrThrow(b, method, object, to, value),
+    deleteOrThrow(b, method, object, to),
+  );
 }
 
 /**
@@ -59,7 +53,7 @@ export function arrayShift(b: ObjectStaticBuilders, call: BuiltinCall, result: I
           b,
           length,
           (first) => {
-            const [zero, one, last, lastKey] = Array.from({ length: 4 }, b.fresh);
+            const [zero, one, last] = Array.from({ length: 3 }, b.fresh);
             return [
               numberConst(0, zero),
               ...getIndex(b, object, zero, first),
@@ -69,8 +63,7 @@ export function arrayShift(b: ObjectStaticBuilders, call: BuiltinCall, result: I
                 const from = b.fresh();
                 return [sum(to, one, from), ...moveElement(b, "shift", object, from, to)];
               }),
-              ...indexKey(b, last, lastKey),
-              ...deleteOrThrow(b, "shift", object, lastKey),
+              ...deleteOrThrow(b, "shift", object, last),
               ...setLength(b, instr, "shift", object, read.key, last),
             ];
           },

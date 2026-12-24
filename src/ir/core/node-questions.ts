@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What several passes ask about an instruction or a function. */
-import type { IrFunction, IrInstr } from "./nodes.js";
+import { forEachInstrDeep, type IrBranch, type IrFunction, type IrInstr, type IrTerminator } from "./nodes.js";
 
 /** The symbol of an intrinsic-bound call. */
 export function calledIntrinsic(instr: IrInstr): string | undefined {
@@ -10,4 +10,16 @@ export function calledIntrinsic(instr: IrInstr): string | undefined {
 /** A generator or an async function: it may stop and go on later, and its locals live in its frame. */
 export function suspendsFunction(fn: IrFunction): boolean {
   return fn.asyncPlan !== undefined || fn.generatorBufferSlot !== undefined || (fn.funcKind ?? "regular") !== "regular";
+}
+
+/** Every instruction of a function: nested ones and those of its semantic async states included. */
+export function forEachBodyInstruction(fn: IrFunction, visit: (instruction: IrInstr) => void): void {
+  for (const block of fn.blocks) for (const root of block.instrs) forEachInstrDeep(root, visit);
+  for (const state of fn.asyncPlan?.states ?? []) for (const root of state.body) forEachInstrDeep(root, visit);
+}
+
+/** Where a block goes on. */
+export function successorsOf(terminator: IrTerminator): readonly IrBranch[] {
+  if (terminator.kind === "br") return [terminator.branch];
+  return terminator.kind === "br_if" ? [terminator.ifTrue, terminator.ifFalse] : [];
 }

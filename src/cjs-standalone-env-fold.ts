@@ -40,12 +40,29 @@
 //     outlive the arm and change the module scope);
 //   - the kept block is unwrapped only when it declares no lexical binding.
 
+import { resolvesToSourceBinding } from "./ir/analysis/ast-scope.js";
+import { isStoreTarget, stripParens } from "./shared/binding-writes.js";
 import { ts } from "./ts-api.js";
 
 const PROCESS_ENV_RE = /\bprocess\s*\.\s*env\b/;
 
 /** `undefined` = the read is not provable; otherwise the observed value. */
 type EnvValue = { value: string | undefined } | null;
+
+type Defines = Readonly<Record<string, string>>;
+
+/**
+ * What a `process.env.NAME` read gives; `null` for any other expression, for a `process` the file binds itself and for
+ * a `define` that is no string.
+ */
+function envValue(expr: ts.Expression, define: Defines | undefined): EnvValue {
+  const read = processEnvRead(expr);
+  if (read === undefined || resolvesToSourceBinding(read.process)) return null;
+  const defined = define?.[`process.env.${read.name}`];
+  if (defined === undefined) return { value: undefined };
+  const literal = parseStringLiteral(defined);
+  return literal === null ? null : { value: literal };
+}
 
 /**
  * Fold top-level `if` statements whose condition depends only on
@@ -55,27 +72,18 @@ type EnvValue = { value: string | undefined } | null;
  * @param define - the compile's `define` map; a `process.env.NAME` key with a
  *   string-literal value overrides the standalone `undefined`
  */
-export function foldStandaloneProcessEnvBranches(source: string, define?: Readonly<Record<string, string>>): string {
+export function foldStandaloneProcessEnvBranches(source: string, define?: Defines): string {
   if (!PROCESS_ENV_RE.test(source)) return source;
   const sf = ts.createSourceFile("__standalone_env_fold__.ts", source, ts.ScriptTarget.Latest, true);
-  if (bindsProcess(sf)) return source;
 
   const blanks: Array<[number, number]> = [];
-  const envRead = (expr: ts.Expression): EnvValue => {
-    const name = processEnvKey(expr);
-    if (name === undefined) return null;
-    const defined = define?.[`process.env.${name}`];
-    if (defined === undefined) return { value: undefined };
-    const literal = parseStringLiteral(defined);
-    return literal === null ? null : { value: literal };
-  };
   const operand = (expr: ts.Expression): EnvValue => {
-    const inner = skipParens(expr);
+    const inner = stripParens(expr);
     if (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner)) return { value: inner.text };
-    return envRead(inner);
+    return envValue(inner, define);
   };
   const evaluate = (expr: ts.Expression): boolean | undefined => {
-    const e = skipParens(expr);
+    const e = stripParens(expr);
     if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken) {
       const inner = evaluate(e.operand);
       return inner === undefined ? undefined : !inner;
@@ -96,7 +104,7 @@ export function foldStandaloneProcessEnvBranches(source: string, define?: Readon
           : undefined;
     if (equal === undefined) return undefined;
     // At least one side must be an env read; `"a" === "b"` is not ours to fold.
-    if (processEnvKey(skipParens(e.left)) === undefined && processEnvKey(skipParens(e.right)) === undefined) {
+    if (processEnvRead(stripParens(e.left)) === undefined && processEnvRead(stripParens(e.right)) === undefined) {
       return undefined;
     }
     const left = operand(e.left);
@@ -143,14 +151,40 @@ export function foldStandaloneProcessEnvBranches(source: string, define?: Readon
   return chars.join("");
 }
 
-function skipParens(expr: ts.Expression): ts.Expression {
-  let e = expr;
-  while (ts.isParenthesizedExpression(e)) e = e.expression;
-  return e;
+/**
+ * {@link foldStandaloneProcessEnvBranches}, and every other `process.env.NAME` read replaced by its value: the Prepared
+ * path has no `process` object, so such a read would throw. A file that stores into the environment keeps its reads:
+ * they throw as the store does, where a folded one would not see it.
+ */
+export function foldStandaloneProcessEnv(source: string, define?: Defines): string {
+  if (!PROCESS_ENV_RE.test(source)) return source;
+  const parse = (text: string) =>
+    ts.createSourceFile("__standalone_env_reads__.js", text, ts.ScriptTarget.Latest, true);
+  if (storesIntoEnv(parse(source))) return source;
+  const folded = foldStandaloneProcessEnvBranches(source, define);
+  let result = "";
+  let position = 0;
+  const visit = (node: ts.Node): void => {
+    const known = ts.isExpression(node) ? envValue(node, define) : null;
+    if (!known) {
+      ts.forEachChild(node, visit);
+      return;
+    }
+    result += folded.slice(position, node.getStart()) + (JSON.stringify(known.value) ?? "(void 0)");
+    position = node.end;
+  };
+  visit(parse(folded));
+  return result + folded.slice(position);
 }
 
-/** `process.env.NAME` / `process.env["NAME"]` → `NAME`. */
-function processEnvKey(expr: ts.Expression): string | undefined {
+function storesIntoEnv(node: ts.Node): boolean {
+  if (ts.isExpression(node) && processEnvRead(node) && (isStoreTarget(node) || ts.isDeleteExpression(node.parent)))
+    return true;
+  return ts.forEachChild(node, storesIntoEnv) === true;
+}
+
+/** `process.env.NAME` / `process.env["NAME"]`: the `NAME`, and the `process` it is read from. */
+function processEnvRead(expr: ts.Expression): { name: string; process: ts.Identifier } | undefined {
   let object: ts.Expression;
   let name: string;
   if (ts.isPropertyAccessExpression(expr) && ts.isIdentifier(expr.name)) {
@@ -165,10 +199,10 @@ function processEnvKey(expr: ts.Expression): string | undefined {
   } else {
     return undefined;
   }
-  object = skipParens(object);
+  object = stripParens(object);
   if (!ts.isPropertyAccessExpression(object) || object.name.text !== "env") return undefined;
-  const root = skipParens(object.expression);
-  return ts.isIdentifier(root) && root.text === "process" ? name : undefined;
+  const root = stripParens(object.expression);
+  return ts.isIdentifier(root) && root.text === "process" ? { name, process: root } : undefined;
 }
 
 /** A `define` value is a JS expression literal; only plain string literals fold. */
@@ -178,47 +212,8 @@ function parseStringLiteral(text: string): string | null {
   const sf = ts.createSourceFile("__define__.ts", `(${trimmed})`, ts.ScriptTarget.Latest, false);
   const stmt = sf.statements[0];
   if (!stmt || !ts.isExpressionStatement(stmt)) return null;
-  const expr = skipParens(stmt.expression);
+  const expr = stripParens(stmt.expression);
   return ts.isStringLiteral(expr) ? expr.text : null;
-}
-
-/** True when the module scope itself binds `process`. */
-function bindsProcess(sf: ts.SourceFile): boolean {
-  for (const stmt of sf.statements) {
-    if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) && stmt.name?.text === "process") return true;
-    if (ts.isVariableStatement(stmt)) {
-      for (const decl of stmt.declarationList.declarations) {
-        if (bindingNames(decl.name).includes("process")) return true;
-      }
-    }
-    if (ts.isImportDeclaration(stmt) || ts.isImportEqualsDeclaration(stmt)) {
-      let found = false;
-      const visit = (node: ts.Node): void => {
-        if (ts.isIdentifier(node) && node.text === "process") found = true;
-        else ts.forEachChild(node, visit);
-      };
-      visit(stmt);
-      if (found) return true;
-    }
-  }
-  // A `var process` nested in a top-level block is also a module binding.
-  let nested = false;
-  const visit = (node: ts.Node): void => {
-    if (nested || ts.isFunctionLike(node) || ts.isClassLike(node)) return;
-    if (ts.isVariableDeclaration(node) && bindingNames(node.name).includes("process")) nested = true;
-    else ts.forEachChild(node, visit);
-  };
-  for (const stmt of sf.statements) if (!ts.isVariableStatement(stmt)) visit(stmt);
-  return nested;
-}
-
-function bindingNames(name: ts.BindingName): string[] {
-  if (ts.isIdentifier(name)) return [name.text];
-  const out: string[] = [];
-  for (const element of name.elements) {
-    if (ts.isBindingElement(element)) out.push(...bindingNames(element.name));
-  }
-  return out;
 }
 
 /** A dropped arm may not carry a binding that outlives it (`var`, function). */

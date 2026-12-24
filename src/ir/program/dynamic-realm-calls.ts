@@ -11,13 +11,16 @@
 import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import {
+  GLOBAL_NAMES_SELECTOR,
+  GLOBAL_OBJECT_ID,
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
   MUTABLE_OBJECT_SELECTOR,
   realmIntrinsicSelector,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
-import type { SharedFunction, ToPrimitiveHint } from "./to-primitive-variants.js";
+import type { SharedFunction } from "./shared-function-family.js";
+import type { ToPrimitiveHint } from "./to-primitive-variants.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,
@@ -310,6 +313,10 @@ export const realmIntrinsicHelper = (id: string): string => INTRINSIC_HELPER_PRE
 export const realmIntrinsicOfHelper = (symbol: string): string | undefined =>
   symbol.startsWith(INTRINSIC_HELPER_PREFIX) ? symbol.slice(INTRINSIC_HELPER_PREFIX.length) : undefined;
 
+/** (#8551) The global object's selector: the second where the program reads it by a key it does not spell. */
+export const globalObjectSelector = ({ globalNames }: ProgramObjects): number =>
+  globalNames ? GLOBAL_NAMES_SELECTOR : realmIntrinsicSelector(GLOBAL_OBJECT_ID);
+
 /** Select the same singleton with the property access guarantees proved for this source program. */
 export function sourceRealmSelector(symbol: string, objects: ProgramObjects): number | undefined {
   const id = realmIntrinsicOfHelper(symbol);
@@ -337,7 +344,7 @@ export function realmConstructorOf(
 
 /**
  * (#7579) The front end's helper symbol for an array literal: its operands are the literal's length (an f64), then each
- * present element's index key (a string) and value, in source order. The legalization writes it as the realm's array.
+ * present element's index (an f64) and value, in source order. The legalization writes it as the realm's array.
  */
 export const ARRAY_LITERAL_HELPER = "__ir_array_literal";
 /** Whether `instr` is the front end's array literal call. */

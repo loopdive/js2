@@ -125,20 +125,26 @@ export function validateNpmCompatPromotion(root = ROOT) {
   };
 }
 
-function changedFilesFromGit(base) {
-  return execFileSync("git", ["diff", "--name-only", "--diff-filter=ACMR", base, "HEAD", "--"], {
-    cwd: ROOT,
-    encoding: "utf8",
-  })
+/**
+ * The files HEAD changes against `base`, or against the tip of `queueBaseRef` when that is given.
+ *
+ * A merge group's first parent is the queue entry ahead of it, not the base branch, and a passing group also lands
+ * every entry beneath it (#6763). Only the diff against the branch tip shows all of them.
+ */
+export function changedFilesFromGit({ base, queueBaseRef }, root = ROOT) {
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
+  if (queueBaseRef) git("fetch", "--no-tags", "--depth=1", "origin", queueBaseRef);
+  return git("diff", "--name-only", "--diff-filter=ACMR", queueBaseRef ? "FETCH_HEAD" : base, "HEAD", "--")
     .split("\n")
     .filter(Boolean);
 }
 
 function parseArgs(argv) {
-  const args = { base: "HEAD^", githubOutput: "" };
+  const args = { base: "HEAD^", queueBaseRef: "", githubOutput: "" };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--base") args.base = argv[++index] ?? "";
+    else if (arg === "--queue-base-ref") args.queueBaseRef = argv[++index] ?? "";
     else if (arg === "--github-output") args.githubOutput = argv[++index] ?? "";
     else throw new Error(`unknown argument: ${arg}`);
   }
@@ -150,10 +156,10 @@ function main() {
   const args = parseArgs(process.argv.slice(2));
   let changedFiles = [];
   try {
-    changedFiles = changedFilesFromGit(args.base);
+    changedFiles = changedFilesFromGit(args);
   } catch {
     // A missing parent/base must select the normal, conservative CI path.
-    console.log(`Could not diff ${args.base}..HEAD; treating this as a normal change.`);
+    console.log(`Could not diff ${args.queueBaseRef || args.base}..HEAD; treating this as a normal change.`);
   }
 
   const classification = classifyNpmCompatChange(changedFiles);
