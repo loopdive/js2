@@ -8,6 +8,7 @@
  * test that rules out every other kind proves the last one (`complement`), and a chain over all kinds may leave the
  * last kind untested (`KIND_ORDER`).
  */
+import { DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
 import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
@@ -249,7 +250,7 @@ export interface ProgramObjects {
   readonly iteratorKey?: true;
   /** (#8358) The source may hold an iterator object: it has a generator, or names what answers one. */
   readonly holdsIterators?: true;
-  /** (#8397) The source may reach %Iterator%, whose one way in is %IteratorPrototype%'s `constructor`. */
+  /** (#8397) The source may reach %Iterator%, by its name or as %IteratorPrototype%'s `constructor`. */
   readonly reachesIterator?: true;
   /**
    * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, and @@unscopables where a
@@ -326,7 +327,10 @@ export interface ProgramObjects {
    * (`var S = String`, `[].map(String)`), which are held for the same reason (`dynamic-held-constructors.ts`).
    */
   readonly methodValues: ReadonlySet<string>;
-  /** (#8361) The names of the methods making an iterator over others that the source may read off %Iterator%. */
+  /**
+   * (#8361) The names, of those `isGatedIteratorName` tells, of the methods the source may read off an iterator or
+   * %Iterator%.
+   */
   readonly lazyIteratorNames: ReadonlySet<string>;
   /**
    * (#7671) How a program that does not hold the root can leave an object without the `toString` its realm chain is
@@ -373,15 +377,21 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("function") ||
   objects.realmFamilies.has("reflect") ||
   objects.realmFamilies.has("promise") ||
-  objects.realmFamilies.has("disposableStack") ||
+  holdsDisposableStacks(objects.realmFamilies) ||
   objects.realmFamilies.has("intl") ||
   objects.realmFamilies.has("proxy") ||
   objects.realmFamilies.has("lazyIterator") ||
   objects.argumentLists === true;
 
-/** Whether `families` hold generator objects, or iterator objects of any kind. */
+/** (#8565, #8898) Whether `families` hold a disposable stack, whose disposal calls each resource's method. */
+export const holdsDisposableStacks = (families: ReadonlySet<RealmFamily>): boolean =>
+  DISPOSABLE_STACK_FAMILIES.some((family) => families.has(family));
+
+/** Whether `families` hold generator objects, iterator objects of any kind, or (#8961) %Iterator% by its name. */
 export const holdsIteratorFamily = (families: ReadonlySet<RealmFamily>): boolean =>
-  families.has("generator") || Object.values(ITERATOR_OBJECT_FAMILIES).some((family) => families.has(family));
+  families.has("generator") ||
+  families.has("iterator") ||
+  Object.values(ITERATOR_OBJECT_FAMILIES).some((family) => families.has(family));
 
 /**
  * (#8109) Whether a value of the program may be iterated other than by the default array iterator: it spells
@@ -530,7 +540,8 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsFamily(program, "weakHolder") ||
         holdsFamily(program, "generator") ||
         holdsFamily(program, "promise") ||
-        holdsFamily(program, "disposableStack") ||
+        holdsDisposableStacks(program.objects.realmFamilies) ||
+        holdsFamily(program, "iterator") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins) &&
