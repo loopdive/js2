@@ -1,14 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8477) The `let`, `const` and (#8925) class bindings a Block or a CaseBlock makes at its entry (§14.2.3 BlockDeclarationInstantiation)
- * because code names them before the declaration ran: a function declaration of the list, or anything that stands before
- * the end of what it declares. Such a binding is a cell of the dynamic value, new at each entry, which the
- * declaration initializes. Any other binding is made where its declaration stands (`shared-bindings.ts`).
+ * (#8477) The `let`, `const`, (#8898) resource and (#8925) class bindings a Block or a CaseBlock makes at its entry
+ * (§14.2.3 BlockDeclarationInstantiation) because code names them before the declaration ran: a function declaration of
+ * the list, or anything that stands before the end of what it declares. Such a binding is a cell of the dynamic value,
+ * new at each entry, which the declaration initializes. Any other binding is made where its declaration stands
+ * (`shared-bindings.ts`).
  */
 import { ts } from "../../ts-api.js";
 import { blockScopeStatements } from "../../shared/annexb-block-functions.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { hasDynamicScope, identifierValueSymbol, stripParens } from "../../shared/binding-writes.js";
+import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { patternLeaves } from "../bindings/binding-pattern-plan.js";
 import { hasNoAnnotation } from "./effective-type-annotations.js";
 import { enclosingFunctionBody } from "./function-declaration-values.js";
@@ -92,7 +94,7 @@ function madeAtEntry(
   );
 }
 
-/** What the `let`, `const` and class statements of `list` declare. */
+/** What the variable statements other than `var` and the class statements of `list` declare. */
 export function lexicalNames(list: LexicalList): LexicalDeclaration[] {
   return blockScopeStatements(list).flatMap((statement) => {
     if (ts.isClassDeclaration(statement)) return isClassDefinition(statement) ? [statement as LexicalDeclaration] : [];
@@ -100,11 +102,10 @@ export function lexicalNames(list: LexicalList): LexicalDeclaration[] {
   });
 }
 
-/** What `list` declares if it is a `let` or `const` list. */
-export function lexicalListNames({ flags, declarations }: ts.VariableDeclarationList): LexicalDeclaration[] {
-  const kind = flags & ts.NodeFlags.BlockScoped;
-  if (kind !== ts.NodeFlags.Let && kind !== ts.NodeFlags.Const) return [];
-  return declarations.flatMap((declaration) =>
+/** What `list` declares lexically: nothing if it is a `var` list. */
+export function lexicalListNames(list: ts.VariableDeclarationList): LexicalDeclaration[] {
+  if (isVarDeclarationList(list)) return [];
+  return list.declarations.flatMap((declaration) =>
     ts.isIdentifier(declaration.name) ? [declaration as LexicalDeclaration] : [...patternLeaves(declaration.name)],
   );
 }

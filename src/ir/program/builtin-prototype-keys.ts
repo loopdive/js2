@@ -24,10 +24,9 @@ import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { ARRAY_NAMED_HELPERS, HELPER_OBJECT_KINDS, ITERATOR_HELPERS } from "../../shared/contracts/iterator-members.js";
 import { DATE_FIELD_METHODS, DATE_TIME_METHODS } from "../../shared/contracts/date-components.js";
 import {
-  DISPOSABLE_STACK,
-  DISPOSABLE_STACK_METHODS,
-  DISPOSABLE_STACK_PROTOTYPE,
-  DISPOSED_GETTER_ID,
+  DISPOSABLE_STACKS,
+  DISPOSABLE_STACK_FAMILIES,
+  type DisposableStackFamily,
 } from "../../shared/contracts/disposable-stacks.js";
 import {
   KEYED_COLLECTIONS,
@@ -256,7 +255,8 @@ interface RealmFamilyNames {
   readonly proxy: "Proxy";
   readonly promise: "Promise";
   readonly weakHolder: WeakHolderName;
-  readonly disposableStack: typeof DISPOSABLE_STACK;
+  readonly disposableStack: typeof DISPOSABLE_STACKS.disposableStack.name;
+  readonly asyncDisposableStack: typeof DISPOSABLE_STACKS.asyncDisposableStack.name;
 }
 /**
  * (#7709) A realm plain object, read off its catalog row: its global name and catalog id, the family a program holds it
@@ -331,7 +331,7 @@ export const NATIVE_GETTER_IDS: readonly (readonly [RealmFamily, readonly string
   ["typedArray", TYPED_ARRAY_GETTER_IDS],
   ["regexp", REGEXP_GETTER_IDS],
   ["symbol", [SYMBOL_DESCRIPTION_GETTER_ID]],
-  ["disposableStack", [DISPOSED_GETTER_ID]],
+  ...DISPOSABLE_STACK_FAMILIES.map((family) => [family, [DISPOSABLE_STACKS[family].getter]] as const),
 ];
 /** (#8386, #8368) The families of functions with a constructor and a [[Prototype]] of their own. */
 export const FUNCTION_KINDS = [
@@ -418,7 +418,8 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("proxy", ["Proxy"]),
   ...constructors("promise", ["Promise"]),
   ...constructors("weakHolder", WEAK_HOLDER_NAMES),
-  ...constructors("disposableStack", [DISPOSABLE_STACK]),
+  ...constructors("disposableStack", [DISPOSABLE_STACKS.disposableStack.name]),
+  ...constructors("asyncDisposableStack", [DISPOSABLE_STACKS.asyncDisposableStack.name]),
 ]);
 
 /**
@@ -666,7 +667,7 @@ type GatedFamily =
   | "buffer"
   | "sharedBuffer"
   | "atomics"
-  | "disposableStack";
+  | DisposableStackFamily;
 const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily[]] => [`%${name}.prototype%`, ["collection"]]),
   ...WEAK_HOLDER_NAMES.map((name): [string, GatedFamily[]] => [`%${name}.prototype%`, ["weakHolder"]]),
@@ -677,7 +678,10 @@ const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
   [TYPED_ARRAY_PROTOTYPE_ID, ["typedArray"]],
   [ARRAY_BUFFER_PROTOTYPE_ID, ["buffer"]],
   [SHARED_ARRAY_BUFFER_PROTOTYPE_ID, ["sharedBuffer"]],
-  [intrinsicId(DISPOSABLE_STACK_PROTOTYPE), ["disposableStack"]],
+  ...DISPOSABLE_STACK_FAMILIES.map((family): [string, GatedFamily[]] => [
+    intrinsicId(DISPOSABLE_STACKS[family].prototype),
+    [family],
+  ]),
 ]);
 /**
  * (#8119) The intrinsics a realm holds whole wherever they are in a chain, whose keys a miss is therefore certain of:
@@ -901,7 +905,7 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["globalFunction", HELD_STRING_FUNCTION_NAMES],
   ["buffer", [...BUFFER_TRANSFER_METHODS, BUFFER_RESIZE_METHODS.ArrayBuffer, ...NAMED_BUFFER_ACCESSORS.ArrayBuffer]],
   ["sharedBuffer", [BUFFER_RESIZE_METHODS.SharedArrayBuffer, ...NAMED_BUFFER_ACCESSORS.SharedArrayBuffer]],
-  ["disposableStack", DISPOSABLE_STACK_METHODS],
+  ...DISPOSABLE_STACK_FAMILIES.map((family) => [family, DISPOSABLE_STACKS[family].methods] as const),
 ];
 /**
  * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain
