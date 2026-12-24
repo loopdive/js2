@@ -1217,7 +1217,7 @@ import { withIrCompileRoute } from "./compiler/ir-cutover-invocation.js";
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
-import type { IrPathProgram } from "./compiler/ir-path.js";
+import type { IrPathProgram } from "./ir-option/compile.js";
 import { compileLinkedProject } from "./package-linker.js";
 import { mergePackageProviders } from "./package-bundler.js";
 import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provider-runtime.js";
@@ -1248,7 +1248,7 @@ export async function compile(source: string, options?: CompileOptions): Promise
 
 /** Loaded on demand: the default path needs nothing of it. */
 async function compileIr(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
-  const { compileOnIrPath } = await import("./compiler/ir-path.js");
+  const { compileOnIrPath } = await import("./ir-option/compile.js");
   return withImportObject(await compileOnIrPath(program, options));
 }
 

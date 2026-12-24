@@ -19740,7 +19740,7 @@
       "nextBoundary": "Takes the export descriptions as input; moves with the value bridge prelude."
     },
     {
-      "path": "src/compiler/ir-path-sources.ts",
+      "path": "src/ir-option/javascript-program.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -19748,7 +19748,7 @@
       "nextBoundary": "Moves to the TypeScript frontend together with the analysis whose sources it strips."
     },
     {
-      "path": "src/compiler/ir-path.ts",
+      "path": "src/ir-option/compile.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",

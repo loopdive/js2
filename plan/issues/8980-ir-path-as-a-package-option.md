@@ -20,6 +20,10 @@ loc-budget-allow:
   - src/index.ts
   - src/cli.ts
   - src/ir/from-ast.ts
+import-cycles-allow:
+  # 2026-12-24 (#8980): index.ts loads ir-option/compile.ts on demand, and the Prepared entry that one calls hands
+  # programs of the ordinary path back to index.ts. The import is dynamic, so no module waits for another at load time.
+  - sccCountOver1: 6
 ---
 
 # #8980 — the npm package offers the IR path as an option
@@ -36,13 +40,13 @@ TypeScript functions.
 ## Implementation Plan
 
 - `ir: true` in `compile`, `compileMulti`, `compileFiles` and `compileProject`, `--ir` in the CLI.
-  `src/compiler/ir-path.ts` is loaded on demand, so the default path loads nothing more.
+  `src/ir-option/compile.ts` is loaded on demand, so the default path loads nothing more.
 - TypeScript is checked as before, then compiled as JavaScript.
 - The value bridge of #8932 is reused with its helpers, wrappers and JavaScript driver. The Prepared path exports number
   functions only, so `src/value-bridge-handles.ts` gives each crossing value a number, its place in a table that the
   driver empties after the call. Two generated sources join the program: the table and helpers in JavaScript, and a typed
   entry.
-- `src/compiler/ir-path-sources.ts` makes the JavaScript form of the program and leads the places of errors back to the
+- `src/ir-option/javascript-program.ts` makes the JavaScript form of the program and leads the places of errors back to the
   TypeScript source.
 - Promise jobs ran only when the program's start ended. The bridge calls one reserved name that the IR lowers as the run
   of the realm's job queue (`src/ir/realm/run-realm-jobs.ts`).
@@ -62,7 +66,7 @@ and `JSON.stringify` of a `Date` stop with an error.
 
 Found on the way: in a Prepared program without any top-level statement, a function that calls a static built-in such as
 `String.fromCharCode` traps with `unreachable`, because the realm is never set up. So do a spread call of a declared function and a read of one as a value: such a module has no
-place for function values. `ir-path-sources.ts` gives each module of declarations only one statement.
+place for function values. `javascript-program.ts` gives each module of declarations only one statement.
 
 `-O3`, Node 22, 2026-12-24, on a 4-core VM (best of 3):
 

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8980) The value bridge's `RUN_REALM_JOBS()`, lowered as the run of the realm's queued promise jobs: a caller outside
- * the module has no other way to run what a call queued. `compiler/ir-path.ts` refuses a program that uses the prefix.
+ * the module has no other way to run what a call queued. `ir-option/compile.ts` refuses a program that uses the prefix.
  */
 import { ts } from "../../ts-api.js";
 import { RUN_REALM_JOBS } from "../../shared/contracts/value-bridge-abi.js";
