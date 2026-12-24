@@ -61,6 +61,7 @@ import {
   evaluatedFieldKey,
   evaluatedKey,
   findConstructorImplementation,
+  isClassConstructor,
   isDerivedConstructor,
   isPrivateMethod,
   isStaticElement,
@@ -146,7 +147,7 @@ export interface ClassValueHost
  */
 function sourceCallable(
   cx: ClassValueHost,
-  declaration: ts.ClassLikeDeclaration | ClassElementDeclaration,
+  declaration: ts.ClassLikeDeclaration | ClassMemberDeclaration,
   held?: SourceCallableCaptures,
 ) {
   const callable = cx.resolver!.sourceCallableUnit!(declaration);
@@ -283,10 +284,9 @@ function recordScope(cx: ClassValueHost, node: ts.ClassLikeDeclaration, record: 
 export const fieldKeySlot = (node: ts.ClassLikeDeclaration, field: ts.ClassElement): string =>
   String(node.members.indexOf(field));
 
-type ClassElementDeclaration = Exclude<ClassMemberDeclaration, ts.ConstructorDeclaration>;
-
-const isClassElement = (member: ts.ClassElement): member is ClassElementDeclaration =>
-  isClassMemberDeclaration(member) && !ts.isConstructorDeclaration(member);
+/** A member defined as a property of a home: any but the class's constructor (`static constructor() {}` is one). */
+const isClassElement = (member: ts.ClassElement): member is ClassMemberDeclaration =>
+  isClassMemberDeclaration(member) && !isClassConstructor(member);
 
 /**
  * An element's property key, as the realm's define takes it, and (#8159) for a computed key the key's part of the name
@@ -297,8 +297,9 @@ const isClassElement = (member: ts.ClassElement): member is ClassElementDeclarat
  */
 function elementKey(
   cx: ClassValueHost,
-  member: ClassElementDeclaration,
+  member: ClassMemberDeclaration,
 ): { readonly value: IrValueId; readonly functionName?: IrValueId } {
+  if (ts.isConstructorDeclaration(member)) return { value: text(cx.builder, "constructor") };
   const computed = evaluatedKey(member.name);
   if (!computed) return { value: literalNameKey(cx.builder, member.name) };
   return emitComputedElementKey(cx, computed, true);
