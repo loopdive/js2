@@ -799,12 +799,26 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
 }
 /** The Script realm's global object. Unmodelled own keys still use the identity-only guard. */
 export const GLOBAL_OBJECT_ID = "%GlobalObject%";
+// (#8213) These rows supply the function values. (#8928) A call through a value runs the two that take a string; one of
+// the others retains the named unavailable algorithm until the realm has that call implementation.
+// Each is held alone, so a program that reads none of them carries none.
+const globalFunctions = [
+  callable("%eval%", "eval", 1, "eval", ["PerformEval"]),
+  callable("%parseInt%", "parseInt", 2, "parseInt", ["ToString", "ToInt32"], [], false, "native"),
+  callable("%parseFloat%", "parseFloat", 1, "parseFloat", ["ToString"], [], false, "native"),
+  callable("%isNaN%", "isNaN", 1, "isNaN", ["ToNumber"]),
+  callable("%isFinite%", "isFinite", 1, "isFinite", ["ToNumber"]),
+].map((row) => ({ ...row, heldWith: row.id }));
+export const GLOBAL_FUNCTION_IDS: ReadonlyMap<string, string> = new Map(
+  globalFunctions.map((row) => [row.callable!.initialName, row.id]),
+);
 const globalValueProperties = [
   data("NaN", { kind: "number", value: NaN }, false, false),
   data("Infinity", { kind: "number", value: Infinity }, false, false),
   data("undefined", { kind: "undefined" }, false, false),
   reference("Function", "%Function%"),
   reference(JSON_OBJECT.name, intrinsicId(JSON_OBJECT.name)),
+  ...Array.from(GLOBAL_FUNCTION_IDS, ([name, id]) => reference(name, id)),
 ];
 const globalObjectRow: NativeRealmIntrinsic = {
   id: GLOBAL_OBJECT_ID,
@@ -820,17 +834,14 @@ const globalObjectRow: NativeRealmIntrinsic = {
   properties: globalValueProperties,
 };
 /**
- * (#8572) §19.2.6, (#8612) Annex B §B.2.1, (#8928) §19.2.4-5: the global object's functions of a string, each held alone.
+ * (#8572) §19.2.6, (#8612) Annex B §B.2.1: the global object's functions of a string, each held alone.
  * {@link globalValueProperties} omits them: a bare name reads the intrinsic, so a write of the property has to abort
  * until bare names follow it (#8679).
  */
 const globalFunctionRows = (names: readonly string[], legacy: boolean): NativeRealmIntrinsic[] =>
   names.map((name) => {
     const id = intrinsicId(name);
-    return {
-      ...callable(id, name, name === "parseInt" ? 2 : 1, name, ["ToString"], [], false, "native", legacy),
-      heldWith: id,
-    };
+    return { ...callable(id, name, 1, name, ["ToString"], [], false, "native", legacy), heldWith: id };
   });
 /**
  * (#7354 G1) §20.5.1-20.5.3, §20.5.6, (#8096) §20.5.7, (#8459) SuppressedError: a constructor
@@ -2032,6 +2043,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...NATIVE_ERROR_CONSTRUCTORS.flatMap(errorRows),
     ...NATIVE_WRAPPER_CONSTRUCTORS.flatMap(wrapperRows),
     globalObjectRow,
+    ...globalFunctions,
     ...arrayRows(),
     ...dateRows(),
     ...[MATH, CONSOLE, JSON_OBJECT, REFLECT].flatMap(plainObjectRows),
@@ -2072,7 +2084,6 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...intlRows(),
     ...sharedBufferRows(),
     ...plainObjectRows(ATOMICS),
-    ...globalFunctionRows(NUMBER_STRING_FUNCTION_NAMES, false),
     ...UNLISTED_MEMBER_ROWS,
     // (#8570) After them, so no earlier row moves.
     ...weakHolderRows(),
@@ -2223,6 +2234,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   HAS_INSTANCE_ID,
   // (#8589) Appended alike: the object a read of `Symbol.unscopables` names.
   ARRAY_UNSCOPABLES_ID,
+  // (#8213) Appended, so no earlier selector moves.
+  ...GLOBAL_FUNCTION_IDS.values(),
   // (#8361) Appended, so no earlier selector moves.
   realmMethodId("Iterator", "concat"),
   ...lazyIteratorIds("helper"),
@@ -2238,8 +2251,6 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ERROR_CAPTURE_STACK_TRACE_ID,
   // (#8847) Appended alike.
   REGEXP_ESCAPE_ID,
-  // (#8928) Appended alike.
-  ...NUMBER_STRING_FUNCTION_NAMES.map(intrinsicId),
 ]);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");

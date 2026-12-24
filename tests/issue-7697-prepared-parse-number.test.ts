@@ -40,6 +40,8 @@ var out = own("7") + ":" + param(function (v) { return "p:" + v; }, "8");`);
     await agreesWithNode(`function spread(a) { return parseInt(...a); }
 function value() { return parseInt; }
 var out = spread(["12", 3]) + ":" + value()("0x1f");`);
+    await agreesWithNode(`function value() { return parseInt; }
+var out = typeof value() + ":" + (value() === parseInt) + ":" + (value() === parseFloat);`);
   }, 120_000);
 
   // Known limits of the shared native bodies (parse-number-bodies.ts, also the ordinary standalone pipeline's), not

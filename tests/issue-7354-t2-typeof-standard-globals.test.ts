@@ -1,26 +1,32 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7354 slice T — `typeof` of a standard global on the Prepared path. A global the language defines but this path does
-// not provide yet (`isNaN`, then `Math` and `Object`, …) answered "undefined" (node: "object" / "function"): the rule took
+// not provide yet (`Iterator`, once `parseInt`, `Math`, …) answered "undefined" (node: "object" / "function"): the rule took
 // every lib global for an absent one. Now only a name nothing declares — neither the program nor the standard
 // library — is absent; a standard global's `typeof` refuses by name (the abort body inside a function), the values
 // `undefined` / `NaN` / `Infinity` and a program's own binding of a standard name give node's answer.
 import { describe, expect, it } from "vitest";
 import { abortBodies, agreesWithNode, refusal } from "./helpers/prepared-node-agreement.js";
 
-const UNPROVIDED = ["isNaN", "isFinite"];
-
 describe("#7354 T — typeof of a standard global", () => {
-  it.each(UNPROVIDED)("refuses typeof %s by name at top level", async (name) => {
-    expect(await refusal(`var t = typeof ${name};\n`)).toContain(
-      `identifier "${name}" is not in scope in <module-init>`,
+  it("refuses typeof of an unprovided standard global by name at top level", async () => {
+    expect(await refusal("var t = typeof Iterator;\n")).toContain(
+      'identifier "Iterator" is not in scope in <module-init>',
     );
   });
 
   it("aborts a function that takes typeof of an unprovided standard global", async () => {
-    expect(await abortBodies('function f() { return typeof isNaN === "undefined"; }\nvar out = f();')).toEqual([
-      'f: ir/from-ast: identifier "isNaN" is not in scope in f',
+    expect(await abortBodies('function f() { return typeof Iterator === "undefined"; }\nvar out = f();')).toEqual([
+      'f: ir/from-ast: identifier "Iterator" is not in scope in f',
     ]);
+  });
+
+  // (#8213) The realm holds these global functions.
+  it("answers typeof of a global function as node does, at top level and in a function", async () => {
+    await agreesWithNode(
+      "function f() { return typeof parseInt + typeof isNaN; }\n" +
+        "var out = typeof parseInt + typeof parseFloat + typeof isNaN + typeof isFinite + typeof eval + f();",
+    );
   });
 
   // (#7354 G1) The Error constructors are the realm's function objects now; (#7350 B3a) so are the wrappers.
