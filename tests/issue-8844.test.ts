@@ -16,6 +16,20 @@ const SETTLE = `export const settle = (name, promise) => promise.then(
   (value) => { console.log(name, "fulfilled", typeof value); },
   (error) => { console.log(name, "rejected", typeof error === "object" ? error.name : error); });`;
 
+/** `import()` of a module that prints, then holds one of `texts`, settles as in Node, and evaluates what Node does. */
+async function loadsAsInNode(texts: readonly string[]): Promise<void> {
+  const modules = texts.map((text, i) => [`m${i}.mjs`, `console.log("evaluates ${i}"); ${text}`]);
+  const load = (_: string, i: number) => `await import("./m${i}.mjs").then(() => { console.log(${i}, "loaded"); },
+    (error) => { console.log(${i}, error instanceof SyntaxError, error instanceof Error); });`;
+  await modulesPrintAsNode({
+    "b.mjs": `export let x = 1;`,
+    "deep.mjs": `console.log("deep"); export * from "./gone.mjs";`,
+    "twice.mjs": `console.log("twice"); let { t } = {}, t;`,
+    ...Object.fromEntries(modules),
+    "entry.mjs": texts.map(load).join("\n"),
+  });
+}
+
 // A compile never leaves the microtask queue: let the worker answer its host between two tests.
 afterEach(() => setImmediate());
 
@@ -130,6 +144,62 @@ describe("#8844: an import() that fails", () => {
     });
   });
 
+  it("rejects and evaluates nothing for a module whose names repeat", async () => {
+    await loadsAsInNode([
+      `export default 1; export default 2;`,
+      `export { x } from "./b.mjs"; export { x } from "./b.mjs";`,
+      `export let { y } = {}; let z; export { z as y };`,
+      `import { x } from "./b.mjs"; import { x } from "./b.mjs";`,
+      `import { x } from "./b.mjs"; let x;`,
+      `import { x } from "./b.mjs"; function x() {}`,
+      `import { x } from "./b.mjs"; { var x; }`,
+      `let { q } = {}, q;`,
+    ]);
+  });
+
+  it("rejects and evaluates nothing for a static import of a module that is not there, directly or not", async () => {
+    await loadsAsInNode([
+      `import "./gone.mjs";`,
+      `import { g } from "./gone.mjs"; g();`,
+      `import * as g from "./gone.mjs"; g.x;`,
+      `export * from "./gone.mjs";`,
+      `export { g } from "./gone.mjs";`,
+      `import "./deep.mjs";`,
+      `import "./twice.mjs"; import "./gone.mjs";`,
+      `import "./gone.mjs"; import "./twice.mjs";`,
+      `import "./deep.mjs"; import "./twice.mjs";`,
+    ]);
+  });
+
+  it("loads a module that uses a name again where it may", async () => {
+    await loadsAsInNode([
+      `import { x } from "./b.mjs"; { let x = 1; } (function () { var x; })(); export { x };`,
+      `var v, v; export { v }; export * from "./b.mjs"; export const w = { v };`,
+    ]);
+  });
+
+  it.each([
+    `with ({}) {}`,
+    `return;`,
+    `var x; delete x;`,
+    `010;`,
+    `function f(q, q) {}`,
+    `var yield;`,
+    `var await;`,
+    `break;`,
+    `continue;`,
+    `foo: { break bar; }`,
+    `new.target;`,
+    `let x = ;`,
+    `import "fs";`,
+    `var x; export { x \\u0061s y };`,
+    `var x; export { x as "\\uD83D" };`,
+    `import "./b.mjs" with { type: "a", type: "b" };`,
+  ])("refuses the program for an import() of a module that is not known to load: %s", async (text) => {
+    const files = { "a.mjs": `console.log("a"); ${text}`, "entry.mjs": `if (false) import("./a.mjs");` };
+    expect(await modulesRefusal(files)).toContain("import() of a module that may not load: a.mjs");
+  });
+
   it("refuses the program for such a module that its entry imports", async () => {
     const files = { "a.mjs": `export {};`, "b.mjs": `import { nope } from "./a.mjs";` };
     expect(await modulesRefusal({ ...files, "entry.mjs": `import "./b.mjs"; import("./b.mjs");` })).toContain(
@@ -157,6 +227,27 @@ describe("#8844: the operands of import()", () => {
             (error) => { console.log(names[i], error instanceof Error); }).then(() => go(i + 1));
         };
         go(0);`,
+    });
+  });
+
+  it("name a module by a computed specifier with . and .. segments, from the importing module's directory", async () => {
+    const go = `const go = (names, i = 0) => i === names.length ? undefined : import(names[i]).then(
+        (ns) => { console.log(names[i], ns.who); }, (error) => { console.log(names[i], error instanceof Error); })
+        .then(() => go(names, i + 1));`;
+    const top = [
+      "././a.mjs",
+      "./b/../a.mjs",
+      "./b/c/.././../a.mjs",
+      "./sub/../sub/s.mjs",
+      "a.mjs",
+      "./a.mjs/.",
+      "./.a.mjs",
+    ];
+    const sub = ["../a.mjs", "./../a.mjs", "../sub/./x/../../a.mjs", "../sub/s.mjs", "./a.mjs", ".", "..", ""];
+    await modulesPrintAsNode({
+      "a.mjs": `export const who = "a";`,
+      "sub/s.mjs": `export const who = "s"; ${go} export const run = () => go(${JSON.stringify(sub)});`,
+      "entry.mjs": `import { run } from "./sub/s.mjs"; ${go} go(${JSON.stringify(top)}).then(run);`,
     });
   });
 
@@ -245,6 +336,13 @@ describe("#8844: import.meta", () => {
     });
   });
 
+  it("answers in every form what the program stored in it", async () => {
+    await modulesPrintAsNode({
+      "entry.mjs": `import.meta.a = 1; import.meta[0] = 2; const { a, ["a"]: b } = import.meta;
+        console.log(a, b, "a" in import.meta, "q" in import.meta, import.meta["a"], import.meta[0]);`,
+    });
+  });
+
   it("is there on its own", async () => {
     await modulesPrintAsNode({ "entry.mjs": `console.log(Object.getPrototypeOf(import.meta) === null);` });
   });
@@ -271,8 +369,20 @@ describe("#8844: refused by name", () => {
     );
   });
 
-  it("a member of import.meta that Node defines", async () => {
-    expect(await modulesRefusal({ "entry.mjs": `console.log(import.meta.url);` })).toContain("import.meta.url");
+  it.each([
+    [`import.meta.url;`, "import.meta.url"],
+    [`(import.meta)?.url;`, "import.meta.url"],
+    [`const { url } = import.meta;`, "import.meta.url"],
+    [`const { a, "url": b } = import.meta;`, "import.meta.url"],
+    [`let url; ({ url } = import.meta);`, "import.meta.url"],
+    [`const f = ({ url } = import.meta) => url;`, "import.meta.url"],
+    [`"url" in import.meta;`, "import.meta.url"],
+    [`const k = "url"; import.meta[k];`, "import.meta[computed]"],
+    [`const { ...all } = import.meta;`, "import.meta[computed]"],
+    [`({ ...import.meta });`, "import.meta[computed]"],
+    [`for (const k in import.meta);`, "import.meta[computed]"],
+  ])("a member of import.meta that Node defines: %s", async (text, name) => {
+    expect(await modulesRefusal({ "entry.mjs": text })).toContain(name);
   });
 });
 

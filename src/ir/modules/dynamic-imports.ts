@@ -3,9 +3,10 @@
  * (#8844) The modules an `import()` of a program may load (§13.3.10). The graph is closed when the program is compiled:
  * a specifier that names none of its modules rejects at run time.
  *
- * A literal specifier resolves as a static import's does. Any other is compared at run time with the relative names of
- * the program's modules, as the importing module spells them. A module that only `import()` reaches is deferred: its
- * module-init runs when the first import of it is performed (`module-evaluation.ts`), and never at startup.
+ * A literal specifier resolves as a static import's does. Any other is resolved at run time against the directory of the
+ * importing module (`program/imported-path.ts`) and compared with the paths of the program's modules. A module that only
+ * `import()` reaches is deferred: its module-init runs when the first import of it is performed (`module-evaluation.ts`),
+ * and never at startup.
  */
 import {
   buildBareSpecifierLookup,
@@ -14,18 +15,35 @@ import {
   stripMultiFileExtension,
 } from "../../checker/multi-file-paths.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { programModuleOf } from "./module-export-resolution.js";
+import {
+  importGraph,
+  programModuleOf,
+  reachable,
+  type ModuleOf,
+  type ModuleRequest,
+  type ResolvedDependencies,
+} from "./module-export-resolution.js";
 
-/** A specifier an `import()` may name, and what it loads: a file with the Script goal can be loaded by none. */
+/** Why a module of the program loads nowhere: what its `import()` rejects with. */
+export interface LoadError {
+  /** A SyntaxError of its text or of a name it links, or the Error that a module it imports is not there. */
+  readonly throws: "%Error%" | "%SyntaxError%";
+  readonly message: string;
+}
+
+/**
+ * A specifier an `import()` may name (a computed one's path, {@link modulePaths}), and what it loads: a file with the
+ * Script goal can be loaded by none.
+ */
 export interface DynamicImportTarget {
   readonly specifier: string;
   readonly module: ts.SourceFile;
-  /** Why loading the module rejects with a SyntaxError: it is no source of the program. */
-  readonly error?: string;
+  /** Set where the module does not load: it is no source of the program. */
+  readonly error?: LoadError;
 }
 
-/** The modules an `import()` names that do not link, and what is wrong with each (`compiler/linked-program.ts`). */
-export type UnlinkedModules = ReadonlyMap<ts.SourceFile, string>;
+/** The modules of the program that do not load, and what is wrong with each (`compiler/linked-program.ts`). */
+export type UnlinkedModules = ReadonlyMap<ts.SourceFile, LoadError>;
 
 const isLoadable = ({ module, error }: DynamicImportTarget): boolean =>
   error === undefined && ts.isExternalModule(module);
@@ -67,15 +85,31 @@ function importCalls(source: ts.SourceFile): readonly ts.CallExpression[] {
   return calls;
 }
 
-/** The names `importer` can give `module`: its path relative to the importer, with and without its extension. */
-function relativeSpecifiers(importer: ts.SourceFile, module: ts.SourceFile): readonly string[] {
-  const from = normalizeMultiFileName(importer.fileName).split("/").slice(0, -1);
-  const to = normalizeMultiFileName(module.fileName).split("/");
-  let shared = 0;
-  while (shared < from.length && shared < to.length - 1 && from[shared] === to[shared]) shared++;
-  const up = from.length - shared;
-  const path = (up === 0 ? "./" : "../".repeat(up)) + to.slice(shared).join("/");
-  return [path, stripMultiFileExtension(path)];
+const modulePath = (module: ts.SourceFile): string => `/${normalizeMultiFileName(module.fileName)}`;
+
+/** The paths `module` is loaded by: with and without its extension. */
+const modulePaths = (module: ts.SourceFile): readonly string[] => [
+  modulePath(module),
+  stripMultiFileExtension(modulePath(module)),
+];
+
+/** The directory a computed specifier of `importer` is resolved against, with the slash it ends with. */
+export const importerDirectory = (importer: ts.SourceFile): string => modulePath(importer).replace(/[^/]*$/, "");
+
+/** Whether `statement` requests its module when it runs: a type-only one does not. */
+export const requestsAtRunTime = (statement: ModuleRequest): boolean =>
+  (ts.isImportDeclaration(statement) ? statement.importClause : statement)?.isTypeOnly !== true;
+
+/** The module of `modules` a literal specifier names: the checker's, or for one that it knows as no module, by name. */
+export function literalModuleOf(checker: ts.TypeChecker, modules: readonly ts.SourceFile[]): ModuleOf {
+  const checked = programModuleOf(checker, modules);
+  const byName = new Map(modules.map((source) => [normalizeMultiFileName(source.fileName), source]));
+  const bareNames = buildBareSpecifierLookup(byName);
+  return (specifier) => {
+    if (!specifier || !ts.isStringLiteralLike(specifier)) return undefined;
+    const named = resolveMultiFileModule(specifier.text, specifier.getSourceFile().fileName, byName, bareNames);
+    return checked(specifier) ?? (named && byName.get(named.resolvedFileName));
+  };
 }
 
 /** The program as its preparation is given it. */
@@ -84,7 +118,7 @@ interface DynamicImportProgram {
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly entrySource: ts.SourceFile;
   readonly inventoryOptions?: {
-    readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
+    readonly resolvedDependencies?: ResolvedDependencies;
   };
   readonly unlinkedModules?: UnlinkedModules;
 }
@@ -99,61 +133,36 @@ export function programDynamicImports({
   const calls = sourceFiles.flatMap(importCalls);
   if (calls.length === 0) return NO_DYNAMIC_IMPORTS;
   const modules = [...sourceFiles, ...unlinkedModules.keys()];
-  const checked = programModuleOf(checker, modules);
-  const byName = new Map(modules.map((source) => [normalizeMultiFileName(source.fileName), source]));
-  const bareNames = buildBareSpecifierLookup(byName);
-  /** The module of a specifier: the checker's, or for one without an import or export, which it knows as no module, by name. */
-  const moduleOf = (specifier: ts.StringLiteralLike): ts.SourceFile | undefined => {
-    const named = resolveMultiFileModule(specifier.text, specifier.getSourceFile().fileName, byName, bareNames);
-    return checked(specifier) ?? (named && byName.get(named.resolvedFileName));
-  };
+  const moduleOf = literalModuleOf(checker, modules);
+  const targetsByPath = new Map<string, DynamicImportTarget>();
+  for (const module of modules)
+    for (const specifier of modulePaths(module))
+      if (!targetsByPath.has(specifier))
+        targetsByPath.set(specifier, { specifier, module, error: unlinkedModules.get(module) });
   const targetsOf = (call: ts.CallExpression): readonly DynamicImportTarget[] => {
     const specifier = call.arguments[0];
     if (specifier && ts.isStringLiteralLike(specifier)) {
       const module = moduleOf(specifier);
       return module ? [{ specifier: specifier.text, module, error: unlinkedModules.get(module) }] : [];
     }
-    const names = new Map<string, ts.SourceFile>();
-    for (const module of modules)
-      for (const name of relativeSpecifiers(call.getSourceFile(), module))
-        if (!names.has(name)) names.set(name, module);
-    return [...names].map(([specifier, module]) => ({ specifier, module, error: unlinkedModules.get(module) }));
+    return [...targetsByPath.values()];
   };
   const targets = new Map(calls.map((call) => [call, targetsOf(call)]));
-  const importsOf = (module: ts.SourceFile): ReadonlySet<ts.SourceFile> => {
-    const requested = module.statements.flatMap((statement) =>
-      (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) &&
-      !isTypeOnly(statement) &&
-      statement.moduleSpecifier &&
-      ts.isStringLiteral(statement.moduleSpecifier)
-        ? [moduleOf(statement.moduleSpecifier)]
-        : [],
-    );
-    return new Set(
-      [...requested, ...(inventoryOptions?.resolvedDependencies?.get(module) ?? [])].filter(
-        (other) => other !== undefined,
-      ),
-    );
-  };
-  const reached = (from: Iterable<ts.SourceFile>): ReadonlySet<ts.SourceFile> => {
-    const modules = new Set(from);
-    for (const module of modules) for (const imported of importsOf(module)) modules.add(imported);
-    return modules;
-  };
   const loaded = new Set(
     [...targets.values()]
       .flat()
       .filter(isLoadable)
       .map((row) => row.module),
   );
-  const eager = reached([entrySource]);
+  const imports = importGraph(sourceFiles, moduleOf, requestsAtRunTime, inventoryOptions?.resolvedDependencies);
+  const eager = reachable(imports, [entrySource]);
   const deferred = new Set(sourceFiles.filter((module) => ts.isExternalModule(module) && !eager.has(module)));
   return {
     targets,
     loaded,
-    evaluated: reached([...loaded, ...deferred]),
+    evaluated: reachable(imports, [...loaded, ...deferred]),
     deferred,
-    requested: (module) => [...importsOf(module)].filter((other) => other !== module),
+    requested: (module) => [...new Set(imports.get(module))].filter((other) => other !== module),
   };
 }
 
@@ -166,6 +175,3 @@ export const valueHomeGroups = (
   { deferred }: DynamicImports,
 ): readonly (readonly ts.SourceFile[])[] =>
   startupSources.every(ts.isExternalModule) ? [[...startupSources, ...deferred]] : [startupSources, [...deferred]];
-
-const isTypeOnly = (statement: ts.ImportDeclaration | ts.ExportDeclaration): boolean =>
-  (ts.isImportDeclaration(statement) ? statement.importClause : statement)?.isTypeOnly === true;

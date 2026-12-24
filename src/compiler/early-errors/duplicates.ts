@@ -72,7 +72,7 @@ export function checkDuplicateParams(
  * covers both spellings — and is why the Const bit alone must never be read as
  * "this is a const".
  */
-function isLexicalDeclarationList(flags: number): boolean {
+export function isLexicalDeclarationList(flags: number): boolean {
   const using = (ts.NodeFlags as unknown as Record<string, number>).Using ?? 0;
   return (flags & ts.NodeFlags.Let) !== 0 || (flags & ts.NodeFlags.Const) !== 0 || (flags & using) !== 0;
 }
@@ -85,7 +85,7 @@ function isLexicalDeclarationList(flags: number): boolean {
  * hoisted out of all of them — and stops at functions and classes, which start
  * their own var scope. Destructuring patterns contribute every bound name.
  */
-function collectVarDeclaredNames(stmts: readonly ts.Statement[]): Set<string> {
+export function collectVarDeclaredNames(stmts: readonly ts.Statement[]): Set<string> {
   const names = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (

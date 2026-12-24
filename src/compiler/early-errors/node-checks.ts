@@ -1837,34 +1837,30 @@ on(
   },
 );
 
-// ── Escaped reserved/contextual keywords in export/import ──────
-// ES spec: It is a SyntaxError if the source text of an IdentifierName
-// in keyword position contains a UnicodeEscapeSequence.
-// Covers: `export { x \u0061s y }`, `export { x as \u0064efault }`,
-//         `export {} \u0066rom "./x"`, etc.
+// ── Escaped contextual keywords in export/import ──────────────
+// ES spec: a keyword must not contain a UnicodeEscapeSequence: `export { x \u0061s y }`, `export {} \u0066rom "./x"`.
+// The names and strings may (#8844): `export { x as \u03bc }`.
 on([ts.SyntaxKind.ExportDeclaration, ts.SyntaxKind.ImportDeclaration], (ctx, node) => {
-  if (ts.isExportDeclaration(node) || ts.isImportDeclaration(node)) {
-    const nodeStart = node.getStart(ctx.sourceFile);
-    const nodeText = ctx.sourceFile.text.substring(nodeStart, node.end);
-    if (nodeText.includes("\\u")) {
-      ctx.addError(node, "Keyword must not contain escaped characters");
-    }
-  }
+  const isEscapedKeyword = (part: ts.Node): boolean =>
+    ts.isTokenKind(part.kind)
+      ? part.kind >= ts.SyntaxKind.FirstKeyword &&
+        part.kind <= ts.SyntaxKind.LastKeyword &&
+        part.getText(ctx.sourceFile).includes("\\u")
+      : part.getChildren(ctx.sourceFile).some(isEscapedKeyword);
+  if (node.getText(ctx.sourceFile).includes("\\u") && isEscapedKeyword(node))
+    ctx.addError(node, "Keyword must not contain escaped characters");
 });
 
-on([ts.SyntaxKind.ExportSpecifier], (ctx, node) => {
-  if (ts.isExportSpecifier(node)) {
-    // Check the exported name and the local name for escaped keywords
-    const checkEscape = (n: ts.Identifier | ts.StringLiteral) => {
-      const s = n.getStart(ctx.sourceFile);
-      const raw = ctx.sourceFile.text.substring(s, s + n.text.length + 10);
-      if (raw.includes("\\u")) {
-        ctx.addError(n, "Keyword must not contain escaped characters");
-      }
-    };
-    checkEscape(node.name);
-    if (node.propertyName) checkEscape(node.propertyName);
-  }
+// ── Import and export names, import attributes (#8844) ─────────
+// §16.2.3.1: a string that names an export is well-formed Unicode. §16.2.2.1: a WithClause has no two equal keys.
+on([ts.SyntaxKind.ImportSpecifier, ts.SyntaxKind.ExportSpecifier, ts.SyntaxKind.NamespaceExport], (ctx, node) => {
+  const { name, propertyName } = node as ts.ImportSpecifier | ts.ExportSpecifier;
+  if ([name, propertyName].some((part) => part && ts.isStringLiteral(part) && /\p{Surrogate}/u.test(part.text)))
+    ctx.addError(node, "A module export name must be well-formed Unicode");
+});
+on([ts.SyntaxKind.ImportAttributes], (ctx, node) => {
+  const keys = (node as ts.ImportAttributes).elements.map(({ name }) => name.text);
+  if (new Set(keys).size < keys.length) ctx.addError(node, "Duplicate import attribute key");
 });
 
 // ── import/export in invalid positions ──────────────────────────

@@ -21,6 +21,8 @@ loc-budget-allow:
   - src/compiler.ts
   # The program's dynamic imports handed to the inventory, the contracts and the init plans.
   - src/ir/prepared-program/program-source.ts
+import-cycles-allow:
+  - ir->checker: 8 # 2026-12-23 (#8844): dynamic-imports.ts resolves a specifier with checker/multi-file-paths.ts, which imports only ts-api; no file cycle
 ---
 
 # `import()` and `import.meta` on the Prepared path
@@ -37,7 +39,8 @@ Stacked on #8722's branch, which holds #8162's namespace objects: `import()` ans
 The compiler is ahead of time, so the module graph is closed when the program is compiled.
 
 - **Graph** (`src/ir/modules/dynamic-imports.ts`). A literal specifier names one module, or none. Any other specifier is
-  compared at run time with the relative names of the program's modules, as the importing module spells them. A module
+  resolved at run time against the directory of its module (`src/ir/program/imported-path.ts`) and compared with the paths
+  of the program's modules. The import graph is `importGraph` of `module-export-resolution.ts`, as for the cycles. A module
   that only `import()` reaches is *deferred*: startup does not run it.
 - **Goal.** A file that `import()` loads is a Module, also without an import or export. The Prepared entry says so to
   `analyzeMultiSource` (`moduleFiles`) for a graph with an `import(`.
@@ -49,12 +52,14 @@ The compiler is ahead of time, so the module graph is closed when the program is
   loader: a closure that picks the module, calls its init and answers its namespace object. The helper
   (`src/ir/program/dynamic-import.ts`) makes the promise, converts the specifier, reads the attributes and enqueues a job
   that calls the loader; what the loader throws rejects. An import never evaluates a module synchronously.
-- **A module that does not link** (`src/compiler/linked-program.ts`), and one that imports it, is left out of the
-  program where only `import()` reaches it; its import rejects with a SyntaxError. Known are the names that resolve to
-  no binding or to several, and a top-level name declared twice.
+- **A module that does not load** (`src/compiler/linked-program.ts`), and one that imports it, is left out of the
+  program where only `import()` reaches it. Its import rejects for what is certain: a SyntaxError for a name declared or
+  exported twice (`early-errors/module-names.ts`) or one that resolves to no binding or to several, an Error for a static
+  import of a file that is not there. Where the parser or another early-error rule reports it, the program is refused.
 - **`import.meta`**: one extensible null-prototype object per module, made in the prologue of its module-init.
 - **Refused by name**: `import()` of a module that awaits, of one on an import cycle, of the Script entry itself, of one
-  whose exports have no home; reads of `import.meta.url` and the other members Node defines.
+  whose exports have no home, of one that may not load; `import.meta` asked in any direct form (`import.meta.url`,
+  `const { url } = import.meta`, `"url" in import.meta`, `import.meta[k]`) for a member Node defines or a computed one.
 - **Reuse:** #8162's namespace object, #8071's promises and jobs, #7363's `called` init. The checks of a namespace read
   are one function for `import * as ns` and `import()`.
 - **Code-quality acceptance:** one line of dispatch per syntax form in `from-ast.ts`, no change of the startup adapter,
@@ -64,10 +69,13 @@ The compiler is ahead of time, so the module graph is closed when the program is
 
 - A module loads one job after its `import()`. Node reads files first, so code that races an `import()` with other
   promise chains can see another order; the specification leaves that to the host.
-- A computed specifier matches a module's relative path, with or without the extension, spelled in its shortest form.
-- A loaded module with another early error is treated as any JavaScript dependency of the program: refused where the
-  early errors are enforced for the graph, else compiled. The early-error rules have false positives, so they are no
-  ground to reject an import that Node fulfils.
+- A computed specifier names a module by its path, with or without the extension. It is read as text: no percent
+  escape, backslash, query, package or `file:` URL.
+- The early-error rules report some valid module files of test262, those with an `await` in a computed class member name among them, so
+  a loaded module with one is refused. They do not know a few errors
+  (`var [a];`, `for await` outside an async function, `if (1) let` before a line break): such a module evaluates.
+- A loaded module that statically imports a package or a built-in (`"fs"`), or a missing file with attributes, is refused.
+- An entry that throws still loads the modules whose `import()` it called; Node exits first.
 - `import.meta` holds nothing. A read of a member through an alias answers `undefined`.
 
 ## Acceptance
@@ -86,3 +94,27 @@ Prepared path, standalone, `scripts/ir-census/prepared-census.mts --harness real
 
 What is left in the family is not `import()` itself: async function declarations as values and with a body that ends
 without `return` (#8401, #8330), async generators (#8386), exported classes (#7842), `Function` literals beside a module.
+
+After the fixes of the review below (2026-12-23) the first two lists were measured again: 286 and 66, the same files.
+
+## Review
+
+Findings of a fresh reviewer on `db2c55de50`, 2026-12-23, each answered with a test in `tests/issue-8844.test.ts`.
+
+1. **A loaded module with an early error ran, or crashed the compiler.** Names declared, imported or exported twice now
+   reject with a SyntaxError and evaluate nothing, also in a pattern or against an import. Every other report of
+   `detectEarlyErrors` with the Module goal, and every parse error, refuses the program by name before it is prepared:
+   `with`, `return`, `delete x`, `010`, `f(q, q)`, `var yield`, `var await`, stray `break` and `continue`, `new.target`,
+   `let x = ;`. They do not reject, since some of these rules report valid modules. The rule on escaped keywords no longer reports an
+   escaped name (`export { x as \u03bc }`), which would have cost a passing test.
+2. **A static import that names no module was dropped.** The module, and what imports it, is left out and its import
+   rejects with an Error, for every form of the import. A package or built-in name is refused. Where a graph holds both
+   errors, the one Node reads first wins: depth first, in source order.
+3. **A computed specifier with `.` or `..` inside rejected.** It is resolved at run time, from the importing module's
+   directory.
+4. **`import.meta` answered `undefined` in some forms.** Destructuring, `in`, a computed key, spread and `for-in` are
+   refused like `import.meta.url`; a static key Node does not define is answered.
+5. **An entry that throws still loads its modules.** Under known limits.
+6. **Two import graphs.** `importGraph` and `reachable` are the one builder, which takes the `moduleOf` and the statements
+   that count. The cycle analysis counts a type-only import, as the evaluation order of this base does. #8828 on main has
+   one predicate for both (`moduleRequests`), which goes in here when main is merged.

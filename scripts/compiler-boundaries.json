@@ -12591,6 +12591,14 @@
       "nextBoundary": "Answers which modules an import() rejects for from the TypeScript AST; moves with module-export-resolution.ts under frontend/ts."
     },
     {
+      "path": "src/compiler/early-errors/module-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8844",
+      "nextBoundary": "Answers which modules an import() rejects for from the TypeScript AST; moves with module-export-resolution.ts under frontend/ts."
+    },
+    {
       "path": "src/compiler/node-builtin-import-collector.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -21270,6 +21278,11 @@
     },
     {
       "path": "src/ir/program/dynamic-import.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/imported-path.ts",
       "state": "clean",
       "layer": "ir-program"
     },

@@ -4,9 +4,9 @@
 // string `out`, Node runs the same files for the answer, and the Prepared program asserts it, once with Node's answer
 // (must return) and once with a wrong one (must throw).
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect } from "vitest";
 import {
   compileMulti,
@@ -44,7 +44,10 @@ const compileModules = (files: Readonly<Record<string, string>>, entry: string =
 function runInNode(files: ModuleFiles): SpawnSyncReturns<string> {
   const directory = mkdtempSync(join(tmpdir(), "prepared-modules-"));
   try {
-    for (const [file, text] of Object.entries(files)) writeFileSync(join(directory, file), text);
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(directory, file)), { recursive: true });
+      writeFileSync(join(directory, file), text);
+    }
     return spawnSync(process.execPath, [join(directory, ENTRY)], { encoding: "utf8" });
   } finally {
     rmSync(directory, { recursive: true, force: true });

@@ -22,8 +22,8 @@
  * - A namespace member call (`ns.f()`) with no direct-call plan.
  * - (#8162) A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`) whose object has no home, or that has an
  *   export with none, or whose exports the reader may read before the exporting module has run, as above.
- * - (#8844) An `import()` of a module this path cannot evaluate at that time (`unloadableModule`), and a read of a member
- *   of `import.meta` that Node defines.
+ * - (#8844) An `import()` of a module this path cannot evaluate at that time (`unloadableModule`), and code that asks
+ *   `import.meta` for a member Node defines, or for one only the run time knows.
  */
 import { ts } from "../../ts-api.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
@@ -189,10 +189,10 @@ function unloadableModule(input: RefusalContext, call: ts.CallExpression, module
   return module.statements.some(suspendsAtAwait) ? "import() of a module that awaits" : undefined;
 }
 
-/** (#8844) Refuse a read of a member of `import.meta` that Node's host defines and this one does not. */
+/** (#8844) Refuse to ask `import.meta` for a member that Node's host defines and this one does not. */
 function refuseHostImportMeta(input: RefusalContext, meta: ts.MetaProperty): void {
   const member = hostImportMetaMember(meta);
-  if (member !== undefined) refuse(input, meta, `import.meta.${member}: a compiled module has no file`);
+  if (member !== undefined) refuse(input, meta, `import.meta${member}: a compiled module has no file`);
   const home = importMetaDeclaration(meta.getSourceFile());
   if (!home || !input.globalByDeclaration.has(home))
     refuse(input, meta, "import.meta in a module on an import cycle, or that one imports");

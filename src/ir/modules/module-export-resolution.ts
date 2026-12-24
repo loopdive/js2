@@ -96,8 +96,11 @@ export function createModuleExports(
     if (resolution === undefined) byName.set(name, (resolution = resolveExport(checker, moduleOf, module, name)));
     return resolution;
   };
+  // The evaluation order follows a type-only import too (`analyzeMultiSource`), so a cycle through one counts.
+  const countsAsRequest = (): boolean => true;
   let graph: ImportGraph | undefined;
-  const imports = (): ImportGraph => (graph ??= importGraph(sourceFiles, moduleOf, resolvedDependencies));
+  const imports = (): ImportGraph =>
+    (graph ??= importGraph(sourceFiles, moduleOf, countsAsRequest, resolvedDependencies));
   let early: ReadonlySet<ts.SourceFile> | undefined;
   const importsOf = (module: ts.SourceFile): readonly ts.SourceFile[] => imports().get(module)!;
   const mayRunBeforeItsImports = (module: ts.SourceFile): boolean =>
@@ -140,30 +143,38 @@ function importedName(binding: ts.ImportClause | ts.ImportSpecifier): string {
   return ts.isImportClause(binding) ? "default" : (binding.propertyName ?? binding.name).text;
 }
 
-/** The program module an `import` or `export … from` declaration names. */
-function importedModule(moduleOf: ModuleOf, statement: ts.Statement): ts.SourceFile | undefined {
-  return ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)
-    ? moduleOf(statement.moduleSpecifier)
-    : undefined;
-}
-
-type ResolvedDependencies = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
+export type ResolvedDependencies = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
 /** The program modules each module imports or re-exports from, itself included. */
 type ImportGraph = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
-type ModuleOf = (specifier: ts.Expression | undefined) => ts.SourceFile | undefined;
+export type ModuleOf = (specifier: ts.Expression | undefined) => ts.SourceFile | undefined;
+export type ModuleRequest = ts.ImportDeclaration | ts.ExportDeclaration;
 
-function importGraph(
+export const isModuleRequest = (statement: ts.Statement): statement is ModuleRequest =>
+  ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement);
+
+/** `requestsModule`: which of the statements that name a module count. */
+export function importGraph(
   sourceFiles: readonly ts.SourceFile[],
   moduleOf: ModuleOf,
+  requestsModule: (statement: ModuleRequest) => boolean,
   resolvedDependencies: ResolvedDependencies | undefined,
 ): ImportGraph {
   return new Map(
     sourceFiles.map((source) => {
-      const imported = source.statements.map((statement) => importedModule(moduleOf, statement));
+      const imported = source.statements.map((statement) =>
+        isModuleRequest(statement) && requestsModule(statement) ? moduleOf(statement.moduleSpecifier) : undefined,
+      );
       const edges = [...imported, ...(resolvedDependencies?.get(source) ?? [])];
       return [source, edges.filter((edge) => edge !== undefined)];
     }),
   );
+}
+
+/** `from`, and every module those import, directly or not. */
+export function reachable(imports: ImportGraph, from: Iterable<ts.SourceFile>): ReadonlySet<ts.SourceFile> {
+  const modules = new Set(from);
+  for (const module of modules) for (const imported of imports.get(module) ?? []) modules.add(imported);
+  return modules;
 }
 
 /**
@@ -171,19 +182,10 @@ function importGraph(
  * those import, directly or not. One search per module.
  */
 function modulesRunnableBeforeTheirImports(imports: ImportGraph): ReadonlySet<ts.SourceFile> {
-  const reachable = (from: ts.SourceFile): Set<ts.SourceFile> => {
-    const seen = new Set<ts.SourceFile>();
-    const pending = (imports.get(from) ?? []).filter((imported) => imported !== from);
-    for (let next = pending.pop(); next; next = pending.pop()) {
-      if (seen.has(next)) continue;
-      seen.add(next);
-      pending.push(...(imports.get(next) ?? []));
-    }
-    return seen;
-  };
   const early = new Set<ts.SourceFile>();
-  for (const source of imports.keys()) {
-    const reached = reachable(source);
+  for (const [source, imported] of imports) {
+    const others = imported.filter((other) => other !== source);
+    const reached = reachable(imports, others);
     if (reached.has(source)) for (const module of reached) early.add(module);
   }
   return early;
@@ -204,7 +206,7 @@ function exportedNamesOf(moduleOf: ModuleOf, module: ts.SourceFile, seen = new S
 }
 
 /** The names of `statement`'s own export entries, those {@link localExport} resolves. */
-function ownExportedNames(statement: ts.Statement): readonly string[] {
+export function ownExportedNames(statement: ts.Statement): readonly string[] {
   if (ts.isExportAssignment(statement)) return statement.isExportEquals ? [] : ["default"];
   if (ts.isExportDeclaration(statement)) {
     const clause = statement.isTypeOnly ? undefined : statement.exportClause;

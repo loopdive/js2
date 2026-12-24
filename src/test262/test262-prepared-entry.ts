@@ -628,7 +628,9 @@ function presentAnalyzed(
       ? []
       : pairLiteralDynamicCodeSources(analyzed.entryFile, analyzed.sourceFiles, added, isolatedEval);
   // (#7487) The one place a dynamic-code source's diagnostics enter the result.
-  const { ast, unlinked: unlinkedModules } = linkedProgram(withoutSloppyDuplicateParameters(analyzed, literalDynamicCodeSources));
+  const linked = linkedProgram(withoutSloppyDuplicateParameters(analyzed, literalDynamicCodeSources));
+  if (linked.refusal !== undefined) return adapterRefusal(entryFile, "prepared-import-of-unclear-module", linked.refusal);
+  const { ast, unlinked: unlinkedModules } = linked;
   // (#7363) A dynamic-code source's supplied text is its own; the entry's is the unelided one.
   const supplied = new Map(
     [...Object.entries(graph), ...Object.entries(exactFiles)].map(([file, text]) => [

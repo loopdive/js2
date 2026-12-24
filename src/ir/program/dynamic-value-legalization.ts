@@ -149,7 +149,8 @@ import type { Call } from "./builtin-method-algorithms.js";
 import { drainJobs } from "./dynamic-promise-jobs.js";
 import { asyncFunctionStart, asyncOutcome } from "./dynamic-async-functions.js";
 import { dynamicImport } from "./dynamic-import.js";
-import { IR_DYN_IMPORT } from "../../shared/contracts/dynamic-import-helper.js";
+import { importedPath } from "./imported-path.js";
+import { IR_DYN_IMPORT, IR_DYN_IMPORTED_PATH } from "../../shared/contracts/dynamic-import-helper.js";
 import { IR_DYN_ASYNC_OUTCOME, IR_DYN_ASYNC_START } from "../../shared/contracts/async-function-helper.js";
 import { GLOBAL_OBJECT_ID } from "./builtin-prototype-keys.js";
 import {
@@ -259,6 +260,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_ASYNC_START, asyncFunctionStart],
   [IR_DYN_ASYNC_OUTCOME, asyncOutcome],
   [IR_DYN_IMPORT, dynamicImport],
+  [IR_DYN_IMPORTED_PATH, importedPath],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
   [REFERENCE_KEY_HELPER, dynamicReferenceKey],
   [COPY_DATA_PROPERTIES_HELPER, dynamicCopyDataProperties],
