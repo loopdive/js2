@@ -7,8 +7,9 @@
  * calls the units hold: a symbol no site calls has no function, so it asks nothing of the program (its algorithm may
  * call through the dispatcher, which a program with a closure that is not dispatchable cannot hold).
  *
- * (#8541) An object operation of `program/dynamic-object-operations.ts` is one too, and (#8853) so is a property access's
- * TypeError (`program/dynamic-property-errors.ts`).
+ * (#8541) An object operation of `program/dynamic-object-operations.ts` is one too, and so are (#8853) a property
+ * access's TypeError (`program/dynamic-property-errors.ts`) and (#8863) a member access with a computed key
+ * (`program/dynamic-shared-member-access.ts`).
  */
 import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "../nodes.js";

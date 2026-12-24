@@ -47,7 +47,9 @@ import {
   buildBuiltinFunctionWriteOwn,
   buildBuiltinFunctionWriteOwnStrict,
   buildBuiltinFunctionOwnKeys,
+  type VirtualIndices,
 } from "../../../runtime/wasmgc/values/builtin-function-property-bodies.js";
+import { denseArrayField } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
 import {
   buildStringExoticIndexDefinition,
   buildStringVirtualOwnDescriptorDefinition,
@@ -288,7 +290,8 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   assertBuiltinFunctionDataRecord(dd.sameValueDependencies.valueDependencies);
   nativeClosureReservationInventory(tx, d.closures, d.closurePlan);
   const inventory = nativeObjectDescriptorReservationInventory(tx, d.descriptors, dd);
-  const objects = dd.storageDependencies.lookupDependencies.layouts.object;
+  const { layouts, arrays } = dd.storageDependencies.lookupDependencies;
+  const objects = layouts.object;
   const ordinary = objects.object;
   const slot = firstSlot(objects);
   // ref.test includes subtypes. Plain storage lookup cannot stand in for an
@@ -325,7 +328,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     if (
       shape.kind !== "struct" ||
       shape.superTypeIdx !== objects.typeIndex ||
-      shape.fields.length !== slot + COLLECTION_SLOT.size + 1
+      shape.fields.length !== slot + Object.keys(COLLECTION_SLOT).length
     )
       fail("a keyed collection is not an ordinary carrier with its private entry slots");
   }
@@ -336,6 +339,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     ["derived constructor bag", d.derivedConstructor],
     ["iterator", d.iterator],
     ["promise", d.promise],
+    ["array", arrays?.type],
     ["disposable stack", d.disposable],
   ] as const) {
     const shape = carrier?.object;
@@ -353,7 +357,8 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     d.derivedConstructor !== undefined ||
     d.iterator !== undefined ||
     d.promise !== undefined ||
-    d.disposable !== undefined;
+    d.disposable !== undefined ||
+    arrays !== undefined;
   if (ordinary.kind !== "struct" || (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !subtyped))
     fail("extensible ordinary carrier requires heterogeneous prototype dispatch");
   if (
@@ -740,6 +745,7 @@ function operands(
         object: tx.physicalIndex(pack.objects.find(({ id }) => id === GLOBAL_OBJECT_ID)!.global),
         keys: tx.physicalIndex(pack.globalKeys.table),
         keyState: pack.globalKeys.state.handle,
+        holdsNames: pack.requests.requirements.globalKeys!.holdsNames === true,
       },
     }),
     state: tx.physicalIndex(pack.globals.state),
@@ -824,6 +830,7 @@ function operands(
     firstSlot: firstSlot(lookup.layouts.object),
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,
     mapTypeIdx: lookup.layouts.propMap.typeIndex,
+    ...(lookup.arrays && { arrays: { ...lookup.arrays.types, expose: lookup.arrays.expose.handle } }),
     hashedStringType: lookup.strings.layout.hashedStrTypeIdx,
     stringWrapperType:
       owner.dependencies.wrappers && tx.physicalIndex(owner.dependencies.wrappers.layouts.types.String),
@@ -902,9 +909,13 @@ function fillGlobalKeys(
 ): void {
   const { layout } = nativeBuiltinFunctionRequestDependencies(tx, requests).arguments;
   const { globalKeys, objects = [] } = requests.requirements;
-  const stored = new Set(objects.find(({ id }) => id === GLOBAL_OBJECT_ID)!.properties.map(({ key }) => key));
+  const { properties } = objects.find(({ id }) => id === GLOBAL_OBJECT_ID)!;
+  const stored = new Set(properties.map(({ key }) => key));
   const realm = globalKeys!.realm?.filter((name) => !stored.has(name));
-  tx.fillGlobal(table, globalKeyTable(layout, { declared: globalKeys!.declared, realm }, d.text));
+  const held = globalKeys!.holdsNames
+    ? properties.flatMap(({ key, writable }) => (writable && typeof key === "string" ? [key] : []))
+    : [];
+  tx.fillGlobal(table, globalKeyTable(layout, { ...globalKeys!, realm }, held, d.text));
   tx.fillFunction(state, buildGlobalKeyStateDefinition(d));
 }
 export function fillNativeBuiltinFunctionResources(
@@ -1025,16 +1036,23 @@ export function fillNativeBuiltinFunctionResources(
       arrayIndex: pack.functions.arrayIndex.handle,
     }),
   );
-  const stringKeys =
-    pack.stringVirtualOwn && pack.indexKey
-      ? {
-          wrapperTypeIdx: tx.physicalIndex(owner.dependencies.wrappers!.layouts.types.String),
-          anyStrTypeIdx: stringLayout.anyStrTypeIdx,
-          indexKey: pack.indexKey.handle,
-        }
-      : undefined;
-  fill("ownKeys", buildBuiltinFunctionOwnKeys(d, stringKeys));
-  if (pack.storedOwnKeys) tx.fillFunction(pack.storedOwnKeys, buildBuiltinFunctionOwnKeys(d, stringKeys, "stored"));
+  const receivers: VirtualIndices["receivers"] = [
+    ...(pack.stringVirtualOwn && d.stringWrapperType !== undefined
+      ? [
+          {
+            typeIdx: d.stringWrapperType,
+            count: [
+              { op: "record.get", type: d.stringWrapperType, field: d.firstSlot } as const,
+              { op: "record.get", type: stringLayout.anyStrTypeIdx, field: 0 } as const,
+            ],
+          },
+        ]
+      : []),
+    ...(d.arrays ? [{ typeIdx: d.arrays.arrayTypeIdx, count: [denseArrayField(d.arrays, "size")] }] : []),
+  ];
+  const virtual = pack.indexKey && receivers.length ? { indexKey: pack.indexKey.handle, receivers } : undefined;
+  fill("ownKeys", buildBuiltinFunctionOwnKeys(d, virtual));
+  if (pack.storedOwnKeys) tx.fillFunction(pack.storedOwnKeys, buildBuiltinFunctionOwnKeys(d, virtual, "stored"));
   fill("lookup", buildBuiltinFunctionLookup(d));
   fill("get", buildBuiltinFunctionGet(d));
   fill("has", buildBuiltinFunctionHas(d));

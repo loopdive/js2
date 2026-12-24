@@ -168,12 +168,20 @@ export class NeutralEmitter implements BackendEmitter {
     });
   }
 
-  emitElemGet(layout: IrVecLowering, out: LoweredInstr[]): void {
-    out.push({ op: "sequence.get", type: layout.arrayTypeIdx });
+  emitElemGet(layout: IrVecLowering, out: LoweredInstr[], inBounds?: true): void {
+    out.push({ op: "sequence.get", type: layout.arrayTypeIdx, inBounds });
   }
 
-  emitElemSet(layout: IrVecLowering, _valueScratchLocal: number, out: LoweredInstr[]): void {
-    out.push({ op: "sequence.set", type: layout.arrayTypeIdx });
+  emitElemSet(layout: IrVecLowering, _valueScratchLocal: number, out: LoweredInstr[], inBounds?: true): void {
+    out.push({ op: "sequence.set", type: layout.arrayTypeIdx, inBounds });
+  }
+
+  emitBufferGet(array: number, packed: boolean, out: LoweredInstr[]): void {
+    out.push({ op: packed ? "sequence.get_unsigned" : "sequence.get", type: array, inBounds: true });
+  }
+
+  emitBufferSet(array: number, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.set", type: array, inBounds: true });
   }
 
   emitVecSetLength(layout: IrVecLowering, out: LoweredInstr[]): void {

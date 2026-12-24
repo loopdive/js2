@@ -7,6 +7,8 @@
 import { ts } from "../../ts-api.js";
 import { HOLE_F64_BITS, UNDEF_F64_BITS } from "../../shared/contracts/f64-value-markers.js";
 import { MAX_ARRAY_INDEX_EXCLUSIVE } from "../../shared/array-index-key.js";
+import { incrementedByOne } from "../../shared/binding-writes.js";
+import { isConstantDeclarationList } from "../../shared/var-declaration-lists.js";
 
 import { isCanonI32Lowerable, makePlannedI32Probe, planI32Slots, type IsPromotedI32 } from "../analysis/i32-slots.js";
 import {
@@ -19,7 +21,17 @@ import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import type { I32PureNames } from "../numeric/i32-pure-bitwise.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { IrVecLowering } from "../lower.js";
-import { asVal, irDynamic, irTypeEquals, irVal, irVec, type IrConst, type IrType, type IrValueId } from "../nodes.js";
+import {
+  asVal,
+  IN_BOUNDS,
+  irDynamic,
+  irTypeEquals,
+  irVal,
+  irVec,
+  type IrConst,
+  type IrType,
+  type IrValueId,
+} from "../nodes.js";
 import { emitF64IsIntegral } from "../numeric/numeric-slot-coercion.js";
 import { demoteToLegacy, IrInvariantError, IrUnsupportedError } from "../outcomes.js";
 import type { ValType } from "../types.js";
@@ -174,6 +186,8 @@ function countedPushPlan(
 
   const initializer = loop.initializer;
   if (!initializer || !ts.isVariableDeclarationList(initializer) || initializer.declarations.length !== 1) return null;
+  // The first step of such a loop throws.
+  if (isConstantDeclarationList(initializer)) return null;
   const indexDeclaration = initializer.declarations[0]!;
   if (
     !ts.isIdentifier(indexDeclaration.name) ||
@@ -202,17 +216,8 @@ function countedPushPlan(
   const capacity = Number(condition.right.text);
   if (!Number.isSafeInteger(capacity) || capacity <= 0 || capacity > 1_000_000) return null;
 
-  const incrementor = loop.incrementor;
-  if (
-    !incrementor ||
-    (!ts.isPrefixUnaryExpression(incrementor) && !ts.isPostfixUnaryExpression(incrementor)) ||
-    incrementor.operator !== ts.SyntaxKind.PlusPlusToken ||
-    !ts.isIdentifier(incrementor.operand) ||
-    incrementor.operand.text !== indexName ||
-    checker.getSymbolAtLocation(incrementor.operand) !== indexSymbol
-  ) {
-    return null;
-  }
+  const counted = loop.incrementor && incrementedByOne(loop.incrementor);
+  if (!counted || checker.getSymbolAtLocation(counted) !== indexSymbol) return null;
 
   const statements = ts.isBlock(loop.statement) ? loop.statement.statements : [loop.statement];
   if (statements.length !== 1 || !ts.isExpressionStatement(statements[0])) return null;
@@ -513,10 +518,7 @@ export function tryLowerVecPush(
       : host.builder.emitVecLen(recv);
   const lenI32 = host.builder.emitUnary("i32.trunc_sat_f64_s", lenF64, IR_I32);
   if (countedPush) {
-    host.builder.emitVecSet(recv, lenI32, value);
-    const one = host.builder.emitConst({ kind: "i32", value: 1 }, IR_I32);
-    const nextLength = host.builder.emitBinary("i32.add", lenI32, one, IR_I32);
-    host.builder.emitVecSetLength(recv, nextLength);
+    emitPushInRoom(host.builder, recv, lenI32, value);
   } else {
     const symbol =
       recvType.kind === "vec" && !stringCarrier
@@ -527,6 +529,13 @@ export function tryLowerVecPush(
   if (statementPosition) return null;
   const one = host.builder.emitConst({ kind: "f64", value: 1 }, IR_F64);
   return host.builder.emitBinary("f64.add", lenF64, one, IR_F64);
+}
+
+/** Stores `value` behind the `length` elements of a vec that surely has room for it. */
+export function emitPushInRoom(builder: IrFunctionBuilder, vec: IrValueId, length: IrValueId, value: IrValueId): void {
+  builder.emitVecSet(vec, length, value);
+  const one = builder.emitConst({ kind: "i32", value: 1 }, IR_I32);
+  builder.emitVecSetLength(vec, builder.emitBinary("i32.add", length, one, IR_I32));
 }
 
 /** (#8369) A vec of `length` default elements, which the loop of a dense fill (`allocatedFill`) then stores. */
@@ -644,9 +653,9 @@ export function emitUndefinedAwareVecGet(
   const boxNumber = (value: IrValueId): IrValueId => b.emitBox(value, irDynamic(JS_TAG_IDS.NumberF64));
   const element = (): IrValueId => {
     if (slot.narrowedI32) {
-      return boxNumber(b.emitUnary("f64.convert_i32_s", b.emitVecGet(recv, index, IR_I32), IR_F64));
+      return boxNumber(b.emitUnary("f64.convert_i32_s", b.emitVecGet(recv, index, IR_I32, IN_BOUNDS), IR_F64));
     }
-    const value = b.emitVecGet(recv, index, IR_F64);
+    const value = b.emitVecGet(recv, index, IR_F64, IN_BOUNDS);
     return b.emitIfElseValue(isF64Hole(value, b), undefinedValue, () => boxNumber(value), irDynamic());
   };
   if (slot.proven) return element();
@@ -667,7 +676,7 @@ export function emitSafeNarrowedI32VecGet(
   const inRange = b.emitBinary("i32.lt_u", idxI32, b.emitVecLenI32(recv), IR_I32);
   return b.emitIfElseValue(
     inRange,
-    () => b.emitUnary("f64.convert_i32_s", b.emitVecGet(recv, idxI32, IR_I32), IR_F64),
+    () => b.emitUnary("f64.convert_i32_s", b.emitVecGet(recv, idxI32, IR_I32, IN_BOUNDS), IR_F64),
     () => b.emitConst({ kind: "f64", value: NaN }, IR_F64),
     IR_F64,
   );
@@ -722,5 +731,5 @@ export function emitSafeVecGet(
 
   const b = host.builder;
   const inRange = b.emitBinary("i32.lt_u", idxI32, b.emitVecLenI32(recv), IR_I32);
-  return b.emitIfElseValue(inRange, () => b.emitVecGet(recv, idxI32, elemIr), makeOobDefault!, elemIr);
+  return b.emitIfElseValue(inRange, () => b.emitVecGet(recv, idxI32, elemIr, IN_BOUNDS), makeOobDefault!, elemIr);
 }

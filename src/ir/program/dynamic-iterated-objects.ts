@@ -5,14 +5,14 @@
  * `Object.groupBy` (§20.1.2.13). The iteration is {@link forEachIterated}, whose iterator a throwing step closes.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { createDataElement, createDataProperty, emptyArray, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { createDataProperty, emptyArray, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { requireCallable } from "./dynamic-builtin-methods.js";
 import { forEachIterated } from "./dynamic-for-of.js";
-import { getNamedOf } from "./dynamic-object-operations.js";
+import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
-import { CARRIER, carried } from "./dynamic-value-types.js";
+import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
 /** `add` of the key and the value of each entry object `iterable` yields, for `what`; no object is the TypeError. */
 export function forEachEntry(
@@ -23,14 +23,13 @@ export function forEachEntry(
   add: (key: IrValueId, value: IrValueId) => IrInstr[],
 ): IrInstr[] {
   return forEachIterated(b, instr, iterable, what, (item) => {
-    const [key, value] = [b.fresh(), b.fresh()];
-    const [readKey, readValue] = [getNamedOf(b, item, "0", key), getNamedOf(b, item, "1", value)];
+    const [zero, one, key, value] = Array.from({ length: 4 }, b.fresh);
     const object = holdsObject(b, instr, item);
     const fields: Arm = (r) => [
-      ...readKey.instrs,
-      readKey.get,
-      ...readValue.instrs,
-      readValue.get,
+      numberConst(0, zero),
+      ...getIndex(b, item, zero, key),
+      numberConst(1, one),
+      ...getIndex(b, item, one, value),
       ...add(key, value),
       carried(item, r),
     ];
@@ -91,7 +90,7 @@ export function groupBy(
           CARRIER,
         ),
         ...lengthOfArrayLike(b, instr, list, length).instrs,
-        ...createDataElement(b, list, length, value),
+        createIndex(list, length, value),
       ];
     };
     return [

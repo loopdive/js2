@@ -5,28 +5,14 @@
  * second table checks which programs keep the realm array, whose behaviour the vector could not reproduce.
  */
 import { describe, expect, it } from "vitest";
-import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { compile } from "../src/index.js";
-import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { expected, program, runAll } from "./helpers/number-vector-programs.js";
 import { runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 async function build(source: string) {
-  await yieldToRpc();
-  const result = await compilePreparedBenchmark(typedEntryProgram(source, [{ name: "run", arity: 0 }]), {
-    target: "standalone",
-  });
-  if (!result.ok) throw new Error(result.error);
-  const module = new WebAssembly.Module(result.binary as BufferSource);
-  const exports = new WebAssembly.Instance(module, {}).exports as Record<string, () => number>;
-  exports.__module_init?.();
-  // The realm's array methods are only in a module that allocates a realm array.
-  return { value: exports.run!(), vector: !Buffer.from(result.binary).includes("Array.prototype.push") };
-}
-
-/** The JS engine's answer, in a fresh realm: some programs change a prototype. */
-async function expected(source: string): Promise<number> {
-  const { createContext, runInContext } = await import("node:vm");
-  return Number(runInContext(`${source.replace("export function", "function")}\nrun()`, createContext({})));
+  const { values, binary } = await runAll(source, ["run"], "standalone");
+  // A realm array beside the vector may be a literal: only one that is pushed onto brings in the realm's methods.
+  return { value: values[0], vector: !binary.includes("Array.prototype.push") };
 }
 
 const VECTORS: Record<string, string> = {
@@ -155,6 +141,9 @@ const REALM_ARRAYS: Record<string, string> = {
   "two missing elements are equal": `const a = []; a.push(1); a[5] = 1; return a[2] === a[3] ? 1 : 2;`,
   "a replaced push": `Array.prototype.push = function (v) { this[this.length] = v + 1; }; const a = []; a.push(1); return a[0] + 0;`,
   "an inherited element": `Array.prototype[1] = 9; const a = []; a.push(1); a[2] = 3; return a[1] + 0;`,
+  "an inherited element from a method of Array": `Array.patch = function () { this.prototype[1] = 9; }; Array.patch(); const a = []; a.push(1); a[2] = 3; return a[1] + 0;`,
+  "an inherited element from a method of every function": `Function.prototype.patch = function () { this.prototype[1] = 9; }; Array.patch(); const a = []; a.push(1); a[2] = 3; return a[1] + 0;`,
+  "an inherited element from a class that is asked about Array": `class K { static [Symbol.hasInstance](v) { v.prototype[1] = 9; return true; } } const z = Array instanceof K; const a = []; a.push(1); a[2] = 3; return a[1] + 0;`,
   "an inherited element of Object.prototype": `const p = Object.getPrototypeOf({}); p[1] = 9; const a = []; a.push(1); return a[1] + 0;`,
   "a prototype reached by a computed key": `const k = ["proto", "type"].join(""); [].constructor[k][1] = 9; const a = []; a.push(1); return a[1] + 0;`,
   "a vector that leaves the function": `const a = []; a.push(3); const f = (x) => x.length; return f(a);`,
@@ -214,8 +203,6 @@ const REALM_ARRAYS: Record<string, string> = {
   "a missing element, where another array of the name has one": `const b = []; const c = []; b.push(5); { const x = b; x.length; } { const x = c; x.push(1); x.push(2); } return b[1] === undefined ? 1 : 2;`,
 };
 
-const program = (body: string) => `export function run() { ${body} }\n`;
-
 /** A function in the body of a `var` loop runs after it, when the counter holds a value the loop never gave it. */
 const DEFERRED_READS: Record<string, string> = {
   "a remainder by the exit value": `let g; for (var i = 1; i < 3; i++) { g = () => 5 % i; } i = 0; return g();`,
@@ -225,7 +212,7 @@ const DEFERRED_READS: Record<string, string> = {
 
 describe("#8369 number vectors", () => {
   it.each(Object.entries(DEFERRED_READS))("reads a var counter late: %s", async (_, body) => {
-    expect((await build(program(body))).value).toBe(await expected(program(body)));
+    expect((await build(program(body))).value).toBe(expected(program(body)));
   });
 
   it("follows a value through a long chain of functions", async () => {
@@ -234,7 +221,8 @@ describe("#8369 number vectors", () => {
       return `function f${n}(p) { let x = 1; x = x + ${next}; return x; }`;
     });
     expect((await build(`${chain.join("\n")}\n${program("return f0(1);")}`)).value).toBe(421);
-  });
+    // About 4 s of CPU time without the checks a test switches on, and 35 s of wall time with them on a busy machine.
+  }, 180_000);
 
   it("keeps the realm arrays of a cycle that a string enters elsewhere", async () => {
     const functions = `var total = 0; function add() { const b = []; b.push(total); total = b[0] + 1; return total; }
@@ -288,20 +276,20 @@ describe("#8369 number vectors", () => {
 
   it.each(Object.entries(VECTORS))("lays out %s as a vector", async (_, body) => {
     const { value, vector } = await build(program(body));
-    expect(value).toBe(await expected(program(body)));
+    expect(value).toBe(expected(program(body)));
     expect(vector).toBe(true);
   });
 
   it.each(Object.entries(RESULTS))("returns %s", async (_, [functions, body]) => {
     const source = `${functions}\n${program(body)}`;
     const { value, vector } = await build(source);
-    expect(value).toBe(await expected(source));
+    expect(value).toBe(expected(source));
     expect(vector).toBe(true);
   });
 
   it.each(Object.entries(REALM_ARRAYS))("keeps the realm array for %s", async (_, body) => {
     const { value, vector } = await build(program(body));
-    expect(value).toBe(await expected(program(body)));
+    expect(value).toBe(expected(program(body)));
     expect(vector).toBe(false);
   });
 });

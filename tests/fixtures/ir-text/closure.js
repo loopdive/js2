@@ -10,12 +10,10 @@ function counter() { //| func @counter() -> externref {
                      //|   %7: f64 = const f64 0
                      //|   %8: i32 = const i32 0
                      //|   %9: bool = const bool false
-                     //|   %10: string = string.const "() => {\n    count += 1;\n    return count;\n  }"
+                     //|   call @js.object.init-function (%4, %6, %7, %8, %9)
+                     //|   %10: callable()->externref = coerce.to_externref %2
                      //|   %11: externref = coerce.to_externref %10
-                     //|   call @js.object.init-source-function (%4, %6, %7, %8, %9, %11)
-                     //|   %12: callable()->externref = coerce.to_externref %2
-                     //|   %13: externref = coerce.to_externref %12
-                     //|   return %13
+                     //|   return %11
                      //| }
                      //| func @counter__closure_0(%0: closure()->externref __self) -> externref {
                      //|   %1: boxed<f64> = closure.cap %0 index=0

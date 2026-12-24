@@ -6,7 +6,8 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
-import { createDataElement, emptyArray, getIndex } from "./dynamic-array-like.js";
+import { emptyArray } from "./dynamic-array-like.js";
+import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { iterResult } from "./dynamic-generators.js";
 import { createIteratorObject, exhaust, exhausted, iteratorNext } from "./dynamic-iterator-objects.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -27,7 +28,7 @@ export function createRegExpStringIterator(
   const slots = b.fresh();
   const fill = [regexp, subject, flags].flatMap((value, position) => {
     const index = b.fresh();
-    return [numberConst(position, index), ...createDataElement(b, slots, index, value)];
+    return [numberConst(position, index), createIndex(slots, index, value)];
   });
   return [...emptyArray(b, slots), ...fill, ...createIteratorObject(b, "RegExpString", slots, "values", result)];
 }
