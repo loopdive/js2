@@ -18,6 +18,8 @@ export type Edit =
   /** `text`, which has no hole. */
   | { readonly kind: "replacement"; readonly text: string }
   | { readonly kind: "type"; readonly text: string }
+  /** Another name for an identifier. */
+  | { readonly kind: "name"; readonly text: string }
   /** Takes an annotation away. */
   | { readonly kind: "drop" }
   /** Statements that run first in the body of a function. */
@@ -56,6 +58,9 @@ function applyEdit(node: ts.Node, edit: Edit): ts.Node {
   switch (edit.kind) {
     case "drop":
       replaceChild(parent, node, undefined);
+      return node;
+    case "name":
+      (node as { escapedText?: ts.__String }).escapedText = ts.escapeLeadingUnderscores(edit.text);
       return node;
     case "type":
       return replaceChild(parent, node, adoptNode(parsedType(edit.text), node, parent));

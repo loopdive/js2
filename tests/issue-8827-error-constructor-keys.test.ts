@@ -2,7 +2,8 @@
 //
 // #8827 — V8 gives `stackTraceLimit`, `captureStackTrace` and `prepareStackTrace` to the Error constructor alone. On the
 // Prepared path a read of one is an ordinary absent key for every value whose chain does not reach that constructor,
-// though the program holds errors; one that does reach it aborts by name.
+// though the program holds errors; one that does reach it aborts by name for the third key, and (#8927) answers for the
+// other two.
 import { describe, expect, it } from "vitest";
 import {
   abortsAtRunTime,
@@ -15,7 +16,7 @@ import {
 
 const SLOW = 300_000;
 const CALLS = "\nvar k = function () { return 1; }; k();";
-const INHERITS = "member read 'stackTraceLimit' of a value that inherits V8's own property of Error";
+const INHERITS = "member read 'prepareStackTrace' of a value that inherits V8's own property of Error";
 const UNPINNED_KEY =
   "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold";
 const UNPOPULATED = "property presence can depend on unpopulated realm properties";
@@ -101,7 +102,7 @@ describe("#8827 — a value that reaches the Error constructor", () => {
   ])(
     "aborts by name for %s",
     async (_label, value) => {
-      await aborts(`function limit(v) { return typeof v.stackTraceLimit; } var out = limit(${value});`, INHERITS);
+      await aborts(`function limit(v) { return typeof v.prepareStackTrace; } var out = limit(${value});`, INHERITS);
     },
     SLOW,
   );
@@ -110,11 +111,11 @@ describe("#8827 — a value that reaches the Error constructor", () => {
     "aborts by name for the constructor behind a proxy or under a computed key",
     async () => {
       await aborts(
-        `function limit(v) { return typeof v.stackTraceLimit; } var out = limit(new Proxy(Error, {}));`,
+        `function limit(v) { return typeof v.prepareStackTrace; } var out = limit(new Proxy(Error, {}));`,
         UNPINNED_KEY,
       );
       await aborts(
-        `function read(o, k) { return typeof o[k]; } var out = read(TypeError, "stackTraceLimit");`,
+        `function read(o, k) { return typeof o[k]; } var out = read(TypeError, "prepareStackTrace");`,
         UNPINNED_KEY,
       );
     },
@@ -130,10 +131,10 @@ describe("#8827 — a value that reaches the Error constructor", () => {
     "aborts for a bound function %s, whose [[Prototype]] is its target's (#8133): constant, computed and `in`",
     async (_label, setup, value) => {
       const read = (body: string) => `var e = new Error("x"); ${setup}\nfunction read(o, k) { ${body} }
-var out = String(read(${value}, "stackTraceLimit"));`;
-      await aborts(read("return typeof o.stackTraceLimit;"), INHERITS);
+var out = String(read(${value}, "prepareStackTrace"));`;
+      await aborts(read("return typeof o.prepareStackTrace;"), INHERITS);
       await aborts(read("return typeof o[k];"), UNPINNED_KEY);
-      await aborts(read(`return "stackTraceLimit" in o;`), UNPOPULATED);
+      await aborts(read(`return "prepareStackTrace" in o;`), UNPOPULATED);
       await aborts(read("return k in o;"), UNPOPULATED);
     },
     SLOW,
@@ -143,7 +144,7 @@ var out = String(read(${value}, "stackTraceLimit"));`;
     "aborts for a bound function whose target inherits what the program wrote on Error",
     () =>
       aborts(
-        `function limit(v) { return v.stackTraceLimit; } Error.stackTraceLimit = 3; var out = limit(TypeError.bind(null));`,
+        `function limit(v) { return v.prepareStackTrace; } Error.prepareStackTrace = 3; var out = limit(TypeError.bind(null));`,
         INHERITS,
       ),
     SLOW,
@@ -174,8 +175,8 @@ var out = [read(f.bind(null), is), is in f.bind(null), put(f.bind(null), is), pu
     "aborts for the constructor after the program deleted what it wrote",
     () =>
       aborts(
-        `function limit(v) { return typeof v.stackTraceLimit; }
-Error.stackTraceLimit = 3; delete Error.stackTraceLimit; var out = limit(Error);`,
+        `function limit(v) { return typeof v.prepareStackTrace; }
+Error.prepareStackTrace = 3; delete Error.prepareStackTrace; var out = limit(Error);`,
         INHERITS,
       ),
     SLOW,
@@ -184,8 +185,8 @@ Error.stackTraceLimit = 3; delete Error.stackTraceLimit; var out = limit(Error);
   it(
     "refuses a read off the global by name",
     async () =>
-      expect(await refusal(`var n = TypeError.stackTraceLimit;${CALLS}`, runnerOptions())).toContain(
-        gapText("member read 'stackTraceLimit' of an Error constructor (V8's own property)"),
+      expect(await refusal(`var n = TypeError.prepareStackTrace;${CALLS}`, runnerOptions())).toContain(
+        gapText("member read 'prepareStackTrace' of an Error constructor (V8's own property)"),
       ),
     SLOW,
   );
@@ -219,7 +220,10 @@ var out = [put(f.bind(null)), put(TypeError.bind(null)), limit(Error)].join();`)
   it(
     "still aborts for a bound function, constant and computed",
     async () => {
-      await aborts(`${LISTS} var out = typeof limit(TypeError.bind(null));`, INHERITS);
+      await aborts(
+        `${LISTS} var out = typeof limit(TypeError.bind(null));`,
+        INHERITS.replace("prepareStackTrace", "stackTraceLimit"),
+      );
       await aborts(
         `${LISTS} function read(o) { return typeof o[key]; } var out = read(TypeError.bind(null));`,
         UNPINNED_KEY,

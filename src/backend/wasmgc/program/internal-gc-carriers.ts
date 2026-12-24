@@ -1,29 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
-import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
-import type {
-  InvocationContextSlots,
-  LiteralStringEqualitySlots,
-  FuncTypeDef,
-  WasmFunction,
-  TypeDef,
-} from "../../../wasm/model/module-records.js";
-import { preservesProjectedTypeIdentities } from "./canonical-gc-types.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { InvocationContextSlots, LiteralStringEqualitySlots } from "../../../wasm/model/module-records.js";
 import { closedScalarInterface, type JavaScriptReadModule } from "./closed-projection.js";
-import type { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { liftInvocationContext } from "./invocation-context.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
 import { specializeNumberRegions } from "./number-regions.js";
 import { fusePropertyReads } from "./fused-property-read.js";
 import { outlineFailureArms, outlineRelationalMissArms, outlineTypeErrorThrows } from "./cold-branches.js";
-import {
-  NATIVE_STR_FIELD_DATA,
-  NATIVE_STR_FIELD_LEN,
-  NATIVE_STR_FIELD_OFF,
-} from "../../../runtime/wasmgc/values/string-layouts.js";
-import { nativeWtf16LiteralData } from "./literal-property-key.js";
+import { literalEqualities } from "./literal-string-equality.js";
+import { retypeCode, retypeDefinition } from "./retype-module.js";
+import { keepsTypeIdentities } from "./type-identities.js";
 import { replaceTailFrames } from "./tail-frames.js";
 import { fuseBoundTypeTests } from "./bound-type-tests.js";
 import { projectMethodSubtypes } from "./method-subtypes.js";
@@ -91,112 +80,23 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
 
 const ANY: ValType = { kind: "anyref" };
 
-function prepareLiteralEquality(mod: ClosedProjection, flat: ReturnType<typeof indexPhysicalTypes>["entries"]) {
-  const equality = mod.literalStringEquality;
-  if (!equality) return;
-  const { string, hashedString } = equality;
-  const struct = (index: number) => {
-    const d = flat[index]?.definition;
-    const type = d?.kind === "sub" ? d.type : d;
-    if (type?.kind === "struct") return { shape: type, parent: d?.kind === "sub" ? d.superType : type.superTypeIdx };
+/**
+ * Reads the integer that a boolean test would only take out of its box. The input can be any value, while the result
+ * of ToBoolean is always 0 or 1.
+ */
+function booleanTests(mod: ClosedProjection) {
+  const demand = mod.invocationContext?.booleanDemand;
+  if (!demand) return;
+  const calls = directCallMatcher(mod);
+  const check = physicalFunctionIndex(mod, demand.check);
+  const box = physicalFunctionIndex(mod, demand.box);
+  return (op: NeutralInstr, out: NeutralInstr[]): boolean => {
+    const boxed = out.at(-1);
+    if (!boxed || !calls(op, check) || !calls(boxed, box)) return false;
+    out.pop();
+    out.push({ op: "i32.eqz", sourcePos: boxed.sourcePos }, { op: "i32.eqz", sourcePos: op.sourcePos });
+    return true;
   };
-  const root = struct(string);
-  const hashed = struct(hashedString);
-  const native = typeof hashed?.parent === "number" ? struct(hashed.parent) : undefined;
-  const length = root?.shape.fields[NATIVE_STR_FIELD_LEN];
-  const offset = hashed?.shape.fields[NATIVE_STR_FIELD_OFF];
-  const units = hashed?.shape.fields[NATIVE_STR_FIELD_DATA];
-  if (
-    native?.parent !== string ||
-    hashed?.shape.fields.length !== 8 ||
-    length?.type.kind !== "i32" ||
-    length.mutable ||
-    offset?.type.kind !== "i32" ||
-    offset.mutable ||
-    (units?.type.kind !== "ref" && units?.type.kind !== "ref_null") ||
-    units.mutable
-  )
-    return;
-  const data = flat[units.type.typeIdx]?.definition;
-  if (data?.kind !== "array" || data.element.kind !== "i16") return;
-
-  const strict = physicalFunctionIndex(mod, equality.strictEq);
-  const strictSignature = flat[mod.functions[strict]!.typeIdx]?.definition;
-  const equalsSignature = flat[mod.functions[physicalFunctionIndex(mod, equality.equals)]!.typeIdx]?.definition;
-  if (
-    strictSignature?.kind !== "func" ||
-    strictSignature.params.length !== 2 ||
-    strictSignature.params.some((t) => t.kind !== "externref" && t.kind !== "anyref") ||
-    strictSignature.results.length !== 1 ||
-    strictSignature.results[0]?.kind !== "i32" ||
-    equalsSignature?.kind !== "func" ||
-    equalsSignature.params.length !== 2 ||
-    equalsSignature.params.some((t) => (t.kind !== "ref" && t.kind !== "ref_null") || t.typeIdx !== string) ||
-    equalsSignature.results.length !== 1 ||
-    equalsSignature.results[0]?.kind !== "i32"
-  )
-    return;
-
-  const dataType = units.type.typeIdx;
-  const lengths = new Map<number, number | undefined>();
-  const declared = new Set([string, hashed.parent, hashedString]);
-  function literalLength(index: number) {
-    if (lengths.has(index)) return lengths.get(index);
-    const global = mod.globals[index];
-    const literal =
-      global && (global.type.kind === "ref" || global.type.kind === "ref_null") && declared.has(global.type.typeIdx)
-        ? nativeWtf16LiteralData(global, hashedString)
-        : undefined;
-    const length = literal?.data.type === dataType ? literal.data.length : undefined;
-    lengths.set(index, length);
-    return length;
-  }
-  return {
-    strict,
-    string,
-    equals: equality.equals,
-    nonNull: equalsSignature.params.map((t) => t.kind === "ref"),
-    literalLength,
-  };
-}
-
-function literalEqualityBody(
-  plan: NonNullable<ReturnType<typeof prepareLiteralEquality>>,
-  empty: boolean,
-): NeutralInstr[] {
-  const get = (index: number): PlainInstr => ({ op: "local.get", index });
-  const result = { kind: "val", type: { kind: "i32" } } as const;
-  const zero: NeutralInstr = { op: "i32.const", value: 0 };
-  const typed = (local: number, argument: number): NeutralInstr[] =>
-    plan.nonNull[argument] ? [get(local), { op: "object.non_null" }] : [get(local)];
-  const compare: NeutralInstr[] = empty
-    ? [{ op: "i32.eqz" }]
-    : [
-        get(2),
-        { op: "i32.eq" },
-        {
-          op: "if",
-          blockType: result,
-          then: [...typed(3, 0), ...typed(1, 1), { op: "call", funcIdx: plan.equals }],
-          else: [zero],
-        },
-      ];
-  return [
-    get(0),
-    { op: "object.is", type: plan.string },
-    {
-      op: "if",
-      blockType: result,
-      then: [
-        get(0),
-        { op: "object.as", type: plan.string },
-        ...(empty ? [] : [{ op: "local.tee", index: 3 } as const]),
-        { op: "record.get", type: plan.string, field: NATIVE_STR_FIELD_LEN },
-        ...compare,
-      ],
-      else: [zero],
-    },
-  ];
 }
 
 /** Project a closed Prepared Standalone module's extern carrier onto the GC hierarchy at emission.
@@ -208,9 +108,7 @@ function literalEqualityBody(
 export function internalGcCarriers<M extends ClosedProjection>(mod: M): M {
   const boundary = closedScalarInterface(mod);
   if (!boundary) return mod;
-  const { flat, publicTypes, functionType } = boundary;
-  const addressTaken = new Set<number>();
-  const addr = (index: number) => addressTaken.add(functionType(index));
+  const { flat, publicTypes } = boundary;
 
   let eligible = true,
     conversions = 0;
@@ -218,112 +116,20 @@ export function internalGcCarriers<M extends ClosedProjection>(mod: M): M {
     if (t.kind === "ref_extern" || ((t.kind === "ref" || t.kind === "ref_null") && t.typeIdx < 0)) eligible = false; // Preserve non-null extern signatures.
     return t.kind === "externref" ? ANY : t;
   };
-  const definition = (t: TypeDef): TypeDef => {
-    switch (t.kind) {
-      case "func":
-        return { ...t, params: t.params.map(value), results: t.results.map(value) };
-      case "array":
-        return { ...t, element: value(t.element) };
-      case "struct":
-        return { ...t, fields: t.fields.map((f) => ({ ...f, type: value(f.type) })) };
-      case "sub":
-        return { ...t, type: definition(t.type) as typeof t.type };
-      case "rec":
-        return { ...t, types: t.types.map(definition) };
-    }
-  };
-  const types = mod.types.map(definition);
+  const types = mod.types.map((type) => retypeDefinition(type, value));
   if (!eligible) return mod;
-  const boolean = mod.invocationContext?.booleanDemand;
-  const calls = directCallMatcher(mod);
-  const check = boolean && physicalFunctionIndex(mod, boolean.check);
-  const box = boolean && physicalFunctionIndex(mod, boolean.box);
-  const literalEquality = prepareLiteralEquality(mod, flat);
-  const helperTypes: FuncTypeDef[] = [];
-  const helpers: WasmFunction<NeutralInstr>[] = [];
-  const literalHelpers = new Map<boolean, number>();
-  function literalHelper(empty: boolean) {
-    const existing = literalHelpers.get(empty);
-    if (existing !== undefined) return existing;
-    const string: ValType = { kind: "ref_null", typeIdx: literalEquality!.string };
-    const i32: ValType = { kind: "i32" };
-    const typeIdx = flat.length + helperTypes.length;
-    helperTypes.push({ kind: "func", params: empty ? [ANY] : [ANY, string, i32], results: [i32] });
-    const target = mod.functions.length + helpers.length;
-    helpers.push({
-      name: empty ? "__strict_eq_empty_string" : "__strict_eq_string_literal",
-      typeIdx,
-      exported: false,
-      locals: empty ? [] : [{ name: "leftString", type: string }],
-      body: literalEqualityBody(literalEquality!, empty),
-    });
-    literalHelpers.set(empty, target);
-    return target;
-  }
-  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
-  function body(ops: NeutralInstr[]): NeutralInstr[] {
-    const cached = memo.get(ops);
-    if (cached) return cached;
-    const out: NeutralInstr[] = [];
-    memo.set(ops, out);
-    for (let op of ops) {
-      if (op.op === "value.from_object" || op.op === "value.to_object") {
-        conversions++;
-        continue;
-      }
-      if ("blockType" in op && op.blockType.kind === "val")
-        op = { ...op, blockType: { kind: "val", type: value(op.blockType.type) } };
-      switch (op.op) {
-        case "block":
-        case "loop":
-        case "try_table":
-          op = { ...op, body: body(op.body) };
-          break;
-        case "if":
-          op = { ...op, then: body(op.then), ...(op.else && { else: body(op.else) }) };
-          break;
-        case "function.value":
-          addr(op.function);
-          break;
-        case "value.null":
-          // eqref is a subtype of anyref and has the same null value.
-          op = { op: "object.null", type: COMPARABLE_OBJECT };
-          break;
-      }
-      // The interned box is only consumed here. Its i32 input can be any
-      // value, while the result of ToBoolean is always canonical 0 or 1.
-      if (op.op === "call" && check !== undefined && box !== undefined && calls(op, check) && calls(out.at(-1), box)) {
-        const boxed = out.pop()!;
-        out.push({ op: "i32.eqz", sourcePos: boxed.sourcePos }, { op: "i32.eqz", sourcePos: op.sourcePos });
-      } else if (op.op === "call" && literalEquality && calls(op, literalEquality.strict)) {
-        const right = out.at(-1);
-        const length = right?.op === "global.get" ? literalEquality.literalLength(right.index) : undefined;
-        if (length === undefined) out.push(op);
-        else {
-          if (length === 0)
-            out.pop(); // The authenticated literal load has no observable effect.
-          else out.push({ op: "i32.const", value: length });
-          out.push({ ...op, funcIdx: literalHelper(length === 0) });
-        }
-      } else {
-        out.push(op);
-      }
-    }
-    return out;
-  }
-
-  const functions = mod.functions.map((f) => ({
-    ...f,
-    locals: f.locals.map((l) => ({ ...l, type: value(l.type) })),
-    body: body(f.body),
-  }));
-  const globals = mod.globals.map((g) => ({ ...g, type: value(g.type), init: body(g.init) }));
-  const elements = mod.elements.map((e) => {
-    e.funcIndices.forEach(addr);
-    return { ...e, offset: body(e.offset) };
+  const fuseBooleanTest = booleanTests(mod);
+  const literals = literalEqualities(mod, flat);
+  const code = retypeCode(mod, value, (op, out) => {
+    if (op.op === "value.from_object" || op.op === "value.to_object") conversions++;
+    // eqref is a subtype of anyref and has the same null value.
+    else if (op.op === "value.null") out.push({ op: "object.null", type: COMPARABLE_OBJECT });
+    else if (!fuseBooleanTest?.(op, out) && !literals?.fuse(op, out)) out.push(op);
   });
-  if (!eligible || !conversions) return mod;
-
-  if (!preservesProjectedTypeIdentities(mod.types, types, publicTypes, addressTaken)) return mod;
-  return { ...mod, types: [...types, ...helperTypes], functions: [...functions, ...helpers], globals, elements };
+  if (!eligible || !conversions || !keepsTypeIdentities(mod, types, publicTypes)) return mod;
+  if (literals) {
+    types.push(...literals.types);
+    code.functions.push(...literals.functions);
+  }
+  return { ...mod, types, ...code };
 }

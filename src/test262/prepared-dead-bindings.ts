@@ -65,7 +65,8 @@ function frontendErrorOffsets(
  * runtime-shim binding a test never names (`print`, `$262`) does not have to lower. It decides on the analysis of
  * the UNELIDED graph and keeps every statement that holds a frontend error there: dropping one would drop the only
  * evidence of a SyntaxError (`var g = function () { l: l: ; };`). Only a one-source graph: a Script `var` of one
- * source can be read by another, which this per-text pass cannot see. Blanking is same-length, so positions,
+ * source can be read by another, which this per-text pass cannot see; (#8894) a module of `importable` keeps the names
+ * its text holds. Blanking is same-length, so positions,
  * origins and diagnostics stay the supplied source's. Returns `files` itself when nothing is dropped.
  */
 export function elideDeadBindings(
@@ -73,8 +74,11 @@ export function elideDeadBindings(
   analysis: Analysis,
   profile: CompileTargetProfile,
   options: CompileOptions,
+  importable: ReadonlySet<string> = new Set(),
 ): Record<string, string> {
-  const names = Object.keys(files);
+  const [names, modules] = [false, true].map((module) =>
+    Object.keys(files).filter((name) => importable.has(normalizeMultiFileName(name)) === module),
+  ) as [string[], string[]];
   const source = analysis.entryFile;
   // Context-owned Script vars stay observable from later Scripts, so their programs keep every binding.
   if (names.length !== 1 || !source || options.standaloneScriptVarBindings) return files;
@@ -88,7 +92,8 @@ export function elideDeadBindings(
     (goal === "script" || (goal !== "module" && !ts.isExternalModule(source)));
   const texts = foldsLiteralEvalAdditions(profile, options) ? PREPARED_LITERAL_TEXTS : undefined;
   const elided = elideDeadTopLevelBindings(files[file]!, scriptKind, pinned, observeScriptVars, texts);
-  return elided.elided.length === 0 ? files : { [file]: elided.source };
+  const kept = elided.elided.some((name) => modules.some((module) => files[module]!.includes(name)));
+  return elided.elided.length === 0 || kept ? files : { ...files, [file]: elided.source };
 }
 
 /** (#8134) The text a literal eval site runs: none where PerformEval rejects it, so its names keep no binding alive. */

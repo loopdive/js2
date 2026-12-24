@@ -21,6 +21,7 @@ import { specializeContextFields } from "./context-fields.js";
 import { specializeGuardedFieldPredicates } from "./guarded-field-predicates.js";
 import { groupGuardedFieldMisses } from "./grouped-field-misses.js";
 import { specializeReceiverReads } from "./receiver-layout.js";
+import { foldSloppyReceivers } from "./sloppy-receiver-prologue.js";
 import { fuseFieldTests } from "./literal-field-tests.js";
 import { compactRecords } from "./compact-records.js";
 import { specializeCursorGuards } from "./cursor-guard-proofs.js";
@@ -68,15 +69,16 @@ function preparePropertyReads<
   M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
 >(
   original: M,
-  closed: M,
+  lifted: M,
   training?: PropertyReadTrainingRequest<M>,
   finalize: (mod: M, onNumberProjection?: (index: number) => void) => M = (mod) => mod,
 ) {
+  const slots = slotsByTypes.get(original.types);
+  const { module: closed, sloppyReceiver } = foldSloppyReceivers(lifted, slots);
   const withoutSites = (mod: M = closed) => {
     const complete = finalize(mod);
     return training ? profileOwnDataReads(complete, training) : complete;
   };
-  const slots = slotsByTypes.get(original.types);
   if (!slots || closed.imports.length) return { kind: "complete", complete: withoutSites() } as const;
 
   const entries = indexPhysicalTypes(closed.types).entries;
@@ -235,7 +237,9 @@ function preparePropertyReads<
     return { ...fn, body: rewrite(fn.body) };
   });
   const layout =
-    slots.receiverLayout && objectTest.type === slots.receiverLayout.object ? slots.receiverLayout : undefined;
+    slots.receiverLayout && objectTest.type === slots.receiverLayout.object
+      ? { ...slots.receiverLayout, sloppyReceiver }
+      : undefined;
   if (!fusesReads) return { kind: "complete", complete: direct(layout) } as const;
 
   // Parameter two is the mark of a fused read. Its former receiver moves to the first local.
@@ -282,17 +286,17 @@ export function fusePropertyReads<
   M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
 >(
   original: M,
-  closed: M,
+  lifted: M,
   training?: PropertyReadTrainingRequest<M>,
   finalize: (mod: M, onNumberProjection?: (index: number) => void) => M = (mod) => mod,
   compactRecordParentCache = false,
   targetProfile?: CallTargetPlan,
   inlineHeat?: ReturnType<typeof preparedGuardedCallHeat>,
 ): M {
-  const prepared = preparePropertyReads(original, closed, training, finalize);
+  const prepared = preparePropertyReads(original, lifted, training, finalize);
   if (prepared.kind === "complete") return prepared.complete;
   const { slots, helper, emitted, objectTest, receiverReads, fast, getter, owners } = prepared;
-  let { layout } = prepared;
+  let layout: NativeReceiverSlots | undefined = prepared.layout;
   const getters = [slots.get, helper, ...(slots.probes ?? [])];
   let identity: number | undefined;
   let builtinIdentity: number | undefined;
@@ -332,6 +336,7 @@ export function fusePropertyReads<
         fast,
         compactFields: undefined,
         specializeWrites: undefined,
+        accessSites: undefined,
         specializeReads: undefined,
         inlineSites: undefined,
       };
@@ -353,7 +358,8 @@ export function fusePropertyReads<
         )
       : paired;
   let numberProjection: number | undefined;
-  const complete = finalize(specializeCursorGuards(fields, layout, rewriteChildren), (index) => {
+  const accesses = result.accessSites?.(fields) ?? fields;
+  const complete = finalize(specializeCursorGuards(accesses, layout, rewriteChildren), (index) => {
     numberProjection = index;
   });
   const moved = receivers && passReceiverArguments(complete, receivers.argumentsLayout);

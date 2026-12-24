@@ -27,7 +27,6 @@ import { denseArrayOperations } from "./native-dense-arrays.js";
 import type { NativeRealmArrays } from "./native-realm-arrays.js";
 import { reserveNativeStaticRegExpVm } from "./native-regexp-vm.js";
 import type { NativeRegExpPatternCompiler } from "./native-regexp-pattern-compiler.js";
-import { RE_FLAG_D } from "../../../runtime/contracts/regexp-bytecode.js";
 import type { reserveNativeRegExpLiteralResources } from "./native-regexp-literals.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
@@ -148,7 +147,7 @@ export function reserveNativeRealmRegExpResources(
     readonly lastIndexKey: readonly NeutralInstr[];
     readonly boxNumber: FunctionReservation;
     readonly defineData: FunctionReservation;
-    /** (#7699) What a construct body throws and answers: its SyntaxError's throw and its `undefined`. */
+    /** (#7699) What a construct body throws: its SyntaxError. */
     readonly construction: NativeRealmRegExpConstruction;
   }) {
     const { initialize, prototype, lastIndexKey, boxNumber, defineData } = dependencies;
@@ -235,14 +234,12 @@ export function adoptRegExpMatcher({
 
 export interface NativeRealmRegExpConstruction {
   readonly throwSyntax: () => NeutralInstr[];
-  readonly undefinedValue: () => NeutralInstr[];
 }
 
 /**
  * (#7699, #7808) Construct from a string or the private slots of a realm RegExp. A branded pattern and absent
  * flags reuse the compiled matcher with a fresh wrapper. Otherwise use the flag parse (a SyntaxError for an unknown or
- * repeated flag), the run-time compile (its SyntaxError, or `null` outside the compiler), then the realm object. Where
- * the realm cannot build indices, a d flag answers undefined, so the caller can identify that specific refusal.
+ * repeated flag), the run-time compile (its SyntaxError, or `null` outside the compiler), then the realm object.
  */
 function constructBody(
   compiler: NativeRegExpPatternCompiler,
@@ -312,12 +309,6 @@ function constructBody(
       { op: "i32.const", value: -1 },
       { op: "i32.eq" },
       { op: "if", blockType: { kind: "empty" }, then: d.throwSyntax(), else: [] },
-      ...(compiler.rejectIndices
-        ? answerIf(
-            [{ op: "local.get", index: bits }, { op: "i32.const", value: RE_FLAG_D }, { op: "i32.and" }],
-            d.undefinedValue(),
-          )
-        : []),
       { op: "local.get", index: pattern },
       { op: "local.get", index: bits },
       { op: "call", funcIdx: compiler.driver.handle },
@@ -396,8 +387,10 @@ export function reserveNativeRealmRegExpMatch(
       >;
     readonly arrays?: NativeRealmArrays;
     readonly stepCapThrow: readonly NeutralInstr[];
+    /** (#8847) Whether `exec` builds the match indices. */
+    readonly indices: boolean;
   }): void {
-    const { kernel, arrays, stepCapThrow } = dependencies;
+    const { kernel, arrays, stepCapThrow, indices } = dependencies;
     const indexedWords = regexp.construct !== undefined;
     vm.fill(stepCapThrow, indexedWords, indexed?.handle);
     if (indexed) tx.fillFunction(indexed, buildIndexedBooleanTest(words.typeIndex, layout.nativeStrDataTypeIdx));
@@ -454,6 +447,7 @@ export function reserveNativeRealmRegExpMatch(
               createNull: kernel.createNull,
               defineData: kernel.defineData,
               units: layout.nativeStrDataTypeIdx,
+              indices,
             },
             match,
             allocate,

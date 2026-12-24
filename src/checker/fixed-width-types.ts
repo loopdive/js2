@@ -100,11 +100,14 @@ class Planner {
   /** The globals the planned conversions call, and the names of the program that could stand for one. */
   private readonly called = new Set<string>();
   private readonly shadowing: ts.Identifier[] = [];
+  /** {@link escapingNames} of the visited file. */
+  private escaping: ReadonlySet<string> = new Set();
 
   constructor(private readonly checker: ts.TypeChecker) {}
 
   plan(source: ts.SourceFile): SourceEdits {
     this.edits = new SourceEdits();
+    this.escaping = escapingNames(source);
     this.visit(source);
     return this.edits;
   }
@@ -122,6 +125,7 @@ class Planner {
     else if (ts.isVariableDeclaration(node)) this.store(node.initializer, this.typeOfName(node.name));
     else if (ts.isPropertyDeclaration(node)) this.field(node);
     else if (ts.isFunctionLike(node)) this.signature(node);
+    else if (ts.isCallExpression(node)) this.call(node);
     else if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) this.assignment(node);
     else if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
       if (isStep(node)) this.step(node);
@@ -141,20 +145,27 @@ class Planner {
     return type && alias.type.kind === BASE_KEYWORDS[type.base] ? type : undefined;
   }
 
-  /** The type of what a name of a variable, parameter or field stands for. */
-  private typeOfName(name: ts.Node): FixedWidthType | undefined {
+  /** The type that converts a store to what the name of a variable, parameter or field stands for. */
+  private typeOfName(name: ts.Node): Convertible | undefined {
     const symbol = ts.isIdentifier(name)
       ? identifierValueSymbol(this.checker, name)
       : this.checker.getSymbolAtLocation(name);
-    const declaration = symbol && aliasedSymbol(this.checker, symbol)?.valueDeclaration;
-    return declaration &&
-      (ts.isVariableDeclaration(declaration) || ts.isParameter(declaration) || ts.isPropertyDeclaration(declaration))
-      ? this.typeOf(declaration.type)
-      : undefined;
+    const { valueDeclaration, declarations = [] } = (symbol && aliasedSymbol(this.checker, symbol)) ?? {};
+    // A property of a union has a declaration in each member.
+    const places = valueDeclaration ? [valueDeclaration] : declarations;
+    const typeAt = (place: ts.Declaration): Convertible | undefined => {
+      const isTyped = ts.isVariableDeclaration(place) || ts.isParameter(place) || ts.isPropertyDeclaration(place);
+      const type = isTyped ? this.typeOf(place.type) : undefined;
+      return isConvertible(type) ? type : undefined;
+    };
+    const [type, ...others] = new Set(places.map(typeAt));
+    if (others.length > 0)
+      this.refuse(name, "a fixed-width field that has another type in another member of the union");
+    return type;
   }
 
   /** The type of the place a store writes. A key that is no literal names no field. */
-  private typeOfTarget(target: ts.Expression): FixedWidthType | undefined {
+  private typeOfTarget(target: ts.Expression): Convertible | undefined {
     const name = nameOfPlace(skipOuterExpressions(target));
     return name && this.typeOfName(name);
   }
@@ -175,6 +186,8 @@ class Planner {
     let place: ts.Node = node;
     while (ts.isParenthesizedTypeNode(place.parent)) place = place.parent;
     const { parent } = place;
+    if (ts.isPropertySignature(parent) && type.convert)
+      this.refuse(node, "a fixed-width number type on a property of an interface or an object type: use a class");
     const isErased = (ts.isVariableDeclaration(parent) || ts.isPropertyDeclaration(parent)) && type.base === "bigint";
     this.edits.add(place, isErased ? { kind: "drop" } : { kind: "type", text: type.base });
   }
@@ -206,16 +219,20 @@ class Planner {
     const body = (node as ts.FunctionLikeDeclaration).body;
     if ((typed.length === 0 && !result) || !body) return;
     if (result) this.results(body, result);
+    const isTyped = hasTypedSignature(node) && !(node.name && this.escaping.has(node.name.text));
     const entry = typed.flatMap(({ parameter, type }) => {
       if (!isConvertible(type)) return [];
       if (parameter.questionToken || parameter.dotDotDotToken || ts.isParameterPropertyDeclaration(parameter, node))
         this.refuse(parameter, "a fixed-width number type on an optional parameter or a parameter property");
+      // A write to the parameter itself would cost a hot function its fast form.
       const name = parameter.name.getText();
-      return [`${name} = ${this.converted(type, name)};`];
+      const given = unusedName(name, node.getSourceFile());
+      this.edits.add(parameter.name, { kind: "name", text: given });
+      return [`var ${name} = ${this.converted(type, given)};`];
     });
-    for (const parameter of node.parameters) if (parameter.initializer) this.refuseEarlyReads(parameter.initializer);
+    for (const parameter of node.parameters) this.refuseEarlyReads(parameter, node);
     if (entry.length > 0) this.edits.add(body, { kind: "entry", text: entry.join(" ") });
-    if (hasTypedSignature(node)) {
+    if (isTyped) {
       for (const { parameter, type } of typed)
         if (type.base === "bigint") this.edits.add(parameter.type!, { kind: "drop" });
       if (result?.base === "bigint") this.edits.add(node.type!, { kind: "drop" });
@@ -223,6 +240,19 @@ class Planner {
     }
     for (const annotation of [...node.parameters.map((parameter) => parameter.type), node.type])
       if (annotation) this.edits.add(annotation, { kind: "drop" });
+  }
+
+  /**
+   * The arguments of a function of a module, which converts them again. The IR lets no value of an unknown type pass to a
+   * typed parameter.
+   */
+  private call(node: ts.CallExpression): void {
+    const declaration = aliasedSymbolAt(this.checker, node.expression)?.valueDeclaration;
+    if (!declaration || !ts.isFunctionDeclaration(declaration) || !hasTypedSignature(declaration)) return;
+    for (const [index, argument] of node.arguments.entries()) {
+      if (ts.isSpreadElement(argument)) return;
+      this.store(argument, this.typeOf(declaration.parameters[index]?.type));
+    }
   }
 
   /** The values a function with the result `type` answers. */
@@ -239,13 +269,18 @@ class Planner {
     visit(body);
   }
 
-  /** The parameters are converted when the body starts, which is after all defaults. */
-  private refuseEarlyReads(node: ts.Node): void {
-    const symbol = ts.isIdentifier(node) && this.checker.getSymbolAtLocation(node);
-    const declaration = symbol && symbol.valueDeclaration;
-    if (declaration && ts.isParameter(declaration) && this.typeOf(declaration.type)?.convert)
+  /** The parameters of `owner` are converted when its body starts, which is after all defaults. */
+  private refuseEarlyReads(node: ts.Node, owner: ts.SignatureDeclaration): void {
+    const declaration = ts.isIdentifier(node) && identifierValueSymbol(this.checker, node)?.valueDeclaration;
+    if (
+      declaration &&
+      declaration.parent === owner &&
+      node.parent !== declaration &&
+      ts.isParameter(declaration) &&
+      this.typeOf(declaration.type)?.convert
+    )
       this.refuse(node, "a default that reads a parameter of a fixed-width number type");
-    else forEachChild(node, (child) => this.refuseEarlyReads(child));
+    else forEachChild(node, (child) => this.refuseEarlyReads(child, owner));
   }
 
   private assignment(node: ts.BinaryExpression): void {
@@ -253,7 +288,7 @@ class Planner {
     const type = this.typeOfTarget(target);
     if (ts.isArrayLiteralExpression(target) || ts.isObjectLiteralExpression(target)) this.refuseTargets(target);
     else if (storesRightOperand(node.operatorToken.kind)) this.store(node.right, type);
-    else if (isConvertible(type) && this.isRepeatable(target)) {
+    else if (type && this.isRepeatable(target)) {
       const computed = `(${target.getText()} ${node.operatorToken.getText().slice(0, -1)} (${HOLE}))`;
       this.edits.add(node, { kind: "compound", text: `${target.getText()} = ${this.converted(type, computed)}` });
     }
@@ -263,7 +298,7 @@ class Planner {
   private step(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): void {
     const target = skipOuterExpressions(node.operand);
     const type = this.typeOfTarget(target);
-    if (!isConvertible(type) || !this.isRepeatable(target)) return;
+    if (!type || !this.isRepeatable(target)) return;
     const [step, back] = node.operator === ts.SyntaxKind.PlusPlusToken ? ["+", "-"] : ["-", "+"];
     const one = type.base === "bigint" ? "1n" : "1";
     const place = target.getText();
@@ -287,7 +322,7 @@ class Planner {
         return (
           isPure(expression.expression) &&
           isPure(expression.argumentExpression) &&
-          !this.isAccessor(expression.argumentExpression)
+          this.isPlainKey(expression.argumentExpression)
         );
       if (ts.isBinaryExpression(expression))
         return (
@@ -308,13 +343,19 @@ class Planner {
     return false;
   }
 
+  /** A literal that names no accessor, or a number, which names none in a class. */
+  private isPlainKey(key: ts.Expression): boolean {
+    if (ts.isStringLiteralLike(key)) return !this.isAccessor(key);
+    return (this.checker.getTypeAtLocation(key).flags & ts.TypeFlags.NumberLike) !== 0;
+  }
+
   private isAccessor(name: ts.Node): boolean {
     return ((this.checker.getSymbolAtLocation(name)?.flags ?? 0) & ts.SymbolFlags.Accessor) !== 0;
   }
 
   /** A pattern or a loop head stores values that no expression names. */
   private refuseTargets(node: ts.Node): void {
-    if (ts.isExpression(node) && this.typeOfTarget(node)?.convert)
+    if (ts.isExpression(node) && this.typeOfTarget(node))
       this.refuse(
         node,
         "a destructuring assignment or a loop head that stores into a variable of a fixed-width number type",
@@ -328,18 +369,50 @@ class Planner {
   }
 }
 
-/** The IR lowers a typed signature with writes to its parameters only for a module's function without defaults. */
-const hasTypedSignature = (node: ts.SignatureDeclaration): boolean =>
+/**
+ * The IR lowers a typed signature with writes to its parameters only for a module's function without defaults. Nothing
+ * but a call may read its name either ({@link escapingNames}).
+ */
+const hasTypedSignature = (node: ts.SignatureDeclaration): node is ts.FunctionDeclaration =>
   ts.isFunctionDeclaration(node) &&
   ts.isSourceFile(node.parent) &&
   !node.parameters.some((parameter) => parameter.initializer);
+
+/** `name` with an ending that makes it a name `file` does not contain. */
+function unusedName(name: string, file: ts.SourceFile): string {
+  let unused = `${name}_given`;
+  while (file.text.includes(unused)) unused += "_";
+  return unused;
+}
+
+/**
+ * The names of `source` that stand anywhere but in their declaration, in an export list or as the callee of a call
+ * without a spread. A function with such a name is a value, or gets arguments that no call names.
+ */
+function escapingNames(source: ts.SourceFile): ReadonlySet<string> {
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    forEachChild(node, visit);
+    if (!ts.isIdentifier(node)) return;
+    const { parent } = node;
+    if ((ts.isFunctionDeclaration(parent) && parent.name === node) || ts.isExportSpecifier(parent)) return;
+    const isCalled = ts.isCallExpression(parent) && parent.expression === node;
+    if (!isCalled || parent.arguments.some(ts.isSpreadElement)) names.add(node.text);
+  };
+  visit(source);
+  return names;
+}
 
 /** Nothing reads what `node` answers. */
 function isValueUnused(node: ts.Expression): boolean {
   const { parent } = node;
   if (ts.isParenthesizedExpression(parent)) return isValueUnused(parent);
   if (ts.isBinaryExpression(parent) && isCommaExpression(parent)) return parent.left === node || isValueUnused(parent);
-  return ts.isExpressionStatement(parent) || (ts.isForStatement(parent) && parent.condition !== node);
+  return (
+    ts.isExpressionStatement(parent) ||
+    ts.isVoidExpression(parent) ||
+    (ts.isForStatement(parent) && parent.condition !== node)
+  );
 }
 
 /** A literal the type holds as it is keeps its shape, which the analyses of loops and constants read. */

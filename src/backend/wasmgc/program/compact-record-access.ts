@@ -356,7 +356,9 @@ function readOrSet(d: RecordLayout, a: RecordAccess): NeutralInstr[] {
     get(keyHash),
     { op: "call", funcIdx: absent },
     eqz,
-    miss,
+    ...(write && d.shadows !== undefined
+      ? [ifEmpty([get(owner), get(key), get(keyHash), { op: "call", funcIdx: d.shadows }, eqz, brIf(1)])]
+      : [miss]),
     ...(write
       ? [
           get(pending),

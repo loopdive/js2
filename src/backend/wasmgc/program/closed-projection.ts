@@ -17,19 +17,18 @@ export function closedScalarInterface(mod: JavaScriptReadModule) {
   if (mod.imports.length || mod.canonicalRuntimeRecGroup || mod.tables.some((t) => t.elementType !== "funcref")) return;
   const flat = indexPhysicalTypes(mod.types).entries;
   const publicTypes = new Set<number>();
-  const functionType = (index: number) => mod.functions[physicalFunctionIndex(mod, index)]!.typeIdx;
   for (const { name, desc } of mod.exports) {
     if (desc.kind === "memory" || mod.javaScriptExports?.has(name)) continue;
     if (desc.kind === "global" && isScalar(mod.globals[desc.index]!.type)) continue;
     if (desc.kind !== "func") return;
-    const type = functionType(desc.index);
+    const type = mod.functions[physicalFunctionIndex(mod, desc.index)]!.typeIdx;
     const d = flat[type]!.definition;
     const signature = d.kind === "sub" ? d.type : d;
     if (signature.kind !== "func" || !signature.params.every(isScalar) || !signature.results.every(isScalar)) return;
     publicTypes.add(type);
   }
 
-  return { publicTypes, functionType, flat };
+  return { publicTypes, flat };
 }
 
 /** Rewrite the shared instruction graph bottom-up, without recursing on Wasm block depth.

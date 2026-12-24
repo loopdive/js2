@@ -236,8 +236,19 @@ describe("#6762 — a stacked merge group is classified by the whole stack", () 
 
   it("an artifact-only entry on top of a compiler change runs the compiler change's lanes", () => {
     expect(runDetect("docs/x.md", { mainTip: "main-tip", stackDiff: "docs/x.md\nsrc/codegen/expressions.ts" })).toEqual(
-      both,
+      {
+        ...both,
+        own_shards: "false",
+      },
     );
+  });
+
+  it("(#8956) an entry's own compiler change is reported as its own", () => {
+    const own = "src/codegen/expressions.ts";
+    expect(runDetect(own, { mainTip: "main-tip", stackDiff: `docs/x.md\n${own}` })).toEqual({
+      ...both,
+      own_shards: "true",
+    });
   });
 
   it("the same artifact-only entry built directly on main still skips", () => {
@@ -249,6 +260,7 @@ describe("#6762 — a stacked merge group is classified by the whole stack", () 
       run_shards: "false",
       run_host: "false",
       run_standalone: "false",
+      own_shards: "false",
     });
   });
 

@@ -39,8 +39,8 @@ it("matches the registered receiver ABI and reports the first safe insertion poi
   const explicit = matcher([anyref]);
   const load = [call(0), localSet(3)];
   const normalize = [localGet(0), ...load];
-  expect(implicit(load)).toEqual({ index: 3, end: 2 });
-  expect(explicit(normalize)).toEqual({ index: 3, end: 3 });
+  expect(implicit(load)).toEqual({ index: 3, end: 2, sloppy: false });
+  expect(explicit(normalize)).toEqual({ index: 3, end: 3, sloppy: false });
   expect(implicit(normalize)).toBeUndefined();
   expect(explicit(load)).toBeUndefined();
 });
