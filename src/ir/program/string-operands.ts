@@ -58,6 +58,56 @@ export function codeUnitAt(
   return positions(b.fresh, body).integer(unit);
 }
 
+/** The first code unit of each surrogate half, how many each half spans, and the first code point of a pair. */
+const [LEADING, TRAILING, SURROGATES, SUPPLEMENTARY] = [0xd800, 0xdc00, 0x400, 0x10000];
+
+/**
+ * Append CodePointAt (§11.1.4) of the string carrier `text` at the i32 `at` to `body`: the code units there and after
+ * it (`next`), and `choose`, which answers `pair` where they are a leading and a trailing surrogate, else `single`.
+ */
+function surrogatesAt(
+  b: Pick<ObjectStaticBuilders, "fresh">,
+  body: IrInstr[],
+  text: IrValueId,
+  at: IrValueId,
+  one: IrValueId,
+) {
+  const p = positions(b.fresh, body);
+  const unit = codeUnitAt(b, body, text, at);
+  const leading = p.inRange(unit, LEADING, SURROGATES);
+  const next = codeUnitAt(b, body, text, p.add(at, one));
+  const trailing = p.inRange(next, TRAILING, SURROGATES);
+  const choose = (pair: IrValueId, single: IrValueId): IrValueId =>
+    p.select(leading, p.select(trailing, pair, single), single);
+  return { unit, next, choose };
+}
+
+/** Append how many code units the code point of `text` at the i32 `at` spans to `body`: an i32, two for a pair. */
+export function codePointWidth(
+  b: Pick<ObjectStaticBuilders, "fresh">,
+  body: IrInstr[],
+  text: IrValueId,
+  at: IrValueId,
+): IrValueId {
+  const p = positions(b.fresh, body);
+  const [one, two] = [p.constant(1), p.constant(2)];
+  return surrogatesAt(b, body, text, at, one).choose(two, one);
+}
+
+/** Append the code point of `text` at the i32 `at`, an index of it, to `body`: an i32. */
+export function codePointValue(
+  b: Pick<ObjectStaticBuilders, "fresh">,
+  body: IrInstr[],
+  text: IrValueId,
+  at: IrValueId,
+): IrValueId {
+  const p = positions(b.fresh, body);
+  const { unit, next, choose } = surrogatesAt(b, body, text, at, p.constant(1));
+  // UTF16SurrogatePairToCodePoint (§11.1.3), its constants folded into one.
+  const bias = p.constant(SUPPLEMENTARY - LEADING * SURROGATES - TRAILING);
+  return choose(p.add(p.add(p.times(unit, p.constant(SURROGATES)), next), bias), unit);
+}
+
 /** Append the search of `literal` in the string carrier `haystack` from the i32 `start` to `body`: its position, or -1. */
 export function indexOfLiteral(
   b: ObjectStaticBuilders,

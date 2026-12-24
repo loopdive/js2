@@ -12,7 +12,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { carried } from "./dynamic-value-types.js";
 import { requireObjectCoercible } from "./string-method-algorithms.js";
-import { codePointWidth } from "./string-code-points.js";
+import { codePointWidth } from "./string-operands.js";
 import { positions } from "./string-positions.js";
 
 /** A String iterator's values: the code point at the index while it is below the string's length. */

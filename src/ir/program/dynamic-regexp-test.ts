@@ -42,11 +42,8 @@ type TrailingOperands<C extends MatchContract> = C extends "js.object.regexp-rep
 /** What RegExpExec takes from a program's `exec`. */
 const EXEC_ANSWERS: readonly CarrierKind[] = ["null", "object", "function"];
 type MatchOrSearch = "match" | "search";
-/** The realm's RegExpBuiltinExec that answers a match Array: (#8903) with `indices` where a literal's `d` flag asks for it. */
-const execContract = ({ program }: ObjectStaticBuilders) =>
-  program.objects.regexpIndices ? "js.object.regexp-exec-indices" : "js.object.regexp-exec";
-/** The abort of a String method that makes a RegExp in a program whose realm holds none. */
-export const NO_REGEXP = "in a program that holds no RegExp";
+/** The abort of a String method that makes a RegExp, where no member read of the source names it (`var { match } = s`). */
+export const NO_EXEC_RESULT = "in a program that does not hold RegExp";
 
 /**
  * The generic RegExp `method`, which any object may receive: a receiver that is no object is the TypeError, then
@@ -95,7 +92,7 @@ export function regexpExec(b: ObjectStaticBuilders, call: BuiltinCall, result: I
     call,
     (r) => [
       ...argumentString(b, call.instr, call.args[0], subject),
-      ...builtinExec(b, call.instr, call.receiver, subject, execContract(b), [], r),
+      ...builtinExec(b, call.instr, call.receiver, subject, "js.object.regexp-exec", [], r),
     ],
     result,
   );
@@ -369,7 +366,7 @@ export const regexpExecution =
         b,
         instr,
         regexp,
-        (v) => builtinExec(b, instr, regexp, subject, execContract(b), [], v),
+        (v) => builtinExec(b, instr, regexp, subject, "js.object.regexp-exec", [], v),
         (v) => typeErrorAnswer(b, instr, "RegExp exec requires a RegExp receiver", v),
         r,
       );
@@ -425,7 +422,7 @@ export function regexpMatchOrSearch(
     args: [pattern],
   } = call;
   const unsupported = methodAbort(b, instr, `String.prototype.${method}`);
-  if (!holdsFamily(b.program, "regexp")) return unsupported(NO_REGEXP)(result);
+  if (!holdsFamily(b.program, "regexp")) return unsupported(NO_EXEC_RESULT)(result);
   if (mayReplaceSymbolMethod(b.program.objects, method)) {
     const created = byCreatedRegExp(b, instr, method, receiver, pattern, "");
     return pattern === undefined

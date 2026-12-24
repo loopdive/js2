@@ -13,20 +13,13 @@ import { lengthNumber, uint32 } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { speciesConstructor } from "./dynamic-promise-capability.js";
 import { getNamed, namedKey, realmCall } from "./dynamic-realm-calls.js";
-import {
-  methodAbort,
-  onObjectReceiver,
-  regexpExecution,
-  shadowedProtocol,
-  unlessSubclassMade,
-} from "./dynamic-regexp-test.js";
+import { onObjectReceiver, regexpExecution, shadowedProtocol, unlessSubclassMade } from "./dynamic-regexp-test.js";
 import { splitLimit } from "./dynamic-string-split.js";
 import { type Arm, I32, holdsObject } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { flagsString, fullUnicode, setLastIndex } from "./regexp-global-match.js";
 import { overSpeciesCopy } from "./regexp-species.js";
-import { codePointWidth } from "./string-code-points.js";
-import { holdsLiteral } from "./string-operands.js";
+import { codePointWidth, holdsLiteral } from "./string-operands.js";
 import { positions } from "./string-positions.js";
 
 const METHOD = "RegExp.prototype[Symbol.split]";
@@ -37,11 +30,10 @@ export const regexpSymbolSplit = onObjectReceiver(METHOD, (b, { instr, receiver,
     const count = b.fresh();
     return [...splitLimit(b, instr, limit, count), realmCall("js.object.regexp-split", [subject, receiver, count], s)];
   };
-  const observed = splitBySpecies(b, instr, receiver, subject, species, limit);
   return [
     ...speciesConstructor(b, instr, receiver, species, REGEXP_ID),
     ...privateMatcher(b, instr, receiver, species, limit, unobserved),
-    b.branch(unobserved, native, observed, r, CARRIER),
+    b.branch(unobserved, native, splitBySpecies(b, instr, receiver, subject, species, limit), r, CARRIER),
   ];
 });
 

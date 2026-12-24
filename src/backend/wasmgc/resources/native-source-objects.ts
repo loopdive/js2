@@ -16,7 +16,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
-import type { LowerLibraryFunction } from "./native-library-rows.js";
+import { libraryRow, type LowerLibraryFunction } from "./native-library-rows.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { descriptorReaders } from "./native-descriptor-readers.js";
 import { fillMathRandom, reserveMathRandom, type MathRandomReservations } from "./native-math-random.js";
@@ -132,7 +132,6 @@ import {
   buildParseIntDefinition,
 } from "../../../runtime/wasmgc/values/parse-number-bodies.js";
 import { buildEscapeDefinition, buildUnescapeDefinition } from "../../../runtime/wasmgc/values/escape-bodies.js";
-import { buildRegExpEscapeDefinition } from "../../../runtime/wasmgc/values/regexp-escape-body.js";
 import type { StringScanBindings, StringScanDefinition } from "../../../runtime/wasmgc/values/string-scan.js";
 import { buildStringUnitsBelowDefinition } from "../../../runtime/wasmgc/values/string-units-below-body.js";
 import { buildToWellFormedDefinition } from "../../../runtime/wasmgc/values/string-well-formed-body.js";
@@ -185,9 +184,9 @@ import {
   type NativeRealmArrays,
 } from "./native-realm-arrays.js";
 import { realmErrorThrow } from "./native-realm-error-throw.js";
-import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
+import { nativeBuiltinFunctionRequestDependencies, stringLayout } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
-import { buildNumberExactDecimalBody } from "../../../runtime/wasmgc/values/number-exact-decimal-body.js";
+import { EXACT_DECIMAL } from "../../../stdlib/number/exact-decimal.js";
 import type { NativeErrorReservations } from "./native-errors.js";
 import {
   nativeDescriptorStringWrapperType,
@@ -300,9 +299,6 @@ function heldObject(
     ? readBuiltinRealmGlobal(d, object.global)
     : [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
 }
-/** The types of the program's strings. */
-const stringLayout = (tx: PhysicalModuleReservations, kernel: NativeBuiltinFunctionReservations) =>
-  nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
 /** (#7561) The wrapper methods `wrapper-data` answers, in `WRAPPER_DATA` order, and V8's wrong-receiver message. */
 const WRAPPER_METHODS = ["valueOf", "toString"] as const;
 const wrapperMethodMessage = (kind: string, method: string) =>
@@ -343,7 +339,10 @@ type Body = (
  */
 interface OwnHelper {
   readonly name: string;
-  readonly signature: Signature;
+  /** A function of the module's types where the signature names one. */
+  readonly signature:
+    | Signature
+    | ((dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) => Signature);
   readonly needs?: readonly OwnHelper[];
   readonly body: (
     dependencies: NativeSourceObjectDependencies,
@@ -494,17 +493,20 @@ type Row =
       /** (#7350 B3e) The realm string literals the bound function reads beyond the catalog's (an error's name). */
       readonly literals?: readonly string[];
     };
-/** The realm string literals RegExpBuiltinExec reads: the `lastIndex` key and its errors' messages and name. */
+/** The realm string literals the VM reads: the `lastIndex` key and its errors' messages and name. */
 const REGEXP_MATCH_LITERALS = [
   "lastIndex",
   "Cannot assign to read only property 'lastIndex'",
   "RegExp exceeded the native step budget",
   "RangeError",
 ];
-/** (#7715, #8903) RegExpBuiltinExec's result, an Array with the own keys `keys` beyond its elements. */
-const regexpExecRow = (...keys: readonly string[]): Row => ({
-  binds: ({ regexpMatch }) => regexpMatch?.exec ?? fail("missing RegExp VM"),
-  literals: [...REGEXP_MATCH_LITERALS, ...keys],
+/** The row of the VM's callable `name`, whose body reads the string literals `more` too. */
+const regexpVmRow = (
+  name: "match" | "exec" | "split" | "global" | "replace",
+  more: readonly string[] = [],
+): Extract<Row, { readonly binds: unknown }> => ({
+  binds: ({ regexpMatch }) => regexpMatch?.[name] ?? fail(`missing RegExp VM ${name}`),
+  literals: [...REGEXP_MATCH_LITERALS, ...more],
 });
 /** (#7574, #7710) The row of an own-key list `contract`, a fresh realm array of the object's keys. */
 const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
@@ -538,11 +540,7 @@ const stringCaseRow: Row = {
 const stringTrimRow = (narrow: typeof trimStringBounds): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
   body: ({ kernel, flatten }, tx) =>
-    buildStringTrimDefinition(
-      nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-      flatten.flatten.handle,
-      narrow,
-    ),
+    buildStringTrimDefinition(stringLayout(tx, kernel), flatten.flatten.handle, narrow),
 });
 /** A row that rewrites the primitive string it is given code unit by code unit (`string-scan.ts`). */
 const rewriteRow = (build: (bindings: StringScanBindings) => StringScanDefinition): Row => ({
@@ -652,23 +650,12 @@ const ROWS = {
       });
     },
   },
-  "js.object.regexp-match": {
-    binds: ({ regexpMatch }) => regexpMatch?.match ?? fail("missing RegExp VM"),
-    literals: REGEXP_MATCH_LITERALS,
-  },
-  "js.object.regexp-exec": regexpExecRow("index", "input", "groups"),
-  "js.object.regexp-exec-indices": regexpExecRow("index", "input", "groups", "indices"),
-  "js.object.regexp-split": {
-    binds: ({ regexpMatch }) => regexpMatch?.split ?? fail("missing RegExp split VM"),
-    literals: REGEXP_MATCH_LITERALS,
-  },
-  "js.object.regexp-global": {
-    binds: ({ regexpMatch }) => regexpMatch?.global ?? fail("missing RegExp VM"),
-  },
-  "js.object.regexp-replace": {
-    binds: ({ regexpMatch }) => regexpMatch?.replace ?? fail("missing RegExp VM"),
-    literals: REGEXP_MATCH_LITERALS,
-  },
+  "js.object.regexp-match": regexpVmRow("match"),
+  // (#7715) The match Array's own keys beyond its indices.
+  "js.object.regexp-exec": regexpVmRow("exec", ["index", "input", "groups"]),
+  "js.object.regexp-split": regexpVmRow("split"),
+  "js.object.regexp-global": regexpVmRow("global"),
+  "js.object.regexp-replace": regexpVmRow("replace"),
   // (#7732) The BigInt family's rows over the realm's carriers (`bigint-realm-bodies.ts`).
   "js.object.bigint-from-string": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
@@ -892,11 +879,7 @@ const ROWS = {
   },
   "js.object.json-quote": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel, flatten }, tx) =>
-      buildJsonQuoteDefinition(
-        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-        flatten.flatten.handle,
-      ),
+    body: ({ kernel, flatten }, tx) => buildJsonQuoteDefinition(stringLayout(tx, kernel), flatten.flatten.handle),
   },
   "js.object.create-raw-json": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
@@ -926,8 +909,7 @@ const ROWS = {
   // (#8400) Annex B escape / unescape of a string the IR has already converted (ToString).
   "js.object.escape": rewriteRow(buildEscapeDefinition),
   "js.object.unescape": rewriteRow(buildUnescapeDefinition),
-  // (#8903) RegExp.escape and toWellFormed alike.
-  "js.object.regexp-escape": rewriteRow(buildRegExpEscapeDefinition),
+  // (#8903) toWellFormed alike.
   "js.object.string-to-well-formed": rewriteRow(buildToWellFormedDefinition),
   "js.object.string-units-below": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
@@ -1225,10 +1207,7 @@ const ROWS = {
       });
     },
   },
-  "js.object.number-format-exact": {
-    signature: { params: [F64, I32, I32], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => buildNumberExactDecimalBody(stringLayout(tx, kernel)),
-  },
+  "js.object.number-format-exact": libraryRow(EXACT_DECIMAL),
   "js.object.wrapper-data": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [EXTERNREF] },
     literals: NATIVE_WRAPPER_CONSTRUCTORS.flatMap((kind) =>
@@ -1440,7 +1419,8 @@ export function reserveNativeSourceObjectResources(
     if (listed !== undefined) return listed;
     helper.needs?.forEach(reserveOwn);
     const key = realmKey + ":source-objects:helper:" + helper.name;
-    const { params, results } = helper.signature;
+    const { signature } = helper;
+    const { params, results } = typeof signature === "function" ? signature(dependencies, tx) : signature;
     const token = tx.reserveFunction(key, key, { params: [...params], results: [...results] });
     helpers.set(helper, token);
     return token;

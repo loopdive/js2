@@ -3,7 +3,7 @@
 // #8752 — on the Prepared path ToObject of a Symbol or a BigInt is an object, wherever a program can reach it. Each
 // program computes `out`; node evaluates the same source for the answer.
 import { afterEach, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -86,25 +86,16 @@ for (var i = 0; i < values.length; i++)
     typeof Object.prototype.valueOf.call(values[i]));
 out = out.join();`,
   ],
-  [
-    "the realm's @@toPrimitive, which an assignment leaves and a definition replaces",
-    `var s = Symbol("k"), o = Object(s), out = [o == s];
-out.push(thrown(function () { o[Symbol.toPrimitive] = thrown; String(o); }));
-Object.defineProperty(o, Symbol.toPrimitive, { value: function (hint) { return hint; } });
-out.push(String(o), o + ""); out = out.join();`,
-  ],
 ])(
   "%s",
   async (_, source) => {
-    // Some rows write a built-in.
-    await agreesWithNode(THROWN + source, true, runnerOptions(), freshRealmOut);
+    await agreesWithNode(THROWN + source, true, runnerOptions());
   },
   SLOW,
 );
 
-// (#8903) A program that reads @@toPrimitive by name holds it with its algorithm (the row above).
-it.each(["o == s", "({})[o]", "[thrown(function () { String(o); })]"])(
-  "ToPrimitive of a Symbol object is the run-time abort in a program that does not read @@toPrimitive by name: %s",
+it.each(["o == s", "({})[o]", "[thrown(function () { String(o); })]", "(o[Symbol.toPrimitive] = thrown, o)"])(
+  "ToPrimitive of a Symbol object is the run-time abort of the realm's @@toPrimitive, which has no algorithm: %s",
   async (use) => {
     await abortsAtRunTime(
       `${THROWN}var s = Symbol("k"), o = Object(s); var out = String(${use});`,

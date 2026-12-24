@@ -6,7 +6,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { isRegExp } from "./is-regexp.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, holdsFamily, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, STRING, booleanConst, carried } from "./dynamic-value-types.js";
 
 /** RegExpInitialize's ToString of `value` into the carrier `result`: "" where it is absent or `undefined`. */
@@ -36,20 +36,15 @@ export const dynamicRegExpConstruction = (
 export const constructRegExp = (b: ObjectStaticBuilders, instr: IrInstr, pattern: IrValueId, flags: IrValueId): Arm =>
   regExpOf(b, instr, [pattern, flags], false);
 
-/** `answer` of the realm's new RegExp of `slots`, else `outside`: the run-time compiler refuses the pattern. */
+/** The realm's new RegExp of `slots`, else `outside`: the run-time compiler refuses the pattern. */
 const compiled =
-  (
-    b: ObjectStaticBuilders,
-    slots: readonly [source: IrValueId, flags: IrValueId],
-    outside: Arm,
-    answer: (made: IrValueId) => Arm,
-  ): Arm =>
+  (b: ObjectStaticBuilders, slots: readonly [source: IrValueId, flags: IrValueId], outside: Arm): Arm =>
   (result) => {
     const [made, refused] = [b.fresh(), b.fresh()];
     return [
       realmCall("js.object.construct-regexp", slots, made),
       { kind: "unary", op: "ref.is_null", rand: made, result: refused, resultType: BOOLEAN },
-      b.branch(refused, outside, answer(made), result, CARRIER),
+      b.branch(refused, outside, (r) => [carried(made, r)], result, CARRIER),
     ];
   };
 
@@ -65,30 +60,14 @@ export const regExpCreate =
       ...initializerString(b, instr, pattern, sourceRef),
       b.text(flags, flagText),
       carried(flagText, flagsRef),
-      ...compiled(b, [sourceRef, flagsRef], outside, (made) => (r) => [carried(made, r)])(result),
-    ];
-  };
-
-/**
- * The realm's new RegExp, which is `undefined` for a `d` flag where the realm builds no indices: (#8903) no literal of
- * the source has that flag.
- */
-const builtWithIndices =
-  (b: ObjectStaticBuilders, instr: IrInstr) =>
-  (made: IrValueId): Arm => {
-    const built: Arm = (r) => [carried(made, r)];
-    if (!holdsFamily(b.program, "regexp") || b.program.objects.regexpIndices) return built;
-    const unbuilt = b.fresh();
-    return (r) => [
-      ...b.anyKind(instr, ["undefined"], made, unbuilt),
-      b.branch(unbuilt, (s) => b.abort(instr, "RegExp whose exec result needs indices (d flag)", s), built, r, CARRIER),
+      ...compiled(b, [sourceRef, flagsRef], outside)(result),
     ];
   };
 
 /** The realm's RegExp of `source`, a string or a RegExp whose slots it copies, and `flagText`, a string or `undefined`. */
 function realmRegExp(b: ObjectStaticBuilders, instr: IrInstr, source: IrValueId, flagText: IrValueId): Arm {
   const outside: Arm = (r) => b.abort(instr, "RegExp pattern outside the run-time compiler", r);
-  return compiled(b, [source, flagText], outside, builtWithIndices(b, instr));
+  return compiled(b, [source, flagText], outside);
 }
 
 /** RegExpInitialize of a new RegExp: ToString of the pattern, then of the flags, "" for `undefined`. */

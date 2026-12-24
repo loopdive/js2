@@ -6,6 +6,9 @@
 import { forEachChild, ts } from "../ts-api.js";
 import { forEachOwnScopeUse } from "./body-references-own-this.js";
 
+/** (#7844) The scope binding of a function's `new.target`, which an arrow inside it captures. */
+export const NEW_TARGET = "new.target";
+
 /**
  * The name of a meta property (`new.target`'s `target`): no read of a binding, though the checker may resolve it to
  * the enclosing function or class.

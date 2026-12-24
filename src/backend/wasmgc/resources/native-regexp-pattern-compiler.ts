@@ -36,11 +36,9 @@ export function reserveNativeRegExpPatternCompiler(
     readonly words: TypeReservation;
     readonly carrier: TypeReservation;
     readonly flatten: NativeStringFlattenReservations;
-    /** The program observes an exec result, but not with a RegExp the source shows to need its `indices` (#8903). */
-    readonly refusesIndices: boolean;
   },
 ) {
-  const { words, carrier, flatten, refusesIndices } = inputs;
+  const { words, carrier, flatten } = inputs;
   const { layout } = flatten.stringPack;
   const state = tx.reserveType(key + ":state", buildRxStateType(words.typeIndex, layout.nativeStrDataTypeIdx));
   const helpers: { token: FunctionReservation; body: () => RxFnBody }[] = [];
@@ -117,7 +115,6 @@ export function reserveNativeRegExpPatternCompiler(
     layout,
     driver,
     flagBits,
-    refusesIndices,
     fill,
     types: Object.freeze([state]),
     functions,

@@ -11,7 +11,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { speciesConstructor } from "./dynamic-promise-capability.js";
 import { getNamed } from "./dynamic-realm-calls.js";
 import { regExpCreate } from "./dynamic-regexp-construction.js";
-import { NO_REGEXP, methodAbort, regexpSymbolMethod } from "./dynamic-regexp-test.js";
+import { NO_EXEC_RESULT, methodAbort, regexpSymbolMethod } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, mayReplaceSymbolMethod, objectKinds } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
@@ -62,7 +62,7 @@ export function stringMatchAll(b: ObjectStaticBuilders, call: BuiltinCall, resul
     receiver,
     args: [regexp],
   } = call;
-  if (!holdsFamily(b.program, "regexpStringIterator")) return methodAbort(b, instr, METHOD)(NO_REGEXP)(result);
+  if (!holdsFamily(b.program, "regexpStringIterator")) return methodAbort(b, instr, METHOD)(NO_EXEC_RESULT)(result);
   const replaceable = mayReplaceSymbolMethod(b.program.objects, "matchAll");
   const realmCreated: Arm = (r) => {
     const [subject, made] = [b.fresh(), b.fresh()];

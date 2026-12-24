@@ -9,8 +9,7 @@ import { getIndex } from "./dynamic-index-operations.js";
 import { appendAt, emptyArray, wherePositive } from "./dynamic-array-like.js";
 import { lengthNumber } from "./dynamic-number-steps.js";
 import { positions, stringLength } from "./string-positions.js";
-import { codePointWidth } from "./string-code-points.js";
-import { holdsLiteral } from "./string-operands.js";
+import { codePointWidth, holdsLiteral } from "./string-operands.js";
 
 export function setLastIndex(b: ObjectStaticBuilders, regexp: IrValueId, key: IrValueId, value: IrValueId): IrInstr[] {
   const ok = b.fresh();

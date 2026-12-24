@@ -131,15 +131,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.date-component": declaration("js.object.date-component", [FLAGS, I32], [FLAGS]),
   // (#8297) ToDateString of a time value (Date.prototype.toString's string), and Date.parse's time value of a string.
   "js.object.date-to-string": declaration("js.object.date-to-string", [FLAGS], [EXTERNAL]),
-  // (#8903) The text of a time value in one of `DATE_TEXT_MODES`.
-  "js.object.date-format": declaration("js.object.date-format", [FLAGS, I32], [EXTERNAL]),
   "js.object.date-parse": declaration("js.object.date-parse", [EXTERNAL], [FLAGS]),
-  // (#8713) The ISO text of a valid time's fields, in `Date.UTC`'s argument order.
-  "js.object.date-iso-string": declaration(
-    "js.object.date-iso-string",
-    DATE_UTC_DEFAULTS.map(() => FLAGS),
-    [EXTERNAL],
-  ),
+  // (#8713) The ISO text of a valid time value.
+  "js.object.date-iso-string": declaration("js.object.date-iso-string", [FLAGS], [EXTERNAL]),
   // (#7932) The buffer family. `to-index` is ToIndex of a Number (§7.1.22), the RangeError included. A view is created
   // to its buffer's end from a checked offset, then narrowed by `data-view-length`; `data-view-get` / `-set` take the
   // view, a checked index, (the value,) ToBoolean of littleEndian and the element type's position in
@@ -261,6 +255,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   // (#8361) A new iterator helper object over a state, of the kind `selector`.
   "js.object.create-iterator-helper": declaration("js.object.create-iterator-helper", [EXTERNAL, I32], [EXTERNAL]),
+  // (#8371) Iterator.from's wrapper over a record.
+  "js.object.create-iterator-wrapper": declaration("js.object.create-iterator-wrapper", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.iterator-object": declaration("js.object.iterator-object", [EXTERNAL], [EXTERNAL]),
   "js.object.iterator-index": declaration("js.object.iterator-index", [EXTERNAL], [FLAGS]),
   "js.object.iterator-kind": declaration("js.object.iterator-kind", [EXTERNAL], [I32]),
@@ -313,6 +309,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.promise-record-set": declaration("js.object.promise-record-set", [EXTERNAL, FLAGS, EXTERNAL], []),
   "js.object.enqueue-job": declaration("js.object.enqueue-job", [EXTERNAL], []),
   "js.object.take-jobs": declaration("js.object.take-jobs", [], [EXTERNAL]),
+  // (#8846) The head of the agent's waiters: the one the first call passed.
+  "js.object.agent-waiters": declaration("js.object.agent-waiters", [EXTERNAL], [EXTERNAL]),
   // (#7354 G1) A new error of the Error constructor `selector` (its index in `NATIVE_ERROR_CONSTRUCTORS`), with the
   // already converted `message`, or none for null; and Error.prototype.toString of an object (§20.5.3.4).
   "js.object.create-error": declaration("js.object.create-error", [EXTERNAL, I32], [EXTERNAL]),
@@ -373,7 +371,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // data, or thisXValue where the method is a held wrapper prototype's `valueOf` / `toString`.
   "js.object.create-wrapper": declaration("js.object.create-wrapper", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.wrapper-data": declaration("js.object.wrapper-data", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
-  "js.object.number-format-exact": declaration("js.object.number-format-exact", [FLAGS, I32, I32], [EXTERNAL]),
+  "js.object.number-format-exact": declaration("js.object.number-format-exact", [FLAGS, FLAGS, FLAGS], [EXTERNAL]),
   // (#8803) ToString's text of a finite number, rewritten as toExponential() writes it.
   "js.object.number-exponential-shortest": declaration("js.object.number-exponential-shortest", [EXTERNAL], [EXTERNAL]),
   "js.object.scan-ascii-word": declaration(
@@ -512,11 +510,6 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.regexp-match": declaration("js.object.regexp-match", [EXTERNAL, EXTERNAL, FLAGS], [BOOLEAN]),
   // (#7715) RegExpBuiltinExec's result from the same operands: the match Array, or `null`.
   "js.object.regexp-exec": declaration("js.object.regexp-exec", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),
-  "js.object.regexp-exec-indices": declaration(
-    "js.object.regexp-exec-indices",
-    [EXTERNAL, EXTERNAL, FLAGS],
-    [EXTERNAL],
-  ),
   // (#7700) RegExp.prototype[@@replace] past its conversions, from the same operands and the replacement string.
   "js.object.regexp-replace": declaration(
     "js.object.regexp-replace",
@@ -535,8 +528,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8400) Annex B escape (§B.2.1.1) / unescape (§B.2.1.2) of a string the caller has ToString-converted.
   "js.object.escape": declaration("js.object.escape", [EXTERNAL], [EXTERNAL]),
   "js.object.unescape": declaration("js.object.unescape", [EXTERNAL], [EXTERNAL]),
-  // (#8903) RegExp.escape (§22.2.5.1) and toWellFormed (§22.1.3.31) of a primitive string.
-  "js.object.regexp-escape": declaration("js.object.regexp-escape", [EXTERNAL], [EXTERNAL]),
+  // (#8903) toWellFormed (§22.1.3.31) of a primitive string.
   "js.object.string-to-well-formed": declaration("js.object.string-to-well-formed", [EXTERNAL], [EXTERNAL]),
   // (#8903) Whether every code unit of a string is below a limit.
   "js.object.string-units-below": declaration("js.object.string-units-below", [EXTERNAL, I32], [BOOLEAN]),

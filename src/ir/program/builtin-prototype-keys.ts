@@ -22,7 +22,7 @@ import {
   isProvidedGlobalName,
 } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
-import { EAGER_ITERATOR_HELPERS, HELPER_OBJECT_KINDS } from "../../shared/contracts/iterator-members.js";
+import { HELPER_OBJECT_KINDS, ITERATOR_HELPERS } from "../../shared/contracts/iterator-members.js";
 import { DATE_FIELD_METHODS, DATE_TIME_METHODS, DATE_TO_JSON } from "../../shared/contracts/date-components.js";
 import {
   DISPOSABLE_STACK,
@@ -44,6 +44,7 @@ import {
   BIGINT_PROTOTYPE_METHODS,
   ARRAY_BUFFER_IS_VIEW,
   ERROR_IS_ERROR,
+  ERROR_CAPTURE_STACK_TRACE,
   ERROR_STACK,
   BUFFER_CONSTRUCTORS,
   BUFFER_CREATION,
@@ -80,11 +81,11 @@ import {
   NATIVE_OBJECT_PROTOTYPE_METHODS,
   NATIVE_REALM_CATALOG,
   OBJECT_PROTOTYPE_ID,
+  REGEXP_ESCAPE_METHOD,
   REGEXP_PROTOTYPE_ID,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_METHOD,
   REGEXP_COMPILE_METHOD,
-  REGEXP_ESCAPE_METHOD,
   FUNCTION_PROTOTYPE_ID,
   ASYNC_FUNCTION_ID,
   ASYNC_FUNCTION_PROTOTYPE_ID,
@@ -136,6 +137,7 @@ import {
   lazyIteratorPrototypeId,
   type IteratorObjectKind,
 } from "../../runtime/contracts/iterator-objects.js";
+import { unlistedProperties } from "../../runtime/contracts/realm-unlisted-members.js";
 import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 import { NATIVE_PROMISE_METHODS, NATIVE_PROMISE_STATICS } from "../../shared/contracts/promise-members.js";
 
@@ -214,18 +216,15 @@ export const ERROR_IS_ERROR_ID = realmMethodId("Error", ERROR_IS_ERROR);
 export const ARRAY_TO_STRING_ID = realmMethodId("Array.prototype", "toString");
 /** (#8424) The catalog id of `RegExp.prototype.toString`. */
 export const REGEXP_TO_STRING_ID = realmMethodId("RegExp.prototype", "toString");
+/** (#8927) V8's keys of the Error constructor that a realm holds as V8 does, where the program names one of them. */
+export const HELD_V8_ERROR_KEYS: ReadonlySet<string> = stringKeys(unlistedProperties(ERROR_ID));
 /**
- * (#7354 G1) The keys V8 gives the Error constructor that the specification does not: `captureStackTrace`,
- * `stackTraceLimit`, `prepareStackTrace`. An access that reaches them there refuses by name or (#7692) aborts at run
- * time: the realm answers the specification (absent), the engine the test runs beside answers V8's, and neither answer
- * may pass for the other. (#8804) A realm with the complete %Error% row holds the first two as V8 does, so there a read
- * through a value answers. (#8827) Any other object lacks them in both.
+ * (#7354 G1) The keys V8 gives the Error constructor that the specification does not. An access that reaches one there
+ * which the realm does not hold refuses by name or (#7692) aborts at run time: the realm answers the specification
+ * (absent), the engine the test runs beside answers V8's, and neither answer may pass for the other. (#8827) Any other
+ * object lacks them in both.
  */
-export const V8_ERROR_KEYS: ReadonlySet<string> = new Set([
-  "captureStackTrace",
-  "stackTraceLimit",
-  "prepareStackTrace",
-]);
+export const V8_ERROR_KEYS: ReadonlySet<string> = new Set([...HELD_V8_ERROR_KEYS, "prepareStackTrace"]);
 /** (#7609) The catalog id of the global object. */
 export {
   BIGINT_ID,
@@ -372,7 +371,7 @@ export const ITERATOR_OBJECT_FAMILIES = {
   RegExpString: "regexpStringIterator",
 } as const satisfies Record<IteratorObjectKind, string>;
 type IteratorObjectFamily = (typeof ITERATOR_OBJECT_FAMILIES)[IteratorObjectKind];
-const LAZY_ITERATOR_NAMES: ReadonlySet<string> = new Set(HELPER_OBJECT_KINDS);
+const LAZY_ITERATOR_NAMES: ReadonlySet<string> = new Set([...HELPER_OBJECT_KINDS, "from"]);
 /** (#8361) Whether `name` is that of a method making an iterator over others. */
 export const isLazyIteratorName = (name: string): boolean => LAZY_ITERATOR_NAMES.has(name);
 /**
@@ -444,7 +443,6 @@ export {
   GENERATOR_METHODS,
   GENERATOR_PROTOTYPE_ID,
   DATE_TO_PRIMITIVE_ID,
-  SYMBOL_TO_PRIMITIVE_ID,
   HAS_INSTANCE_ID,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
@@ -453,8 +451,6 @@ export {
   REGEXP_EXEC_ID,
   REGEXP_COMPILE_ID,
   REGEXP_COMPILE_METHOD,
-  REGEXP_ESCAPE_ID,
-  REGEXP_ESCAPE_METHOD,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
   REGEXP_TEST_METHOD,
@@ -590,6 +586,7 @@ export {
   ITERATOR_OBJECTS,
   ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECT_METHODS,
+  LAZY_ITERATOR_KINDS,
   LAZY_ITERATOR_METHODS,
   LAZY_ITERATOR_OBJECTS,
   collectionIteratorKind,
@@ -871,6 +868,7 @@ const UNGATED_VALUE_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_R
 /** (#7933) The keyed collections' native methods, by name: the collections whose prototype has one. */
 const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
   KEYED_COLLECTIONS.filter((collection) => nativeCollectionMembers(collection).some(([member]) => member === name));
+const ITERATOR_HELPER_NAMES = ITERATOR_HELPERS.map(([name]) => name);
 /**
  * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
  * (#8358) with the iterator helpers every iterator inherits, (#8091) with the Promise statics, whose names (`all`,
@@ -878,10 +876,10 @@ const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
  * ArrayBuffer.prototype's members held by name, its getters too, which a descriptor's `get` reads as values.
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
-  ["generator", [...GENERATOR_METHODS, ...EAGER_ITERATOR_HELPERS]],
+  ["generator", [...GENERATOR_METHODS, ...ITERATOR_HELPER_NAMES]],
   ["asyncGenerator", GENERATOR_METHODS],
   ...[...new Set(Object.values(ITERATOR_OBJECT_FAMILIES))].map(
-    (family) => [family, [...ITERATOR_OBJECT_METHODS, ...EAGER_ITERATOR_HELPERS]] as const,
+    (family) => [family, [...ITERATOR_OBJECT_METHODS, ...ITERATOR_HELPER_NAMES]] as const,
   ),
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
   ["weakHolder", WEAK_HOLDERS.flatMap(({ methods }) => methods.map(([name]) => name))],
@@ -907,7 +905,7 @@ export const familiesOfMethodValue = (name: string): readonly RealmFamily[] =>
         ...REALM_OBJECT_ROWS.filter((row) => row.methods.includes(name)).map((row) => row.family),
         ...(collectionsOfMethod(name).length > 0 ? (["collection"] as const) : []),
         ...FAMILY_PROTOTYPE_METHODS.filter(([, methods]) => methods.includes(name)).map(([family]) => family),
-        ...(name === ERROR_STACK ? (["error"] as const) : []),
+        ...(name === ERROR_STACK || name === ERROR_CAPTURE_STACK_TRACE ? (["error"] as const) : []),
       ];
 export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
   ...UNGATED_VALUE_NAMES,

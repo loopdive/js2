@@ -27,7 +27,7 @@ directory (or into `--out <dir>`) — not next to the input file:
 
 ### `-o, --out <dir>`
 
-Output directory; `--out=<dir>` also works. Defaults to the current working
+Output directory, which must already exist; `--out=<dir>` also works. Defaults to the current working
 directory (#2816). Writing
 beside the input was a footgun for inputs that live inside the installed package
 (e.g. an example under `node_modules/@loopdive/js2/examples/...`), which would
@@ -116,26 +116,23 @@ js2wasm add.ts -O2
 
 ### `--target <t>`
 
-The single host/output axis (#2736); `--target=<t>` also works. Host values
-pick the ambient global surface the program type-checks against; backend
-values pick the lowering.
+What kind of module to emit; `--target=<t>` also works.
 
-| Value | Kind | Description |
-|-------|------|-------------|
-| `web` (default) | host | WasmGC / JS-host module; DOM ambient globals in scope. |
-| `node` | host | WasmGC / JS-host module for a real Node host (Node ambient surface, no DOM). |
-| `deno` | host | WasmGC / JS-host module for a real Deno host (Deno ambient surface, no DOM). |
-| `wasi` | host + backend | Standalone WASI Preview 1 module: imports `fd_write` / `proc_exit` instead of JS host functions. |
-| `gc` | backend | WasmGC in a JS environment — the default backend for `web` / `node` / `deno`. Native semantic core plus the JS value bridge; host RegExp/Date/Intl only as `--host-accelerator` opt-ins. |
-| `linear` | backend | Linear-memory module (no WasmGC). |
-| `standalone` | backend | Pure WasmGC, no JS host and no WASI imports. Same as `--standalone`. |
+| Value | Description |
+|-------|-------------|
+| `standalone` (default) | Pure WasmGC with no imports from a JS host or WASI. Same as `--standalone`. |
+| `wasi` | WasmGC that reads and writes through WASI Preview 1 (`fd_write`, `proc_exit`). |
+| `linear` | Linear-memory module (no WasmGC). |
+
+`web`, `node`, `deno` and `gc` name the former JS-host mode. It left `main` with
+#8057 and lives on branch
+[`js-host-mode`](https://github.com/loopdive/js2/tree/js-host-mode); naming one of
+them is an error, and so are `--allow-fs` and `--host-accelerator`. Release 0.71.0
+still has that mode and defaults to `web`, so pass `--target standalone` there.
 
 ```bash
 js2wasm hello.ts --target wasi
 ```
-
-The WASI target auto-enables native (WasmGC i16) string arrays in place of
-`wasm:js-string` builtins, so the binary runs in any WASI host without JS glue.
 
 To **run** the resulting `.wasm` — the exact Wasmtime `-W` proposal flags (and
 the `all-proposals` caveat), plus `bun -b` and Deno — see the runtime matrix in
@@ -143,9 +140,7 @@ the `all-proposals` caveat), plus `bun -b` and Deno — see the runtime matrix i
 
 ### `--standalone`
 
-Shorthand for `--target standalone`: pure WasmGC, no JS host, no WASI. Forces
-native (WasmGC i16) strings and refuses to emit `wasm:js-string` or `env`
-JS-host imports. Cannot be combined with `--allow-fs`.
+Shorthand for `--target standalone`.
 
 ### `--allocator <bump|arena-reset>`
 
@@ -160,35 +155,6 @@ Dual i8/i16 string storage (#1588): strings proven UTF-8 (literals, JSON,
 decoder results, …) are stored i8-backed for a cheaper Component Model
 boundary. Implies native strings on the WasmGC backend. Off by default; output
 is byte-identical when off.
-
-### Semantic providers (no flag)
-
-Every environment compiles with the Wasm-native semantic core — the same one
-`--target standalone` uses — even when a JS host instantiates the module; the
-JS host still gets the value bridge (boundary wrappers) and its platform APIs
-(#4397, #6708). The `--semantic-providers` flag, the `host-assisted`
-compatibility profile, the `auto` alias and the `JS2WASM_NATIVE_REGIME_JS`
-kill switch were removed in #6979 (S7); js2wasm 0.71.0 was the last release
-that accepted them. The API option `semanticProviders` accepts only
-`"native-first"`. A host implementation for a single family is a
-`--host-accelerator`.
-
-### `--host-accelerator <name>`
-
-Use the JS host's implementation for one semantic family instead of the
-native one (#6978); repeatable (`--host-accelerator=<name>` also
-works). `regexp` runs RegExp matches on the host engine, `date` parses
-date strings with host `Date.parse`, and `intl` (#6986) calls the host's
-`Intl` — the `Intl.*` constructors and namespace functions plus the
-locale-sensitive `toLocaleString`/`toLocaleDateString`/`toLocaleTimeString`/
-`localeCompare` methods — with strings, options objects and Dates marshalled
-across the JS value boundary. Every other family keeps its native provider.
-There is no native Intl apart from `Intl.ListFormat`: without `intl`, a
-regime, standalone or WASI build that references the global `Intl` is a
-compile error naming this flag. `js-string` is recognized but not available
-yet and is rejected. The flag needs the default JS target: combining it
-with `--target standalone`/`wasi` or `--no-host-imports` is a compile
-error, never a silent no-op.
 
 ### `--link <ns>`
 
@@ -234,7 +200,7 @@ a plain `obj.field` on a WasmGC struct yields `undefined`), `__call_fn*`
 
 | Value | Effect |
 |-------|--------|
-| `auto` (default) | On for JS-environment targets (`gc`), **off** for `wasi` / `standalone`. |
+| `auto` (default) | **Off** for `standalone` and `wasi`. |
 | `always` | Always publish it — what a JS harness that inspects the module needs. |
 | `off` | Never publish it. |
 
@@ -282,21 +248,6 @@ Strict host-free check: reject any `env` import that is not on the allowlist
 
 Debug-only escape hatch that turns the strict host-free check off for a WASI build, for
 temporarily mixing host and WASI imports while migrating a program.
-
-## Permission flags
-
-### `--allow-fs`
-
-Permit `node:fs` host imports (`readFileSync`, `writeFileSync`) for non-WASI
-targets. Off by default to keep the import surface minimal and prevent
-accidental capability leakage.
-
-```bash
-js2wasm script.ts --allow-fs
-```
-
-This flag is implicit when `--target wasi` is set; WASI hosts gate filesystem
-access through preopened directories rather than `--allow-fs`.
 
 ## Define / mode flags
 
@@ -362,7 +313,7 @@ errors are usually real.
 Use TypeScript 7 (the Go port) as the parser/checker frontend. Experimental;
 full migration tracked in issue #1029. Equivalent to setting `JS2WASM_TS7=1` in
 the environment. The compiler loads it from the `typescript7` npm alias, so
-install it as `pnpm add -D typescript7@npm:typescript@^7` (or the npm/yarn
+install it as `pnpm add -D typescript7@npm:typescript@^7.1` (or the npm/yarn
 equivalent).
 
 ```bash
@@ -432,8 +383,8 @@ js2wasm src/api.ts -o dist/ -O3 --wit --mode production
 WASI command-line tool:
 
 ```bash
-js2wasm tools/hello.ts --target wasi -O2
-wasmtime tools/hello.wasm
+js2wasm tools/hello.ts --target wasi
+wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y hello.wasm
 ```
 
 Inspect generated WAT for a single file:

@@ -2,7 +2,7 @@
 import { ts } from "../../ts-api.js";
 import type { EarlyErrorContext } from "./context.js";
 
-type RegisterCheck = (
+export type RegisterCheck = (
   kinds: readonly ts.SyntaxKind[],
   check: (context: EarlyErrorContext, node: ts.Node) => void,
 ) => void;
@@ -75,13 +75,11 @@ export function registerRequiredSyntaxChecks(on: RegisterCheck): void {
     }
   });
 
-  on([ts.SyntaxKind.DeleteExpression, ts.SyntaxKind.TypeOfExpression, ts.SyntaxKind.VoidExpression], (ctx, node) => {
-    if (
-      (ts.isDeleteExpression(node) || ts.isTypeOfExpression(node) || ts.isVoidExpression(node)) &&
-      nodeIsParserSynthesizedMissing(node.expression)
-    ) {
-      ctx.addError(node, "Expression expected after unary operator");
-    }
+  // (#8972) `await: 1` in a module parses as an `await` without its operand, followed by a label without its name.
+  const { DeleteExpression, TypeOfExpression, VoidExpression, AwaitExpression } = ts.SyntaxKind;
+  on([DeleteExpression, TypeOfExpression, VoidExpression, AwaitExpression], (ctx, node) => {
+    const { expression } = node as ts.DeleteExpression | ts.TypeOfExpression | ts.VoidExpression | ts.AwaitExpression;
+    if (nodeIsParserSynthesizedMissing(expression)) ctx.addError(node, "Expression expected after unary operator");
   });
 
   // A line terminator prevents a postfix update. The next statement can start

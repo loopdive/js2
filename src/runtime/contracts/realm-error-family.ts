@@ -43,6 +43,13 @@ export const ERROR_STACK = "stack";
 export const ERROR_STACK_GETTER_ID = `%get Error.prototype.${ERROR_STACK}%`;
 export const ERROR_STACK_SETTER_ID = `%set Error.prototype.${ERROR_STACK}%`;
 /**
+ * (#8927) V8's own data properties of the Error constructor. A realm holds both where the program names one of them, or
+ * (#8547) lists the constructor's keys.
+ */
+export const ERROR_CAPTURE_STACK_TRACE = "captureStackTrace";
+export const ERROR_STACK_TRACE_LIMIT = "stackTraceLimit";
+export const ERROR_CAPTURE_STACK_TRACE_ID = `%Error.${ERROR_CAPTURE_STACK_TRACE}%`;
+/**
  * (#7350 B3e) The builtin tags of the errors the invocation substrate builds as `$Error_struct` where the realm holds
  * no Error family: the one table, which `BUILTIN_TYPE_TAGS` (`src/codegen/builtin-tags.ts`) reads too.
  */

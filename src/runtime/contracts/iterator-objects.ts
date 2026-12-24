@@ -20,7 +20,8 @@ export const ITERATOR_OBJECT_METHODS = ["next"] as const;
 /** A family's prototype name, its @@toStringTag, its brand and the contract that creates one with that prototype. */
 export interface IteratorObjectFamily {
   readonly prototype: string;
-  readonly tag: string;
+  /** Absent where the prototype has none of its own. */
+  readonly tag?: string;
   readonly brand: keyof typeof REALM_BRAND;
   readonly create: string;
 }
@@ -62,7 +63,9 @@ export const ITERATOR_OBJECT_KINDS = Object.keys(ITERATOR_OBJECTS) as readonly I
 
 /**
  * (#8361) The iterators made over others, of the same carrier: an iterator helper object (§27.1.2.1
- * %IteratorHelperPrototype%), whose object slot holds its state (`dynamic-iterator-helper-object.ts`).
+ * %IteratorHelperPrototype%), whose object slot holds its state (`dynamic-iterator-helper-object.ts`), and (#8371)
+ * Iterator.from's wrapper of an iterator that is no %Iterator% (§27.1.3.2.1.1 %WrapForValidIteratorPrototype%), whose
+ * object slot holds the record it wraps.
  */
 export const LAZY_ITERATOR_OBJECTS = {
   helper: {
@@ -70,6 +73,11 @@ export const LAZY_ITERATOR_OBJECTS = {
     tag: "Iterator Helper",
     brand: "iteratorHelper",
     create: "js.object.create-iterator-helper",
+  },
+  wrapper: {
+    prototype: "WrapForValidIteratorPrototype",
+    brand: "iteratorWrapper",
+    create: "js.object.create-iterator-wrapper",
   },
 } as const satisfies Record<string, IteratorObjectFamily>;
 export type LazyIteratorKind = keyof typeof LAZY_ITERATOR_OBJECTS;

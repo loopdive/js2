@@ -157,6 +157,8 @@ jobs:
       # with that cache if it is ever re-enabled.
       - name: Setup Node and pnpm (cached)
         uses: ./.github/actions/setup-node-pnpm
+        with:
+          test262: "true"
 
       - name: Set up the test262 runner
         uses: ./.github/actions/test262-runner-setup
@@ -174,29 +176,7 @@ jobs:
           echo "TEST262_PATH_FILTER_FILE=$RUNNER_TEMP/completed-paths.txt" >> "$GITHUB_ENV"
 
       - name: Run shard
-        run: |
-          mkdir -p vitest-blob
-          set +e
-          export TEST262_CHUNK_INDEX=$(( ${{ matrix.chunk }} - 1 ))
-          node node_modules/vitest/dist/cli.js run tests/test262-chunk-dynamic.test.ts \
-            --reporter=blob \
-            --outputFile=vitest-blob/blob-${{ matrix.target.name }}-${{ matrix.chunk }}.json
-          exit_code=$?
-          set -e
-          if [ "$exit_code" -ne 0 ] && [ "$exit_code" -ne 1 ]; then
-            echo "Vitest exited with unexpected code $exit_code"
-            exit "$exit_code"
-          fi
-          completion_marker=$(find benchmarks/results -maxdepth 1 -name "${TEST262_RESULT_PREFIX}-results-${RUN_TIMESTAMP}.shard-*.complete.json" -print -quit)
-          if [ -z "$completion_marker" ] || [ ! -s "$completion_marker" ]; then
-            echo "::error::Test262 shard did not reach afterAll; refusing partial JSONL evidence"
-            exit 2
-          fi
-          node scripts/validate-test262-completeness.mjs \
-            --input "benchmarks/results/${TEST262_RESULT_PREFIX}-results-${RUN_TIMESTAMP}.jsonl" \
-            --manifest "$completion_marker" \
-            --expected-shards 1
-          echo "vitest_exit_code=$exit_code" >> "$GITHUB_OUTPUT"
+        run: scripts/test262-run-shard.sh ${{ matrix.chunk }} ${{ matrix.target.name }}
 
       - name: Upload shard artifacts
         id: upload_shard

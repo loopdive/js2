@@ -5,19 +5,18 @@ import {
   DATE_COMPONENTS,
   DATE_LEGACY_YEAR_BASE,
   DATE_SET_YEAR,
-  DATE_TEXT_MODES,
   DATE_TO_ISO_STRING,
   type DateComponent,
   type DateComponentGetter,
   type DateComponentSetter,
   type DateFieldMethod,
-  type DateTextMethod,
 } from "../../shared/contracts/date-components.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
 import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { BUILTIN_RUNG_NAMES, REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { BuiltinCall, InPlaceCall } from "./builtin-method-algorithms.js";
+import { dateText, isDateTextMethod } from "./date-texts.js";
 import { branded, receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -303,21 +302,14 @@ function setComponents(
   ];
 }
 
-/** `toISOString` (§21.4.4.36): the text of the time value's fields, or an invalid time's RangeError. */
+/** `toISOString` (§21.4.4.36): the text of the time value, or an invalid time's RangeError. */
 function isoString(b: ObjectStaticBuilders, instr: IrInstr, time: IrValueId, result: IrValueId): IrInstr[] {
   const valid = b.fresh();
-  const text = (r: IrValueId): IrInstr[] => {
-    const parts = DATE_UTC_DEFAULTS.map(() => b.fresh());
-    return [
-      ...parts.flatMap((part, index) => component(b, time, DATE_COMPONENTS[index]!, part)),
-      realmCall("js.object.date-iso-string", parts, r),
-    ];
-  };
+  const text = (r: IrValueId) => [realmCall("js.object.date-iso-string", [time], r)];
   const invalid = (r: IrValueId) => rangeErrorAnswer(b, instr, "Invalid time value", r);
   return [booleanOf("f64.eq", time, time, valid), b.branch(valid, text, invalid, result, CARRIER)];
 }
 
-const isText = (name: DateFieldMethod): name is DateTextMethod => name in DATE_TEXT_MODES;
 const isGetter = (name: DateFieldMethod): name is DateComponentGetter => name in DATE_COMPONENT_GETTERS;
 
 /** (#8154, #8621) A component getter (§21.4.4; local time is UTC) or setter, Annex B's too, or (#8713, #8903) a text. */
@@ -334,7 +326,7 @@ export function dateFieldMethod(
       const [time, value] = [b.fresh(), b.fresh()];
       const read = realmCall("js.object.date-time", [call.receiver], time);
       if (name === DATE_TO_ISO_STRING) return [read, ...isoString(b, call.instr, time, r)];
-      if (isText(name)) return [read, ...b.selectorCall("js.object.date-format", [time], DATE_TEXT_MODES[name], r)];
+      if (isDateTextMethod(name)) return [read, ...dateText(b, call.instr, time, name, r)];
       return [
         read,
         ...(isGetter(name) ? getterValue(b, time, name, value) : setComponents(b, call, time, name, value)),

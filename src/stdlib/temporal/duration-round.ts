@@ -2,7 +2,7 @@
 //
 // #8516 — sums, comparisons, rounding and totals of durations. Without a start a day has 24 hours, and the units above it
 // have no length.
-import { type PropertyBag, valueOr } from "./abstract-ops.js";
+import { valueOr } from "./abstract-ops.js";
 import { calendarDateAdd } from "./calendar-date.js";
 import { temporalDurationFromInternal } from "./duration-balance.js";
 import {
@@ -18,10 +18,11 @@ import {
   differencePlainDateTimeWithRounding,
   differencePlainDateTimeWithTotal,
 } from "./duration-relative.js";
-import { rangeError } from "./intrinsics.js";
+import { type PropertyBag } from "../shared/get-option.js";
+import { rangeError } from "../shared/intrinsics.js";
 import { isoDateToEpochDays } from "./iso-calendar.js";
 import { addDurationToISODateTime } from "./iso-date-time.js";
-import { abs } from "./mathematical.js";
+import { abs } from "../shared/mathematical.js";
 import {
   type RoundSettings,
   getOptionsUnlessUnit,

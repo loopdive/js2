@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8400, #8572) The scan of a body that rewrites a string code unit by code unit into a fresh flat native string:
- * Annex B's `escape` / `unescape` (`escape-bodies.ts`), the URI functions (`uri-bodies.ts`), (#8903) `RegExp.escape`
- * (`regexp-escape-body.ts`) and `toWellFormed` (`string-well-formed-body.ts`). Param 0 is the string as `externref`,
- * already ToString-converted by the caller.
+ * Annex B's `escape` / `unescape` (`escape-bodies.ts`), the URI functions (`uri-bodies.ts`) and (#8903)
+ * `toWellFormed` (`string-well-formed-body.ts`). Param 0 is the string as `externref`, already ToString-converted by
+ * the caller.
  */
 import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";

@@ -3,7 +3,8 @@
  * (#8547) The own members of the built-ins that the realm catalog's rows leave out, by owner. A key of a catalog row
  * counts in every program: a read of that name may then reach a built-in (`isRealmCatalogKey`). These count only where
  * a program lists a built-in's own keys and so holds its complete row (`completeRow`). No function here has an
- * algorithm: its call aborts, "call through a value of a built-in the realm cannot call".
+ * algorithm but (#8927) Error.captureStackTrace, where the program names it: its call aborts, "call through a value of a
+ * built-in the realm cannot call".
  */
 import type { RealmMethod } from "../../shared/contracts/realm-method.js";
 import {
@@ -21,6 +22,7 @@ import {
   iteratorPrototypeId,
   lazyIteratorPrototypeId,
 } from "./iterator-objects.js";
+import { ERROR_CAPTURE_STACK_TRACE, ERROR_STACK_TRACE_LIMIT } from "./realm-error-family.js";
 import type { WellKnownSymbolName } from "./well-known-symbols.js";
 
 interface UnlistedMembers {
@@ -39,11 +41,11 @@ const method =
     };
   };
 const symbolMethod =
-  (owner: string) =>
+  (owner: string, writable = true) =>
   (symbol: WellKnownSymbolName, length: number, requires: readonly string[]): UnlistedMembers => {
     const id = `%${owner}[@@${symbol}]%`;
     return {
-      properties: [symbolKeyed(reference("", id), `Symbol.${symbol}`)],
+      properties: [symbolKeyed(reference("", id, writable), `Symbol.${symbol}`)],
       rows: [heldAlone(callable(id, `[Symbol.${symbol}]`, length, `${owner} [ @@${symbol} ]`, requires))],
     };
   };
@@ -57,12 +59,13 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%AsyncIteratorPrototype%": [symbolMethod("AsyncIteratorPrototype")("asyncDispose", 0, ["GetMethod", "Call"])],
   // V8's additions, not the specification's: Node's and Deno's primordials copy them, and a missing key would be silent.
   "%Error%": [
-    method("Error")(["captureStackTrace", 2, ["RequireObject"]]),
-    { properties: [data("stackTraceLimit", { kind: "number", value: 10 }, true, true, true)], rows: [] },
+    method("Error")([ERROR_CAPTURE_STACK_TRACE, 2, ["RequireObject"]]),
+    { properties: [data(ERROR_STACK_TRACE_LIMIT, { kind: "number", value: 10 }, true, true, true)], rows: [] },
   ],
   "%IteratorPrototype%": [symbolMethod("IteratorPrototype")("dispose", 0, ["GetMethod", "Call"])],
   "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
   "%Number%": [globalFunction("parseFloat", 1), globalFunction("parseInt", 2)],
+  "%Symbol.prototype%": [symbolMethod("Symbol.prototype", false)("toPrimitive", 1, ["ThisSymbolValue"])],
 };
 
 /** The properties the catalog row `owner` leaves out. */
@@ -76,7 +79,8 @@ export const UNLISTED_MEMBER_ROWS: readonly NativeRealmIntrinsic[] = Object.valu
 /** The constructors whose rows, with their prototypes', list every own key once the members above are added. */
 const COMPLETE_CONSTRUCTORS = [
   ...["Array", "ArrayBuffer", "BigInt", "Boolean", "DataView", "Date", "Function", "Map", "Number", "Object"],
-  ...["Promise", "RegExp", "Set", "String", "Symbol", "WeakMap", "WeakSet", "TypedArray"],
+  ...["Promise", "RegExp", "Set", "String", "Symbol", "TypedArray"],
+  ...["WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry"],
   ...["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array"],
   ...["Float32Array", "Float64Array"],
 ];
@@ -84,7 +88,7 @@ const COMPLETE_CONSTRUCTORS = [
 export const COMPLETE_ROW_IDS: ReadonlySet<string> = new Set([
   ...COMPLETE_CONSTRUCTORS.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
   // Proxy has no `prototype`.
-  ...["%Math%", "%JSON%", "%Reflect%", "%Proxy%", "%Error%"],
+  ...["%Math%", "%JSON%", "%Reflect%", "%Atomics%", "%Proxy%", "%Error%"],
   ...["%IteratorPrototype%", "%GeneratorPrototype%", "%GeneratorFunction.prototype%"],
   ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
   ...LAZY_ITERATOR_KINDS.map(lazyIteratorPrototypeId),

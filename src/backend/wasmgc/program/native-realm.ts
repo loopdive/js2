@@ -92,7 +92,7 @@ import {
   type NativeStringValueReservationInput,
   type NativeStringValueReservations,
 } from "./native-string-values.js";
-import { readNativeRealmLiteralInput } from "./native-realm-literals.js";
+import { buildsMatchIndices, readNativeRealmLiteralInput } from "./native-realm-literals.js";
 import {
   familyObjects,
   familyProperties,
@@ -667,11 +667,9 @@ function reserveKernelRegExp(
 ) {
   const { key, intrinsics } = pack.requirements.description,
     regexpLiterals = pack.strings.regexp?.literals;
-  const buildsIndices = features.includes("js.object.regexp-exec-indices");
   const regexpUses = {
     test: features.includes("js.object.regexp-match"),
-    exec: features.includes("js.object.regexp-exec") || buildsIndices,
-    indices: buildsIndices,
+    exec: features.includes("js.object.regexp-exec"),
     split: features.includes("js.object.regexp-split"),
     replace: features.includes("js.object.regexp-replace"),
     global: features.includes("js.object.regexp-global"),
@@ -683,7 +681,6 @@ function reserveKernelRegExp(
           words: pack.strings.regexp.words,
           carrier: pack.strings.regexp.literals.carrier,
           flatten,
-          refusesIndices: !buildsIndices && (regexpUses.exec || regexpUses.replace),
         })
       : undefined;
   const regexp = regexpLiterals
@@ -756,7 +753,9 @@ function reserveKernelFamilies(
     : undefined;
   const iterators = holdsIterators ? reserveNativeRealmIterators(tx, key + ":iterators", layouts.object) : undefined;
   const proxies = holdsProxies ? reserveNativeRealmProxies(tx, key + ":proxies", layouts) : undefined;
-  const promises = holdsPromises ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object) : undefined;
+  const promises = holdsPromises
+    ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object, features)
+    : undefined;
   const disposables = holdsDisposables
     ? reserveNativeRealmDisposables(tx, key + ":disposables", layouts.object)
     : undefined;
@@ -1088,7 +1087,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(indexKeys?.globals ?? []),
     ...(k.arrays ? [k.arrays.dense.checkedKeys] : []),
     ...(k.regexpMatch?.globals ?? []),
-    ...(k.promises ? [k.promises.queue] : []),
+    ...(k.promises?.globals ?? []),
     ...(k.collections?.globals ?? []),
   ];
   requireNativeBooleanReservations(
@@ -1137,7 +1136,7 @@ function fillRealmRegExp(
   const throwSyntax = () => realmThrow("SyntaxError", "Invalid regular expression");
   k.regexpCompiler?.fill({ exceptionTag: kernel.exceptionTag, throwSyntax });
   regexp.fill({
-    construction: { throwSyntax, undefinedValue: () => builtinUndefined(kernel) },
+    construction: { throwSyntax },
     prototype: prototype.global,
     initialize: k.kernel.functions.initialize,
     lastIndexKey: [...nativeStringLiteralInstrs(tx, pack.strings.strings, "lastIndex"), { op: "value.from_object" }],
@@ -1148,6 +1147,7 @@ function fillRealmRegExp(
     kernel,
     ...(k.arrays ? { arrays: k.arrays } : {}),
     stepCapThrow: realmThrow("RangeError", "RegExp exceeded the native step budget"),
+    indices: buildsMatchIndices(pack.requirements),
   });
 }
 export function fillNativeRealmResources(
@@ -1329,6 +1329,7 @@ export function requireCompletedNativeRuntimeSlots(
   const set = sourceObjects.find((row) => row.feature === "js.object.set");
   const fieldRead = sourceObjects.find((row) => row.feature === "js.object.try-element-field-read");
   const copy = sourceObjects.find((row) => row.feature === "js.object.try-copy-own-data");
+  const copyFour = sourceObjects.find((row) => row.feature === "js.object.try-copy-four-own-data");
   const replace = sourceObjects.find((row) => row.feature === "js.object.try-replace-data-pair");
   const constructible = sourceObjects.find((row) => row.feature === "js.object.is-constructor");
   const closureLayout = sourceObjects.find((row) => row.feature === "js.object.has-source-closure-layout");
@@ -1358,8 +1359,15 @@ export function requireCompletedNativeRuntimeSlots(
           fresh: tx.physicalIndex(fresh.token),
           initFunctions,
           construction,
+          closure: k &&
+            sourceTypes?.closures && {
+              root: sourceTypes.closures.root.typeIndex,
+              match: tx.physicalIndex(k.kernel.functions.match),
+              source: sourceClosureOrdinal(k.kernel),
+            },
           prototypeKey: tx.physicalIndex(prototypeKey.global),
           copy: copy && tx.physicalIndex(copy.token),
+          copyFour: copyFour && tx.physicalIndex(copyFour.token),
           replace: replace && tx.physicalIndex(replace.token),
           fieldRead: fieldRead && tx.physicalIndex(fieldRead.token),
           set: tx.physicalIndex(set.token),
