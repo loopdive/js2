@@ -58,3 +58,5 @@ their bytes.
   constructors.
 - An independent review compared about 140 programs with Node (inheritance, call through a value, `call`/`apply`/`bind`,
   patterns, private and static members, frozen and redefined `arguments`): no wrong answer.
+- The row of `tests/issue-7844-prepared-new-target.test.ts` that asserted the refusal of `m() { return arguments; }` is gone;
+  the refusal that is left (the arrow function) has its row in the new test.
