@@ -54,3 +54,6 @@ checker infers a type for it, and `this` in a method, which counted as typed.
 2026-12-24, on 91187224: of 179 different programs of earlier issues and reviews, compiled as JavaScript for standalone
 by main and by this change, 173 give the same bytes or the same refusal, 5 compile only with the change, and 1 is still
 refused but with one reason less. The speed of what compiled before is therefore unchanged.
+
+89 older test files of the Prepared path (issues 7354, 7500, 7687, 8049, 8135, 8369, 8378, 8532, 8856, 8941): 2,424 tests
+pass, the same 22 fail as on main.
