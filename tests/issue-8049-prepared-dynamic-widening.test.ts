@@ -46,7 +46,9 @@ describe("#8049 a typed local, result or consumer that receives the dynamic valu
     // A data-only object literal's member is read typed (`preparedOrdinaryPropertyRead`), so `picked` stays f64. (#8668)
     // `p` has no slot left: its number region holds it (`number-regions.ts`).
     const locals = ["f.d", "g.n", "h.picked"];
-    expect(await slotTypes(source, ["f.p", ...locals], script())).toEqual(locals.map((local) => `${local}:f64`));
+    // Else the top-level code runs while compiling, and the module has no functions left (#9059).
+    const options = { ...script(), deferTopLevelInit: true };
+    expect(await slotTypes(source, ["f.p", ...locals], options)).toEqual(locals.map((local) => `${local}:f64`));
     await agreesWithNode(source, true, script());
   }, 120_000);
 

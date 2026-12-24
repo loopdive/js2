@@ -85,6 +85,9 @@ return the same values, and the ones that throw while starting still do.
 
 What is left of Acorn's start in Node are the constant globals: strings, 5 ms.
 
+Six test files looked in the module for code or strings of top-level code that is gone now. They compile with
+`deferTopLevelInit`, which keeps it.
+
 ## Review
 
 A review with fresh context ran about 50 programs against Node and found no wrong result and no invalid module. Fixed
