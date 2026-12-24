@@ -296,32 +296,17 @@ copyFileIfExists(PUBLIC_REPORT, join(PAGES_DIST, "benchmarks", "results", "repor
 copyFileIfExists(PUBLIC_REPORT_SHORT, join(PAGES_DIST, "benchmarks", "report.html"));
 
 // npm package compatibility page (scripts/generate-npm-compat-report.mjs) —
-// same overwrite-Vite pattern as report.html above, since it also uses a
-// <npm-compat-chart> web component Vite doesn't process. The data JSON
+// same overwrite-Vite pattern as report.html above, since it also uses web
+// components Vite doesn't process. The data JSON
 // prefers the canonical benchmarks/results/ copy, falling back to the
 // website/public/ mirror, matching history.json/latest.json below.
 copyFileIfExists(join(WEBSITE, "public", "npm-compat.html"), join(PAGES_DIST, "npm-compat.html"));
-const npmCompatSource = resolvePreferredFileOrNull(
-  join(BENCHMARKS_RESULTS_DIR, "npm-compat.json"),
-  join(PUBLIC_BENCH, "npm-compat.json"),
-);
-if (npmCompatSource) {
-  copyFile(npmCompatSource, join(PAGES_DIST, "benchmarks", "results", "npm-compat.json"));
-}
-// Sibling perf rows consumed by the shared <perf-benchmark-chart> on that page.
-const npmCompatPerfSource = resolvePreferredFileOrNull(
-  join(BENCHMARKS_RESULTS_DIR, "npm-compat-perf.json"),
-  join(PUBLIC_BENCH, "npm-compat-perf.json"),
-);
-if (npmCompatPerfSource) {
-  copyFile(npmCompatPerfSource, join(PAGES_DIST, "benchmarks", "results", "npm-compat-perf.json"));
-}
-const npmCompatHistorySource = resolvePreferredFileOrNull(
-  join(BENCHMARKS_RESULTS_DIR, "npm-compat-history.json"),
-  join(PUBLIC_BENCH, "npm-compat-history.json"),
-);
-if (npmCompatHistorySource) {
-  copyFile(npmCompatHistorySource, join(PAGES_DIST, "benchmarks", "results", "npm-compat-history.json"));
+for (const name of ["npm-compat", "npm-compat-perf", "npm-compat-history", "npm-sample-calls"]) {
+  const source = resolvePreferredFileOrNull(
+    join(BENCHMARKS_RESULTS_DIR, `${name}.json`),
+    join(PUBLIC_BENCH, `${name}.json`),
+  );
+  if (source) copyFile(source, join(PAGES_DIST, "benchmarks", "results", `${name}.json`));
 }
 
 // Add the static dashboard route and pre-generated dashboard data when the
@@ -613,6 +598,7 @@ for (const file of [
   "trend-chart.js",
   "perf-benchmark-chart.js",
   "npm-compat-chart.js",
+  "npm-sample-calls.js",
 ]) {
   copyFileIfExists(join(COMPONENTS_DIR, file), join(PAGES_DIST, "components", file));
 }

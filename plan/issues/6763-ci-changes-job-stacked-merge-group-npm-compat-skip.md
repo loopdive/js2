@@ -1,10 +1,11 @@
 ---
 id: 6763
 title: "CI: ci.yml `changes` classifies only the top PR of a stacked merge group, so an npm-compat refresh on top skips equivalence-gate for the stack"
-status: ready
+status: done
 sprint: Backlog
 created: 2026-09-29
-updated: 2026-09-29
+updated: 2026-12-23
+completed: 2026-12-23
 priority: high
 horizon: s
 feasibility: easy
@@ -64,3 +65,32 @@ unresolvable tip must fail safe (`code=true`).
 - `.github/workflows/*.yml` has no other `merge_group` path classifier that
   diffs against `HEAD^` or `merge_group.base_sha` alone (grep and list the
   result in this file).
+
+## Observed (2026-12-23)
+
+PR 8783 landed although its own queue run had failed on a root test: PR 8747, an npm-compat refresh, stood behind it,
+its run skipped every gate and was green after about 20 seconds, and it carried 8783 onto main
+([run](https://github.com/loopdive/js2/actions/runs/51426795673)). The red test then parked PR 8599.
+
+The `quality-lane` matrix has the same classifier step as `changes`, so its lanes skipped too.
+
+## Implementation Plan
+
+- `scripts/check-npm-compat-promotion.mjs` takes `--queue-base-ref`. With it, the classifier fetches that branch's tip
+  and diffs against it instead of `HEAD^`. A failed fetch or diff selects the full gates, as a failed diff did before.
+- Both classifier steps of `ci.yml` pass `merge_group.base_ref`. It is empty outside the queue, where `HEAD^` stays the
+  base.
+- The logic lives in the script, not in the workflow, so both steps share it and a test can run it on real repositories.
+
+## Result
+
+`tests/issue-4130-npm-compat-promotion-fast-path.test.ts` builds small queues with real git: a refresh on a source
+change runs the full gates, a refresh directly on main keeps the fast path, and a tip that cannot be fetched is an error.
+
+Other uses of `HEAD^` or `merge_group.base_sha` in `.github/workflows/`:
+
+- `test262-sharded.yml` classifies the union with the main tip since #6762.
+- `issue-tests-select` picks changed issue tests from the entry's own diff. It narrows a list, it does not skip a gate:
+  the required `root-tests` lanes select against main and cover the whole stack.
+- The rest give a gate that runs its base revision (compiler boundaries, budgets, regression comparison) or run after
+  the merge.

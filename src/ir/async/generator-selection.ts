@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { hasAsyncModifier } from "./promise-delay.js";
 import { ts } from "../../ts-api.js";
+import { isAwaitUsingDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import type { FrameKind } from "./generator-closures.js";
@@ -102,11 +103,19 @@ export const isAsyncFunction = (node: ts.Node): node is AsyncFunction =>
 export const frameKindOf = (node: ts.Node): FrameKind =>
   isAsyncFunction(node) ? "async-function" : hasAsyncModifier(node) ? "async-generator" : "generator";
 
-/**
- * (#8333) Whether an async function's parameter binding can throw (a default's initializer, a pattern's read). Its
- * entry binds before its coroutine starts, so the throw would leave the call where §27.7.5.1 rejects the promise: such
- * a function is refused by name until its binding runs in the coroutine.
- */
+/** (#8333) Whether an async function's parameter binding can throw (a default's initializer, a pattern's read). */
 export const asyncEntryCanThrow = (node: ts.Node): boolean =>
   isAsyncFunction(node) &&
   node.parameters.some((parameter) => parameter.initializer !== undefined || !ts.isIdentifier(parameter.name));
+
+/**
+ * (#8722) Whether `node` suspends the code that evaluates it: at an `await`, a `for await`, or the end of an
+ * `await using`'s scope. Of a function that code evaluates only a computed name.
+ */
+export const suspendsAtAwait = (node: ts.Node): boolean =>
+  ts.isAwaitExpression(node) ||
+  (ts.isForOfStatement(node) && node.awaitModifier !== undefined) ||
+  (ts.isVariableDeclarationList(node) && isAwaitUsingDeclarationList(node)) ||
+  (ts.isFunctionLike(node)
+    ? node.name !== undefined && ts.isComputedPropertyName(node.name) && suspendsAtAwait(node.name)
+    : ts.forEachChild(node, (child) => suspendsAtAwait(child) || undefined) === true);

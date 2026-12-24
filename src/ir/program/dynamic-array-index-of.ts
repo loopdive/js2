@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { indexKey, wherePositive, type ElementsOf } from "./dynamic-array-like.js";
+import { wherePositive, type ElementsOf } from "./dynamic-array-like.js";
+import { getIndex, hasIndex } from "./dynamic-index-operations.js";
 import { ascending, descending, DOWN, indexSearch, UP, type Bounds, type Direction } from "./dynamic-index-loop.js";
 import { nonNegative, relativeIndex, truncatedNumber } from "./dynamic-number-steps.js";
-import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { passedArgument, realmCall } from "./dynamic-realm-calls.js";
 import { boxedBoolean } from "./dynamic-value-chains.js";
@@ -15,12 +15,12 @@ type Range = (b: ObjectStaticBuilders, call: BuiltinCall, length: IrValueId) => 
 
 /** How a search compares an element with the search element, and what it answers. */
 interface Match {
-  /** Whether the element of `object` at `key` matches `element`, into the Boolean `found`. */
+  /** Whether the element of `object` at `index` matches `element`, into the Boolean `found`. */
   readonly matches: (
     b: ObjectStaticBuilders,
     instr: IrInstr,
     object: IrValueId,
-    key: IrValueId,
+    index: IrValueId,
     element: IrValueId,
     found: IrValueId,
   ) => IrInstr[];
@@ -38,18 +38,15 @@ interface Match {
 
 /** indexOf's and lastIndexOf's: a present element strictly equal to the search element; its index, else -1. */
 const STRICT_INDEX: Match = {
-  matches: (b, instr, object, key, element, found) => {
+  matches: (b, instr, object, index, element, found) => {
     const present = b.fresh();
     return [
-      objectOperation(b, "has", [object, key], present),
+      ...hasIndex(b, object, index, present),
       b.branch(
         present,
         (s) => {
           const value = b.fresh();
-          return [
-            objectOperation(b, "get", [object, key, object], value),
-            b.intrinsic(instr, "js.value.strict_eq", [value, element], s),
-          ];
+          return [...getIndex(b, object, index, value), b.intrinsic(instr, "js.value.strict_eq", [value, element], s)];
         },
         (s) => [booleanConst(false, s)],
         found,
@@ -78,10 +75,10 @@ const STRICT_INDEX: Match = {
  * one pair `===` holds and it does not (+0, -0) is `===`'s. The answer is whether one is.
  */
 const SAME_VALUE_ZERO: Match = {
-  matches: (b, instr, object, key, element, found) => {
+  matches: (b, instr, object, index, element, found) => {
     const [value, equal, same] = Array.from({ length: 3 }, b.fresh);
     return [
-      objectOperation(b, "get", [object, key, object], value),
+      ...getIndex(b, object, index, value),
       b.intrinsic(instr, "js.value.strict_eq", [value, element], equal),
       realmCall("js.object.same-value", [value, element], same),
       booleanOf("i32.or", equal, same, found),
@@ -110,10 +107,8 @@ const elementSearch =
         const [length, stopped, hit] = Array.from({ length: 3 }, b.fresh);
         const range = rangeOf(b, call, length);
         const element = search ?? b.fresh();
-        const matches = (index: IrValueId, found: IrValueId): IrInstr[] => {
-          const key = b.fresh();
-          return [...indexKey(b, index, key), ...match.matches(b, instr, object, key, element, found)];
-        };
+        const matches = (index: IrValueId, found: IrValueId): IrInstr[] =>
+          match.matches(b, instr, object, index, element, found);
         return [
           ...elements.length(object, length),
           ...wherePositive(

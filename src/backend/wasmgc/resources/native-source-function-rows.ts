@@ -2,7 +2,10 @@
 import type { NativeSourceObjectDependencies, NativeSourceObjectRow } from "./native-source-objects.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
-import { sourceTextBody } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
+import {
+  buildLinkConstructorHeritageDefinition,
+  sourceTextBody,
+} from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import { nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
 
 const EXTERNREF = { kind: "externref" } as const;
@@ -36,6 +39,17 @@ export function sourceFunctionRows(
     "js.object.source-text": {
       signature: { params: [EXTERNREF], results: [EXTERNREF] },
       body: (d, tx) => sourceTextBody(nativeBuiltinFunctionOperands(tx, d.kernel), sourceBag(d, tx), false),
+    },
+    "js.object.link-constructor-heritage": {
+      signature: { params: [EXTERNREF, EXTERNREF], results: [] },
+      body: ({ kernel, sourceBag: texts }, tx) => {
+        const operands = nativeBuiltinFunctionOperands(tx, kernel);
+        return buildLinkConstructorHeritageDefinition(
+          operands,
+          operands.derivedConstructorBag ?? fail("missing derived constructor bag"),
+          texts && tx.physicalIndex(texts),
+        );
+      },
     },
     "js.object.init-ascii-method": {
       signature: { params: [EXTERNREF, EXTERNREF, F64, I32, I32, EXTERNREF], results: [] },

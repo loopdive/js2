@@ -12,6 +12,7 @@ import {
   IR_DYN_ASYNC_ITERATOR_ANSWER,
   IR_DYN_ASYNC_ITERATOR_CALL,
   IR_DYN_ASYNC_ITERATOR_OPEN,
+  IR_DYN_ITERATION_ARRAY_LIKE,
   IR_DYN_ITERATOR_LACKS_METHOD,
   IR_DYN_SYNC_ITERATOR_CALL,
 } from "../../shared/contracts/dynamic-async-iteration-helper.js";
@@ -34,7 +35,11 @@ const I32 = irVal({ kind: "i32" });
 type MethodCall = Pick<DelegatedCall, "mode"> & Partial<DelegatedCall>;
 
 /** The steps of one async iteration, whose answer the frame keeps in slots over its awaits. */
-interface AsyncIteration {
+export interface AsyncIteration {
+  /** The opened value; of an array-like, its object. */
+  readonly opened: IrValueId;
+  /** Whether the opened value has no iterator (`IR_DYN_ASYNC_ITERATOR_OR_ARRAY_LIKE`): then no step may run. */
+  readonly isArrayLike: () => IrValueId;
   /** Call the method and await its answer, which sets `done` and, unless that is the end, `value`. */
   readonly step: (call: MethodCall, readsLastValue: boolean) => void;
   /** AsyncIteratorClose (§7.4.15) of a normal completion. */
@@ -127,14 +132,21 @@ function fromSyncStep(parts: IterationParts, call: MethodCall): void {
   awaitResultObject();
 }
 
-/** GetIterator(`iterable`, async) (§7.4.4), and the steps of its iteration. */
-function openAsyncIteration(builder: IrFunctionBuilder, iterable: IrValueId, emitAwait: EmitAwait): AsyncIteration {
-  const record = builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_ITERATOR_OPEN), [iterable], irDynamic())!;
+/** GetIterator(`iterable`, async) (§7.4.4) by the helper `open`, and the steps of its iteration. */
+export function openAsyncIteration(
+  builder: IrFunctionBuilder,
+  iterable: IrValueId,
+  emitAwait: EmitAwait,
+  open: string = IR_DYN_ASYNC_ITERATOR_OPEN,
+): AsyncIteration {
+  const record = builder.emitCall(irRuntimeFuncRef(open), [iterable], irDynamic())!;
   const parts = iterationParts(builder, record, emitAwait);
   const byKind = (ofAsync: () => void, ofSync: () => void): void =>
     parts.either(parts.is(IR_DYN_ASYNC_ITERATION), ofAsync, ofSync);
   const closing: MethodCall = { mode: () => modeOf(builder, "return") };
   return {
+    opened: record,
+    isArrayLike: () => parts.is(IR_DYN_ITERATION_ARRAY_LIKE),
     step: (call, readsLastValue) =>
       byKind(
         () => asyncStep(parts, call, readsLastValue),
@@ -150,18 +162,26 @@ function openAsyncIteration(builder: IrFunctionBuilder, iterable: IrValueId, emi
   };
 }
 
-/**
- * Run `steps` over the async iteration of the dynamic `iterable` (§14.7.5.6-7): a throw out of a step of the source
- * closes the iterator and wins over what the close throws, any other exit closes it too. The protocol's own throws, and
- * the end, leave nothing to close.
- */
+/** Run `steps` over the async iteration of the dynamic `iterable` ({@link runAsyncIteration}). */
 export function iterateAsync(
   builder: IrFunctionBuilder,
   iterable: IrValueId,
   emitAwait: EmitAwait,
   steps: (iteration: DynamicIteration) => void,
 ): void {
-  const iteration = openAsyncIteration(builder, iterable, emitAwait);
+  runAsyncIteration(builder, openAsyncIteration(builder, iterable, emitAwait), steps);
+}
+
+/**
+ * Run `steps` over the opened `iteration` (§14.7.5.6-7): a throw out of a step of the source closes the iterator and wins
+ * over what the close throws, any other exit closes it too. What runs before the first step, the protocol's own throws,
+ * and the end leave nothing to close.
+ */
+export function runAsyncIteration(
+  builder: IrFunctionBuilder,
+  iteration: AsyncIteration,
+  steps: (iteration: DynamicIteration) => void,
+): void {
   const slot = (name: string): number => builder.declareSlot(name, { kind: "i32" });
   const openSlot = slot("__async_iteration_open");
   const threwSlot = slot("__async_iteration_threw");

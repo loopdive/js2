@@ -552,8 +552,12 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
   });
 
   it.each([
-    `Object.values = ${F}; var out = String(Object.values({}));`,
     `Math.abs = ${F}; var out = String(Math.abs(-1));`,
+    `Object.defineProperty = ${F}; var out = String(Object.defineProperty({}, "a", {}));`,
+    `Object.keys = ${F}; var out = String(Object.keys({}));`,
+    `(Object).keys = ${F}; var out = String(Object.keys({}));`,
+    `Object["keys"] = ${F}; var out = String(Object.keys({}));`,
+    `Object.values = ${F}; var out = String(Object.values({}));`,
   ])(
     "observes a changed static in %s",
     (source) => agreesWithNode(source + CALLS, true, runnerOptions(), freshRealmOut),
