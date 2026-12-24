@@ -15887,6 +15887,7 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   if (
     ts.isElementAccessExpression(other) &&
     !(functionObjects.onPreparedDynamicLane(cx.resolver) && cx.builder.isLastDynamicMemberRead(v)) &&
+    cx.builder.numberContent(v) === undefined &&
     argumentElement.plannedArgumentRead(other, cx.argumentsFrame) === undefined &&
     !isProvenInBoundsIr(other, cx) &&
     !isScriptVarVec(other.expression, cx) &&
@@ -15956,6 +15957,7 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   // include undefined/void/any/unknown demote to legacy, which tracks
   // undefined-ness through its own lowering.
   const staticTypeMayBeUndefined = (): boolean => {
+    if (cx.resolver?.sealedSites?.primitiveOf(other)) return false; // (#9117) the facts of the whole program prove it
     if (!cx.checker) return true; // no checker — cannot prove; demote
     const tsType = cx.checker.getTypeAtLocation(other);
     const UNDEF_LIKE = ts.TypeFlags.Undefined | ts.TypeFlags.Void | ts.TypeFlags.Any | ts.TypeFlags.Unknown;

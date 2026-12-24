@@ -637,7 +637,7 @@ export function lowerDynamicMemberCall(
     argument: (argument) => functionObjectDynamicValue(cx.lowerExpression(argument), argument, cx),
   });
   if (direct !== undefined) return direct;
-  const receiver = createsFunctionObjects(cx) ? lowerObject() : lowerReceiver();
+  const receiver = cx.builder.made(createsFunctionObjects(cx) ? lowerObject() : lowerReceiver());
   const callee = dynamicMemberRead(access, receiver, cx);
   if (!createsFunctionObjects(cx))
     return applyDynamicCallee(callee, receiver, expr.arguments, notCallable("Value is not callable"), cx);

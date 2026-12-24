@@ -109,6 +109,11 @@ export class Outside {
     this.flow.thrown.add(open("error from outside the file", this.source));
   }
 
+  /** What the file does to an object that it does not know, as the global one can be, shows in this one. */
+  get anyObject(): Known {
+    return only(this.#anyHandedOut);
+  }
+
   /** The objects that a store into one of the values can change. */
   changed(values: Known): AbstractObject[] {
     return values.open ? [...objectsOf(values), this.#anyHandedOut] : objectsOf(values);

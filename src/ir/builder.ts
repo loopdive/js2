@@ -642,7 +642,8 @@ export class IrFunctionBuilder {
     return value;
   }
 
-  private made = (value: IrValueId): IrValueId => this.deferred.get(value)?.() ?? value;
+  /** `value`, made here where it is a deferred one: what a call and the read of its method share has to be one value. */
+  made = (value: IrValueId): IrValueId => this.deferred.get(value)?.() ?? value;
 
   /** An arm's value is made in the arm. */
   private madeInArm(body: readonly IrInstr[], value: IrValueId): [readonly IrInstr[], IrValueId] {

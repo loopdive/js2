@@ -73,8 +73,6 @@ export class ProgramFlow implements Machine {
   readonly thrown = new Cell(this.growth);
   readonly conversions = new Conversions(this);
   readonly #cells = new Map<object, Map<string, Cell>>();
-  /** The keys that are stored in an object that the file does not know. */
-  readonly #storedAnywhere = new Set<Key>();
   readonly #objects = new Map<object | string, Map<string, AbstractObject>>();
 
   constructor(
@@ -133,9 +131,6 @@ export class ProgramFlow implements Machine {
   *objects(): Iterable<AbstractObject> {
     for (const roles of this.#objects.values()) yield* roles.values();
   }
-
-  /** Whether a store into an object that the file does not know, as the global one can be, can create `name`. */
-  mayBeStoredAnywhere = (name: string): boolean => this.#storedAnywhere.has(name) || this.#storedAnywhere.has(ANY);
 
   // ── Properties ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -198,10 +193,7 @@ export class ProgramFlow implements Machine {
   }
 
   store(into: Known, key: Key, value: Known): void {
-    if (into.open) {
-      this.outside.handOut(value);
-      this.#storedAnywhere.add(key);
-    }
+    if (into.open) this.outside.handOut(value);
     if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value, key);
     if (NUMBERS.has(key)) this.conversions.add(value);
     for (const object of this.outside.changed(into)) {
