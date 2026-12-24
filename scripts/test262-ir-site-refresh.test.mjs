@@ -1,4 +1,4 @@
-// #8155, #8636: the six-hourly refresh of the site's IR standalone figures.
+// #8155, #8636, #9060: the two-hourly refresh of the site's IR standalone figures.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { dirname, join } from "node:path";
@@ -110,6 +110,26 @@ test("refresh reads the producer job of completed runs and deploys after a succe
   // A fork's run never counts.
   const fork = fakeGh({ runs: [{ ...runs[0], head_repository: { full_name: "someone/js2" } }], jobs });
   assert.equal(refresh({ repository: "loopdive/js2", gh: fork.gh, log: () => {} }).action, "measure");
+});
+
+test("refresh reads no jobs of runs older than the newest measured one (#9060)", () => {
+  const runs = [1, 2, 3].map((id) => ({
+    ...run({ id, created_at: `2026-12-22T0${id}:00:00Z` }),
+    head_repository: repo,
+  }));
+  const jobs = {
+    3: [{ name: PRODUCER_JOB, conclusion: "failure" }],
+    2: [{ name: PRODUCER_JOB, conclusion: "success" }],
+  };
+  const { gh } = fakeGh({ runs, jobs });
+  const read = new Set();
+  const counting = (args) => {
+    const id = args[1]?.match(/runs\/(\d+)\/jobs/)?.[1];
+    if (id) read.add(id);
+    return gh(args);
+  };
+  refresh({ repository: "loopdive/js2", gh: counting, log: () => {} });
+  assert.deepEqual([...read], ["3", "2"]);
 });
 
 test("the producer job name and the dispatch input exist in the measurement workflow", () => {

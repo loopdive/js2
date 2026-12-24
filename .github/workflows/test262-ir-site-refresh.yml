@@ -1,17 +1,18 @@
 name: Test262 IR site refresh
 
-# (#8155, #8636) Keep the site's IR standalone test262 figures (headline, editions, ES5 and ES2015)
-# at most about six hours behind main. Each run takes one cheap step
+# (#8155, #8636, #9060) Keep the site's IR standalone test262 figures (headline, editions, ES5 and ES2015)
+# at most about four hours behind main. Each run takes one cheap step
 # (scripts/test262-ir-site-refresh.mjs): wait for an in-flight measurement, redeploy Pages after
-# one, or, six hours after the last one started, dispatch an IR-only full measurement of main
+# one, or, two hours after the last one started, dispatch an IR-only full measurement of main
 # (Test262 Sharded, compiler_path_measurement, 20 shards at a time, never promotes a baseline).
 on:
-  # A finished full measurement is the moment to deploy it.
+  # A finished full measurement is the moment to deploy it. Every merge to main runs this workflow
+  # too, which makes it the clock for the next measurement (#9060).
   workflow_run:
     workflows: ["Test262 Sharded"]
     types: [completed]
     branches: [main]
-  # Dispatches the due measurement, and deploys when a completion event was not delivered.
+  # For a completion event that was not delivered. GitHub starts it only every 4 to 7 hours.
   schedule:
     - cron: "*/20 * * * *"
   workflow_dispatch:
@@ -31,9 +32,7 @@ concurrency:
 
 jobs:
   refresh:
-    if: >-
-      github.repository == 'loopdive/js2' &&
-      (github.event_name != 'workflow_run' || contains(fromJSON('["workflow_dispatch","schedule"]'), github.event.workflow_run.event))
+    if: github.repository == 'loopdive/js2'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

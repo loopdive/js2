@@ -1,8 +1,8 @@
-// Keeps the site's IR standalone test262 figures at most about six hours behind main (#8155, #8636).
+// Keeps the site's IR standalone test262 figures at most about four hours behind main (#8155, #8636, #9060).
 //
 // The site publishes the newest FULL-corpus IR measurement (scripts/test262-ir-site-measurements.mjs).
-// test262-ir-site-refresh.yml runs this after every full Test262 Sharded run on main and every 20
-// minutes. Each call takes one step:
+// test262-ir-site-refresh.yml runs this after every Test262 Sharded run on main, so after every merge
+// (#9060), and on a schedule. Each call takes one step:
 //   wait     a dispatched or scheduled Test262 Sharded run is still in flight
 //   deploy   the newest full measurement finished but no Pages deploy started after it
 //   measure  main moved on since the last attempt, and that attempt started REFRESH_INTERVAL_MS ago or
@@ -18,8 +18,8 @@ export const MEASUREMENT_WORKFLOW = "test262-sharded.yml";
 export const DEPLOY_WORKFLOW = "deploy-pages.yml";
 /** The job that uploads a full IR measurement (test262-sharded.yml), as in test262-ir-site-measurements.mjs. */
 export const PRODUCER_JOB = "merge complete IR standalone measurement";
-/** Project-lead decision of 2026-12-22 (#8636): a measurement holds 20 runners for over an hour and gates no merge. */
-export const REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
+/** Project-lead decision of 2026-12-24 (#9060; six hours before, #8636): a measurement holds 20 runners for over an hour. */
+export const REFRESH_INTERVAL_MS = 2 * 60 * 60 * 1000;
 /** Events whose Test262 Sharded run on main can measure the full IR corpus, and how many of each to read. */
 const FULL_EVENTS = { workflow_dispatch: 10, schedule: 2 };
 
@@ -29,7 +29,7 @@ const FULL_EVENTS = { workflow_dispatch: 10, schedule: 2 };
  * @param {string} state.tip main's tip commit
  * @param {number} state.now epoch milliseconds
  * @param {Array<{id:number,event:string,status:string,head_sha:string,created_at:string,updated_at:string,producer?:string}>} state.runs
- *   recent dispatched and scheduled Test262 Sharded runs on main; `producer` is the IR producer job's
+ *   recent dispatched and scheduled Test262 Sharded runs on main, newest first; `producer` is the IR producer job's
  *   conclusion for a completed run ("success", "failure", … or "absent" when the run had no such job)
  * @param {Array<{created_at:string,conclusion:string|null}>} state.deploys recent Deploy GitHub Pages runs
  * @returns {{action:"wait"|"measure"|"deploy"|"none", reason:string}}
@@ -37,9 +37,7 @@ const FULL_EVENTS = { workflow_dispatch: 10, schedule: 2 };
 export function decide({ tip, now, runs, deploys }) {
   const inFlight = runs.find((run) => run.status !== "completed");
   if (inFlight) return { action: "wait", reason: `run ${inFlight.id} (${inFlight.event}) is still in flight` };
-  const attempts = runs
-    .filter((run) => run.producer !== "absent")
-    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const attempts = runs.filter((run) => run.producer !== "absent");
   const measured = attempts.find((run) => run.producer === "success");
   const deployed = (run) =>
     deploys.some(
@@ -65,7 +63,9 @@ export function readState({ repository, gh = ghWithRetry }) {
           `repos/${repository}/actions/workflows/${MEASUREMENT_WORKFLOW}/runs?branch=main&event=${event}&per_page=${count}`,
         ).workflow_runs,
     )
-    .filter((run) => run.head_repository?.full_name === repository);
+    .filter((run) => run.head_repository?.full_name === repository)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  // Older runs than the newest measured one decide nothing.
   for (const run of runs) {
     if (run.status !== "completed") continue;
     const jobs = [];
@@ -74,6 +74,7 @@ export function readState({ repository, gh = ghWithRetry }) {
       jobs.push(...api(`repos/${repository}/actions/runs/${run.id}/jobs?per_page=100&page=${page}`).jobs);
     const producer = jobs.find((job) => job.name === PRODUCER_JOB);
     run.producer = !producer || producer.conclusion === "skipped" ? "absent" : producer.conclusion;
+    if (run.producer === "success") break;
   }
   const deploys = api(
     `repos/${repository}/actions/workflows/${DEPLOY_WORKFLOW}/runs?branch=main&per_page=20`,
