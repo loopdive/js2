@@ -66,8 +66,8 @@ export interface SourceNumberBuffers {
   readonly hasElement: (access: ts.ElementAccessExpression) => boolean;
   /** The element may be missing, for a user that sees it is. */
   readonly answersUndefined: (access: ts.ElementAccessExpression) => boolean;
-  /** (#8993) An element or that property may be NaN. */
-  readonly holdsNaN: (array: ts.Expression) => boolean;
+  /** (#8993, #9049) An element may be NaN or infinite, or that property NaN. */
+  readonly mayHoldNonFinite: (array: ts.Expression) => boolean;
   /** Both operands of the equality are elements that differ from a missing one. */
   readonly tellsMissingApart: (equality: ts.BinaryExpression) => boolean;
   /** How a member of a buffer is read or stored. */
@@ -83,7 +83,7 @@ export const NO_NUMBER_BUFFERS: SourceNumberBuffers = {
   mayBeBuffer: () => false,
   hasElement: () => false,
   answersUndefined: () => false,
-  holdsNaN: () => true,
+  mayHoldNonFinite: () => true,
   tellsMissingApart: () => false,
   accessOf: () => undefined,
   fillOf: () => undefined,
@@ -202,12 +202,13 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     if (mayBeNaN(access.argumentExpression) || answersUndefined(access)) return false;
     return !isPlainAssignmentTarget(access) || isNumber(storedValue(access)!);
   };
-  const holdsNaN = (array: ts.Expression): boolean => {
+  const mayHoldNonFinite = (array: ts.Expression): boolean => {
     const declaration = declarationOf(array);
     const buffer = declaration && described.get(declaration);
     if (!buffer || property.mayBeNaN(declaration)) return true;
+    if (holdsIntegers(buffer)) return false;
     // Nothing stores into a table.
-    return !holdsIntegers(buffer) && allocationIn(declaration.initializer!)!.allocator !== undefined;
+    return allocationIn(declaration.initializer!)!.allocator !== undefined || !buffer.contents!.every(Number.isFinite);
   };
   const isProvenMember = (member: ts.PropertyAccessExpression, allocator: ts.Identifier | undefined): boolean => {
     if (!keepsMembers(allocator)) return false;
@@ -266,7 +267,7 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     mayBeBuffer: (array) => declarationOf(array) !== undefined,
     hasElement,
     answersUndefined,
-    holdsNaN,
+    mayHoldNonFinite,
     tellsMissingApart,
     accessOf: (member) => {
       const buffer = bufferOf(member.expression);

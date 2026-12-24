@@ -182,6 +182,8 @@ describe("the writes a read may see", () => {
     ["let v = 1; if (v > 0) use(v);", []],
     ["let v = 1; if (v > 0) { v = 2; use(v); }", ["2"]],
     ["let v = 1; if (v > 0) c(); use(v);", ["1"]],
+    ["let v = 1; if (v > 0) c(); else use(v);", ["1"]],
+    ["let v = 1; if (v < (v = 2, 5)) use(v);", ["1", "2"]],
     ["let v = 1; while (c && v) { use(v); v = 2; }", []],
     ["let v = 1; while (c || v) { use(v); v = 2; }", ["1", "2"]],
     ["let v = 1; c = v < 3 ? 0 : use(v);", ["1"]],

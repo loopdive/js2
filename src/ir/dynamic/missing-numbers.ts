@@ -28,8 +28,8 @@ export interface MissingNumberProgram {
   readonly isInitializedLocal: (declaration: ts.VariableDeclaration) => declaration is InitializedLocal;
   readonly otherWrites: (name: ts.Identifier) => readonly IdentifierWrite[] | undefined;
   readonly findsElement: (read: ts.ElementAccessExpression) => boolean;
-  /** An element there is, or a property a store under a missing key made, may be NaN. */
-  readonly holdsNaN: (array: ts.Expression) => boolean;
+  /** An element there is may be NaN or infinite, or a property a store under a missing key made may be NaN. */
+  readonly mayHoldNonFinite: (array: ts.Expression) => boolean;
 }
 
 export interface MissingNumbers {
@@ -40,7 +40,7 @@ export interface MissingNumbers {
 }
 
 export function missingNumbers(program: MissingNumberProgram): MissingNumbers {
-  const { oracle, solved, isInitializedLocal, otherWrites, findsElement, holdsNaN } = program;
+  const { oracle, solved, isInitializedLocal, otherWrites, findsElement, mayHoldNonFinite } = program;
   const writesSeenBy = new Map<InitializedLocal, ReturnType<typeof reachingWrites>>();
   /** The writes of `local` that `read` may see. */
   const seenWrites = (local: InitializedLocal, writes: readonly IdentifierWrite[], read: ts.Identifier) => {
@@ -78,8 +78,9 @@ export function missingNumbers(program: MissingNumberProgram): MissingNumbers {
   const mayBeNaN = (value: ts.Expression): boolean =>
     someYieldedValue(skipOuterExpressions(value), (yielded) => {
       const node = skipOuterExpressions(yielded);
-      if (staticIntegerRange({ oracle }, node)) return false;
-      if (ts.isElementAccessExpression(node)) return holdsNaN(node.expression);
+      if (staticIntegerRange({ oracle }, node) || numericLiteralValue(node) !== undefined) return false;
+      if (isNegation(node)) return makesNaN(node.operand);
+      if (ts.isElementAccessExpression(node)) return mayHoldNonFinite(node.expression);
       const operation = numberOperation(node);
       if (operation) return operationMayBeNaN(operation);
       return !localOf(node) || readsNaN(node as ts.Identifier);
@@ -87,7 +88,7 @@ export function missingNumbers(program: MissingNumberProgram): MissingNumbers {
   /** (#9049) An operand that is missing makes NaN too. So do two infinite ones, unless one is known to be finite. */
   const operationMayBeNaN = ({ operator, left, right }: NumberOperation): boolean => {
     if (isBitwiseOperator(operator)) return false;
-    if ([left, right].some((operand) => mayBeMissing(operand) || mayBeNaN(operand))) return true;
+    if (makesNaN(left) || makesNaN(right)) return true;
     switch (operator) {
       case ts.SyntaxKind.PlusToken:
       case ts.SyntaxKind.MinusToken:
@@ -100,11 +101,12 @@ export function missingNumbers(program: MissingNumberProgram): MissingNumbers {
         return true;
     }
   };
-  /** The number, neither missing nor NaN, is surely finite. */
-  const isBounded = (value: ts.Expression): boolean => {
-    const node = skipOuterExpressions(value);
-    if (ts.isElementAccessExpression(node)) return !holdsNaN(node.expression);
-    return isFactor(node) || staticIntegerRange({ oracle }, node) !== undefined;
+  const makesNaN = (operand: ts.Expression): boolean => mayBeMissing(operand) || mayBeNaN(operand);
+  /** The operand, which makes no NaN itself, is finite. */
+  const isBounded = (operand: ts.Expression): boolean => {
+    const node = skipOuterExpressions(operand);
+    if (ts.isElementAccessExpression(node)) return !mayHoldNonFinite(node.expression);
+    return Number.isFinite(numericLiteralValue(node)) || staticIntegerRange({ oracle }, node) !== undefined;
   };
   const readsNaN = reads(mayBeNaN);
   return { mayBeMissing, mayBeNaN };
@@ -130,7 +132,10 @@ function numberOperation(node: ts.Expression): NumberOperation | undefined {
   return { operator: numberCompoundBinaryOperator(operatorToken.kind) ?? operatorToken.kind, left, right };
 }
 
-/** A literal that makes NaN of no number, as `Infinity * 0` does. */
+const isNegation = (node: ts.Expression): node is ts.PrefixUnaryExpression =>
+  ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken;
+
+/** A literal that is neither zero, which makes NaN of an infinite number, nor infinite. */
 function isFactor(value: ts.Expression): boolean {
   const literal = numericLiteralValue(value);
   return literal !== undefined && literal !== 0 && Number.isFinite(literal);

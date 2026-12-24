@@ -4,8 +4,9 @@
  * value into one name, and each read sees one of them.
  *
  * One walk in source order over the block of the declaration. Only a statement `v = …;` replaces what was written
- * before; any other write adds to it. A statement whose parts may run in another order than they are written, or be left
- * early (a loop, a `switch`, a `try`, a label), may let each part and the code after it see every write inside.
+ * before, and (#9049) a test that only a number passes empties it; any other write adds to it. A statement whose parts
+ * may run in another order than they are written, or be left early (a loop, a `switch`, a `try`, a label), may let each
+ * part and the code after it see every write inside.
  */
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
@@ -46,13 +47,13 @@ export function reachingWrites(
       const inside: Writes = new Set([...before, ...writesIn(node)]);
       ts.forEachChild(
         node,
-        (part) => void visit(part, part === test?.whenTrue ? whenTrue(test.condition, inside) : inside),
+        (part) => void visit(part, part === test?.whenTrue ? behind(test.condition, inside) : inside),
       );
       return inside;
     }
     if (test) {
       const tested = visit(test.condition, before);
-      const arms = [visit(test.whenTrue, whenTrue(test.condition, tested))];
+      const arms = [visit(test.whenTrue, behind(test.condition, tested))];
       arms.push(test.whenFalse ? visit(test.whenFalse, tested) : tested);
       return new Set(arms.flatMap((arm) => [...arm]));
     }
@@ -63,7 +64,7 @@ export function reachingWrites(
     const replaced = replacedBy(node);
     return replaced && every.has(replaced) ? new Set([replaced]) : after;
   };
-  const whenTrue = (condition: ts.Expression, tested: Writes): Writes =>
+  const behind = (condition: ts.Expression, tested: Writes): Writes =>
     writesIn(condition).length === 0 && showsNumber(condition, names) ? new Set() : tested;
   visit(blockOf(local), new Set());
   return (read) => seen.get(read) ?? every;
