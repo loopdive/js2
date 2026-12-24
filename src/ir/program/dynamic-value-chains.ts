@@ -29,6 +29,7 @@ import {
   I32,
   STRING,
   booleanConst,
+  booleanOf,
   carried,
   numberConst,
   statementIf,
@@ -58,6 +59,13 @@ import {
 
 export { knownKinds, valueDefinitions, type KnownKinds } from "./prepared-value-flow.js";
 export { BOOLEAN, CARRIER, I32, booleanConst, carried } from "./dynamic-value-types.js";
+/** Whether any of `tests` (at least one) holds, into the Boolean `result`. */
+export const anyOf = (b: Pick<ChainBuilders, "fresh">, tests: readonly Arm[]): Arm =>
+  tests.reduce((any, next) => (r) => {
+    const [before, last] = [b.fresh(), b.fresh()];
+    return [...any(before), ...next(last), booleanOf("i32.or", before, last, r)];
+  });
+
 /** The realm Boolean `test` leaves, boxed into the carrier `result`. */
 export function boxedBoolean(
   b: Pick<ChainBuilders, "fresh" | "intrinsic">,
