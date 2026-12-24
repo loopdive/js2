@@ -6,6 +6,7 @@ import { analyzeEscape } from "../analysis/escape.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
 import { reentryIn } from "../analysis/reentry.js";
 import type { IrFunction, IrModule } from "../nodes.js";
+import { branchOnOperands } from "../passes/branch-on-operands.js";
 import { constantFold } from "../passes/constant-fold.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { projectTruth } from "../passes/project-truth.js";
@@ -142,11 +143,11 @@ export function optimizePreparedIrProgramIr(
     functions: narrowIntegers(tagged.module.functions).map((fn) => {
       const unrolled = hygiene(unrollAndJam(hygiene(fn)));
       const optimized = hygiene(staticArrays(unrolled, reentryOf(fn), allocations));
-      return validate(
+      const batched =
         batch === "off"
           ? optimized
-          : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch))),
-      );
+          : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
+      return validate(branchOnOperands(batched));
     }),
   };
   assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });

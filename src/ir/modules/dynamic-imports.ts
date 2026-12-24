@@ -6,6 +6,8 @@
  * A module that only `import()` reaches is `deferred`: startup does not run it, the first import of it does
  * (`import-call-lowering.ts`). A module the entry imports too has run by then, since an import evaluates in a job.
  */
+import { moduleFile } from "../../shared/contracts/typed-module.js";
+import { requestedType } from "../../shared/requested-module.js";
 import { ts } from "../../ts-api.js";
 import { isLibrarySource } from "../realm-library/program-parts.js";
 import { evaluationOrder } from "./module-evaluation-order.js";
@@ -118,7 +120,10 @@ function importCalls(source: ts.SourceFile): readonly ImportCall[] {
   return calls;
 }
 
-/** The modules `held`, the import calls of `source`, name; every module where a specifier is computed. */
+/**
+ * The modules `held`, the import calls of `source`, name; every module where a specifier is computed, and its file under
+ * every type where the attributes are.
+ */
 function targets(
   source: ts.SourceFile,
   held: readonly ImportCall[],
@@ -134,11 +139,15 @@ function targets(
   } of held) {
     if (!specifier || !ts.isStringLiteralLike(specifier)) computed = true;
     else {
-      const module = moduleOf(specifier);
-      if (module && modules.includes(module)) add(module, specifier.text);
+      const named = moduleOf(specifier);
+      const anyType = requestedType(specifier) === "other";
+      const names = (module: ts.SourceFile): boolean =>
+        module === named || (anyType && moduleFile(module.fileName) === moduleFile(named!.fileName));
+      if (named) for (const module of modules.filter(names)) add(module, specifier.text);
     }
   }
-  if (computed) for (const module of modules) add(module, relativeSpecifier(source.fileName, module.fileName));
+  if (computed)
+    for (const module of modules) add(module, relativeSpecifier(source.fileName, moduleFile(module.fileName)));
   return [...specifiers].map(([module, names]) => ({ module, specifiers: [...names] }));
 }
 
