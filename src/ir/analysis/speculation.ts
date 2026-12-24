@@ -3,20 +3,25 @@
  * (#9120) Which instructions may run where the program would not have run them. The effects of an instruction do not say
  * so: a read that traps for null writes nothing and throws nothing.
  */
+import { PURE_MATH_INTRINSIC_IDS } from "../core/intrinsic-vocabulary.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 
-/** Whether `instr` gives a result for all operands. A kind that is not listed may fail. */
+const MATH: ReadonlySet<string> = new Set(PURE_MATH_INTRINSIC_IDS);
+
+/** Whether `instr` gives a result for all operands. A kind or an intrinsic that is not listed may fail. */
 export function neverFails(instr: IrInstr): boolean {
   switch (instr.kind) {
+    case "const":
     case "select":
     case "slot.read":
       return true;
     case "unary":
       return instr.op !== "i64.trunc_f64_s";
     case "binary":
+      // `i32.div_s` only divides by a constant of at least 2.
       return instr.op !== "i64.rem_s";
     case "intrinsic":
-      return instr.id === "js.to_uint32" || instr.id.startsWith("math.");
+      return MATH.has(instr.id);
     case "global.get":
       // One that holds an instance is read as a non-null reference.
       return instr.resultType?.kind !== "class";

@@ -1,16 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9120) Moves what has the same result in every pass of a loop in front of it:
+ * (#9120) Moves what takes time and has the same result in every pass of a loop in front of it:
  *
- *     for (; i < rows; ) sum += Math.sqrt(k) * i;   →   n = rows; r = Math.sqrt(k); for (; i < n; ) sum += r * i;
+ *     for (; i < size; ) sum += Math.sin(k + 1) * i;
+ *     →   n = size; r = 0 < n ? Math.sin(k + 1) : 0; for (; i < n; ) sum += r * i;
  *
- * The first thing a loop does runs in any case, so a read that could fail may move from there. From elsewhere only an
- * instruction moves that cannot fail, because the loop may end before it. What only one arm of a branch needs stays
- * there: in front of the loop it would cost time and a local on every way through.
+ * The first thing a loop does runs in any case, so a read that could fail may move from there. From elsewhere only a read
+ * moves that cannot fail, because the loop may end before it, and a `Math` function moves together with the question
+ * whether the loop runs at all, because it costs more than many passes of a loop that does without it. What only one arm
+ * of a branch needs stays there. Cheap arithmetic is copied for what moves, and stays otherwise: engines move it on their
+ * own, and in front of the loop each result would need a local.
  */
 import { effectsOf, writesMemory, type IrEffects } from "../analysis/effects.js";
 import { memoryOverlaps } from "../analysis/memory-kinds.js";
-import type { IrLoop } from "../analysis/slot-ssa.js";
+import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
 import { neverFails, receiverOf } from "../analysis/speculation.js";
 import { hasNestedBuffers, suspendsFunction } from "../core/node-questions.js";
 import {
@@ -24,7 +27,10 @@ import {
   type IrInstr,
   type IrValueId,
 } from "../core/nodes.js";
+import { irVal } from "../core/types.js";
 import { renameDirectOperands } from "./inline-small.js";
+
+const F64 = irVal({ kind: "f64" });
 
 export function hoistInvariants(fn: IrFunction): IrFunction {
   // Its locals live in its frame, and only those that the split into states has listed.
@@ -36,7 +42,7 @@ export function hoistInvariants(fn: IrFunction): IrFunction {
   const visit = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     flatMapArray(buffer, (instr) => {
       const visited = mapNestedBuffers(instr, visit);
-      return isLoop(visited) ? new LoopInvariants(visited, effects, freshValue).hoisted() : visited;
+      return isIrLoop(visited) ? new LoopInvariants(visited, effects, freshValue).hoisted() : visited;
     });
   const blocks = fn.blocks.map((block) => {
     const instrs = visit(block.instrs);
@@ -45,23 +51,41 @@ export function hoistInvariants(fn: IrFunction): IrFunction {
   return blocks.some((block, index) => block !== fn.blocks[index]) ? { ...fn, blocks, valueCount } : fn;
 }
 
-const isLoop = (instr: IrInstr): instr is IrLoop => instr.kind === "while.loop" || instr.kind === "for.loop";
+/** Operators that take several machine instructions, or a slow one. */
+const SLOW_OPERATORS: ReadonlySet<string> = new Set(["f64.div", "f64.sqrt", "i32.trunc_sat_f64_s"]);
 
-/** It takes no longer than a read of a local, so it only moves where something else needs it. */
-const isConstant = (instr: IrInstr): boolean => instr.kind === "const";
+/** It takes about as long as a read of a local, so it is only copied, for something else that moves. */
+function isCheap(instr: IrInstr): boolean {
+  switch (instr.kind) {
+    case "const":
+    case "select":
+    case "slot.read":
+      return true;
+    case "unary":
+    case "binary":
+      return !SLOW_OPERATORS.has(instr.op) && !instr.op.startsWith("js.");
+    default:
+      return false;
+  }
+}
 
 class LoopInvariants {
   private readonly front: IrInstr[] = [];
   private readonly moved = new Set<IrInstr>();
-  /** What defines each value of the loop. */
+  /** What defines each value of the loop, in program order. */
   private readonly definitions = new Map<IrValueId, IrInstr>();
-  /** The copies of constants in front of the loop. */
-  private readonly constants = new Map<IrValueId, IrValueId>();
+  /** The cheap results that are the same in every pass. */
+  private readonly copyable = new Set<IrValueId>();
+  /** The copies in front of the loop. */
+  private readonly copies = new Map<IrValueId, IrValueId>();
   /** What a read that always runs reads from, so that it isn't null. */
   private readonly present = new Set<IrValueId>();
   private readonly written: IrEffects;
   /** Whether the instruction that the walk is at runs whenever the loop is reached. */
   private certain = true;
+  /** Whether the first pass may have ended before the instruction that the walk is at. */
+  private mayHaveLeft = false;
+  private firstTest: IrValueId | undefined;
 
   constructor(
     private readonly loop: IrLoop,
@@ -94,28 +118,27 @@ class LoopInvariants {
   private collect(buffer: readonly IrInstr[]): void {
     for (const instr of buffer) {
       if (instr.kind === "labeled.block") this.collect(instr.body);
-      else if (this.isInvariant(instr)) this.move(instr);
-      this.certain &&= !this.mayLeave(instr);
+      else if (this.isInvariant(instr)) {
+        if (isCheap(instr)) this.copyable.add(instr.result!);
+        else this.move(instr);
+      }
+      const own = effectsOf(instr, this.effects);
+      this.mayHaveLeft ||= own.control || own.throws;
+      this.certain &&= !this.mayHaveLeft && !writesMemory(own);
       const receiver = this.certain ? receiverOf(instr) : undefined;
       if (receiver !== undefined) this.present.add(receiver);
     }
   }
 
-  /** Whether what comes behind `instr` may not run, or may see what `instr` has written. */
-  private mayLeave(instr: IrInstr): boolean {
-    const own = effectsOf(instr, this.effects);
-    return own.control || own.throws || writesMemory(own);
-  }
-
   private isInvariant(instr: IrInstr): boolean {
-    if (instr.result === null || isConstant(instr) || hasNestedBuffers(instr) || !this.mayRunEarly(instr)) return false;
+    if (instr.result === null || !this.mayRunEarly(instr)) return false;
     const { reads, readSlots } = effectsOf(instr, this.effects);
     const { writes, writeSlots, allSlots } = this.written;
     if (memoryOverlaps(writes, reads) || (readSlots.size > 0 && allSlots)) return false;
     for (const slot of readSlots) if (writeSlots.has(slot)) return false;
     return directUses(instr).every((use) => {
       const definition = this.definitions.get(use);
-      return !definition || isConstant(definition) || this.moved.has(definition);
+      return !definition || this.copyable.has(use) || this.moved.has(definition);
     });
   }
 
@@ -126,23 +149,59 @@ class LoopInvariants {
   }
 
   private move(instr: IrInstr): void {
+    const always = this.certain || instr.kind !== "intrinsic";
+    const test = always ? undefined : this.testOfFirstPass();
+    if (!always && test === undefined) return;
     this.moved.add(instr);
-    const constants = new Map<IrValueId, IrValueId>();
-    for (const use of directUses(instr)) {
-      const definition = this.definitions.get(use);
-      if (definition && isConstant(definition)) constants.set(use, this.constantInFront(use, definition));
-    }
-    this.front.push(renameDirectOperands(instr, constants));
+    this.copyOperands(instr);
+    const early = renameDirectOperands(instr, this.copies);
+    this.front.push(test === undefined ? early : this.onlyIf(test, early));
   }
 
-  private constantInFront(value: IrValueId, definition: IrInstr): IrValueId {
-    let copy = this.constants.get(value);
-    if (copy === undefined) {
-      copy = this.freshValue();
-      this.constants.set(value, copy);
-      this.front.push({ ...definition, result: copy });
-    }
-    return copy;
+  /** Copies the cheap calculations that `instr` needs, each behind those that it needs itself. */
+  private copyOperands(instr: IrInstr): void {
+    const needed = new Set<IrValueId>();
+    const add = (user: IrInstr): void => {
+      for (const use of directUses(user)) if (this.copyable.has(use) && !this.copies.has(use)) needed.add(use);
+    };
+    add(instr);
+    if (needed.size === 0) return;
+    for (const value of needed) add(this.definitions.get(value)!);
+    for (const value of this.copyable) if (needed.has(value)) this.copy(this.definitions.get(value)!, this.copies);
+  }
+
+  private copy(instr: IrInstr, copies: Map<IrValueId, IrValueId>): void {
+    const result = this.freshValue();
+    this.front.push({ ...renameDirectOperands(instr, copies), result });
+    copies.set(instr.result!, result);
+  }
+
+  /** The condition of the loop as its first pass finds it, unless that pass may end before the walk's instruction. */
+  private testOfFirstPass(): IrValueId | undefined {
+    const { loop } = this;
+    if (this.mayHaveLeft || (loop.kind === "while.loop" && loop.postCond)) return undefined;
+    if (this.firstTest !== undefined) return this.firstTest;
+    const stays = loop.cond.filter((instr) => !this.moved.has(instr));
+    if (stays.some((instr) => !isCheap(instr))) return undefined;
+    const values = new Map(loop.params?.map(({ result }, index) => [result!, loop.inits![index]!]));
+    for (const instr of stays) this.copy(instr, values);
+    return (this.firstTest = values.get(loop.condValue) ?? loop.condValue);
+  }
+
+  private onlyIf(cond: IrValueId, instr: IrInstr): IrInstr {
+    const [thenValue, elseValue] = [this.freshValue(), this.freshValue()];
+    const { result, resultType, site } = instr;
+    return {
+      kind: "if",
+      cond,
+      then: [{ ...instr, result: thenValue }],
+      thenValue,
+      else: [{ kind: "const", value: { kind: "f64", value: 0 }, result: elseValue, resultType: F64, site }],
+      elseValue,
+      result,
+      resultType,
+      site,
+    };
   }
 
   private readonly withoutMoved = (buffer: readonly IrInstr[]): readonly IrInstr[] =>

@@ -47,50 +47,85 @@ function hoisted(instrs: IrInstr[], slotCount?: number): { front: string[]; loop
   return { front, loop: after.blocks[0]!.instrs[at(after)] as IrInstrWhileLoop };
 }
 
-const ADD = [num(20, 2), bin(21, "f64.add", 90, 20)];
+const root = (id: number, rand: number): IrInstr => ({
+  kind: "unary",
+  op: "f64.sqrt",
+  rand: asValueId(rand),
+  result: asValueId(id),
+  resultType: F64,
+});
+const sine = (id: number, arg: number): IrInstr => ({
+  kind: "intrinsic",
+  id: "math.sin",
+  version: 1,
+  args: [asValueId(arg)],
+  result: asValueId(id),
+  resultType: F64,
+});
+/** `22 = sqrt(90 + 2)` */
+const ROOT = [num(20, 2), bin(21, "f64.add", 90, 20), root(22, 21)];
+const kinds = (instrs: readonly IrInstr[]): string[] => instrs.map(({ kind }) => kind);
 
 describe("#9120 what moves in front of a loop", () => {
-  it("moves a calculation with a copy of its constant, and what is made of its result", () => {
-    const { front, loop } = hoisted([TEST, whileLoop([], 80, [...ADD, bin(22, "f64.sub", 21, 90), write(22)])]);
-    expect(front).toEqual(["const", "f64.add", "f64.sub"]);
-    expect(loop.body.map(({ kind }) => kind)).toEqual(["const", "slot.write"]);
-  });
-
-  it("moves the condition itself", () => {
-    const { front, loop } = hoisted([whileLoop([TEST], 80, [num(20, 1), write(20)])]);
-    expect(front).toEqual(["f64.lt"]);
-    expect(loop.cond).toEqual([]);
+  it("moves a slow operator with copies of the cheap ones that it needs", () => {
+    const { front, loop } = hoisted([TEST, whileLoop([], 80, [...ROOT, write(22)])]);
+    expect(front).toEqual(["const", "f64.add", "unary"]);
+    // What is left of the cheap ones is dead.
+    expect(kinds(loop.body)).toEqual(["const", "binary", "slot.write"]);
   });
 
   it("moves through several loops", () => {
-    const inner = { ...whileLoop([], 80, [...ADD, write(21)]), loopLabel: 1 as IrLabelId } as IrInstr;
+    const inner = { ...whileLoop([], 80, [...ROOT, write(22)]), loopLabel: 1 as IrLabelId } as IrInstr;
     const { front, loop } = hoisted([TEST, forLoop([], 80, [inner], [])]);
-    expect(front).toEqual(["const", "f64.add"]);
-    // The copy that the inner loop left is dead now.
-    expect(loop.body.map(({ kind }) => kind)).toEqual(["const", "while.loop"]);
+    expect(front).toEqual(["const", "f64.add", "unary"]);
+    expect(kinds(loop.body)).not.toContain("unary");
   });
 
   it("moves out of a labeled block and out of a loop in a `try`", () => {
-    const block = { kind: "labeled.block", label: 5 as IrLabelId, body: [...ADD, write(21)], result: null } as IrInstr;
-    expect(hoisted([TEST, whileLoop([], 80, [{ ...block, resultType: null } as IrInstr])]).front).toHaveLength(2);
-    const guarded = hoistInvariants(fn([TEST, ...inTry([whileLoop([], 80, [...ADD, write(21)])])]));
-    expect(guarded.blocks[0]!.instrs[1]).toMatchObject({
-      body: [{ kind: "const" }, { kind: "binary" }, { kind: "while.loop" }],
-    });
+    const block = {
+      kind: "labeled.block",
+      label: 5 as IrLabelId,
+      body: [...ROOT, write(22)],
+      result: null,
+      resultType: null,
+    } as IrInstr;
+    expect(hoisted([TEST, whileLoop([], 80, [block])]).front).toHaveLength(3);
+    const guarded = hoistInvariants(fn([TEST, ...inTry([whileLoop([], 80, [...ROOT, write(22)])])]));
+    const body = (guarded.blocks[0]!.instrs[1] as unknown as { body: IrInstr[] }).body;
+    expect(kinds(body)).toEqual(["const", "binary", "unary", "while.loop"]);
+  });
+
+  it("moves the read of a slot that the loop does not write", () => {
+    expect(hoisted([TEST, whileLoop([], 80, [read(20, 1), root(21, 20), write(21)])], 2).front).toEqual([
+      "slot.read",
+      "unary",
+    ]);
   });
 
   it.each<[string, IrInstr[]]>([
-    ["what the arm of a branch calculates", [ifStmt(80, [...ADD, write(21)])]],
-    ["what depends on a slot that the loop writes", [read(20), bin(21, "f64.add", 90, 20), write(21)]],
-    ["a constant", [num(20, 1), write(20)]],
+    ["what the arm of a branch calculates", [ifStmt(80, [...ROOT, write(22)])]],
+    ["what depends on a slot that the loop writes", [read(20), root(21, 20), write(21)]],
+    ["cheap arithmetic", [num(20, 1), bin(21, "f64.add", 90, 20), write(21)]],
     ["a read that could fail, in the body", [cellGet(20, 91), write(20)]],
+    ["a `Math` function that a jump may come before", [ifStmt(80, [jump("break")]), sine(20, 90), write(20)]],
   ])("leaves %s", (_, body) => {
     const f = withCell([TEST, whileLoop([], 80, body)]);
     expect(hoistInvariants(f)).toBe(f);
   });
 
-  it("moves the read of a slot that the loop does not write", () => {
-    expect(hoisted([TEST, whileLoop([], 80, [read(20, 1), write(20)])], 2).front).toEqual(["slot.read"]);
+  it("asks the condition of the first pass before a `Math` function", () => {
+    const param = { kind: "loop.param", name: "i", result: asValueId(70), resultType: F64 } as const;
+    const body = [sine(20, 90), write(20)];
+    const loop = whileLoop([num(30, 9), bin(31, "f64.lt", 70, 30)], 31, body);
+    const carried = { ...loop, params: [param], inits: [asValueId(1)], nexts: [asValueId(20)] } as IrInstr;
+    const after = hoistInvariants(fn([num(1, 4), carried])).blocks[0]!.instrs;
+    expect(kinds(after)).toEqual(["const", "const", "binary", "if", "while.loop"]);
+    expect(after[2]).toMatchObject({ op: "f64.lt", lhs: 1, rhs: after[1]!.result });
+    expect(after[3]).toMatchObject({ cond: after[2]!.result, then: [{ id: "math.sin" }], result: 20 });
+  });
+
+  it("moves a `Math` function alone where it runs in any case", () => {
+    expect(hoisted([TEST, whileLoop([], 80, [sine(20, 90), write(20)], true)]).front).toEqual(["intrinsic"]);
   });
 });
 
@@ -98,11 +133,11 @@ describe("#9120 a read that fails for null", () => {
   const cond = [cellGet(30, 91), bin(31, "f64.lt", 90, 30)];
 
   it("moves from the condition, which always runs", () => {
-    expect(hoisted([whileLoop(cond, 31, [])]).front).toEqual(["refcell.get", "f64.lt"]);
+    expect(hoisted([whileLoop(cond, 31, [])]).front).toEqual(["refcell.get"]);
   });
 
   it("moves from the body behind such a read of the same receiver", () => {
-    expect(hoisted([whileLoop(cond, 31, [cellGet(32, 91), write(32)])]).front).toHaveLength(3);
+    expect(hoisted([whileLoop(cond, 31, [cellGet(32, 91), write(32)])]).front).toEqual(["refcell.get", "refcell.get"]);
   });
 
   it("moves from the body of a `do … while` up to the first jump", () => {
@@ -160,6 +195,10 @@ const PROGRAMS: Readonly<Record<string, string>> = {
       for (let k = 1; k < 5; k++) for (let i = 0; i < 4; i++) s += i * Math.sin(k) / Math.sqrt(k);
       return s;
     }`,
+  "a function in a loop that a jump leaves, or that does nothing": `
+    function f(m) { let n = 0; for (let i = 0; i < 5; i++) for (let j = 0; j < 4; j++) { if (j >= m) break; n += Math.sin(i) * j; } return n; }
+    function g(m) { let n = 0; for (let i = 0; i < 5; i++) for (let j = 0; j < m; j++) n += Math.pow(i, 1.5) * j; return n; }
+    export function run() { return f(0) + f(3) * 10 + g(0) + g(3) * 100; }`,
   "a \`do … while\` that a jump leaves first": `let o = null;
     export function run() { let n = 1; do { if (n === 1) break; n += o.x; } while (n < 9); return n; }`,
 };
