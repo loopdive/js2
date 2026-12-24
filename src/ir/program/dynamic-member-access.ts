@@ -23,6 +23,7 @@ import {
   OBJECT_PROTOTYPE_ID,
   nativeObjectPrototypeMethod,
   UNHELD_ACCESS,
+  HELD_V8_ERROR_KEYS,
   V8_ERROR_KEYS,
   isFamilyPrimitive,
   primitivePrototypeName,
@@ -412,7 +413,8 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   // (#8565) The global object is no error: a Script's `var stackTraceLimit` is its own property.
   const readsGlobal = b.definitions.get(instr.recv)?.kind === "dyn.global_object";
   const errorStatic = b.errors && !readsGlobal && V8_ERROR_KEYS.has(name);
-  if (errorStatic && ctor?.family === "error") gap(`member read '${name}' of an Error constructor (V8's own property)`);
+  if (errorStatic && ctor?.family === "error" && !HELD_V8_ERROR_KEYS.has(name))
+    gap(`member read '${name}' of an Error constructor (V8's own property)`);
   const inheritsFromRoot = b.root && FUNCTION_INHERITED_ROOT_KEYS.has(name);
   const plain: Access = {
     operation: `member read '${name}'`,
