@@ -2,7 +2,7 @@
 /** #9115: arrays of numbers in the code around them: suspended functions, method calls, comparisons, global names. */
 import { describe, expect, it } from "vitest";
 import { checkNumberArrays } from "./helpers/number-array-claims.js";
-import { check } from "./helpers/sealed-programs.js";
+import { check, engineAnswerOf, run } from "./helpers/sealed-programs.js";
 
 const V = `var log = []; function S(v) { log.push(typeof v + ":" + v + (v === 0 ? 1 / v : "")); }
 function V(n) { this.a = new Array(n); this.a[0] = 1; }`;
@@ -56,6 +56,7 @@ describe("#9115 the code around arrays of numbers", { timeout: 240_000 }, () => 
   ])("an undeclared name has the value that %s gives it", async (_, before) => {
     const source = `${before}\n${V}\nfunction test() { var v = new V(2); try { v.a[0] = missing; } catch (e) { S(e.name); } S(v.a[0]); return log.join(" "); }`;
     expect(checkNumberArrays(`${source}\ntest();`).makers).toEqual([]);
-    await check(source, ["V"]);
+    // Where the store reaches the global object, code outside the file can get V (#9045).
+    expect((await run(source)).answer).toBe(engineAnswerOf(source));
   });
 });
