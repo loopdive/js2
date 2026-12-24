@@ -44,3 +44,10 @@ Node 22.24, WasmGC, standalone, 2026-12-24, on top of #9030, #9036 and #8954, lo
 | navier-stokes | 90 to 92 ms | 78 to 83 ms | -0.2 % |
 | crypto | 201 to 207 ms | 197 to 201 ms | -0.2 % |
 | raytrace | 61 to 62 ms | 61 to 63 ms | -0.1 % |
+| mandreel | 2.83 to 2.88 s | 2.79 to 2.99 s | -0.9 % |
+
+## Review
+
+An agent with fresh context found no wrong result: switch, labels, nested `try`, generators, closures and async functions
+agree with node. Fixed after it: a use cost the square of its nesting depth, boxes for one arm the square of their number, an
+arm was named by its list, which two arms can share, and an empty arm took no box.

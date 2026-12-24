@@ -80,6 +80,11 @@ const MOVED: readonly (readonly [string, IrInstr[], IrInstr[], number?])[] = [
     9,
   ],
   [
+    "an empty arm whose value it is",
+    [box(), branch([choose(BOX, OTHER, [], [])])],
+    [branch([choose(BOX, OTHER, [box()], [])])],
+  ],
+  [
     "an arm in front of the loop in it",
     [box(), branch([loop([read(BOX, 4)])])],
     [branch([box(), loop([read(BOX, 4)])])],
@@ -108,6 +113,12 @@ describe("#9044 where the box of a number goes", () => {
   it.each(KEPT)("nowhere where %s", (_, instrs, result) => {
     const fn = functionOf(instrs, result);
     expect(sinkBoxedNumbers(fn)).toBe(fn);
+  });
+
+  it("into one of two arms that share a list", () => {
+    const shared = [read(OTHER, 4)].map((instr) => ({ ...instr, result: null, resultType: null }) as IrInstr);
+    const moved = sinkBoxedNumbers(functionOf([box(), choose(BOX, OTHER, shared, shared)], 9));
+    expect(moved.blocks[0]!.instrs).toEqual([choose(BOX, OTHER, [box(), ...shared], shared)]);
   });
 
   it("nowhere where another block uses it", () => {

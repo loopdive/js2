@@ -3,6 +3,7 @@
 import {
   collectTerminatorUses,
   directUses,
+  flatMapArray,
   forEachInstrDeep,
   forEachNestedBuffer,
   mapNestedBuffers,
@@ -11,13 +12,16 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 
-type Ops = readonly IrInstr[];
-/** An instruction list and the one that holds it. */
+type If = Extract<IrInstr, { kind: "if" | "if.stmt" }>;
+type Side = "then" | "else";
+/** An instruction list, by where it is. */
 interface Place {
-  readonly ops: Ops;
   readonly parent?: Place;
-  /** An arm of an `if`, which runs at most once per run of the parent. */
-  readonly isArm: boolean;
+  readonly depth: number;
+  /** The `if` that the list is an arm of, which runs at most once per run of the parent. */
+  readonly arm?: { readonly of: If; readonly side: Side };
+  /** The outermost place that arms alone lead up to. */
+  readonly region?: Place;
 }
 interface Box {
   readonly instr: IrInstr;
@@ -26,6 +30,8 @@ interface Box {
   home?: Place;
   target?: Place;
 }
+
+const regionOf = (place: Place): Place => place.region ?? place;
 
 /** The boxes of `fn` by their values, with the number of their uses. */
 function numberBoxes(fn: IrFunction): Map<IrValueId, Box> {
@@ -47,46 +53,45 @@ function numberBoxes(fn: IrFunction): Map<IrValueId, Box> {
   return boxes;
 }
 
-/** The places from `place` up to `home`, without those in and below what is no arm; undefined outside `home`. */
-function armsUpTo(home: Place, place: Place): Place[] | undefined {
-  let way: Place[] = [];
-  for (let at: Place | undefined = place; at; at = at.parent) {
-    if (at === home) return [...way, home];
-    way = at.isArm ? [...way, at] : [];
+/** The deepest place that holds both, where one does. */
+function common(a: Place | undefined, b: Place | undefined): Place | undefined {
+  while (a !== b) {
+    if (a && (!b || a.depth >= b.depth)) a = a.parent;
+    else b = b!.parent;
   }
-  return undefined;
+  return a;
 }
 
 /** Records the use of `box` at `place`: its target becomes the deepest place that holds all uses so far. */
 function recordUse(box: Box, place: Place): void {
+  const { home, target } = box;
   // A use in another block, or in one that stands before the box's, stays counted.
-  const way = box.home && armsUpTo(box.home, place);
-  if (!way) return;
+  if (!home || common(home, place) !== home) return;
   box.usesLeft--;
-  const known = box.target && new Set(armsUpTo(box.home!, box.target));
-  box.target = known ? way.find((at) => known.has(at)) : way[0];
+  let reached = place;
+  while (regionOf(reached) !== regionOf(home)) reached = regionOf(reached).parent!;
+  box.target = target ? common(target, reached) : reached;
 }
 
-/** Finds the home and the target of each box. */
-function locate(place: Place, boxes: ReadonlyMap<IrValueId, Box>): void {
+/** Finds the home and the target of each box in `ops`, the list at `place`. */
+function locate(ops: readonly IrInstr[], place: Place, boxes: ReadonlyMap<IrValueId, Box>): void {
   const use = (value: IrValueId, at: Place) => {
     const box = boxes.get(value);
     if (box) recordUse(box, at);
   };
-  const visitNested = (ops: Ops, isArm: boolean, value?: IrValueId) => {
-    const nested = { ops, parent: place, isArm };
-    locate(nested, boxes);
-    if (value !== undefined) use(value, nested);
-  };
-  for (const instr of place.ops) {
+  const below = { parent: place, depth: place.depth + 1 };
+  for (const instr of ops) {
     if (instr.kind === "if" || instr.kind === "if.stmt") {
       use(instr.cond, place);
-      visitNested(instr.then, true, instr.kind === "if" ? instr.thenValue : undefined);
-      visitNested(instr.else, true, instr.kind === "if" ? instr.elseValue : undefined);
+      for (const side of ["then", "else"] as const) {
+        const arm = { ...below, arm: { of: instr, side }, region: regionOf(place) };
+        locate(instr[side], arm, boxes);
+        if (instr.kind === "if") use(instr[`${side}Value`], arm);
+      }
       continue;
     }
     for (const value of directUses(instr)) use(value, place);
-    forEachNestedBuffer(instr, (ops) => visitNested(ops, false));
+    forEachNestedBuffer(instr, (nested) => locate(nested, below, boxes));
     const box = instr.result === null ? undefined : boxes.get(instr.result);
     if (box) box.home = place;
   }
@@ -102,19 +107,25 @@ export function sinkBoxedNumbers(fn: IrFunction): IrFunction {
   if (fn.asyncPlan) return fn;
   const boxes = numberBoxes(fn);
   if (boxes.size === 0) return fn;
-  for (const { instrs } of fn.blocks) locate({ ops: instrs, isArm: false }, boxes);
+  for (const { instrs } of fn.blocks) locate(instrs, { depth: 0 }, boxes);
   const leaving = new Set<IrInstr>();
-  const arriving = new Map<Ops, IrInstr[]>();
+  const arriving = new Map<If, Record<Side, IrInstr[]>>();
   for (const { instr, home, target, usesLeft } of boxes.values()) {
-    // An empty list has no identity of its own.
-    if (usesLeft > 0 || !target?.ops.length || target === home) continue;
+    if (usesLeft > 0 || !target?.arm || target === home) continue;
+    const { of, side } = target.arm;
+    if (!arriving.has(of)) arriving.set(of, { then: [], else: [] });
+    arriving.get(of)![side].push(instr);
     leaving.add(instr);
-    arriving.set(target.ops, [...(arriving.get(target.ops) ?? []), instr]);
   }
   if (leaving.size === 0) return fn;
-  const move = (ops: Ops): Ops => {
-    const kept = ops.flatMap((instr) => (leaving.has(instr) ? [] : [mapNestedBuffers(instr, move)]));
-    return [...(arriving.get(ops) ?? []), ...kept];
+  const moveInside = (instr: IrInstr): IrInstr => {
+    const inner = mapNestedBuffers(instr, move);
+    const boxed = arriving.get(instr as If);
+    if (!boxed) return inner;
+    const { then, else: otherwise } = inner as If;
+    return { ...(inner as If), then: [...boxed.then, ...then], else: [...boxed.else, ...otherwise] };
   };
+  const move = (ops: readonly IrInstr[]): readonly IrInstr[] =>
+    flatMapArray(ops, (instr) => (leaving.has(instr) ? [] : moveInside(instr)));
   return { ...fn, blocks: fn.blocks.map((block) => ({ ...block, instrs: move(block.instrs) })) };
 }
