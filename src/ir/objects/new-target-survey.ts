@@ -9,7 +9,7 @@ import {
   realmConstructorId,
 } from "../program/builtin-prototype-keys.js";
 import type { ProgramObjects } from "../program/dynamic-value-kinds.js";
-import { memberKeyOf } from "./key-values.js";
+import { isNameOrText, memberKeyOf } from "./key-values.js";
 
 /** (#8593) The target `node` names, where it is spelled `Reflect.construct(target, …)`. */
 function reflectConstructTarget(node: ts.Node): ts.Expression | undefined {
@@ -32,8 +32,7 @@ function newTargetConstructor(node: ts.Node): HeritageConstructor | undefined {
   const callee = newTargetCallee(node);
   const access = callee && (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee));
   const name = access ? memberKeyOf(callee) : callee;
-  const builtin =
-    name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) ? realmConstructorId(name.text) : undefined;
+  const builtin = name && isNameOrText(name) ? realmConstructorId(name.text) : undefined;
   if (builtin === undefined || !isHeritageConstructor(builtin)) return undefined;
   return builtin.family === "regexp" && ts.isCallExpression(node) ? undefined : builtin;
 }
@@ -50,13 +49,14 @@ function constructsParameter(node: ts.Node): boolean {
 /**
  * (#8441, #8593) The realm constructors that make objects with another prototype. (#8976) The callee may be a binding or
  * a property that holds the built-in under its own name (Node: `const { Map } = primordials`), so its name counts where
- * the program reads that global anywhere. (#9040) Where a parameter is the callee, each built-in that the program reads
- * as a value may be it. Under another name still, the construction is the run-time abort.
+ * the program reads that global anywhere, or (#8983) reads it off the global object `byName`. (#9040) Where a parameter
+ * is the callee, each built-in that the program reads as a value may be it. Under another name still, the construction
+ * is the run-time abort.
  */
-export function newTargetSurvey() {
+export function newTargetSurvey(byName: readonly RealmConstructor[]) {
   const targets = new Set<HeritageConstructor>();
-  const read = new Set<RealmConstructor>();
-  const values = new Set<HeritageConstructor>();
+  const read = new Set(byName);
+  const values = new Set(byName.filter(isHeritageConstructor));
   let anyValue = false;
   return {
     /** `global` is the realm constructor that `node` reads, `asValue` whether its value goes anywhere. */

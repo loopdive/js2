@@ -5,8 +5,12 @@
 
 export { validateIsolation } from "./isolation.js";
 export type { IsolationReport, IsolationViolation } from "./isolation.js";
+export { checkContainment } from "./containment.js";
+export type { ContainedModule, ContainmentViolation } from "./containment.js";
 export { link } from "./linker.js";
 export type { LinkError, LinkOptions, LinkResult } from "./linker.js";
+export { importMarkedFunctions } from "./placeholders.js";
+export type { MarkedImport } from "./placeholders.js";
 export { parseObject } from "./reader.js";
 export type {
   CodeEntry,

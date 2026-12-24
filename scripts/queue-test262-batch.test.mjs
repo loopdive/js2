@@ -67,7 +67,11 @@ test("a chain ends at the first entry the queue does not prove", () => {
     [1, (r) => (r.mergeQueue.entries.nodes[1].headCommit = null)],
     [1, (r) => (r.mergeQueue.entries.nodes[1].headCommit.parents.nodes[0].oid = main)],
     [1, (r) => (r.mergeQueue.entries.nodes[1].state = "UNMERGEABLE")],
-    [2, (r) => (r.mergeQueue.configuration.maximumEntriesToBuild = 2)],
+    [2, (r) => (r.mergeQueue.configuration.maximumEntriesToMerge = 2)],
+    // The first of three has finished its checks, so the queue built one more than two.
+    [3, (r) => (r.mergeQueue.configuration.maximumEntriesToBuild = 2)],
+    // An entry ahead has left the queue.
+    [3, (r) => r.mergeQueue.entries.nodes.forEach((e) => e.position++)],
     [0, (r) => (r.defaultBranchRef.target.oid = b)],
     [0, (r) => (r.mergeQueue.configuration = undefined)],
     [0, (r) => (r.mergeQueue.configuration.mergingStrategy = "ALLGREEN")],
@@ -117,8 +121,7 @@ test("behind a covering run, an entry waits and then shares the next one", () =>
   for (const own of [b, c]) assert.equal(plan(repo, own, measuring).action, "wait");
   // Nobody to share with later: waiting would only add time.
   assert.equal(plan(pair, b, measuring).action, "measure");
-  // The run ahead failed, or the wait has used up its time.
-  assert.deepEqual(plan(repo, b, { ...measuring, [a]: "red" }, { waiting: true }), { action: "defer", tip: c });
+  // The wait has used up its time.
   assert.equal(plan(repo, c, measuring, { waiting: true, expired: true }).action, "measure");
   // The queue rebuilt this entry, or main and the queue do not agree yet.
   assert.equal(plan(repo, d, measuring, { waiting: true }).action, "measure");
@@ -131,6 +134,35 @@ test("behind a covering run, an entry waits and then shares the next one", () =>
   assert.equal(plan(landed, b, {}, { waiting: true }).action, "wait");
   assert.equal(plan(landed, b, {}, { waiting: true, freeFor: () => 3 * minute }).action, "measure");
   assert.deepEqual(plan(landed, b, { [c]: "undecided" }, { waiting: true }), { action: "defer", tip: c });
+});
+
+test("behind a failed entry nobody measures, and nobody in front of it counts on a run behind it", () => {
+  const repo = queue([a, b, c, d]);
+  const failed = { [a]: "undecided", [b]: "red", [c]: "covers", [d]: "undecided" };
+  for (const own of [c, d]) assert.equal(plan(repo, own, failed).action, "wait");
+  assert.equal(plan(repo, d, failed, { expired: true }).action, "measure");
+  assert.equal(plan(repo, a, failed).action, "measure");
+  assert.equal(resume(repo, { ...failed, [a]: "deferred" }), a);
+  // The queue itself says so before the test262 run shows it.
+  const refused = queue([a, b, c]);
+  refused.mergeQueue.entries.nodes[1].state = "UNMERGEABLE";
+  assert.equal(plan(refused, c, {}).action, "wait");
+  assert.equal(plan(refused, b, {}).action, "measure");
+});
+
+test("an entry with a conflict does not part the entries around it", () => {
+  // As on 2026-12-24, 16:06Z: the queue builds c on b, past the entry between them.
+  const repo = queue([a, b, c, d]);
+  const { nodes } = repo.mergeQueue.entries;
+  nodes.splice(2, 0, { position: 3, state: "UNMERGEABLE", headCommit: null });
+  nodes.push({ position: 6, state: "UNMERGEABLE", headCommit: null });
+  assert.equal(queueChain(repo).length, 4);
+  assert.deepEqual(plan(repo, a, { [b]: "undecided", [c]: "undecided", [d]: "undecided" }), {
+    action: "defer",
+    tip: d,
+  });
+  assert.equal(plan(repo, d, { [a]: "deferred" }).action, "measure");
+  assert.equal(plan(repo, d, { [c]: "covers" }).action, "wait");
 });
 
 test("an entry that cannot move test262 skips only once everything below it has landed", () => {
@@ -159,9 +191,11 @@ test("the last deferred entry measures when no run covers it any more", () => {
  * Plays the queue minute by minute: groups of four, a 15-minute run, and
  * GitHub's rules (HEADGREEN lands everything up to a green run, a red entry
  * leaves, and the entries behind it are rebuilt). `guilty` names PRs that lose a
- * test; auto-park holds the first one that a red run contains (#8967).
+ * test; auto-park holds the first one that a red run contains (#8967). `broken`
+ * names PRs that fail another check after five minutes, with every group that
+ * contains them, and leave the queue once they are at its head.
  */
-function play(count, { depth = 4, guilty = [], arrivals = () => 0 }) {
+function play(count, { depth = 4, guilty = [], broken = [], arrivals = () => 0 }) {
   let serial = 0;
   let base = main;
   let measured = 0;
@@ -172,6 +206,11 @@ function play(count, { depth = 4, guilty = [], arrivals = () => 0 }) {
   let waitingPrs = Array.from({ length: count }, (_, i) => i + 1);
   let stack = [];
   const rebuild = (from) => stack.splice(from).map((e) => e.pr);
+  const hold = (index) => {
+    held.push(stack[index].pr);
+    const [, ...behind] = rebuild(index);
+    waitingPrs = [...behind, ...waitingPrs];
+  };
   const measure = (run, now) => {
     measured++;
     Object.assign(run, { state: "covers", until: now + 15 });
@@ -185,6 +224,13 @@ function play(count, { depth = 4, guilty = [], arrivals = () => 0 }) {
       const oid = String(++serial).padStart(40, "0");
       stack.push({ pr, oid });
       runs.set(oid, { state: "undecided", since: now });
+    }
+    const first = stack.findIndex((e) => broken.includes(e.pr));
+    for (const { oid } of first < 0 ? [] : stack.slice(first))
+      if (now - runs.get(oid).since >= 5) Object.assign(runs.get(oid), { state: "red", until: undefined });
+    if (first === 0 && runs.get(stack[0].oid).state === "red") {
+      hold(0);
+      continue;
     }
     const repo = queue(
       stack.map((e) => e.oid),
@@ -224,9 +270,7 @@ function play(count, { depth = 4, guilty = [], arrivals = () => 0 }) {
       continue;
     }
     runs.get(stack[done].oid).state = "red";
-    held.push(stack[culprit].pr);
-    const [, ...behind] = rebuild(culprit);
-    waitingPrs = [...behind, ...waitingPrs];
+    hold(culprit);
   }
   return { landed: landed.sort((x, y) => x - y), held, measured, mostAtOnce };
 }
@@ -244,6 +288,15 @@ test("a guilty PR leaves the queue, and every other one lands", () => {
     assert.ok(measured <= 4, `PR ${guilty}: ${measured} runs`);
   }
   assert.deepEqual(play(12, { guilty: [2, 3, 9] }).held, [2, 3, 9]);
+});
+
+test("a PR that fails another check costs no test262 run behind it", () => {
+  for (const pr of [1, 2, 3, 4]) {
+    const { landed, held, measured, mostAtOnce } = play(12, { broken: [pr], arrivals: (n) => n * 2 });
+    assert.deepEqual(held, [pr]);
+    assert.equal(landed.length, 11);
+    assert.ok(measured <= 5 && mostAtOnce <= 2, `PR ${pr}: ${measured} runs, ${mostAtOnce} at once`);
+  }
 });
 
 test("PRs that arrive one by one never stand still or fill the runners", () => {
@@ -350,7 +403,7 @@ test("one deferral, and one retry after the shared run failed", () => {
   assert.deepEqual(reruns, [["POST", "repos/example/repo/actions/runs/1/rerun"]]);
 });
 
-test("read-only PR fallback keeps exact positions and requires unambiguous active rules", () => {
+test("read-only PR fallback keeps the queue's order and requires unambiguous active rules", () => {
   function plan(position, rules) {
     const outputs = [];
     const api = (endpoint, ...args) => {
@@ -375,7 +428,9 @@ test("read-only PR fallback keeps exact positions and requires unambiguous activ
     return outputs;
   }
   assert.deepEqual(plan(2, [rule]), ["deferred=" + b + "\n"]);
-  assert.deepEqual(plan(5, [rule]), []);
+  // A gap where an entry has left; two entries on one position prove nothing.
+  assert.deepEqual(plan(5, [rule]), ["deferred=" + b + "\n"]);
+  assert.throws(() => plan(1, [rule]), /ambiguous queue position/);
   for (const rules of [
     [],
     [rule, rule],

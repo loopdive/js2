@@ -1,7 +1,8 @@
 ---
 id: 8934
 title: "A boolean converted with + as a string position crashes the compiler"
-status: ready
+status: done
+completed: 2026-12-24
 created: 2026-12-24
 updated: 2026-12-24
 priority: high
@@ -50,3 +51,12 @@ routine takes, and that no conversion is put before the call. This was read from
 
 1. The three programs above, and one with both an ordinary and a boolean position, answer as Node does on both backends.
 2. No bytes change for programs whose position is already an f64.
+
+## Result (2026-12-24)
+
+The cause was not the call. `+` on a boolean converts its i32 to an f64, and the position is converted back with
+`i32.trunc_sat_f64_s`. The integer pass (`src/ir/passes/narrow-integers.ts`) replaced that pair by the i32 before it, which is
+typed as a boolean, so the call got a boolean where the routine takes a number. The pass now keeps the conversion where the
+word is a boolean (`WordValues.isBoolean`). The check in `nativeCallAbiBindings` is unchanged.
+
+Test: `tests/issue-8934-converted-boolean-as-position.test.ts`, on both backends, against Node.
