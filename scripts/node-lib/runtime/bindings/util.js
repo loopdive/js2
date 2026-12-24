@@ -95,18 +95,17 @@ absent(unavailable, ["previewEntries of a WeakMap or WeakSet"]);
 // The index in `ITERATION_KINDS` (`iterator-objects.ts`) of the kind of `entries()`.
 const KIND_ENTRIES = 2;
 /**
- * What a Map, a Set or an iterator of one still holds, in one list; with `isIterator` also whether that list alternates
- * keys and values. Of an iterator a copy is read, so `value` itself does not move on.
+ * What a Map or Set iterator still holds, in one list; asked with a second argument also whether that list alternates
+ * keys and values. A copy is read, so `value` itself does not move on. Node's own files pass no Map and no Set.
  */
-module.exports.previewEntries = function previewEntries(value, isIterator) {
-  const { isMap, isSet, isWeakMap, isWeakSet } = requireBuiltin("internal/util/types");
+module.exports.previewEntries = function previewEntries(value) {
+  const { isWeakMap, isWeakSet } = requireBuiltin("internal/util/types");
   if (isWeakMap(value) || isWeakSet(value)) unavailable["previewEntries of a WeakMap or WeakSet"]();
-  const collection = isMap(value) || isSet(value);
-  const rest = collection ? value : __js2wasm_slot(value, "iteratorCopy");
+  const rest = __js2wasm_slot(value, "iteratorCopy");
   if (rest === undefined) return undefined;
-  const isKeyValue = isMap(value) || __js2wasm_slot(value, "iteratorKind") === KIND_ENTRIES;
+  const isKeyValue = __js2wasm_slot(value, "iteratorKind") === KIND_ENTRIES;
   const entries = isKeyValue ? [...rest].flat() : [...rest];
-  return isIterator ? [entries, isKeyValue] : entries;
+  return arguments.length === 1 ? entries : [entries, isKeyValue];
 };
 // Known difference: a js2 program does not know the file of a caller, so a deprecated function that only a package calls
 // warns too.

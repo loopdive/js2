@@ -62,7 +62,7 @@ const ofIterator =
   (found: (b: ObjectStaticBuilders, instr: Call, family: IteratorObjectKind) => Arm): SlotArm =>
   (b, instr, kind) => {
     const none = undefinedAnswer(b, instr);
-    if (!isOrdinaryObject(kind)) return none;
+    if (!isOrdinaryObject(kind) || !holdsFamily(b.program, "collectionIterator")) return none;
     return COLLECTION_ITERATOR_KINDS.reduce<Arm>(
       (other, family) => (result) => {
         const is = b.fresh();

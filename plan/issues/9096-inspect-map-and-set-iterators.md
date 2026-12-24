@@ -43,3 +43,10 @@ Reading the iterator would move it on, and the language has no way to copy one, 
 - `tests/issue-8802-node-lib-modules.test.ts`: `previewEntries` answers as Node 24's binding.
 - Programs that do not ask for the two slots compile to the same bytes.
 - Quality: no new contract, and no second copy of the dispatch over kinds.
+
+## Review
+
+2026-12-24, a reviewer with fresh context: no wrong answer that `util.inspect` or `console.table` can reach. Fixed after it:
+the test of the family that the sibling arms have, the count of arguments as Node's C++ asks it, and a branch for Maps and
+Sets that no file of Node reaches. Kept: the binding reads the copy with the language's own `next` and `flat`, as its
+siblings do, so a program that replaces those changes what is printed.
