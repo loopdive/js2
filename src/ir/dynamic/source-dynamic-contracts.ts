@@ -117,6 +117,7 @@ import { endsExpectedArguments } from "../functions/parameter-entry-bindings.js"
 import type { CodeStrictness } from "../from-ast.js";
 import {
   freshWithStoreSources,
+  functionSources,
   literalDynamicCodeCallees,
   NO_LITERAL_DYNAMIC_CODE,
   type LiteralDynamicCodeSites,
@@ -597,9 +598,9 @@ const publishedNames = ({ publishingEvalSources }: LiteralDynamicCodeSites): Rea
   new Set([...(publishingEvalSources?.values() ?? [])].flatMap((names) => [...names]));
 
 /** Whether literal dynamic code makes a function value: a `Function` site, or an eval publishing a declaration. */
-const makesLiteralCodeFunctions = ({ functionSites, publishingEvalSources }: LiteralDynamicCodeSites): boolean =>
-  functionSites.size > 0 ||
-  [...(publishingEvalSources?.keys() ?? [])].some((file) => file.statements.some(ts.isFunctionDeclaration));
+const makesLiteralCodeFunctions = (code: LiteralDynamicCodeSites): boolean =>
+  functionSources(code).length > 0 ||
+  [...(code.publishingEvalSources?.keys() ?? [])].some((file) => file.statements.some(ts.isFunctionDeclaration));
 
 /**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
@@ -670,7 +671,7 @@ export function programDynamicContracts(
   // startup Script instantiates its properties; eval's own function activations stay separate.
   const freshStores = freshWithStoreSources(literalCode.evalCalls);
   const globalEvalSources = new Set(literalCode.evalCalls.values());
-  const literalFunctions = new Set(literalCode.functionSites.values());
+  const literalFunctions = new Set(functionSources(literalCode));
   const entry = ownStartup[0];
   const isScript = entry !== undefined && sourceGoal(entry) === "script";
   const scriptReceiverWrites =
