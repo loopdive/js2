@@ -138,8 +138,8 @@ const createRow = (family: DisposableStackFamily) => ({
 
 /** The rows of the stacks' and their capabilities' contracts (`realm-disposable-bodies.ts`). */
 export const DISPOSABLE_STORAGE_ROWS = {
-  "js.object.create-disposable-stack": createRow("disposableStack"),
-  "js.object.create-async-disposable-stack": createRow("asyncDisposableStack"),
+  [DISPOSABLE_STACKS.disposableStack.create]: createRow("disposableStack"),
+  [DISPOSABLE_STACKS.asyncDisposableStack.create]: createRow("asyncDisposableStack"),
   "js.object.disposable-stack-disposed": slotRow("disposed", I32),
   "js.object.disposable-stack-capability": slotRow("capability", EXT),
   "js.object.disposable-stack-take": {

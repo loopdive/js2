@@ -5,12 +5,11 @@
  * between its awaits (`array-from-async-helper.ts`).
  */
 import { IR_DYN_ARRAY_FROM_ASYNC } from "../../shared/contracts/array-from-async-helper.js";
-import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { created, mapperTest } from "./dynamic-array-from.js";
 import { setLength } from "./dynamic-array-like.js";
-import { startCoroutine } from "./dynamic-async-functions.js";
+import { startSharedCoroutine } from "./dynamic-async-functions.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import { createIndexOrThrow, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { namedKey, operand, typeError } from "./dynamic-realm-calls.js";
@@ -24,17 +23,15 @@ const FROM_ASYNC = "Array.fromAsync";
 export function arrayFromAsync(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, receiver, args } = call;
   const operands = [args[0], args[1], args[2]].map((value) => operand(b, instr, value));
-  const coroutine = b.fresh();
   return [
     ...operands.flatMap(({ instrs }) => instrs),
-    {
-      kind: "call",
-      target: irRuntimeFuncRef(IR_DYN_ARRAY_FROM_ASYNC),
-      args: [receiver, ...operands.map(({ value }) => value)],
-      result: coroutine,
-      resultType: CARRIER,
-    },
-    ...startCoroutine(b, instr, coroutine, result),
+    ...startSharedCoroutine(
+      b,
+      instr,
+      IR_DYN_ARRAY_FROM_ASYNC,
+      [receiver, ...operands.map(({ value }) => value)],
+      result,
+    ),
   ];
 }
 

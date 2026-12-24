@@ -7,6 +7,7 @@
  * coroutine and its promise's resolving functions, each of which resumes the coroutine with the settled value in its own mode. A
  * coroutine that completes resolves the promise with its return value; one that throws rejects it.
  */
+import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
 import { AWAIT_FUNCTIONS, PROMISE_STATE, type AbstractFunction } from "../../shared/contracts/promise-members.js";
 import { ASYNC_FUNCTION_PROTOTYPE_ID } from "../../runtime/contracts/native-realm-catalog.js";
@@ -132,6 +133,21 @@ export function startCoroutine(
     b.intrinsic(instr, "js.value.undefined", [], absent),
     ...resume(b, instr, state, RESUME_MODE.next, absent),
     carried(promise, result),
+  ];
+}
+
+/** {@link startCoroutine} of the coroutine a built-in's shared function `symbol` makes of `args`. */
+export function startSharedCoroutine(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  symbol: string,
+  args: readonly IrValueId[],
+  result: IrValueId,
+): IrInstr[] {
+  const coroutine = b.fresh();
+  return [
+    { kind: "call", target: irRuntimeFuncRef(symbol), args, result: coroutine, resultType: CARRIER },
+    ...startCoroutine(b, instr, coroutine, result),
   ];
 }
 

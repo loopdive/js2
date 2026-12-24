@@ -12,12 +12,11 @@ import {
   type DisposableStackMethod,
 } from "../../shared/contracts/disposable-stacks.js";
 import { IR_DYN_DISPOSE_ASYNC } from "../../shared/contracts/dynamic-disposal-helper.js";
-import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
-import { orRejected, startCoroutine } from "./dynamic-async-functions.js";
+import { orRejected, startSharedCoroutine } from "./dynamic-async-functions.js";
 import {
   addAsyncDisposableResource,
   addDisposableResource,
@@ -140,7 +139,7 @@ const dispose: Algorithm = (b, { instr, receiver }, result) => {
 
 /** `disposeAsync()`: the promise of the coroutine that disposes the resources, none of a disposed stack. */
 const disposeAsync: Algorithm = (b, { instr, receiver }, result) => {
-  const [resources, coroutine] = [b.fresh(), b.fresh()];
+  const resources = b.fresh();
   return [
     ...byState(
       b,
@@ -148,22 +147,9 @@ const disposeAsync: Algorithm = (b, { instr, receiver }, result) => {
       (r) => [noResources(r)],
       (r) => takeResources(b, receiver, r),
     )(resources),
-    {
-      kind: "call",
-      target: irRuntimeFuncRef(IR_DYN_DISPOSE_ASYNC),
-      args: [resources],
-      result: coroutine,
-      resultType: CARRIER,
-    },
-    ...startCoroutine(b, instr, coroutine, result),
+    ...startSharedCoroutine(b, instr, IR_DYN_DISPOSE_ASYNC, [resources], result),
   ];
 };
-
-/** The contract that creates each stack. */
-const CREATE = {
-  disposableStack: "js.object.create-disposable-stack",
-  asyncDisposableStack: "js.object.create-async-disposable-stack",
-} as const satisfies Record<DisposableStackFamily, string>;
 
 /** `move()`: a new pending stack with the capability, which leaves this one disposed. */
 const move =
@@ -171,7 +157,7 @@ const move =
   (b, call, result) =>
     whilePending(b, DISPOSABLE_STACKS[family].name, call, (r) => {
       const capability = b.fresh();
-      return [take(call.receiver, capability), realmCall(CREATE[family], [capability], r)];
+      return [take(call.receiver, capability), realmCall(DISPOSABLE_STACKS[family].create, [capability], r)];
     })(result);
 
 /** The methods that differ between the stacks only in the resources they make. */
@@ -185,12 +171,14 @@ const adding = (family: DisposableStackFamily, addResource: AddResource, callOf:
   };
 };
 
-const ALGORITHMS: Readonly<Record<DisposableStackFamily, Partial<Record<DisposableStackMethod, Algorithm>>>> = {
+const ALGORITHMS = {
   disposableStack: { ...adding("disposableStack", addDisposableResource, callResource), dispose },
   asyncDisposableStack: {
     ...adding("asyncDisposableStack", addAsyncDisposableResource, asyncCallResource),
     disposeAsync,
   },
+} satisfies {
+  [Family in DisposableStackFamily]: Record<(typeof DISPOSABLE_STACKS)[Family]["methods"][number], Algorithm>;
 };
 
 /**
@@ -204,7 +192,8 @@ export function disposableStackMethod(
   call: BuiltinCall,
   result: IrValueId,
 ): IrInstr[] {
-  const algorithm: Arm = (r) => ALGORITHMS[family][name]!(b, call, r);
+  const algorithms: Partial<Record<DisposableStackMethod, Algorithm>> = ALGORITHMS[family];
+  const algorithm: Arm = (r) => algorithms[name]!(b, call, r);
   const answer: Arm = (r) =>
     requireReceiverBrand(b, call, REALM_BRAND[family], DISPOSABLE_STACKS[family].name, name, algorithm, r);
   return name === "disposeAsync" ? orRejected(b, call.instr, answer)(result) : answer(result);
@@ -219,5 +208,5 @@ export function dynamicDisposableStackConstruction(
   const withoutNew = requiresNew(b, instr, DISPOSABLE_STACKS[family].name, instr.result!);
   if (withoutNew) return withoutNew;
   const none = b.fresh();
-  return [noResources(none), realmCall(CREATE[family], [none], instr.result!)];
+  return [noResources(none), realmCall(DISPOSABLE_STACKS[family].create, [none], instr.result!)];
 }

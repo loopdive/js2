@@ -5,7 +5,7 @@
  * slots, [[DisposableState]] (whether it is disposed) and its [[DisposeCapability]]. The capability is a record of its
  * own, which `move` hands to the new stack: what a call that began before adds to it is then the new stack's.
  * `js.object.dispose-capability-*` read and write its resources, a list linked from the last one added (`null` when
- * empty), whose elements only `dynamic-dispose.ts` and `dynamic-async-dispose.ts` read.
+ * empty), whose elements only `program/dynamic-dispose.ts` and `async/async-disposal.ts` read.
  */
 import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";

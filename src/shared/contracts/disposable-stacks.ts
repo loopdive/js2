@@ -5,7 +5,7 @@
  * The catalog's rows (`native-realm-catalog.ts`, `disposableStackRows`) read this one table; every method has its
  * algorithm in `dynamic-disposable-stacks.ts`.
  */
-import type { RealmMethod as Member } from "./realm-method.js";
+import type { RealmMethod } from "./realm-method.js";
 
 const SLOT = "RequireInternalSlot";
 const ADD = [SLOT, "AddDisposableResource"];
@@ -15,23 +15,26 @@ function disposableStack<
   const Name extends string,
   const Disposer extends string,
   const DisposerSymbol extends "dispose" | "asyncDispose",
->(name: Name, disposer: Disposer, symbol: DisposerSymbol) {
+  const Create extends string,
+>(name: Name, disposer: Disposer, symbol: DisposerSymbol, create: Create) {
   const prototype = `${name}.prototype` as const;
-  const rows: readonly Member[] = [
+  const rows = [
     ["adopt", 2, ADD],
     ["defer", 1, ADD],
     [disposer, 0, [SLOT, "DisposeResources"]],
     ["move", 0, [SLOT, "OrdinaryCreateFromConstructor"]],
     ["use", 1, ADD],
-  ];
+  ] as const satisfies readonly RealmMethod[];
   return Object.freeze({
     name,
     prototype,
     disposer,
     symbol,
+    /** The contract that creates one. */
+    create,
     /** The catalog id of the `disposed` getter. */
     getter: `%get ${prototype}.disposed%`,
-    methods: ["adopt", "defer", disposer, "move", "use"] as const,
+    methods: rows.map(([method]) => method),
     /** The catalog's rows of the methods. */
     rows,
   });
@@ -39,8 +42,13 @@ function disposableStack<
 
 /** The stacks by the realm family that holds each, which is also the name of its brand (`REALM_BRAND`). */
 export const DISPOSABLE_STACKS = Object.freeze({
-  disposableStack: disposableStack("DisposableStack", "dispose", "dispose"),
-  asyncDisposableStack: disposableStack("AsyncDisposableStack", "disposeAsync", "asyncDispose"),
+  disposableStack: disposableStack("DisposableStack", "dispose", "dispose", "js.object.create-disposable-stack"),
+  asyncDisposableStack: disposableStack(
+    "AsyncDisposableStack",
+    "disposeAsync",
+    "asyncDispose",
+    "js.object.create-async-disposable-stack",
+  ),
 });
 export type DisposableStackFamily = keyof typeof DISPOSABLE_STACKS;
 export type DisposableStackMethod = (typeof DISPOSABLE_STACKS)[DisposableStackFamily]["methods"][number];

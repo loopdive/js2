@@ -87,3 +87,12 @@ What is left:
 - Two aborts that main has too: `Reflect.ownKeys` of a stack's constructor or prototype, whose rows are not whole; and
   `instanceof` in a program that has an async function and names `Reflect.ownKeys`, which finds
   `Function.prototype[Symbol.hasInstance]` in the whole row and cannot call it.
+- A block name that shadows an outer one and is initialised by an object literal with a method
+  (`{ using x = { [Symbol.dispose]() {} }; }` inside `let x`), and `new` of a stack constructor held in a variable, abort
+  on the base commit too.
+
+**Fresh-context review of 543bfb0024:** no wrong answer, and nothing the base compiles is refused. Fixed: every `await
+using` scope had paid for an argument list only `adopt` needs, so scopes call the disposer directly again; the start of a
+built-in's coroutine is one helper (`startSharedCoroutine`); a stack's methods derive from its rows, a missing algorithm is
+a type error again, and the contract that creates a stack stands in `DISPOSABLE_STACKS` alone. Kept: `disposeAsync` is
+named where its bad receiver rejects, because it is the only method that answers a promise.

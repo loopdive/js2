@@ -522,9 +522,9 @@ const PROMISE_HELD = [
  * (#8565, #8898) A stack's family, held whole with its getter: a resource may be another stack, whose disposer the realm
  * reads and calls. `contract` creates its stacks; the other contracts of a stack are its methods', which name it.
  */
-function disposableStackFamily({ name, getter }: { name: string; getter: string }, contract: string): HeldFamily {
+function disposableStackFamily({ name, getter, create }: { name: string; getter: string; create: string }): HeldFamily {
   const members = [...familyIntrinsics([name]), getter];
-  return { members, contracts: new Set([contract]), base: members, throws: ["%TypeError%"] };
+  return { members, contracts: new Set([create]), base: members, throws: ["%TypeError%"] };
 }
 /**
  * (#8571) Whether a use can yield an object of the buffer constructor `name`: the contract that creates one, and, for
@@ -856,8 +856,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: PROMISE_HELD,
     throws: ["%TypeError%"],
   },
-  disposableStackFamily(DISPOSABLE_STACKS.disposableStack, "js.object.create-disposable-stack"),
-  disposableStackFamily(DISPOSABLE_STACKS.asyncDisposableStack, "js.object.create-async-disposable-stack"),
+  disposableStackFamily(DISPOSABLE_STACKS.disposableStack),
+  disposableStackFamily(DISPOSABLE_STACKS.asyncDisposableStack),
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
   // pinned.
   {
