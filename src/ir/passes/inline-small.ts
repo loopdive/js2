@@ -278,7 +278,7 @@ function inlineIntoFunction(
 /** Where a buffer stands: `loop` if it can run more than once in one call of the function, however deep. */
 type Place = "block" | "arm" | "loop";
 
-function isLoop({ kind }: IrInstr): boolean {
+export function isLoop({ kind }: IrInstr): boolean {
   return kind === "while.loop" || kind === "for.loop" || kind.startsWith("forof.");
 }
 
