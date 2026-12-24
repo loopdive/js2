@@ -650,8 +650,8 @@ const argumentObjectShapes = new WeakMap<ArgumentsFrameOwner, false | ReadonlySe
 
 /**
  * (#8464) A function whose Prepared entry can take its invocation's arguments: a declaration, an expression, and an
- * object literal's method or accessor, a synchronous generator method (#8314), or (#8229) a class constructor or
- * ordinary method.
+ * object literal's method or accessor, a synchronous generator method (#8314), or (#8229) a class constructor,
+ * ordinary method or accessor.
  */
 export type ArgumentsFrameOwner =
   | ts.FunctionDeclaration
@@ -671,15 +671,14 @@ export function hasArgumentsFrame(fn: ts.Node): fn is ArgumentsFrameOwner {
 }
 
 /**
- * (#8229) A class constructor or ordinary method, whose entry takes its arguments as a function expression's does.
- * Class code is strict: no index aliases a parameter.
+ * (#8229) A class constructor, ordinary method or (#8885) accessor, whose entry takes its arguments as a function
+ * expression's does. Class code is strict: no index aliases a parameter.
  */
 export function hasClassArgumentsFrame(fn: ts.Node): boolean {
   if (ts.isConstructorDeclaration(fn)) return true;
   return (
-    ts.isMethodDeclaration(fn) &&
+    (ts.isAccessor(fn) || (ts.isMethodDeclaration(fn) && !fn.asteriskToken)) &&
     ts.isClassLike(fn.parent) &&
-    !fn.asteriskToken &&
     !(ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async)
   );
 }
@@ -699,12 +698,11 @@ function isNestedDeclaration(fn: ts.SignatureDeclaration): boolean {
 
 /**
  * The formals a materialized arguments object must alias in sloppy code. An empty set needs only ordinary storage.
- * (#8229) A constructor's object maps none; an ordinary class method's entry builds no object.
+ * (#8229) A class member's object maps none: class code is strict.
  */
 export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
   if (
     !hasArgumentsFrame(fn) ||
-    (ts.isMethodDeclaration(fn) && hasClassArgumentsFrame(fn)) ||
     !fn.body ||
     fn.asteriskToken ||
     fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
@@ -713,9 +711,11 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
     return false;
   const cached = argumentObjectShapes.get(fn);
   if (cached !== undefined) return cached;
-  // (#8464) Only a simple list's formals are mapped (§10.2.11 step 22).
+  // (#8464) Only a simple list's formals are mapped (§10.2.11 step 22), and none in class code.
   const formals = new Set(
-    isSimpleParameterList(fn.parameters) ? fn.parameters.map((p) => (p.name as ts.Identifier).text) : [],
+    !hasClassArgumentsFrame(fn) && isSimpleParameterList(fn.parameters)
+      ? fn.parameters.map((p) => (p.name as ts.Identifier).text)
+      : [],
   );
   // An unconditional deletion on entry severs this index's parameter mapping before it can be observed.
   for (const statement of fn.body.statements) {
@@ -762,9 +762,8 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
     return forEachChild(node, (child) => visit(child, nested));
   };
   const names = [...fn.parameters, fn.body].some((part) => visit(part, false)) ? false : observed;
-  const mapped = names && ts.isConstructorDeclaration(fn) ? new Set<string>() : names;
-  argumentObjectShapes.set(fn, mapped);
-  return mapped;
+  argumentObjectShapes.set(fn, names);
+  return names;
 }
 
 /** (#8269) The entry builds `fn`'s arguments object as the binding its body's `var arguments` or `=` rebinds. */

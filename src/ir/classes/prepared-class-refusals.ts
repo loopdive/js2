@@ -257,8 +257,8 @@ function initializerRefusal(code: ts.Node, where: string): string | undefined {
 /**
  * (#7844) What a member unit's body lowering (`lowerFunctionAstToIr`) refuses, refused here first so the unit is never
  * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), a `super` reference (its
- * [[HomeObject]] comes with the extends work, #7488), an `arguments` use outside a constructor's, an ordinary
- * method's or a sync generator method's entry frame (`arguments-object.ts`), and a direct `eval` (a program with a
+ * [[HomeObject]] comes with the extends work, #7488), an `arguments` use outside a constructor's, an accessor's,
+ * an ordinary method's or a sync generator method's entry frame (`arguments-object.ts`), and a direct `eval` (a program with a
  * literal eval site is refused above, so any other has no eval provider).
  */
 function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
