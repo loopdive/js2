@@ -27,6 +27,10 @@ export class BumpAllocator {
   get used(): boolean {
     return this.#index !== undefined;
   }
+  /** The global that holds the pointer, where `used`. */
+  get pointer(): number | undefined {
+    return this.#index;
+  }
   #top(): number {
     const init = [i32(this.#firstFree)];
     return (this.#index ??= this.#sink.addGlobal({ name: "__heap_top", type: I32, mutable: true, init }));

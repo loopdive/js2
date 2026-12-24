@@ -1668,7 +1668,6 @@ export function compileBinaryExpression(
   if (objectPlus && admitsObjectAddition(ctx, leftTsType, rightTsType, expr.left, expr.right)) {
     return emitObjectAdd(ctx, fctx, expr);
   }
-  // (#6788) JS-host twin for an ARRAY operand — see host-carrier-to-primitive.ts.
   if (
     !wrapperEquality &&
     isStringType(leftTsType) &&
