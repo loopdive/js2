@@ -13443,11 +13443,27 @@
       "nextBoundary": "Take the boolean and void proofs of an operand as facts instead of its TS syntax, so the mapping leaves the frontend wrapper."
     },
     {
+      "path": "src/ir/analysis/object-flow/audit.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9067",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/object-flow/built-ins.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/built-ins/any-function.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9067",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
@@ -13507,11 +13523,27 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/object-flow/built-ins/runs.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9067",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/object-flow/built-ins/strings.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/conditions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9067",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {

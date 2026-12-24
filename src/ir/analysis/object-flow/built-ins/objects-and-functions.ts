@@ -12,13 +12,14 @@ const forKeys = (call: Call, run: (key: Key) => void): void =>
 
 function defineProperty({ at, in: { machine } }: Call, target: Known, key: Key, descriptor: Known): void {
   machine.store(target, key, machine.stored(descriptor, "value", at));
-  for (const object of machine.outside.changed(target)) typeof key === "string" ? object.fix(key) : object.freeze();
+  for (const object of machine.outside.changed(target, key))
+    typeof key === "string" ? object.fix(key) : object.freeze();
   for (const accessor of ["get", "set"] as const)
     define(machine, target, accessor, key, machine.read(descriptor, accessor, at));
 }
 
 function define({ outside }: Machine, target: Known, accessor: Accessor, key: Key, fn: Known): void {
-  for (const object of outside.changed(target)) object.define(accessor, key, present(fn));
+  for (const object of outside.changed(target, key)) object.define(accessor, key, present(fn));
 }
 
 function defineAll(call: Call, target: Known, descriptors: Known): void {
@@ -45,22 +46,36 @@ const defineAccessor =
 const setPrototype =
   (result: (call: Call) => Known): Row =>
   (call) => {
-    for (const { prototypes } of call.in.machine.outside.changed(first(call))) prototypes.add(argument(call.args, 1));
+    for (const { prototypes } of call.in.machine.outside.changed(first(call), "__proto__"))
+      prototypes.add(argument(call.args, 1));
     return result(call);
   };
 
 const getPrototype = (call: Call): Known => {
+  if (call.in.machine.audit) return call.in.machine.above(first(call), call.at);
   const above = objectsOf(first(call)).map(({ prototypes }) => prototypes);
   const isPlain = [...first(call).types].some((type) => typeof type === "string");
   const other = isPlain ? open("prototype of a primitive value", call.at) : NONE;
   return join(only("null"), openPart(first(call)), other, ...above);
 };
 
+/** The same object stands for the descriptors of all properties that `at` asks for. */
+function descriptor(call: Call, value: Known): Known {
+  const { machine } = call.in;
+  const made = only(call.in.object(call.at, "descriptor"));
+  machine.store(made, "value", value);
+  for (const name of ["get", "set"])
+    machine.store(made, name, open(`${name} of a descriptor`, call.at, machine.audit && "reached"));
+  for (const name of ["writable", "enumerable", "configurable"]) machine.store(made, name, BOOLEAN);
+  return made;
+}
+
 const ownValues = (call: Call): Known => call.in.machine.read(first(call), ANY, call.at);
 const names: Row = (call) => call.in.array(call.at, STRING);
 
 /** Later stores can fail. */
 const freeze: Row = (call) => {
+  call.in.machine.audit?.change(first(call), undefined, call.at);
   for (const object of objectsOf(first(call))) object.freeze();
   return first(call);
 };
@@ -85,9 +100,24 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
       more
         ? { listed, more: join(more, argumentsFrom(later, 0)) }
         : { listed: [...listed, ...later.listed], more: later.more };
+    // A function can be bound to itself: such a call adds its arguments to those of the one that runs already.
+    const [inner, result] = [machine.cellAt(at, "inner"), machine.cellAt(at, "result")];
+    let isRunning = false;
+    const once = (later: Arguments, run: (args: Arguments) => Known): Known => {
+      if (isRunning) {
+        inner.add(argumentsFrom(later, 0));
+        return result;
+      }
+      isRunning = true;
+      const hasInner = inner.open !== undefined || inner.types.size > 0;
+      const given = run(joined(hasInner ? { listed: later.listed, more: join(later.more ?? NONE, inner) } : later));
+      result.add(given);
+      isRunning = false;
+      return given;
+    };
     return builtIns.function(at, "bound", {
-      call: (_, later, from) => machine.call(target, own, joined(later), from),
-      construct: (_, later, from) => machine.construct(target, joined(later), from),
+      call: (_, later, from) => once(later, (args) => machine.call(target, own, args, from)),
+      construct: (_, later, from) => once(later, (args) => machine.construct(target, args, from)),
     });
   },
   "Object.assign": (call) => {
@@ -110,6 +140,16 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   "Object.freeze": freeze,
   "Object.seal": freeze,
   "Object.preventExtensions": freeze,
+  "Object.getOwnPropertyDescriptor": (call) => {
+    const values: Known[] = [];
+    forKeys(call, (key) => values.push(call.in.machine.read(first(call), key, call.at)));
+    return join(descriptor(call, join(...values)), only("undefined"));
+  },
+  "Object.getOwnPropertyDescriptors": (call) => {
+    const made = only(call.in.object(call.at, "descriptors"));
+    call.in.machine.store(made, ANY, descriptor(call, ownValues(call)));
+    return made;
+  },
   "Object.getPrototypeOf": getPrototype,
   "Object.setPrototypeOf": setPrototype(first),
   "Object.keys": names,
@@ -134,6 +174,13 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   "Reflect.deleteProperty": (call) => {
     forKeys(call, (key) => call.in.machine.remove(first(call), key));
     return BOOLEAN;
+  },
+  "Reflect.get": (call) => {
+    const { keysAt, machine } = call.in;
+    const self = call.args.listed[2];
+    return join(
+      ...keysAt(call.at, 1, argument(call.args, 1)).map((key) => machine.read(first(call), key, call.at, self)),
+    );
   },
   "Reflect.getPrototypeOf": getPrototype,
   "Reflect.ownKeys": (call) => call.in.array(call.at, only("string", "symbol")),

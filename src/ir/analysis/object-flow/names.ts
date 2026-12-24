@@ -113,6 +113,7 @@ export class Names {
 
   /** The file stores in a global name that it does not declare. */
   writeGlobal(name: string, value: Known): void {
+    this.flow.audit?.change(this.flow.builtIns.globalObject(this.flow.at), name, this.flow.at);
     this.flow.outside.handOut(value);
     this.#globalWrites.add(name);
   }

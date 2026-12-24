@@ -11,7 +11,21 @@ import type { AbstractObject } from "./objects.js";
 export interface Open {
   readonly reason: string;
   readonly at: ts.Node;
+  /** Where the value comes from, if an audit asks; none stands for one that the caller of the file gives. */
+  readonly from?: Provenance;
 }
+
+/**
+ * (#9067) What an unknown value may be besides an object of the caller: a part of the host, something that a prototype
+ * or a key which is not spelled leads to, or what running a text as code gives. A later one covers those before it.
+ */
+export type Provenance = (typeof PROVENANCES)[number];
+const PROVENANCES = ["host", "reached", "code"] as const;
+const rank = ({ from }: Open): number => (from ? PROVENANCES.indexOf(from) : -1);
+
+/** The first reason stays, so that a repeated join is stable, unless a later one covers more. */
+export const wider = (first: Open | undefined, second: Open | undefined): Open | undefined =>
+  !first || (second && rank(second) > rank(first)) ? second : first;
 
 /** A primitive type or an object the file does not show, by name; or an object the file creates. */
 export type Type = string | AbstractObject;
@@ -50,7 +64,10 @@ export const isPrimitive = (type: Type): type is string => PRIMITIVES.has(type);
 export const isNumber = (type: Type): boolean => type === "number" || type === "int32";
 export const canBeFalsy = (type: Type): boolean => PRIMITIVES.has(type) && type !== "symbol";
 
-export const open = (reason: string, at: ts.Node): Known => ({ types: NONE.types, open: { reason, at } });
+export const open = (reason: string, at: ts.Node, from?: Provenance): Known => ({
+  types: NONE.types,
+  open: from ? { reason, at, from } : { reason, at },
+});
 
 export const objectsOf = ({ types }: Known): AbstractObject[] => [...types].filter((type) => typeof type !== "string");
 
@@ -63,13 +80,12 @@ export const objectPart = (known: Known): Known => ({ types: new Set(objectsOf(k
 /** What is left of the value without the types it is known to have. */
 export const openPart = ({ open }: Known): Known => ({ types: NONE.types, open });
 
-/** The first operand's reason stays, so that a repeated join is stable. */
 export function join(...parts: readonly Known[]): Known {
   const types = new Set<Type>();
   let open: Open | undefined;
   for (const part of parts) {
     for (const type of part.types) types.add(type);
-    open ??= part.open;
+    open = wider(open, part.open);
   }
   return { types, open };
 }

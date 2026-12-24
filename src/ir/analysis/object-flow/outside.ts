@@ -108,7 +108,8 @@ export class Outside {
   }
 
   /** The objects that a store into one of the values can change. */
-  changed(values: Known): AbstractObject[] {
+  changed(values: Known, key?: Key): AbstractObject[] {
+    this.flow.audit?.change(values, key, this.flow.at);
     return values.open ? [...objectsOf(values), this.#anyHandedOut] : objectsOf(values);
   }
 

@@ -145,14 +145,18 @@ const PROPERTIES: Readonly<Record<string, string>> = {
 /** Objects that are neither a function nor a prototype. */
 const NAMESPACES: ReadonlySet<string> = new Set(["Atomics", "Intl", "JSON", "Math", "Reflect", "console"]);
 
+const listedAt = (path: string): readonly string[] =>
+  Object.hasOwn(PROPERTIES, path) ? PROPERTIES[path]!.split(" ") : [];
+
 const parsed = new Map<string, ReadonlyMap<string, string>>();
 
 function propertiesOf(path: string): ReadonlyMap<string, string> {
   let properties = parsed.get(path);
   if (!properties) {
-    const listed = PROPERTIES[path]?.split(" ") ?? [];
     properties = new Map(
-      listed.map((each) => each.split(":") as [string, string?]).map(([name, kind = "object"]) => [name, kind]),
+      listedAt(path)
+        .map((each) => each.split(":") as [string, string?])
+        .map(([name, kind = "object"]) => [name, kind]),
     );
     parsed.set(path, properties);
   }
@@ -165,12 +169,15 @@ export function engineProperty(path: string, name: string): string | undefined {
   return propertiesOf(path).get(name);
 }
 
+/** The names of all that `engineProperty` knows, but for `__proto__`. */
+export const engineProperties = (path: string): string[] =>
+  [...propertiesOf(path).keys()].filter((name) => name !== "__proto__" && !name.startsWith("@"));
+
 export const isEngineFunction = (path: string): boolean =>
   path === "Function.prototype" || !(path === "" || path.endsWith(".prototype") || NAMESPACES.has(path));
 
 /** The name of the method that iterates the object: empty where it has none, undefined without any symbol. */
 export const engineIterator = (path: string): string | undefined =>
-  PROPERTIES[path]
-    ?.split(" ")
+  listedAt(path)
     .find((each) => each.startsWith("@"))
     ?.slice(1);

@@ -4,6 +4,7 @@
 // `evaluation.ts` walks the code and reports each value here.
 import type ts from "typescript";
 import { BuiltIns } from "./built-ins.js";
+import type { Audit } from "./audit.js";
 import type { Machine } from "./machine.js";
 import { PROMISE } from "./built-ins/calls.js";
 import { Clock } from "./clock.js";
@@ -11,6 +12,7 @@ import { Contexts } from "./contexts.js";
 import { CONVERSIONS, Conversions, NUMBERS } from "./conversions.js";
 import { Functions } from "./functions.js";
 import {
+  isNullish,
   isPrimitive,
   join,
   keep,
@@ -68,6 +70,8 @@ export class ProgramFlow implements Machine {
   readonly clock = new Clock();
   readonly functions = new Functions(this);
   readonly outside: Outside;
+  /** The code that is walked. */
+  at: ts.Node;
   readonly thrown = new Cell(this.growth);
   readonly conversions = new Conversions(this);
   readonly #cells = new Map<object, Map<string, Cell>>();
@@ -78,7 +82,9 @@ export class ProgramFlow implements Machine {
     /** What the walked code gave an expression. */
     readonly valueAt: (node: ts.Expression) => Known,
     keysAt: BuiltIns["keysAt"],
+    readonly audit?: Audit,
   ) {
+    this.at = source;
     this.outside = new Outside(this, source);
     this.builtIns = new BuiltIns(this, source, keysAt);
   }
@@ -157,7 +163,7 @@ export class ProgramFlow implements Machine {
 
   #lookUp(of: Known, key: Key, at: ts.Node, absent: Known, self?: Known): Known {
     const found = new Cell();
-    found.add(openPart(of));
+    found.add(this.audit?.propertyOf(of, key, at) ?? openPart(of));
     for (const type of of.types) {
       if (type === "undefined" || type === "null") continue;
       if (key === "__proto__") {
@@ -166,9 +172,11 @@ export class ProgramFlow implements Machine {
         continue;
       }
       if (typeof type !== "string" && typeof key !== "string") type.list("property whose name is not spelled", at);
+      if (key === ANY && this.audit?.canLeadAway(key)) found.add(this.#above(type, at));
       const run = (getter: Known): Known => this.call(getter, self ?? only(type), { listed: [] }, at);
       if (typeof type !== "string") type.read(key, run, found, absent);
-      else if (!isPrimitive(type)) found.add(open("property of an object that the file does not create", at));
+      else if (!isPrimitive(type))
+        found.add(this.#elsewhere("property of an object that the file does not create", at));
       else if (type === "string" && key === "length") found.add(INT32);
       else if (type === "string" && (key === INDEX || (typeof key === "string" && isIndexName(key))))
         found.add(join(STRING, absent));
@@ -184,19 +192,38 @@ export class ProgramFlow implements Machine {
   #above(type: Type, at: ts.Node): Known {
     if (typeof type !== "string") return join(type.prototypes, only("null"));
     const owner = PROTOTYPE_OWNERS[type];
-    return owner ? this.builtIns.prototype(owner) : open("prototype of an object that the file does not create", at);
+    return owner
+      ? this.builtIns.prototype(owner)
+      : this.#elsewhere("prototype of an object that the file does not create", at);
+  }
+
+  #elsewhere(reason: string, at: ts.Node): Known {
+    return open(reason, at, this.audit && "reached");
+  }
+
+  /** What `Object.getPrototypeOf` gives. */
+  above(of: Known, at: ts.Node): Known {
+    return join(
+      this.audit?.propertyOf(of, "__proto__", at) ?? openPart(of),
+      ...[...of.types].filter((type) => !isNullish(type)).map((type) => this.#above(type, at)),
+    );
   }
 
   store(into: Known, key: Key, value: Known): void {
     if (into.open) this.outside.handOut(value);
     if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value, key);
     if (NUMBERS.has(key)) this.conversions.add(value);
-    for (const object of this.outside.changed(into)) {
+    for (const object of this.outside.changed(into, key)) {
       if (typeof key !== "string" || key === "__proto__")
         object.list("store under a name that is not spelled", this.source);
       const self = into.types.has(object) ? only(object) : openPart(into);
-      if (key === "__proto__") object.prototypes.add(objectPart(value));
-      else object.store(key, value, (setter) => this.call(setter, self, { listed: [value] }, this.source));
+      // An object without a prototype takes `__proto__` for any other key.
+      const isPrototype =
+        key === "__proto__" ||
+        (key === ANY && this.audit?.canLeadAway(key) && !object.isBuiltIn && object.hasSetPrototype);
+      if (isPrototype) object.prototypes.add(objectPart(value));
+      if (key !== "__proto__")
+        object.store(key, value, (setter) => this.call(setter, self, { listed: [value] }, this.source));
       if (CALLED_UNSEEN.has(key)) this.outside.touch(self);
       if (object.isBuiltIn && this.outside.mayRead(key)) this.outside.handOut(value, this.outside.anything);
     }
@@ -215,7 +242,7 @@ export class ProgramFlow implements Machine {
 
   remove(from: Known, key: Key): void {
     this.list(from, "property that is deleted", this.source);
-    for (const object of this.outside.changed(from)) object.remove(key);
+    for (const object of this.outside.changed(from, key)) object.remove(key);
   }
 
   /** What `for (… of value)` and a spread give; `await` and `yield*` ask more of the iterator. */
@@ -257,7 +284,7 @@ export class ProgramFlow implements Machine {
     const results = objectsOf(callee).map(({ code }) => code?.call(self, args, at) ?? NONE);
     if (isElsewhere(callee)) {
       const unknown = callee.open ? openPart(callee) : open("result of a function that the file does not create", at);
-      results.push(unknown);
+      results.push(this.audit ? this.audit.called(callee, args, at) : unknown);
       this.outside.call(self, args);
     }
     return join(...results);
@@ -271,9 +298,10 @@ export class ProgramFlow implements Machine {
         if (object.isContainer) this.store(only(object), ANY, join(this.outside.anything, argumentsFrom(args, 0)));
     const results = [...of.types].map((type) => this.call(this.read(only(type), key, at), only(type), args, at));
     if (of.open) {
+      this.audit?.callMethod(of, key, at);
       results.push(this.call(openPart(of), NONE, args, at));
       // It may be an array, a Map or a Set that was handed out.
-      for (const owner of CONTAINERS)
+      for (const owner of key === ANY && this.audit ? ["Array"] : CONTAINERS)
         this.call(this.read(this.builtIns.prototype(owner), key, at), openPart(of), args, at);
     }
     return join(...results);
@@ -287,6 +315,7 @@ export class ProgramFlow implements Machine {
     });
     if (isElsewhere(callee)) {
       results.push(open("object that a function outside the file makes", at));
+      this.audit?.called(callee, args, at);
       this.outside.call(NONE, args);
     }
     return join(...results);
