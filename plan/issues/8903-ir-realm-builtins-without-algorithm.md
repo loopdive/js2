@@ -16,11 +16,11 @@ area: ir
 language_feature: built-ins
 es_edition: multi
 goal: ir-full-coverage
-related: [7354, 8588, 8766, 8775]
+related: [7354, 8588, 8766, 8775, 8847, 8859, 8884]
 assignee: "ttraenkler/claude-receivers"
 origin: "Project lead, 2026-12-24: migrate what the old direct code generator can do to the IR"
 loc-budget-allow:
-  # 2026-12-24 (#8903): table rows only. The realm's one catalog names the new native methods, `@@toPrimitive` owners
+  # 2026-12-24 (#8903): table rows only. The realm's one catalog names the new native methods, `@@toPrimitive` owner
   # and `__proto__` accessors; the runtime resource table gets one row per new callable. The bodies are own modules.
   - src/runtime/contracts/native-realm-catalog.ts
   - src/backend/wasmgc/resources/native-source-objects.ts
@@ -54,17 +54,21 @@ Measured 2026-12-24 on 93444e9a1 (`TEST262_COMPILER_PATH=ir`, standalone; reason
 A to D are one mechanism: a catalog member that is `unavailable` becomes `native` and gets its algorithm next to its
 siblings. E to H follow once those stand, each by removing a stop, not by adding a path: E calls the replaced method, F
 drops the String special case because the realm's indexed reads serve String objects, G gives the accessor's two
-functions a rung, H lets the exec result carry `indices`. I stays refused here.
+functions a rung. I stays refused here.
+
+Main gained parts of this while the lane was open, and main's version is the one that stays: `RegExp.escape` and the
+match indices (B, H: #8847), `codePointAt` (#8859), the texts of `toString` and `toISOString` (#8884).
+`Symbol.prototype[@@toPrimitive]` (part of C) is #8994's.
 
 | Part | Where | Reuses | Old code it is taken from |
 |---|---|---|---|
 | A rows | `string-method-algorithms.ts` (`METHODS`) | the row table, `positions`, `argumentString` | `src/stdlib/strings.ts` |
-| `at`, `codePointAt` | new `src/ir/program/string-code-points.ts` | `codeUnitAt`, the surrogate ranges of `codePointWidth` | `src/codegen/string-ops.ts` |
+| `at` | `src/ir/program/dynamic-string-code-point.ts` | the position step of `codePointAt` (#8859) | `src/codegen/string-ops.ts` |
 | `padStart`, `padEnd` | new `src/ir/program/dynamic-string-pad.ts` | `js.object.string-repeat`, `-substring`, the length limit of `repeat` | `src/stdlib/strings.ts` |
-| `isWellFormed`, `toWellFormed`, `RegExp.escape` | new `src/runtime/wasmgc/values/` body over `stringScan` | the scan of `escape` | `src/codegen/wellformed-native.ts`, `emitStrRegexEscapeHelper` |
-| Date texts | a mode operand for the existing `buildDateToString` | the whole body | already shared |
+| `isWellFormed`, `toWellFormed` | new `src/runtime/wasmgc/values/` body over `stringScan` | the scan of `escape` | `src/codegen/wellformed-native.ts` |
+| Date texts | new `src/ir/program/date-texts.ts` | parts of the text of `toString` (`src/stdlib/date/text.ts`, #8884) | none |
 | `toJSON` | `dynamic-date.ts` | ToPrimitive, the method call | `src/codegen/date-*` |
-| `@@toPrimitive` | the catalog's "value under a well-known symbol" rows | `ordinaryToPrimitive`, `thisFamilyValue` | none |
+| `Date.prototype[@@toPrimitive]` | the catalog's "value under a well-known symbol" rows, `date-to-primitive.ts` | `ordinaryToPrimitive` | none |
 
 What is not supported is refused by name: `normalize` of a string that may change under the asked form (the Unicode
 tables are not on the IR path).
@@ -74,20 +78,21 @@ bytes. Quality: no second copy of a scan, a surrogate test or a length limit; ne
 
 ## Result
 
-Measured 2026-12-24 with `TEST262_COMPILER_PATH=ir`, standalone, base 93444e9a1. Two match-indices files hit
-the 10 s compile limit in the full run on the loaded box and passed in a run of their own.
+Measured 2026-12-24 with `TEST262_COMPILER_PATH=ir`, standalone. The merge is 58a421f64d, of main a55b4a82d5.
 
-| List | Base | Head |
-|---|---|---|
-| The gap (199 files) | 0 | 181 |
-| The guard (120 files) | not run | 120 |
+| List | Base 93444e9a1 | The lane alone | After the merge of main |
+|---|---|---|---|
+| The gap (199 files) | 0 | 181 | 175 |
+| The guard (120 files) | not run | 120 | 120 |
 
-- **Byte identity:** `scripts/prepared-byte-identity.mts` gives the same 805 lines on base and head. Those programs hardly
+The six files between 181 and 175 all need `Symbol.prototype[@@toPrimitive]`, which this issue no longer brings (#8994).
+
+- **Byte identity** (before the merge): `scripts/prepared-byte-identity.mts` gives the same 805 lines on base and head. Those programs hardly
   use built-ins, so ten small ones that do (join, indexOf, sort, replace, exec, Date, Symbol, computed reads) were compared
   too: only the two whose answer changed differ (`"abc".at(0)`; the text of an `Object.create(p)`).
-- **Removed:** the String-object special case of the Array methods, the "rootless chain" stop, the unbuilt-match-parts
-  fact with its three guards, the second table of accessor ids.
-- **Tests:** `tests/issue-8903-realm-builtin-algorithms.test.ts` compares 11 programs with Node. Tests that pinned a removed
+- **Removed:** the String-object special case of the Array methods, the "rootless chain" stop, the second table
+  of accessor ids.
+- **Tests:** `tests/issue-8903-realm-builtin-algorithms.test.ts` compares 9 programs with Node. Tests that pinned a removed
   stop now compare with Node.
 
 ### Left
@@ -99,7 +104,8 @@ the 10 s compile limit in the full run on the loaded box and passed in a run of 
 | `Array/prototype/{indexOf,lastIndexOf}/calls-only-has-on-prototype-after-length-zeroed`, `splice/create-proxy`, `isPrototypeOf/arg-is-proxy`, `Symbol.hasInstance/value-get-prototype-of-err`, `__proto__/set-cycle-shadowed` (6) | a Proxy as prototype, callee or species result |
 | `String/prototype/normalize/return-normalized-string{,-from-coerced-form}` (2) | the Unicode normalization tables are not on the IR path; a string a form may change stops by name |
 | `String/prototype/replace/regexp-capture-by-index` (1) | a replacement template beyond the native one |
-| `Date/prototype/toJSON/to-object`, `Symbol/prototype/Symbol.toPrimitive/this-val-symbol` (2) | a Symbol as the receiver of `toJSON`; the rest of issue 8766 |
+| `Date/prototype/toJSON/to-object` (1) | a Symbol as the receiver of `toJSON` |
+| `Symbol/prototype/Symbol.toPrimitive/{prop-desc,this-val-non-obj,this-val-obj-non-symbol-wrapper,this-val-obj-symbol-wrapper,this-val-symbol}`, `String/prototype/indexOf/{position-tointeger,searchstring-tostring}-errors` (7) | `Symbol.prototype[@@toPrimitive]`, #8994 |
 
 A member access by an object that converts to a Symbol (`o[Object(sym)]`) still stops by name; `in`, `Reflect.has`,
 `hasOwnProperty` and object literals take such a key.
