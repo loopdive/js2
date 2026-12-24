@@ -78,7 +78,8 @@ Node or aborts as before, and has a test. Kept on purpose:
 
 - One text that fails the gates of a compile still cancels every rewrite of its program: the texts share one analysis.
   The case the review found (a `finally` block without a last semicolon) no longer fails them.
-- `shadowsOuterName` and `shadowingCx` stay in `from-ast.ts`: they read and make its lowering context.
+- Names that a block hides: since #8952 landed this uses its `hideShadowed`, which now also takes a `switch` and forgets
+  what is known of writes to the hidden names.
 - V8 answers 1 for `eval("try { try { 1 } finally { 2; throw 3 } } catch (e) { }")`; §14.15.3 says undefined, as here.
 
 ## Left out
@@ -86,5 +87,5 @@ Node or aborts as before, and has a test. Kept on purpose:
 - `eval` guarded at run time where the program may replace it, and `eval` as a value: after #8213.
 - A text in a parameter list (about 20 files), which has a variable environment of its own.
 - `var`s of a text on a global object that the program locks or that inherits the name: the old way refuses or takes them.
-- Shadowing in `for` heads, by class declarations and of `arguments`.
+- Shadowing in `for-in` and `for-of` heads, by class declarations and of `arguments`.
 - What a text in a class must reject: #8949.

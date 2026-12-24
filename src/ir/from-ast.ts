@@ -90,7 +90,7 @@ import {
   type StringMethodResult,
 } from "./strings/string-method-surface.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
-import { lowerScopedBlock } from "./bindings/block-shadowing.js";
+import { hideShadowed } from "./bindings/block-shadowing.js";
 import { writtenInTopLevelFunction } from "./bindings/const-binding-writes.js";
 import { forInDeclaration, type ForInHead } from "./bindings/for-in-lexical.js";
 import { ts } from "../ts-api.js";
@@ -305,7 +305,6 @@ import {
   readCell,
   writeCell,
 } from "./functions/entry-lexical-cells.js";
-import { shadowsOuterBindings } from "./functions/entry-lexicals.js";
 import { blockScopeStatements } from "../shared/annexb-block-functions.js";
 import { bindIteration, writtenByIteration, type IterationBindings } from "./functions/loop-iteration-bindings.js";
 import * as annexB from "./functions/annexb-block-function-lowering.js";
@@ -533,8 +532,7 @@ import {
 } from "./bindings/binding-pattern-plan.js";
 import { lowerPatternPlan, readsNoSource, type PatternLoweringHost } from "./bindings/binding-pattern-lowering.js";
 import { literalLeafSource, patternLeafReadsElement, planLiteralPattern } from "./bindings/literal-pattern-plan.js";
-import { isGlobalConstantVar, listBindsModuleInitGlobals } from "./modules/module-init-vars.js";
-import { sharesFunctionBinding } from "./modules/script-function-bindings.js";
+import { listBindsModuleInitGlobals } from "./modules/module-init-vars.js";
 import {
   isInLoopOfOwnFunction,
   isModuleInitVarList,
@@ -2598,6 +2596,7 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
     else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
   }
   bindSharedParameters(parametersOf(body.parent as VarScope), cx);
+  hideShadowed(body, cx); // the function's own name, a local one: only `<module-init>` has module bindings
   bindEntryLexicals(body.statements, cx);
   assignFunctionValues(declarations, cx);
   return hoisting.alreadyHoistedStatements(body, declarations, names, parameters);
@@ -2634,6 +2633,13 @@ function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx):
     bindHoistedCell(name, { blockFunction: { scope, ...(varBinding ? { varBinding } : {}) } }, cx);
   }
   assignFunctionValues(declarations, cx);
+}
+
+/** The entry of a block or a case block: `cx` for the code of the block. */
+function enterBlock(block: ts.Block | ts.CaseBlock, cx: LowerCtx): LowerCtx {
+  const own = hideShadowed(block, cx);
+  hoistBlockFunctions(blockScopeStatements(block), own);
+  return own;
 }
 
 function bindHoistedCell(
@@ -3021,8 +3027,7 @@ function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
   }
   if (ts.isBlock(stmt)) {
     // Fork scope — declarations inside the block stay local to this arm.
-    const childCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
-    hoistBlockFunctions(stmt.statements, childCx);
+    const childCx = enterBlock(stmt, { ...cx, scope: new Map(cx.scope) });
     lowerStatementList(stmt.statements, childCx);
     return;
   }
@@ -4199,10 +4204,9 @@ function bindOrdinaryDescriptorCapture(
 function lowerVarDecl(stmt: ts.VariableStatement, cx: LowerCtx): void {
   if (entersSourceSite(cx, stmt, lowerVarDecl)) return;
   const isConst = !!(stmt.declarationList.flags & ts.NodeFlags.Const);
-  const declCx = shadowsOuterName(stmt, cx) ? shadowingCx(stmt.parent as ts.Block, cx) : cx;
   for (const d of stmt.declarationList.declarations) {
-    if (cx.sourceMap) withNodeSourceSite(cx, d, () => lowerVariableDeclaration(d, isConst, declCx));
-    else lowerVariableDeclaration(d, isConst, declCx);
+    if (cx.sourceMap) withNodeSourceSite(cx, d, () => lowerVariableDeclaration(d, isConst, cx));
+    else lowerVariableDeclaration(d, isConst, cx);
   }
 }
 
@@ -4376,7 +4380,9 @@ type LeafBinder = (leaf: BindingLeaf, value: IrValueId) => void;
 function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
   return (leaf, value) => {
     if (initializeEntryLexical(leaf, () => boxDynamicStoreOperand(value, leaf.name, cx), cx)) return;
-    refuseRedeclaration(leaf, leaf.name.text, cx);
+    if (cx.scope.has(leaf.name.text)) {
+      demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${leaf.name.text}' in ${cx.funcName}`);
+    }
     bindLocalName(leaf, leaf.name.text, value, isConst, cx);
   };
 }
@@ -4538,34 +4544,13 @@ function lowerResourceBinding(d: ts.VariableDeclaration, value: IrValueId, cx: L
   bindLocalName(d, (d.name as ts.Identifier).text, value, true, cx);
 }
 
-/** Whether `cx` knows a name `stmt` declares in its block from a binding around the block. */
-function shadowsOuterName(stmt: ts.VariableStatement, cx: LowerCtx): boolean {
-  const names = stmt.declarationList.declarations.flatMap(({ name }) => [...collectPatternBindingNames(name)]);
-  return (
-    names.some((name) => cx.scope.has(name) || cx.moduleBindings?.has(name) || cx.mutatedLets.has(name)) &&
-    mayShadow(stmt, cx)
-  );
-}
-
-/** `cx` for a declaration of `block` that shadows: what `cx` knows by name of the outer binding is not said of it. */
-const shadowingCx = (block: ts.Block, cx: LowerCtx): LowerCtx => ({
-  ...cx,
-  moduleBindings: undefined,
-  mutatedLets: hoisting.collectMutatedLetNames(block, cx.unselected, cx.resolver),
-});
-
-const mayShadow = (declares: ts.Node, cx: LowerCtx): boolean =>
-  functionObjects.onPreparedDynamicLane(cx.resolver) && shadowsOuterBindings(declares);
-
 /**
- * Refuse a declaration of a name the scope already binds, unless its block names it only from there on: the scope would
- * answer a read before the declaration, or by a closure made before it, with the outer binding.
+ * Refuse a declaration of a name the scope already binds: the scope would answer a read before the declaration, or by a
+ * closure made before it, with the outer binding.
  */
-function refuseRedeclaration(d: ts.VariableDeclaration | ts.BindingElement, name: string, cx: LowerCtx): void {
-  const repeats = cx.scope.has(name)
-    ? !mayShadow(d, cx)
-    : ts.isVariableDeclaration(d) && !cx.moduleBindings?.has(name) && isRepeatedVarBinding(d, name);
-  if (repeats) demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${name}' in ${cx.funcName}`);
+function refuseRedeclaration(d: ts.VariableDeclaration, name: string, cx: LowerCtx): void {
+  if (cx.scope.has(name) || (!cx.moduleBindings?.has(name) && isRepeatedVarBinding(d, name)))
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${name}' in ${cx.funcName}`);
 }
 
 /** Lower one variable declaration: a pattern, a module slot, a closure or a typed local. */
@@ -4594,11 +4579,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     if (d.initializer) lowerScriptPropertyAssignment(d.name, d.initializer, cx);
     return;
   }
-  if (
-    hoisting.matchingVarBinding(d, cx.scope) ||
-    // (#8232, #8300) A Script `var` of a function's name has no storage of its own: it stores into the function's.
-    (functionObjects.onPreparedDynamicLane(cx.resolver) && (sharesFunctionBinding(d) || isGlobalConstantVar(d)))
-  ) {
+  if (hoisting.writesExistingBinding(d, cx)) {
     if (d.initializer) lowerIdentifierAssignment(d.name, d.initializer, cx);
     return;
   }
@@ -11946,7 +11927,7 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   const scriptVarHead =
     cx.moduleBindings !== undefined && isModuleInitVarList(stmt.initializer, moduleInitScriptVarModel(cx));
   if (stmt.initializer && scriptVarHead) lowerForInitializer(stmt.initializer, { ...cx, pendingLoopLabel: undefined });
-  const innerCx: LowerCtx = { ...cx, scope: new Map(cx.scope), pendingLoopLabel: undefined };
+  const innerCx = hideShadowed<LowerCtx>(stmt, { ...cx, scope: new Map(cx.scope), pendingLoopLabel: undefined });
   if (stmt.initializer && !scriptVarHead) lowerForInitializer(stmt.initializer, innerCx);
 
   const loopCx: LowerCtx = { ...innerCx, scope: conservativeLoopStringEncodingScope(stmt, innerCx) };
@@ -12817,7 +12798,7 @@ const IN_PLACE_HOST: InPlaceHost<LowerCtx> = {
 
 /** The statements of `block` in its scope `cx`, entered first. */
 function lowerBlockStatements(block: ts.Block, cx: LowerCtx): void {
-  lowerScopedBlock(block.statements, cx, hoistBlockFunctions, lowerBodyStatements);
+  lowerBodyStatements(block.statements, enterBlock(block, cx));
 }
 
 function lowerWithStatement(stmt: ts.WithStatement, cx: LowerCtx): void {
@@ -13110,7 +13091,7 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
   // A labeled switch (`lbl: switch (...)`) adopts the pre-allocated label
   // as its break target, so `break lbl` and unlabeled `break` coincide.
   const breakLabel = cx.pendingLoopLabel ?? cx.builder.freshLoopLabel();
-  const switchCx: LowerCtx = {
+  let switchCx: LowerCtx = {
     ...cx,
     scope: new Map(),
     breakTargetLabel: breakLabel,
@@ -13118,7 +13099,7 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
   };
   const enterCaseBlock = (): void => {
     for (const [name, binding] of cx.scope) switchCx.scope.set(name, binding);
-    hoistBlockFunctions(blockScopeStatements(stmt.caseBlock), switchCx);
+    switchCx = enterBlock(stmt.caseBlock, switchCx);
   };
   const { disc: discRaw, byIndex } = switchDiscriminant(
     stmt,
@@ -17037,7 +17018,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
     const finallyScope = new Map(joinedTryScope);
     const finallyCx: LowerCtx = { ...cx, scope: finallyScope };
     finallyBody = cx.builder.collectBodyInstrs(() => lowerBlockStatements(stmt.finallyBlock!, finallyCx));
-    continuationScope = finallyScope;
+    continuationScope = joinedStringEncodingScope(joinedTryScope, [finallyScope]);
   }
 
   cx.builder.emitTry({

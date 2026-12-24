@@ -7,7 +7,7 @@ import { isNonReferenceName } from "../../shared/binding-writes.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { opensVarScope, parametersOf } from "../../shared/var-scopes.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { shadowsOuterBindings } from "./entry-lexicals.js";
+import { hidesOuterBinding } from "../bindings/block-shadowing.js";
 
 function nodeIsWithin(node: ts.Node, region: ts.Node): boolean {
   for (let current: ts.Node | undefined = node; current; current = current.parent) {
@@ -27,7 +27,7 @@ function addBindingNames(name: ts.BindingName, counts: Map<string, number>): voi
 }
 
 const hidesInItsBlock = (declaration: ts.VariableDeclaration): boolean =>
-  ts.isCatchClause(declaration.parent) ? ts.isIdentifier(declaration.name) : shadowsOuterBindings(declaration);
+  ts.isCatchClause(declaration.parent) ? ts.isIdentifier(declaration.name) : hidesOuterBinding(declaration);
 
 /**
  * Every binding of a function body (or script) outside nested functions: each name's count over parameters,
