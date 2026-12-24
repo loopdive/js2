@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
-describe("#2856 — inline-small nested-buffer caller containment", () => {
+describe("#2856 — inline-small with nested buffers in the caller", () => {
   it("keeps an inlinable result live through for/while nested buffers", async () => {
     const result = await compile(
       `
@@ -42,9 +42,8 @@ describe("#2856 — inline-small nested-buffer caller containment", () => {
     const runStart = result.wat.indexOf("  (func $run");
     const nextFunction = result.wat.indexOf("\n  (func $", runStart + 1);
     const runBody = result.wat.slice(runStart, nextFunction < 0 ? result.wat.length : nextFunction);
-    // WAT emission uses numeric function indices. The retained direct call is
-    // the proof that the nested-buffer caller hit the conservative barrier.
-    expect(runBody).toMatch(/\bcall \d+/);
+    // (#8888) The loops read the inlined result; until then such a caller kept its call.
+    expect(runBody).not.toMatch(/\bcall \d+/);
 
     const imports = buildImports(result.imports, undefined, result.stringPool);
     const { instance } = await WebAssembly.instantiate(result.binary, imports);
