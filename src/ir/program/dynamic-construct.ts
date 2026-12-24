@@ -13,7 +13,7 @@ import { inCarrierForm } from "./dynamic-carrier-types.js";
 import { constructValue, whereSourceClosure, type Construct } from "./dynamic-function-operations.js";
 import { constructHeldThroughValue, constructsByIdentity } from "./dynamic-held-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { constructShared, constructThroughProxies, notAConstructor } from "./dynamic-proxy-invocation.js";
+import { constructInCalleesRealm, constructThroughProxies } from "./dynamic-proxy-invocation.js";
 import { mayBeProxy } from "./proxy-target-checks.js";
 import { realmConstructorOf } from "./dynamic-realm-calls.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
@@ -53,9 +53,9 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
     return generalConstruct(b, instr, ofSource);
   const symbol = CONSTRUCT_HELPER + args.length;
   // (#8781) Another realm's constructor is that realm's to construct, but `new`'s TypeError is the running realm's.
-  const shared: Arm = crossesRealms(b.program)
-    ? constructShared(b, instr, callee, args, notAConstructor(b, instr))
-    : (r) => [sharedCall(instr, symbol, [callee, ...args], r, CARRIER)];
+  const shared = constructInCalleesRealm(b, instr, callee, args, (r) => [
+    sharedCall(instr, symbol, [callee, ...args], r, CARRIER),
+  ]);
   if (candidate === undefined) return shared(result);
   // The layout test takes any value, and spares the named function the tests of the realm's constructors.
   return whereSourceClosure(b.functionOperations, callee, ofSource, shared)(result);

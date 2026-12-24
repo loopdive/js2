@@ -25,8 +25,10 @@ import {
   callWithList,
   closureCall,
   realmCall,
+  typeErrorAnswer,
   typeErrorThen,
   vectorOf,
+  type ErrorAnswerBuilders,
 } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, I32, booleanConst, carried, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import {
@@ -189,8 +191,11 @@ function construction(
 /** [[Construct]]'s call of `fn` with the new `object` as `this`, its result into `answer`. */
 type Invoke = (fn: IrValueId, object: IrValueId, answer: IrValueId) => IrInstr[];
 
-const notConstructor = (b: Builders, instr: IrInstr) =>
-  throwing(b, "Value is not a constructor", (r) => b.intrinsic(instr, "js.value.undefined", [], r));
+/** Construct's TypeError where its callee is no constructor. */
+export const notConstructor =
+  (b: ErrorAnswerBuilders, instr: IrInstr): Arm =>
+  (r) =>
+    typeErrorAnswer(b, instr, "Value is not a constructor", r);
 
 /** `then` where `value` is a function value, else `otherwise` (without a dispatcher where it holds none). */
 export const whereFunction =
@@ -638,12 +643,11 @@ export function functionChainAnswer(
   r: IrValueId,
 ): IrInstr[] {
   if (crossesRealms(program)) return [sharedCall(instr, FUNCTION_CHAIN_HELPER, [fn, prototype], r, BOOLEAN)];
-  const [no, resultType] = [notInstance, BOOLEAN];
   const yes = (s: IrValueId): IrInstr[] => [booleanConst(true, s)];
   // Function.prototype's own [[Prototype]] is the root.
   const functionPrototype = (s: IrValueId): IrInstr[] => {
-    const own = identityTest(b, instr, FUNCTION_PROTOTYPE_ID, fn, no);
-    return [...own.instrs, b.branch(own.cond, own.answer, yes, s, resultType)];
+    const own = identityTest(b, instr, FUNCTION_PROTOTYPE_ID, fn, notInstance);
+    return [...own.instrs, b.branch(own.cond, own.answer, yes, s, BOOLEAN)];
   };
   // `prototype` is the realm's `id`, on `fn`'s chain only as its [[Prototype]]: only the immediate one is read. That is
   // exact while no function's chain reaches one of `FUNCTION_KINDS`' prototypes or %Function% further up: (#8167) a class
@@ -668,11 +672,17 @@ export function functionChainAnswer(
       ? [() => identityTest(b, instr, FUNCTION_PROTOTYPE_ID, prototype, functionPrototype)]
       : []),
     ...(holdsFamily(program, "error")
-      ? [() => identityTest(b, instr, ERROR_ID, prototype, (s) => [...b.abort(instr, ERROR_WALK, b.fresh()), ...no(s)])]
+      ? [
+          () =>
+            identityTest(b, instr, ERROR_ID, prototype, (s) => [
+              ...b.abort(instr, ERROR_WALK, b.fresh()),
+              ...notInstance(s),
+            ]),
+        ]
       : []),
-    ...(program.objects.derivedClasses ? [() => heritageWalkTest(b, instr, prototype, no)] : []),
+    ...(program.objects.derivedClasses ? [() => heritageWalkTest(b, instr, prototype, notInstance)] : []),
   ];
-  return builtinMethodChain(b, tests, no, resultType)(r);
+  return builtinMethodChain(b, tests, notInstance, BOOLEAN)(r);
 }
 
 /** (#8781) The helper symbol of the walk over a function's [[Prototype]] links ({@link functionChainWalk}). */

@@ -130,8 +130,13 @@ export interface RealmCopySlots {
    * its own of the rows' stops, so a trap's innermost frame names the realm.
    */
   readonly unmodelled?: { readonly dispatch: FuncHandle; readonly stops: readonly FuncHandle[] };
-  /** Functions that run in the realm of their parameter `callee`, where it is a built-in function. */
+  /**
+   * Functions that run in the realm of their parameter `callee`: a built-in function's [[Realm]]; their caller's, where
+   * it is a proxy, whose own steps (its TypeErrors) are the running realm's; else the module's own, a source function's.
+   */
   readonly routed: readonly { readonly handle: FuncHandle; readonly callee: number }[];
+  /** The proxy carrier, where the realm holds proxies. */
+  readonly proxies?: TypeHandle;
   /**
    * Functions that refuse some of the realm's held objects in their parameter 0 (SameValue `sameValue`), each with
    * the receivers it must refuse where they are another realm's: a held object is one realm's, so each realm's

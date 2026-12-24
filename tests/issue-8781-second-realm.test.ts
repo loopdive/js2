@@ -96,6 +96,34 @@ out += ";" + [realm(mapped), mapped.length, species].join();`,
   );
 
   it(
+    "constructs a proxy that another realm's built-in constructs in that realm, and a source function in its own",
+    async () => {
+      // A proxy's [[Construct]] has no realm of its own: its TypeErrors are the running realm's, the caller's.
+      await agreesWithNode(
+        `${PRELUDE}
+${OTHER}var error = function (f) { try { f(); return "none"; } catch (e) { return e.constructor === TypeError ? 0 : e.constructor === other.TypeError ? 1 : "?"; } };
+var revoked = Proxy.revocable(function () {}, {});
+revoked.revoke();
+var otherRevoked = other.Proxy.revocable(function () {}, {});
+otherRevoked.revoke();
+var primitive = new Proxy(function () {}, { construct: function () { return 1; } });
+out = [error(function () { return other.Array.from.call(revoked.proxy, []); }), error(function () { return other.Array.from.call(otherRevoked.proxy, []); })].join();
+out += ";" + [error(function () { return other.Array.of.call(primitive, 1); }), error(function () { return other.Promise.resolve.call(primitive, 1); })].join();
+out += ";" + [error(function () { return Array.from.call(otherRevoked.proxy, []); }), error(function () { return other.Reflect.construct(revoked.proxy, []); })].join();
+out += ";" + [error(function () { return other.Object.getPrototypeOf(revoked.proxy); }), error(function () { return Object.getPrototypeOf(otherRevoked.proxy); })].join();
+function F() {}
+F.prototype = 1;
+function G() { null.x; }
+out += ";" + [Object.getPrototypeOf(other.Array.of.call(F, 1)) === Object.prototype, error(function () { return other.Array.of.call(G, 1); })].join();`,
+        true,
+        runnerOptions(),
+        inTwoRealms,
+      );
+    },
+    SLOW,
+  );
+
+  it(
     "walks a function's [[Prototype]] links, whichever realm made it",
     async () => {
       await agreesWithNode(

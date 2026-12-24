@@ -1,6 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { argumentArray } from "./dynamic-array-like.js";
-import { constructOr, whereConstructor, constructList, getPrototype } from "./dynamic-function-operations.js";
+import {
+  constructOr,
+  whereConstructor,
+  constructList,
+  getPrototype,
+  notConstructor,
+} from "./dynamic-function-operations.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
@@ -12,12 +18,6 @@ import { namedKey, callWithList, realmCall, typeErrorAnswer, vectorOf } from "./
 import { objectOperation } from "./dynamic-object-operations.js";
 import { internalMethod, unlessRevoked } from "./dynamic-proxy.js";
 import { mayBeProxy, proxyBase, targetOf } from "./proxy-target-checks.js";
-
-/** A TypeError where Construct's callee is no constructor. */
-export const notAConstructor =
-  (b: ObjectStaticBuilders, instr: IrInstr): Arm =>
-  (r) =>
-    typeErrorAnswer(b, instr, "Value is not a constructor", r);
 
 /** (#8254) The last target of `proxy` for `operation`, which throws where a proxy on the way is revoked. */
 export const liveProxyBase = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, operation: string) =>
@@ -88,7 +88,7 @@ export const whereBaseConstructs =
 /**
  * §10.5.13 [[Construct]] of `proxy` with `newTarget` and the arguments `withList` reads once both are known to be
  * constructors: the `construct` trap's answer, which must be an object; without a trap, [[Construct]] of the target.
- * Where one of them is no constructor, `notConstructor` answers.
+ * Where one of them is no constructor, `otherwise` answers.
  */
 export function proxyConstruct(
   b: ObjectStaticBuilders,
@@ -96,7 +96,7 @@ export function proxyConstruct(
   proxy: IrValueId,
   withList: (then: (list: IrValueId) => Arm) => Arm,
   newTarget: IrValueId = proxy,
-  notConstructor: Arm = notAConstructor(b, instr),
+  otherwise: Arm = notConstructor(b, instr),
 ): Arm {
   const construct = (vector: IrValueId): Arm => {
     const list = b.fresh();
@@ -129,9 +129,8 @@ export function proxyConstruct(
     });
   };
   const collected = withList(construct);
-  const whereBoth =
-    newTarget === proxy ? collected : whereBaseConstructs(b, instr, newTarget, collected, notConstructor);
-  return whereBaseConstructs(b, instr, proxy, whereBoth, notConstructor);
+  const whereBoth = newTarget === proxy ? collected : whereBaseConstructs(b, instr, newTarget, collected, otherwise);
+  return whereBaseConstructs(b, instr, proxy, whereBoth, otherwise);
 }
 
 /**
@@ -171,6 +170,18 @@ export const constructShared =
     const call: Arm = (s) => [sharedCall(instr, CONSTRUCT_HELPER + args.length, [callee, ...args], s, CARRIER)];
     return whereBaseConstructs(b, instr, callee, call, otherwise)(r);
   };
+
+/**
+ * (#8781) {@link constructShared} with `new`'s TypeError, which is the running realm's, where the program makes realms,
+ * else `ownRealm`: the construction of a program whose constructors are all its own realm's.
+ */
+export const constructInCalleesRealm = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  callee: IrValueId,
+  args: readonly IrValueId[],
+  ownRealm: Arm,
+): Arm => (crossesRealms(b.program) ? constructShared(b, instr, callee, args, notConstructor(b, instr)) : ownRealm);
 
 /**
  * (#8684) Construct(`callee`, `args`) where IsConstructor(`callee`), else `otherwise`; the callee may be a proxy, which

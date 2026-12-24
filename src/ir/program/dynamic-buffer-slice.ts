@@ -6,8 +6,9 @@ import { builtinMethodChain, identityTest, requireBrand, requireReceiverBrand } 
 import { BYTE_BUFFERS, type ByteBuffer } from "./dynamic-buffer.js";
 import { relativeRange } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { notConstructor } from "./dynamic-function-operations.js";
 import { speciesConstructor } from "./dynamic-promise-capability.js";
-import { constructAnyOr, notAConstructor } from "./dynamic-proxy-invocation.js";
+import { constructAnyOr } from "./dynamic-proxy-invocation.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 
@@ -27,7 +28,7 @@ export function bufferSlice(
     const allocate = (s: IrValueId) => [realmCall(create, [range.count], s)];
     const other = (s: IrValueId) => [
       b.intrinsic(instr, "js.number.box", [range.count], boxed),
-      ...constructAnyOr(b, instr, ctor, [boxed], notAConstructor(b, instr))(s),
+      ...constructAnyOr(b, instr, ctor, [boxed], notConstructor(b, instr))(s),
     ];
     b.kinds.learn(target, b.functionOperations.objects);
     const copy = (s: IrValueId) => [

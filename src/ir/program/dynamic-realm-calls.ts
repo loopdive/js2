@@ -579,7 +579,7 @@ export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: Ir
 /** ToObject's TypeError message for `undefined` or `null`. */
 export const TO_OBJECT = "Cannot convert undefined or null to object";
 
-type ErrorAnswerBuilders = Pick<ChainBuilders, "fresh" | "text" | "intrinsic">;
+export type ErrorAnswerBuilders = Pick<ChainBuilders, "fresh" | "text" | "intrinsic">;
 
 /** {@link realmErrorThen} answering `undefined` into `result`: the carrier arm of `instr` that throws `message`. */
 const realmErrorAnswer = (

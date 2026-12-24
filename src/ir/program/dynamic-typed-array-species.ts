@@ -12,13 +12,13 @@ import { constructValue, whereConstructor } from "./dynamic-function-operations.
 import { requireInBounds } from "./dynamic-array-like.js";
 import { unlessBuiltinSpecies } from "./dynamic-array-species.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { constructShared, notAConstructor } from "./dynamic-proxy-invocation.js";
+import { constructInCalleesRealm } from "./dynamic-proxy-invocation.js";
 import { getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { readSpecies, readsSpecies } from "./dynamic-symbol.js";
 import { requireSameContentType } from "./dynamic-typed-array-content.js";
 import { allocated, realmElementOf, fromBuffer, type Creation } from "./dynamic-typed-array-elements.js";
 import { type Arm } from "./dynamic-value-chains.js";
-import { crossesRealms, objectKinds } from "./dynamic-value-kinds.js";
+import { objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 
 /** `otherwise`, unless `ctor` is %TypedArray%: then its [[Construct]]'s TypeError (§23.2.1.1). */
@@ -76,9 +76,13 @@ export function typedArrayCreate(
     b.kinds.learn(object, b.functionOperations.objects);
     return [
       ...passed.boxing,
-      ...(crossesRealms(b.program)
-        ? constructShared(b, instr, ctor, passed.values, notAConstructor(b, instr))
-        : constructValue(b.functionOperations, instr, ctor, passed.values))(object),
+      ...constructInCalleesRealm(
+        b,
+        instr,
+        ctor,
+        passed.values,
+        constructValue(b.functionOperations, instr, ctor, passed.values),
+      )(object),
       ...requireBrand(
         b,
         instr,

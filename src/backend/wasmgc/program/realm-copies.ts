@@ -8,16 +8,19 @@
  *
  * Three kinds of function keep their index and answer for every realm: the entry, whose k-th call answers the k-th
  * copy's global object; the shared ones (the built-in `match`, the unmodelled rows' dispatch), which ask each live
- * realm; the routed ones (the built-in caller, `new` of a value), which run in the realm of their callee's [[Realm]].
+ * realm; the routed ones (the built-in caller, `new` of a value), which run in the realm of their callee's [[Realm]],
+ * and for a proxy in their caller's, through a route of each copy.
  * A held function is reached only through calls and function references in bodies: the pass refuses a module that
  * names one in a table, the start function or a global of no realm.
  */
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import {
+  equals,
   i32Const as i32,
   i32Local,
   ifEmpty as when,
   localGet as get,
+  localSet as set,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -52,7 +55,7 @@ const ROUTED_ROLES = ["getPrototypeOf"] as const;
  */
 export function realmCopySlots(
   tx: PhysicalModuleReservations,
-  { kernel, sourceObjects, arrayCheckedKeys }: RealmReservations,
+  { kernel, sourceObjects, arrayCheckedKeys, proxies }: RealmReservations,
   entry: FunctionReservation,
   count: number,
   routed: RealmCopySlots["routed"],
@@ -80,20 +83,25 @@ export function realmCopySlots(
     routed: [...ROUTED_ROLES.map((role) => ({ handle: kernel.functions[role].handle, callee: 0 })), ...routed],
     refusals: nativePartialReceiverRefusals(tx, kernel, sourceObjects),
     ...(globalKeys && { globalKeys }),
+    ...(proxies && { proxies: tx.physicalIndex(proxies) }),
   };
 }
 
 /** What the slots read of the realm's reservations (`nativeRealmReservationInventory`). */
 type RealmReservations = Pick<
   ReturnType<typeof nativeRealmReservationInventory>,
-  "kernel" | "sourceObjects" | "arrayCheckedKeys"
+  "kernel" | "sourceObjects" | "arrayCheckedKeys" | "proxies"
 >;
 
 type Module = PhysicalModuleStorage<NeutralInstr>;
 type RealmModule = Module & { realmCopies?: RealmCopySlots };
-/** A copy: the absolute index of each held function's copy, by the original's position, and its realm's globals. */
+/**
+ * A copy: the absolute index of each held function's copy, by the original's position, and of the route the copy's
+ * calls of a held routed function take instead, which answers the copy's where it is the caller's; its realm's globals.
+ */
 interface Realm {
   readonly functions: ReadonlyMap<number, number>;
+  readonly routes: ReadonlyMap<number, number>;
   readonly identity: number;
   readonly state: number;
   /** A body of the module's own realm, as the copy's. */
@@ -113,6 +121,8 @@ const withoutFinalStop = (body: NeutralInstr[]): NeutralInstr[] => {
   return body.slice(0, -1);
 };
 const I32_GT: NeutralInstr = { op: "i32.gt_s" };
+/** `realm-of`'s answer for a proxy, whose routed function runs in its caller's realm. */
+const CALLERS_REALM = -1;
 /**
  * The function an instruction calls or takes as a value. Not `record.new`'s `sourceClosure.target`: metadata of the
  * closure's method (`guarded-prototype-methods.ts` reads its `method`), which no body calls, so a copy keeps it.
@@ -130,13 +140,17 @@ export function copyRealms<M extends RealmModule>(mod: M): M {
   if (!slots) return mod;
   const space = moduleSpace(mod);
   const held = heldFunctions(mod, slots, space.position);
-  refuseUnbodiedReferences(mod, slots, new Set(held), space.position);
+  const holds = new Set(held);
+  refuseUnbodiedReferences(mod, slots, holds, space.position);
   const keeps = new Set(
-    [slots.entry, slots.match, ...(slots.unmodelled === undefined ? [] : [slots.unmodelled.dispatch])]
-      .concat(slots.routed.map(({ handle }) => handle))
-      .map(space.position),
+    [slots.entry, slots.match, ...(slots.unmodelled === undefined ? [] : [slots.unmodelled.dispatch])].map(
+      space.position,
+    ),
   );
-  const realms = Array.from({ length: slots.count }, (_, index) => copyRealm(space, slots, held, keeps, index + 1));
+  const routes = slots.routed.map(({ handle }) => space.position(handle)).filter((f) => holds.has(f));
+  const realms = Array.from({ length: slots.count }, (_, index) =>
+    copyRealm(space, slots, held, routes, keeps, index + 1),
+  );
   const dispatch = dispatcher(space, held, realms);
   dispatch.share(slots.match);
   if (slots.unmodelled !== undefined) dispatch.shareStop(slots.unmodelled.dispatch);
@@ -189,20 +203,24 @@ function moduleSpace(mod: Module) {
     nextGlobal: (): number => globalOffset + globals.length,
     original: (g: number) => mod.globals[g - globalOffset]!,
     add: (fn: WasmFunction<NeutralInstr>): number => offset + functions.push(fn) - 1,
-    /** Gives the function at absolute index `index` the body `rewrite` makes of its own. */
-    rewrite: (index: number, rewrite: (body: NeutralInstr[]) => NeutralInstr[]): void => {
+    /** Gives the function at absolute index `index` the body `rewrite` makes of its own, and `locals` if given. */
+    rewrite: (index: number, rewrite: (body: NeutralInstr[]) => NeutralInstr[], locals?: LocalDef[]): void => {
       const fn = functions[index - offset]!;
-      functions[index - offset] = { ...fn, body: rewrite(fn.body) };
+      functions[index - offset] = { ...fn, ...(locals && { locals }), body: rewrite(fn.body) };
     },
   };
 }
 type ModuleSpace = ReturnType<typeof moduleSpace>;
 
-/** Copy `index` of the realm: a global per realm global, a function per held function, renamed to them. */
+/**
+ * Copy `index` of the realm: a global per realm global, a function per held function, renamed to them, and a function
+ * per route (`routes`: the held routed functions), whose body the dispatcher writes.
+ */
 function copyRealm(
   space: ModuleSpace,
   slots: RealmCopySlots,
   held: readonly number[],
+  routes: readonly number[],
   keeps: ReadonlySet<number>,
   index: number,
 ): Realm {
@@ -211,7 +229,8 @@ function copyRealm(
     first = space.nextFunction();
   const globals = new Map(slots.globals.map((g, at) => [g, base + at] as const));
   const functions = new Map(held.map((f, at) => [f, first + at] as const));
-  const rename = renamer(space.position, functions, keeps, globals);
+  const routed = new Map(routes.map((f, at) => [f, first + held.length + at] as const));
+  const rename = renamer(space.position, new Map([...functions, ...routed]), keeps, globals);
   for (const g of slots.globals) {
     const original = space.original(g);
     const init = g === slots.globalKeys?.global ? [...slots.globalKeys.init] : original.init;
@@ -221,11 +240,16 @@ function copyRealm(
     const original = space.mod.functions[f]!;
     space.add({ ...original, name: original.name + suffix, exported: false, body: rename(original.body) });
   }
+  for (const f of routes) {
+    const original = space.mod.functions[f]!;
+    space.add({ ...original, name: original.name + suffix + ":route", exported: false, locals: [], body: [] });
+  }
   for (const handle of space.mod.declaredFuncRefs) {
-    const copy = functions.get(space.position(handle));
+    const f = space.position(handle);
+    const copy = routed.get(f) ?? functions.get(f);
     if (copy !== undefined) space.declaredFuncRefs.push(copy);
   }
-  return { functions, identity: globals.get(slots.realm)!, state: globals.get(slots.state)!, rename };
+  return { functions, routes: routed, identity: globals.get(slots.realm)!, state: globals.get(slots.state)!, rename };
 }
 
 /**
@@ -322,15 +346,25 @@ function dispatcher(space: ModuleSpace, held: readonly number[], realms: readonl
       for (const index of [own, ...realms.map(({ functions }) => functions.get(position(handle))!)])
         space.rewrite(index, withoutFinalStop);
     },
-    /** The answer of the realm `realmOf` names (0: the module's own). */
+    /** The answer of the realm `realmOf` names: the handle's for the module's own realm, each route's for its copy's. */
     route(handle: number, realmOf: NeutralInstr[]): void {
       const local = typeOf(handle).params.length;
-      answerForEveryRealm(handle, [i32Local("realm")], (own) => [
-        ...realmOf,
-        { op: "local.set", index: local },
-        ...byRealm(get(local), handle),
-        ...own,
-      ]);
+      const locals = [i32Local("realm")];
+      const inRealmOf =
+        (caller: number) =>
+        (own: NeutralInstr[]): NeutralInstr[] => [
+          ...realmOf,
+          set(local),
+          ...(caller === 0 ? [] : [...equals(local, CALLERS_REALM), when([i32(caller), set(local)])]),
+          ...byRealm(get(local), handle),
+          ...own,
+        ];
+      const own = answerForEveryRealm(handle, locals, inRealmOf(0));
+      if (own === undefined) return;
+      realms.forEach((realm, at) => {
+        const route = realm.routes.get(position(handle));
+        if (route !== undefined) space.rewrite(route, () => inRealmOf(at + 1)([...forward(handle), call(own)]), locals);
+      });
     },
     /** The k-th call answers copy k; a call past the copies stops, in a function named for it. */
     count(handle: number): void {
@@ -425,7 +459,10 @@ function voidType(mod: Module): number {
   return fn.typeIdx;
 }
 
-/** `(value) -> realm`: 1 to n for a built-in function of a copy, by its [[Realm]], else 0. */
+/**
+ * `(value) -> realm`: 1 to n for a built-in function of a copy, by its [[Realm]]; {@link CALLERS_REALM} for a proxy;
+ * else 0, the module's own realm.
+ */
 function realmOfFunction(mod: Module, slots: RealmCopySlots, realms: readonly Realm[]): WasmFunction<NeutralInstr> {
   const realm = mod.globals[slots.realm - imported(mod, "global")]!.type;
   return {
@@ -440,6 +477,9 @@ function realmOfFunction(mod: Module, slots: RealmCopySlots, realms: readonly Re
       get(0),
       { op: "value.to_object" },
       { op: "local.set", index: 1 },
+      ...(slots.proxies === undefined
+        ? []
+        : [get(1), { op: "object.is", type: slots.proxies } as const, when([i32(CALLERS_REALM), RETURN])]),
       {
         op: "block",
         blockType: { kind: "empty" },
