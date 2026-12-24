@@ -12,6 +12,7 @@ import {
   only,
   open,
   openPart,
+  ownObjects,
   present,
   STRING,
 } from "../known.js";
@@ -85,7 +86,12 @@ function descriptor(call: Call, value: Known): Known {
   const { machine } = call.in;
   const made = only(call.in.object(call.at, "descriptor"));
   machine.store(made, "value", value);
-  for (const name of ["get", "set"]) machine.store(made, name, open(`${name} of a descriptor`, call.at));
+  const from = sharedIn(first(call)) ? From.reached : From.given;
+  for (const name of ["get", "set"] as const) {
+    const holders = ownObjects(first(call));
+    const own = holders.map((object) => object.accessors(name));
+    machine.store(made, name, join(open(`${name} of a descriptor`, call.at, from), ...own));
+  }
   for (const name of ["writable", "enumerable", "configurable"]) machine.store(made, name, BOOLEAN);
   return made;
 }

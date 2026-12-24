@@ -184,11 +184,15 @@ export const engineProperties = (path: string): string[] =>
 export const isEngineFunction = (path: string): boolean =>
   path === "Function.prototype" || !(path === "" || path.endsWith(".prototype") || NAMESPACES.has(path));
 
-const METHODS: ReadonlySet<string> = new Set(
-  Object.keys(PROPERTIES)
+/** The names of the methods of prototypes, and those of iterators, whose prototypes have no name. */
+const METHODS: ReadonlySet<string> = new Set([
+  "next",
+  "return",
+  "throw",
+  ...Object.keys(PROPERTIES)
     .filter((path) => path.endsWith(".prototype"))
     .flatMap((path) => engineProperties(path).filter((name) => engineProperty(path, name) === "object")),
-);
+]);
 
 /** Whether a prototype of the language has a function of this name. */
 export const isEngineMethod = (name: string): boolean => METHODS.has(name);

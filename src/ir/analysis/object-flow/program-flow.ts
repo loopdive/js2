@@ -45,6 +45,7 @@ import {
   SYMBOL,
 } from "./objects.js";
 import { Outside } from "./outside.js";
+import { handedTo } from "./provenance.js";
 
 /** Methods that operators and built-ins call without the file spelling it. */
 const CALLED_UNSEEN: ReadonlySet<Key> = new Set([...CONVERSIONS, "toJSON", "then", "exec", SYMBOL]);
@@ -246,7 +247,9 @@ export class ProgramFlow implements Machine {
     const awaited = (step: Known): Known =>
       isAwaited || delegate ? join(this.settled(step, at), delegate ? step : NONE) : step;
     const sent = { listed: delegate ? [delegate.sent] : [] };
-    const values = [value.open ? this.outside.given(openPart(value)) : NONE];
+    const { audit, outside } = this;
+    const values = [openPart(value)];
+    if (audit && value.open) values.push(outside.given(outside.sharedUnder(INDEX)));
     for (const type of value.types) {
       if (type === "string") values.push(STRING);
       else if (typeof type === "string")
@@ -280,6 +283,7 @@ export class ProgramFlow implements Machine {
     if (isElsewhere(callee)) {
       const unknown = callee.open ? openPart(callee) : open("result of a function that the file does not create", at);
       this.outside.call(self, args);
+      this.outside.giveAway(handedTo(callee, join(self, argumentsFrom(args, 0))));
       results.push(this.outside.given(this.audit ? this.audit.reportCall(callee, self, args, at) : unknown));
     }
     return join(...results);
@@ -313,6 +317,7 @@ export class ProgramFlow implements Machine {
     if (isElsewhere(callee)) {
       const made = open("object that a function outside the file makes", at);
       this.outside.call(NONE, args);
+      this.outside.giveAway(handedTo(callee, argumentsFrom(args, 0)));
       results.push(this.outside.given(this.audit ? this.audit.reportNew(callee, args, at) : made));
     }
     return join(...results);

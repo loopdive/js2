@@ -34,7 +34,7 @@ export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [
       "Symbol.prototype": "toString",
       "Date.prototype": "toDateString toISOString toLocaleDateString toLocaleString toString toUTCString",
       "String.prototype":
-        "charAt concat normalize padEnd padStart repeat slice substr substring toLocaleLowerCase toLocaleUpperCase toLowerCase toString toUpperCase trim trimEnd trimStart valueOf",
+        "charAt concat normalize padEnd padStart repeat slice substr substring toLocaleLowerCase toLocaleUpperCase toLowerCase toString toUpperCase toWellFormed trim trimEnd trimStart valueOf",
       String: "fromCharCode fromCodePoint",
       "": "String decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape",
     },
@@ -53,7 +53,7 @@ export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [
       Reflect: "has isExtensible",
       Number: "isFinite isInteger isNaN isSafeInteger",
       "RegExp.prototype": "test",
-      "String.prototype": "endsWith includes startsWith",
+      "String.prototype": "endsWith includes isWellFormed startsWith",
       "Boolean.prototype": "valueOf",
       "": "Boolean isFinite isNaN",
     },

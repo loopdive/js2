@@ -17,6 +17,9 @@ const problems = (body: string, isKeyGuarded = false) => {
 };
 
 const CLEAN = [
+  "module.exports=function(a){var b=a.map(Number);b.x=1}",
+  "module.exports=function(a){var i=a[Symbol.iterator]();i.x=1}",
+  "module.exports=function(o){var d=Object.getOwnPropertyDescriptor(o,'p');if(d.get)d.get.call(o).x=1}",
   "module.exports=function(a){var o={};o.x=a;return o}",
   "module.exports=function(a){a.x=1}",
   "module.exports=function(b){var o=Object.create(null);for(var k in b){o[k]=o[k]||{};o[k].x=1}}",
@@ -310,6 +313,14 @@ const NOT_CLEAN = [
 
 /** The guard is for keys in the code, and does not stand between two functions of the language. */
 const NOT_CLEAN_IF_GUARDED = [
+  "module.exports=function(m){m.push(Array);m.pop().x=1}",
+  "module.exports=function(m){m.set('a',Array);m.get('a').x=1}",
+  "module.exports=function(m){m.add(Array);for(var p of m)p.x=1}",
+  "module.exports=function(m){m.push({f:Array});m.pop().f.x=1}",
+  "module.exports=function(p){p.then(()=>Array).then(q=>{q.x=1})}",
+  "var o={get p(){return Array}};Object.getOwnPropertyDescriptor(o,'p').get().x=1",
+  "[][Symbol.iterator].x=1",
+  "Array[Symbol.species].x=1",
   "var EE=require('events'),e=new EE;e.on('x',function(p){p.x=1});e.emit('x',Array.prototype)",
   "module.exports=function(a){a.f=function(p){p.x=1};a.f(Array.prototype)}",
   "module.exports=function(a){a.f=()=>Array.prototype;a.f().x=1}",

@@ -10,7 +10,7 @@ import type tsTypes from "typescript";
 import { ts } from "../../../ts-api.js";
 import { From, isNullish, join, keep, type Known, NONE, objectsOf, open } from "./known.js";
 import { ANY, type Arguments, argumentsFrom, type Key } from "./objects.js";
-import { propertyFrom, reachable, RUNS_ITSELF, type Shared, sharedIn } from "./provenance.js";
+import { handedTo, propertyFrom, reachable, RUNS_ITSELF, type Shared, sharedIn } from "./provenance.js";
 
 export const GLOBAL_OBJECT = "globalThis";
 
@@ -105,7 +105,7 @@ export class Audit {
     }
     // Among what a key leads to is `Function`, which gives a function for a text.
     const isText = from & (From.reached | From.code | From.made);
-    const isShared = sharedIn(reachable(argumentsFrom(args, 0)));
+    const isShared = handedTo(callee, argumentsFrom(args, 0)) !== NONE;
     return open(
       "result of a function that the file does not create",
       at,
@@ -119,7 +119,7 @@ export class Audit {
     // `new f.constructor("…")` makes a function that runs the text.
     if (from & From.reached && argumentsFrom(args, 0).types.has("string")) this.#add({ kind: "code", at });
     const isPlain = !(from & (From.reached | From.code | From.made)) || (args.listed.length === 0 && !args.more);
-    const isShared = sharedIn(reachable(argumentsFrom(args, 0)));
+    const isShared = handedTo(callee, argumentsFrom(args, 0)) !== NONE;
     const own = isPlain ? From.given : From.made;
     return open("object that a function outside the file makes", at, isShared ? own | From.reached : own);
   }

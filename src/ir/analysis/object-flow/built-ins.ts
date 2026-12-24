@@ -264,7 +264,9 @@ export class BuiltIns {
     const iterate = engineIterator(path);
     if (iterate === undefined) return undefined;
     const method = `${path}.${iterate || SYMBOL}`;
-    const other = open("built-in property with a symbol for its name", this.source);
+    // Under `Symbol.species`, a constructor gives itself; what a prototype has under symbols are methods.
+    const from = path.endsWith(".prototype") ? From.method : From.reached;
+    const other = open("built-in property with a symbol for its name", this.source, from);
     // Those of a RegExp write into the object.
     const isKnown = this.#rows.has(method) || path === "RegExp.prototype";
     return isKnown ? join(only(this.#object(method)), other) : other;

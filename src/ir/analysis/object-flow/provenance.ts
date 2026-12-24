@@ -2,7 +2,7 @@
 //
 // (#9067) Which of the objects that the file did not make a value can be, and what a property of an unknown one is.
 import { isEngineMethod } from "./engine-properties.js";
-import { From, join, type Known, objectsOf } from "./known.js";
+import { From, isPrimitive, join, keep, type Known, NONE, objectsOf } from "./known.js";
 import { type AbstractObject, ANY, type Key, SYMBOL } from "./objects.js";
 
 /** Objects that others use too: the paths of built-in ones, and where unknown ones come from. */
@@ -23,6 +23,14 @@ export function sharedIn(value: Known): Shared | undefined {
   return { builtIns: builtIns.map(pathOf), from };
 }
 
+/** The objects of the language, and unknown ones that come from one of the places `from`. */
+export function sharedPart(value: Known, from: number = From.reached | From.code): Known {
+  const bits = (value.open?.from ?? 0) & from;
+  const { types } = keep(value, (type) => (typeof type === "string" ? !isPrimitive(type) : type.isBuiltIn));
+  if (types.size === 0 && bits === 0) return NONE;
+  return { types, open: bits ? { ...value.open!, from: bits } : undefined };
+}
+
 /** Keys that can lead from any object to a class or a prototype, or from a function to its caller. */
 const LEADS_AWAY: ReadonlySet<Key> = new Set<Key>([
   "__proto__",
@@ -37,6 +45,9 @@ const LEADS_AWAY: ReadonlySet<Key> = new Set<Key>([
 
 export const RUNS_ITSELF: ReadonlySet<Key> = new Set<Key>(["call", "apply", "bind"]);
 
+/** The language has a method of this name. */
+const isMethodKey = (key: Key): boolean => key === SYMBOL || (typeof key === "string" && isEngineMethod(key));
+
 /** What the property `key` of a value from `from` is; `isAnyKey` where a key that is not spelled finds all there is. */
 export function propertyFrom(from: number, key: Key, isAnyKey: boolean): number {
   let result = from & (From.reached | From.code);
@@ -45,9 +56,9 @@ export function propertyFrom(from: number, key: Key, isAnyKey: boolean): number 
     // A class of the host has a prototype of its own.
     if (LEADS_AWAY.has(key) && key !== "prototype") result |= From.reached;
   }
+  if (isMethodKey(key) && from & (From.host | OWN | From.method)) result |= From.method;
   if (from & (OWN | From.method)) {
     result |= LEADS_AWAY.has(key) ? From.reached : From.given;
-    if (key === SYMBOL || (typeof key === "string" && isEngineMethod(key))) result |= From.method;
     if (RUNS_ITSELF.has(key)) result |= from & From.made;
   }
   return isAnyKey && key === ANY ? result | From.reached : result;
@@ -65,4 +76,15 @@ export function reachable(values: Known): Known {
     }),
   ];
   return join(...visit(values));
+}
+
+/**
+ * What a call of `callee`, of which nothing is known, gets of the objects that the language shares. A method by the
+ * name of one of the language only calls the functions, as in `list.map(Number)`, or keeps them as `list.push(Array)`
+ * does, which the model of the method shows.
+ */
+export function handedTo(callee: Known, args: Known): Known {
+  const isMethod = ((callee.open?.from ?? 0) & From.method) !== 0;
+  const values = reachable(args);
+  return sharedPart(isMethod ? keep(values, (type) => typeof type === "string" || !type.code) : values);
 }

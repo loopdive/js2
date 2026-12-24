@@ -51,6 +51,7 @@ which is not spelled is never `__proto__`.
   harmless has to say so. A forgotten place costs precision, not the proof.
 - What the file gives to code outside it can come back from there: from any call of an unknown function, as an argument
   of a function that was handed out, or out of a container.
+  A method by the name of one of the language, as in `list.map(Number)`, is taken to do what the language's own does.
 - An unspelled key also finds the prototype, the constructor and every built-in function of the object.
 - `this` of a sloppy function called without one is the global object, which is an object like any other.
 - Every store, definition, deletion, freeze and change of prototype reports what it can hit.

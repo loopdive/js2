@@ -8,7 +8,20 @@
 // So an open value can be any object that was handed out. One object stands for all of them: what the file does to an
 // open value happens to it, and each object that was handed out has its properties too.
 import type ts from "typescript";
-import { From, isPrimitive, join, keep, type Known, NONE, OBJECT, objectsOf, only, open, UNDEFINED } from "./known.js";
+import {
+  From,
+  isPrimitive,
+  join,
+  keep,
+  type Known,
+  NONE,
+  OBJECT,
+  objectsOf,
+  only,
+  open,
+  type Type,
+  UNDEFINED,
+} from "./known.js";
 import {
   AbstractObject,
   ANY,
@@ -24,14 +37,7 @@ import {
 import { AFTER_THE_FILE } from "./clock.js";
 import { CONVERSIONS } from "./conversions.js";
 import type { ProgramFlow } from "./program-flow.js";
-import { reachable } from "./provenance.js";
-
-/** The objects of the language, and unknown ones that come from one of the places `from`. */
-function sharedPart(value: Known, from: number): Known {
-  const bits = (value.open?.from ?? 0) & from;
-  const { types } = keep(value, (type) => (typeof type === "string" ? !isPrimitive(type) : type.isBuiltIn));
-  return { types, open: bits ? { ...value.open!, from: bits } : undefined };
-}
+import { reachable, sharedPart } from "./provenance.js";
 
 const fromOutside = (at: ts.Node): Known => open("value from outside the file", at, From.given);
 
@@ -116,7 +122,6 @@ export class Outside {
     this.#isCalled = true;
     const given = join(self, argumentsFrom(args, 0));
     this.handOut(given);
-    this.#giveAway(reachable(given));
     // It calls a function by itself with any `this`, and not only as a method.
     const functions = only(...objectsOf(argumentsFrom(args, 0)).filter(({ code }) => code !== undefined));
     this.handOut(functions, this.flow.audit ? join(this.anything, UNDEFINED) : this.anything);
@@ -150,13 +155,14 @@ export class Outside {
 
   #share(key: Key, value: Known): void {
     const shared = sharedPart(value, From.host | From.reached | From.code);
-    if (shared.types.size === 0 && !shared.open) return;
+    if (shared === NONE) return;
     if (!this.#shared.has(key)) this.#shared.set(key, this.flow.cell());
     this.#shared.get(key)!.add(shared);
   }
 
-  #giveAway(value: Known): void {
-    if (this.flow.audit) this.#given.add(sharedPart(value, From.reached | From.code));
+  /** Code outside the file gets the values for good. */
+  giveAway(value: Known): void {
+    if (this.flow.audit) this.#given.add(sharedPart(value));
   }
 
   /** What code outside the file gives: with an audit, also what it got from the file. */
@@ -232,7 +238,7 @@ export class Outside {
     if (isConstructor && !self.open) return;
     const result = code.call(join(self, holders ?? any), args, this.source);
     this.handOut(result, self);
-    this.#giveAway(result);
+    this.giveAway(result);
   }
 
   /** The file makes objects with it, or gives it methods. */
