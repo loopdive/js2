@@ -789,7 +789,7 @@ function nativeFormatterSetup(
   const canonical = numberFormatRadixSupportDeclarations(anchor.id);
   const entries = abiEntryIndex(program.abi.entries).byId;
   const bindings: NativeStringValueAbiBinding[] = [];
-  for (const association of numberFormatSetupAssociations(program.inventory)) {
+  for (const association of numberFormatSetupAssociations(program)) {
     const declaration = declarationForRole(resources, association.role);
     if (declaration.space !== "function") nativeInvalid("formatter callable role does not name a function");
     const candidate = entries.get(association.bindingId);
