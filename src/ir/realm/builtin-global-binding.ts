@@ -21,6 +21,7 @@ import {
   sourceMayWriteBindingUnseen,
   sourceMayWriteGlobalObject,
   sourceMayWriteUnspelledMember,
+  sourceRunsUnseenCode,
 } from "../../shared/intrinsic-prototype-writes.js";
 import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
@@ -193,9 +194,10 @@ export function mayReadByKey(sourceFile: ts.SourceFile, names: ReadonlySet<strin
  * ReferenceError; `"global-object"` where code may create it as a property of the global object, so the read asks that
  * object when it runs (§9.1.1.2.1 HasBinding is HasProperty); (#7586) `"object-prototype"` for a key the global object
  * inherits from `Object.prototype` ({@link inheritedGlobalKey}) under the proof of `"absent"`: no code can shadow or
- * replace it, so the read is that built-in property's value. Where code may, the read has no answer here.
+ * replace it, so the read is that built-in property's value; (#9090) `"object-prototype-property"` for such a key where
+ * code may write it on `Object.prototype` but cannot reach the global object to shadow it, so the read asks the former.
  */
-export type UnboundGlobalName = "absent" | "global-object" | "object-prototype";
+export type UnboundGlobalName = "absent" | "global-object" | "object-prototype" | "object-prototype-property";
 
 interface BuiltinGlobalFacts {
   readonly rebinds: (name: string) => boolean;
@@ -309,8 +311,11 @@ function builtinGlobalFacts(
       // A discarded eval certified to bind names only lexically cannot publish any of its
       // declarations. Its stores and property writes still participate in the whole-program proof.
       const visible = new Set(stores);
-      for (const [file, names] of declarations)
-        if (!lexicalEvalSources?.has(file)) for (const name of names) visible.add(name);
+      // (#9090) A module's names are bound in that module alone, but for the text of a direct eval in it.
+      const bindsAlone = (file: ts.SourceFile): boolean =>
+        lexicalEvalSources?.has(file) === true ||
+        (isModuleSourceFile(file) && sourceDirectEvalCallees(file).length === 0);
+      for (const [file, names] of declarations) if (!bindsAlone(file)) for (const name of names) visible.add(name);
       return (identifier) => {
         const name = identifier.text;
         const file = identifier.getSourceFile();
@@ -318,21 +323,24 @@ function builtinGlobalFacts(
         const unbound =
           !visible.has(name) &&
           (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
-          !(lexicalEvalSources?.has(file) && declarations.get(file)?.has(name)) &&
+          !declarations.get(file)?.has(name) &&
           (inherited || live.has(name) || !realmGlobalMayHold(name)) &&
           // (#7978, #8403) A name the realm does not hold (`realmGlobalMayHold` above) is unbound where only the lib
           // declares it: a provided global the realm leaves out (`Float16Array`), or a host's (`document`).
           (!hasBinding(identifier) || libOnly(identifier)) &&
           sourceFiles.includes(file);
         if (!unbound) return undefined;
+        const outOfReach = !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject));
         const unwritten =
-          !live.has(name) &&
-          writtenKeys?.has("__proto__") === false &&
-          !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject)) &&
-          !mayWriteKey(name, closedSites);
+          !live.has(name) && writtenKeys?.has("__proto__") === false && outOfReach && !mayWriteKey(name, closedSites);
         // A compound or update write of a resolvable inherited name creates its own global property, so the
         // inherited answer also needs the name unbound and unassigned everywhere, as `pristine` does.
-        if (inherited) return unwritten && !rebound.has(name) ? "object-prototype" : undefined;
+        if (inherited) {
+          if (rebound.has(name)) return undefined;
+          if (unwritten) return "object-prototype";
+          const unseenCode = () => sourceFiles.some((source) => sourceRunsUnseenCode(source, closedSites));
+          return outOfReach && !rebound.has("__proto__") && !unseenCode() ? "object-prototype-property" : undefined;
+        }
         if (unwritten && !created.includes(name)) return "absent";
         return enclosingScopeMayBindUnseen(identifier, closedSites) ? undefined : "global-object";
       };

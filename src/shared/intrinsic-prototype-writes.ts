@@ -176,6 +176,10 @@ export function sourceRunsDynamicCode(sourceFile: ts.SourceFile): boolean {
   return prototypeUse(sourceFile).dynamicCodeReferences.length > 0;
 }
 
+/** Whether the source may run code no source of the program holds: dynamic code other than that of `closedSites`. */
+export const sourceRunsUnseenCode = (sourceFile: ts.SourceFile, closedSites?: ReadonlySet<ts.Node>): boolean =>
+  prototypeUse(sourceFile).dynamicCodeReferences.some((reference) => !closedSites?.has(reference));
+
 /** The {@link PrototypeUse.dynamicCodeReferences} that are the callee of a direct `eval(…)` call (§19.2.1.1). */
 export function sourceDirectEvalCallees(sourceFile: ts.SourceFile): readonly ts.Expression[] {
   return prototypeUse(sourceFile).dynamicCodeReferences.filter((reference) => {
@@ -201,11 +205,7 @@ export function sourceMayWriteBindingUnseen(
 ): boolean {
   const use = prototypeUse(sourceFile);
   const writes = options?.memberWritesOnly ? use.writtenMemberNames : use.writtenNames;
-  return (
-    use.dynamicCodeReferences.some((reference) => !options?.closedSites?.has(reference)) ||
-    use.reflective ||
-    writes.has(name)
-  );
+  return sourceRunsUnseenCode(sourceFile, options?.closedSites) || use.reflective || writes.has(name);
 }
 
 /**

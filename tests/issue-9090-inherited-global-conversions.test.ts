@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #9090 — `toString`, `valueOf` and the other methods the global object inherits, by their bare names, in programs that
+// may write a member under a computed key.
+import { expect, it } from "vitest";
+import { analyzeMultiSource } from "../src/checker/index.js";
+import { unboundProgramGlobal } from "../src/ir/realm/builtin-global-binding.js";
+import { ts } from "../src/ts-api.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+const SLOW = 180_000;
+const PUT = `function put(o, k, v) { o[k] = v; return o; }\n`;
+
+it.each([
+  [
+    "validator's table of its functions",
+    `var api = { toString: toString }; var out = "" + api + (api.toString === {}.toString);`,
+  ],
+  [
+    "each conversion's type and identity",
+    `var o = {}; var out = [typeof toString, valueOf === o.valueOf, toLocaleString === o.toLocaleString].join();`,
+  ],
+  [
+    "a call through the value",
+    `var out = toString.call([]) + toString.call(null) + hasOwnProperty.call({ a: 1 }, "a");`,
+  ],
+  ["a bare call", `var out = toString(); try { valueOf(); } catch (e) { out += e instanceof TypeError; }`],
+  [
+    "beside a store under a computed key",
+    `${PUT}var out = toString.call(put({}, "a", 1)) + hasOwnProperty.call(put({}, "a", 1), "a");`,
+  ],
+  [
+    "replaced on Object.prototype",
+    `${PUT}put(Object.prototype, "to" + "String", function () { return "new"; }); var out = toString() + typeof valueOf;`,
+  ],
+  [
+    "deleted from Object.prototype",
+    `function drop(o, k) { delete o[k]; } drop(Object.prototype, "to" + "String");
+var out = typeof toString; try { toString; } catch (e) { out += e instanceof ReferenceError; }`,
+  ],
+  ["shadowed", `function f(toString) { return typeof toString; } var out = f(1);`],
+])("%s agrees with node", async (_, source) => agreesWithNode(source, true, runnerOptions(), freshRealmOut), SLOW);
+
+it("a name another module declares is not bound here, but one a direct eval may see is", () => {
+  const read = (other: string) => {
+    const files = { "./entry.ts": `import "./other.js"; hidden;`, "./other.ts": other };
+    const ast = analyzeMultiSource(files, "./entry.ts");
+    const entry = ast.sourceFiles.find((file) => file.fileName.endsWith("entry.ts"))!;
+    const { expression } = entry.statements.at(-1) as ts.ExpressionStatement;
+    return unboundProgramGlobal(ast.checker, ast.sourceFiles, new Set())(expression as ts.Identifier);
+  };
+  expect(read(`const hidden = 1; export const x = hidden;`)).toBe("absent");
+  expect(read(`const hidden = 1; export const x = eval("hidden");`)).toBe(undefined);
+});

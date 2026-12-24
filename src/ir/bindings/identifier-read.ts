@@ -16,6 +16,7 @@ import { isGlobalFunctionValueSite } from "../realm/global-function-values.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import {
   nativeObjectPrototypeMethod,
+  objectPrototypeConversion,
   objectPrototypeMethodId,
   realmConstructorId,
 } from "../program/builtin-prototype-keys.js";
@@ -35,9 +36,10 @@ export type IdentifierRead<Binding> =
   | { readonly kind: "module-binding"; readonly binding: ModuleBinding }
   /**
    * A property of the global object, asked for when the read runs: a global direct eval's `var` (#7363), or (#8004) a
-   * name nothing binds that code may create there (`builtin-global-binding.ts`'s `UnboundGlobalName`).
+   * name nothing binds that code may create there (`builtin-global-binding.ts`'s `UnboundGlobalName`). (#9090)
+   * `inherited`: only `Object.prototype` can hold it, so the read asks that object.
    */
-  | { readonly kind: "global-object-property"; readonly typeofRead: boolean }
+  | { readonly kind: "global-object-property"; readonly typeofRead: boolean; readonly inherited?: true }
   | { readonly kind: "script-property" }
   /** (#7354 G1) A built-in function object the realm holds, by catalog id ({@link realmIntrinsicRead}). */
   | { readonly kind: "realm-intrinsic"; readonly id: string }
@@ -144,6 +146,8 @@ export function classifyIdentifierRead<Binding>(
     return { kind: "ambient-intrinsic" };
   const unbound = resolver?.unboundGlobalName?.(expr);
   if (unbound === "global-object") return { kind: "global-object-property", typeofRead: isTypeofOperand(expr) };
+  if (readsInheritedGlobal(expr, resolver))
+    return { kind: "global-object-property", typeofRead: isTypeofOperand(expr), inherited: true };
   if (unbound === "absent") {
     if (isTypeofOperand(expr)) return { kind: "absent-global" };
     if (resolver?.createsFunctionObjects?.()) return { kind: "unresolvable-read" };
@@ -175,6 +179,21 @@ export function realmIntrinsicRead(
   return method !== undefined && resolver.unboundGlobalName?.(expr) === "object-prototype"
     ? objectPrototypeMethodId(method)
     : undefined;
+}
+
+/**
+ * (#9090) Whether `expr`, a name nothing binds, reads a method of `Object.prototype` off that object: a conversion, which
+ * the realm holds with the Object family only, or a native method the program may replace.
+ */
+export function readsInheritedGlobal(
+  expr: ts.Identifier,
+  resolver: Pick<IrFromAstResolver, "createsFunctionObjects" | "unboundGlobalName"> | undefined,
+): boolean {
+  if (resolver?.createsFunctionObjects?.() !== true) return false;
+  const conversion = objectPrototypeConversion(expr.text) !== undefined;
+  if (!conversion && nativeObjectPrototypeMethod(expr.text) === undefined) return false;
+  const unbound = resolver.unboundGlobalName?.(expr);
+  return unbound === "object-prototype-property" || (conversion && unbound === "object-prototype");
 }
 
 // Keep direct calls on their dedicated lowering path, especially direct eval.
