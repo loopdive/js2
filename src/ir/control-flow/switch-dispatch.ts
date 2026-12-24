@@ -27,46 +27,43 @@ export interface SwitchDiscriminant {
   readonly byIndex: boolean;
 }
 
-/** The type the tests of `stmt` ask its discriminant for. A switch that no dispatch takes is refused here. */
-export function switchDiscriminantHint(stmt: ts.SwitchStatement, host: FunctionObjectLoweringHost): IrType {
-  // The selector's own predicate: the Prepared path has no selector, and the string dispatch skips non-literals.
-  const caseTests = switchCaseTests(stmt);
-  if (
-    caseTests.kind === "rejected" &&
-    (!onPreparedDynamicLane(host) || caseTests.reason === "switch-multiple-defaults")
-  )
-    throw new IrUnsupportedError(
-      "body-shape-rejected",
-      "build",
-      `ir/from-ast: ${caseTests.reason} in ${host.funcName}`,
-    );
-  if (caseTests.kind === "string") return { kind: "string" };
-  return caseTests.kind === "numeric" ? irVal({ kind: "f64" }) : irDynamic();
+/** The case tests of a lowered `switch`, and the hint they imply for its discriminant. */
+export interface SwitchTests {
+  readonly kind: ReturnType<typeof switchCaseTests>["kind"];
+  readonly hint: IrType;
+}
+
+/** (#7354 L0b) The Prepared lane, which has no selector, takes tests of any kind. */
+export function switchTests(stmt: ts.SwitchStatement, host: FunctionObjectLoweringHost): SwitchTests {
+  const tests = switchCaseTests(stmt);
+  if (tests.kind === "rejected" && (!onPreparedDynamicLane(host) || tests.reason === "switch-multiple-defaults"))
+    throw new IrUnsupportedError("body-shape-rejected", "build", `ir/from-ast: ${tests.reason} in ${host.funcName}`);
+  if (tests.kind === "string") return { kind: tests.kind, hint: { kind: "string" } };
+  return { kind: tests.kind, hint: tests.kind === "numeric" ? irVal({ kind: "f64" }) : irDynamic() };
 }
 
 /**
- * What the ladder dispatches on for the evaluated discriminant `disc` (§14.12.9 step 1). Numeric literal tests compare an i32/f64
- * discriminant directly; string literal tests compare a string one by `string.eq`. (#7354 L0b) On the Prepared lane
- * any other discriminant, and mixed or non-literal tests, take the carrier dispatch. So does an `i32` discriminant
+ * What the ladder dispatches on for the discriminant's value `disc` (§14.12.9 step 1). Numeric literal tests compare an
+ * i32/f64 discriminant directly; string literal tests compare a string one by `string.eq`. (#7354 L0b) On the Prepared
+ * lane any other discriminant, and mixed or non-literal tests, take the carrier dispatch. So does an `i32` discriminant
  * there: it may be a Boolean, which strict equality never equates with a number (`switch (true) { case 1: }`).
- * `host` stands outside the case block, and `testHost` inside: the tests read the block's bindings.
+ * `caseBlock` lowers the tests, which read the block's own bindings; the discriminant reads those of `host`.
  */
 export function switchDiscriminant(
   stmt: ts.SwitchStatement,
+  { kind }: SwitchTests,
   disc: IrValueId,
   host: FunctionObjectLoweringHost,
-  testHost: FunctionObjectLoweringHost,
+  caseBlock: FunctionObjectLoweringHost,
 ): SwitchDiscriminant {
-  const caseTests = switchCaseTests(stmt);
   const lane = onPreparedDynamicLane(host);
   const discType = host.builder.typeOf(disc);
   const discKind = asVal(discType)?.kind ?? discType.kind;
-  if (caseTests.kind === "string" && discKind === "string")
+  if (kind === "string" && discKind === "string")
     return { disc: stringDispatch(disc, stmt, host.builder), byIndex: true };
-  if (caseTests.kind === "numeric" && (discKind === "f64" || (discKind === "i32" && !lane)))
-    return { disc, byIndex: false };
+  if (kind === "numeric" && (discKind === "f64" || (discKind === "i32" && !lane))) return { disc, byIndex: false };
   const carrier = lane ? carrierOperand(disc, stmt.expression, host) : null;
-  if (carrier !== null && caseTests.kind === "numeric") {
+  if (carrier !== null && kind === "numeric") {
     const tests = stmt.caseBlock.clauses.map((clause) =>
       ts.isCaseClause(clause) ? numericCaseTestValue(clause.expression) : null,
     );
@@ -76,8 +73,8 @@ export function switchDiscriminant(
       return { disc: numericCarrierKey(carrier, miss, host.builder), byIndex: false };
     }
   }
-  if (carrier !== null) return { disc: carrierDispatch(carrier, stmt, testHost), byIndex: true };
-  if (caseTests.kind === "string")
+  if (carrier !== null) return { disc: carrierDispatch(carrier, stmt, caseBlock), byIndex: true };
+  if (kind === "string")
     // Selector mirror (`switch-disc-not-string`): a named Unsupported reason demotes cleanly under IR-first (#2138).
     throw new IrUnsupportedError(
       "operand-coercion-unsupported",

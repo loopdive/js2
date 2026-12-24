@@ -715,6 +715,11 @@ const VERDICTS = {
       "semantic of its own.",
     evidence: [{ file: NODES, quote: "SOUNDNESS SCOPE (selector-enforced, mirrored in from-ast):" }],
   },
+  "loop.param": {
+    verdict: "neutral",
+    why: "A value that a loop carries from one pass to the next, of any IR type.",
+    evidence: [{ file: NODES, quote: "A value that a loop carries from one pass to the next." }],
+  },
   "while.loop": {
     verdict: "neutral",
     why: "Pre-test loop over a condition buffer whose value is an i32. Truthiness conversion happens before it, in `dyn.truthy`.",
