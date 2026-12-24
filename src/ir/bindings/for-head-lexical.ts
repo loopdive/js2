@@ -3,7 +3,7 @@ import { ts } from "../../ts-api.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import type { TypeOracle } from "../../checker/oracle.js";
-import { isNonReferenceName, isLexicalBindingWrite, outermostParenthesized } from "../../shared/binding-writes.js";
+import { isNonReferenceName, isLexicalBindingWrite } from "../../shared/binding-writes.js";
 import { referencesNamed } from "../dynamic/dynamic-home-uses.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import { readsPendingName } from "./binding-evaluation-order.js";
