@@ -411,7 +411,8 @@ New test: "constructs a proxy that another realm's built-in constructs in that r
 (revoked proxies of either realm, a `construct` trap that returns 1, `Reflect.construct`, `getPrototypeOf` of a
 revoked proxy in both directions, a source function with a primitive `prototype`).
 
-Measured 2026-12-24 on this box. Base main 0339183a1d (fresh `git archive`), branch = this round merged with it.
+Measured 2026-12-24 on this box. Base main af430402f6 (fresh `git archive`), branch = this round merged with it
+(fa06964041; the same numbers on main 0339183a1d before the last merge).
 `prepared-census.mts --harness real --jobs 1`; probes compiled in a clean process, node's answer from a process of its
 own (a fresh `vm` context as the other realm).
 
@@ -420,5 +421,5 @@ own (a fresh `vm` context as the other realm).
 | 188 createRealm files | 0 pass | **52 pass**, 0 lost (the 51 before, and `RegExp/escape/cross-realm.js`, which main's `RegExp.escape` makes pass) |
 | ES5 sample files naming `$262` or `global` (230 of `s5.txt`) | 184 | 184 (0 lost, 0 won) |
 | 805 proving programs (`prepared-byte-identity.mts`, no prelude) | | same bytes (empty diff) |
-| the third review's 67 probe files | | 38 agree, 29 stop by name after agreeing answers, 0 wrong (`qq/q6` is an async line node's oracle does not drain) |
-| `tests/issue-8781-second-realm.test.ts` | | 11/11 |
+| the third review's 67 probe files (on 2840277e60) | | 38 agree, 29 stop by name after agreeing answers, 0 wrong (`qq/q6` is an async line node's oracle does not drain) |
+| `tests/issue-8781-second-realm.test.ts` | | 11/11 (also on 97f69f890c, before the merges) |
