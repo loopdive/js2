@@ -140,7 +140,6 @@ import {
   mayReplaceSymbolMethod,
   holdsIteratorPrototype,
   reachesIteratorPrototype,
-  holdsRegExpExec,
   namesUnheldSymbol,
   readsSymbolKey,
   type LegalizationProgram,
@@ -189,6 +188,8 @@ import {
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
 import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import { REGEXP_ESCAPE_ID, REGEXP_ESCAPE_METHOD } from "../../runtime/contracts/native-realm-catalog.js";
+import { regexpEscape } from "./regexp-escape.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -579,7 +580,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ),
           identityRung(REGEXP_COMPILE_ID, regexpCompile, { name: REGEXP_COMPILE_METHOD }),
           identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
-          ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
+          identityRung(REGEXP_ESCAPE_ID, regexpEscape, { name: REGEXP_ESCAPE_METHOD, thisless: true }),
+          identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD }),
         ]
       : []),
     ...(holdsFamily(program, "collection")

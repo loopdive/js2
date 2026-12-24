@@ -3528,6 +3528,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/rows-by-key.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/settled-verdict.ts",
       "state": "clean",
       "layer": "foundation"
@@ -3671,6 +3676,11 @@
       "path": "src/ir/runtime/contracts/prepared.ts",
       "state": "clean",
       "layer": "ir-runtime"
+    },
+    {
+      "path": "src/ir/program/abi-entry-index.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/abi-lookup.ts",
@@ -8277,6 +8287,14 @@
       "destination": "backend-wasmgc",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+    },
+    {
+      "path": "src/shared/typeof-comparison.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Pure TypeScript-AST recognizer; moves with the frontend inventory split."
     },
     {
       "path": "src/shared/use-strict-directive.ts",
@@ -13636,6 +13654,14 @@
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/store-where-missing.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8986",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
@@ -21458,6 +21484,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/regexp-escape.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/regexp-function-replace.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -22541,6 +22572,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/regexp-match-indices.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/regexp-named-substitution.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -22602,6 +22638,16 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/env.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/class-sets.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/names.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
