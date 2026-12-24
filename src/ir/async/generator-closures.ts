@@ -16,7 +16,11 @@
 // frame suspends at each `yield` too, and whose closure answers an object of its own over that coroutine
 // (`dynamic-async-generators.ts`).
 
-import { IR_DYN_ASYNC_GENERATOR_START, IR_DYN_ASYNC_START } from "../../shared/contracts/async-function-helper.js";
+import {
+  IR_DYN_ASYNC_GENERATOR_START,
+  IR_DYN_ASYNC_REJECTED,
+  IR_DYN_ASYNC_START,
+} from "../../shared/contracts/async-function-helper.js";
 import type { ts } from "../../ts-api.js";
 import type { ArgumentsFrame } from "../functions/arguments-object.js";
 import { unframedGeneratorBody } from "./async-linear-prepare.js";
@@ -147,7 +151,7 @@ export function startGeneratorBody<C extends GeneratorClosureContext>(
         }
       });
       // A coroutine is no object a program reads: its frame starts from a null-prototype object, so that the frame's
-      // object is made without the read of `prototype` a generator function's is made with (§27.5.3.1).
+      // object is made without the read of `prototype` a generator function's is made with (§15.5.2).
       builder.emitGenStart(
         lowering.kind !== "generator"
           ? builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], irVal({ kind: "externref" }))!
@@ -168,13 +172,23 @@ export function startGeneratorBody<C extends GeneratorClosureContext>(
     : start(IR_DYN_ASYNC_GENERATOR_START, [functionObject, generator]);
 }
 
-/** (#8333) Refuses an async closure whose entry can throw ({@link asyncEntryCanThrow}); a class member is refused at select. */
-export function refuseThrowingAsyncEntry(fn: ts.Node, name: string): void {
-  if (asyncEntryCanThrow(fn))
-    demoteToLegacy(
-      "body-shape-rejected",
-      `ir/from-ast: an async function whose parameter binding can throw must reject its promise (${name})`,
-    );
+/**
+ * Run `bind`, the parameter binding of `fn`'s entry. (#8421) No `await` can suspend it, so an async function's runs before
+ * its coroutine starts, but its throw rejects the function's promise (§15.8.4, §15.9.3) instead of leaving the call; a
+ * generator's, sync or async, does leave it (§15.5.2, §15.6.2), as any other function's does.
+ */
+export function bindFrameEntry(fn: ts.Node, builder: IrFunctionBuilder, bind: () => void): void {
+  if (!asyncEntryCanThrow(fn)) {
+    bind();
+    return;
+  }
+  const payloadSlot = builder.declareSlot("__entry_error", { kind: "externref" });
+  const body = builder.collectBodyInstrs(bind);
+  const caught = builder.collectBodyInstrs(() => {
+    const error = builder.emitSlotReadAs(payloadSlot, irDynamic());
+    builder.emitEarlyReturn(builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_REJECTED), [error], irDynamic()));
+  });
+  builder.emitTry({ body, catchClause: { payloadSlot, body: caught } });
 }
 
 /** Capture at invocation, never at next(). The body has its own SSA

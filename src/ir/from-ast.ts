@@ -2028,6 +2028,23 @@ function producerPolicyOptions(options: Pick<AstToIrOptions, "stringNumericCoerc
   return { stringNumericCoercion, numericThrow, unselected };
 }
 
+/**
+ * The entry of a function that answers the object over its frame, from its parameters' binding on. (#8124) A class method receives its function object; a
+ * declaration reads its module home.
+ */
+function lowerFrameFunction(
+  fn: ts.Node,
+  bindEntry: () => void,
+  statements: readonly ts.Statement[],
+  functionObject: IrValueId | undefined,
+  home: AstToIrOptions["ownFunctionObject"],
+  cx: LowerCtx,
+): void {
+  generatorClosures.bindFrameEntry(fn, cx.builder, bindEntry);
+  const self = functionObject ?? lowerResolvedModuleBindingRead(cx.funcName, generatorHome(home, cx.funcName), cx);
+  lowerGeneratorClosureStart((body) => lowerStatementList(statements, body), undefined, self, cx, frameKindOf(fn));
+}
+
 export function lowerFunctionAstToIr(
   fn:
     | ts.FunctionDeclaration
@@ -2388,20 +2405,16 @@ export function lowerFunctionAstToIr(
   if (options.ambientThisStrict !== undefined && !derivedFrame)
     bindEntryThis(scope, builder, options.ambientThisStrict);
   if (options.classInitializer) emitClassInitializer(builder, options.classInitializer, scope, initializerCode(cx));
-  lowerEntryParameterBindings(entryBindings, cx, sourceScope, ({ parameter, ...bound }) => {
-    if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
-  });
-  // (#8124) A class method receives its function object; a declaration reads its module home.
-  if (answersFrame)
-    lowerGeneratorClosureStart(
-      (body) => lowerStatementList(stmts, body),
-      undefined,
-      functionObject ?? lowerResolvedModuleBindingRead(name, generatorHome(options.ownFunctionObject, name), cx),
-      cx,
-      frameKindOf(fn),
-    );
-  else if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
-  else lowerStatementList(stmts, cx);
+  const bindEntry = (): void =>
+    lowerEntryParameterBindings(entryBindings, cx, sourceScope, ({ parameter, ...bound }) => {
+      if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
+    });
+  if (answersFrame) lowerFrameFunction(fn, bindEntry, stmts, functionObject, options.ownFunctionObject, cx);
+  else {
+    bindEntry();
+    if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
+    else lowerStatementList(stmts, cx);
+  }
   checkLogicalVectorConsumption(cx);
   const expectedCountedStringAppends = [...(options.countedStringAppends?.values() ?? [])].filter(
     (plan) => plan.ownerUnitId === options.ownerUnitId,
@@ -16768,15 +16781,17 @@ function liftClosureBody(
     mutatedLets,
   };
 
-  lowerEntryParameterBindings(entryBindings, innerCx, sourceScope, ({ parameter }) => storeMutableParameter(parameter));
-
-  for (const pending of pendingDestructures) {
-    lowerBindingPattern(pending.pattern, pending.value, false, innerCx);
-  }
+  generatorClosures.bindFrameEntry(expr, builder, () => {
+    lowerEntryParameterBindings(entryBindings, innerCx, sourceScope, ({ parameter }) =>
+      storeMutableParameter(parameter),
+    );
+    for (const pending of pendingDestructures) {
+      lowerBindingPattern(pending.pattern, pending.value, false, innerCx);
+    }
+  });
 
   const { parameters } = expr;
   if (isAsyncFunction(expr)) {
-    generatorClosures.refuseThrowingAsyncEntry(expr, liftedName);
     const lowerBody = (unit: LowerCtx): void => {
       if (ts.isBlock(body)) lowerStatementList(body.statements, unit);
       else {
