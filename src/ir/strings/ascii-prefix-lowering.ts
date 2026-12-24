@@ -6,6 +6,7 @@ import {
   ASCII_TOKEN_REGION_PUNCTUATION,
   type AsciiTokenRegionField,
 } from "../../shared/contracts/ascii-token-region.js";
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { ts } from "../../ts-api.js";
 import {
   planAsciiPrefix,
@@ -117,7 +118,7 @@ export function emitAsciiPrefixPlan(
     return;
   const flag = plan.lastFlag ? scope.get(plan.lastFlag) : undefined;
   if (plan.lastFlag && (flag?.kind !== "slot" || flag.type.kind !== "val" || flag.type.val.kind !== "i32")) return;
-  if (!hasLexicalCall(body, plan.predicate)) return;
+  if (!hasLexicalCall(body, plan.predicate) || forcesMiss()) return;
   const clear = () => {
     if (flag?.kind === "slot") b.emitSlotWrite(flag.slotIndex, b.emitConst({ kind: "bool", value: false }, IR_BOOL));
   };
@@ -183,7 +184,7 @@ function emitAsciiTokenRegion(
   const binding = scope.get("this");
   const receiver = readCarrier(b, binding);
   const context = readCarrier(b, scope.get(plan.context.text));
-  if (receiver === undefined || context === undefined) return;
+  if (receiver === undefined || context === undefined || forcesMiss()) return;
   const literal = (key: string) => b.emitCoerceToExternref(b.emitStringConst(key));
   const punctuation = plan.punctuation;
   const operand: Record<AsciiTokenRegionField, IrValueId> = {
@@ -302,7 +303,7 @@ export function emitAsciiTerminatedFor(
   }
   const receiver = readCarrier(b, scope.get("this"));
   const terminator = readCarrier(b, scope.get(plan.terminator));
-  if (receiver === undefined || terminator === undefined) {
+  if (receiver === undefined || terminator === undefined || forcesMiss()) {
     ordinary();
     return;
   }
@@ -322,6 +323,7 @@ export function lowerAsciiSwitchPlan(
   plan: NonNullable<ReturnType<typeof planAsciiSwitch>>,
   original: () => IrValueId,
 ): IrValueId {
+  if (forcesMiss()) return original();
   const { trivia } = plan;
   const keys = [plan.position, plan.input];
   if (trivia)

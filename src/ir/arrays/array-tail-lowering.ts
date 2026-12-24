@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { ts } from "../../ts-api.js";
 import { stripParens } from "../../shared/binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -56,6 +57,7 @@ export function lowerArrayTailRead(
   if (!field) return ordinaryRead();
   const receiver = host.scope.get("this");
   if (receiver?.kind !== "local" || receiver.type.kind !== "dynamic") return ordinaryRead();
+  if (forcesMiss()) return ordinaryRead();
   const b = host.builder;
   const data = b.emitCall(
     irIntrinsicFuncRef("js.object.try-array-tail-read"),

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import {
@@ -83,7 +84,7 @@ const pushOrdinary = insertArguments("push", (_b, _object, length) => ({ start: 
 export function arrayPush(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { args, argumentVector } = call;
   const ordinary = (r: IrValueId) => pushOrdinary(b, call, r);
-  if (argumentVector !== undefined || args.length !== 1) return ordinary(result);
+  if (argumentVector !== undefined || args.length !== 1 || forcesMiss()) return ordinary(result);
   const [newLength, missed] = [b.fresh(), b.fresh()];
   return [
     realmCall("js.object.try-array-push-one", [call.receiver, args[0]!], newLength),

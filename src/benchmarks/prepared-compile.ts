@@ -11,6 +11,7 @@
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import type { AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 import { optimizeBinaryAsync } from "../optimize.js";
+import type { ForcedMisses } from "../shared/contracts/forced-misses.js";
 import {
   compileMulti,
   requiredPreparedAbortBodies,
@@ -43,6 +44,8 @@ export interface PreparedBenchmarkOptions {
   readonly optimizeLevel?: 1 | 2 | 3 | 4;
   /** Re-run wasm-opt until the binary stops changing, at most this many times (default 1). */
   readonly optimizePasses?: number;
+  /** The run-time checks that miss, so that a test runs their slow paths. */
+  readonly forcedMisses?: ForcedMisses;
 }
 
 interface PreparedBenchmarkBuildBase {
@@ -175,6 +178,7 @@ async function buildPrepared(
     allowJs: true,
     target,
     ...(program.projectResolutions ? { projectResolutions: program.projectResolutions } : {}),
+    ...(options.forcedMisses ? { forcedMisses: options.forcedMisses } : {}),
     wholeProgram: { kind: "prepared-program-required", version: 1 },
   });
   const base = {
