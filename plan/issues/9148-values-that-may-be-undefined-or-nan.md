@@ -79,7 +79,7 @@ known to be a number or `undefined`. That is most of what separates voxel-interi
 ## Checks
 
 - `tests/issue-9148-undefined-or-nan.test.ts`, on both backends; 28 of its 48 tests fail on main, the others guard
-  answers main had right. One case of `issue-8886` that expected a general object is memory now and moved there.
+  answers main had right. One case of `issue-8886` that expected a general object is memory now; the new file covers it.
 - 805 programs of the byte-identity corpus: no difference from the base.
 - Random programs against the JS engine: 4,176 runs before the review with one generator; after the fixes three runs of
   9.5 minutes with the reviewer's. One program traps, and does so on main as well.
