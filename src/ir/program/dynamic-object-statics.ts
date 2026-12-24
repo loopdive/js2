@@ -25,7 +25,7 @@ import {
 import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
 import { withProxies } from "./proxy-dispatch.js";
 import { proxyHasIntegrity, proxyIntegrity } from "./proxy-integrity.js";
-import { proxyDescriptor, proxyDescriptors, proxyKeyList } from "./proxy-key-lists.js";
+import { proxyDescriptor, proxyDescriptors, proxyKeyList, proxyOwnsProperty } from "./proxy-key-lists.js";
 import { ownKeyListOf, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import { NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
@@ -57,7 +57,6 @@ import { constantIndex, createIndex, hasBy, indexKey, whereIndex } from "./dynam
 import { unnamedAccessError } from "./dynamic-property-errors.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
 import { preventExtensionsOf } from "./dynamic-typed-array-resize.js";
-import { ownPropertyAnswer } from "./dynamic-descriptor-objects.js";
 import { ownKeyList, ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
 import {
   computedMemberAccess,
@@ -422,11 +421,11 @@ const PROXY_ANSWERS = [
   "getOwnPropertyNames",
   "getOwnPropertySymbols",
   "keys",
+  "hasOwn",
   "freeze",
   "seal",
   "isFrozen",
   "isSealed",
-  "hasOwn",
 ] as const satisfies readonly NativeObjectStatic[];
 type ProxyAnswer = (typeof PROXY_ANSWERS)[number];
 const answersProxy = (name: NativeObjectStatic): name is ProxyAnswer =>
@@ -485,19 +484,21 @@ function proxyStatic(
     case "isFrozen":
     case "isSealed":
       return (r) => boxedBoolean(b, instr, proxyHasIntegrity(b, instr, proxies, proxy, name === "isFrozen"), r);
-    case "getOwnPropertyDescriptor":
     case "hasOwn":
+      return (r) => {
+        const [operand] = operands as readonly [IrValueId];
+        const key = b.fresh();
+        return [
+          ...toPropertyKey(b, instr, operand, key),
+          ...proxyOwnsProperty(b, instr, proxies, proxy, key, false)(r),
+        ];
+      };
+    case "getOwnPropertyDescriptor":
       return (r) => {
         // The arguments are padded to the static's `length`, 2.
         const [operand] = operands as readonly [IrValueId];
         const key = b.fresh();
-        const query = { object: proxy, key, known: undefined, enumerable: false };
-        return [
-          ...toPropertyKey(b, instr, operand, key),
-          ...(name === "hasOwn"
-            ? ownPropertyAnswer(b, instr, query)("proxy", r)
-            : proxies.internal(instr, name, proxy, [key], r)),
-        ];
+        return [...toPropertyKey(b, instr, operand, key), ...proxies.internal(instr, name, proxy, [key], r)];
       };
     case "defineProperty": {
       // §20.1.2.4: ToPropertyKey, then the proxy's [[DefineOwnProperty]], a `false` answer DefinePropertyOrThrow's

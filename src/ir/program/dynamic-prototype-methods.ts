@@ -3,7 +3,7 @@ import type { LazyIteratorKind, LazyIteratorMethod } from "../../runtime/contrac
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
-import { DISPOSABLE_STACK_METHODS, DISPOSABLE_STACK_PROTOTYPE } from "../../shared/contracts/disposable-stacks.js";
+import { DISPOSABLE_STACKS, DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
 import { ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
@@ -672,16 +672,16 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "promise")
       ? PROMISE_ALGORITHMS.map(({ id, algorithm, ...named }) => identityRung(id, algorithm, named))
       : []),
-    // (#8565) A stack's disposal calls `dispose` of a resource that is another stack.
-    ...(holdsFamily(program, "disposableStack")
-      ? DISPOSABLE_STACK_METHODS.map((name) =>
-          identityRung(
-            realmMethodId(DISPOSABLE_STACK_PROTOTYPE, name),
-            (b, call, r) => disposableStackMethod(b, name, call, r),
-            { name, realmCalls: name === "dispose" },
-          ),
-        )
-      : []),
+    // (#8565) A stack's disposal calls the disposer of a resource that is another stack.
+    ...DISPOSABLE_STACK_FAMILIES.filter((family) => holdsFamily(program, family)).flatMap((family) => {
+      const { prototype, methods, disposer } = DISPOSABLE_STACKS[family];
+      return methods.map((name) =>
+        identityRung(realmMethodId(prototype, name), (b, call, r) => disposableStackMethod(b, family, name, call, r), {
+          name,
+          realmCalls: name === disposer,
+        }),
+      );
+    }),
     // (#8333) Await's closures, which the start of an async function creates.
     ...(holdsFamily(program, "asyncFunction")
       ? AWAIT_ALGORITHMS.map(({ id, algorithm }) => identityRung(id, algorithm, {}))

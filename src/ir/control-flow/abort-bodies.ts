@@ -60,7 +60,7 @@ export interface AbortSiteRow {
   readonly name: string;
   readonly detail: string;
   /** The source function's place, where the policy reports places (`unsupported-throws.ts`). */
-  readonly place?: SourcePlace;
+  readonly place?: Partial<SourcePlace>;
 }
 
 /** A place in the source; a whole file has no line. */

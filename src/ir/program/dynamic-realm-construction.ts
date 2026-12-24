@@ -71,6 +71,7 @@ export function dynamicRealmConstruction(
     case "promise":
       return dynamicPromiseConstruction(b, instr, args, allocate);
     case "disposableStack":
-      return dynamicDisposableStackConstruction(b, instr);
+    case "asyncDisposableStack":
+      return dynamicDisposableStackConstruction(b, instr, ctor.family);
   }
 }
