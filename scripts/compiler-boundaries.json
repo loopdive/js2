@@ -3528,6 +3528,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/rows-by-key.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/settled-verdict.ts",
       "state": "clean",
       "layer": "foundation"
@@ -3671,6 +3676,11 @@
       "path": "src/ir/runtime/contracts/prepared.ts",
       "state": "clean",
       "layer": "ir-runtime"
+    },
+    {
+      "path": "src/ir/program/abi-entry-index.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/abi-lookup.ts",
