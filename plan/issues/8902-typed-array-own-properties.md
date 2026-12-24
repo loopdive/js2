@@ -81,9 +81,12 @@ The machine was overloaded. The run before timed out on 69 of the 208 files (55 
 CI report), so the runs after had 150 s per file instead of 30 s, and the 20 files that did not pass the first of them
 (three had timed out) ran again after the change to proxies. The guard list was not run again after that change.
 
-**Bytes** (before the review below). All 805 programs of `scripts/prepared-byte-identity.mts` are the same as before. A program that holds a typed
-array grows by about 0.4 % (92,475 to 92,901 bytes, not optimised), and one that also defines through a proxy by 2.3 %
-(202,209 to 206,924).
+**After the review**, on main d85e64513b: the gap list again (80 pass, the same 8 left) and every third file of the guard
+list (40 of 40).
+
+**Bytes.** All 805 programs of `scripts/prepared-byte-identity.mts` are the same as on main d85e64513b. A program that holds
+a typed array grows by about 0.8 % (92,475 to 93,244 bytes, not optimised), and one that also defines through a proxy by
+2.5 % (202,209 to 207,214).
 
 **Left, 8 files:**
 
