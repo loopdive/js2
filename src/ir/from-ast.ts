@@ -4574,8 +4574,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     disposal.resourceScopeOf(list, cx).add(list, resource);
     if (initializeEntryLexical(d, () => resource, cx)) return;
     refuseRedeclaration(d, name, cx);
-    bindLocalName(d, name, resource, true, cx);
-    return;
+    return void bindLocalName(d, name, resource, true, cx);
   }
   if (cx.resolver?.ownsEvalVar?.(d)) {
     if (d.initializer) setEvalGlobalVar(cx.builder, name, lowerDynamicStoreOperand(d.initializer, cx));

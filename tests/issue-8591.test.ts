@@ -199,7 +199,7 @@ it(
   async () => {
     const source = `function f() { let x = null; for (using x = x;;) { return "no"; } } f();`;
     for (const program of [source, source.replaceAll("using", "const")])
-      expect(await refusal(program, runnerOptions())).toContain("redeclaration of 'x'");
+      expect(await refusal(program, runnerOptions())).toContain(`identifier "x" is not in scope`);
   },
   SLOW,
 );
