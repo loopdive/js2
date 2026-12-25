@@ -285,15 +285,20 @@ const elementAccess = (d: RealmTypedArrayOperands, first: number) => ({
 });
 
 /**
- * The position in the byte array (an i32) of the first byte of the element of `size` bytes at the f64 local `index`, a
- * valid integer index of the TypedArray carrier `view` pushes.
+ * The position in the byte array (an i32) of the first byte of the element of `size` bytes at the f64 `index`, a valid
+ * integer index of the TypedArray carrier `view` pushes.
  */
-export const elementStart = (d: CarrierOperands, view: NeutralInstr[], index: number, size: number): NeutralInstr[] => [
+export const elementStart = (
+  d: CarrierOperands,
+  view: NeutralInstr[],
+  index: NeutralInstr[],
+  size: NeutralInstr,
+): NeutralInstr[] => [
   ...view,
   slotOf(d, "byteOffset"),
-  get(index),
+  ...index,
   { op: "i32.trunc_sat_f64_u" },
-  i32(size),
+  size,
   { op: "i32.mul" },
   { op: "i32.add" },
 ];
@@ -320,7 +325,7 @@ function atElement(
       [get(view), slotOf(d, "element")],
       blockType,
       TYPED_ARRAY_ELEMENTS,
-    )((layout) => [...elementStart(d, [get(view)], index, layout.size), set(start), ...arm(layout)]),
+    )((layout) => [...elementStart(d, [get(view)], [get(index)], i32(layout.size)), set(start), ...arm(layout)]),
   ];
 }
 
