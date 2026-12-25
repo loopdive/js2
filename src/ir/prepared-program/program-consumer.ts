@@ -1391,14 +1391,8 @@ function materializePhysicalProgram(
   bindPhysicalAbi(abi, plan, { ...reconciliation, slots, vectorHelpers, classes });
   if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory, module, accepted.options);
   else if (strings) fillNativeStringLiteralResources(reservations, strings);
-  const realmValues =
-    realm &&
-    fillNativeRealmResources(
-      reservations,
-      realm,
-      lowerLibraryFunction,
-      numberToStringFunction(reservations, formatterPack),
-    );
+  const toText = numberToStringFunction(reservations, formatterPack);
+  const realmValues = realm && fillNativeRealmResources(reservations, realm, lowerLibraryFunction, toText);
   if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack);
   for (const helper of vectorHelpers) fillNativeVectorHelper(reservations, helper);
   if (invocationPack) {
