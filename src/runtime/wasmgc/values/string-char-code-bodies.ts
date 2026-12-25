@@ -54,15 +54,20 @@ export function buildStringBuffer(layout: FlatStringLayout): { locals: LocalDef[
   };
 }
 
+/** The array of code units of the flat string that is param 0. */
+export const flatStringUnits = ({ nativeStrTypeIdx: type }: FlatStringLayout): NeutralInstr[] => [
+  { op: "local.get", index: 0 },
+  { op: "value.to_object" },
+  { op: "object.as", type },
+  { op: "record.get", type, field: 2 },
+];
+
 /** Store ToUint16(number) using an index into that unpublished string. */
 export function buildStringBufferPut(layout: FlatStringLayout): { locals: LocalDef[]; body: NeutralInstr[] } {
   return {
     locals: [{ name: "truncated", type: { kind: "f64" } }],
     body: [
-      { op: "local.get", index: 0 },
-      { op: "value.to_object" },
-      { op: "object.as", type: layout.nativeStrTypeIdx },
-      { op: "record.get", type: layout.nativeStrTypeIdx, field: 2 },
+      ...flatStringUnits(layout),
       { op: "local.get", index: 1 },
       { op: "i32.trunc_sat_f64_s" },
       { op: "local.get", index: 2 },

@@ -580,14 +580,14 @@ export const EXTERN_BOUNDARY_RUNTIME_PROVIDERS: readonly RuntimeProviderDefiniti
   numberBoundaryProvider(
     "host.js.extern.is_undefined",
     "js.extern.is_undefined",
-    EXTERNREF_TO_I32_INTRINSIC_SIGNATURE,
+    EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE,
     { kind: "host-callable", capability: "extern.is_undefined" },
     ["extern.is_undefined"],
   ),
   numberBoundaryProvider(
     "native.js.extern.is_undefined",
     "js.extern.is_undefined",
-    EXTERNREF_TO_I32_INTRINSIC_SIGNATURE,
+    EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE,
     { kind: "runtime-callable", symbol: "__extern_is_undefined" },
     [],
   ),

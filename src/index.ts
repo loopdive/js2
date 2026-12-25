@@ -104,6 +104,7 @@ export type ImportIntent =
   | { type: "date_new" }
   | { type: "date_method"; method: string }
   | { type: "date_now" }
+  | { type: "page_exchange" }
   | { type: "declared_global"; name: string }
   | { type: "host_eq" }
   | { type: "host_loose_eq" }
@@ -498,12 +499,12 @@ export type { FieldOrderProfile } from "./backend/wasmgc/program/profiled-field-
 export type { WasmBranchProfile } from "./emit/branch-hints.js";
 
 /**
- * Options controlling a compile: target backend, string representation,
- * optimization, diagnostics, host/platform surface, and output artifacts.
- * Every field is optional; the defaults produce a browser-oriented WasmGC
- * module.
+ * Options controlling a compile: target backend, string representation, optimization, diagnostics, host/platform
+ * surface, and output artifacts. Every field is optional; the default is a standalone WasmGC module.
  */
 export interface CompileOptions extends PreparedProfileOptions {
+  /** (#8920) Makes an IR program a WASI command, as `target: "wasi"` does. The ordinary pipeline refuses it. */
+  environment?: "wasi";
   /** Emit WAT debug output (default: true) */
   emitWat?: boolean;
   /**
@@ -547,6 +548,13 @@ export interface CompileOptions extends PreparedProfileOptions {
    * reason when it is reached. See docs/cli.md for what the IR path does not do yet.
    */
   ir?: boolean;
+  /**
+   * (#9314) On the IR path with target `standalone`: copy each string that JavaScript passes or gets in one call, through
+   * the engine's `wasm:js-string` functions (default: false). It pays for long strings. The module then runs only in an
+   * engine that has them, instantiated with `{ builtins: ["js-string"] }` as the third argument; `instantiateWasm` passes
+   * it. With `ir: false` the option does nothing.
+   */
+  jsStringBuiltins?: boolean;
   /**
    * Import the canonical realm-global object for a linked standalone runtime.
    *
@@ -1218,12 +1226,11 @@ export interface CompileOptions extends PreparedProfileOptions {
   linearHeapAllocator?: "bump" | "malloc-v1";
 }
 
-import * as path from "path";
 import { IncrementalLanguageService, IncrementalProjectLanguageService } from "./checker/index.js";
 import { compileFilesSource, compileMultiSource, compileSource, compileToObjectSource } from "./compiler.js";
 import { withIrCompileRoute } from "./compiler/ir-cutover-invocation.js";
 import { failResult } from "./compiler/output.js";
-import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
+import { type ResolvedProject, resolveProject } from "./project-resolution.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import type { IrPathProgram } from "./ir-option/compile.js";
@@ -1419,29 +1426,6 @@ export function compileToObject(source: string, options?: CompileOptions) {
   return compileToObjectSource(source, options);
 }
 
-/** The files of a project, read from disk by following its imports, or the failed result of an import that is wrong. */
-function resolveProject(entryFile: string, requested: CompileOptions | undefined) {
-  const logicalEntry = path.resolve(entryFile);
-
-  // Auto-enable allowJs when entry file is .js/.mjs (#1107)
-  const isJs = /\.[cm]?js$/.test(logicalEntry);
-  const options = isJs && !requested?.allowJs ? { ...requested, allowJs: true } : requested;
-
-  const resolver = new ModuleResolver(path.dirname(logicalEntry), options);
-  const resolvedEntry = resolver.canonicalize(logicalEntry);
-  const rootDir = path.dirname(resolvedEntry);
-  const allFiles = resolveAllImports(resolvedEntry, resolver);
-  const failures = resolver.getDiagnostics();
-  const failed =
-    failures.length > 0 ? withImportObject(failResult(failures.map((failure) => ({ ...failure })))) : undefined;
-  const { files, fileKeys, projectResolutions } = keyedProjectGraph(allFiles, rootDir, resolver);
-  const entryKey = fileKeys.get(resolvedEntry) ?? `./${path.relative(rootDir, resolvedEntry)}`;
-  const program = { files, entry: entryKey, resolutions: projectResolutions };
-  return { options, program, failed, allFiles, fileKeys, resolvedEntry, rootDir };
-}
-
-type ResolvedProject = ReturnType<typeof resolveProject>;
-
 /**
  * Compile a TypeScript project from an entry file on disk.
  * Resolves npm package imports and relative imports recursively,
@@ -1452,15 +1436,17 @@ type ResolvedProject = ReturnType<typeof resolveProject>;
  */
 export async function compileProject(entryFile: string, options?: CompileOptions): Promise<CompileResult> {
   const project = resolveProject(entryFile, options);
-  return project.failed ?? onChosenPath(project.program, project.options, () => compileProjectDirectly(project));
+  if (project.failures.length > 0)
+    return withImportObject(failResult(project.failures.map((failure) => ({ ...failure }))));
+  return onChosenPath(project.program, project.options, () => compileProjectDirectly(project));
 }
 
 /** The direct path's project compile: packages as modules of their own where that works, else one module. */
 async function compileProjectDirectly(project: ResolvedProject): Promise<CompileResult> {
-  const { allFiles, fileKeys, resolvedEntry, rootDir, options } = project;
+  const { fileKeys, resolvedEntry, rootDir, options } = project;
   const { files, entry: entryKey, resolutions: projectResolutions } = project.program;
   const linkedAttempt = await compileLinkedProject({
-    allFiles,
+    allFiles: new Map([...fileKeys].map(([filePath, key]) => [filePath, files[key]!])),
     fileKeys,
     entryKey,
     resolvedEntry,

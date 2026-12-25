@@ -102,11 +102,11 @@ function deferredImports(source: ts.SourceFile, { moduleOf }: ModuleExports): re
 }
 
 /** The modules an `import.defer()` may name. */
-function calledModules({ sourceFiles }: MultiTypedAST, { moduleOf }: ModuleExports): readonly ts.SourceFile[] {
+function calledModules({ checker, sourceFiles }: MultiTypedAST, { moduleOf }: ModuleExports): readonly ts.SourceFile[] {
   const modules = sourceFiles.filter(ts.isExternalModule);
   return sourceFiles.flatMap((source) => {
     const calls = inPhase(importCalls(source), "defer");
-    return [...namedModules(source, calls, modules, moduleOf).keys()];
+    return [...namedModules(checker, source, calls, modules, moduleOf).keys()];
   });
 }
 

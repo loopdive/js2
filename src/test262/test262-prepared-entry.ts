@@ -83,7 +83,7 @@ export interface Test262CompileOptions extends CompileOptions {
 export interface RequiredPreparedEmissionObservation {
   readonly schema: "test262-required-prepared-emission-v1";
   readonly backend: "wasmgc" | "linear";
-  readonly target: "host" | "standalone" | "wasi";
+  readonly target: ReturnType<typeof preparedBackendTarget>;
   readonly requestedTarget: "gc" | "linear" | "standalone" | "wasi";
   readonly units: {
     readonly sources: readonly { readonly id: string; readonly file: string }[];
@@ -686,7 +686,7 @@ function present(
   const inspection = options.allowJs && !demanded.compiled ? consoleLibrary(analyzedAst) : undefined;
   if (inspection === undefined) return compileWith(demanded);
   if (holdsNodeLibrary(analyzedAst)) return compileWith({ sources: [...demanded.sources, inspection] });
-  const aborts = new ConsoleAborts(analyzedAst, options.deferTopLevelInit === true || profile.target === "wasi");
+  const aborts = new ConsoleAborts(analyzedAst, options.deferTopLevelInit === true || profile.environment === "wasi");
   try {
     const result = compileWith(demanded, aborts.meet);
     if (result.startedWhileCompiling || !aborts.met) return result;
@@ -717,8 +717,9 @@ interface PresentRequest {
   /** Hears of the abort sites ({@link AbortBodies}). */
   readonly meetAbort?: (reason: string) => boolean;
 }
-/** `ast` without the diagnostics that refuse valid JavaScript. */
+/** `ast`, or a copy without the diagnostics that refuse valid JavaScript. */
 function withoutDiagnostics(ast: MultiTypedAST, refusesValidCode: (diagnostic: ts.Diagnostic) => boolean): MultiTypedAST {
+  if (![...ast.diagnostics, ...ast.syntacticDiagnostics].some(refusesValidCode)) return ast;
   const kept = <T extends ts.Diagnostic>(diagnostics: readonly T[]): T[] => diagnostics.filter((d) => !refusesValidCode(d));
   return { ...ast, diagnostics: kept(ast.diagnostics), syntacticDiagnostics: kept(ast.syntacticDiagnostics) };
 }

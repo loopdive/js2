@@ -9,17 +9,16 @@ demonstration that the compiler handles a real 230 KB parser graph.
 
 | File | What it is |
 |------|------------|
-| `website/public/acorn/acorn.wasm` | acorn 8.16.0 compiled by js2wasm (~369 KB, `-O3`) |
-| `website/public/acorn/acorn.manifest.json` | the adapter manifest — the import plan **and** the export metadata `wrapExports` needs |
+| `website/public/acorn/acorn.wasm` | acorn 8.16.0 compiled by js2wasm on the IR path, `--target standalone` (1.7 MB, about 400 KB as a gzip download, `-O2`) |
 | `website/public/acorn/meta.json` | provenance: acorn version, byte sizes, compile time, build date |
 
-All three are **committed**. Compiling acorn takes ~30 s and a multi-GB heap —
+Both are **committed**. Compiling acorn takes about a minute and a multi-GB heap —
 too much for every `vite build`, and far too much for the browser.
 
 ## Refreshing the artifact
 
 ```bash
-pnpm run build:acorn-wasm     # recompile and write the three files
+pnpm run build:acorn-wasm     # recompile and write both files
 pnpm run check:acorn-wasm     # recompile and report staleness, writing nothing
 ```
 
@@ -32,29 +31,13 @@ and diffs a parse against node-acorn from the same pinned tarball.
 
 ## How the panel loads it
 
-Three steps, mirroring what the CLI's generated `<name>.imports.js` helper does:
+1. `WebAssembly.instantiate(bytes)`: the module needs no imports.
+2. `wrapExports(instance)`, which is **not optional**. A raw `exports.parse`
+   returns an opaque handle and every AST node inspects as `{}`.
 
-1. `buildCompiledAdapterImports(manifest)` — the module is a JS-host build, so it
-   needs an import object.
-2. `instantiateWasm(...)`, then `imports.setInstance(instance)`.
-3. `wrapExports(instance, …)` — **not optional**. A raw `exports.parse` returns
-   an opaque WasmGC handle and every AST node inspects as `{}`.
-
-The helper file itself is not shipped: its `from "@loopdive/js2/runtime"` specifier cannot
-resolve from a statically-served file, and the playground already has the
-runtime loaded.
-
-### Safari / JavaScriptCore
-
-The panel worked in Chrome and failed on iOS with acorn's `ecmaVersion`
-warning and `Cannot read properties of null (reading 'replace')` (#5337). JSC
-hands out different JS objects for the same Wasm function via `table.get` and
-`instance.exports`, and for a re-exported imported Global — so the runtime's
-host-bridge identity checks masked every helper. The runtime now probes the
-engine once and falls back to an index-based check
-(`src/runtime/exported-function-identity.ts`). To re-check on the engine
-itself without a Mac: `node scripts/jsc-acorn-smoke.mjs` (needs a `jsc` shell,
-e.g. `apt-get install libjavascriptcoregtk-bin`; skips otherwise).
+Safari's engine has broken the panel before (#5337). To check it without a Mac:
+`node scripts/jsc-acorn-smoke.mjs` (needs a `jsc` shell, e.g.
+`apt-get install libjavascriptcoregtk-bin`; skips otherwise).
 
 ## TypeScript in, JavaScript AST out
 
@@ -71,21 +54,10 @@ decorators — cannot be blanked, so it bails and the panel falls back to
 `ts.transpileModule`. That is correct JavaScript with shifted offsets, so the
 header says "transpiled (offsets shifted)" and hover mapping is off for it.
 
-The tree refreshes as you type: erasing and parsing costs a few milliseconds and
-needs no compile, so the panel follows the editor rather than the last build.
+The tree refreshes as you type: erasing and parsing needs no compile (0.14 s
+for the 10 KB calendar example), so the panel follows the editor rather than the last build.
 
 An earlier cut parsed the playground's generated `example.js` tab instead. That
 tab is a *usage example* — a `createImports()` helper plus an inline adapter
 manifest — so the panel was rendering the AST of a JSON blob rather than of the
 user's program. If you touch this path, keep the input the user's own code.
-
-## Known cosmetic differences
-
-Values crossing the Wasm boundary can differ from node-acorn in two harmless
-ways — the same ones `tests/dogfood/acorn-corpus.mjs` classifies as QUIRK rather
-than a real divergence:
-
-- a compiled-only `sourceFile` field, and
-- booleans marshalled as the numbers `0`/`1`.
-
-Neither corrupts tree structure. Anything else is a compiler bug.
