@@ -126,7 +126,7 @@ export function knownTypesWhile(
     onlyValue(name) {
       const symbol = identifierValueSymbol(checker, name);
       const declaration = symbol?.valueDeclaration;
-      return declaration && api.isVariableDeclaration(declaration) && names.isWrittenOnce(symbol)
+      return declaration && api.isVariableDeclaration(declaration) && names.onlyTarget(symbol) === declaration.name
         ? declaration.initializer
         : undefined;
     },
