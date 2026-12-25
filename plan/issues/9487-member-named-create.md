@@ -30,7 +30,13 @@ The survey takes any member named `create` that is not called for that value. Ty
 ## Implementation Plan
 
 `functionPrototypeSurvey` (`src/ir/objects/function-prototypes.ts`) no longer counts a member that is only stored into. It
-asks the existing `isStoreOnlyTarget`; a logical assignment reads the member and still counts.
+asks the existing `isStoreOnlyTarget`; a logical assignment reads the member and still counts. An assignment pattern that
+takes `create` from `Object` (`({ create: ns.create } = Object)`) counted only by the name of its target, so `memberName`
+now reads the pattern's key, as it does for a declaration. That also covers `({ create: ns.make } = Object)`, which
+stopped with an abort before.
+
+Not covered: `ns.create = Object["cre" + "ate"]`. It worked only because the target has that name; under any other name the
+program stopped before, and it stops now.
 
 Acceptance: a program that writes `ns.create` and reads `Object.getPrototypeOf` holds no proxies; the bundler programs of
 #9007 and #9374 keep their results.
