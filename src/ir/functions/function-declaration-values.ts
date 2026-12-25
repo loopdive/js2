@@ -22,15 +22,16 @@ import { readsAmbientThisGlobal } from "../../shared/body-references-own-this.js
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
-import { suspendsAtAwait } from "../async/generator-selection.js";
+import { importMetaDeclaration } from "../modules/import-meta.js";
 import { isModuleInitDefaultExport } from "../modules/module-init.js";
+import { isFunctionConstructor } from "../../shared/new-target-reads.js";
 import { withBodyReferenceSymbol } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { IR_DYN_CALL_BOX_FN } from "../../shared/contracts/dynamic-call-helpers.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId, irSourceGlobalRef } from "../abi-bindings.js";
 import type { IrDirectCallSignature, ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import { takeNewTarget } from "./this-binding.js";
-import { isMetaPropertyName } from "../../shared/new-target-reads.js";
+import { isImportMeta, isMetaPropertyName } from "../../shared/new-target-reads.js";
 import { IrFunctionBuilder } from "../builder.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { irRuntimeFuncRef, irUnitFuncRef } from "../callable-bindings.js";
@@ -40,7 +41,8 @@ import { irDynamic, type IrClosureSignature, type IrType, type IrValueId } from 
 import { IrUnsupportedError } from "../outcomes.js";
 import { hasCountedArguments } from "./counted-arguments.js";
 import { emitFunctionObjectInit, type FunctionObjectName } from "./function-object-lowering.js";
-import { isGeneratorDeclaration } from "../async/generator-selection.js";
+import { isAsyncFunction, isGeneratorDeclaration, suspendsAtAwait } from "../async/generator-selection.js";
+import { syntacticAnnotation } from "./effective-type-annotations.js";
 import { materializesStableArguments } from "../analysis/ast-scope.js";
 import type { IrModuleInitBindingIntent, IrModuleInitPlan } from "../program/startup.js";
 import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "../planning-identity.js";
@@ -104,10 +106,10 @@ export function exportsCarriers(declaration: ts.Declaration, program: CarrierExp
 
 /**
  * (#7829, #7833) Whether the program's export of a function declaration is its function value: under the
- * carrier-export projection, a synchronous entry declaration without a primitive signature (`primitiveSignature`),
- * which no function export presents. Its export is its home, a global of the dynamic carrier. A declaration with one
- * keeps its direct function export. An async one keeps the presentation's Promise branch: a home carries no async
- * function's value (its trampoline would box an AsyncGenerator or a Promise of a dynamic fulfillment).
+ * carrier-export projection, an entry declaration without a primitive signature (`primitiveSignature`), which
+ * no function export presents. Its export is its home, a global of the dynamic carrier. A declaration with one keeps its
+ * direct function export, (#8900) and an async function with a written result its typed contract (`keepsTypedAsyncContract`),
+ * whose call answers no promise object a home could carry.
  */
 export function exportsAsValue(
   checker: ts.TypeChecker,
@@ -116,7 +118,7 @@ export function exportsAsValue(
 ): boolean {
   return (
     exportsCarriers(declaration, program) &&
-    (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) === 0 &&
+    !(isAsyncFunction(declaration) && syntacticAnnotation(declaration) !== undefined) &&
     primitiveSignature(checker, declaration) === undefined
   );
 }
@@ -124,9 +126,15 @@ export function exportsAsValue(
 /**
  * (#7840) A top-level declaration whose binding holds its value in a home: a function declaration read as a value, or
  * a class declaration, or (#8093) an `export default <expression>` another module reads, whose binding is `*default*`,
- * or (#8162) a module whose namespace is read as an object (`module-namespace-objects.ts`).
+ * or (#8162) a module whose namespace is read as an object (`module-namespace-objects.ts`), or (#8990) a module's first
+ * `import.meta`, for the object they all answer (`import-meta.ts`).
  */
-export type ValueDeclaration = ts.FunctionDeclaration | ts.ClassDeclaration | ts.ExportAssignment | ts.SourceFile;
+export type ValueDeclaration =
+  | ts.FunctionDeclaration
+  | ts.ClassDeclaration
+  | ts.ExportAssignment
+  | ts.SourceFile
+  | ts.MetaProperty;
 
 /** (#7840) A top-level class declaration with code: its binding holds its constructor's function object. */
 export function isClassValueDeclaration(node: ts.Node): node is ts.ClassDeclaration {
@@ -136,9 +144,10 @@ export function isClassValueDeclaration(node: ts.Node): node is ts.ClassDeclarat
 /**
  * (#7833) A declaration's binding: its name, or for an anonymous `export default function` or class (and (#8093) an
  * `export default <expression>`) the module's `*default*` binding (§16.2.1.6.4), or (#8162) a module's `*namespace*`
- * one, which no source name can spell.
+ * or (#8990) `*import.meta*` one, which no source name can spell.
  */
 export function valueBindingName(declaration: ValueDeclaration): string {
+  if (isImportMeta(declaration)) return "*import.meta*";
   return ts.isSourceFile(declaration) ? "*namespace*" : (declaration.name?.text ?? "*default*");
 }
 
@@ -177,7 +186,8 @@ export interface DeclarationValueFacts {
  * `export default <expression>` that an importer reads or (#8722) that awaits. (#8162) So does a module whose namespace
  * is read as an object, which reads every binding it exports. (#8300) A Script's name reads its live declaration (the
  * last of the name). A call that reads its binding (`callReadsBinding`) reads the home: it has no direct call.
- * (#8894) So is the namespace of each module of `namespaces`, which an `import()` answers.
+ * (#8894) So is the namespace of each module of `namespaces`, which an `import()` answers, and (#8990) the `import.meta`
+ * of a module that names it.
  */
 export function declarationsReadAsValues(
   checker: ts.TypeChecker,
@@ -188,14 +198,12 @@ export function declarationsReadAsValues(
   const modules = startupSources.every(ts.isExternalModule);
   if (multiple && !modules) return [];
   const supportsModuleHome = (declaration: ts.FunctionDeclaration): boolean =>
-    canHaveHome(declaration) &&
-    !declaration.asteriskToken &&
-    (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) === 0;
+    canHaveHome(declaration) && isFunctionConstructor(declaration);
   // (#8151) An entry that builds its arguments object reads its function object, the object's `callee`. Its home is
   // optional: a declaration that could have none (`declarationValues` would refuse it) keeps its body's refusal.
   const buildsArgumentsWithHome = (declaration: ts.FunctionDeclaration): boolean =>
     materializesStableArguments(declaration, true) &&
-    supportsModuleHome(declaration) &&
+    canHaveHome(declaration) &&
     !hasSecondDeclaration(checker, declaration);
   const read = new Set<ts.Declaration>(startupSources.filter((source) => namespaces.has(source)));
   const called = new Set<ts.Declaration>();
@@ -280,7 +288,7 @@ export function declarationsReadAsValues(
   return startupSources.flatMap((source) => {
     const runsFirst = prologueRunsFirst(source);
     const declarations = source.statements.filter(
-      (statement): statement is Exclude<ValueDeclaration, ts.SourceFile> =>
+      (statement): statement is Extract<ValueDeclaration, ts.Statement> =>
         (isClassValueDeclaration(statement) &&
           (read.has(statement) || called.has(statement) || exported.has(statement))) ||
         (runsFirst &&
@@ -289,7 +297,9 @@ export function declarationsReadAsValues(
               liveFunctionDeclaration(statement) === statement &&
               (hasOwnHome(statement) || (bindsReceivers && bindsReceiver(statement)))))),
     );
-    return runsFirst && read.has(source) ? [...declarations, source] : declarations;
+    if (!runsFirst) return declarations;
+    const importMeta = importMetaDeclaration(source);
+    return [...declarations, ...(read.has(source) ? [source] : []), ...(importMeta ? [importMeta] : [])];
   });
 }
 
@@ -333,7 +343,8 @@ export function declarationValueBindings(
     const ordinal = firstOrdinal + index;
     const lexical = !ts.isFunctionDeclaration(declaration);
     const hasTdzSlot =
-      ts.isExportAssignment(declaration) || (!ts.isFunctionDeclaration(declaration) && needsTdzSlot(declaration));
+      ts.isExportAssignment(declaration) ||
+      ((ts.isClassDeclaration(declaration) || ts.isSourceFile(declaration)) && needsTdzSlot(declaration));
     return Object.freeze({
       declarationOrdinal: ordinal,
       names: Object.freeze([valueBindingName(declaration)]),
@@ -361,6 +372,7 @@ export interface SourceCallableUnit {
     | ts.FunctionDeclaration
     | ts.MethodDeclaration
     | ts.AccessorDeclaration
+    | ts.ConstructorDeclaration
     | ts.ClassLikeDeclaration;
   readonly unit: { readonly id: IrUnitId; readonly name: string } | undefined;
   readonly contract: UnitContract;
@@ -474,7 +486,7 @@ export function declarationValues(
         throw new IrUnsupportedError(
           "type-resolution-unsupported",
           "build",
-          "the namespace object of a module that runs no top-level code (#8162)",
+          `the ${name.replaceAll("*", "")} object of a module that runs no top-level code (#8162)`,
         );
       const global = moduleInitDynamicHome(plan.unitId, plan.sourceId, binding.globalBindingId!, name, {
         type: irDynamic(ts.isClassDeclaration(declaration) ? JS_TAG_IDS.Function : undefined),
@@ -661,7 +673,8 @@ function liftTrampoline(
       ];
       return boxIntoCarrier(builder, run([...leading, ...args]), contract.returnType);
     };
-    if (heritage !== undefined) return [derivedConstruction(builder, heritage, newTarget!, call)];
+    if (heritage !== undefined)
+      return [derivedConstruction(builder, contract.leadingDerivedFrame!, heritage, newTarget!, call)];
     return [call(contract.leadingNewTarget ? [newTarget!] : [])];
   };
   return liftFunction(cx, `${value.label}__value`, parameters, [DYNAMIC], fill, signature, captureTypes);

@@ -15,6 +15,7 @@
  * consume an IrAsyncPlan.
  */
 
+import { bytesDigest } from "../../shared/contracts/text-digest.js";
 import { collectUses, forEachInstrDeep, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
 import {
@@ -647,11 +648,5 @@ export function serializeIrAsyncPlan(plan: IrAsyncPlan): string {
 
 /** Stable content fingerprint (FNV-1a-64; identity aid, not a security hash). */
 export function hashIrAsyncPlan(plan: IrAsyncPlan): string {
-  const bytes = new TextEncoder().encode(serializeIrAsyncPlan(plan));
-  let hash = 0xcbf29ce484222325n;
-  for (const byte of bytes) {
-    hash ^= BigInt(byte);
-    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
-  }
-  return `ir-async-plan:v1:${hash.toString(16).padStart(16, "0")}`;
+  return `ir-async-plan:v1:${bytesDigest(new TextEncoder().encode(serializeIrAsyncPlan(plan)))}`;
 }

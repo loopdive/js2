@@ -21,6 +21,7 @@ import { branded, requireBrand } from "./dynamic-builtin-methods.js";
 import {
   addWaiter,
   asyncResult,
+  letAgentsRun,
   mayHoldWaiters,
   notifyWaiters,
   passTime,
@@ -117,6 +118,15 @@ function revalidate(b: ObjectStaticBuilders, { typedArray, index }: AtomicElemen
   ];
 }
 
+/**
+ * The arguments of the function `name` on an element, after (#4365) the host's other agents ran ({@link letAgentsRun}):
+ * an atomic operation is where they may.
+ */
+function elementArguments(b: ObjectStaticBuilders, instr: IrInstr, name: AtomicsMethod, args: readonly IrValueId[]) {
+  const padded = paddedArguments(b, instr, args, ATOMICS_METHODS[name].length);
+  return { instrs: [...letAgentsRun(b, instr), ...padded.instrs], values: padded.values };
+}
+
 /** The function `name`: `steps` over the element its first two arguments name and the arguments after them. */
 const onElement =
   (
@@ -130,7 +140,7 @@ const onElement =
     elements: readonly ElementConstructor[] = INTEGER_ELEMENTS,
   ): Algorithm =>
   (b, { instr, args }, result) => {
-    const padded = paddedArguments(b, instr, args, ATOMICS_METHODS[name].length);
+    const padded = elementArguments(b, instr, name, args);
     const [typedArray, requested, ...operands] = padded.values as [IrValueId, IrValueId, ...IrValueId[]];
     return [
       ...padded.instrs,
@@ -245,16 +255,22 @@ const store = onContent("store", (b, content, element, [value], result) => {
 /** What tells `wait` from `waitAsync` in DoWait: how each answers at once, and how it waits for a positive time. */
 interface WaitMode {
   readonly answer: (b: ObjectStaticBuilders, instr: IrInstr, text: string) => Arm;
+  /** `wait` where AgentCanSuspend() (or no suspension is needed), else its TypeError. */
+  readonly admit: (b: ObjectStaticBuilders, instr: IrInstr, wait: Arm) => Arm;
   /** The wait at `element` for `timeout` milliseconds, which are more than 0 (Infinity: without end). */
   readonly suspend: (b: ObjectStaticBuilders, instr: IrInstr, element: WaitedElement, timeout: IrValueId) => Arm;
 }
 
 /**
- * The program's one agent blocks, so nothing can notify it: a finite timeout passes, and a wait without one never ends,
- * the run-time abort.
+ * The program's one agent blocks, where it may (#9225), so nothing can notify it: a finite timeout passes, and a wait
+ * without one never ends, the run-time abort.
  */
 const blocking: WaitMode = {
   answer: (b, _, text) => carriedText(b, text),
+  admit: (b, instr, wait) =>
+    b.program.objects.cannotBlock
+      ? (r) => typeErrorAnswer(b, instr, "Atomics.wait cannot be called by an agent that may not block", r)
+      : wait,
   suspend: (b, instr, _, timeout) => (r) => {
     const [infinity, finite] = [b.fresh(), b.fresh()];
     return [
@@ -277,6 +293,7 @@ const promised: WaitMode = {
     const value = b.fresh();
     return [...carriedText(b, text)(value), ...asyncResult(b, instr, false, value, r)];
   },
+  admit: (_b, _instr, wait) => wait,
   suspend: (b, instr, element, timeout) => (r) => {
     const promise = b.fresh();
     return [...addWaiter(b, instr, element, timeout, promise), ...asyncResult(b, instr, true, promise, r)];
@@ -301,9 +318,9 @@ function toTimeout(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, re
 
 /** DoWait (§25.4.3.14) of `Atomics.<name>` on an element of a shared buffer. */
 const doWait =
-  (name: "wait" | "waitAsync", { answer, suspend }: WaitMode): Algorithm =>
+  (name: "wait" | "waitAsync", { answer, admit, suspend }: WaitMode): Algorithm =>
   (b, { instr, args }, result) => {
-    const padded = paddedArguments(b, instr, args, ATOMICS_METHODS[name].length);
+    const padded = elementArguments(b, instr, name, args);
     const [typedArray, requested, value, limit] = padded.values as [IrValueId, IrValueId, IrValueId, IrValueId];
     const onIndex =
       (type: IrValueId, index: IrValueId) =>
@@ -321,12 +338,15 @@ const doWait =
             CARRIER,
           ),
         ];
+        const compared: Arm = (s) => [
+          ...readElement(b, content, { instr, typedArray, index }, old!),
+          ...content.sameBits(instr, type, old!, expected!, equal!),
+          b.branch(equal!, awaited, answer(b, instr, "not-equal"), s, CARRIER),
+        ];
         return [
           ...content.operand(instr, value, expected!),
           ...toTimeout(b, instr, limit, timeout!),
-          ...readElement(b, content, { instr, typedArray, index }, old!),
-          ...content.sameBits(instr, type, old!, expected!, equal!),
-          b.branch(equal!, awaited, answer(b, instr, "not-equal"), r, CARRIER),
+          ...admit(b, instr, compared)(r),
         ];
       };
     const onShared =

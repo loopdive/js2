@@ -4,9 +4,9 @@
 // string `out`, Node runs the same files for the answer, and the Prepared program asserts it, once with Node's answer
 // (must return) and once with a wrong one (must throw).
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect } from "vitest";
 import {
   requiredPreparedAbortBodies,
@@ -62,7 +62,10 @@ function runInNode(
   const directory = mkdtempSync(join(tmpdir(), "prepared-modules-"));
   try {
     const path = (file: string) => join(directory, file);
-    for (const [file, text] of Object.entries(files)) writeFileSync(path(file), text);
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(dirname(path(file)), { recursive: true });
+      writeFileSync(path(file), text);
+    }
     writeFileSync(path("package.json"), `{ "type": "module" }`);
     if (entry.endsWith(".ts")) emitTypeScript(Object.keys(files).map(path));
     const program = path(entry.replace(/\.ts$/, ".js"));
@@ -135,11 +138,31 @@ export async function modulesPrintAsNode(files: ModuleFiles, entry: string = ENT
   printsAs(node, await instance({ ...others, [entry]: text }, entry), ends);
 }
 
-function printsAs(node: SpawnSyncReturns<string>, { exports, run }: ReturnType<typeof instanceOf>, ends: boolean) {
+function printsAs(
+  node: Pick<SpawnSyncReturns<string>, "stdout">,
+  { exports, run }: ReturnType<typeof instanceOf>,
+  ends: boolean,
+) {
   expect(run()).toBe(ends);
   const lines: string[] = [];
   captureNativeStdout(exports, (line: string) => lines.push(line));
   expect(`${lines.join("\n")}\n`).toBe(node.stdout);
+}
+
+/**
+ * (#9132) As {@link modulesPrintAsNode}, compiled as a package graph is: each file's own syntax decides its goal, and
+ * the texts of literal dynamic code join the program.
+ */
+export async function packagePrintsAsNode(files: ModuleFiles): Promise<void> {
+  const node = runInNode(files);
+  expect(node.status, node.stderr).toBe(0);
+  const { inferModuleStrictArguments: _goal, ...packageOptions } = runnerOptions();
+  const result = await compileMultiAfterRpc({ ...files }, ENTRY, {
+    ...packageOptions,
+    fileName: ENTRY,
+    scriptGoal: false,
+  });
+  printsAs(node, instanceOf(result), true);
 }
 
 /** (#8894) The sloppy Script `entry` prints what Node prints for it, where only its `import()` calls load `modules`. */
@@ -147,9 +170,18 @@ export async function scriptPrintsAsNode(entry: string, modules: Readonly<Record
   const script = "entry.cjs";
   const node = runInNode({ ...modules, [script]: entry }, script);
   expect(node.status, node.stderr).toBe(0);
-  const importableModules = supplied(modules);
-  const result = await compileAfterRpc(entry, { ...runnerOptions(), fileName: "entry.js", importableModules });
-  printsAs(node, instanceOf(result), true);
+  await scriptPrints(entry, supplied(modules), node.stdout);
+}
+
+/** (#9203) As {@link scriptPrintsAsNode}, where Node cannot say what: the Script `fileName` prints `stdout`. */
+export async function scriptPrints(
+  entry: string,
+  importableModules: Record<string, string>,
+  stdout: string,
+  fileName = "entry.js",
+): Promise<void> {
+  const result = await compileAfterRpc(entry, { ...runnerOptions(), fileName, importableModules });
+  printsAs({ stdout }, instanceOf(result), true);
 }
 
 /** The program's `out` equals Node's, and a program asserting a wrong `out` throws. */
@@ -174,8 +206,8 @@ export async function typedModulesAnswer(files: Readonly<Record<string, string>>
 }
 
 /** The error diagnostics of the program, which must not compile: the names the path refuses it by, each after its file. */
-export async function modulesRefusal(files: ModuleFiles): Promise<string> {
-  const result = await compileModules(files);
+export async function modulesRefusal(files: Readonly<Record<string, string>>, entry?: string): Promise<string> {
+  const result = await compileModules(files, entry);
   expect(result.success).toBe(false);
   return result.errors
     .filter((error) => error.severity !== "warning")

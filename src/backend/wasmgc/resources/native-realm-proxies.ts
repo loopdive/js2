@@ -12,12 +12,14 @@ import {
   createProxyCarrierType,
   type ProxyOperand,
 } from "../../../runtime/wasmgc/values/proxy-realm-bodies.js";
+import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type {
   FunctionReservation,
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
+import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 import { hasOptionalFields, type NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 
@@ -33,6 +35,10 @@ export const reserveNativeRealmProxies = (
   key: string,
   layouts: NativeObjectLayoutReservations,
 ): TypeReservation => tx.reserveType(key, createProxyCarrierType(hasOptionalFields(layouts)));
+
+export interface RealmKernel {
+  readonly kernel: NativeBuiltinFunctionReservations;
+}
 
 /** Where the realm holds proxies: their carrier. */
 export interface ProxyCarrier {
@@ -67,7 +73,10 @@ const createBody = (linked: boolean) => (d: ProxyDependencies, tx: PhysicalModul
     hasOptionalFields(d.layouts) ? [{ op: "call", funcIdx: d.storage.createNull.handle }] : [],
   );
 
-/** The rows of `js.object.is-proxy`, `js.object.proxy-*` and `js.object.create-linked`. */
+/**
+ * The rows of `js.object.is-proxy`, `js.object.proxy-*` and `js.object.create-linked`, and (#9116) of the key list a
+ * for-in over a proxy fills.
+ */
 export const PROXY_ROWS = {
   "js.object.is-proxy": {
     signature: { params: [EXT], results: [I32] },
@@ -106,6 +115,24 @@ export const PROXY_ROWS = {
         { op: "i32.const", value: 0 },
         { op: "i32.ne" },
       ]),
+  },
+  "js.object.key-list-create": {
+    signature: { params: [], results: [EXT] },
+    body: ({ kernel }: RealmKernel, tx: PhysicalModuleReservations): SourceObjectDefinition => ({
+      locals: [],
+      body: [{ op: "call", funcIdx: nativeBuiltinFunctionOperands(tx, kernel).newVector }],
+    }),
+  },
+  "js.object.key-list-push": {
+    signature: { params: [EXT, EXT], results: [] },
+    body: ({ kernel }: RealmKernel, tx: PhysicalModuleReservations): SourceObjectDefinition => ({
+      locals: [],
+      body: [
+        { op: "local.get", index: 0 },
+        { op: "local.get", index: 1 },
+        { op: "call", funcIdx: nativeBuiltinFunctionOperands(tx, kernel).push },
+      ],
+    }),
   },
 } as const;
 

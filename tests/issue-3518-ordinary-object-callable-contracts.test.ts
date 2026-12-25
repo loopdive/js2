@@ -36,19 +36,22 @@ const CONTRACTS = [
   // Error.prototype.toString; a built-in function object by its selector
   ["js.object.has-brand", [REF, { kind: "val", val: { kind: "i32" } }], [BOOL]],
   ["js.object.create-error", [REF, { kind: "val", val: { kind: "i32" } }], [REF]],
-  ["js.object.error-to-string", [REF], [REF]],
+  ["js.object.error-to-string", [REF, REF], [REF]],
   ["js.object.intrinsic", [{ kind: "val", val: { kind: "i32" } }], [REF]],
   // (#7354 C2) OrdinaryHasInstance's prototype-chain walk
   ["js.object.inherits", [REF, REF], [BOOL]],
   // (#7354 O1) the realm's half of Object.defineProperty / defineProperties / getOwnPropertyDescriptor
   ["js.object.reflect-array-length", [REF, REF, REF], [BOOL]],
   ["js.object.descriptor-define", [REF, REF, REF], []],
+  ["js.object.define-element-data", [REF, REF, REF, FLAGS], []],
   ["js.object.descriptors-define", [REF, REF], []],
   ["js.object.own-descriptor", [REF, REF], [REF]],
   // (#7471) OrdinaryDelete of a canonical key
   ["js.object.delete", [REF, REF], [BOOL]],
   // (#7377) EnumerateObjectProperties as a snapshot list, the list's length and its key at an index
   ["js.object.for-in-keys", [REF], [REF]],
+  ["js.object.key-list-create", [], [REF]],
+  ["js.object.key-list-push", [REF, REF], []],
   ["js.object.key-list-length", [REF], [{ kind: "val", val: { kind: "i32" } }]],
   ["js.object.key-list-get", [REF, { kind: "val", val: { kind: "i32" } }], [REF]],
 ] as const;

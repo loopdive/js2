@@ -7,25 +7,21 @@ export function area(width: number, height: number): number { //| area(): from T
   return size;
 }
 
-function pad(text: string, width: number): string {   //| pad(): known, but held as any
-                                                      //| text: known, but held as any
-                                                      //| width: known, but held as any
+function pad(text: string, width: number): string {
   let out: string = text;                             //| out: known, but held as any
   while (out.length < width) out = " " + out;
   return out;
 }
 
 function parse(value: string): number | string {      //| parse(): one of these, held as any
-                                                      //| value: known, but held as any
   if (value === "-") return "none";
   return 0;
 }
 
 function limitOf(options: any, scale: number): number | string { //| limitOf(): one of these, held as any
                                                       //| options: any in the source, holds Record<string, any>
-                                                      //| scale: known, but held as any
   const limit: number = options.limit;                //| limit: known, but held as any
-  const id: string = scale + "#";                     //| id: known, but held as any
+  const id: string = scale + "#";
   return limit ? limit : id;
 }
 

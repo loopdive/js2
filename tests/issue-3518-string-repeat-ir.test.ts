@@ -389,7 +389,7 @@ describe("#3518 Transaction B — typed string.repeat foundation", () => {
     expect(after).toBe(fn);
     expect(after.blocks[0]!.instrs.some((instruction) => instruction.kind === "string.repeat")).toBe(true);
     expect(isSideEffecting(node)).toBe(true);
-    expect(effectsOf(node)).toMatchObject({ readsHeap: true, writesHeap: true, control: true });
+    expect(effectsOf(node)).toMatchObject({ throws: true });
 
     const prepared = attachIrStringSupport(after, {
       storageForConst: () => undefined,
@@ -553,8 +553,7 @@ describe("#3518 Transaction B — typed string.repeat foundation", () => {
     ) => string;
   }
 
-  // (#8483) Already fails on main: expected to fail until triaged.
-  it.fails("executes repeat on the JS target through the compiled exports adapter", async () => {
+  it("executes repeat on the JS target through the compiled exports adapter", async () => {
     const repeat = await compiledJsRepeat();
     expect(repeat("a", -0.5)).toBe("");
     expect(repeat("a", Number.NaN)).toBe("");
@@ -571,8 +570,7 @@ describe("#3518 Transaction B — typed string.repeat foundation", () => {
   });
 
   // #7442: a result past the native string length limit throws RangeError ("Invalid string length"), as node does.
-  // (#8483) Already fails on main: expected to fail until triaged.
-  it.fails("throws RangeError for a result longer than the string limit (#7442)", async () => {
+  it("throws RangeError for a result longer than the string limit (#7442)", async () => {
     const repeat = await compiledJsRepeat();
     expect(() => repeat("a", Number.MAX_SAFE_INTEGER)).toThrow(RangeError);
   });
@@ -618,7 +616,7 @@ describe("#3518 Transaction B — typed string.repeat foundation", () => {
     }
     // After NaN normalization, the empty branch returns before the f64 result
     // bound; the final guard protects only non-empty i32 rope construction.
-    expect(NATIVE_STRING_MAX_LENGTH).toBe(0x40000000);
+    expect(NATIVE_STRING_MAX_LENGTH).toBe(0x1fffffe8);
 
     addNativeRepeatProbe(ctx, index, "repeat_nonempty", ["a".charCodeAt(0)]);
     addNativeRepeatProbe(ctx, index, "repeat_empty", []);

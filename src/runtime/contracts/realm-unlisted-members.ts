@@ -40,10 +40,13 @@ const method =
       rows: [heldAlone(callable(id, name, length, `${owner}.${name}`, requires))],
     };
   };
+/** (#8994) The catalog id of the method `owner` holds under the well-known `symbol`. */
+const symbolMethodId = (owner: string, symbol: WellKnownSymbolName): string => `%${owner}[@@${symbol}]%`;
+export const SYMBOL_TO_PRIMITIVE_ID = symbolMethodId("Symbol.prototype", "toPrimitive");
 const symbolMethod =
   (owner: string, writable = true) =>
   (symbol: WellKnownSymbolName, length: number, requires: readonly string[]): UnlistedMembers => {
-    const id = `%${owner}[@@${symbol}]%`;
+    const id = symbolMethodId(owner, symbol);
     return {
       properties: [symbolKeyed(reference("", id, writable), `Symbol.${symbol}`)],
       rows: [heldAlone(callable(id, `[Symbol.${symbol}]`, length, `${owner} [ @@${symbol} ]`, requires))],
@@ -88,6 +91,8 @@ export const COMPLETE_ROW_IDS: ReadonlySet<string> = new Set([
   // Proxy has no `prototype`.
   ...["%Math%", "%JSON%", "%Reflect%", "%Atomics%", "%Proxy%", "%Error%"],
   ...["%IteratorPrototype%", "%GeneratorPrototype%", "%GeneratorFunction.prototype%"],
+  ...["%AsyncIteratorPrototype%", "%AsyncGeneratorPrototype%", "%AsyncGeneratorFunction.prototype%"],
+  "%AsyncFunction.prototype%",
   ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
   ...LAZY_ITERATOR_KINDS.map(lazyIteratorPrototypeId),
 ]);

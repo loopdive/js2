@@ -17,7 +17,7 @@ import { sourceRunsDynamicCode } from "../../../shared/intrinsic-prototype-write
 import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
-import { topStatementOf } from "./clock.js";
+import { AFTER_THE_FILE, BEFORE_THE_FILE, topStatementOf } from "./clock.js";
 import { isStoredBeforeRead } from "./first-store.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 
@@ -84,10 +84,11 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
     if (api.isExportSpecifier(node) || api.isExportAssignment(node) || isExported(node)) hasExports = true;
     if (api.isIdentifier(node)) push(mentions, node.text, node);
     const scope = varScopeOf(node, isScript);
-    const name = scope && (node as ts.FunctionDeclaration | Binding).name?.getText();
-    if (scope && name) {
+    const name = scope && (node as ts.FunctionDeclaration | Binding).name;
+    // Not its source text: a function that the compiler adds stands at the place of another (#9018).
+    if (scope && name && api.isIdentifier(name)) {
       if (!shared.has(scope)) shared.set(scope, new Map());
-      push(shared.get(scope)!, name, node as ts.Declaration);
+      push(shared.get(scope)!, name.text, node as ts.Declaration);
     }
     if (
       api.isIdentifier(node) &&
@@ -143,10 +144,12 @@ export const importsFiles = ({ statements }: ts.SourceFile): boolean =>
     (each) => api.isImportDeclaration(each) || (api.isExportDeclaration(each) && each.moduleSpecifier !== undefined),
   );
 
-export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean) {
+/** With `isAudit`, code that a text gives is reported by itself, and does not count here. */
+export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean, isAudit = false) {
   const { ambiguous, ...index } = collect(source, checker, isScript);
   /** Code can reach a name, or run a function, that the file does not spell out there. */
-  const isDynamic = hasDynamicScope(source) || (isScript && sourceRunsDynamicCode(source)) || index.readsCaller;
+  const isDynamic =
+    hasDynamicScope(source) || (isScript && !isAudit && sourceRunsDynamicCode(source)) || index.readsCaller;
 
   /** Why code that does not spell the name may read or write it, if it may. */
   const hiddenName = (declaration: ts.Declaration): string | undefined => {
@@ -174,11 +177,11 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isSc
       : !isStoredByTopStatement(declaration);
   };
 
-  /** Other code gets it once the file has run; a file that imports others may be in a cycle with them. */
-  const isOnlyExported = (declaration: ts.Declaration): boolean => isExported(declaration) && !importsFiles(source);
+  /** Other code gets an export once the file has run; a file that imports others may be in a cycle with them. */
+  const exportedSince = importsFiles(source) ? BEFORE_THE_FILE : AFTER_THE_FILE;
 
   const isAtTop = (declaration: ts.Declaration): boolean =>
     varScopeOf(declaration, isScript) === source || !api.findAncestor(declaration.parent, isScope);
 
-  return { ...index, isAtTop, isGlobalProperty, isDynamic, hiddenName, startsUndefined, isExported, isOnlyExported };
+  return { ...index, isAtTop, isGlobalProperty, isDynamic, hiddenName, startsUndefined, isExported, exportedSince };
 }
