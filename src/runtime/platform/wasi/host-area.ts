@@ -31,7 +31,7 @@ export const HOST_AREA = {
   end,
   /**
    * (#9287) What the library of `src/stdlib/system` shares with the host, in the one page a command begins with. Only
-   * programs on WasmGC have the library, so that nothing else is behind `end`.
+   * programs with the library have it.
    */
   system: { start: end, size: 0xc000 },
 } as const;

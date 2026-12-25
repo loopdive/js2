@@ -83,6 +83,9 @@ export function position(
   return found[0];
 }
 
+/** Of a module, whatever its instructions. */
+type Functions = { readonly functions: readonly { readonly name: string }[] };
+
 /** Where the program's function for a contract of `host-time.ts` is. The realm it belongs to starts its name. */
-export const contractPosition = ({ functions }: PhysicalModuleStorage, contract: string): number | undefined =>
+export const contractPosition = ({ functions }: Functions, contract: string): number | undefined =>
   position(functions, contract, (name) => name.endsWith(`:${contract}`));

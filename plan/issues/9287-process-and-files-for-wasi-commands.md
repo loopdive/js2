@@ -57,5 +57,7 @@ Measured 2026-12-25 on the branch:
   that is read, memory that programs on linear memory would have lost, and two duplicates.
 
 Limits, in `docs/standalone-io.md`: no `position` in `readSync`, no `pipe`, `nextTick` runs among the promise jobs, and `..`
-in a path is taken out before the host sees it. `TextDecoder` is missing on the IR path. Only on WasmGC: the package offers
-no WASI on linear memory.
+in a path is taken out before the host sees it. `TextDecoder` came with #9339.
+
+On linear memory (`target: "linear"` with `environment: "wasi"`) the program's objects start behind the 48 KB that the library
+shares with the host, in programs that have the library.

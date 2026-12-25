@@ -6,21 +6,22 @@ import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { WASI, type WASIOptions } from "node:wasi";
 import { expect } from "vitest";
-import { compile } from "../../src/index.js";
+import { type CompileOptions, compile } from "../../src/index.js";
 
 type Exports = Record<string, Function>;
 
 interface CommandHost extends Pick<WASIOptions, "args" | "env" | "preopens"> {
   readonly stdin?: string | Uint8Array;
+  readonly compile?: CompileOptions;
   /** Has the exports in place of the start. */
   readonly use?: (exports: Exports) => void;
 }
 
 /** What the command writes on each stream, and its exit status. */
-export async function runWasiCommand(source: string, { stdin = "", use, ...options }: CommandHost = {}) {
+export async function runWasiCommand(source: string, { stdin = "", use, compile: how, ...options }: CommandHost = {}) {
   // The compiler never waits, and a worker that never does either cannot report to vitest.
   await setImmediate();
-  const result = await compile(source, { target: "wasi", ir: true });
+  const result = await compile(source, { target: "wasi", ir: true, ...how });
   expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
   const folder = mkdtempSync(join(tmpdir(), "js2-wasi-"));
   try {

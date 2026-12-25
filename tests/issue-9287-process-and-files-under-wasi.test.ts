@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { compile } from "../src/index.js";
+import { type CompileOptions, compile } from "../src/index.js";
 import { runWasiCommand } from "./helpers/wasi-command.js";
 
 // Most programs take 5 to 15 s to compile.
@@ -22,8 +22,9 @@ afterAll(() => {
 });
 
 const INPUT = "first line\nzweite Zeile: é€😀\n";
-const run = (source: string, stdin: string | Uint8Array = "") =>
+const run = (source: string, stdin: string | Uint8Array = "", options: CompileOptions = {}) =>
   runWasiCommand(source, {
+    compile: options,
     stdin,
     args: ["program.wasm", "one", "two é"],
     env: { HOME: "/home/me", EMPTY: "" },
@@ -72,6 +73,12 @@ describe("#9287 process under WASI", () => {
     const { out } = await run(source, bytes);
     // The chunks hold 0x8000 bytes, and the last one the rest.
     expect(out).toBe(`100000 ${[0x7fff, 0xffff, 0x17fff, 99_999].reduce((all, at) => all + bytes[at]!, 0)}\n`);
+  });
+
+  it("has the members beside an assignment in JavaScript, which the checker takes for the declaration", async () => {
+    const source = `const [, , file] = process.argv; process.exitCode = 3; process.stdout.write(file + "\\n");`;
+    const { out, status } = await runWasiCommand(source, { args: ["program", "one"], compile: { fileName: "x.js" } });
+    expect({ out, status }).toEqual({ out: "one\n", status: 3 });
   });
 
   it("leaves a `process` of the program alone", async () => {
@@ -129,6 +136,19 @@ true false
   it("reads the whole input at once", async () => {
     const source = `import { readFileSync } from "node:fs"; process.stdout.write(readFileSync(0, "utf8"));`;
     expect((await run(source, INPUT)).out).toBe(INPUT);
+  });
+});
+
+describe("#9287 the library on linear memory", () => {
+  it("shares no memory with the program's objects", async () => {
+    const source = `import { readFileSync, writeFileSync } from "node:fs";
+      writeFileSync("/data/linear.txt", "é".repeat(20_000));
+      const texts: string[] = [];
+      for (let index = 0; index < 500; index++) texts.push("text " + index);
+      const { length } = readFileSync("/data/linear.txt", "utf8");
+      process.stdout.write(length + " " + texts.join("").length + " " + texts[0] + " " + process.env.HOME);`;
+    const { out } = await run(source, "", { target: "linear", environment: "wasi" });
+    expect(out).toBe("20000 3890 text 0 /home/me");
   });
 });
 
