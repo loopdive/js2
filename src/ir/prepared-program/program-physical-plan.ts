@@ -102,6 +102,7 @@ import {
 
 import { holdsFrames, planAsyncFrameSetup, type AsyncFrameSetup } from "../program/async-frame-setup.js";
 import { nativeRefCellScalarInner } from "../program/native-ref-cell-requirements.js";
+import { THROWN_VALUE_EXPORTS } from "../../shared/contracts/thrown-value-abi.js";
 import { planNativePromiseInventoryPreflight } from "./program-native-async-resources.js";
 import {
   planNativeSourceClosureRequirements,
@@ -1343,8 +1344,7 @@ export function planPhysicalSetup(
   }
   appendAsyncPhysicalResources(asyncFrames, importedFunctions, exports);
   const exportNames = new Set<string>(nativePublishedExportNames(nativeStrings));
-  if (options.exceptionKindExport)
-    for (const name of ["__exn_tag", "__exn_render_kind", "__exn_render_char"]) exportNames.add(name);
+  if (options.exceptionKindExport) for (const name of Object.values(THROWN_VALUE_EXPORTS)) exportNames.add(name);
   for (const { externalName: name } of exports)
     if (exportNames.size === exportNames.add(name).size) gaps.add(`export ${name} is declared twice`);
 

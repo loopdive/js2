@@ -231,8 +231,6 @@ export const MEMBER_ACCESS_ARM: Readonly<
  * as [[Construct]]'s prototype, and only its chain is walked by `instanceof`.
  */
 export const isOrdinaryObject = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "object";
-/** (#8361) The kinds of the objects whose @@iterator the lazy iterators read. */
-export const isIterable = (kind: CarrierKind): boolean => isOrdinaryObject(kind) || kind === "function";
 /** (#7934) A Symbol, the one kind that is its own property key (ToPropertyKey, §7.1.19). */
 export const isSymbolKind = (kind: CarrierKind): boolean => kind === "symbol";
 /** The kinds of a property key, of the `admitted` ones. */
@@ -366,6 +364,8 @@ export interface ProgramObjects {
   readonly onlyRegExpPatterns: boolean;
   /** (#4365) The source names the Test262 host's agent scheduler: an Atomics call may let its agents run first. */
   readonly schedulesAgents?: true;
+  /** (#9225) The source says that its agent's [[CanBlock]] is false: `Atomics.wait` throws. */
+  readonly cannotBlock?: true;
 }
 
 /**
@@ -487,7 +487,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
  * a value. The realm then holds the family (`native-realm-requirements.ts`); the Error family's prototypes the program
  * can read and write.
  */
-export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): boolean =>
+export const holdsFamily = (program: Pick<LegalizationProgram, "objects" | "catches">, family: RealmFamily): boolean =>
   (family === "error" && program.catches) || program.objects.realmFamilies.has(family);
 /** The realm families besides {@link FUNCTION_KINDS} that reach a constructor under another ({@link holdsOtherFunctionPrototypes}). */
 const CONSTRUCTOR_PARENT_FAMILIES = ["error", "promise", "typedArray"] as const;

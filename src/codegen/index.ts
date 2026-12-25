@@ -337,12 +337,7 @@ import {
   type MultiPreparedProgramOverlayResult,
 } from "./multi-prepared-program.js";
 import * as irTimerShim from "./ir-timer-shim-planning.js";
-import { buildLeakedHostImportError, scanForLeakedHostImports } from "./host-import-allowlist.js";
-import {
-  hasCertifiedStandaloneClockCapabilityProvider,
-  isValidatedPlatformCapabilityImport,
-} from "../capability-registry.js";
-import { isDomCapabilityImportName, isDomInteractionImportName } from "../dom-capability-contract.js";
+import { reportLeakedHostImports } from "./registry/leaked-host-imports.js";
 import { reportError, reportErrorNoNode } from "./context/errors.js";
 import { allocLocal, allocUnboundLocal, getLocalType } from "./context/locals.js";
 import { bindBlockScopedSlot, blockScopedLocalName, recordBlockScopedSlot } from "./statements/eager-capture-box.js";
@@ -591,11 +586,10 @@ import {
   ensureTimerHeap,
   exportDrainMicrotasksIfRegistered,
   exportPromiseBoundaryIfRegistered,
-  getDrainFuncIdxForWasiStart,
-  getRunLoopFuncIdxForWasiStart,
   shiftAsyncSideChannelFuncIdxs,
 } from "./async-scheduler.js";
-import { ensureUnhandledRejectionReporter } from "./unhandled-rejection.js";
+import { buildEventLoopOfStart } from "./promise/event-loop.js";
+import { fillUnhandledRejectionReporter } from "./unhandled-rejection.js";
 import { buildTargetTaggedTry } from "../ir/try-table.js";
 import { inLiveShiftRange } from "../emit/resolve-layout.js"; // (#1916 S3) stable handles never shift
 import { RUNTIME_RECGROUP_TYPE_NAMES } from "../emit/canonical-recgroup.js"; // (#5383 S2k) frozen link ABI roots
@@ -5481,7 +5475,7 @@ export function generateModule(
     }
     // WASI target: register linear memory, bump pointer global, and WASI imports
     if (ctx.wasi) {
-      registerWasiImports(ctx, ast.sourceFile);
+      registerWasiImports(ctx, [ast.sourceFile]);
       // #1886 — pre-pass: classify which `Uint8Array` buffers are pure I/O
       // (never escape the GC heap) so they can be backed by linear memory with
       // zero-copy fd_read/fd_write. Side-effect free; codegen consumers are
@@ -7085,7 +7079,7 @@ export function generateModule(
   // (#2094) Emit-time backstop for the addImport gate: scan the finished
   // import section for host imports that leaked into a standalone/strict
   // binary and report each as a structured compile error.
-  assertNoLeakedHostImports(ctx, mod);
+  reportLeakedHostImports(ctx, mod, options?.nodeBuiltins);
 
   return {
     module: mod,
@@ -7099,100 +7093,6 @@ export function generateModule(
     programAbi: ctx.programAbiSession?.publication,
     moduleInitPlanning,
   };
-}
-
-/**
- * (#2094) Post-link import-section scan — emit-time backstop for the `addImport`
- * gate. A host import that survived dead-import elimination bypassed the per-call
- * gate (stale funcMap index / direct `mod.imports.push`) and would fail
- * instantiation in a hostless runtime (#2073/#2075); this turns that into a clean
- * `success: false` CE.
- *
- * Severity by target: wasi / explicit `--no-host-imports` (`strictNoHostImports`)
- * → **error** (fails the build). Plain `--target standalone` → **warning**
- * (#2961 phase 1): every leak gets a source-located advisory but the binary is
- * emitted UNCHANGED (the addImport gate stays strict-only, nothing dropped), so
- * the `host_free_pass` floor cannot move. #2961 ratchets standalone to a hard
- * error once the allowlist stabilizes; `JS2WASM_STANDALONE_LEAK_SCAN=0` disables
- * the standalone scan for A/B. No-op for host/WasmGC builds.
- */
-function assertNoLeakedHostImports(ctx: CodegenContext, mod: WasmModule): void {
-  const severity: "error" | "warning" | null = ctx.strictNoHostImports
-    ? "error"
-    : // (#6686) audits the standalone deliverable, not the regime in a JS env
-      ctx.targetProfile.target === "standalone" && readEnv("JS2WASM_STANDALONE_LEAK_SCAN") !== "0"
-      ? "warning"
-      : null;
-  if (severity === null) return;
-  // #2783 — `--link`'d namespaces survive as link-time imports, not leaks.
-  const hasCertifiedStandaloneTimerProvider = (module: string, name: string): boolean => {
-    if (
-      !ctx.requiresStandaloneTimerCallbackDispatch ||
-      ctx.targetProfile.environment !== "none" ||
-      module !== "env" ||
-      name !== "__timer_set_timeout"
-    ) {
-      return false;
-    }
-    return mod.imports.some(
-      (entry, index) =>
-        entry.module === module &&
-        entry.name === name &&
-        isValidatedPlatformCapabilityImport(mod, index, "timers", "embedder", "none"),
-    );
-  };
-  const hasCertifiedStandaloneDomProvider = (module: string, name: string): boolean => {
-    if (
-      !ctx.requiresStandaloneDomCapability ||
-      ctx.targetProfile.environment !== "none" ||
-      module !== "env" ||
-      !isDomCapabilityImportName(name)
-    ) {
-      return false;
-    }
-    return mod.imports.some(
-      (entry, index) =>
-        entry.module === module &&
-        entry.name === name &&
-        isValidatedPlatformCapabilityImport(mod, index, "dom", "embedder", "none"),
-    );
-  };
-  const hasCertifiedStandaloneDomInteractionProvider = (module: string, name: string): boolean => {
-    if (
-      !ctx.requiresStandaloneDomInteractionCapability ||
-      ctx.targetProfile.environment !== "none" ||
-      module !== "env" ||
-      !isDomInteractionImportName(name)
-    ) {
-      return false;
-    }
-    return mod.imports.some(
-      (entry, index) =>
-        entry.module === module &&
-        entry.name === name &&
-        isValidatedPlatformCapabilityImport(mod, index, "dom-interaction", "embedder", "none"),
-    );
-  };
-  const hasCertifiedStandaloneClockProvider = (module: string, name: string): boolean => {
-    if (module !== "env" || name !== "__date_now") {
-      return false;
-    }
-    return hasCertifiedStandaloneClockCapabilityProvider(
-      mod,
-      ctx.requiresStandaloneClockCapability === true,
-      ctx.targetProfile.environment,
-    );
-  };
-  const leaks = scanForLeakedHostImports(mod.imports, ctx.linkedNamespaces).filter(
-    ({ module, name }) =>
-      !hasCertifiedStandaloneTimerProvider(module, name) &&
-      !hasCertifiedStandaloneDomProvider(module, name) &&
-      !hasCertifiedStandaloneDomInteractionProvider(module, name) &&
-      !hasCertifiedStandaloneClockProvider(module, name),
-  );
-  for (const leak of leaks) {
-    reportErrorNoNode(ctx, buildLeakedHostImportError(leak, severity), severity);
-  }
 }
 
 function finalizeStandaloneTimerCallbackExports(ctx: CodegenContext): void {
@@ -7441,13 +7341,7 @@ function addWasiStartExport(ctx: CodegenContext): void {
     ensureWasiStartExnPrinter(ctx);
   }
 
-  // (#2958) Pre-emit the unhandled-rejection reporter (a no-op unless the native
-  // $Promise carrier registered its tracking substrate AND fd_write/proc_exit
-  // exist). Emitting it here — before any funcidx below is computed — keeps the
-  // index space stable, mirroring the exn-printer discipline above. `_start`
-  // calls it at the tail (after the drain/run-loop), so a still-unhandled
-  // rejection is reported to stderr and the program exits nonzero.
-  const unhandledReporterIdx = ctx.wasi ? ensureUnhandledRejectionReporter(ctx) : -1;
+  if (ctx.wasi) fillUnhandledRejectionReporter(ctx); // (#2958)
 
   // Choose the WASI program entry that `_start` wraps.
   //
@@ -7505,30 +7399,7 @@ function addWasiStartExport(ctx: CodegenContext): void {
     const startFuncIdx = ctx.numImportFuncs + ctx.mod.functions.length;
     const body: Instr[] = [{ op: "call", funcIdx: targetIdx }];
 
-    // #2632 Phase 1 — drive the event-loop reactor after the entry function
-    // returns. When the timer heap was registered, `__run_event_loop`
-    // SUPERSEDES the one-shot drain: it drains microtasks AND fires timers in a
-    // loop until no pending handles remain (and it calls `__drain_microtasks`
-    // itself, so we must NOT also emit the bare drain). When no timer heap was
-    // registered, fall back to the #1326c one-shot drain — byte-identical to
-    // the prior behaviour for every program that uses no timers.
-    const runLoopFuncIdx = getRunLoopFuncIdxForWasiStart(ctx);
-    if (runLoopFuncIdx !== null) {
-      body.push({ op: "call", funcIdx: runLoopFuncIdx });
-    } else {
-      const drainFuncIdx = getDrainFuncIdxForWasiStart(ctx);
-      if (drainFuncIdx !== null) {
-        body.push({ op: "call", funcIdx: drainFuncIdx });
-      }
-    }
-
-    // (#2958) After the microtask/event-loop drain has fully quiesced, surface
-    // any promise that rejected without ever getting a handler (Node parity:
-    // report to stderr + exit nonzero). No-op function body when nothing was
-    // tracked; only emitted at all when the reporter exists.
-    if (unhandledReporterIdx >= 0) {
-      body.push({ op: "call", funcIdx: unhandledReporterIdx });
-    }
+    body.push(...buildEventLoopOfStart(ctx)); // (#2632)
 
     // (#2968) If the uncaught-exception printer was emitted (throwing WASI
     // module), wrap the entry call + reactor drain in `try` / `catch $exc`.
@@ -9688,7 +9559,7 @@ export function generateMultiModule(multiAst: MultiTypedAST, options?: CodegenOp
     initializeIrProgramCallableBindingGraph(ctx, multiAst, irPlanningIdentityContext);
     // WASI target: register linear memory, bump pointer global, and WASI imports
     if (ctx.wasi) {
-      registerWasiImports(ctx, multiAst.entryFile);
+      registerWasiImports(ctx, multiAst.sourceFiles);
     }
     // $AnyValue struct type is now registered lazily via ensureAnyValueType()
 
@@ -10757,7 +10628,7 @@ export function generateMultiModule(multiAst: MultiTypedAST, options?: CodegenOp
   }
 
   // (#2094) Emit-time backstop for the addImport gate — see generateModule.
-  profilePhase("assert-no-leaked-host-imports", () => assertNoLeakedHostImports(ctx, mod));
+  profilePhase("assert-no-leaked-host-imports", () => reportLeakedHostImports(ctx, mod, options?.nodeBuiltins));
 
   // (#4134) `JS2WASM_CHECK_FRAMES=1` reports every function whose body reads or
   // writes a local its own frame never declares, AT THE END OF CODEGEN.
