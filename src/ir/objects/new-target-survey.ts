@@ -11,14 +11,24 @@ import {
 } from "../program/builtin-prototype-keys.js";
 import type { ProgramObjects } from "../program/dynamic-value-kinds.js";
 import { isNameOrText, memberKeyOf } from "./key-values.js";
+import { literalFieldName } from "./literal-field-name.js";
 
-/** (#8593) The target `node` names, where it is spelled `Reflect.construct(target, …)`. */
-function reflectConstructTarget(node: ts.Node): ts.Expression | undefined {
-  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
-  const { expression, name } = node.expression;
-  return ts.isIdentifier(expression) && expression.text === "Reflect" && name.text === "construct"
-    ? node.arguments[0]
-    : undefined;
+/** (#8593) The arguments of `node`, where it is spelled `Reflect.construct(target, list, newTarget)`. */
+function reflectConstructArguments(node: ts.Node): readonly ts.Expression[] | undefined {
+  if (!ts.isCallExpression(node)) return undefined;
+  const callee = skipOuterExpressions(node.expression);
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return undefined;
+  const object = skipOuterExpressions(callee.expression);
+  const isReflect = ts.isIdentifier(object) && object.text === "Reflect";
+  return isReflect && literalFieldName(callee) === "construct" ? node.arguments : undefined;
+}
+
+const reflectConstructTarget = (node: ts.Node): ts.Expression | undefined => reflectConstructArguments(node)?.[0];
+
+/** (#9567) Whether `node` is a `Reflect.construct` whose newTarget may be a built-in. */
+export function mayReflectNewTarget(node: ts.Node): boolean {
+  const newTarget = reflectConstructArguments(node)?.[2];
+  return newTarget !== undefined && mayBeBuiltin(newTarget);
 }
 
 /** The constructor `node` runs with a newTarget of its own: (#8441) a class heritage, by `super`, or (#8593) that target. */
