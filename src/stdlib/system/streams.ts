@@ -10,6 +10,7 @@ import {
   check,
   loadBytes,
   loadWord,
+  refusal,
   storeNumber,
 } from "./memory.js";
 
@@ -54,6 +55,13 @@ export function waitFor(descriptor: number, kind: number, milliseconds = Infinit
   return false;
 }
 
+/** The bytes that a view shows, whatever its elements are. */
+export function bytesOf(view: ArrayBufferView): Uint8Array {
+  if (!ArrayBuffer.isView(view))
+    throw refusal('The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView.');
+  return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+}
+
 /** Reads up to `length` bytes into the shared memory and answers how many, 0 at the end of the file. */
 function receive(descriptor: number, length: number): number {
   if (length === 0) return 0;
@@ -74,17 +82,16 @@ export const readBytes = (descriptor: number, length: number): Uint8Array =>
 
 /** The same in the front of an array; answers how many. */
 export function readInto(descriptor: number, bytes: Uint8Array): number {
-  const count = receive(descriptor, bytes.length);
-  __js2b_load_bytes(bytes, 0, BYTES, count);
-  return count;
+  return __js2b_load_bytes(bytes, 0, BYTES, receive(descriptor, bytes.length));
 }
 
 /** Writes all of the bytes, waiting where the reader of a pipe is slow. */
 export function writeBytes(descriptor: number, bytes: Uint8Array): void {
   let from = 0;
+  let length = 0;
   do {
-    const length = Math.min(bytes.length - from, BYTES_SIZE);
-    __js2b_store_bytes(bytes, from, BYTES, length);
+    length = __js2b_store_bytes(bytes, from, BYTES, BYTES_SIZE);
+    if (length === 0 && from > 0) return;
     storeNumber(VECTOR, BYTES);
     storeNumber(VECTOR + 4, length);
     const error = __js2b_fd_write(descriptor, VECTOR, 1, SIZE);
@@ -93,5 +100,5 @@ export function writeBytes(descriptor: number, bytes: Uint8Array): void {
       check(error, "write");
       from += loadWord(SIZE);
     }
-  } while (from < bytes.length);
+  } while (length > 0);
 }

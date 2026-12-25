@@ -3,8 +3,8 @@
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import {
   HOST_CALL_PARAMETERS,
-  SHARED_MEMORY_COPIES,
   systemContract,
+  type SharedMemoryCopy,
   type SystemContract,
   type SystemHostCall,
 } from "../../../shared/contracts/system-calls.js";
@@ -29,7 +29,7 @@ const sum = (left: number, right: number): Instr[] => [localGet(left), localGet(
 /** (#9485) The body of each function that copies bytes: `linear` data lies in the same memory, from its address on. */
 export function sharedMemoryCopies(
   data: "linear" | { readonly typeIdx: number },
-): Readonly<Record<keyof typeof SHARED_MEMORY_COPIES, { locals: LocalDef[]; body: Instr[] }>> {
+): Readonly<Record<SharedMemoryCopy, { locals: LocalDef[]; body: Instr[] }>> {
   if (data === "linear") {
     const copied = (to: Instr[], from: Instr[]) => ({
       locals: [],

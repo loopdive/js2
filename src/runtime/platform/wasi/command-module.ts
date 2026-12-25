@@ -17,6 +17,7 @@ import { HOST_EXIT, HOST_FLUSH, HOST_STATUS, STREAM } from "../../../shared/cont
 import {
   SHARED_MEMORY_COPIES,
   SYSTEM_CONTRACTS,
+  type SharedMemoryCopy,
   systemContract,
   type SystemHostCall,
 } from "../../../shared/contracts/system-calls.js";
@@ -243,7 +244,7 @@ class CommandModule {
   /** (#9485) Lets arrays of bytes and the shared memory exchange their contents. */
   #connectCopies(): void {
     const { types, functions } = this.#module;
-    for (const [copy, name] of Object.entries(SHARED_MEMORY_COPIES) as [keyof typeof SHARED_MEMORY_COPIES, string][]) {
+    for (const [copy, name] of Object.entries(SHARED_MEMORY_COPIES) as [SharedMemoryCopy, string][]) {
       const at = contractPosition(this.#module, name);
       if (at === undefined) continue;
       const [data] = (types[functions[at]!.typeIdx] as FuncTypeDef).params;

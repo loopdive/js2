@@ -3,7 +3,7 @@
 import { ASCII_TOKEN_REGION_BITMAP, ASCII_TOKEN_REGION_PARAMETERS } from "../../shared/contracts/ascii-token-region.js";
 import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../shared/contracts/ascii-word-entry.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
-import { perSystemContract } from "../../shared/contracts/system-calls.js";
+import { perSystemContract, systemContract } from "../../shared/contracts/system-calls.js";
 import { scopeScanGuardParameters } from "../../shared/contracts/scope-scan-guard.js";
 import {
   FRESH_RECORD_OPERANDS,
@@ -668,8 +668,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.host-exit": declaration("js.object.host-exit", [FLAGS], [FLAGS]),
   "js.object.host-status": declaration("js.object.host-status", [FLAGS], [FLAGS]),
   // (#9287) What `process` and `node:fs` of a command ask the system.
-  ...perSystemContract({ number: FLAGS, bytes: EXTERNAL }, (contract, parameters) =>
-    declaration(contract, parameters, [FLAGS]),
+  ...perSystemContract({ number: FLAGS, bytes: EXTERNAL }, (name, parameters) =>
+    declaration(systemContract(name), parameters, [FLAGS]),
   ),
   "js.object.encode-uri": declaration("js.object.encode-uri", [EXTERNAL], [EXTERNAL]),
   "js.object.encode-uri-component": declaration("js.object.encode-uri-component", [EXTERNAL], [EXTERNAL]),

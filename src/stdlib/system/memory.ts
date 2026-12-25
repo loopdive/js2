@@ -8,11 +8,11 @@ export function __js2b_load(address: number): number {
 export function __js2b_store(address: number, _byte: number): number {
   return address;
 }
-export function __js2b_load_bytes(_array: Uint8Array, _from: number, address: number, _count: number): number {
-  return address;
+export function __js2b_load_bytes(_array: Uint8Array, _from: number, _address: number, count: number): number {
+  return count;
 }
-export function __js2b_store_bytes(_array: Uint8Array, _from: number, address: number, _count: number): number {
-  return address;
+export function __js2b_store_bytes(_array: Uint8Array, _from: number, _address: number, count: number): number {
+  return count;
 }
 
 /** Where the shared memory is, and its bytes; the compiler writes the numbers. */

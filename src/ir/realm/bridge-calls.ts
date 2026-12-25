@@ -14,7 +14,7 @@
 import { ts } from "../../ts-api.js";
 import { EXCHANGE_CALL, PAGE_EXCHANGE } from "../../shared/contracts/page-abi.js";
 import { ENDING_FUNCTIONS } from "../../shared/contracts/host-io.js";
-import { perSystemContract, systemFunction } from "../../shared/contracts/system-calls.js";
+import { systemFunctions } from "../../shared/contracts/system-calls.js";
 import {
   ADDRESS_CALL,
   MAILBOX_CALLS,
@@ -51,12 +51,7 @@ const HOST_CALLS = { [EXCHANGE_CALL]: PAGE_EXCHANGE, ...ENDING_FUNCTIONS };
 
 const RUNTIME_CALLS: ReadonlyMap<string, RuntimeCall> = new Map<string, RuntimeCall>([
   ...Object.entries(HOST_CALLS).map(([name, contract]) => [name, { contract, result: F64 }] as const),
-  ...Object.values(
-    perSystemContract(
-      { number: F64, bytes: VALUE },
-      (contract, params) => [systemFunction(contract), { contract, params, result: F64 }] as const,
-    ),
-  ),
+  ...systemFunctions({ number: F64, bytes: VALUE }).map(([name, call]) => [name, { ...call, result: F64 }] as const),
   [TEXT_CALLS.create, { contract: "js.object.string-buffer", params: [F64], result: VALUE }],
   [TEXT_CALLS.put, { contract: "js.object.string-buffer-put", params: [VALUE, F64, F64], result: null }],
   [TEXT_CALLS.unitAt, { contract: "js.object.string-char-code-at", params: [VALUE, I32], result: F64 }],

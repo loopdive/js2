@@ -1,13 +1,14 @@
-import { localGet } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { carrierOf, slotOf } from "../../../runtime/wasmgc/values/realm-buffer-bodies.js";
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) The rows of `system-calls.ts`. Only a command has a host to ask (`runtime/platform/wasi/system-calls.ts`). */
 import {
+  perSystemContract,
   SHARED_MEMORY_COPIES,
   type SystemContract,
-  perSystemContract,
-  systemContract,
+  type SystemParameter,
 } from "../../../shared/contracts/system-calls.js";
+import { localGet, localTee } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { carrierOf, slotOf } from "../../../runtime/wasmgc/values/realm-buffer-bodies.js";
+import { liveElementCount } from "../../../runtime/wasmgc/values/realm-typed-array-bodies.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { realmBufferCarrier } from "./native-realm-buffers.js";
@@ -15,18 +16,18 @@ import type { NativeSourceObjectRow } from "./native-source-objects.js";
 
 const F64 = { kind: "f64" } as const;
 const I32 = { kind: "i32" } as const;
-const TYPES: Readonly<Record<"number" | "bytes", ValType>> = {
-  number: F64,
-  bytes: { kind: "externref" },
-};
-const [ARRAY, FROM, ADDRESS, COUNT] = [0, 1, 2, 3];
+const TYPES: Readonly<Record<SystemParameter, ValType>> = { number: F64, bytes: { kind: "externref" } };
+const [ARRAY, FROM, ADDRESS, COUNT, COPIED] = [0, 1, 2, 3, 4];
 
-/** (#9485) Finds an array's data, for a function that the finished command gives its body. */
-const byteCopyRow = (copy: keyof typeof SHARED_MEMORY_COPIES): NativeSourceObjectRow => ({
-  signature: { params: [TYPES.bytes, F64, F64, F64], results: [F64] },
+/**
+ * (#9485) Finds an array's data, for the function `copy` that the finished command gives its body. That one tests no
+ * bounds, and what the library takes for the array's length may come from the program, so the count is limited here.
+ */
+const byteCopyRow = (copy: string, params: ValType[]): NativeSourceObjectRow => ({
+  signature: { params, results: [F64] },
   own: [
     {
-      name: SHARED_MEMORY_COPIES[copy],
+      name: copy,
       signature: ({ buffers }) => ({
         params: [{ kind: "ref_null", typeIdx: buffers!.bytes.typeIndex }, I32, I32, I32],
         results: [],
@@ -36,30 +37,41 @@ const byteCopyRow = (copy: keyof typeof SHARED_MEMORY_COPIES): NativeSourceObjec
   ],
   body: ({ buffers }, _tx, _helpers, [copied]) => {
     const carrier = realmBufferCarrier(buffers!);
-    const integer = (local: number): NeutralInstr[] => [localGet(local), { op: "i32.trunc_sat_f64_u" }];
+    const view = carrierOf(carrier, ARRAY);
+    const toInteger: NeutralInstr = { op: "i32.trunc_sat_f64_u" };
     return {
-      locals: [],
+      locals: [{ name: "copied", type: I32 }],
       body: [
-        ...carrierOf(carrier, ARRAY),
+        ...view,
         slotOf(carrier, "data"),
-        ...carrierOf(carrier, ARRAY),
+        ...view,
         slotOf(carrier, "byteOffset"),
-        ...integer(FROM),
+        localGet(FROM),
+        toInteger,
         { op: "i32.add" },
-        ...integer(ADDRESS),
-        ...integer(COUNT),
+        localGet(ADDRESS),
+        toInteger,
+        ...liveElementCount(carrier, view),
+        { op: "f64.convert_i32_u" },
+        localGet(FROM),
+        { op: "f64.sub" },
+        localGet(COUNT),
+        { op: "f64.min" },
+        // Below 0 it is 0.
+        toInteger,
+        localTee(COPIED),
         { op: "call", funcIdx: copied! },
-        { op: "f64.const", value: 0 },
+        localGet(COPIED),
+        { op: "f64.convert_i32_u" },
       ],
     };
   },
 });
 
-export const SYSTEM_ROWS: Readonly<Record<SystemContract, NativeSourceObjectRow>> = {
-  ...perSystemContract(TYPES, (_contract, params) => ({
-    signature: { params, results: [F64] },
-    body: () => ({ locals: [], body: [{ op: "unreachable" }] }),
-  })),
-  [systemContract("load_bytes")]: byteCopyRow("load_bytes"),
-  [systemContract("store_bytes")]: byteCopyRow("store_bytes"),
-};
+export const SYSTEM_ROWS: Readonly<Record<SystemContract, NativeSourceObjectRow>> = perSystemContract(
+  TYPES,
+  (name, params) =>
+    name === "load_bytes" || name === "store_bytes"
+      ? byteCopyRow(SHARED_MEMORY_COPIES[name], params)
+      : { signature: { params, results: [F64] }, body: () => ({ locals: [], body: [{ op: "unreachable" }] }) },
+);

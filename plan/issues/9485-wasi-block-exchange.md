@@ -37,8 +37,9 @@ of the native messaging host (`examples/native-messaging/nm_js2wasm_node_fs.ts`,
 - **Reused:** the place for a body that the finished module gets (#9314), `counterLoopInstrs`, `carrierOf`.
 - **Removed duplicate:** the four operands of a buffer's slots were listed twice in `native-realm-buffers.ts`; both ask
   `realmBufferCarrier` now.
-- **No test of the bounds on linear memory:** only the library calls the two, with a count it has just compared with the
-  array's length, and no code of the program runs in between.
+- **The copy finds the array's length itself** and answers how much it copied. `length` is a getter that a program can
+  replace, and with the replaced one the first version read and wrote the heap behind the array on linear memory (found in
+  review). The library no longer asks for the length of what it writes.
 - The shared memory stays between the host and the array. A read straight into the array would save one `memory.copy`,
   under 1 ms per 8 MiB.
 
@@ -56,4 +57,4 @@ whole process divided by ten, median of 3 to 6 runs, output identical:
 | WasmGC | 301 | 49 |
 | Node | 30 | 30 |
 
-Modules are 3 to 4 kB smaller. `tests/issue-9485-wasi-block-exchange.test.ts` covers both backends.
+Modules are 4 to 7 kB smaller. `tests/issue-9485-wasi-block-exchange.test.ts` covers both backends.

@@ -67,4 +67,25 @@ describe.each(BACKENDS)("#9485 bytes to and from a WASI host: %s", (_name, how) 
       process.stdout.write(bytes.length + " " + bytes.byteOffset + " " + bytes.buffer.byteLength + " " + bytes[1]);`;
     expect((await run(source, "abc")).out).toBe("3 0 3 98");
   });
+
+  it("touches nothing behind an array whose length the program made up", async () => {
+    const source = `import { readSync, writeSync } from "node:fs";
+      class Bytes extends Uint8Array { get length() { return 2000; } }
+      process.stdout.write(new Bytes([72, 105, 33, 10]));
+      const small = new Uint8Array(4);
+      const neighbours: Uint8Array[] = [];
+      for (let index = 0; index < 20; index++) neighbours.push(new Uint8Array(16));
+      const shared = Object.getPrototypeOf(Uint8Array.prototype);
+      const own = Object.getOwnPropertyDescriptor(shared, "length");
+      Object.defineProperty(shared, "length", { configurable: true, get() { return 3000; } });
+      let refused = "";
+      try { readSync(0, small); } catch (error) { refused += (error as Error).name; }
+      if (own) Object.defineProperty(shared, "length", own);
+      let changed = 0;
+      for (const each of neighbours) for (let index = 0; index < 16; index++) if (each[index] !== 0) changed++;
+      process.stdout.write(refused + " " + changed + "\\n");
+      shared.subarray = () => [1, 2];
+      writeSync(1, new Uint8Array([79, 75]));`;
+    expect((await run(source, INPUT)).out).toBe("Hi!\nRangeError 0\nOK");
+  });
 });
