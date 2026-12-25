@@ -33,7 +33,7 @@ export function moveWithin(
   { from, last, to }: { readonly from: IrValueId; readonly last: IrValueId; readonly to: IrValueId },
   move: (last: IrValueId) => IrInstr[],
 ): IrInstr[] {
-  if (!b.program.objects.resizableBuffers) return move(last);
+  if (!b.program.objects.resizableBuffers) return [...requireInBounds(b, object), ...move(last)];
   const [length, room, targetEnd, end, some] = Array.from({ length: 5 }, b.fresh);
   const source = withinLength(b, instr, object, last);
   return [

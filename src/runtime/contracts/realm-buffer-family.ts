@@ -195,8 +195,16 @@ export const UINT8_ARRAY_TEXT_CONTRACTS = [
   "js.object.uint8-array-encode",
 ] as const;
 
-/** (#9450) Where `js.object.typed-array-copy` ends: in front of a count, or behind the last element of one of the two. */
-export const TYPED_ARRAY_COPY_END = { count: 0, "target length": 1, "source length": 2 } as const;
+/**
+ * (#9450) Where `js.object.typed-array-copy` ends: in front of a count, or behind the last element of one of the two.
+ * (#9475) With the count of a clone, it copies what the source holds before the first store.
+ */
+export const TYPED_ARRAY_COPY_END = {
+  count: 0,
+  "target length": 1,
+  "source length": 2,
+  "count of a clone": 3,
+} as const;
 
 /**
  * The realm contracts the TypedArrays' functions serve: construction, a view's window, the write of a converted
