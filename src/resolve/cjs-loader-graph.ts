@@ -21,6 +21,7 @@ import {
 } from "../cjs-module-loader.js";
 import { wrapperNames } from "../cjs-wrapper-names.js";
 import { getDefaultEnvironment } from "../env.js";
+import { shippedModule } from "../node-library/shipped-modules.js";
 import type { ModuleResolver } from "../resolve.js";
 import { ts } from "../ts-api.js";
 import { leadingCode } from "./cjs-leading-code.js";
@@ -141,11 +142,14 @@ class CjsLoaderGraph {
     for (const specifier of requiredSpecifiers(wrapperNames(source))) {
       const target = this.resolver.resolveRequire(specifier, filePath);
       if (target !== null && this.load(target)) targets.set(specifier, target);
+      // `joinNodeModules` gives the import its module.
+      else if (shippedModule(specifier) !== undefined) linked.add(specifier);
     }
-    const leading = leadingCode(source, (specifier) => targets.has(specifier));
+    const leading = leadingCode(source, (specifier) => targets.has(specifier) || linked.has(specifier));
     file.isTimeless = leading.isWholeFile;
     // The leading ones first: ES modules are evaluated in the order of their imports.
     for (const specifier of new Set([...leading.specifiers, ...targets.keys()])) {
+      if (!targets.has(specifier)) continue;
       const target = targets.get(specifier)!;
       imports.set(specifier, this.requireTarget(target)!);
       linked.add(specifier);

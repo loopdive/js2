@@ -7,7 +7,7 @@
  * front end claims, compiled by the compiler's own pipeline
  * (`src/codegen/stdlib-selfhost.ts`) — or a physical Wasm leaf for what the
  * dialect cannot spell. Both have a pure f64 signature; a leaf may address the
- * one piece of module state the library has (`scratch.ts`).
+ * module state the library has (`storage.ts`).
  *
  * Dialect rules for a source body:
  *   - every param and local is annotated `: number`;
@@ -20,16 +20,24 @@
  */
 import type { WasmFunction } from "../../wasm/model/module-records.js";
 import type { NeutralFunction } from "../../wasm/model/neutral-instructions.js";
-import type { TrigStorage } from "../../wasm/physical/trig-storage.js";
+import type { MathGlobal, MathStorage } from "../../wasm/physical/math-storage.js";
 import { MATH_CBRT } from "./cbrt.js";
 import { MATH_EXPM1, MATH_LOG10, MATH_LOG1P, MATH_LOG2 } from "./exp-log-es2015.js";
 import { MATH_EXP, MATH_LOG } from "./exp-log.js";
 import { HYPERBOLIC_FUNCTIONS } from "./hyperbolic.js";
 import { INVERSE_TRIG_FUNCTIONS } from "./inverse-trig.js";
-import { MATH_POW } from "./pow.js";
+import { MATH_POW, POW_STEPS } from "./pow.js";
 import { MATH_ROUND, MATH_SIGN } from "./rounding.js";
 import { TRIG_FUNCTIONS } from "./trig.js";
-import { F64_FROM_WORDS, F64_HIGH_PART, F64_HIGH_WORD, F64_OUTWARD_23, F64_SCALE, F64_SIGNIFICAND } from "./words.js";
+import {
+  F64_FROM_WORDS,
+  F64_HIGH_26,
+  F64_HIGH_PART,
+  F64_HIGH_WORD,
+  F64_OUTWARD_23,
+  F64_SCALE,
+  F64_SIGNIFICAND,
+} from "./words.js";
 
 interface MathLibrarySignature {
   /** Module function name; a `Math.<member>` body is named `Math_<member>`. */
@@ -49,9 +57,11 @@ interface MathWasmFunction extends MathLibrarySignature {
   readonly build: () => Pick<WasmFunction, "locals" | "body">;
 }
 
-interface MathStorageFunction extends MathLibrarySignature {
-  /** As `build`, over the trig storage the emitting module holds (`scratch.ts`). */
-  readonly buildOver: (storage: TrigStorage) => NeutralFunction;
+export interface MathStorageFunction extends MathLibrarySignature {
+  /** The globals the body addresses. */
+  readonly uses: readonly MathGlobal[];
+  /** As `build`, over the storage the emitting module holds (`storage.ts`). */
+  readonly buildOver: (storage: MathStorage) => NeutralFunction;
 }
 
 export type MathLibraryFunction = MathSourceFunction | MathWasmFunction | MathStorageFunction;
@@ -69,6 +79,8 @@ export const MATH_LIBRARY: readonly MathLibraryFunction[] = [
   F64_OUTWARD_23,
   MATH_EXP,
   MATH_LOG,
+  F64_HIGH_26,
+  ...POW_STEPS,
   MATH_POW,
   ...INVERSE_TRIG_FUNCTIONS,
   ...TRIG_FUNCTIONS,
@@ -89,7 +101,10 @@ export function mathLibraryMember(fn: MathLibraryFunction): string | undefined {
   return fn.name.startsWith(MEMBER_PREFIX) ? fn.name.slice(MEMBER_PREFIX.length) : undefined;
 }
 
-export { TRIG_STORAGE_CONTENTS } from "./scratch.js";
+/** The globals the given functions address, each once. */
+export function mathGlobalsOf(functions: readonly MathLibraryFunction[]): readonly MathGlobal[] {
+  return [...new Set(functions.flatMap((fn) => ("uses" in fn ? fn.uses : [])))];
+}
 
 /** `roots` and everything they call. */
 export function withMathCallees(roots: readonly MathLibraryFunction[]): ReadonlySet<MathLibraryFunction> {
