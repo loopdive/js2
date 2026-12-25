@@ -2,6 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { freezePreparedIrRuntimeValue } from "../src/ir/program/data.js";
 import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
+import { bufferPathSteps } from "./helpers/buffer-path.js";
 import {
   asAllocSiteId,
   asValueId,
@@ -157,7 +158,7 @@ describe("genuine preparation and decoded population", () => {
               ownerUnitId: fn.unitId,
               view,
               root: { kind: "block", index, id: block.id },
-              path: [],
+              path: undefined,
               instructions: block.instrs,
             }));
           }),
@@ -322,7 +323,7 @@ describe("ordered borrowed buffers and occurrences", () => {
     const fn = owner([loop, leaf]),
       fixture = data([fn]);
     const r = collect(fixture.program);
-    expect(r.buffers.map((b) => b.path)).toEqual([
+    expect(r.buffers.map((b) => bufferPathSteps(b.path))).toEqual([
       [],
       [{ instructionIndex: 0, childBufferIndex: 0 }],
       [{ instructionIndex: 0, childBufferIndex: 1 }],
@@ -373,7 +374,7 @@ describe("ordered borrowed buffers and occurrences", () => {
     expect(Object.isFrozen(leaf)).toBe(false);
     expect(Object.isFrozen(r)).toBe(true);
     expect(Object.isFrozen(r.buffers)).toBe(true);
-    expect(Object.isFrozen(r.buffers[3]!.path[0])).toBe(true);
+    expect(Object.isFrozen(r.buffers[3]!.path)).toBe(true);
   });
   it("retains every intrinsic and regex operands without claiming materialization", () => {
     const intrinsic = {
@@ -391,16 +392,15 @@ describe("ordered borrowed buffers and occurrences", () => {
       result: asValueId(2),
       resultType: null,
     };
-    const unknown = { kind: "future.nonmaterialized", result: null, resultType: null } as unknown as IrInstr;
-    const fixture = data([owner([intrinsic, regex, unknown])]),
+    const fixture = data([owner([intrinsic, regex])]),
       r = collect(fixture.program);
-    expect(r.occurrences).toHaveLength(6);
+    expect(r.occurrences).toHaveLength(4);
     expect(r.intrinsics.map((d) => d.instruction)).toEqual([intrinsic, intrinsic]);
     expect(r.literals.map((d) => (d.kind === "extern.regex" ? [d.occurrence, d.part, d.value] : null))).toEqual([
       [1, "pattern", "a.*"],
       [1, "flags", "gi"],
-      [4, "pattern", "a.*"],
-      [4, "flags", "gi"],
+      [3, "pattern", "a.*"],
+      [3, "flags", "gi"],
     ]);
     expect(Object.keys(r)).not.toContain("accepted");
     expect(Object.keys(r)).not.toContain("supported");

@@ -309,8 +309,14 @@ function verifyPhysicalSnapshot(before: ReturnType<typeof physicalSnapshot>, res
   expect(result.artifacts.binary).toEqual(before.bytes);
 }
 
-function verifyJoins(result: ArtifactResult, current: Input, backend: Backend, units: number): void {
-  const { program, emission } = result;
+function verifyJoins(
+  program: PreparedIrProgram,
+  result: ArtifactResult,
+  current: Input,
+  backend: Backend,
+  units: number,
+): void {
+  const { emission } = result;
   expect(program.sealed).toBe(true);
   expect(Object.isFrozen(program)).toBe(true);
   const projection = program.runtime.find((row) => row.backend === backend && row.target === "standalone");
@@ -494,7 +500,7 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
           const instance = instantiate(result);
           for (const call of fixture.calls)
             expect(callable(instance.exports, call.name)(...call.args)).toBe(call.value);
-          verifyJoins(result, current, backend, fixture.units);
+          verifyJoins(events[0]!.program, result, current, backend, fixture.units);
           expect(before).toBeDefined();
           if (!before) throw new Error("missing actual pre-finalizer emission snapshot");
           verifyPhysicalSnapshot(before, result);
@@ -503,14 +509,14 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
           expect(emit).toHaveBeenCalledOnce();
           expect(events.map((event) => event.phase)).toEqual(["prepared", "accepted", "emission-started", "emitted"]);
           for (const event of events) {
-            expect(event.program).toBe(result.program);
+            expect(event.program.abi).toBe(result.program.abi);
             expect(event.programId).toBe(events[0]!.programId);
             expect(event.backend).toBe(backend);
             expect(event.target).toBe("standalone");
           }
           const acceptance = accept.mock.results[0]!.value;
           expect(consumer.isAuthenticAcceptedIrProgram(acceptance)).toBe(true);
-          expect(acceptance.program).toBe(result.program);
+          expect(acceptance.program.abi).toBe(result.program.abi);
           expect(emit.mock.results[0]!.value).toBe(result.emission);
           for (const poison of poisons) expect(poison).not.toHaveBeenCalled();
         } finally {

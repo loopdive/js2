@@ -130,10 +130,8 @@ describe("bounded source inventory, unchanged full async family", () => {
     expect(census.supportOccurrences).toHaveLength(222);
     for (const buffer of census.supportBuffers) {
       expect(Object.isFrozen(buffer.root)).toBe(true);
-      expect(Object.isFrozen(buffer.path)).toBe(true);
-      expect(buffer.path.every(Object.isFrozen)).toBe(true);
+      for (let step = buffer.path; step; step = step.within) expect(Object.isFrozen(step)).toBe(true);
       expect(Reflect.set(buffer.root, "index", 999)).toBe(false);
-      expect(() => Array.prototype.push.call(buffer.path, { instructionIndex: 999, childBufferIndex: 999 })).toThrow();
       expect(Reflect.set(buffer, "instructions", [...buffer.instructions])).toBe(false);
     }
     const occurrence = census.supportOccurrences[0]!;

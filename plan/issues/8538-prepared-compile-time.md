@@ -100,7 +100,7 @@ through `settledChecks` (`src/shared/contracts/settled-verdict.ts`).
 - [x] 1: #8539, facts of a prepared function and program once per immutable input
 - [x] 2: #8542 and #8657, checks that repeat a proof; #9187, snapshots and checks between the passes; #9210, the
   self-checks of the requirement packs
-- [ ] 3: second full copies
+- [ ] 3: second full copies; #9290, what the stages keep longer than they read it
 - [ ] 4: demand collections and hygiene; here also `irValueTypes` (`src/ir/analysis/value-types.ts`), a near copy of
   `nativeAsyncCallableValueTypes` that skips the async state bodies, and its private map in `nativeStringsReachCarrier`
 - [ ] 5: `runtimeCensus`
