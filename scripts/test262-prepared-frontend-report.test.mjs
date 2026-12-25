@@ -78,6 +78,18 @@ test("validates frontend-only IPC DATA and freezes its delivered recursive metad
   );
 });
 
+test("a request's target names its backend (#9211)", () => {
+  const wholeProgram = { kind: "prepared-program-required", version: 1 };
+  for (const [target, backend] of [
+    ["standalone", "wasmgc"],
+    ["wasi", "wasmgc"],
+    ["linear", "linear"],
+  ])
+    assert.equal(capturePreparedJobRequest({ wholeProgram, target }).backend, backend);
+  assert.throws(() => capturePreparedJobRequest({ wholeProgram, target: "linear", backend: "wasmgc" }), /contradicts/);
+  assert.throws(() => capturePreparedJobRequest({ wholeProgram, target: "gc" }), /target is unavailable/);
+});
+
 test("requires the active job, process, backend, target and exact source", () => {
   for (const change of [
     { jobId: jobId + 1 },
