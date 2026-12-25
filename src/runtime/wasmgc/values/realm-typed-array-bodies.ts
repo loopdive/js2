@@ -34,6 +34,7 @@ import {
   setSlot,
   slotOf,
   isBranded,
+  LITTLE_ENDIAN,
   rangeErrorWhere,
   readBits,
   detached,
@@ -92,7 +93,6 @@ export function realmTypedArrayLiterals(bigints: boolean, integrity: boolean): r
 const empty = { kind: "empty" } as const;
 const value = (type: ValType): BlockType => ({ kind: "val", type });
 const I32: ValType = { kind: "i32" };
-const LITTLE_ENDIAN = [i32(1)];
 
 /** The externref `arm` pushes for the held element type whose selector `selector` pushes. */
 const ofHeldElement = (
@@ -284,23 +284,22 @@ const elementAccess = (d: RealmTypedArrayOperands, first: number) => ({
 });
 
 /**
- * The position in the byte array (an i32) of the first byte of the element of `size` bytes at the f64 `index`, a valid
- * integer index of the TypedArray carrier `view` pushes.
+ * The position in the byte array (an i32) of the first byte of the element of `size` bytes at the i32 `place` of the
+ * TypedArray carrier `view` pushes.
  */
+export const elementStartAt = (
+  d: CarrierOperands,
+  view: NeutralInstr[],
+  place: NeutralInstr[],
+  size: NeutralInstr,
+): NeutralInstr[] => [...view, slotOf(d, "byteOffset"), ...place, size, { op: "i32.mul" }, { op: "i32.add" }];
+/** {@link elementStartAt} the f64 `index`, a valid integer index. */
 export const elementStart = (
   d: CarrierOperands,
   view: NeutralInstr[],
   index: NeutralInstr[],
   size: NeutralInstr,
-): NeutralInstr[] => [
-  ...view,
-  slotOf(d, "byteOffset"),
-  ...index,
-  { op: "i32.trunc_sat_f64_u" },
-  size,
-  { op: "i32.mul" },
-  { op: "i32.add" },
-];
+): NeutralInstr[] => elementStartAt(d, view, [...index, { op: "i32.trunc_sat_f64_u" }], size);
 
 /**
  * The Number element of the TypedArray parameter at the f64 parameter `index` (an integer, or -1 for a key past the

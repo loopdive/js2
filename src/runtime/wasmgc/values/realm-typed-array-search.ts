@@ -22,27 +22,26 @@ import {
   carrierLocal,
   carrierOf,
   elementSize,
+  LITTLE_ENDIAN,
   readBits,
   slotOf,
 } from "./realm-buffer-bodies.js";
-import { liveElementCount } from "./realm-typed-array-bodies.js";
+import { elementStartAt, liveElementCount } from "./realm-typed-array-bodies.js";
 import { find } from "./sequence-scans.js";
 
-const [TYPED_ARRAY, NUMBER, FIRST, SEARCH] = [0, 1, 2, 3];
+const [TYPED_ARRAY, NUMBER, FIRST, LENGTH, SEARCH] = [0, 1, 2, 3, 4];
 const I32 = { kind: "i32" } as const;
-const LITTLE_ENDIAN = [i32(1)];
 const MISS: NeutralInstr[] = [f64(-1), { op: "return" }];
 
-/**
- * `js.object.typed-array-search(typedArray, number, first, search) -> index`: the index of the first element from
- * `first` on (down to 0 for lastIndexOf) that equals `number`, else -1. For includes, NaN equals NaN. A `first` that is
- * no index finds nothing, but lastIndexOf starts at the last element where `first` lies behind it.
- *
- * The Number is written as the array would hold it. Where it reads back as another one, no element equals it. Integers
- * are then compared by their bits, and floats are read, as they have two zeros and many NaNs.
- */
-export function buildTypedArraySearchDefinition(d: RealmBufferOperands): Definition {
-  const { at, locals } = localSlotTable(4, {
+/** Whether both the Number asked for and the one in `held` are NaN. */
+const bothNaN = (held: number): NeutralInstr[] => [
+  ...[held, NUMBER].flatMap<NeutralInstr>((number) => [get(number), get(number), { op: "f64.ne" }]),
+  { op: "i32.and" },
+];
+
+/** The variables behind the parameters. */
+const searchLocals = (d: RealmBufferOperands) =>
+  localSlotTable(5, {
     view: carrierLocal(d, "view"),
     element: { name: "element", type: I32 },
     size: { name: "size", type: I32 },
@@ -60,17 +59,13 @@ export function buildTypedArraySearchDefinition(d: RealmBufferOperands): Definit
     last: { name: "last", type: I32 },
     wanted: { name: "wanted", type: I32 },
   });
-  const { view, element, size, count, index, byte, step, end, bits, held } = at;
-  const isNotANumber = (number: number): NeutralInstr[] => [get(number), get(number), { op: "f64.ne" }];
-  const bothNaN: NeutralInstr[] = [...isNotANumber(held), ...isNotANumber(NUMBER), { op: "i32.and" }];
-  const byteOf = (element: NeutralInstr[]): NeutralInstr[] => [
-    get(view),
-    slotOf(d, "byteOffset"),
-    ...element,
-    get(size),
-    { op: "i32.mul" },
-    { op: "i32.add" },
-  ];
+
+/**
+ * Moves `byte` in steps of `step` to the first element that is wanted, whose bits as an integer are in `bits`; the
+ * function answers -1 where there is none before `end`.
+ */
+function toWantedElement(d: RealmBufferOperands, at: ReturnType<typeof searchLocals>["at"]): NeutralInstr[] {
+  const { view, element, size, index, byte, step, end, bits, held } = at;
   /** Goes on behind it once `byte` is at an element for which `test` holds. */
   const oneByOne = (test: NeutralInstr[]): NeutralInstr =>
     blockLoop<NeutralInstr>([
@@ -92,7 +87,7 @@ export function buildTypedArraySearchDefinition(d: RealmBufferOperands): Definit
         tee(held),
         get(NUMBER),
         { op: "f64.eq" },
-        ...bothNaN,
+        ...bothNaN(held),
         { op: "i32.or" },
       ]),
     ]);
@@ -119,6 +114,34 @@ export function buildTypedArraySearchDefinition(d: RealmBufferOperands): Definit
     set(byte),
   ];
   const isElement = (name: "Float32" | "Float64") => equals(element, TYPED_ARRAY_ELEMENTS.indexOf(name));
+  return [
+    ...isElement("Float64"),
+    ifEmpty(amongFloats("Float64"), [
+      ...isElement("Float32"),
+      ifEmpty(amongFloats("Float32"), [
+        ...equals(size, 4),
+        ifEmpty(amongIntegers(4), [
+          ...equals(size, 2),
+          ifEmpty(amongIntegers(2), [...equals(step, 1), ifEmpty(amongBytesUpwards, amongIntegers(1))]),
+        ]),
+      ]),
+    ]),
+  ];
+}
+
+/**
+ * `js.object.typed-array-search(typedArray, number, first, length, search) -> index`: the index of the first element
+ * from `first` on (down to 0 for lastIndexOf) that equals `number`, else -1. For includes, NaN equals NaN. `length` is
+ * the number of elements before the program calculated the integer `first`: the elements an array has got since do not
+ * count, and those it has lost equal no Number.
+ *
+ * The Number is written as the array would hold it. Where it reads back as another one, no element equals it. Integers
+ * are then compared by their bits, and floats are read, as they have two zeros and many NaNs.
+ */
+export function buildTypedArraySearchDefinition(d: RealmBufferOperands): Definition {
+  const { at, locals } = searchLocals(d);
+  const { view, element, size, count, index, byte, step, end, bits, held } = at;
+  const byteOf = (place: NeutralInstr[]) => elementStartAt(d, [get(view)], place, get(size));
   return {
     locals,
     body: [
@@ -133,6 +156,10 @@ export function buildTypedArraySearchDefinition(d: RealmBufferOperands): Definit
       ...elementSize(d, [get(element)]),
       set(size),
       ...liveElementCount(d, [get(view)]),
+      { op: "f64.convert_i32_s" },
+      get(LENGTH),
+      { op: "f64.min" },
+      { op: "i32.trunc_sat_f64_s" },
       set(count),
       get(FIRST),
       { op: "i32.trunc_sat_f64_s" },
@@ -140,7 +167,7 @@ export function buildTypedArraySearchDefinition(d: RealmBufferOperands): Definit
       ...equals(SEARCH, TYPED_ARRAY_SEARCH.lastIndexOf),
       ifEmpty<NeutralInstr>(
         [
-          // A buffer may have become shorter since the caller read its length.
+          // The array may have become shorter.
           get(index),
           get(count),
           { op: "i32.ge_s" },
@@ -175,23 +202,13 @@ export function buildTypedArraySearchDefinition(d: RealmBufferOperands): Definit
       get(held),
       get(NUMBER),
       { op: "f64.ne" },
-      ...bothNaN,
+      ...bothNaN(held),
       ...equals(SEARCH, TYPED_ARRAY_SEARCH.includes),
       { op: "i32.and" },
       { op: "i32.eqz" },
       { op: "i32.and" },
       ifEmpty(MISS),
-      ...isElement("Float64"),
-      ifEmpty(amongFloats("Float64"), [
-        ...isElement("Float32"),
-        ifEmpty(amongFloats("Float32"), [
-          ...equals(size, 4),
-          ifEmpty(amongIntegers(4), [
-            ...equals(size, 2),
-            ifEmpty(amongIntegers(2), [...equals(step, 1), ifEmpty(amongBytesUpwards, amongIntegers(1))]),
-          ]),
-        ]),
-      ]),
+      ...toWantedElement(d, at),
       get(byte),
       get(view),
       slotOf(d, "byteOffset"),

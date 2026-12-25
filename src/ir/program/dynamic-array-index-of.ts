@@ -121,7 +121,7 @@ const elementSearch =
             const [number, index, zero, hit] = Array.from({ length: 4 }, b.fresh);
             return [
               b.intrinsic(instr, "js.number.unbox", [search], number),
-              ...indexOfNumber(method, [object, number, range.first], index),
+              ...indexOfNumber(method, [object, number, range.first, length], index),
               numberConst(0, zero),
               booleanOf("f64.ge", index, zero, hit),
               ...match.answer(b, instr, hit, index, r),

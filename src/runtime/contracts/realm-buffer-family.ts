@@ -208,7 +208,8 @@ export type TypedArraySearch = keyof typeof TYPED_ARRAY_SEARCH;
  * CanonicalNumericIndexString), a TypedArray's builtinTag, (#8070) its [[ArrayLength]] (`typed-array-count`), the
  * slots a new TypedArray on the same buffer reads ((#8098) its element type, its [[ViewedArrayBuffer]] and the byte
  * offset of an element), (#9450) a copy of elements between two (`typed-array-copy`), (#9490) the index of an
- * element equal to a Number (`typed-array-search`), (#8168) IsTypedArrayOutOfBounds and (#8332) a Uint8Array's text forms ({@link UINT8_ARRAY_TEXT_CONTRACTS}).
+ * element equal to a Number (`typed-array-search`), (#8168) IsTypedArrayOutOfBounds and (#8332) a Uint8Array's text
+ * forms ({@link UINT8_ARRAY_TEXT_CONTRACTS}).
  */
 export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.create-typed-array",

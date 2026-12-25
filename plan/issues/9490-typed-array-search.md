@@ -35,6 +35,7 @@ receiver) goes the way it went. The kind is asked once, or not at all where the 
 | `src/runtime/wasmgc/values/sequence-scans.ts` | a third scan, `find`: the first place of a byte. The loop is the one that `search` had for its first character |
 | `src/backend/linear/sequence-scans.ts` | `find` in steps of 16 bytes |
 | `src/ir/program/dynamic-array-index-of.ts` | `elementSearch` asks the receiver's elements for a search of their own |
+| `src/runtime/wasmgc/values/realm-typed-array-bodies.ts` | the address of an element also for a place that is an i32 |
 | `src/ir/program/dynamic-array-like.ts` | the elements of a typed array have one |
 
 - **Reused:** the layouts of the elements (`byElement`), `readBits`, the scans of #8493, the kinds of a value (`splitKinds`).
@@ -42,7 +43,8 @@ receiver) goes the way it went. The kind is asked once, or not at all where the 
   stays byte-identical.
 - **The number** is written as the array would hold it. If it reads back as another one, no element equals it. Integers
   are compared by their bits; floats are read, because of the two zeros and `NaN`, which only `includes` finds.
-- **Bounds:** the start may run code that detaches or shrinks the buffer, so the function asks for the length again.
+- **Bounds:** the start may run code that detaches or shrinks the buffer, so the function asks for the length again, and
+  counts no element behind the length from before the start was calculated.
 - **Quality criterion:** one body for the three methods, both backends and all kinds; no second loop over places of an element.
 - **Correctness criterion:** the same answers as node for every kind of array and value, on both backends.
 
@@ -64,6 +66,12 @@ found); "native" is the linear module as a program of clang (route of PR 9220):
 
 Size after `wasm-opt -O3`: a program with one such search of an unknown number grows by 1.3 kB on WasmGC and shrinks by
 4.5 kB on linear memory. A program with strings and ordinary arrays is byte-identical on both.
+
+## Review
+
+A review with fresh context (2026-12-25) found one wrong result, repaired and in the tests: a start whose conversion
+lets the buffer grow made `indexOf` and `includes` look at the new elements. Its remarks about the shape (one formula for
+the address of an element, one constant for the byte order, the loops in a function of their own) are in.
 
 ## Limits
 

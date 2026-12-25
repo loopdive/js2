@@ -146,10 +146,13 @@ export interface Elements {
    * element reads `undefined` once its buffer is detached.
    */
   readonly dense?: true;
-  /** (#9490) The index `search` finds for the Number `number` from the index `first` on, else -1, into `result`. */
+  /**
+   * (#9490) The index `search` finds for the Number `number` from the index `first` on among the first `length` elements,
+   * else -1, into `result`.
+   */
   readonly indexOfNumber?: (
     search: TypedArraySearch,
-    [object, number, first]: readonly [IrValueId, IrValueId, IrValueId],
+    [object, number, first, length]: readonly [IrValueId, IrValueId, IrValueId, IrValueId],
     result: IrValueId,
   ) => IrInstr[];
 }

@@ -64,6 +64,10 @@ ask(doubles, NaN); ask(doubles, 0); ask(doubles, -0); ask(doubles, undefined);`,
   var buffer = new ArrayBuffer(length, max ? { maxByteLength: max } : undefined), view = new Uint8Array(buffer).fill(4);
   var from = function (v) { return { valueOf: function () { change(buffer); return v; } }; };
   try { put(view[a](4, from(a === "lastIndexOf" ? 30 : 2))); } catch (e) { put(e.name); }
+  buffer = new ArrayBuffer(length, max ? { maxByteLength: max } : undefined); view = new Uint8Array(buffer).fill(4);
+  try { put(view[a](0, from(a === "lastIndexOf" ? 30 : 2))); } catch (e) { put(e.name); }
+  buffer = new ArrayBuffer(length, max ? { maxByteLength: max } : undefined); view = new Uint8Array(buffer).fill(4);
+  try { put(view[a](0, from(25))); } catch (e) { put(e.name); }
   try { put(view[a](undefined, 0)); } catch (e) { put(e.name); }
 }
 ["indexOf", "lastIndexOf", "includes"].forEach(function (a) {

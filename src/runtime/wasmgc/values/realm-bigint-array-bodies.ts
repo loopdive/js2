@@ -14,6 +14,7 @@ import { i32Const as i32, i32If, ifEmpty, localGet as get, localSet as set } fro
 import {
   carrierLocal,
   carrierOf,
+  LITTLE_ENDIAN,
   readBits,
   slotOf,
   writeBits,
@@ -30,8 +31,6 @@ export interface RealmBigIntArrayOperands extends RealmTypedArrayOperands {
   /** `js.object.typed-array-set`. */
   readonly numberSet: FuncHandle;
 }
-
-const LITTLE_ENDIAN = [i32(1)];
 
 /** Whether (an i32) the [[ContentType]] of the TypedArray carrier `view` pushes is BigInt. */
 const holdsBigInts = (d: CarrierOperands, view: NeutralInstr[]): NeutralInstr[] => [
