@@ -40,8 +40,8 @@ export interface SealedProgram {
   /** The bodies of the functions with the text of `fn` that direct calls run, where there are any. */
   bodiesOf(fn: ts.Node): SealedTextBodies | undefined;
   /**
-   * `lowered` with the bodies apart that `unitId` holds and that are not in it, each as one that aborts: the code that
-   * would make their functions was refused, so no call ever gets to them, but the program can still name them.
+   * `lowered` with the bodies that `unitId` holds besides its own and that are not in it, each as one that aborts: the
+   * code that would make their functions was refused, so no call ever gets to them, but the program can still name them.
    */
   withUnreached<T extends LoweredBodies>(unitId: IrUnitId, lowered: T, allocations: AllocSiteRegistry): T;
   /** Whether the local starts with a value of one proven type and later gets another, so only the dynamic value fits. */
@@ -151,13 +151,14 @@ export function prepareSealedProgram(
     byText.set(callable.fn, { shared: isApart ? shared : body, apart: [...apart, ...own] });
   }
   const allApart = [...byText.values()].flatMap(({ apart }) => apart);
+  const derived = [...bodies.values()].filter(isDerived);
   const everySites = [sites, ...allApart.map((body) => body.sites)];
   return {
     sites,
     bodiesOf: (fn) => byText.get(fn),
     withUnreached(unitId, lowered, allocations) {
       const made = new Set(lowered.lifted.map((fn) => fn.unitId));
-      const missing = allApart.filter(
+      const missing = derived.filter(
         ({ identity: { unitId: own, parentId } }) =>
           !made.has(own) && identity.unitByUnitId.get(parentId)!.terminalOwnerId === unitId,
       );
@@ -174,22 +175,29 @@ export function prepareSealedProgram(
   };
 }
 
-/** The unit of each body: that of the function's text, and one derived from it for each that only direct calls run. */
+const isDerived = (body: SealedBody): body is SealedBody & { readonly identity: IrLiftedFunctionArtifactIdentity } =>
+  body.identity.parentId !== undefined;
+
+/**
+ * The unit of each body: that of the function's text, and one derived from it for each that only direct calls run.
+ * (#9410) The unit of a declaration is the code of its function object, so its body is a derived one too.
+ */
 function bodyIdentities(
   { bodies }: SealedFacts,
   { unitIdByDeclaration, unitByUnitId }: IrPlanningIdentityContext,
 ): (callable: SealedCallable) => IrFunctionIdentity {
-  const apart = new Map<ts.Node, SealedCallable[]>();
+  const others = new Map<ts.Node, SealedCallable[]>();
+  const isOther = ({ fn, isApart }: SealedCallable): boolean => isApart || api.isFunctionDeclaration(fn);
   for (const callable of bodies.keys())
-    if (callable.isApart) apart.set(callable.fn, [...(apart.get(callable.fn) ?? []), callable]);
+    if (isOther(callable)) others.set(callable.fn, [...(others.get(callable.fn) ?? []), callable]);
   return (callable) => {
     const parentId = unitIdByDeclaration.get(callable.fn)!;
     const { displayName } = unitByUnitId.get(parentId)!;
-    if (!callable.isApart) return { unitId: parentId, name: displayName };
-    const provenance = { parentId, role: "sealed-body", ordinal: apart.get(callable.fn)!.indexOf(callable) } as const;
+    if (!isOther(callable)) return { unitId: parentId, name: displayName };
+    const provenance = { parentId, role: "sealed-body", ordinal: others.get(callable.fn)!.indexOf(callable) } as const;
     return {
       unitId: createDerivedIrUnitId(provenance),
-      name: `${displayName}__of_call_${provenance.ordinal}`,
+      name: `${displayName}__${callable.isApart ? "of_call" : "body"}_${provenance.ordinal}`,
       ...provenance,
     };
   };

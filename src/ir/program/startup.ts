@@ -2,7 +2,11 @@
 
 import type { IrBindingId, IrClassId, IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrSourceRecord } from "../../shared/contracts/ir-unit-inventory.js";
+import { CALL_BACK } from "../../shared/contracts/page-abi.js";
 import type { DeclaredGlobalKey } from "../../shared/contracts/provided-global-name.js";
+
+/** (#9298) The export the page calls answers from the start on: `button.click()` in start-up code runs its handler. */
+export const opensAtStart = (exportName: string): boolean => exportName === CALL_BACK;
 
 export type IrModuleInitTarget = "host" | "standalone" | "wasi";
 /** `called`: startup never runs the init; its call site does, once per call (a literal eval's source, #7363). */

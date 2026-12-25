@@ -45,7 +45,7 @@ import { sealedAllocations } from "../ir/prepared-program/program-sealed-classes
 import type { PhysicalSetupPlan } from "../ir/prepared-program/program-physical-plan.js";
 import { abiEntryIndex } from "../shared/contracts/abi-entry-index.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
-import { hasStartupWork, moduleEnforcesStartup, runsAtStartup } from "../ir/program/startup.js";
+import { hasStartupWork, moduleEnforcesStartup, opensAtStart, runsAtStartup } from "../ir/program/startup.js";
 import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
 import { importCount } from "../wasm/physical/validate-module.js";
 import type { WasmModule } from "../ir/types.js";
@@ -56,6 +56,7 @@ import type { PhysicalModulePrefix } from "../wasm/physical/module-prefix.js";
 import type { IrProgramDriverResult } from "./ir-program-result.js";
 import type { PreparedWitExport, PreparedWitView } from "../wit-generator.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
+import { defersTopLevelInit } from "../target-profile.js";
 import {
   preparedNumberFormatOptions,
   callableCarried,
@@ -113,6 +114,11 @@ export interface PreparedProfileOptions {
    * Enabled by default. Set to false to compile without the cache.
    */
   experimentalCompactRecordParentCache?: boolean;
+  /**
+   * Let a Prepared program without WASI import its embedder's clock and page where it asks for them. Without this, time
+   * stands still and there is no page.
+   */
+  hostServices?: boolean;
 }
 
 export function preparedBackendOptions(
@@ -167,10 +173,15 @@ export type IrProgramPresentationStartup =
       readonly unitIds: readonly IrUnitId[];
       readonly exportName: "__module_init";
     };
+/**
+ * What a presented program still says about its source. (#9290) It has no bodies: the analyses of the acceptance live
+ * as long as they do, and the stages behind the presentation read only the module.
+ */
+export type PresentedIrProgram = Pick<PreparedIrProgram, "inventory" | "units" | "derivedUnits" | "abi">;
 export type IrProgramPresentationResult =
   | {
       readonly kind: "prepared-presentation";
-      readonly program: PreparedIrProgram;
+      readonly program: PresentedIrProgram;
       readonly emission: EmittedPreparedIrProgram;
       readonly output: PipelineOutputContext;
       readonly startup: IrProgramPresentationStartup;
@@ -208,7 +219,7 @@ export type PreparedIrPresentationArtifacts = Pick<
 export type PreparedIrPipelinePresentationResult =
   | {
       readonly kind: "artifacts";
-      readonly program: PreparedIrProgram;
+      readonly program: PresentedIrProgram;
       readonly emission: EmittedPreparedIrProgram;
       readonly startup: IrProgramPresentationStartup;
       readonly artifacts: PreparedIrPresentationArtifacts;
@@ -432,7 +443,7 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       (backend.exceptionKindExport === true) ||
     (options.sharedExceptionTag === true) !== backend.sharedExceptionTag ||
     (options.utf8Storage === true) !== backend.utf8Storage ||
-    (options.deferTopLevelInit === true) !== input.deferTopLevelInit ||
+    defersTopLevelInit(options) !== input.deferTopLevelInit ||
     (values && input.exportCarrierProjection !== exportCarrierProjection(backend, options.wit))
   )
     gap(
@@ -719,7 +730,7 @@ function checkAbiExports(
       slot.space !== "function" ||
       exports.length !== 1 ||
       exports[0]!.desc.kind !== "func" ||
-      !exportReaches(mod, guard, exports[0]!.desc.index, slot.index)
+      !exportReaches(mod, guard, exports[0]!, slot.index)
     )
       gap(
         "exports",
@@ -1121,9 +1132,10 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
         registerPropertyReadSlots(mod.types, reads);
     }
   }
+  const { inventory, units, derivedUnits, abi } = program;
   const presentation = Object.freeze({
     kind: "prepared-presentation" as const,
-    program,
+    program: Object.freeze({ inventory, units, derivedUnits, abi }),
     emission,
     output: Object.freeze({ ...capture.context, preparedStartup: startup }),
     startup,
@@ -1166,12 +1178,12 @@ function promiseContractMatches(
 function exportReaches(
   mod: WasmModule,
   guard: ModuleBoundaryReceipt["guard"],
-  exported: number,
+  { name, desc }: WasmModule["exports"][number],
   unit: number,
 ): boolean {
-  if (!guard) return exported === unit;
-  const entry = mod.functions[exported - importCount(mod, "func")];
-  return entry !== undefined && boundaryEntryTarget(mod, entry, guard) === unit;
+  if (!guard) return desc.index === unit;
+  const entry = mod.functions[desc.index - importCount(mod, "func")];
+  return entry !== undefined && boundaryEntryTarget(mod, entry, guard, opensAtStart(name)) === unit;
 }
 export interface PreparedPresentationFinalization {
   readonly outputModule: WasmModule;

@@ -84,19 +84,16 @@ var out = parts.join(",");`),
 );
 
 it(
-  "the frozen clock is standalone-only: a WASI Prepared program never reads +0 for the current time",
+  "the frozen clock is standalone-only: a WASI Prepared program reads its host's (#8920)",
   async () => {
-    // The Date legalization runs only on the wasmgc standalone native dynamic lane. A WASI program reading the clock
-    // refuses instead (legacy WASI reads `clock_time_get`), so a busy-wait on Date.now() cannot spin on +0. If WASI
-    // gains the dynamic lane, this fails: give it a real clock (#8062) or the abort, not the frozen time.
     const result = await compileAfterRpc("var start = Date.now(); var spent = Date.now() - start;", {
       ...runnerOptions(),
       target: "wasi",
     });
-    expect(result.success).toBe(false);
-    expect(result.errors.map((error) => error.message)).toContain(
-      'ir/from-ast: identifier "Date" is not in scope in <module-init>',
-    );
+    expect(result.success).toBe(true);
+    expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource))).toEqual([
+      { module: "wasi_snapshot_preview1", name: "clock_time_get", kind: "function" },
+    ]);
   },
   SLOW,
 );

@@ -51,9 +51,13 @@ export function parsedStatement(text: string, isJs: boolean): ts.Statement {
 
 /** Declare that `variable` holds `primitives`, in place of an earlier declaration; `WITHDRAWN` leaves it without one. */
 export function declarePrimitives(variable: ts.VariableDeclaration, primitives: ReadonlySet<Primitive>): void {
+  declareType(variable, primitives === WITHDRAWN ? undefined : [...primitives].join(" | "));
+}
+
+/** Declare that `variable` has the type `type` spells, or none. */
+export function declareType(variable: ts.VariableDeclaration, type: string | undefined): void {
   const isJs = isParsedAsJs(variable);
-  const text = declarationOf("x", [...primitives].join(" | "), isJs);
-  const source = primitives === WITHDRAWN ? undefined : parsedDeclaration(text, isJs);
+  const source = type === undefined ? undefined : parsedDeclaration(declarationOf("x", type, isJs), isJs);
   const target = variable as { type?: ts.TypeNode; jsDoc?: ts.JSDoc[] };
   if (!isJs) {
     target.type = source && adoptNode(source.type!, variable.name, variable);

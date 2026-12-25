@@ -98,7 +98,7 @@ import {
   prepareCompiledCapabilityAuthority,
   type CompiledCapabilityAuthorityOptions,
 } from "./runtime/compiled-capability-authority.js";
-import type { DomCapabilityRoot } from "./runtime/dom-capability-adapter.js";
+import { pageBinding, type PageOptions } from "./runtime/page-host.js";
 import {
   createStandaloneTimerCallbackBridge,
   wrapStandaloneTimerCallback,
@@ -4032,8 +4032,7 @@ export function checkPolicy(manifest: ImportDescriptor[], policy: ImportPolicy):
  * `setExports(instance.exports)` remains available for legacy callback, vec,
  * closure, and string wiring.
  */
-export interface BuildImportsOptions extends CompiledCapabilityAuthorityOptions {
-  domRoot?: Element | ShadowRoot | DomCapabilityRoot;
+export interface BuildImportsOptions extends CompiledCapabilityAuthorityOptions, PageOptions {
   globalSandbox?: Record<string, any>;
   /**
    * Install compatibility-only ambient Iterator/RegExp shims. Defaults to
@@ -4175,6 +4174,7 @@ export function buildImports(
     fn =
       domBinding ??
       clockBinding ??
+      pageBinding(imp.intent, options, callbackState.getExports) ??
       resolveImport(
         imp.intent,
         deps,

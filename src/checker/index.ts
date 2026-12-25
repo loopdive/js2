@@ -329,7 +329,7 @@ function getLibSource(name: string): string | undefined {
   return undefined;
 }
 
-/** (#9177) Whether a declaration stands in the web page's part of the default library, which is its end. */
+/** (#9168, #9177) Whether a declaration stands in the web page's part of the default library, which is its end. */
 export function isDomDeclaration(declaration: ts.Node): boolean {
   const { fileName, text } = declaration.getSourceFile();
   const dom = getLibSource("lib.dom.d.ts") ?? "";

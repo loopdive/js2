@@ -60,6 +60,7 @@ import {
   type ElementKey,
   type NumberBufferLoweringHost,
 } from "./arrays/number-buffer-lowering.js";
+import { lowerSizedVector } from "./arrays/sized-vector-lowering.js";
 import { lowerTypedArrayAllocation } from "./arrays/typed-array-allocation-lowering.js";
 import { vectorNumberForUser } from "./dynamic/vector-number-uses.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
@@ -184,7 +185,8 @@ import {
   matchArrayPrototypeBorrowCall,
 } from "./arrays/array-prototype-borrow-call.js";
 import { REGEXP_CARRIER_METHODS } from "./regexp/regexp-runtime-contract.js";
-import { nativeStaticRegExpBuilt, planRegExpLiteral } from "./regexp/regexp-literal-admission.js";
+import { isRealmRegExpLiteral, nativeStaticRegExpBuilt, planRegExpLiteral } from "./regexp/regexp-literal-admission.js";
+import { lowerHoleyArrayFilter } from "./array-methods/holey-filter.js";
 import { matchRegExpCarrierCall, type RegExpCarrierCall, staticRegExpPair } from "../shared/regexp-static.js";
 // (#1373b C-1) Leaf-module async helpers (no codegen/index cycle).
 import { staticPromiseResolveSettledExpr, unwrapPromiseTypeNode } from "./async/async-static.js";
@@ -202,6 +204,7 @@ import {
   enterSealedBody,
   inputsOf,
   resultTypesOf,
+  type SealedBody,
   type SealedSignature,
 } from "./classes/sealed-calls.js";
 import type { SealedSites } from "./classes/sealed-instances.js";
@@ -215,6 +218,7 @@ import {
   nullishTest,
   numberOf,
   sameReference,
+  unboxed,
   valueType,
 } from "./classes/sealed-values.js";
 import { staticMemberBindingIsUnsound } from "./classes/class-overrides.js";
@@ -1405,7 +1409,9 @@ export function lowerFunctionAstToIr(
   // A reassigned parameter reads through a slot, seeded from its SSA value before any user-body instruction. Selection
   // admits scalar, string and dynamic ones only, so every accepted type has an exact slot.
   // (#9115) One whose type the facts give is taken out of its carrier here once.
-  for (const storeParameter of pendingParameters) storeParameter();
+  // (#9410) An entry hands its parameters on as they come: its body stores them.
+  const sealed = options.resolver?.sealedBodiesOf?.(fn)?.shared;
+  if (!sealed) for (const storeParameter of pendingParameters) storeParameter();
 
   if (eagerGenerator) refuseIrGenerator(name);
   // (#1373b C-1) An async fn needs no prologue: `await` lowers per lane in lower.ts. (#8125) A generator's body is
@@ -1536,11 +1542,13 @@ export function lowerFunctionAstToIr(
       if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
     });
   if (answersFrame) lowerFrameFunction(fn, bindEntry, stmts, functionObject, options.ownFunctionObject, cx);
+  else if (sealed) lowerSealedDeclaration(fn as SealedFunction, sealed, parameterValues, cx, options);
   else {
     bindEntry();
     if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
     else lowerStatementList(stmts, cx);
   }
+  liftBodiesApart(fn, cx, options);
   checkLogicalVectorConsumption(cx);
   const expectedCountedStringAppends = [...(options.countedStringAppends?.values() ?? [])].filter(
     (plan) => plan.ownerUnitId === options.ownerUnitId,
@@ -4668,8 +4676,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     return lowerConditional(expr, cx, hint);
   }
   if (ts.isCallExpression(expr)) {
-    const hostDateGetter = lowerHostDateGetterCall(expr, cx);
-    if (hostDateGetter !== undefined) return hostDateGetter;
+    const own = lowerHostDateGetterCall(expr, cx) ?? lowerSizedVector(expr, cx, IN_PLACE_HOST);
+    if (own !== undefined) return own;
     const callResult = lowerCall(expr, cx);
     if (callResult === null) {
       // Unreachable: expression position (statementPosition=false) throws
@@ -4678,15 +4686,12 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     }
     return callResult;
   }
-  // Slice 4 (#1169d): class instantiation. Lookup must succeed against
-  // the class registry seeded from `ctx.classShapes`; if not, the
-  // function falls back to legacy.
-  // Slice 10 (#1169i): extends to host extern classes — `new RegExp(...)`,
-  // `new Uint8Array(N)`, etc. Dispatch happens inside `lowerNewExpression`
-  // by checking the resolver's `getExternClassInfo` before the slice-4
-  // class-shape lookup.
+  // `lowerNewExpression` asks for a host class (`getExternClassInfo`) before a class of `ctx.classShapes`.
   if (ts.isNewExpression(expr)) {
-    const own = lowerHostDateSnapshotExpression(expr, cx) ?? lowerTypedArrayAllocation(expr, numberBufferHost(cx));
+    const own =
+      lowerHostDateSnapshotExpression(expr, cx) ??
+      lowerTypedArrayAllocation(expr, numberBufferHost(cx)) ??
+      lowerSizedVector(expr, cx, IN_PLACE_HOST);
     return own ?? lowerNewExpression(expr, cx);
   }
   // (#7364) Lowering uses the same literal plan as selection.
@@ -5068,11 +5073,10 @@ function regExpPairOf(expr: ts.Expression, cx: LowerCtx): { pattern: string; fla
  * produce `RegExp("...", null)` at runtime, which JS rejects as
  * `TypeError: Invalid flags 'null'`.
  */
-function lowerRegExpLiteral(expr: ts.Expression, cx: LowerCtx, type?: IrType): IrValueId {
+function lowerRegExpLiteral(expr: ts.Expression, cx: LowerCtx, type?: IrType, shared = false): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
-    return withNodeSourceSite(cx, expr, () => lowerRegExpLiteral(expr, cx, type));
-  const { pattern, flags } = regExpPairOf(expr, cx)!;
-  return cx.builder.emitRegExpLiteral(pattern, flags, type);
+    return withNodeSourceSite(cx, expr, () => lowerRegExpLiteral(expr, cx, type, shared));
+  return cx.builder.emitRegExpLiteral({ ...regExpPairOf(expr, cx)!, ...(shared ? { shared } : {}) }, type);
 }
 
 /**
@@ -6814,18 +6818,21 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     requireOwner: (ownerUnitId) =>
       requireMatchingLoweringPlanOwner("top-level function value", ownerUnitId, cx.ownerUnitId, cx.funcName),
     lowerExpression: (source, expected = irDynamic()) => lowerExpr(source, cx, expected),
-    lowerPureStringCandidate: (source) => {
-      if (ts.isStringLiteralLike(source)) return cx.builder.emitStringConst(source.text);
-      if (!ts.isIdentifier(source) || cx.objectEnvironment) return;
+    sharedRegExp: (source) => {
+      const literal = peelParensExpr(source);
+      return isRealmRegExpLiteral(literal, cx.resolver) && !/[gy]/.test(regExpPairOf(literal, cx)!.flags)
+        ? lowerRegExpLiteral(literal, cx, irDynamic(), true)
+        : undefined;
+    },
+    runsNoCode: (source) => {
+      if (ts.isStringLiteralLike(source)) return true;
+      if (!ts.isIdentifier(source) || cx.objectEnvironment) return false;
       const read = classifyIdentifierRead(source, cx);
-      if (read.kind !== "scope") return;
-      const binding = read.binding;
-      if (
-        (binding.kind === "local" || binding.kind === "slot") &&
-        (binding.type.kind === "dynamic" || binding.type.kind === "string")
-      ) {
-        return lowerExpr(source, cx, irDynamic());
-      }
+      return (
+        read.kind === "scope" &&
+        (read.binding.kind === "local" || read.binding.kind === "slot") &&
+        (read.binding.type.kind === "dynamic" || read.binding.type.kind === "string")
+      );
     },
     boxConcrete: (value, type, source) => boxConcreteToDynamic(value, type, source, cx),
     toStringOf: (value, source) => toStringOfOperand(value, source, cx),
@@ -7258,7 +7265,7 @@ function lowerCarrierOperand(argument: ts.Expression, callName: string, cx: Lowe
   const boxed =
     asVal(actual)?.kind === "externref"
       ? cx.builder.emitBox(value, irDynamic())
-      : boxConcreteToDynamic(value, actual, argument, cx);
+      : functionObjects.carrierOperand(value, argument, functionObjectLoweringHost(cx));
   if (boxed === null) {
     demoteToLegacy(
       "operand-coercion-unsupported",
@@ -8699,45 +8706,24 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     return cx.builder.emitClassStaticCall(shape, methodName, args, method.returnType, method.target);
   }
 
+  // (#9231) The call makes the object of a RegExp literal only where something may see it.
+  if (
+    isRealmRegExpLiteral(peelParensExpr(expr.expression.expression), cx.resolver) &&
+    usesCarrierMethodCall(expr.expression, cx, irDynamic())
+  )
+    return functionObjects.lowerFunctionObjectMemberCall(expr, expr.expression, functionObjectLoweringHost(cx));
+
   const recv = lowerExpr(expr.expression.expression, cx, irVal({ kind: "f64" }));
   const recvType = cx.builder.typeOf(recv);
 
   if (methodName === "filter" && cx.resolver?.isHoleyArrayFilterCall?.(expr) === true) {
-    const resolvedVec = resolveIrVecType(recvType, cx);
-    if (!resolvedVec || resolvedVec.lowering.elementValType.kind !== "externref") {
-      throw new IrUnsupportedError(
-        "method-call-unsupported",
-        "build",
-        `ir/from-ast: sparse filter receiver lost its externref carrier (${cx.funcName})`,
-      );
-    }
-    if (expr.arguments.length !== 1 || ts.isSpreadElement(expr.arguments[0]!)) {
-      throw new IrUnsupportedError(
-        "method-call-unsupported",
-        "build",
-        `ir/from-ast: sparse filter callback shape diverged after selection (${cx.funcName})`,
-      );
-    }
-    const callback = lowerExpr(expr.arguments[0]!, cx, irVal({ kind: "externref" }));
-    const callbackType = cx.builder.typeOf(callback);
-    const callbackExtern =
-      callbackType.kind === "closure" || callbackType.kind === "callable"
-        ? cx.builder.emitCoerceToExternref(callback)
-        : asVal(callbackType)?.kind === "externref"
-          ? callback
-          : null;
-    if (callbackExtern === null) {
-      throw new IrUnsupportedError(
-        "method-call-unsupported",
-        "build",
-        `ir/from-ast: sparse filter callback is not a callable carrier (${cx.funcName})`,
-      );
-    }
-    return cx.builder.emitCall(
-      irRuntimeFuncRef("__hof_holey_array_filter"),
-      [cx.builder.emitCoerceToExternref(recv), callbackExtern, emitDefaultExternArg(cx, { kind: "externref" })],
-      irVal({ kind: "externref" }),
-    );
+    return lowerHoleyArrayFilter(expr, recv, {
+      builder: cx.builder,
+      funcName: cx.funcName,
+      elementValType: resolveIrVecType(recvType, cx)?.lowering.elementValType,
+      lowerExpr: (source, expected) => lowerExpr(source, cx, expected),
+      defaultThis: () => emitDefaultExternArg(cx, { kind: "externref" }),
+    });
   }
 
   if (usesCarrierMethodCall(expr.expression, cx, recvType))
@@ -15569,7 +15555,7 @@ function lowerClosureExpressionWithSignature(
   const { types: captureFieldTypes, values: captureArgs } = captureArguments(captures, cx);
 
   // (#9045) The body that direct calls reach has its own types and is no closure's: an entry of its own calls it.
-  const { shared: sealed, apart = [] } = cx.resolver?.sealedBodiesOf?.(expr) ?? {};
+  const sealed = cx.resolver?.sealedBodiesOf?.(expr)?.shared;
   // Lift body: the lifted function takes (__self: IrType.closure, ...sig.params) and reads captures via `closure.cap`.
   const lifted = owningRefusals(expr, () =>
     sealed
@@ -15578,12 +15564,7 @@ function lowerClosureExpressionWithSignature(
   );
   cx.lifted.push(lifted);
   recordSourceMapDerived(cx, liftedIdentity, expr);
-  for (const { identity, signature: own, sites } of apart) {
-    recordLiftedUnitProvenance(identity, cx);
-    const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: sites } };
-    cx.lifted.push(owningRefusals(expr, () => liftSealedBody(identity, expr as SealedFunction, own, inner, exact)));
-    recordSourceMapDerived(cx, identity, expr);
-  }
+  liftBodiesApart(expr, cx, exact);
   const entry = sealed ? liftSealedEntry(liftedTarget, signature, sealed.signature, cx, exact) : liftedTarget;
 
   const closure = cx.builder.emitClosureNew(entry, signature, captureFieldTypes, captureArgs, {
@@ -15808,6 +15789,42 @@ function liftSealedBody(
     mutatedLets,
   });
   return builder.finish();
+}
+
+/** (#9410) The unit of a declaration that direct calls reach is an entry too: its body, a function of its own, runs. */
+function lowerSealedDeclaration(
+  fn: SealedFunction,
+  { identity, signature }: SealedBody,
+  args: readonly IrValueId[],
+  cx: LowerCtx,
+  options: ExactClosureLoweringOptions,
+): void {
+  const { builder, returnType } = cx;
+  addSealedBody(identity as IrLiftedFunctionArtifactIdentity, fn, signature, cx, options);
+  const readThis = (): IrValueId => builder.emitDynCurrentThis(options.ambientThisStrict === true);
+  const value = callFromEntry(builder, irUnitFuncRef(identity), signature, args, readThis);
+  builder.terminate({ kind: "return", values: returnType ? [unboxed(builder, value, returnType)] : [] });
+}
+
+/** (#9117) The bodies of `fn` that only direct calls run. */
+function liftBodiesApart(fn: ts.Node, cx: LowerCtx, exact?: ExactClosureLoweringOptions): void {
+  for (const { identity, signature, sites } of cx.resolver?.sealedBodiesOf?.(fn)?.apart ?? []) {
+    const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: sites } };
+    addSealedBody(identity, fn as SealedFunction, signature, inner, exact);
+  }
+}
+
+/** Lifts a body whose unit is derived from that of `fn`. */
+function addSealedBody(
+  identity: IrLiftedFunctionArtifactIdentity,
+  fn: SealedFunction,
+  signature: SealedSignature,
+  cx: LowerCtx,
+  exact?: ExactClosureLoweringOptions,
+): void {
+  recordLiftedUnitProvenance(identity, cx);
+  cx.lifted.push(owningRefusals(fn, () => liftSealedBody(identity, fn, signature, cx, exact)));
+  recordSourceMapDerived(cx, identity, fn);
 }
 
 /** (#9045) The code of the function object: the dynamic contract of `signature`, in front of the body. */

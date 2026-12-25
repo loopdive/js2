@@ -33,6 +33,9 @@
 - `import path from "node:path"`, `path/posix` and `path/win32` work without a host: the
   compiled program contains that part of Node's own library. Such a program takes about 80
   seconds to compile and is about 150 KB larger.
+- `scripts/wasi-p3-component.mjs` makes a program compiled with `--target wasi` a component
+  of WASI 0.3, which runs in Wasmtime 46 or later. In Wasmtime 52, its timers go off while
+  it waits for input.
 - `prefer: "fast" | "compact"` and `--prefer` choose between speed and size. On 20
   small programs `compact` made modules 6 % (WasmGC) to 9 % (linear memory) smaller
   and slower, `fast` made them 4 % to 7 % faster. It also works with `ir: true`.
@@ -41,6 +44,11 @@
 
 - With `ir: true`, strings pass between JavaScript and the module 12 times faster on the way
   in and 7 times faster on the way out (1,024 characters, Node 22, WasmGC and linear memory).
+- The optimizer runs as a native program on all cores: npm installs it with js2 on Node.js
+  24.14 or newer (not on Intel Macs). The output keeps its bytes. For Acorn it takes 4
+  instead of 40 seconds on 4 cores. The `binaryen` package is only needed elsewhere.
+- A missing expression, as in `let x = ;` or `while () {}`, is an error. It was a warning.
+- With `ir: true`, syntax errors that TypeScript does not report are errors, as on the default path.
 - The command line refuses a program that needs a Node module js2 does not have, such as
   `node:crypto`, and names the module. It wrote a module that could not start.
   `--allow-host-imports` still writes it, for JavaScript code that provides the imports.
