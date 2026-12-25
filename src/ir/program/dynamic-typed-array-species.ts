@@ -13,6 +13,7 @@ import { constructValue, whereConstructor } from "./dynamic-function-operations.
 import { requireInBounds } from "./dynamic-array-like.js";
 import { unlessBuiltinSpecies } from "./dynamic-array-species.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { constructInCalleesRealm } from "./dynamic-proxy-invocation.js";
 import { getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { readSpecies, readsSpecies } from "./dynamic-symbol.js";
 import { requireSameContentType } from "./dynamic-typed-array-content.js";
@@ -75,7 +76,13 @@ export function typedArrayCreate(
     b.kinds.learn(object, b.functionOperations.objects);
     return [
       ...passed.boxing,
-      ...constructValue(b.functionOperations, instr, ctor, passed.values)(object),
+      ...constructInCalleesRealm(
+        b,
+        instr,
+        ctor,
+        passed.values,
+        constructValue(b.functionOperations, instr, ctor, passed.values),
+      )(object),
       ...requireBrand(
         b,
         instr,

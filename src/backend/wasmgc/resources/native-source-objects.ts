@@ -16,6 +16,13 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import type { reserveSharedRegExpLiterals } from "./native-regexp-shared-literals.js";
+import {
+  ownRegExpMethodBody,
+  ownRegExpProtocol,
+  regExpStartBody,
+  regExpTestBody,
+} from "./native-regexp-own-protocol.js";
 import { libraryRow, type LowerLibraryFunction } from "./native-library-rows.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { descriptorReaders, guardedDataRows } from "./native-descriptor-readers.js";
@@ -113,12 +120,6 @@ import { buildStringLastIndexOfDefinition } from "../../../runtime/wasmgc/values
 import { buildStringAffixDefinition, type StringAffix } from "../../../runtime/wasmgc/values/string-affix-body.js";
 import { buildStringRepeatDefinition } from "../../../runtime/wasmgc/values/string-repeat-body.js";
 import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
-import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
-import {
-  skipLeadingWhitespace,
-  skipTrailingWhitespace,
-  trimStringBounds,
-} from "../../../runtime/wasmgc/values/string-whitespace.js";
 import { buildStringEscapeQuoteDefinition } from "../../../runtime/wasmgc/values/string-html-escape-body.js";
 import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
 import {
@@ -171,7 +172,7 @@ import {
 import {
   ARRAY_ACCESS_ROWS,
   KEY_LIST_ROWS,
-  nativePartialOwnKeyReceivers,
+  nativeRowPartialReceivers,
   type NativeIndexKeys,
   type NativeRealmArrays,
 } from "./native-realm-arrays.js";
@@ -197,6 +198,7 @@ import { JOIN_STACK_ROWS, type JoinStackDependencies } from "./native-realm-join
 import { PROXY_ROWS, proxyOperand, realmCallableTest, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PAGE_ROWS } from "./native-page.js";
 import { TEXT_COPY_ROWS } from "./native-text-copies.js";
+import { STRING_ROWS } from "./native-string-rows.js";
 import { TIME_ROWS } from "./native-realm-time.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
@@ -205,6 +207,7 @@ import type { NativeStringFlattenReservations } from "./native-string-flatten.js
 import { reserveStringCase, fillStringCase } from "./native-string-case.js";
 import { decimalScale } from "./native-decimal-binary64.js";
 import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
+import { fillJsonPlainWriter, reserveJsonPlainWriter } from "./native-json-plain.js";
 import {
   adoptRegExpMatcher,
   type reserveNativeRealmRegExpMatch,
@@ -213,7 +216,6 @@ import {
 import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
 import { withTypedArrayAccessOf, type NativeRealmBuffers } from "./native-realm-buffers.js";
 import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/regexp-line-terminator-range.js";
-import { buildRegExpTestProbe } from "../../../runtime/wasmgc/values/regexp-test-probe.js";
 import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-line-terminator.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
@@ -257,11 +259,14 @@ export interface NativeSourceObjectDependencies
   readonly bigints: NativeBigIntReservations;
   readonly regexp?: ReturnType<typeof reserveNativeRealmRegExpResources>;
   readonly regexpMatch?: ReturnType<typeof reserveNativeRealmRegExpMatch>;
+  readonly regexpShared?: ReturnType<typeof reserveSharedRegExpLiterals>;
   /** The dynamic value owner supplies ToBoolean to descriptor conversion. */
   readonly toBoolean?: FunctionReservation;
   readonly falseBoolean?: GlobalReservation;
   readonly boxBoolean?: FunctionReservation;
 }
+/** The method that makes a value's JSON text the program's business. */
+const TO_JSON = "toJSON";
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
 const F64 = { kind: "f64" } as const;
@@ -298,6 +303,8 @@ function heldObject(
     ? readBuiltinRealmGlobal(d, object.global)
     : [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
 }
+/** The realm's global object, whatever the function's operands. */
+const globalObject: Body = ({ kernel }, tx) => ({ locals: [], body: heldObject(tx, kernel, GLOBAL_OBJECT_ID) });
 /** (#7561) The wrapper methods `wrapper-data` answers, in `WRAPPER_DATA` order, and V8's wrong-receiver message. */
 const WRAPPER_METHODS = ["valueOf", "toString"] as const;
 const wrapperMethodMessage = (kind: string, method: string) =>
@@ -388,13 +395,17 @@ function objectStaticOperands(
     typeError: (message) => builtinTypeError(d, key(message)),
   };
 }
-function objectIntegrityOperands(dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
+function objectIntegrityOperands(
+  dependencies: NativeSourceObjectDependencies,
+  tx: PhysicalModuleReservations,
+  feature: "js.object.set-integrity" | "js.object.test-integrity",
+) {
   const { kernel } = dependencies;
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   return {
     ...objectStaticOperands(dependencies, tx, d),
     sameValue: d.sameValue,
-    partialReceivers: nativePartialOwnKeyReceivers(d, kernel, kernel.requests.partialOwnKeys),
+    partialReceivers: nativeRowPartialReceivers(d, kernel, feature),
   };
 }
 function sourceFunctionInit(
@@ -556,29 +567,6 @@ const stringAffixRow = (affix: StringAffix): Row => ({
   body: ({ kernel, flatten }, tx) =>
     buildStringAffixDefinition(stringLayout(tx, kernel), flatten.flatten.handle, affix),
 });
-/** Adapt the realm's external carrier to the Unicode mapper's native string reference. */
-const stringCaseRow: Row = {
-  signature: { params: [EXTERNREF], results: [EXTERNREF] },
-  body: ({ kernel }, tx, _helpers, [fn]) => ({
-    locals: [],
-    body: [
-      { op: "local.get", index: 0 },
-      { op: "value.to_object" },
-      {
-        op: "object.as",
-        type: stringLayout(tx, kernel).anyStrTypeIdx,
-      },
-      { op: "call", funcIdx: fn! },
-      { op: "value.from_object" },
-    ],
-  }),
-};
-/** (#8697) §22.1.3.32 TrimString of the ends `narrow` moves. */
-const stringTrimRow = (narrow: typeof trimStringBounds): Row => ({
-  signature: { params: [EXTERNREF], results: [EXTERNREF] },
-  body: ({ kernel, flatten }, tx) =>
-    buildStringTrimDefinition(stringLayout(tx, kernel), flatten.flatten.handle, narrow),
-});
 /** An adapter that calls its one helper, the entry of a pack bound at reservation, then runs `after`. */
 const packEntryRow = (signature: Signature, after: readonly NeutralInstr[] = []): Row => ({
   signature,
@@ -651,6 +639,10 @@ const ROWS = {
     binds: ({ regexp }) => regexp?.create ?? fail("missing RegExp storage"),
     literals: ["lastIndex"],
   },
+  "js.object.shared-regexp": {
+    binds: ({ regexpShared }) => regexpShared?.shared ?? fail("missing shared RegExps"),
+    literals: ["lastIndex"],
+  },
   // (#8056) Serving the brand test reserves the RegExp storage, whose `create` writes `lastIndex`: a program that holds
   // the family only through RegExp.prototype or the constructor creates no RegExp, but the storage still needs the key.
   "js.object.is-regexp": {
@@ -665,20 +657,16 @@ const ROWS = {
   "js.object.can-skip-literal-regexp-replace": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
     own: [{ name: "literal-replace-index-of", ...STRING_INDEX_OF, servedAs: "js.object.string-index-of" }],
-    body: ({ kernel, flatten }, tx, _records, [indexOf]) => {
-      const operands = nativeBuiltinFunctionOperands(tx, kernel);
+    body: (deps, tx, _records, [indexOf]) => {
+      const { kernel, flatten } = deps;
       const replace = realmMethodId("String.prototype", "replace");
-      const prototype = operands.objects.find(({ id, guarded }) => id === REGEXP_PROTOTYPE_ID && guarded);
-      const exec = prototype?.properties.some(
-        (property) =>
-          property.key === "exec" && property.value.kind === "intrinsic" && property.value.id === REGEXP_EXEC_ID,
-      );
-      if (!prototype || !exec || !kernel.entries.some(({ id }) => id === replace) || indexOf === undefined)
+      const protocol = ownRegExpProtocol(deps, tx, ["exec"]);
+      if (!protocol || !kernel.entries.some(({ id }) => id === replace) || indexOf === undefined)
         return { locals: [], body: [{ op: "i32.const", value: 0 }] };
       return buildRegExpLiteralReplaceProbe(
-        operands,
+        protocol,
         flatten.stringPack.layout.anyStrTypeIdx,
-        prototype.global,
+        protocol.regexpPrototype,
         tx.physicalIndex(nativeBuiltinFunctionSingletonBinding(tx, kernel, replace).singleton),
         indexOf,
       );
@@ -687,35 +675,16 @@ const ROWS = {
   "js.object.try-regexp-test": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     literals: REGEXP_MATCH_LITERALS,
-    body: (deps, tx) => {
-      const { kernel, regexp, regexpMatch, flatten } = deps;
-      const operands = nativeBuiltinFunctionOperands(tx, kernel);
-      const prototype = operands.objects.find(({ id, guarded }) => id === REGEXP_PROTOTYPE_ID && guarded);
-      const holds = (key: string, id: string) =>
-        prototype?.properties.some(
-          (property) => property.key === key && property.value.kind === "intrinsic" && property.value.id === id,
-        );
-      if (
-        !regexp ||
-        !regexpMatch?.match ||
-        !prototype ||
-        !holds("test", REGEXP_TEST_ID) ||
-        !holds("exec", REGEXP_EXEC_ID)
-      )
-        return { locals: [], body: [{ op: "i32.const", value: -1 }] };
-      return buildRegExpTestProbe({
-        state: operands.state,
-        objectTypeIdx: operands.objectTypeIdx,
-        entryTypeIdx: operands.entryTypeIdx,
-        regexpType: regexp.carrier.typeIndex,
-        stringType: flatten.stringPack.layout.anyStrTypeIdx,
-        regexpPrototype: prototype.global,
-        findOrdinary: operands.findOrdinary,
-        match: regexpMatch.match.handle,
-        indexed: regexpMatch.indexed,
-        lastIndex: literalKey(tx, deps)("lastIndex"),
-      });
-    },
+    body: (deps, tx) => regExpTestBody(deps, tx, literalKey(tx, deps)),
+  },
+  "js.object.regexp-start": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    literals: REGEXP_MATCH_LITERALS,
+    body: (deps, tx) => regExpStartBody(deps, tx, literalKey(tx, deps)),
+  },
+  "js.object.own-regexp-method": {
+    signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
+    body: ownRegExpMethodBody,
   },
   "js.object.regexp-adopt-matcher": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
@@ -878,11 +847,7 @@ const ROWS = {
       );
     },
   },
-  "js.object.string-to-upper": stringCaseRow,
-  "js.object.string-to-lower": stringCaseRow,
-  "js.object.string-trim": stringTrimRow(trimStringBounds),
-  "js.object.string-trim-start": stringTrimRow(skipLeadingWhitespace),
-  "js.object.string-trim-end": stringTrimRow(skipTrailingWhitespace),
+  ...STRING_ROWS,
   "js.object.string-escape-quote": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) =>
@@ -896,6 +861,10 @@ const ROWS = {
   "js.object.json-quote": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) => buildJsonQuoteDefinition(stringLayout(tx, kernel), flatten.flatten.handle),
+  },
+  "js.object.json-plain-text": {
+    ...packEntryRow({ params: [EXTERNREF], results: [EXTERNREF] }),
+    literals: [TO_JSON],
   },
   "js.object.create-raw-json": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
@@ -1019,17 +988,9 @@ const ROWS = {
   },
   [SHARED_RECORD_INITIALIZER]: freshRecordRow(SHARED_RECORD_INITIALIZER),
   [DISTINCT_RECORD_INITIALIZER]: freshRecordRow(DISTINCT_RECORD_INITIALIZER),
-  "js.object.global-binding-object": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => {
-      const object = kernel.objects.find(({ id }) => id === GLOBAL_OBJECT_ID);
-      if (!object) fail("global binding requires a held global object");
-      return {
-        locals: [],
-        body: readBuiltinRealmGlobal(nativeBuiltinFunctionOperands(tx, kernel), tx.physicalIndex(object.global)),
-      };
-    },
-  },
+  "js.object.global-binding-object": { signature: { params: [EXTERNREF], results: [EXTERNREF] }, body: globalObject },
+  // (#8781) `realm-copies.ts` makes one copy of the realm per realm the program makes, each with this entry.
+  "js.object.create-realm": { signature: { params: [I32], results: [EXTERNREF] }, body: globalObject },
   "js.object.has-brand": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: ({ layouts }) => buildHasBrandDefinition({ objectTypeIdx: layouts.object.typeIndex }),
@@ -1089,7 +1050,7 @@ const ROWS = {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: (dependencies, tx) =>
       buildSetIntegrityDefinition({
-        ...objectIntegrityOperands(dependencies, tx),
+        ...objectIntegrityOperands(dependencies, tx, "js.object.set-integrity"),
         preventExtensions: dependencies.kernel.functions.preventExtensions.handle,
         defineAttributes: dependencies.kernel.functions.defineAttributes.handle,
       }),
@@ -1098,7 +1059,7 @@ const ROWS = {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: (dependencies, tx) =>
       buildTestIntegrityDefinition({
-        ...objectIntegrityOperands(dependencies, tx),
+        ...objectIntegrityOperands(dependencies, tx, "js.object.test-integrity"),
         isExtensible: dependencies.kernel.functions.isExtensible.handle,
       }),
   },
@@ -1295,6 +1256,8 @@ interface Owner {
   readonly toPropertyDescriptor?: FunctionReservation;
   /** (#7771) The JSON parser pack (`native-json-parse.ts`), when the program calls `js.object.json-parse`. */
   readonly json?: ReturnType<typeof reserveJsonParser>;
+  /** (#9239) The writer of plain data (`native-json-plain.ts`), when the program calls `js.object.json-plain-text`. */
+  readonly jsonPlain?: ReturnType<typeof reserveJsonPlainWriter>;
   readonly casing?: ReturnType<typeof reserveStringCase>;
   /** (#8402) The Math.random generator and its state, when the program calls `js.object.math-random`. */
   readonly random?: MathRandomReservations;
@@ -1367,6 +1330,10 @@ export function reserveNativeSourceObjectResources(
   // filled with the pack.
   const json = features.includes("js.object.json-parse") ? reserveJsonParser(tx, realmKey, dependencies) : undefined;
   if (json) own.set("js.object.json-parse", [json.f.text]).set("js.object.json-record", [json.f.field]);
+  const jsonPlain = features.includes("js.object.json-plain-text")
+    ? reserveJsonPlainWriter(tx, realmKey, dependencies)
+    : undefined;
+  if (jsonPlain) own.set("js.object.json-plain-text", [jsonPlain.functions.text]);
   const casing = reserveStringCase(tx, realmKey, dependencies, features);
   for (const { feature, fn } of casing?.mappings ?? []) own.set(feature, [fn]);
   const random = features.includes("js.object.math-random") ? reserveMathRandom(tx, realmKey) : undefined;
@@ -1378,6 +1345,7 @@ export function reserveNativeSourceObjectResources(
     own,
     helpers,
     json,
+    jsonPlain,
     casing,
     random,
     dependencies,
@@ -1394,20 +1362,22 @@ export function reserveNativeSourceObjectResources(
 const ownedHelpers = ({
   helpers,
   json,
+  jsonPlain,
   casing,
   random,
   toPropertyDescriptor,
 }: Owner): readonly FunctionReservation[] => [
   ...helpers.values(),
   ...(json ? Object.values(json.f) : []),
+  ...(jsonPlain ? Object.values(jsonPlain.functions) : []),
   ...(casing?.functions ?? []),
   ...(random ? [random.next] : []),
   ...(toPropertyDescriptor ? [toPropertyDescriptor] : []),
 ];
 /** Physical types allocated only by the requested JSON and String algorithms. */
 export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
-  const { json, casing } = requireOwner(tx, pack);
-  return [...(json ? [json.cursor, json.record] : []), ...(casing ? [casing.array] : [])];
+  const { json, jsonPlain, casing } = requireOwner(tx, pack);
+  return [...(json?.types ?? []), ...(jsonPlain?.types ?? []), ...(casing ? [casing.array] : [])];
 }
 
 export function nativeSourceObjectGlobals(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
@@ -1427,6 +1397,7 @@ export function fillNativeSourceObjectResources(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
   lowerLibrary: LowerLibraryFunction,
+  numberToString: FunctionReservation | undefined,
 ): ReadonlyMap<number, readonly NeutralInstr[]> {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate canonical fill");
@@ -1443,6 +1414,11 @@ export function fillNativeSourceObjectResources(
     );
   if (owner.casing) fillStringCase(tx, owner.casing, owner.dependencies);
   if (owner.json) fillJsonParser(tx, owner.json, owner.dependencies);
+  if (owner.jsonPlain) {
+    if (!numberToString) fail("the JSON writer requires the number formatter");
+    const key = literalKey(tx, owner.dependencies)(TO_JSON);
+    fillJsonPlainWriter(tx, owner.jsonPlain, owner.dependencies, key, numberToString);
+  }
   if (owner.random) fillMathRandom(tx, owner.random);
   for (const [helper, token] of owner.helpers) {
     const needs = (helper.needs ?? []).map((need) => owner.helpers.get(need)!.handle);

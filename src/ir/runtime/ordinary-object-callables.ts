@@ -143,6 +143,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   "js.object.has": declaration("js.object.has", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.global-binding-object": declaration("js.object.global-binding-object", [EXTERNAL], [EXTERNAL]),
+  // (#8781) The global object of the next of the realms the program makes (`realm-entry.ts`); `selector`, the constant
+  // operand, counts them.
+  "js.object.create-realm": declaration("js.object.create-realm", [I32], [EXTERNAL]),
   // (#7354 O4) A TypeError the realm builds, its message a native string: the dynamic-value legalization's
   // RequireObjectCoercible.
   "js.object.create-type-error": declaration("js.object.create-type-error", [EXTERNAL], [EXTERNAL]),
@@ -221,6 +224,13 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.typed-array-element": declaration("js.object.typed-array-element", [EXTERNAL], [I32]),
   "js.object.typed-array-buffer": declaration("js.object.typed-array-buffer", [EXTERNAL], [EXTERNAL]),
   "js.object.typed-array-byte-offset": declaration("js.object.typed-array-byte-offset", [EXTERNAL, FLAGS], [FLAGS]),
+  // (#9450) `target[targetBase + i] = source[sourceBase + i]` for each `i` from a start to an end, whose kind is one of
+  // `TYPED_ARRAY_COPY_END`. Answers 0, with nothing done, for any two values where that is no copy of bytes.
+  "js.object.typed-array-copy": declaration(
+    "js.object.typed-array-copy",
+    [EXTERNAL, EXTERNAL, FLAGS, FLAGS, FLAGS, FLAGS, I32],
+    [I32],
+  ),
   // (#8168) IsTypedArrayOutOfBounds: its buffer is detached.
   "js.object.typed-array-out-of-bounds": declaration("js.object.typed-array-out-of-bounds", [EXTERNAL], [BOOLEAN]),
   // (#8653) `typed-array-set` of a value converted by the TypedArray's [[ContentType]]: a Number or a BigInt.
@@ -491,6 +501,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [BOOLEAN],
   ),
   "js.object.try-regexp-test": declaration("js.object.try-regexp-test", [EXTERNAL, EXTERNAL], [I32]),
+  // (#9204) The realm's own `test` (0) or `exec` (1), or `null`; and where such an `exec` begins, or -1.
+  "js.object.own-regexp-method": declaration("js.object.own-regexp-method", [EXTERNAL, I32], [EXTERNAL]),
+  "js.object.regexp-start": declaration("js.object.regexp-start", [EXTERNAL, EXTERNAL], [I32]),
   "js.object.try-regexp-line-terminator-range": declaration(
     "js.object.try-regexp-line-terminator-range",
     [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL],
@@ -590,6 +603,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7352) ArrayCreate(length) (§10.4.2.2) on %Array.prototype%; a `length` that is no array length is a RangeError.
   "js.object.create-array": declaration("js.object.create-array", [FLAGS], [EXTERNAL]),
   "js.object.create-regexp": declaration("js.object.create-regexp", [I32], [EXTERNAL]),
+  "js.object.shared-regexp": declaration("js.object.shared-regexp", [I32], [EXTERNAL]),
   // (#7699) RegExpAlloc and RegExpInitialize of a pattern and flags already converted to strings: the realm RegExp, a
   // SyntaxError for invalid flags or an invalid pattern, or `null` for a pattern the run-time compiler does not model.
   "js.object.construct-regexp": declaration("js.object.construct-regexp", [EXTERNAL, EXTERNAL], [EXTERNAL]),
@@ -622,6 +636,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.json-record": declaration("js.object.json-record", [EXTERNAL, I32], [EXTERNAL]),
   // (#8363) QuoteJSONString (§25.5.2.3) of a native string.
   "js.object.json-quote": declaration("js.object.json-quote", [EXTERNAL], [EXTERNAL]),
+  // (#9239) The JSON text of plain data, or null where the general algorithm has to run.
+  "js.object.json-plain-text": declaration("js.object.json-plain-text", [EXTERNAL], [EXTERNAL]),
   // (#8360) JSON.rawJSON's frozen object of a checked text.
   "js.object.create-raw-json": declaration("js.object.create-raw-json", [EXTERNAL], [EXTERNAL]),
   "js.object.parse-float": declaration("js.object.parse-float", [EXTERNAL], [FLAGS]),

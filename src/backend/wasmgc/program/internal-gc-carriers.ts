@@ -2,9 +2,14 @@
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { atPosition, SOURCE_POS, type ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { InvocationContextSlots, LiteralStringEqualitySlots } from "../../../wasm/model/module-records.js";
+import type {
+  InvocationContextSlots,
+  LiteralStringEqualitySlots,
+  RealmCopySlots,
+} from "../../../wasm/model/module-records.js";
 import { closedScalarInterface, type JavaScriptReadModule } from "./closed-projection.js";
 import { liftInvocationContext } from "./invocation-context.js";
+import { copyRealms } from "./realm-copies.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
 import { specializeNumberRegions } from "./number-regions.js";
@@ -26,6 +31,7 @@ import { planBuiltinSingletonReads, registeredBuiltinRealm } from "./builtin-sin
 type ClosedProjection = JavaScriptReadModule & {
   invocationContext?: InvocationContextSlots;
   literalStringEquality?: LiteralStringEqualitySlots;
+  realmCopies?: RealmCopySlots;
 };
 
 /**
@@ -33,10 +39,11 @@ type ClosedProjection = JavaScriptReadModule & {
  * of proper tail calls: the WASI target does not come here, until its engines are tested with them.
  */
 export function finalizeInternalGcProgram<M extends ClosedProjection>(
-  mod: M,
+  program: M,
   profiling?: PropertyReadTrainingRequest<M>,
   compactRecordParentCache = false,
 ): M {
+  const mod = copyRealms(program);
   const closed = internalGcCarriers(mod);
   if (closed === mod) {
     const complete = replaceTailFrames(mod);

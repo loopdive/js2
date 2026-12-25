@@ -159,4 +159,32 @@ describe("#9099 values of sealed instances in their own types", { timeout: 120_0
     const source = `${LINK} function test() { var a = new L(1), b = new L(2.5); a.set(b); a.next = null; return a.sum() + b.sum(); }`;
     expect((await run(source, "none")).answer).toBe((await run(source)).answer);
   });
+
+  it.each([
+    ["stored in again", "let h = 10; h = 12;", ""],
+    ["counted in the constructor", "let h = 10;", "h++;"],
+    ["added to in a method", "let h = 10;", "this.add();"],
+    ["stored in as a var", "var h = 10; h = 12;", ""],
+    ["never stored in again", "let h = 10; const g = 3;", "this.v += g;"],
+  ])("(#9470) reads a name of the top that is %s", async (_, names, step) => {
+    await check(
+      `${names}
+      function P(v) { this.v = v; ${step} }
+      P.prototype.add = function () { h += this.v; };
+      P.prototype.read = function () { return h + this.v; };
+      function test() { var a = new P(1), b = new P(2); return [a.read(), b.read(), h].join(); }`,
+      ["P"],
+    );
+  });
+
+  it("(#9470) throws where a method reads a `let` before its initializer", async () => {
+    await check(
+      `function P(v) { this.v = v; }
+      P.prototype.read = function () { return late + this.v; };
+      var early; try { early = new P(1).read(); } catch (e) { early = e.name; }
+      let late = 4;
+      function test() { return early + new P(1).read(); }`,
+      ["P"],
+    );
+  });
 });

@@ -39,6 +39,7 @@ import {
   inferArrayElementTypes,
   type ProvenVectorUses,
 } from "../arrays/array-element-inference.js";
+import { isFilledArray, type SizedArray } from "../../shared/filled-arrays.js";
 import { vectorMethodCall } from "../arrays/vector-methods.js";
 import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
@@ -134,9 +135,15 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   const inferences = new Map<VectorFunction, EmptyArrayElementInference>();
   const owners = new Map<VectorGroup, VectorFunction>();
 
+  const isAllocation = (node: ts.Node): node is SizedArray => isFilledArray(node) && isPristineGlobal(node.expression);
+  const provenUses: ProvenVectorUses = {
+    methodOf: vectorMethodCall,
+    isInPlace: (fn) => inPlaceCall(fn) !== undefined,
+    isAllocation,
+  };
   const inferenceOf = (fn: VectorFunction): EmptyArrayElementInference => {
     let inference = inferences.get(fn);
-    if (!inference) inferences.set(fn, (inference = inferArrayElementTypes(fn, oracle, PROVEN_USES)));
+    if (!inference) inferences.set(fn, (inference = inferArrayElementTypes(fn, oracle, provenUses)));
     return inference;
   };
   /**
@@ -151,7 +158,13 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   };
   const groupOf = (expression: ts.Expression): VectorGroup | undefined => {
     const node = skipOuterExpressions(expression);
-    if (!ts.isIdentifier(node) && !ts.isArrayLiteralExpression(node) && !ts.isCallExpression(node)) return undefined;
+    if (
+      !ts.isIdentifier(node) &&
+      !ts.isArrayLiteralExpression(node) &&
+      !ts.isCallExpression(node) &&
+      !isAllocation(node)
+    )
+      return undefined;
     const fn = homeOf(node);
     // The inference reads a function. A frame that keeps its locals over a `yield` or an `await` has no vector slot.
     if (!fn?.body || ts.isClassStaticBlockDeclaration(fn) || suspends(fn)) return undefined;
@@ -273,6 +286,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   /** What `use`, a name of the vector or what allocates it, does with it. */
   const isProvenUse = (use: ts.Expression): boolean => {
     if (ts.isArrayLiteralExpression(use)) return use.elements.every(isNumber) && initializesName(use);
+    if (isAllocation(use) && !isNumber(use.arguments![0]!)) return false;
     const made = vectorMethodCall(use);
     if (made && !isVector(made.receiver)) return false;
     const member = use.parent;
@@ -372,11 +386,6 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     roomOf: (literal) => (isVector(literal) ? roomOf(literal, completesNormally) : undefined),
   };
 }
-
-const PROVEN_USES: ProvenVectorUses = {
-  methodOf: vectorMethodCall,
-  isInPlace: (fn) => inPlaceCall(fn) !== undefined,
-};
 
 /** The name a declaration binds: it does not use the value. */
 function isDeclaredName(node: ts.Expression): node is ts.Expression & { readonly parent: ts.VariableDeclaration } {

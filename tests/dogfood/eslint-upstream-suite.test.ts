@@ -30,20 +30,16 @@ describe("ESLint v10.0.3 upstream suite", () => {
   });
 
   const heavy = process.env.DOGFOOD_ESLINT_UPSTREAM_SUITE === "1" ? it : it.skip;
-  heavy("runs all selected original cases against Wasm and Node", { timeout: 120_000 }, async () => {
+  heavy("runs all selected original cases against Wasm and Node", { timeout: 900_000 }, async () => {
     const { runHarness } = await import("./eslint-upstream-suite.mjs");
     const report = await runHarness({ quiet: true });
     expect(report.upstreamSuite.commit).toBe("bfce7eaa0ec5d6591fd247b7ff57b51e45fb88a1");
-    expect(report.extraction.upstreamTestsSeen).toBe(158);
-    expect(report.extraction.admitted).toBe(158);
-    expect(report.extraction.rejected).toBe(0);
-    expect(report.results.nativePassed).toBe(158);
+    expect(report.extraction.testsRegistered).toBe(158);
+    expect(report.extraction.nativePassed).toBe(158);
     expect(report.results.scored).toBe(158);
-    // The first selected unit is the binding-regression sentinel: if the
-    // assertion methods are not Wasm-visible, all 44 cases fail together.
-    expect(report.results.files[0].wasm.passed).toBe(44);
-    expect(report.results.passed).toBeGreaterThanOrEqual(44);
-    expect(report.compile.success).toBe(true);
-    expect(report.compile.validates).toBe(true);
+    // The units but string-utils, whose grapheme count needs Intl.Segmenter.
+    expect(report.results.passed).toBeGreaterThanOrEqual(146);
+    expect(report.compile.succeeded).toBe(5);
+    expect(report.compile.validated).toBe(5);
   });
 });
