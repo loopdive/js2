@@ -57,16 +57,35 @@ export const linkedProxy = (
 ];
 
 /**
+ * An i32: whether the ordinary object that `object` pushes has internal slots: a brand but the array's, one of the types
+ * `slotted`, or a mark of the realm's own objects. The sites that read a slot take a value of the proxy kind for one
+ * without it, so such an object must not become one.
+ */
+const hasSlots = (
+  d: ProxyLinkOperands,
+  slotted: readonly number[],
+  object: readonly NeutralInstr[],
+): NeutralInstr[] => {
+  const { nonExtensible, sealed, frozen, nullPrototype, arrayExotic } = ORDINARY_OBJECT_DESCRIPTOR_ENCODING;
+  return [
+    ...object,
+    { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
+    { op: "i32.const", value: ~(nonExtensible | sealed | frozen | nullPrototype | arrayExotic) },
+    { op: "i32.and" },
+    ...slotted.flatMap((type): NeutralInstr[] => [...object, { op: "object.is", type }, { op: "i32.or" }]),
+  ];
+};
+
+/**
  * `(object, proxy) -> i32`: links the ordinary extensible object param 0 to the proxy param 1. It answers 0 and links
- * nothing where the object has internal slots, which a value of the proxy kind does not have at the sites that read
- * them: a brand but the array's, one of the types `slotted`, or a mark of the realm's own objects.
+ * nothing where the object has internal slots.
  */
 export function buildLinkProxyDefinition(
   d: ProxyLinkOperands & { readonly proxyTypeIdx: number; readonly createNull: FuncHandle },
   slotted: readonly number[],
 ): Definition {
   const [object, blank] = [2, 3];
-  const { nullPrototype, arrayExotic } = ORDINARY_OBJECT_DESCRIPTOR_ENCODING;
+  const { nullPrototype } = ORDINARY_OBJECT_DESCRIPTOR_ENCODING;
   const read = (local: number, field: number): NeutralInstr[] => [
     get(local),
     { op: "record.get", type: d.objectTypeIdx, field },
@@ -81,11 +100,8 @@ export function buildLinkProxyDefinition(
     body: [
       get(0),
       ...asObject,
-      { op: "local.tee", index: object },
-      { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
-      { op: "i32.const", value: ~(nullPrototype | arrayExotic) },
-      { op: "i32.and" },
-      ...slotted.flatMap((type): NeutralInstr[] => [get(object), { op: "object.is", type }, { op: "i32.or" }]),
+      { op: "local.set", index: object },
+      ...hasSlots(d, slotted, [get(object)]),
       when(answer(0)),
       { op: "call", funcIdx: d.createNull },
       ...asObject,
@@ -111,8 +127,16 @@ export function buildLinkProxyDefinition(
   };
 }
 
-/** An i32: whether the walk from the externref in the local `value` along ordinary objects meets a proxy. */
-export function inheritsFromProxy(d: ProxyLinkOperands, value: number, cursor: number): NeutralInstr[] {
+/**
+ * An i32: whether the walk from the externref in the local `value` along ordinary objects meets a proxy. The run-time
+ * abort where an object with internal slots does.
+ */
+export function inheritsFromProxy(
+  d: ProxyLinkOperands,
+  slotted: readonly number[],
+  value: number,
+  cursor: number,
+): NeutralInstr[] {
   const start: NeutralInstr[] = [get(value), { op: "value.to_object" }];
   return [
     { op: "global.get", index: d.linked },
@@ -140,6 +164,8 @@ export function inheritsFromProxy(d: ProxyLinkOperands, value: number, cursor: n
         { op: "br_if", depth: 0 },
       ],
     },
+    ...hasSlots(d, slotted, [...start, { op: "object.as", type: d.objectTypeIdx }]),
+    when([{ op: "unreachable" }]),
     { op: "i32.const", value: 1 },
   ];
 }

@@ -48,7 +48,10 @@ from it. Every site that answers the objects of `Object.create(proxy)` then answ
 - What the kind flow knows as made by an object or array literal, a sealed class or a rest parameter may be of the proxy
   kind too (`madeObjectKinds`), in a program that holds proxies and changes prototypes.
 - An object with internal slots (a Map, a Date, a wrapper, a TypedArray, a realm object) keeps the abort: a site that
-  reads the slot takes a value of the proxy kind for one without it.
+  reads the slot takes a value of the proxy kind for one without it. One that inherits from a linked object aborts where
+  `is-proxy` asks for it, by the same test (`hasSlots`).
+- A constructor whose prototypes the analysis does not know makes no structs (`sealed-constructors.ts`): one can be a
+  proxy, whose `set` trap the constructor's writes run. On main they skipped it below `F.prototype = Object.create(proxy)`.
 
 Code quality: no second set of internal methods for the new objects; `linked` stays only where a method looks at the
 prototype, and no method branches on whether it has one.
@@ -70,11 +73,12 @@ Measured 2026-12-25 on `552b9ba5a`, standalone IR path:
 What still stops, never with a wrong answer:
 
 - `put-value-prop-base-primitive.js`: its object is `Number.prototype`, which has an internal slot.
-- A Map, Date, wrapper, promise, TypedArray, RegExp or Error as the object.
+- A Map, Date, wrapper, promise, generator, TypedArray, RegExp or Error as the object, and one whose class or another
+  prototype was linked, at its next use.
 - A function whose prototype is an object with a proxy above it, and an `arguments` object as the object.
 - `Function.prototype.apply` with such an object as the list, and a key, an operand or a JSON getter that links the object
   in the middle of the expression that reads it.
 - `Object.setPrototypeOf(o, Object.create(new Proxy(o, {})))`.
 - Another prototype for an object that already has a proxy among its prototypes.
-- `Array.prototype` as the object: a plain trap, without a name.
+- `Array.prototype` as the object, and `__proto__` through a computed key: a plain trap, without a name.
 - `{ __proto__: proxy }` in a literal (`dynamic-literal-prototype.ts`).

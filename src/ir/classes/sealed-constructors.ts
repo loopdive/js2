@@ -84,7 +84,9 @@ function isPlainConstructor(instance: AbstractObject, { flow }: KnownTypes): boo
   if (maker.listed) return false;
   const given = flow.read(only(maker), "prototype", at);
   const isObject = !given.open && [...given.types].every((type) => typeof type !== "string");
+  // (#9401) A prototype that the analysis does not know can be a proxy, whose traps every access under it may run.
   const runsCode = (above: AbstractObject): boolean =>
+    above.prototypes.open !== undefined ||
     (["get", "set"] as const).some((accessor) => {
       const { types, open } = above.accessors(accessor);
       return types.size > 0 || open !== undefined;

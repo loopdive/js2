@@ -56,8 +56,15 @@ export const abortOnProxy = ({ proxyTypeIdx }: ProxyOperand, value: number): Neu
     ? []
     : [...holds(proxyTypeIdx, value), { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] }];
 
-/** `(externref) -> i32`: whether param 0 is a proxy, or (#9401) an object with one among its prototypes. */
-export function buildIsProxyDefinition(proxyTypeIdx: number, links?: ProxyLinkOperands): Definition {
+/**
+ * `(externref) -> i32`: whether param 0 is a proxy, or (#9401, `links`) an object with one among its prototypes; the types
+ * `slotted` have internal slots.
+ */
+export function buildIsProxyDefinition(
+  proxyTypeIdx: number,
+  slotted: readonly number[],
+  links?: ProxyLinkOperands,
+): Definition {
   if (links === undefined) return { locals: [], body: holds(proxyTypeIdx, 0) };
   const cursor = 1;
   return {
@@ -65,7 +72,7 @@ export function buildIsProxyDefinition(proxyTypeIdx: number, links?: ProxyLinkOp
     body: [
       ...holds(proxyTypeIdx, 0),
       { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 1 }, { op: "return" }] },
-      ...inheritsFromProxy(links, 0, cursor),
+      ...inheritsFromProxy(links, slotted, 0, cursor),
     ],
   };
 }
@@ -140,7 +147,7 @@ export const buildProxyCallableDefinition = (
       op: "loop",
       blockType: { kind: "empty" },
       body: [
-        ...buildIsProxyDefinition(proxyTypeIdx).body,
+        ...holds(proxyTypeIdx, 0),
         {
           op: "if",
           blockType: { kind: "empty" },

@@ -124,8 +124,8 @@ const createBody = (linked: boolean) => (d: ProxyDependencies, tx: PhysicalModul
 export const PROXY_ROWS = {
   "js.object.is-proxy": {
     signature: { params: [EXT], results: [I32] },
-    body: (d: ProxyDependencies & RealmKernel, tx: PhysicalModuleReservations) =>
-      buildIsProxyDefinition(carrier(d, tx), links(d, tx)),
+    body: (d: ProxyDependencies & SlottedDependencies & RealmKernel, tx: PhysicalModuleReservations) =>
+      buildIsProxyDefinition(carrier(d, tx), slottedTypes(d, tx), links(d, tx)),
   },
   "js.object.proxy-create": {
     signature: { params: [EXT, EXT], results: [EXT] },

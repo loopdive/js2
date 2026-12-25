@@ -111,6 +111,19 @@ class Point { constructor() { this.x = 1; } m() { return this.x; } }
 );
 
 it(
+  "agrees with node on the writes of a constructor under a proxy",
+  () =>
+    agreesWithNode(
+      `var out = "", log = [], traced = new Proxy({}, { set: function (t, k, v, r) { log.push(k); return Reflect.set(t, k, v, r); } });
+function Made(x) { this.x = x; } Made.prototype = Object.create(traced); out += [new Made(1).x, log] + ";";
+function Other(y) { this.y = y; } Object.setPrototypeOf(Other.prototype, traced); out += [new Other(2).y, log];`,
+      true,
+      runnerOptions(),
+    ),
+  120_000,
+);
+
+it(
   "agrees with node where `__proto__` takes the proxy",
   () =>
     agreesWithNode(
@@ -138,6 +151,21 @@ it.each([
       `Object.setPrototypeOf(${target}, new Proxy({}, {}));`,
       runnerOptions(),
       "a prototype change of or to an object that is no ordinary one",
+    ),
+  120_000,
+);
+
+it.each([
+  ["Map", "new Heir([[1, 2]])", "Map.prototype.get.call(value, 1)"],
+  ["Error", "new Heir('e')", "Object.prototype.toString.call(value)"],
+  ["Uint8Array", "new Heir([4])", "value[0]"],
+])(
+  "stops for an heir of %s, whose class takes the proxy",
+  (parent, value, use) =>
+    abortsAtRunTime(
+      `class Heir extends ${parent} {} var value = ${value};
+Object.setPrototypeOf(Heir.prototype, new Proxy(${parent}.prototype, {})); ${use};`,
+      runnerOptions(),
     ),
   120_000,
 );
