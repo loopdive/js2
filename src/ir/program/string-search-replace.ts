@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * String.prototype.replace and replaceAll with a search value that is no RegExp: (#7931) the first occurrence of
- * ToString(searchValue) in ToString(this) (§22.1.3.19 steps 3-13, {@link replaceFirst}) or (#8429) every one
+ * ToString(searchValue) in ToString(this) (§22.1.3.19 steps 3-14, {@link replaceFirst}) or (#8429) every one
  * (§22.1.3.20 steps 3-16, {@link replaceEvery}) gives way to the replacement function's answer to (matched, position,
  * string), else to GetSubstitution of the template.
  */
@@ -13,7 +13,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, realmCall } from "./dynamic-realm-calls.js";
 import { type Arm, I32 } from "./dynamic-value-chains.js";
 import { CARRIER, STRING, carried } from "./dynamic-value-types.js";
-import { substitution } from "./get-substitution.js";
+import { nativeText, substitution } from "./get-substitution.js";
 import { appendText, emptyText } from "./slot-instrs.js";
 import { argumentText, holdsLiteral, substringText } from "./string-operands.js";
 import { positions, stringLength } from "./string-positions.js";
@@ -28,10 +28,10 @@ interface Search {
 }
 
 /** What replaces the match at the i32 `position`, into the native string `text`. */
-type Replacement = (position: IrValueId, text: IrValueId) => IrInstr[];
+type MatchReplacement = (position: IrValueId, text: IrValueId) => IrInstr[];
 
 /** The string with the occurrences it finds replaced. */
-type Splice = (b: ObjectStaticBuilders, instr: IrInstr, search: Search, replacement: Replacement) => Arm;
+type Splice = (b: ObjectStaticBuilders, instr: IrInstr, search: Search, replacement: MatchReplacement) => Arm;
 
 /** The method that replaces what `splice` finds, by the replacement function's answer or by the template. */
 const replacing =
@@ -48,7 +48,7 @@ const replacing =
     return [...search.instrs, ...byReplacement(b, call, functional, templated, result)];
   };
 
-/** §22.1.3.19 steps 7-13. */
+/** §22.1.3.19 from step 7 on. */
 const firstMatch: Splice = (b, instr, search, replacement) => (result) => {
   const body: IrInstr[] = [];
   const p = positions(b.fresh, body);
@@ -139,13 +139,13 @@ function searchOf(b: ObjectStaticBuilders, { instr, receiver, args }: BuiltinCal
 }
 
 /**
- * ToString(replaceValue) and what it puts in for a match: itself, or its GetSubstitution where it holds `$`, which a
- * constant text answers here.
+ * ToString(replaceValue) and what it puts in for a match: itself, or its GetSubstitution where it holds `$`. Whether a
+ * constant one does is decided here.
  */
 function templateOf(b: ObjectStaticBuilders, { instr, args: [, value] }: BuiltinCall, search: Search) {
   const [text, template] = [b.fresh(), b.fresh()];
   const instrs = [...argumentText(b, instr, value, text), carried(text, template)];
-  const itself: Arm = (r) => [b.intrinsic(instr, "js.value.as_string", [template], r)];
+  const itself = nativeText(b, instr, text);
   const expanded =
     (position: IrValueId): Arm =>
     (r) => {
@@ -155,20 +155,18 @@ function templateOf(b: ObjectStaticBuilders, { instr, args: [, value] }: Builtin
       const match = { subject: search.subject, length, matched: search.needleText, position: at };
       return [...body, ...substitution(b, instr, template, match, r)];
     };
-  const known = value === undefined ? "undefined" : constantArgumentOf(b.definitions, value);
-  if (known !== undefined) {
-    const special = known.includes("$");
-    const replacement: Replacement = (position, r) => (special ? expanded(position) : itself)(r);
-    return { instrs, replacement };
-  }
-  const special = holdsLiteral(b, instrs, template, "$");
-  const replacement: Replacement = (position, r) => [b.branch(special, expanded(position), itself, r, STRING)];
+  const known = constantArgumentOf(b.definitions, value);
+  const special = known === undefined ? holdsLiteral(b, instrs, template, "$") : known.includes("$");
+  const replacement: MatchReplacement = (position, r) => {
+    if (typeof special === "boolean") return (special ? expanded(position) : itself)(r);
+    return [b.branch(special, expanded(position), itself, r, STRING)];
+  };
   return { instrs, replacement };
 }
 
 /** ToString(Call(`callback`, undefined, « searchString, 𝔽(position), string »)). */
 const calledAnswer =
-  (b: ObjectStaticBuilders, instr: IrInstr, method: string, callback: IrValueId, search: Search): Replacement =>
+  (b: ObjectStaticBuilders, instr: IrInstr, method: string, callback: IrValueId, search: Search): MatchReplacement =>
   (position, text) => {
     const body: IrInstr[] = [];
     const number = positions(b.fresh, body).asNumber(position);

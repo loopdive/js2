@@ -274,8 +274,12 @@ export function constantOperandOf(definitions: ReadonlyMap<IrValueId, IrInstr>, 
   return definition?.kind === "dyn.undefined" ? definition : boxedOperandOf(definitions, carrier);
 }
 
-/** (#7561) The string a constant call argument holds: a once-boxed constant, or its carrier. */
-export function constantArgumentOf(definitions: ReadonlyMap<IrValueId, IrInstr>, value: IrValueId): string | undefined {
+/** (#7561) The string a constant call argument converts to where it is one, or where the call passes none. */
+export function constantArgumentOf(
+  definitions: ReadonlyMap<IrValueId, IrInstr>,
+  value: IrValueId | undefined,
+): string | undefined {
+  if (value === undefined) return "undefined";
   const text = constantOperandOf(definitions, value);
   return text?.kind === "string.const" ? text.value : undefined;
 }

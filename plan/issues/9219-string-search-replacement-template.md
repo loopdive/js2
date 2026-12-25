@@ -48,3 +48,8 @@ of `$`; the module is shorter than before; a program whose template has no `$` d
   61,580 to 62,032.
 - marked loads now. Its first sample call then needs `Number.parseInt` as in PR 8827 (with it 1 of 2 calls answer as
   Node) and the second the iteration of a string (#9010).
+- All 805 rows of `scripts/prepared-byte-identity.mts` equal main.
+
+A fresh-context review (278 comparisons with Node, no wrong answer) asked for the reuse of `nativeText`, one exit in
+`templateOf`, one place for "an argument the call does not pass is the text `undefined`" (`constantArgumentOf`) and a
+name of its own for the replacement's type; all are in.
