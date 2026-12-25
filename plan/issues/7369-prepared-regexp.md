@@ -1,10 +1,10 @@
 ---
 id: 7369
 title: "Prepared IR path: a native RegExp provider (pure VM bodies, then create / test / exec)"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-11-19
-updated: 2026-11-26
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -588,3 +588,7 @@ base with `main`, `26bd0a34ad` (`--jobs 1`): `--corpus regexp` 8,073 rows
 `IDENTICAL` (221 identical binaries, 774 failed on both); the 74 test files
 (the 73 above plus `issue-2591-vflag-q-string-disjunction`, which imports the
 compiler) fail the same 12 tests on head and base.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-12-03. The open points above are unchanged.

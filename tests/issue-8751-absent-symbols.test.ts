@@ -3,6 +3,7 @@
  * (#8751) A well-known Symbol that a partly held built-in object does not own is a known miss: the read goes on to the
  * object's prototype. The rows run against node; the last test compares the derived list with node's objects.
  */
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { absentSymbolIds } from "../src/runtime/contracts/absent-symbols.js";
 import { initialObjectStringKeys, NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
@@ -83,14 +84,9 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
     SLOW,
   );
 
-  it.each([["Date.prototype", "toPrimitive"]])(
-    "a Symbol key the realm leaves out ends at the abort: %s[Symbol.%s]",
-    async (owner, symbol) =>
-      abortsAtRunTime(
-        `var out = typeof ${owner}[Symbol.${symbol}];`,
-        runnerOptions(),
-        `a Symbol.${symbol} key reaches an unmodelled builtin object`,
-      ),
+  it(
+    "(#8903) Date.prototype holds its @@toPrimitive where the program reads the key",
+    () => agreesWithNode("var out = typeof Date.prototype[Symbol.toPrimitive];", true, runnerOptions()),
     SLOW,
   );
 
@@ -109,7 +105,7 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
       "%Date.prototype%": Date.prototype,
       "%GeneratorFunction.prototype%": Object.getPrototypeOf(function* () {}),
       "%GeneratorPrototype%": Object.getPrototypeOf(function* () {}).prototype,
-      "%GlobalObject%": globalThis,
+      "%GlobalObject%": runInNewContext("this"),
       "%IteratorHelperPrototype%": Object.getPrototypeOf([].values().map(String)),
       "%IteratorPrototype%": Object.getPrototypeOf(iteratorPrototype([])),
       "%MapIteratorPrototype%": iteratorPrototype(new Map()),

@@ -1,9 +1,9 @@
 ---
 id: 7143
 title: "Deletion plan: retire the legacy (direct AST→Wasm) twins kind by kind as the IR arm is promoted, and delete the JS-host-mode-specific code once nothing consumes it"
-status: in-progress
+status: ready
 created: 2026-10-25
-updated: 2026-10-28
+updated: 2026-12-25
 assignee: ttraenkler/opus-7143-b0
 priority: high
 horizon: xl
@@ -381,3 +381,7 @@ capability form #6708 asks for, and it was being punished, which pushes
 authors toward dodging the regex. The committed baseline keeps the substring
 counts; `--all` only reports decreases against it, so it cannot false-fail.
 Re-measure with `node scripts/check-standalone-arms.mjs --all`.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-07. The open points above are unchanged.

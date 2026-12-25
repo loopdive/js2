@@ -1,9 +1,9 @@
 ---
 id: 3371
 title: "standalone: Reflect.construct arbitrary distinct NewTarget still refuses 33 ES2015 rows"
-status: in-progress
+status: ready
 created: 2026-07-17
-updated: 2026-09-28
+updated: 2026-12-25
 reopened: 2026-09-01
 sprint: current
 priority: high
@@ -1888,3 +1888,7 @@ exactly once. This is a native oracle observation, not compiler validation.
 
 This handoff makes no source edit, test edit, ownership/status change, or claim
 that the current refusal is the sole remaining Reflect.construct defect.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-28. The open points above are unchanged.

@@ -12,10 +12,10 @@ loc-budget-allow:
   - src/codegen/context/types.ts
 func-budget-allow:
   - src/codegen/expressions/call-namespace-static.ts::compileNamespaceStaticCall
-status: in-progress
+status: ready
 sprint: current
 created: 2026-07-27
-updated: 2026-07-27
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -117,3 +117,7 @@ wholesale is its own remediation project, not a side effect of a bug fix.
 - [x] No currently-green suite regresses (`#1712` / `#2508` verified).
 - [ ] Every `reportError + return null` site is classified.
 - [ ] Fatal diagnostics survive rollback by default.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-07-28. The open points above are unchanged.

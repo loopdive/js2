@@ -1,10 +1,11 @@
 ---
 id: 7835
 title: "perf(ir): inline small helpers with structured branches"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -67,3 +68,6 @@ with and without this patch, with zero abort bodies and zero imports. The raw ca
 23 reference ASTs, the Deno AST, and both complete token traces. This slice introduces branch
 cloning for small direct callees. It has no performance effect on this Acorn composition.
 
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `e0b2fcee18` (2026-12-08).
