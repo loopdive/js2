@@ -1,10 +1,11 @@
 ---
 id: 6695
 title: "standalone: direct call of a callable variable whose runtime signature differs from its static type throws TypeError / null-derefs"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-09-26
-updated: 2026-09-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -57,3 +58,7 @@ invoke through the native `__apply_closure(fn, undefined, argsVec)` bridge with
 the args boxed into the canonical `__vec_externref` (no object runtime), and
 coerce the boxed result to the static return carrier (`$AnyValue` via
 `__any_from_extern`). Standalone-gated; JS-host keeps `__call_function`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6695.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

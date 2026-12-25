@@ -1,7 +1,9 @@
 ---
 id: 4515
 title: "ES5 standalone language-misc: 110-row cluster — ToPrimitive in binary ops, `in` on plain objects, arguments-object, completion values, ++/-- ReferenceError (2026-08-16 census)"
-status: ready
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 created: 2026-08-16
 sprint: current
 priority: high
@@ -904,3 +906,7 @@ their fix on a module shape they did not write (`deferTopLevelInit: true`,
   "inside an enclosing function"** — and worse, it mis-attributes the one case
   that does surface, because that case looks like the odd one out. See the
   eval-scoping correction above.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `90f0c31f95` (2026-08-23); 49 of the 49 test262 files it names pass in the standalone baseline of 2026-12-25.

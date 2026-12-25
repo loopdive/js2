@@ -1,10 +1,11 @@
 ---
 id: 3594
 title: "codegen: static `super.<prop>` reads model no receiver — static members are compiled instance-shaped (silent 0 for fields, invalid Wasm for getters)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-25
-updated: 2026-07-25
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -164,3 +165,7 @@ Renumbered to **#3594** (fresh id via `claim-issue.mjs --allocate`) by the
 PR-queue shepherd, since the authoring session was unreachable. Purely
 mechanical: file rename plus the `id:` frontmatter and the heading. No other
 file referenced this id, and no source, test or expectation was touched.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3594.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`); the work is on main with `3d2807311f` (2026-07-25).

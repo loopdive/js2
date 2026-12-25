@@ -1,10 +1,11 @@
 ---
 id: 7467
 title: "`a?.buffer.byteLength` on a TypedArray gives NaN (legacy, all lanes)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -34,3 +35,7 @@ a?.buffer.byteLength; // node: 16
 
 - `a?.buffer.byteLength` matches node on gc, standalone and wasi. The pin test fails on main.
 - The fix strips the optional chain's `undefined` from the receiver type in the existing arm. It adds no second, union-aware arm.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7467.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

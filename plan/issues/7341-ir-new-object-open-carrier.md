@@ -1,11 +1,12 @@
 ---
 id: 7341
 title: "IR: `new Object()` in a script var is the open `$Object` carrier that `{}` already is"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/senior-dev
 sprint: current
 created: 2026-11-12
-updated: 2026-11-15
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -914,3 +915,7 @@ the pre-merge round (`559af2e529` against `7996e61a23`) gave the same numbers.
    built: its 3 files are realm-refused anyway.
 
 S3 is not started; the issue stays `in-progress`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `04169c0eb0` (2026-11-15); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

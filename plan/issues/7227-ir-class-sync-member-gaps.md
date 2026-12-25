@@ -1,10 +1,10 @@
 ---
 id: 7227
 title: "IR class members: private static methods, private-method calls, getters and shape-less classes stay on legacy"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-11-04
-updated: 2026-11-04
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -199,3 +199,7 @@ What changed:
   - test262 runner A/B (same 536 files, standalone): 427 / 104 / 5 on both,
     identical non-pass lists;
   - typed-corpus bytes: 6780 compiles × (gc, standalone, wasi), 0 diffs.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-04. The open points above are unchanged.
