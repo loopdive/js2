@@ -3,7 +3,8 @@
 // #8154 — on the Prepared path Date.prototype's component getters (local time is UTC: no realm holds a time-zone
 // capability) and Annex B's getYear / setYear answer through the realm's `js.object.date-component`, at a method call
 // and through a value; `new Date()` and `Date.now()` read the native program's frozen clock (+0, #8062); `Date.parse`
-// is a held value. Node runs the same source with TZ=UTC. Each compile takes seconds, so the sub-checks are batched.
+// is a value here, its call in #9258. Node runs the same source with TZ=UTC. Each compile takes seconds, so the
+// sub-checks are batched.
 import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
@@ -55,7 +56,7 @@ var out = parts.join(",");`),
 );
 
 it(
-  "new Date() and Date.now() read the frozen clock; Date.parse is held as a value",
+  "new Date() and Date.now() read the frozen clock; Date.parse is a value",
   async () =>
     agreesWithNode(
       `var parts = [typeof Date.now(), new Date().getTime() === new Date().getTime(), typeof Date.parse,
@@ -65,14 +66,6 @@ var out = parts.join(",");`,
       true,
       runnerOptions(),
     ),
-  SLOW,
-);
-
-it(
-  "a call of Date.parse answers the time value of its text, as a method and as a value (#9214)",
-  async () =>
-    agrees(`var parse = Date.parse;
-var out = [Date.parse("2000"), parse("1970-01-01T00:00:01Z"), parse("no date"), parse()].join("|");`),
   SLOW,
 );
 

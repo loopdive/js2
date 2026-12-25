@@ -32,7 +32,7 @@ import type { IrFromAstResolver } from "../from-ast.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { BIGINT_STATICS, SYMBOL_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
-import { DATE_PARSE_METHOD, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
+import { DATE_CONVERTING_STATICS } from "../../shared/contracts/date-parse.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { foldMathExtrema, mathExtremaOf, mathExtremaPlan } from "../../shared/contracts/math-extrema.js";
 import { MATH_RANDOM, mathParameters } from "../../shared/contracts/math-methods.js";
@@ -375,7 +375,7 @@ function exactUnaryBoundary(intrinsic: IrMathMethodPlan["intrinsic"], x: number)
 export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObjectLoweringHost): IrValueId | undefined {
   const plan = realmMathPlan(call, host.foldsBuiltinMember);
   if (!plan) return undefined;
-  const values = call.arguments.map((arg) => host.lowerExpression(arg));
+  const values = call.arguments.map((arg) => host.lowerExpression(arg, irVal({ kind: "f64" })));
   if ("contract" in plan) return host.builder.emitCall(irIntrinsicFuncRef(plan.contract), [], irVal({ kind: "f64" }));
   const position = call.getSourceFile().getLineAndCharacterOfPosition(call.getStart());
   const emit = (operands: IrValueId[]) =>
@@ -451,8 +451,7 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
   if (
     member &&
     ts.isIdentifier(member.expression) &&
-    ((member.expression.text === "Date" &&
-      (member.name.text === DATE_UTC_METHOD || member.name.text === DATE_PARSE_METHOD)) ||
+    ((member.expression.text === "Date" && DATE_CONVERTING_STATICS.includes(member.name.text)) ||
       (member.expression.text === "String" && isNativeStringStatic(member.name.text)) ||
       dispatchConverts(member.expression.text, member.name.text, call.arguments.indexOf(node))) &&
     globals.isPristineGlobal(member.expression)

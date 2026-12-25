@@ -8,14 +8,9 @@ import {
   iteratorAccessorId,
 } from "../../shared/contracts/iterator-members.js";
 import { DATE_NOW_ID, DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
-import {
-  DATE_PARSE_ID,
-  DATE_PARSE_METHOD,
-  DATE_UTC_DEFAULTS,
-  DATE_UTC_ID,
-  DATE_UTC_METHOD,
-} from "../../shared/contracts/date-utc.js";
+import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { DATE_COMPONENT_SETTERS, DATE_METHODS, DATE_TIME_METHODS } from "../../shared/contracts/date-components.js";
+import { DATE_CONVERTING_STATICS, DATE_PARSE_METHOD } from "../../shared/contracts/date-parse.js";
 import {
   KEYED_COLLECTIONS,
   collectionSizeGetterId,
@@ -548,7 +543,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Array: ARRAY_STATICS,
   "Array.prototype": NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   Error: [ERROR_IS_ERROR],
-  Date: [DATE_UTC_METHOD, DATE_PARSE_METHOD],
+  Date: DATE_CONVERTING_STATICS,
   "Date.prototype": DATE_METHODS,
   BigInt: BIGINT_STATICS,
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
@@ -1395,7 +1390,7 @@ function dateRows(): NativeRealmIntrinsic[] {
     {
       ...familyConstructor("Date", 7, ["TimeClip"], statics),
       knownStringShape: true as const,
-      identityOnly: ["length", "name", "prototype", DATE_NOW_METHOD, DATE_UTC_METHOD, DATE_PARSE_METHOD],
+      identityOnly: ["length", "name", "prototype", DATE_NOW_METHOD, ...DATE_CONVERTING_STATICS],
     },
     {
       ...prototype,
@@ -2252,7 +2247,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8150) Appended, so no earlier selector moves.
   ...REGEXP_LEGACY_STATIC_IDS,
   // (#8154) Appended, so no earlier selector moves.
-  DATE_PARSE_ID,
+  realmMethodId("Date", DATE_PARSE_METHOD),
   // (#8168) Appended, so no earlier selector moves.
   realmMethodId("ArrayBuffer", ARRAY_BUFFER_IS_VIEW),
   ...sharedBufferRows().map(({ id }) => id),

@@ -61,10 +61,10 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
   readonly functionMethod?: (callee: IrValueId, key: IrValueId, method: Arm) => Arm;
   /**
    * (#7671) Where the root holds no `toString` and the program can leave an object's realm chain without the one
-   * "[object Object]" stands for (`ProgramObjects.deletes`, `createsFromPrototype`, `setsPrototypeOf`): Object.prototype.toString of
-   * `object`, a carrier string, or (#8903) `missing` where its chain does not end at the root.
+   * "[object Object]" stands for (`ProgramObjects.deletes`, `createsFromPrototype`, `setsPrototypeOf`):
+   * Object.prototype.toString of `object`, a carrier string, or `absent` where its chain does not end at the root.
    */
-  readonly rootToString?: (object: IrValueId, missing: Arm) => Arm;
+  readonly rootToString?: (object: IrValueId, absent: Arm) => Arm;
   /**
    * Where the program holds Dates and does not look @@toPrimitive up itself: whether `object` inherits
    * Date.prototype's, into the i32 `result`.
@@ -92,7 +92,7 @@ export function ordinaryToPrimitive(
     return [b.text(value, string), carried(string, r)];
   };
   // An object's `toString` where its realm chain holds none: the root's own, which the realm lacks.
-  const rootToString = (missing: Arm): Arm => b.rootToString?.(object, missing) ?? ((r) => text("[object Object]", r));
+  const rootToString = (absent: Arm): Arm => b.rootToString?.(object, absent) ?? ((r) => text("[object Object]", r));
   // The method `names[index]` and the ones after it, into `r`.
   const step = (names: readonly string[], index: number, r: IrValueId): IrInstr[] => {
     const name = names[index];

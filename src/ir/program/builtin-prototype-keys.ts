@@ -21,9 +21,10 @@ import {
   STANDALONE_ABSENT_GLOBAL_NAMES,
   isProvidedGlobalName,
 } from "../../shared/contracts/provided-global-name.js";
-import { DATE_PARSE_METHOD, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
+import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { ARRAY_NAMED_HELPERS, HELPER_OBJECT_KINDS, ITERATOR_HELPERS } from "../../shared/contracts/iterator-members.js";
 import { DATE_FIELD_METHODS, DATE_TIME_METHODS, DATE_TO_JSON } from "../../shared/contracts/date-components.js";
+import { DATE_PARSE_METHOD } from "../../shared/contracts/date-parse.js";
 import {
   DISPOSABLE_STACKS,
   DISPOSABLE_STACK_FAMILIES,
@@ -201,9 +202,13 @@ export const objectPrototypeConversion = (name: string): NativeObjectPrototypeCo
     ? (name as NativeObjectPrototypeConversion)
     : undefined;
 
-/** Whether a realm holds `name` of `Object.prototype` as a method, which its global object then answers to a bare name. */
-export const isObjectPrototypeMethod = (name: string): boolean =>
-  nativeObjectPrototypeMethod(name) !== undefined || objectPrototypeConversion(name) !== undefined;
+/** Whether `name` is a property of `Object.prototype` that a realm holds only with the Object family. */
+export const heldWithObjectFamily = (name: string): boolean =>
+  name === "constructor" || objectPrototypeConversion(name) !== undefined;
+
+/** Whether a realm holds `name` of `Object.prototype`, which its global object then answers to a bare name. */
+export const isObjectPrototypeName = (name: string): boolean =>
+  nativeObjectPrototypeMethod(name) !== undefined || heldWithObjectFamily(name);
 
 export { realmMethodId };
 export const NATIVE_STRING_METHOD_NAMES: ReadonlySet<string> = new Set(NATIVE_STRING_PROTOTYPE_ALGORITHMS);
@@ -913,8 +918,8 @@ const ITERATOR_HELPER_NAMES = ITERATOR_HELPERS.map(([name]) => name);
 /**
  * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
  * (#8358) with the iterator helpers every iterator inherits, (#8091) with the Promise statics, whose names (`all`,
- * `resolve`) are as common; (#8154, #9214) Date.prototype's field methods and `Date.parse`; (#8423) RegExp.prototype's; (#8254) Proxy.revocable; (#8571)
- * the buffers' prototypes' members held by name, the getters too, which a descriptor's `get` reads as values.
+ * `resolve`) are as common; (#8154) Date.prototype's field methods and (#9258) `Date.parse`, which is JSON's name too;
+ * (#8423) RegExp.prototype's; (#8254) Proxy.revocable; (#8571) the buffers' prototypes' members held by name, the getters too, which a descriptor's `get` reads as values.
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["generator", [...GENERATOR_METHODS, ...ITERATOR_HELPER_NAMES]],

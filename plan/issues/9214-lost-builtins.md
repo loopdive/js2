@@ -17,7 +17,7 @@ es_edition: multi
 goal: ir-full-coverage
 related: [7354, 8813, 8897, 8903, 9176, 9198]
 loc-budget-allow:
-  # 2026-12-25 (#9214): one appended selector and the row of `Date.parse`; both tables have a single home.
+  # 2026-12-25 (#9214): one appended selector; the table has a single home.
   - src/runtime/contracts/native-realm-catalog.ts
 ---
 
@@ -74,3 +74,5 @@ literal's method passed as a value that reads a key of the global object, a call
 only where its name or the function itself is the argument: `[1].map(t ? f : null)` or a spread list still stops at the
 abort. `Date.parse` answers NaN for texts the specification leaves to the implementation and V8 reads (`"Jan 1, 2000"`,
 `"2020-01-01 10:00"`, one digit of a second's fraction), as `new Date(text)` does: both read by one parser.
+
+`Date.parse` itself landed first with #9258; this branch takes that version.

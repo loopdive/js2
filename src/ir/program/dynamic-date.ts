@@ -108,12 +108,12 @@ export function dateUTC(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVa
   return [...dateCalendarTime(b, call, time), b.intrinsic(call.instr, "js.number.box", [time], result)];
 }
 
-/** (#9214) §21.4.3.2 `Date.parse`: the time value of ToString of the first argument, NaN where it is no date. */
+/** (#9258) §21.4.3.2 Date.parse: the time value that ToString of the first argument spells. */
 export function dateParse(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
-  const [string, time] = [b.fresh(), b.fresh()];
+  const [text, time] = [b.fresh(), b.fresh()];
   return [
-    ...argumentString(b, instr, args[0], string),
-    realmCall("js.object.date-parse", [string], time),
+    ...argumentString(b, instr, args[0], text),
+    realmCall("js.object.date-parse", [text], time),
     b.intrinsic(instr, "js.number.box", [time], result),
   ];
 }

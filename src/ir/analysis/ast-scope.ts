@@ -846,19 +846,20 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
 /**
  * (#8269) How an occurrence of a function's own `arguments` writes the binding rather than the object: `"rebind"` for a
  * `var` statement's declarator (the binding the entry made, §10.2.11 step 27; only an initializer writes it) or an
- * unparenthesized `=` target, the two forms the lowering stores; `"other"` for any other write: a compound or update
- * target, a parenthesized target, a pattern, a loop head. `undefined` when the binding keeps its value: a use of the
- * object, or the operand of `delete`, which DeleteBinding of a declarative binding answers `false` for (strict code
- * rejects the form early).
+ * unparenthesized target of `=`, of an assignment pattern or of a loop head, the forms the lowering stores; `"other"`
+ * for any other write: a compound or update target, a parenthesized target, a declaration in a loop head. `undefined`
+ * when the binding keeps its value: a use of the object, or the operand of `delete`, which DeleteBinding of a
+ * declarative binding answers `false` for (strict code rejects the form early).
  */
 function argumentsBindingWrite(node: ts.Identifier): "rebind" | "other" | undefined {
   const { parent } = node;
   if (ts.isVariableDeclaration(parent) && parent.name === node)
     return ts.isVariableStatement(parent.parent.parent) ? "rebind" : "other";
-  if (ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-    return "rebind";
-  if (isDeleteOperand(node)) return undefined;
-  return occurrenceIsWriteTarget(node) ? "other" : undefined;
+  if (isDeleteOperand(node) || !occurrenceIsWriteTarget(node)) return undefined;
+  const readsFirst = ts.isBinaryExpression(parent)
+    ? parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken
+    : ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent);
+  return readsFirst || ts.isParenthesizedExpression(parent) ? "other" : "rebind";
 }
 
 /**

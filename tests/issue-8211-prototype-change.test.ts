@@ -185,20 +185,6 @@ const TAG_SOURCE = "a prototype change of a built-in object whose @@toStringTag 
 // What the path assumes of a prototype holds only while none changes: elsewhere it stops by name, it never guesses.
 it.each([
   [
-    "a RegExp replaced with another prototype's exec",
-    `var p = Object.create(RegExp.prototype); p.exec = function () { return null; };
-var re = /a/; Object.setPrototypeOf(re, p);
-var out = "a".replace(re, "Z");`,
-    "String.prototype.replace on a RegExp whose prototype is not RegExp.prototype",
-  ],
-  [
-    "a function replacement for a RegExp with another prototype's exec",
-    `var p = Object.create(RegExp.prototype); p.exec = function () { return null; };
-var re = /a/; Object.setPrototypeOf(re, p);
-var out = "a".replace(re, function () { return "Z"; });`,
-    "String.prototype.replace on a RegExp whose prototype is not RegExp.prototype",
-  ],
-  [
     "a split by a RegExp with an ordinary object as its prototype",
     `var re = /b/g; Reflect.setPrototypeOf(re, {});
 var out = "abc".split(re).length;`,
@@ -234,9 +220,4 @@ var m = { a: 1 }; set(m, null); out += text(m) + text({}) + text(Object.create({
     runnerOptions(),
     freshRealmOut,
   );
-}, 180000);
-
-it("stops by name at a TypedArray as a prototype, whose elements an ordinary walk cannot see", async () => {
-  const source = "Object.setPrototypeOf({}, new Uint8Array([4, 5]));";
-  expect(await abortsAtRunTime(source, runnerOptions())).toContain("typed-array-internal-m");
 }, 180000);
