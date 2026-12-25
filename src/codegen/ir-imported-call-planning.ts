@@ -47,6 +47,7 @@ export function makeIrFunctionObjectValueResolver(
   return {
     resolveImportedFunctionTarget: (node) => resolver.resolveImportedFunctionTarget(node),
     isImportBinding: (node) => resolver.isImportBinding(node),
+    resolveScriptFunctionTarget: (node) => resolver.resolveScriptFunctionTarget(node),
     resolveTopLevelFunctionValueTarget(node) {
       const target = resolver.resolveTopLevelFunctionValueTarget(node);
       return target && !ctx.reassignedFunctionDeclarations?.has(target.declaration) ? target : undefined;
