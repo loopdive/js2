@@ -21,7 +21,15 @@ import { childLoop, errorText, readRows, runPool } from "../ir-census/pool.mts";
 import { refusalOf, trapOf } from "../ir-census/prepared-outcome.mts";
 import { loadToolchain, PREPARED_JS_OPTIONS, type Toolchain } from "../ir-census/prepared-toolchain.mts";
 import { readThrownValue } from "../lib/wasm-exn-render.mjs";
-import { compileInput, corpusFacts, expectedTexts, installProblem, packageNames, writeProgram } from "./program.mts";
+import {
+  compileInput,
+  CORPUS_EXPORTS,
+  corpusFacts,
+  expectedTexts,
+  installProblem,
+  packageNames,
+  writeProgram,
+} from "./program.mts";
 import { lostCalls, newWrongAnswers, publishedPackages, renderSummary, type Row } from "./summary.mts";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -60,7 +68,7 @@ function runCall(tools: Toolchain, compiled: Compiled, index: number): { text: s
 async function measure(tools: Toolchain, name: string): Promise<Row> {
   const { calls, path } = writeProgram(name);
   const expected = expectedTexts(path, calls);
-  const input = compileInput(path);
+  const input = compileInput(path, CORPUS_EXPORTS);
   const started = performance.now();
   const compiled = await tools.entry.compileMulti(input.files, input.entry, {
     ...PREPARED_JS_OPTIONS,
