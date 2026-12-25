@@ -6,6 +6,8 @@ import { closesBlock, opensBlock } from "../wasm/code-immediates.js";
 /** One arm of an `if`, or the instructions of any other block. */
 interface Arm {
   calls: boolean;
+  /** How many instructions it has, nested blocks included. */
+  size: number;
   /** Its last instruction so far. An empty arm has none. */
   last?: number;
   /** Whether that instruction abandons the function. */
@@ -21,7 +23,7 @@ interface Frame {
   arm: Arm;
 }
 
-const emptyArm = (): Arm => ({ calls: false, abandons: false });
+const emptyArm = (): Arm => ({ calls: false, size: 0, abandons: false });
 const isCall = (op: number) => op >= OP.call && op <= OP.return_call_ref;
 const THROW_REF = 0x0a;
 const ABANDONING: ReadonlySet<number> = new Set([OP.unreachable, OP.throw, OP.rethrow, THROW_REF]);
@@ -51,6 +53,12 @@ const OTHERWISE: ReadonlyMap<number, 0 | 1> = new Map([
   [OP.i32_and, 1],
 ]);
 
+/**
+ * A guard of the compiler has little to do in the rare case: it calls a helper or loads from another place. An arm with
+ * more instructions than this is code of the program or of an inlined function, and may well be the one that runs.
+ */
+const LARGEST_RARE_ARM = 40;
+
 /** The usual answer of the test that ends in front of `end`. */
 function usualAnswer(opcodes: readonly number[], end: number): Direction {
   const kept = opcodes[end - 1] === OP.local_tee;
@@ -64,7 +72,8 @@ function usualAnswer(opcodes: readonly number[], end: number): Direction {
 }
 
 /**
- * The rules for an `if`; the first that applies decides (#8977 and #9402 have the measurements):
+ * The rules for an `if`; the first that applies decides (#8977 and #9402 have the measurements). The last two only call
+ * a small arm rare:
  *
  * 1. An arm that abandons the function is rare.
  * 2. The body of a loop, `loop … if (more) { … br $loop } end`, is likely: leaving the loop is rare. The decoder keeps
@@ -76,8 +85,9 @@ function likelyArm(answer: Direction, then: Arm, otherwise: Arm, closesLoop: boo
   if (then.abandons !== otherwise.abandons) return then.abandons ? 0 : 1;
   const goesRound = then.last === OP.br;
   if (closesLoop && goesRound !== (otherwise.last === OP.br)) return goesRound ? 1 : 0;
-  if (answer !== null || then.calls === otherwise.calls) return answer;
-  return then.calls ? 0 : 1;
+  const likely = answer ?? (then.calls === otherwise.calls ? null : then.calls ? 0 : 1);
+  const rare = likely === 1 ? otherwise : then;
+  return rare.size > LARGEST_RARE_ARM ? null : likely;
 }
 
 /**
@@ -110,12 +120,14 @@ export function staticBranchDirections(opcodes: readonly number[]): Direction[] 
       }
       abandoned = first.abandons && (!branch || second.abandons);
       outer.arm.calls ||= first.calls || second.calls;
+      outer.arm.size += first.size + second.size;
       outer.arm.last = op;
       outer.arm.abandons = false;
     } else {
       // Behind the end of a block that never goes on, wasm-opt writes `unreachable` for the type checker alone.
       arm.abandons = op === OP.unreachable && arm.last === OP.end ? abandoned : ABANDONING.has(op);
       arm.calls ||= isCall(op);
+      arm.size++;
       arm.last = op;
       if (op === OP.if) {
         frames.push({

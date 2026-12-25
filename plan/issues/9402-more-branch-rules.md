@@ -108,3 +108,38 @@ The box is shared, so single pairs differ by up to 20 %.
   still get no hints.
 - What a trained profile knows beyond this is spread over some hundred branches of
   the program itself, with no kind that stands out.
+
+## A large arm is not called rare
+
+The merge queue dropped the pull request because a CI machine stopped while it
+downloaded the code, so one more rule went in. With measured directions Acorn takes
+11.5 ms per parse, with the rules above 13.0 ms. Dropping only the wrong guesses
+already gives 11.6 ms, so silence is worth more than another guess.
+
+Many of the wrong guesses sit in front of a large arm: the program asks for the
+unusual case first and does its work there. A guard of the compiler has little to do in
+the rare case. So the usual answer of a test and the only call no longer make an arm
+rare that has more than 40 instructions. A trap and the body of a loop still do.
+
+| Program | wrong, % of the executed branches | Change of CPU time |
+| --- | ---: | ---: |
+| Acorn | 7.9 → 5.9 | −2.7 % [−3.7 … −1.7] |
+| crypto | 7.5 → 5.7 | −1.6 % [−3.0 … 0.5] |
+| raytrace | 15.4 → 10.6 | −1.4 % [−2.8 … 0.3] |
+| splay | 10.8 → 8.4 | −0.7 % [−6.3 … 2.3] |
+| richards | 8.2 → 6.8 | 0.0 % [−0.7 … 0.7] |
+| deltablue | 10.4 → 7.4 | 0.0 % [−1.5 … 1.2] |
+| navier-stokes | 16.9 → 14.8 | 0.2 % [−0.8 … 0.6] |
+| `bench_string` | | 1.4 % [−0.9 … 2.7] |
+
+- Here a guess counts as wrong if the other side gets more than half of the runs. The
+  table above leaves out branches that go both ways.
+- Eight pairs of processes, ten for splay, twelve for `bench_string`, 25 December 2026. The same module timed
+  against itself gives −0.0 to 0.8 %, splay 2.6 %.
+- 80 instructions instead of 40 gives Acorn less, and raytrace got 1.7 % slower.
+- `bench_string` pays for it: a first run with eight pairs said 3.9 % [1.5 … 6.2]. Its
+  loop asks in every round whether its memory region is full, and the code behind that
+  test is large and rare. Applying the limit to only one of the two rules keeps that
+  hint, but then Acorn gains 1 % instead of 2 to 3 %.
+- In the small loops over numbers the rule changes no function that runs often.
+- Acorn's module gets 14 KB smaller, because there are 9 % fewer hints.

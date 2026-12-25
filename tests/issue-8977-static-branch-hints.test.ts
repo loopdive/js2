@@ -140,6 +140,23 @@ describe("#8977, #9402 static branch hints", () => {
     expect(directions([loop([...test, when([...call, goOn])])])).toEqual([[1, 1]]);
   });
 
+  const nops = (count: number): Instr[] => Array.from({ length: count }, () => ({ op: "nop" }));
+  const missing: Instr[] = [get, { op: "i32.eqz" }];
+  it.each([
+    ["a usual answer", [...missing, when(nops(40))], [...missing, when(nops(41))], 0],
+    ["the only call", [get, when(work, [...nops(39), ...call])], [get, when(work, [...nops(40), ...call])], 1],
+    ["a nested if", [...missing, when([get, when(nops(38))])], [...missing, when([get, when(nops(39))])], 0],
+  ] satisfies [string, Instr[], Instr[], number][])("makes no large arm rare for %s", (_, small, large, direction) => {
+    expect(directions(small)).toEqual([[1, direction]]);
+    expect(directions(large)).toEqual([]);
+  });
+
+  it("makes a large arm rare that traps or leaves the loop, and a large one likely", () => {
+    expect(directions([get, when([...nops(41), ...trap])])).toEqual([[1, 0]]);
+    expect(directions([loop([get, when([goRound], nops(41))])])).toEqual([[1, 1]]);
+    expect(directions([...missing, when(work, nops(41))])).toEqual([[1, 0]]);
+  });
+
   it("expects a br_if to leave with the value it carries", () => {
     const found: Instr = { op: "block", blockType: { kind: "val", type: i32 }, body: [get, get] };
     found.body.push({ op: "br_if", depth: 0 }, { op: "drop" }, ...call, literal(1));
