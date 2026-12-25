@@ -232,7 +232,7 @@ out = hit + "," + a.length;`,
     "stops at the named row a copy does not model",
     async () => {
       const result = await compileAfterRpc(
-        // A composed name, which the survey of member names misses (`globalNamesByKey`), so the copy does not store it.
+        // A composed name, which the survey of member names misses (`namesOfOtherRealms`), so the copy does not store it.
         `${PRELUDE}\nvar other = $262.createRealm().global;\nother["Ma" + "p"];`,
         runnerOptions(),
       );

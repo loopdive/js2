@@ -1,10 +1,11 @@
 ---
 id: 7468
 title: "`byteLength` on an `any`-typed ArrayBuffer/TypedArray gives NaN (all lanes)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: hard
@@ -38,3 +39,7 @@ This is a representation issue, not an optional-chain one.
 - The dynamic `byteLength`, `byteOffset` and `length` reads on ArrayBuffer and TypedArray values match node on all three lanes.
 - Dynamic reads on plain arrays are unchanged.
 - The plan names the run-time tag the fix relies on. It either reuses an existing brand or explains why a new one is needed.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7468.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

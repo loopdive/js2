@@ -4,7 +4,7 @@ title: "Remove the ordinary pipeline: the direct AST-to-Wasm codegen goes once t
 status: in-progress
 sprint: current
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 priority: high
 horizon: xl
 feasibility: hard
@@ -15,7 +15,7 @@ language_feature: compiler-internals
 goal: ir-full-coverage
 parent: 3518
 depends_on: [7354]
-related: [3090, 7143, 8177, 8980, 8897, 8898, 8900, 8901, 8902, 8903, 8951]
+related: [3090, 7143, 8177, 8980, 8897, 8898, 8900, 8901, 8902, 8903, 8951, 9142, 9157, 9177, 9214, 9215]
 assignee: "ttraenkler/claude-legacy-removal"
 origin: "Project lead, 2026-12-24: plan the legacy removal and execute it; use the old code as a source while migrating"
 ---
@@ -44,6 +44,25 @@ nothing asks for it.
 **On main no product entry can choose the Prepared path:** `src/index.ts`, `src/cli.ts` and `src/compiler.ts` have no
 option for it; only the test262, script and benchmark entries reach it. #8980 (`ir: true`, `--ir`) adds one. It refuses the
 `wasi` target for now; the switch of the default needs that target too, since the ordinary path serves it today.
+
+## State (2026-12-25, main 1778ad72df)
+
+- **Step 4 came first.** The project lead made the IR path the default (#9177, on main since 06:10 UTC) before the gap was
+  closed. The ordinary pipeline, now called the legacy compiler, runs only for `ir: false` or `--no-ir`. What the IR path
+  lacks is an error that says so.
+- **More can go than the 172,000 lines above.** Followed by module imports, `test262-prepared-entry.ts` reaches nothing in
+  `src/codegen` (622,000 lines), `src/legacy` (43,000) and `src/codegen-linear` (18,000): what it needed has moved to
+  `src/runtime` and `src/backend` since. The product entry still does, by five imports: `src/ir-option/javascript-program.ts`
+  takes `hasStaticModifier`, `src/compiler/output.ts` the C ABI, and `src/ir-option/compile.ts` three helpers of
+  `src/compiler.ts`, which imports the legacy compiler. Step 6 shrinks to moving those.
+- **What stands before step 5:**
+  1. the test262 files only the legacy compiler passes: 1,229 at 3c14229846, about 670 of them `eval` or `Function` texts;
+  2. what #9177 refuses: WASI and timers (#9157), the web page (#8053), source maps (#9194), Node's modules, generators at
+     the top of a module (#9042), WIT, `--link`, `--utf8-storage`, the C ABI;
+  3. 793 test files that import the three folders or compile with them: port, drop or keep each;
+  4. the linked Temporal and test262 harness providers, `compileToObject`, `compileToWat` and `createIncrementalCompiler`,
+     which only the legacy compiler has.
+- Step 3, the archive branch, is made when these are done, right before the deletion.
 
 ## Order
 

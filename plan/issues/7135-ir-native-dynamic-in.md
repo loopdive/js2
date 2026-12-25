@@ -1,10 +1,11 @@
 ---
 id: 7135
 title: "IR: native dynamic in operator and async harness property probes"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-22
-updated: 2026-10-22
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -188,3 +189,7 @@ The next CI quality step exposed flat-directory growth in `src/codegen`.
 The ABI proof now lives under the existing `declarations` owner, with the same
 logic and tests. The flat-directory and import-cycle gates pass without new
 allowances; this relocation does not move source-body compilation into legacy.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `59a96faf49` (2026-10-22).
