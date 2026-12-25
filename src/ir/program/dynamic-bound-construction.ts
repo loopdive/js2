@@ -4,15 +4,19 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { FunctionOperationBuilders } from "./dynamic-function-operations.js";
 import { readSlot, writeSlot, VALUE } from "./dynamic-index-loop.js";
 import { argumentOf, closureCall } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, carried, numberConst } from "./dynamic-value-types.js";
+import type { Arm } from "./dynamic-value-chains.js";
+import { BOOLEAN, CARRIER, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 
-/** §10.4.1.2. A bound target always predates its wrapper. Walk that finite chain
- * without calling user code. IsConstructor only needs the final target. */
-export function unwrapConstructor(
+/**
+ * The function `fn` binds, through any number of binds (§10.4.1.2), or `fn` itself. A bound target always predates its
+ * wrapper, so the chain is finite. With `call`, the arguments and `new.target` of a [[Construct]] walk along;
+ * `unwraps` ends the walk at a bound function for which it answers false.
+ */
+export function unwrapBound(
   b: FunctionOperationBuilders,
   instr: IrInstr,
   fn: IrValueId,
-  call?: { list: IrValueId; newTarget: IrValueId },
+  { call, unwraps }: { call?: { list: IrValueId; newTarget: IrValueId }; unwraps?: (bound: IrValueId) => Arm } = {},
 ) {
   const init: IrInstr[] = [],
     body: IrInstr[] = [],
@@ -30,7 +34,8 @@ export function unwrapConstructor(
   const probe = b.fresh(),
     candidate = b.fresh(),
     absent = b.fresh(),
-    more = b.fresh();
+    bound = b.fresh(),
+    more = unwraps ? b.fresh() : bound;
   const record = b.fresh();
   const next = argumentOf(b, record, 0);
   body.push(
@@ -65,7 +70,8 @@ export function unwrapConstructor(
       readSlot(target.slot, probe, CARRIER),
       closureCall(IR_CLOSURE_BOUND, [probe], candidate),
       { kind: "unary", op: "ref.is_null", rand: candidate, result: absent, resultType: BOOLEAN },
-      { kind: "unary", op: "i32.eqz", rand: absent, result: more, resultType: BOOLEAN },
+      { kind: "unary", op: "i32.eqz", rand: absent, result: bound, resultType: BOOLEAN },
+      ...(unwraps ? [b.branch(bound, unwraps(probe), (r) => [booleanConst(false, r)], more, BOOLEAN)] : []),
     ],
     condValue: more,
     body,

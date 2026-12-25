@@ -18,7 +18,7 @@ import {
   type CarrierKind,
 } from "./dynamic-value-kinds.js";
 import { bindsFunctions, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { unwrapConstructor } from "./dynamic-bound-construction.js";
+import { unwrapBound } from "./dynamic-bound-construction.js";
 import { builtinSuperTests, mayExtendBuiltin, type SuperOperands } from "./dynamic-builtin-construction.js";
 import {
   callWith,
@@ -183,7 +183,7 @@ function constructSuper(b: ObjectStaticBuilders, instr: Call, { invoke, list }: 
   const constructed: Arm = (r) => {
     if (!bindsFunctions(b.program)) return construct(parent, newTarget, object, { invoke, list })(r);
     const [vector, same, made] = [f.fresh(), f.fresh(), f.fresh()];
-    const walk = unwrapConstructor(f, instr, parent, { list: vector, newTarget });
+    const walk = unwrapBound(f, instr, parent, { call: { list: vector, newTarget } });
     const args = walk.args!;
     const unbound = { invoke: callWithVector(args.list), list: (s: IrValueId) => [carried(args.list, s)] };
     return [
@@ -212,7 +212,7 @@ function constructSuper(b: ObjectStaticBuilders, instr: Call, { invoke, list }: 
 export function derivedResult(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const f = b.functionOperations;
   const [result] = instr.args as readonly [IrValueId];
-  return f.kindChain(
+  return b.answeringProxies.kindChain(
     instr,
     result,
     instr.result!,

@@ -1,15 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7732) The Prepared realm's BigInt rows over the canonical narrow / wide carrier: StringToBigInt of a native string
- * (the carrier, or null where the string is no StringIntegerLiteral), NumberToBigInt of an integral f64 within the
- * narrow carrier, and the format of a carrier in a radix. Each composes the shared exact builders; none parses or
+ * (the carrier, or null where the string is no StringIntegerLiteral), NumberToBigInt of an integral f64, and the format of a carrier in a radix. Each composes the shared exact builders; none parses or
  * formats a second time.
  */
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { I32, I64, canonicalCarrier, resultLocals } from "./bigint-arithmetic-bodies.js";
 import type { BigIntCarrierTypes } from "./bigint-carrier-body.js";
 import { boxBigIntInstrs } from "./bigint-primitive-bodies.js";
 import { buildExactBigIntFromStringBody, buildExactBigIntFromStringLocals } from "./bigint-wide-parse-body.js";
+import { f64Const, i32Const, i64Const, ifEmpty, localGet, localSet, localSlotTable } from "./emit-idioms.js";
 import { buildStringToBigIntBody, buildStringToBigIntLocals } from "./string-to-bigint-body.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
@@ -47,15 +48,89 @@ export function buildBigIntFromStringDefinition(
   };
 }
 
-/** `(f64) -> externref`: the narrow carrier of param 0, an integral number of magnitude below 2^63. */
+/**
+ * `(f64) -> externref`: the exact canonical carrier of param 0, an integral number. From 2^63 on, its magnitude is the
+ * 53-bit mantissa shifted left by its exponent: three limbs of digits above the limbs of zeros.
+ */
 export function buildBigIntFromNumberDefinition(carriers: BigIntCarrierTypes): Definition {
+  const { at, locals } = localSlotTable(1, {
+    ...resultLocals(carriers),
+    BITS: { name: "bits", type: I64 },
+    SHIFT: { name: "shift", type: I32 },
+    FIRST: { name: "first", type: I32 },
+  });
+  const magnitude: NeutralInstr[] = [localGet(0), { op: "f64.abs" }];
+  /** `OUT[FIRST + offset]` = the low 32 bits of `digits`. */
+  const setLimb = (offset: number, digits: NeutralInstr[]): NeutralInstr[] => [
+    localGet(at.OUT),
+    localGet(at.FIRST),
+    i32Const(offset),
+    { op: "i32.add" },
+    ...digits,
+    { op: "i32.wrap_i64" },
+    { op: "sequence.set", type: carriers.limbs },
+  ];
+  const aboveFirst: NeutralInstr[] = [
+    localGet(at.BITS),
+    i32Const(32),
+    localGet(at.SHIFT),
+    { op: "i32.sub" },
+    { op: "i64.extend_i32_u" },
+    { op: "i64.shr_u" },
+  ];
   return {
-    locals: [{ name: "low64", type: { kind: "i64" } }],
+    locals,
     body: [
-      { op: "local.get", index: 0 },
-      { op: "i64.trunc_sat_f64_s" },
-      { op: "local.set", index: 1 },
-      ...boxBigIntInstrs(carriers.narrow, 1),
+      ...magnitude,
+      f64Const(2 ** 63),
+      { op: "f64.lt" },
+      ifEmpty([
+        localGet(0),
+        { op: "i64.trunc_sat_f64_s" },
+        localSet(at.LOW),
+        ...boxBigIntInstrs(carriers.narrow, at.LOW),
+        { op: "return" },
+      ]),
+      ...magnitude,
+      { op: "i64.reinterpret_f64" },
+      localSet(at.BITS),
+      // The exponent of the mantissa read as an integer.
+      localGet(at.BITS),
+      i64Const(52n),
+      { op: "i64.shr_u" },
+      { op: "i32.wrap_i64" },
+      i32Const(1075),
+      { op: "i32.sub" },
+      localSet(at.SHIFT),
+      localGet(at.BITS),
+      i64Const((1n << 52n) - 1n),
+      { op: "i64.and" },
+      i64Const(1n << 52n),
+      { op: "i64.or" },
+      localSet(at.BITS),
+      localGet(at.SHIFT),
+      i32Const(5),
+      { op: "i32.shr_u" },
+      localSet(at.FIRST),
+      localGet(at.SHIFT),
+      i32Const(31),
+      { op: "i32.and" },
+      localSet(at.SHIFT),
+      localGet(at.FIRST),
+      i32Const(3),
+      { op: "i32.add" },
+      localSet(at.N),
+      localGet(at.N),
+      { op: "sequence.new_default", type: carriers.limbs },
+      localSet(at.OUT),
+      ...setLimb(0, [localGet(at.BITS), localGet(at.SHIFT), { op: "i64.extend_i32_u" }, { op: "i64.shl" }]),
+      ...setLimb(1, aboveFirst),
+      ...setLimb(2, [...aboveFirst, i64Const(32n), { op: "i64.shr_u" }]),
+      localGet(0),
+      f64Const(0),
+      { op: "f64.lt" },
+      localSet(at.NEG),
+      ...canonicalCarrier(carriers, at),
     ],
   };
 }

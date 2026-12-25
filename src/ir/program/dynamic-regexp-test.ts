@@ -23,7 +23,7 @@ import { holdsFamily, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { type Arm, I32, holdsObject } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
-import { unlessProxy } from "./proxy-target-checks.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import { regExpCreate } from "./dynamic-regexp-construction.js";
 import { hasDefaultRegExpMatch, isRealmRegExp } from "./is-regexp.js";
 import { regexpSearchResult } from "./regexp-search-result.js";
@@ -40,15 +40,14 @@ type TrailingOperands<C extends MatchContract> = C extends "js.object.regexp-rep
   ? readonly [template: IrValueId]
   : readonly [];
 /** What RegExpExec takes from a program's `exec`. */
-const EXEC_ANSWERS: readonly CarrierKind[] = ["null", "object", "function"];
+const EXEC_ANSWERS: readonly CarrierKind[] = ["null", "object", "function", "proxy"];
 type MatchOrSearch = "match" | "search";
 /** The abort of a String method that makes a RegExp, where no member read of the source names it (`var { match } = s`). */
 export const NO_EXEC_RESULT = "in a program that does not hold RegExp";
 
 /**
  * The generic RegExp `method`, which any object may receive: a receiver that is no object is the TypeError, then
- * ToString of the first argument, the subject of `body`. A Proxy, whose properties the realm's reads do not answer, is
- * the abort.
+ * ToString of the first argument, the subject of `body`.
  */
 export const onObjectReceiver =
   (method: string, body: (b: ObjectStaticBuilders, call: BuiltinCall, subject: IrValueId) => Arm) =>
@@ -61,7 +60,7 @@ export const onObjectReceiver =
       ...object.instrs,
       b.branch(
         object.cond,
-        unlessProxy(b, instr, receiver, `${method} on a Proxy`, () => run, CARRIER),
+        run,
         (r) => typeErrorAnswer(b, instr, `${method} requires an object receiver`, r),
         result,
         CARRIER,
@@ -256,7 +255,7 @@ function execDispatch(
   return [
     b.text("exec", name),
     carried(name, key),
-    realmCall("js.object.get", [regexp, key, regexp], exec),
+    objectOperation(b, "get", [regexp, key, regexp], exec),
     ...native.instrs,
     ...callable.instrs,
     { kind: "unary", op: "i32.eqz", rand: native.cond, result: different, resultType: BOOLEAN },
@@ -267,7 +266,7 @@ function execDispatch(
 
 /**
  * RegExpExec through a program's `exec`, called by `call` (§22.2.7.1 step 2): its object or `null` result to `answer`,
- * any other value the TypeError. A Proxy, whose properties the realm's reads do not answer, is the abort.
+ * any other value the TypeError.
  */
 function programExec(
   b: ObjectStaticBuilders,
@@ -277,8 +276,9 @@ function programExec(
 ): Arm {
   if (!b.program.objects.functions) return (r) => b.abort(instr, "RegExpExec through an unsupported builtin", r);
   const value = b.fresh();
-  const checked: Arm = (r) =>
-    b.splitKinds(
+  return (r) => [
+    ...call(value),
+    ...b.answeringProxies.splitKinds(
       instr,
       value,
       (kind) => EXEC_ANSWERS.includes(kind),
@@ -286,10 +286,7 @@ function programExec(
       () => (s) => typeErrorAnswer(b, instr, "RegExp exec method must return an object or null", s),
       r,
       CARRIER,
-    );
-  return (r) => [
-    ...call(value),
-    ...unlessProxy(b, instr, value, "RegExpExec with a Proxy as its result", () => checked, CARRIER)(r),
+    ),
   ];
 }
 

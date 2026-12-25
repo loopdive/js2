@@ -641,6 +641,17 @@ export function lowerDynamicInstanceOf(expr: ts.BinaryExpression, cx: FunctionOb
   return cx.sealedSites.isInstanceOf(cx.builder, value, target, () => namedMemberRead(cx.builder, target, "prototype"));
 }
 
+/** The key of `access` as a dynamic value: the name it spells, or its expression evaluated. */
+export function dynamicMemberKey(
+  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+  cx: FunctionObjectLoweringHost,
+): IrValueId {
+  if (ts.isPropertyAccessExpression(access))
+    return cx.builder.emitBox(cx.builder.emitStringConst(access.name.text), irDynamic(JS_TAG_IDS.String));
+  const { argumentExpression } = access;
+  return functionObjectDynamicValue(cx.lowerExpression(argumentExpression), argumentExpression, cx);
+}
+
 /** The [[Get]] of `access` on `receiver`, a dynamic value already evaluated; an element access's key runs after it. */
 export function dynamicMemberRead(
   access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
@@ -650,8 +661,7 @@ export function dynamicMemberRead(
   const sealed = cx.sealedSites?.member(access);
   if (ts.isPropertyAccessExpression(access))
     return sealed ? sealed.readDynamic(cx.builder, receiver) : namedMemberRead(cx.builder, receiver, access.name.text);
-  const { argumentExpression } = access;
-  const key = functionObjectDynamicValue(cx.lowerExpression(argumentExpression), argumentExpression, cx);
+  const key = dynamicMemberKey(access, cx);
   return sealed ? sealed.readDynamic(cx.builder, receiver, key) : cx.builder.emitDynMemberGet(receiver, key);
 }
 
