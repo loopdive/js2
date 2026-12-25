@@ -64,7 +64,7 @@ function atBigIntElement(
       ...isValidIndex(d, [get(view)], index),
       { op: "i32.eqz" },
       ifEmpty([...invalid, { op: "return" }]),
-      ...elementStart(d, [get(view)], index, BIGINT_ELEMENT_SIZE),
+      ...elementStart(d, [get(view)], [get(index)], i32(BIGINT_ELEMENT_SIZE)),
       set(start),
       ...then,
       { op: "return" },

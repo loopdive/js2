@@ -114,6 +114,7 @@ import {
   type NumberElementOperands,
   type RealmTypedArrayOperands,
 } from "../../../runtime/wasmgc/values/realm-typed-array-bodies.js";
+import { buildTypedArrayCopyDefinition } from "../../../runtime/wasmgc/values/realm-typed-array-copy.js";
 import {
   buildTypedArrayKeyDefinition,
   type TypedArrayKeyOperands,
@@ -195,6 +196,7 @@ const TYPED_ARRAY_BODIES: Readonly<
   "js.object.typed-array-element": buildTypedArrayElementDefinition,
   "js.object.typed-array-buffer": buildTypedArrayBufferDefinition,
   "js.object.typed-array-byte-offset": buildTypedArrayByteOffsetDefinition,
+  "js.object.typed-array-copy": buildTypedArrayCopyDefinition,
   "js.object.typed-array-out-of-bounds": buildTypedArrayOutOfBoundsDefinition,
   "js.object.typed-array-read-number": buildReadNumberContract,
   "js.object.typed-array-write-number": buildWriteNumberContract,
