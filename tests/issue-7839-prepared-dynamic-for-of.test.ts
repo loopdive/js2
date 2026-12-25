@@ -113,9 +113,9 @@ it(
 );
 
 it(
-  "ends a string at the named abort",
+  "iterates a string (#9010), like node",
   async () => {
-    await abortsAtRunTime(`${J}\nj("ab");`, { ...preparedOptions(), ...runnerOptions() }, "for-of over a string");
+    await agreesWithNode(`${J}\nvar out = j("ab");`);
   },
   SLOW,
 );
