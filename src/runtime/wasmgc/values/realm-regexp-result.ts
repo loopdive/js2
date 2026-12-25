@@ -7,7 +7,7 @@
  */
 import type { FuncHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { appendToFreshArray, type FreshArrayAppend } from "./dense-array-bodies.js";
+import { appendToFreshArray, type FirstProperty, type FreshArrayAppend } from "./dense-array-bodies.js";
 import {
   counterLoopInstrs,
   i32Const as int,
@@ -29,8 +29,10 @@ export interface RegExpResultOperands extends Omit<RegExpBuiltinExecOperands, "s
   readonly undefinedValue: readonly NeutralInstr[];
   readonly key: (text: string) => readonly NeutralInstr[];
   readonly boxNumber: FuncHandle;
-  /** The realm's ArrayCreate `(f64) -> array` and its array define. */
+  /** The realm's ArrayCreate `(f64) -> array` and its array define, for the match indices. */
   readonly createArray: FuncHandle;
+  /** (#9152) A new array of the f64 length in the local, which has `properties` besides `length` from the start. */
+  readonly newArray: (length: number, properties: readonly FirstProperty[]) => readonly NeutralInstr[];
   readonly defineArray: FuncHandle;
   readonly arrays: FreshArrayAppend;
   readonly createNull: FuncHandle;
@@ -50,6 +52,7 @@ export function regExpExecResult(
   local: (name: string, type: ValType) => number,
 ): NeutralInstr[] {
   const [array, group, start] = [local("result", EXTERNREF), local("group", I32), local("start", I32)];
+  const [length, namedGroups] = [local("length", { kind: "f64" }), local("named-groups", EXTERNREF)];
   const slot = (offset: number): NeutralInstr[] => [
     get(captures),
     get(group),
@@ -62,8 +65,7 @@ export function regExpExecResult(
     get(d.subject),
     { op: "record.get", type: d.flatString, field: fieldIdx },
   ];
-  const define = (key: readonly NeutralInstr[], value: readonly NeutralInstr[]): NeutralInstr[] =>
-    createArrayDataProperty(d.defineArray, [get(array)], structuredClone(key), structuredClone(value));
+  const property = (name: string, value: readonly NeutralInstr[]): FirstProperty => ({ name, key: d.key(name), value });
   const capture: NeutralInstr[] = [
     ...slot(0),
     tee(start),
@@ -94,9 +96,22 @@ export function regExpExecResult(
       op: "if",
       blockType: { kind: "val", type: EXTERNREF },
       then: [
+        ...names.object(capture),
+        set(namedGroups),
         ...groups(),
         { op: "f64.convert_i32_u" },
-        { op: "call", funcIdx: d.createArray },
+        set(length),
+        ...d.newArray(length, [
+          property("index", [
+            get(captures),
+            int(0),
+            { op: "sequence.get", type: d.words },
+            { op: "f64.convert_i32_s" },
+            { op: "call", funcIdx: d.boxNumber },
+          ]),
+          property("input", d.input),
+          property("groups", [get(namedGroups)]),
+        ]),
         set(array),
         int(0),
         set(group),
@@ -105,22 +120,15 @@ export function regExpExecResult(
           bound: groups(),
           body: appendToFreshArray(d.arrays, [get(array)], structuredClone(capture)),
         }),
-        ...define(d.key("index"), [
-          get(captures),
-          int(0),
-          { op: "sequence.get", type: d.words },
-          { op: "f64.convert_i32_s" },
-          { op: "call", funcIdx: d.boxNumber },
-        ]),
-        ...define(d.key("input"), d.input),
-        ...define(d.key("groups"), names.object(capture)),
         ...(d.indices
           ? [
               ...regExpFlagSet(d.regexp, d.carrier, RE_FLAG_D),
               {
                 op: "if" as const,
                 blockType: { kind: "empty" as const },
-                then: define(
+                then: createArrayDataProperty(
+                  d.defineArray,
+                  [get(array)],
                   d.key("indices"),
                   regExpMatchIndices(d, { group, slot, groupCount: groups, names, local }),
                 ),

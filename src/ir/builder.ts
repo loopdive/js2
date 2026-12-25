@@ -28,6 +28,7 @@ import {
   IrGlobalRef,
   IrInstr,
   IrInstrGenYield,
+  IrInstrIf,
   IrInstrIfStmt,
   IrLabelId,
   IrObjectShape,
@@ -458,15 +459,9 @@ export class IrFunctionBuilder {
    * post-block `local.set` binds the if-instr's result to whichever
    * carrier ran.
    */
-  emitIfElse(args: {
-    cond: IrValueId;
-    then: readonly IrInstr[];
-    thenValue: IrValueId;
-    else: readonly IrInstr[];
-    elseValue: IrValueId;
-    resultType: IrType;
-    rare?: RareArm;
-  }): IrValueId {
+  emitIfElse(
+    args: Pick<IrInstrIf, "cond" | "then" | "thenValue" | "else" | "elseValue" | "rare"> & { resultType: IrType },
+  ): IrValueId {
     const [then, thenValue] = this.madeInArm(args.then, args.thenValue);
     const [orElse, elseValue] = this.madeInArm(args.else, args.elseValue);
     const result = this.freshValue(args.resultType);
