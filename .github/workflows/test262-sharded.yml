@@ -1840,17 +1840,22 @@ jobs:
               --standalone-editions ir-editions-raw/test262-editions.json --sha "${{ github.sha }}" \
             || echo "::warning::IR edition buckets failed; the IR view will show editions as unmeasured"
       - name: Build requested IR report including compiler failures
-        if: env.SCOPE == 'full'
-        # (#9509) After the step above: this run's own edition map says which failures count in an edition.
+        # An edition run builds it too, outside its artifact (#9625): rows the report refuses stop the PR that makes them,
+        # not the next full run after its hours of tests.
         env:
           INCLUDE_PROPOSALS: ${{ github.event_name != 'workflow_dispatch' && '1' || (inputs.include_proposals && '1' || '0') }}
         run: |
-          proposals=()
-          if [ "$INCLUDE_PROPOSALS" = 1 ]; then proposals+=(--include-proposals); fi
+          output=$RUNNER_TEMP
+          options=()
+          if [ "$SCOPE" = full ]; then
+            output=ir-measurement
+            # (#9509) After the step above: this run's own edition map says which failures count in an edition.
+            options+=(--file-editions ir-editions-raw/test262-file-editions.json)
+          fi
+          if [ "$INCLUDE_PROPOSALS" = 1 ]; then options+=(--include-proposals); fi
           node scripts/build-test262-report.mjs --input ir-measurement/results.jsonl \
-            --output ir-measurement/test262-standalone-ir-report.json --compiler-path ir \
-            --target "$TARGET" --baseline-sha "${{ github.sha }}" \
-            --file-editions ir-editions-raw/test262-file-editions.json "${proposals[@]}"
+            --output "$output/test262-standalone-ir-report.json" --compiler-path ir \
+            --target "$TARGET" --baseline-sha "${{ github.sha }}" "${options[@]}"
       - name: Record separate status and run history
         if: env.SCOPE == 'full'
         env:
