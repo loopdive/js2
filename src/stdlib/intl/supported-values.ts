@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8843 — Intl.supportedValuesOf. A value is supported if a constructor of Intl can use it.
-import { rangeError, sliceText } from "../shared/intrinsics.js";
-import { append, positionOf } from "./intrinsics.js";
+import { append, positionOf, rangeError, sliceText } from "../shared/intrinsics.js";
 import { CURRENCIES, TIME_ZONES } from "./supported-lists.js";
 
 /** AvailableNumberingSystems: the ones with a digit for a digit (ECMA-402, table 4). */

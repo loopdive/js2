@@ -4,7 +4,7 @@
  * #8843 — writes `src/stdlib/intl/locale-data.ts`, the CLDR data of the `Intl` library, from the pinned table of
  * `generate-intl-locale-data.mjs`. With `--check` it only compares.
  *
- * Every table is one text. Keys with the same value share a group: `,key,key,=value;` (`src/stdlib/intl/table.ts`).
+ * Every table is one text. Keys with the same value share a group: `,key,key,=value;` (`src/stdlib/shared/table.ts`).
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
