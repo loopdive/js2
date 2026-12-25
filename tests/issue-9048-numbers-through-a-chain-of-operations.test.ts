@@ -7,7 +7,7 @@ import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irBool } from "../src/ir/numeric/boolean-brand.js";
 import { deadCode } from "../src/ir/passes/dead-code.js";
 import { projectConversion } from "../src/ir/passes/project-conversion.js";
-import { splitNumberJoins } from "../src/ir/passes/split-number-joins.js";
+import { splitNumbers } from "../src/ir/passes/split-numbers.js";
 import { laneOptions } from "./helpers/backend-parity.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -95,7 +95,7 @@ describe("#9048 a join that is tested for a number", () => {
       },
     ],
   ])("%s", (_, write) => {
-    expect(boxesOf(deadCode(verified(splitNumberJoins(functionOf(write, F64)))))).toEqual([]);
+    expect(boxesOf(deadCode(verified(splitNumbers(functionOf(write, F64)))))).toEqual([]);
   });
 
   it("gets its box back where the test failed, in front of the use and at the end of the arm", () => {
@@ -111,7 +111,7 @@ describe("#9048 a join that is tested for a number", () => {
         },
       );
     });
-    expect(boxesOf(verified(splitNumberJoins(fn)))).toEqual(["then", "else then", "else then"]);
+    expect(boxesOf(verified(splitNumbers(fn)))).toEqual(["else then", "else then"]);
   });
 
   it.each<[string, (b: Program) => IrValueId]>([
@@ -172,7 +172,7 @@ describe("#9048 a join that is tested for a number", () => {
     ],
   ])("stays whole where %s", (_, write) => {
     const fn = functionOf(write);
-    expect(splitNumberJoins(fn)).toBe(fn);
+    expect(splitNumbers(fn)).toBe(fn);
   });
 
   it("is a number itself where every use unboxes it", () => {

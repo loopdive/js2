@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #6836 / #6651 V9 — pre-parse compatibility for two valid `for`-head shapes the
-// TypeScript parser (5.9) rejects or misparses.
+// #6836 / #6651 V9 — pre-parse compatibility for three valid `for`-head shapes
+// the TypeScript parser (5.9) rejects or misparses.
 //
 // L  Sloppy `let` as an IdentifierReference at the start of an ordinary `for`
 //    head. ES2015 §13.7.4 only forbids the lookahead `let [`, so `for (let; ;)`,
@@ -17,9 +17,13 @@
 //    (no `"use strict"` prologue on any enclosing function/script, not inside a
 //    class), with an unescaped `let`, when the next token cannot continue a
 //    LexicalDeclaration: `;` `,` `.` `?.` `(` `?` `instanceof`, an assignment
-//    operator or a binary punctuator. `for (let in …)`, `for (let of …)` and
-//    `let [` are never touched — their lookahead rules differ and the existing
-//    parser/early-error paths own them.
+//    operator or a binary punctuator. `for (let of …)` and `let [` are never
+//    touched — their lookahead rules differ and the existing parser/early-error
+//    paths own them.
+//
+// I  The same `let` as the target of a `for`-`in` head: `for (let in o)`
+//    (§14.7.5). TypeScript parses a declaration list without a declaration.
+//    Rewrite: `(let)`, which is the same assignment target.
 //
 // A  An `in` expression inside an array literal in a `for` head. Array elements
 //    are AssignmentExpression[+In] (§12.2.5), but TypeScript keeps the head's
@@ -30,15 +34,16 @@
 //    head-level NoIn boundary are unchanged (wrapping the whole element would
 //    turn it into an invalid destructuring target).
 //
-// Both rewrites are insertion-only and recorded as `SourceEdit`s so diagnostics
+// The rewrites are insertion-only and recorded as `SourceEdit`s so diagnostics
 // map back to the user's original line/column. The leaf parses only when a
 // cheap textual prefilter matches, and edits only where the parse shows the
 // specific TypeScript failure: a `let`-flagged declaration list as a `for`
-// initializer (L) or a TS1005 at an `in` token in the head (A). Every other
+// initializer (L, I) or a TS1005 at an `in` token in the head (A). Every other
 // program is returned byte-identical with the identity map.
 
 import { ts } from "../ts-api.js";
 import { PositionMap, type SourceEdit } from "../position-map.js";
+import { isStrictContext } from "../shared/is-strict-function.js";
 
 interface Token {
   readonly kind: ts.SyntaxKind;
@@ -52,8 +57,10 @@ interface Insertion {
 }
 
 export interface ForHeadCompatOptions {
-  /** The source is compiled as an ECMAScript Script (not a Module). Gates L. */
+  /** The source is compiled as an ECMAScript Script (not a Module). Gates L and I. */
   readonly scriptGoal: boolean;
+  /** Leave a head inside a function or class alone, whose `toString` would answer the insertion. */
+  readonly keepsFunctionTexts?: boolean;
 }
 
 const K = ts.SyntaxKind;
@@ -180,35 +187,17 @@ function headOpenParenEnd(source: string, node: ts.Node, sf: ts.SourceFile): num
   return scanner.getTokenEnd();
 }
 
-function hasUseStrictDirective(statements: readonly ts.Statement[], source: string, sf: ts.SourceFile): boolean {
-  for (const stmt of statements) {
-    if (!ts.isExpressionStatement(stmt) || !ts.isStringLiteral(stmt.expression)) return false;
-    const raw = source.slice(stmt.expression.getStart(sf), stmt.expression.end);
-    if (raw === '"use strict"' || raw === "'use strict'") return true;
-  }
-  return false;
-}
-
-/** True only when `node` is affirmatively in non-strict code of the Script. */
-function isSloppy(node: ts.Node, source: string, sf: ts.SourceFile): boolean {
-  for (let cur: ts.Node | undefined = node.parent; cur; cur = cur.parent) {
-    if (ts.isClassLike(cur)) return false;
-    if (ts.isSourceFile(cur)) return !hasUseStrictDirective(cur.statements, source, sf);
-    if (ts.isFunctionLike(cur)) {
-      const body = (cur as ts.FunctionLikeDeclaration).body;
-      if (body && ts.isBlock(body) && hasUseStrictDirective(body.statements, source, sf)) return false;
-    }
-  }
-  return false;
-}
-
-/** L: the insertion for a sloppy identifier `let` heading an ordinary `for`. */
-function letIdentifierInsertion(source: string, tokens: readonly Token[]): Insertion | undefined {
+/** L, I: the insertions for a sloppy identifier `let` heading a `for`. */
+function letIdentifierInsertions(source: string, tokens: readonly Token[]): Insertion[] {
   const [first, second] = tokens;
-  if (!first || !second || first.kind !== K.LetKeyword) return undefined;
-  if (source.slice(first.start, first.end) !== "let") return undefined; // escaped spellings are declined
-  if (!isLetIdentifierFollower(second.kind)) return undefined;
-  return { at: first.start, text: "0, " };
+  if (!first || !second || first.kind !== K.LetKeyword) return [];
+  if (source.slice(first.start, first.end) !== "let") return []; // escaped spellings are declined
+  if (second.kind === K.InKeyword)
+    return [
+      { at: first.start, text: "(" },
+      { at: first.end, text: ")" },
+    ];
+  return isLetIdentifierFollower(second.kind) ? [{ at: first.start, text: "0, " }] : [];
 }
 
 /** Index of the token that ends the head's LHS/initializer (top-level `;`, `in`, `of`). */
@@ -271,6 +260,7 @@ function arrayDefaultInInsertions(
   source: string,
   tokens: readonly Token[],
   inDiagnostics: ReadonlySet<number>,
+  keepsFunctionTexts: boolean,
 ): Insertion[] {
   const limit = headLhsEnd(source, tokens);
   const candidates: number[] = [];
@@ -292,15 +282,24 @@ function arrayDefaultInInsertions(
   for (const inIndex of candidates) {
     const rhs = identifierDefaultRhs(tokens, inIndex, limit);
     if (!rhs || seen.has(rhs.first)) continue;
+    // An array in the body of an arrow function belongs to that function's text.
+    if (keepsFunctionTexts && tokens.slice(0, rhs.first).some(({ kind }) => kind === K.EqualsGreaterThanToken))
+      continue;
     seen.add(rhs.first);
     out.push({ at: tokens[rhs.first]!.start, text: "(" }, { at: tokens[rhs.last]!.end, text: ")" });
   }
   return out;
 }
 
-function collectInsertions(source: string, sf: ts.SourceFile, maybeLet: boolean, inDiagnostics: ReadonlySet<number>) {
+function collectInsertions(
+  source: string,
+  sf: ts.SourceFile,
+  inDiagnostics: ReadonlySet<number>,
+  { scriptGoal, keepsFunctionTexts = false }: ForHeadCompatOptions,
+) {
   const insertions: Insertion[] = [];
   const visit = (node: ts.Node): void => {
+    if (keepsFunctionTexts && (ts.isFunctionLike(node) || ts.isClassLike(node))) return;
     const isFor = ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node);
     const awaitHead = ts.isForOfStatement(node) && node.awaitModifier !== undefined;
     const open = isFor && !awaitHead ? headOpenParenEnd(source, node, sf) : undefined;
@@ -308,11 +307,10 @@ function collectInsertions(source: string, sf: ts.SourceFile, maybeLet: boolean,
     if (tokens && isFor) {
       const init = node.initializer;
       const misparsedLet =
-        maybeLet && init !== undefined && ts.isVariableDeclarationList(init) && (init.flags & ts.NodeFlags.Let) !== 0;
-      const letInsertion =
-        misparsedLet && isSloppy(node, source, sf) ? letIdentifierInsertion(source, tokens) : undefined;
-      if (letInsertion) insertions.push(letInsertion);
-      if (inDiagnostics.size > 0) insertions.push(...arrayDefaultInInsertions(source, tokens, inDiagnostics));
+        scriptGoal && init !== undefined && ts.isVariableDeclarationList(init) && (init.flags & ts.NodeFlags.Let) !== 0;
+      if (misparsedLet && !isStrictContext(node, false)) insertions.push(...letIdentifierInsertions(source, tokens));
+      if (inDiagnostics.size > 0)
+        insertions.push(...arrayDefaultInInsertions(source, tokens, inDiagnostics, keepsFunctionTexts));
     }
     ts.forEachChild(node, visit);
   };
@@ -320,13 +318,14 @@ function collectInsertions(source: string, sf: ts.SourceFile, maybeLet: boolean,
   return insertions;
 }
 
-const TRIVIA = String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*\n)*`;
+/** A pattern of the space and comments between two tokens. */
+export const TRIVIA = String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*\n)*`;
 const FOR_PAREN_LET = new RegExp(String.raw`\bfor${TRIVIA}\(${TRIVIA}let\b`);
 const FOR_PAREN = new RegExp(String.raw`\bfor${TRIVIA}\(`);
 
 /**
- * Apply the L/A for-head compatibility insertions. Returns the input unchanged
- * (identity map) unless the original parse shows one of the two TypeScript
+ * Apply the L/I/A for-head compatibility insertions. Returns the input unchanged
+ * (identity map) unless the original parse shows one of the TypeScript
  * failures at a site the recognizer proves.
  */
 export function normalizeForHeadParserCompat(
@@ -352,7 +351,7 @@ export function normalizeForHeadParserCompat(
   // One insertion text per offset; a `)` closing an earlier RHS precedes a `(`.
   const byOffset = new Map<number, string>();
   const unique = new Map<string, Insertion>();
-  for (const ins of collectInsertions(source, sf, maybeLet, inDiagnostics)) unique.set(`${ins.at}:${ins.text}`, ins);
+  for (const ins of collectInsertions(source, sf, inDiagnostics, options)) unique.set(`${ins.at}:${ins.text}`, ins);
   for (const ins of [...unique.values()].sort((a, b) => (a.text === ")" ? 0 : 1) - (b.text === ")" ? 0 : 1))) {
     byOffset.set(ins.at, (byOffset.get(ins.at) ?? "") + ins.text);
   }
