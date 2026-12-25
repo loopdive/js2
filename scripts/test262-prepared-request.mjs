@@ -148,11 +148,17 @@ export function validatePreparedJobResponse(message, request, source, jobId, wor
     fail("job/profile/source/binary report mismatch");
 }
 
-/** The size of a module without sections: what a program without statements, which has no units, compiles to. */
+/** The size of a module without sections. */
 const EMPTY_MODULE_BYTES = 8;
-/** (#9215) Whether an executed program has units and a module with sections, or neither. */
-const unitsMatchBinary = (emittedUnits, binaryBytes) =>
-  emittedUnits > 0 ? binaryBytes > EMPTY_MODULE_BYTES : binaryBytes === EMPTY_MODULE_BYTES;
+const COMMENTS_AND_SPACE = /^#!.*|\/\*[^]*?\*\/|\/\/.*|\s+/g;
+/**
+ * (#9215) Whether an executed program has units and a module with sections, or neither. Only a source without a statement
+ * may have neither: the compiler drops an import that does not resolve without an error, and its module is empty too.
+ */
+const unitsMatchBinary = (emittedUnits, binaryBytes, source) =>
+  emittedUnits > 0
+    ? binaryBytes > EMPTY_MODULE_BYTES
+    : binaryBytes === EMPTY_MODULE_BYTES && source.replace(COMMENTS_AND_SPACE, "") === "";
 
 /** Same fixed constructor product only. Serialized DATA reports, never a portable capability. */
 export function observePreparedExecutionJobResult(compiler, result, execution, request, source, jobId, workerPid) {
@@ -176,7 +182,7 @@ export function observePreparedExecutionJobResult(compiler, result, execution, r
     !Array.isArray(emitted) ||
     emitted.length !== physical.length ||
     [original, abi].some((rows) => rows.length > 0 !== emitted.length > 0) ||
-    !unitsMatchBinary(emitted.length, observed.binaryBytes) ||
+    !unitsMatchBinary(emitted.length, observed.binaryBytes, source) ||
     observed.success !== true ||
     !Array.isArray(observed.errors) ||
     compileResultHasErrors(observed)
@@ -220,7 +226,7 @@ export function validatePreparedExecutionJobResponse(message, request, source, j
     !Number.isSafeInteger(r.binaryBytes) ||
     !Number.isSafeInteger(r.emittedUnits) ||
     r.emittedUnits < 0 ||
-    !unitsMatchBinary(r.emittedUnits, r.binaryBytes)
+    !unitsMatchBinary(r.emittedUnits, r.binaryBytes, source)
   )
     fail("active execution job/profile/source reporting mismatch");
 }

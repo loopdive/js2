@@ -381,11 +381,6 @@ export const REGEXP_ACCESSORS = ["flags", ...RE_FLAGS.map(([getter]) => getter),
 export type RegExpAccessor = (typeof REGEXP_ACCESSORS)[number];
 export const regexpGetterId = (name: RegExpAccessor) => `%get RegExp.prototype.${name}%`;
 export const REGEXP_GETTER_IDS: readonly string[] = REGEXP_ACCESSORS.map(regexpGetterId);
-/**
- * (#8150) %RegExp%'s legacy static accessors (legacy RegExp features proposal, which V8 ships): the parts of the last
- * match, each getter-only but `input` and `$_`. The realm does not model them: each function is unavailable, so a
- * read of one aborts instead of missing.
- */
 export const REGEXP_PROTOTYPE_SOURCE = "(?:)";
 /**
  * (#7715) The realm contracts that run RegExpBuiltinExec: `test`'s match, `exec`'s Array, (#7700)

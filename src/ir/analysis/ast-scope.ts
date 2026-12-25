@@ -848,9 +848,9 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
  * (#8269) How an occurrence of a function's own `arguments` writes the binding rather than the object: `"rebind"` for a
  * `var` statement's declarator (the binding the entry made, §10.2.11 step 27; only an initializer writes it), an
  * unparenthesized `=` target or (#9215) an assignment pattern's target, the forms the lowering stores; `"other"` for
- * any other write: a compound or update target, a parenthesized target, a loop head. `undefined` when the binding keeps its value: a use of the
- * object, or the operand of `delete`, which DeleteBinding of a declarative binding answers `false` for (strict code
- * rejects the form early).
+ * any other write: a compound or update target, a parenthesized target, a loop head. `undefined` when the binding keeps
+ * its value: a use of the object, or the operand of `delete`, which DeleteBinding of a declarative binding answers
+ * `false` for (strict code rejects the form early).
  */
 function argumentsBindingWrite(node: ts.Identifier): "rebind" | "other" | undefined {
   const { parent } = node;

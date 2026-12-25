@@ -93,7 +93,7 @@ var out = [a(), b(), c(7, 8), d(7), e(7), f(7), g(1).next().value].join("|");`,
 
 describe("#9215 — the execution report of a program", () => {
   const request = { backend: "wasmgc", target: "standalone" };
-  const report = (rows: number, binaryBytes: number, emitted = rows) => {
+  const report = (rows: number, binaryBytes: number, emitted = rows, source = "#!\n") => {
     const units = (count: number) => Array.from({ length: count }, (_, index) => `unit-${index}`);
     const observed = {
       actualRuntimeContext: "GENUINE_FIXED_CONSTRUCTION_AND_INSTANCE",
@@ -114,13 +114,25 @@ describe("#9215 — the execution report of a program", () => {
       binaryBytes,
     };
     const compiler = { preparedRuntimeExecutionJobObservation: () => observed };
-    return observePreparedExecutionJobResult(compiler, {}, {}, request, "#!\n", 1, 1).emittedUnits;
+    return observePreparedExecutionJobResult(compiler, {}, {}, request, source, 1, 1).emittedUnits;
   };
 
   it("a program without statements has no units and an empty module", () => {
     expect(report(0, 8)).toBe(0);
     expect(report(2, 100)).toBe(2);
   });
+
+  it("comments and space are no statement", () => {
+    expect(report(0, 8, 0, "#! x\n/* a\n// */ // import './a.js';\n")).toBe(0);
+  });
+
+  // The compiler drops an import that does not resolve, without an error.
+  it.each(["import './missing.js';", "export * from './missing.js'; // c", "var x;", "'//';"])(
+    "a source with a statement needs units: %s",
+    (source) => {
+      expect(() => report(0, 8, 0, source)).toThrow(/units/);
+    },
+  );
 
   it("a program that lost its units or its module has no report", () => {
     expect(() => report(0, 100)).toThrow(/units/);

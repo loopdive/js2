@@ -48,16 +48,17 @@ let eval; ({ eval = 3 } = {});              // refused: assignment to undeclared
   scope analysis, so that no import cycle forms. The module binding resolver leaves out the property that a shorthand declares; its own shorthand branch
   goes.
 - **A program without statements** has no units and compiles to the empty module. The report check
-  (`scripts/test262-prepared-request.mjs`) accepts exactly this pair: no units and 8 bytes, or units and more.
-- Quality criterion: one concern per module, no second list of names or ids, no byte changed in a program without these
-  forms.
+  (`scripts/test262-prepared-request.mjs`) accepts no units and 8 bytes only for a source of comments and space, else units and more. Without that condition a
+  module whose import does not resolve would pass: the compiler drops such an import without an error.
+- Quality criterion: one concern per module, no second list of names or ids.
 
 ## Result
 
 - Gap: 12 of 22 pass, 10 by this issue (five legacy statics, two hashbang, two `for await`, one `delete`), 2 by #9101.
 - Guard: 150 of 150 pass. 131 files on patterns with `arguments` and `delete`: 129 pass; the other two
   (`delete/S11.4.1_A3.3_T5.js`, `delete/super-property-null-base.js`) use none of the changed forms.
-- `scripts/prepared-byte-identity.mts`: 805 programs, all identical to the base.
+- `scripts/prepared-byte-identity.mts`: 805 programs, all identical to the base. A program with accessors of its own and
+  a RegExp grows by about 40 bytes, for the statics' calls of the dispatcher.
 
 Left:
 

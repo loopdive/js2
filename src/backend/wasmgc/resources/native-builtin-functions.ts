@@ -101,6 +101,7 @@ import {
   listsEveryOwnKey,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { lacksOwnKey } from "../../../runtime/contracts/realm-own-misses.js";
+import { REGEXP_LEGACY_STATIC_IDS } from "../../../runtime/contracts/realm-regexp-legacy.js";
 import { PROGRAM_ACCESSOR_HALVES } from "../../../runtime/contracts/program-accessors.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant, wrapperThisValue } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
@@ -968,20 +969,25 @@ export function fillNativeBuiltinFunctionResources(
   );
   const kinds = converting(wrappers.kinds);
   const { accessorCalls } = owner.dependencies;
+  // (#9215) The realm holds the legacy statics of every RegExp; only a program that derives a class can call one.
+  const programHalf = (id: string) => {
+    const half = PROGRAM_ACCESSOR_HALVES[id];
+    if (half === undefined || (!accessorCalls && REGEXP_LEGACY_STATIC_IDS.includes(id))) return undefined;
+    return {
+      half,
+      method: (accessorCalls ?? fail("an accessor function the program runs without its dispatchers"))[half].handle,
+    };
+  };
   pack.entries.forEach((entry, index) => {
     tx.fillGlobal(entry.singleton, [{ op: "object.null", type: entry.type.typeIndex }]);
-    const half = PROGRAM_ACCESSOR_HALVES[entry.id];
+    const accessor = programHalf(entry.id);
     const wrapper = kinds.find((row) => entry.id === realmMethodId(row.kind + ".prototype", "valueOf"));
     tx.fillFunction(
       entry.algorithm,
       wrapper
         ? { locals: [], body: wrapperThisValue(wrappers, wrapper, builtinFailure(d)) }
-        : half && accessorCalls
-          ? buildProgramAccessorDefinition(d, {
-              half,
-              method: accessorCalls[half].handle,
-              singleton: d.entries[index]!.singleton,
-            })
+        : accessor
+          ? buildProgramAccessorDefinition(d, { ...accessor, singleton: d.entries[index]!.singleton })
           : buildBuiltinFunctionAlgorithmDefinition(d, d.entries[index]!),
     );
     tx.fillFunction(entry.lifted, buildBuiltinFunctionLiftedDefinition(d, d.entries[index]!, index));
