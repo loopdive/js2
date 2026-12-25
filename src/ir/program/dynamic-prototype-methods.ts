@@ -153,7 +153,6 @@ import {
   holdsFamily,
   mayReplaceSymbolMethod,
   holdsIteratorPrototype,
-  reachesIteratorConstructor,
   reachesIteratorPrototype,
   namesUnheldSymbol,
   readsSymbolKey,
@@ -567,8 +566,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     // (#8142) The wrapper constructors called through a value (`[].map(String)`).
     ...heldConstructorRungs(program),
     ...abstractConstructorRungs(program),
-    // (#9249) A key names a setter only through a value of `Iterator` or an heir of its prototype.
-    ...(reachesIteratorConstructor(program)
+    // (#9249) A setter stores into any object, and a program that asks an iterator for its `constructor` hardly writes one:
+    // only a program that names `Iterator` holds them (19 KB instead of 47), elsewhere such a write aborts.
+    ...(holdsFamily(program, "iterator")
       ? ITERATOR_PROTOTYPE_ACCESSORS.filter(([name]) => name === "constructor" || holdsFamily(program, "symbol")).map(
           ([name]) => identityRung(iteratorAccessorId("set", name), iteratorSetter(name), {}),
         )
