@@ -1,5 +1,5 @@
-// The `priority` label (#9498): while an open PR carries it, the auto-enqueue leaves other PRs that change the same
-// files out of the merge queue, so they cannot land first and put the labelled PR into conflict.
+// The `priority` label (#9498): while an open PR carries it, the auto-enqueue leaves PRs that conflict with it out
+// of the merge queue, so they cannot land first.
 
 import { findPathOverlaps } from "./open-pr-files.mjs";
 
@@ -25,25 +25,51 @@ export function changedPaths(run, repo, number) {
 }
 
 /**
+ * Whether two PRs conflict: merges their heads as GitHub would. The merge base comes from the API, so the shallow
+ * checkout of the sweep is enough, and git reads only the files it has to merge.
+ */
+export function conflictChecker({ gh, git, repo }) {
+  return (one, other) => {
+    const base = gh([
+      "api",
+      `repos/${repo}/compare/${one}...${other}?per_page=1`,
+      "--jq",
+      ".merge_base_commit.sha",
+    ]).trim();
+    git(["fetch", "--quiet", "--no-tags", "--depth=1", "--filter=blob:none", "origin", base, one, other]);
+    try {
+      git(["merge-tree", "--write-tree", "--name-only", `--merge-base=${base}`, one, other]);
+      return false;
+    } catch (error) {
+      if (error.status === 1) return true; // git's answer for a conflict; any other failure is none
+      throw error;
+    }
+  };
+}
+
+/**
  * Asks for one PR at a time whether it has to wait: answers the reason, or null. A labelled PR counts while it is open,
  * also as a draft or on hold, because that is when others overtake it. Labelled PRs do not wait for each other.
- * File lists are read only when needed, and an unreadable one makes the PR wait for the next sweep.
+ * Only a real conflict holds a PR back (#9579): `conflicts` gets the two heads, and is asked when the PRs share a file.
+ * Everything is read only when needed, and what cannot be read makes the PR wait for the next sweep.
  */
-export function priorityGate(prs, pathsOf) {
+export function priorityGate(prs, { pathsOf, conflicts }) {
   let ahead;
+  const labelled = () =>
+    prs
+      .filter(hasPriority)
+      .map((p) => ({ number: p.number, branch: p.headRefName, files: pathsOf(p.number), head: p.headRefOid }));
   return (pr) => {
     if (hasPriority(pr)) return null;
     try {
-      ahead ??= prs
-        .filter(hasPriority)
-        .map((p) => ({ number: p.number, branch: p.headRefName, files: pathsOf(p.number) }));
+      ahead ??= labelled();
       if (ahead.length === 0) return null;
-      const [first] = findPathOverlaps(pathsOf(pr.number), ahead);
+      const first = findPathOverlaps(pathsOf(pr.number), ahead).find((p) => conflicts(pr.headRefOid, p.head));
       return first
-        ? `waits-for-priority:#${first.number} (${first.paths.length} shared files, such as ${first.paths[0]})`
+        ? `waits-for-priority:#${first.number} (they conflict; shared: ${first.paths.slice(0, 3).join(", ")})`
         : null;
     } catch (error) {
-      return `priority-files-unreadable: ${String(error?.stderr || error?.message || error).split("\n")[0]}`;
+      return `priority-unreadable: ${String(error?.stderr || error?.message || error).split("\n")[0]}`;
     }
   };
 }

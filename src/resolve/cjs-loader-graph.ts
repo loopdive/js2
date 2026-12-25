@@ -21,6 +21,7 @@ import {
 } from "../cjs-module-loader.js";
 import { rewriteCjsRequire } from "../cjs-rewrite.js";
 import { wrapperNames } from "../cjs-wrapper-names.js";
+import { isPythonFile } from "../compiler/python-modules.js";
 import { getDefaultEnvironment } from "../env.js";
 import { shippedModule } from "../node-library/shipped-modules.js";
 import type { ModuleResolver } from "../resolve.js";
@@ -36,6 +37,14 @@ const SELF = "cjs:self";
 const CYCLE = "cjs:cycle";
 
 const isJson = (filePath: string): boolean => filePath.endsWith(".json");
+
+function readText(filePath: string): string | undefined {
+  try {
+    return getDefaultEnvironment().fs!.readFileSync(filePath, "utf-8");
+  } catch {
+    return undefined;
+  }
+}
 
 interface LoadedFile extends LoadedModule {
   /** Whether imports of an ES module stand for `require` calls, which resolve without the `import` condition. */
@@ -70,7 +79,7 @@ class CjsLoaderGraph {
   /** Adds the graph of `entry`; the module that evaluates it, undefined for a file that cannot be read. */
   build(entry: string): string | undefined {
     const module = this.importTarget(entry);
-    if (module === undefined) return undefined;
+    if (module === undefined || isPythonFile(entry)) return module;
     const inOrder = modulesLoadedInOrder(entry, this.visited);
     const entryIsEsModule = !this.visited.get(entry)!.isCommonJs;
     for (const [filePath, { source, isCommonJs, imports, linked }] of this.visited) {
@@ -86,9 +95,17 @@ class CjsLoaderGraph {
 
   /** The module that `import … from` the file reaches. */
   private importTarget(filePath: string): string | undefined {
+    if (isPythonFile(filePath)) return this.addPython(filePath);
     const file = this.visit(filePath);
     if (!file?.isCommonJs) return file && filePath;
     return this.addModule(`${filePath}.__import.js`, filePath, () => commonJsFacade(SELF, this.exportNames(filePath)));
+  }
+
+  /** (#9504) A Python file, which loads nothing of the graph. */
+  private addPython(filePath: string): string | undefined {
+    const text = readText(filePath);
+    if (text !== undefined) this.files.set(filePath, text);
+    return text === undefined ? undefined : filePath;
   }
 
   /** The module whose loader `require` of the file calls. */
@@ -142,7 +159,7 @@ class CjsLoaderGraph {
       const module = target === null ? undefined : this.importTarget(target);
       if (module === undefined) continue;
       imports.set(specifier!, module);
-      loads.push({ target: target!, leading: true });
+      if (this.visited.has(target!)) loads.push({ target: target!, leading: true });
     }
   }
 
@@ -191,12 +208,8 @@ class CjsLoaderGraph {
   }
 
   private read(filePath: string): ts.SourceFile | undefined {
-    let text: string;
-    try {
-      text = getDefaultEnvironment().fs!.readFileSync(filePath, "utf-8");
-    } catch {
-      return undefined;
-    }
+    const text = readText(filePath);
+    if (text === undefined || isPythonFile(filePath)) return undefined;
     return parseModule(filePath, isJson(filePath) ? jsonLoader(text) : this.resolver.foldEnvironment(text));
   }
 

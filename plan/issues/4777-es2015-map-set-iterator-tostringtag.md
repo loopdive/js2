@@ -1,10 +1,11 @@
 ---
 id: 4777
 title: "ES2015 standalone Map/Set iterator prototype Symbol.toStringTag"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-27
-updated: 2026-08-27
+updated: 2026-12-25
 assignee: codex/es6-next-bounded-fix-2
 priority: high
 horizon: s
@@ -181,3 +182,7 @@ the exact host cohort is **2/2**, exact standalone is **2/2**, and the two
 identity/descriptor controls pass. The next delivery step is to push this
 current-main checkpoint, retain `hold` until refreshed PR checks are green, and
 re-enter the merge queue for a new full-matrix sample.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `5e7b2f12d2` (2026-08-27); 3 of the 3 test262 files it names pass in the standalone baseline of 2026-12-25.

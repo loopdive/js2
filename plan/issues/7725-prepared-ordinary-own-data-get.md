@@ -1,10 +1,11 @@
 ---
 id: 7725
 title: "Read a verified own data entry directly in the standalone realm"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-03
-updated: 2026-12-04
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -84,3 +85,7 @@ the inherited getter. Both versions returned the same result as Node and
 preserved the exception object. Replacing the fixed `Object.keys` and
 reading an unmodelled RegExp prototype property both reached the
 existing refusal in raw and O4.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7822 (`c928313f3d`, 2026-12-04).

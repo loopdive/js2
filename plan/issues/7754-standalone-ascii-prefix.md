@@ -1,9 +1,10 @@
 ---
 id: 7754
 title: "Fuse a checked ASCII prefix in Prepared standalone tokenizer loops"
-status: in-review
+status: done
+completed: 2026-12-25
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -81,3 +82,7 @@ Both the upstream control and this branch refuse the full pinned Acorn module
 at the same existing Prepared boundary. `TokenType` has no exact typed
 module storage (`not-direct` at line 2). The root regression test remains
 independent of that unfinished module admission.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7787 (`ce1be7022e`, 2026-12-07).

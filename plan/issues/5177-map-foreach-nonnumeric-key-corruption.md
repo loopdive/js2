@@ -1,10 +1,11 @@
 ---
 id: 5177
 title: "Map.prototype.forEach silently corrupts non-numeric keys to NaN when the entries literal infers Map<number, number>"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-29
-updated: 2026-08-29
+updated: 2026-12-25
 priority: medium
 horizon: l
 feasibility: hard
@@ -55,3 +56,7 @@ issue file's updated record.
   validated on shapes that STORE the callback parameters, not only pass-through
   shapes; byte-identity for programs without `Map`/`Set` `forEach`.
 - Pinned tests red on base; equivalence shards clean by name.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/5177.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

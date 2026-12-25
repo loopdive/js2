@@ -1,0 +1,93 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** What a program does with instances and None: make them, read and write their fields, call their methods. */
+import type { IrValueId } from "../../ir/core/nodes.js";
+import { irBool } from "../../ir/numeric/boolean-brand.js";
+import type { PythonBody, PythonValue } from "./body.js";
+import { type InstanceType, isInstance } from "./classes.js";
+import { refuse } from "./diagnostics.js";
+import type { PythonFunction } from "./module.js";
+import type { Node } from "./syntax.js";
+import { ownStorage, type ValueType } from "./types.js";
+
+export type InstanceValue = PythonValue & { readonly type: InstanceType };
+export const isInstanceValue = (value: PythonValue): value is InstanceValue => isInstance(value.type);
+
+export const none = ({ builder }: PythonBody, type: InstanceType): InstanceValue => ({
+  type,
+  id: builder.emitConst({ kind: "null", ty: type.irType }, type.irType),
+});
+
+/** Whether `value` is surely no None, by the type of what carries it. */
+export const isPresent = ({ builder }: PythonBody, { id }: InstanceValue): boolean =>
+  builder.typeOf(id).kind === "class";
+
+/** `value`, which is no None. */
+export const present = (body: PythonBody, value: InstanceValue): InstanceValue =>
+  isPresent(body, value) ? value : { ...value, id: body.builder.emitFrameHeld(value.id, value.type.present) };
+
+/** `value` after a check; `failure` raises what Python says about the attribute `name` of None. */
+function checked(body: PythonBody, value: InstanceValue, failure: string, name: string): InstanceValue {
+  if (!isPresent(body, value)) body.failIf(body.builder.emitRefIsNull(value.id), failure, name);
+  return present(body, value);
+}
+
+/** The type of the field, or a refusal: for a value of another type, or for a field that `__init__` does not assign. */
+function fieldOf(
+  object: PythonValue,
+  name: string,
+  at: Node,
+): { readonly instance: InstanceValue; readonly type: ValueType } {
+  if (!isInstanceValue(object)) return refuse(`the attribute '${name}' of ${object.type} is not supported`, at);
+  const type =
+    object.type.field(name) ??
+    refuse(
+      `${object.type} has no field '${name}', or its type is not known yet: declare '${name}: type' in the class`,
+      at,
+    );
+  return { instance: object, type };
+}
+
+export function readField(body: PythonBody, object: PythonValue, name: string, at: Node): PythonValue {
+  const { instance, type } = fieldOf(object, name, at);
+  const { id } = checked(body, instance, "_no_attribute", name);
+  return body.fromStorage(type, body.builder.emitClassGet(id, name, ownStorage(type)));
+}
+
+export function writeField(body: PythonBody, object: PythonValue, name: string, value: PythonValue, at: Node): void {
+  const { instance, type } = fieldOf(object, name, at);
+  if (type !== value.type) refuse(`'${name}' is of type ${type} and cannot hold a value of type ${value.type}`, at);
+  const { id } = checked(body, instance, "_no_attribute_to_set", name);
+  body.builder.emitClassSet(id, name, body.intoStorage(value, ownStorage(type)));
+}
+
+/** The method `name` of an instance, bound to it: Python looks it up before it evaluates the arguments. */
+export function methodOf(
+  body: PythonBody,
+  object: InstanceValue,
+  name: string,
+  at: Node,
+): { readonly instance: InstanceValue; readonly method: PythonFunction } {
+  // None has these too.
+  if (name.startsWith("__")) refuse(`a direct call of ${name} is not supported`, at);
+  const method = object.type.method(name) ?? refuse(`${object.type} has no method '${name}'`, at);
+  return { instance: checked(body, object, "_no_attribute", name), method };
+}
+
+/** `type(…)`; `args` are those of `__init__` without the instance. */
+export function construct(body: PythonBody, type: InstanceType, args: readonly PythonValue[], at: Node): PythonValue {
+  body.useOfCallee({ module: type.module, name: type.definition.name }, at);
+  const initializer = type.method("__init__");
+  if (initializer) body.useOfCallee(initializer, at);
+  const ids = args.map(({ id }) => id);
+  const made = body.builder.emitCall(type.module.constructorRef(type), ids, type.irType);
+  return present(body, { type, id: made });
+}
+
+/** Whether two values of one class are the same instance, or both None. */
+export const isSame = ({ builder }: PythonBody, left: InstanceValue, right: InstanceValue): IrValueId =>
+  builder.emitBinary("ref.eq", left.id, right.id, irBool());
+
+export const isNotNone = (body: PythonBody, value: InstanceValue): IrValueId =>
+  isPresent(body, value)
+    ? body.builder.emitConst({ kind: "bool", value: true }, irBool())
+    : body.builder.emitUnary("i32.eqz", body.builder.emitRefIsNull(value.id), irBool());
