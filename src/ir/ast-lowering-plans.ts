@@ -1043,6 +1043,10 @@ export interface IrFromAstResolver
    * (`source-dynamic-contracts.ts`). A lane without it keeps the annotated-closure rule.
    */
   dynamicClosureSignature?(expression: ts.FunctionLikeDeclaration): IrClosureSignature | undefined;
+  /** (#9173) What every function that `call` can reach gets and gives, where the compiler knows them all. */
+  knownCallSignature?(call: ts.CallExpression): IrClosureSignature | undefined;
+  /** (#9173) Every call of the function is such a call, so no other one has to find it. */
+  isOnlyCalledDirectly?(expression: ts.Node): boolean;
   /** (#7354 Fa) The script `var` holds its function-expression initializer from its declaration on. */
   staticFunctionValue?(declaration: ts.VariableDeclaration): boolean;
   createsFunctionObjects?(): boolean; // (#7354 F1b) closures are function values with properties

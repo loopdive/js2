@@ -418,6 +418,12 @@ export function functionObjectDynamicValue(
   );
 }
 
+/** (#9173) The callee of a call that reaches only functions of `signature`, each of which was made with it. */
+export function knownCallee(value: IrValueId, signature: IrClosureSignature, builder: IrFunctionBuilder): IrValueId {
+  const { kind } = builder.typeOf(value);
+  return kind === "closure" || kind === "callable" ? value : builder.emitCallableOf(value, signature);
+}
+
 /**
  * The operand of a built-in call from-ast intercepts, on the dynamic carrier. The Prepared path converts any other one as
  * a call's argument; the ordinary pipeline withdraws the function, as legacy has the typed form.

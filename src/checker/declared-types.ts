@@ -9,6 +9,7 @@ import { ts } from "../ts-api.js";
 
 const { createArrayTypeNode, createKeywordTypeNode, createTypeReferenceNode } = ts.factory;
 const NODES: Readonly<Record<Extract<ProvenType, string>, () => ts.TypeNode>> = {
+  any: () => createKeywordTypeNode(ts.SyntaxKind.AnyKeyword),
   number: () => createKeywordTypeNode(ts.SyntaxKind.NumberKeyword),
   string: () => createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
   "number[]": () => createArrayTypeNode(NODES.number()),

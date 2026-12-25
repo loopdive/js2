@@ -37,6 +37,7 @@ import { type DynamicImports, importingParts, NO_DYNAMIC_IMPORTS } from "../modu
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { countedArguments } from "../functions/counted-arguments.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
+import { type KnownClosure, knownClosureOf } from "../../shared/known-closures.js";
 import { isPassedAsProven, isReturnedAsProven } from "../../shared/passed-as-proven.js";
 import { ts } from "../../ts-api.js";
 import { type IrClosureSignature, irVal, irVec, type IrType } from "../core/types.js";
@@ -304,7 +305,9 @@ function sourceDynamicResult(
   const annotation = syntacticAnnotation(declaration);
   const dynamic = annotation
     ? annotatedAny(checker, annotation) && result === checker.getAnyType()
-    : uncheckedResult(checker, declaration.body!, result, carries);
+    : // (#9173) A generator's call answers its object, whatever its body returns.
+      (declaration.asteriskToken !== undefined && irFunctionBodyReturnsValue(declaration.body!)) ||
+      uncheckedResult(checker, declaration.body!, result, carries);
   return dynamic ? { kind: "dynamic" } : undefined;
 }
 
@@ -342,12 +345,26 @@ const closureContracts = (
   costs: { readonly closuresBindReceivers: boolean; readonly closuresReadArgumentsEntry: boolean },
 ): Pick<
   ProgramDynamicContracts["resolver"],
-  "closuresBindReceivers" | "closuresReadArgumentsEntry" | "dynamicClosureSignature"
+  | "closuresBindReceivers"
+  | "closuresReadArgumentsEntry"
+  | "dynamicClosureSignature"
+  | "isOnlyCalledDirectly"
+  | "knownCallSignature"
 > => ({
   closuresBindReceivers: () => costs.closuresBindReceivers,
   closuresReadArgumentsEntry: () => costs.closuresReadArgumentsEntry,
+  isOnlyCalledDirectly: (fn) => knownClosureOf(fn) !== undefined,
+  knownCallSignature: (call) => {
+    const known = knownClosureOf(call);
+    return known && knownClosureSignature(known);
+  },
   dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
 });
+
+const knownClosureSignature = ({ parameters, result }: KnownClosure): IrClosureSignature => {
+  const typeOf = (type: KnownClosure["result"]): IrType => (type === "number" ? irVal({ kind: "f64" }) : DYNAMIC);
+  return { params: parameters.map(typeOf), returnType: typeOf(result) };
+};
 
 /** Whether `expression` has the all-dynamic signature ({@link sourceDynamicClosureSignature}), which it may refuse. */
 function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclaration): boolean {
@@ -384,6 +401,8 @@ function sourceDynamicClosureSignature(
   policy: LanePolicy,
   expression: ts.FunctionLikeDeclaration,
 ): IrClosureSignature | undefined {
+  const known = knownClosureOf(expression);
+  if (known) return knownClosureSignature(known);
   if (!allDynamicClosure(policy, expression)) return undefined;
   const defaultParamStart = expression.parameters.findIndex(endsExpectedArguments);
   return {
@@ -512,6 +531,9 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly unboundGlobalName?: (node: ts.Identifier) => UnboundGlobalName | undefined;
     /** (#7354 Fa) The all-dynamic signature of an unannotated function expression, if the lane admits one. */
     readonly dynamicClosureSignature?: (expression: ts.FunctionLikeDeclaration) => Signature | undefined;
+    /** (#9173) What `src/shared/known-closures.ts` holds of a call and of a function literal. */
+    readonly isOnlyCalledDirectly?: (expression: ts.Node) => boolean;
+    readonly knownCallSignature?: (call: ts.CallExpression) => IrClosureSignature | undefined;
     /** (#7354 Fa) {@link staticFunctionValue}. */
     readonly staticFunctionValue?: (declaration: ts.VariableDeclaration) => boolean;
     /** (#7354 F1b) Closures are function objects (`function-object-lowering.ts`). */

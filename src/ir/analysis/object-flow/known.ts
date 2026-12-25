@@ -78,6 +78,9 @@ const PRIMITIVES: ReadonlySet<Type> = new Set([
 export const isNullish = (type: Type): boolean => type === "undefined" || type === "null";
 export const isPrimitive = (type: Type): type is string => PRIMITIVES.has(type);
 export const isNumber = (type: Type): boolean => type === "number" || type === "int32";
+/** Every value it can be has such a type, and it can be one. */
+export const onlyHolds = ({ types, open }: Known, isSuch: (type: Type) => boolean): boolean =>
+  !open && types.size > 0 && [...types].every(isSuch);
 export const canBeFalsy = (type: Type): boolean => PRIMITIVES.has(type) && type !== "symbol";
 
 export const open = (reason: string, at: ts.Node, from: number = From.reached): Known => ({
