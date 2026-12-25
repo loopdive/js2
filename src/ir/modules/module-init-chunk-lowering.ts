@@ -21,9 +21,11 @@ import { throwRealmError } from "../functions/function-object-lowering.js";
 import { IrFunctionBuilder } from "../builder.js";
 import {
   emitFunctionDeclarationValues,
+  functionName,
   type FunctionDeclarationValue,
   type FunctionValueHost,
 } from "../functions/function-declaration-values.js";
+import { setEvalGlobalVar } from "../eval/literal-dynamic-code-lowering.js";
 import { emitRealmBuiltinCaller } from "../realm/realm-builtin-caller.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { REALM_DRAIN_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
@@ -70,6 +72,8 @@ export interface ModuleInitResolver {
    * `export default <expression>`, (#7840) a class declaration's.
    */
   declarationHome?(statement: ts.ExportAssignment | ts.ClassDeclaration): ModuleBindingGlobal | undefined;
+  /** Whether the binding of `declaration` is a property of the global object. */
+  ownsScriptVarProperty?(declaration: ts.VariableDeclaration | ts.FunctionDeclaration): boolean;
 }
 
 /** The slice of the `<module-init>` lowering context this module reads and extends. */
@@ -161,7 +165,11 @@ function lowerModuleInitStatements<C extends ModuleInitChunkHost>(
   cx: C,
   lowerStatement: (statement: ts.Statement, cx: C) => void,
 ): void {
-  emitFunctionDeclarationValues(cx, cx.resolver?.moduleInitFunctionValues?.() ?? []);
+  emitFunctionDeclarationValues(cx, cx.resolver?.moduleInitFunctionValues?.() ?? [], (declaration, object) => {
+    // (#8897) The binding of a declaration the global object owns is its property (`script-function-properties.ts`).
+    if (cx.resolver?.ownsScriptVarProperty?.(declaration))
+      setEvalGlobalVar(cx.builder, functionName(declaration), object);
+  });
   for (const namespace of cx.resolver?.moduleInitNamespaceObjects?.() ?? []) emitModuleNamespaceObject(cx, namespace);
   for (const home of cx.resolver?.moduleInitImportMetas?.() ?? []) emitImportMeta(cx.builder, home);
   const imported = cx.resolver?.importedNamespace?.();

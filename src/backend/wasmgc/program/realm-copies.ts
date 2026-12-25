@@ -63,6 +63,8 @@ export function realmCopySlots(
   if (!entry) return undefined;
   const counts = new Set(uses.flatMap(({ feature, selector }) => (feature === CREATE_REALM ? [selector] : [])));
   const [count] = counts;
+  // (#8635) A whole runtime holds the entry's row though no program calls it.
+  if (counts.size === 0) return undefined;
   if (counts.size !== 1 || count === undefined || count < 1)
     throw new Error("realm copies: a realm entry without one count of realms");
   const globalKeys = nativeRealmCopyGlobalKeys(tx, kernel);

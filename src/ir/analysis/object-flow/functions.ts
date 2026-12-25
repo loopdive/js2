@@ -71,6 +71,8 @@ export class Functions {
   readonly #activations = new Map<object, Activation>();
   readonly #constructed = new Set<AbstractObject>();
   readonly #callers = new Map<ts.Node, Set<ts.Node>>();
+  /** The classes whose parents are making an object: `P = class extends P {}` joins a class with its own parent. */
+  readonly #inParents = new Set<ts.ClassLikeDeclaration>();
 
   constructor(private readonly flow: ProgramFlow) {}
 
@@ -238,9 +240,12 @@ export class Functions {
 
   /** `super(…)`, or what a derived class without a constructor does: gives the objects that a parent returns itself. */
   constructParent(node: ts.ClassLikeDeclaration, self: Known, args: Arguments, at: ts.Node): Known {
+    if (this.#inParents.has(node)) return this.activation(node).result;
+    this.#inParents.add(node);
     const { prototypes } = this.flow.madeAt(node, "function")!;
     const results = objectsOf(prototypes).map(({ code }) => code?.construct?.(self, args, at) ?? NONE);
     if (prototypes.open) this.flow.outside.call(self, args);
+    this.#inParents.delete(node);
     const { result, self: made } = this.activation(node);
     result.add(only(...objectsOf(join(...results))));
     // It gets the fields of the class.
