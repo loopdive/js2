@@ -7,6 +7,8 @@
  * A variable that a loop moves by a constant gets an i64 beside its f64: the integer it is, or `NO_INDEX` where that is
  * unknown. Its accesses then compare that i64 with the length, unsigned. The f64 stays for every other use. Each step
  * asks an unknown one again, because it can come to be an index: `2147483648 - 1024`, or `1e-20 + 1`, which is 1.
+ *
+ * The variables are slots, so the pass runs before `slotsToValues` takes slots away.
  */
 import { usesOf } from "../analysis/function-uses.js";
 import {
@@ -17,7 +19,6 @@ import {
   type IndexStep,
 } from "../analysis/index-variables.js";
 import { definitionsOf, type IrDefinitions } from "../analysis/value-ranges.js";
-import { INTEGER_BIAS } from "../../shared/contracts/integer-bias.js";
 import type {
   IrFunction,
   IrInstr,
@@ -34,6 +35,12 @@ import { FreshValues, rewriteBlocks } from "./rewriting.js";
 const I32 = irVal({ kind: "i32" });
 const I64 = irVal({ kind: "i64" });
 const F64 = irVal({ kind: "f64" });
+
+/**
+ * Added to an integer below 2^51, it gives an f64 whose low 32 bits are the ones of the integer. Any other number gives
+ * some low 32 bits, so converting them back tells whether they are the number.
+ */
+const INTEGER_BIAS = 2 ** 52 + 2 ** 51;
 
 /** Less than any integer that steps from an int32 come to. */
 const NO_INDEX = -(1n << 62n);
@@ -77,7 +84,7 @@ class IndexConverting {
   }
 
   private readonly rewrite = (instr: IrInstr, out: IrInstr[]): void => {
-    if (instr.kind === "unary" && this.conversions.has(this.defs.get(instr.result!) as IrInstrUnary)) {
+    if (instr.kind === "unary" && this.conversions.has(instr)) {
       const rand = this.indexes.get(instr.rand) ?? this.biasedBits(instr.rand, instr, out);
       out.push({ ...instr, op: "i32.wrap_i64", rand });
       return;

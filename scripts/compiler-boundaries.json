@@ -18511,11 +18511,6 @@
       "layer": "foundation"
     },
     {
-      "path": "src/shared/contracts/integer-bias.ts",
-      "state": "clean",
-      "layer": "foundation"
-    },
-    {
       "path": "src/shared/contracts/f64-value-markers.ts",
       "state": "clean",
       "layer": "foundation"

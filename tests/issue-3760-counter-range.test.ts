@@ -12,7 +12,6 @@ import { ts } from "../src/ts-api.js";
 import { readBinaryAllFeatures } from "./helpers/binaryen-read.js";
 import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { watFunction } from "./helpers/wat-functions.js";
-import { withoutConversionAdditions } from "./helpers/int32-conversions.js";
 
 const LIMITED = "if (++s > 40) break;";
 const big = "Number('3000000000')";
@@ -289,7 +288,7 @@ describe("#3760 the range of a for counter", () => {
     const { count, text } = await loopsOf("for (let i = 0; i < t.length; i++) s ^= i;", options, "t: string");
     expect(count).toBe(1);
     expect(text).toContain("i32.add");
-    expect(withoutConversionAdditions(text)).not.toContain("f64.add");
+    expect(text).not.toContain("f64.add");
   });
 
   it.each([{}, { experimentalIR: false } as const])("reads a string built before the loop (%o)", async (options) => {

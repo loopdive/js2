@@ -37,14 +37,6 @@ export const rewriteBlocks = ({ blocks }: IrFunction, rewrite: RewriteInstr): re
     return instrs === block.instrs ? block : { ...block, instrs };
   });
 
-/** `branch` with other values of its arms, which `valueFor` may compute at the end of each. */
-export function withArmValues(branch: IrInstrIf, valueFor: (value: IrValueId, out: IrInstr[]) => IrValueId): IrInstrIf {
-  const [then, otherwise] = [[...branch.then], [...branch.else]];
-  const thenValue = valueFor(branch.thenValue, then);
-  const elseValue = valueFor(branch.elseValue, otherwise);
-  return { ...branch, then, thenValue, else: otherwise, elseValue };
-}
-
 /** An instruction, or one that has yet to get its answer. */
 export type Computation =
   | IrInstr

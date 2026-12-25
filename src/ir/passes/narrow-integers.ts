@@ -21,7 +21,7 @@ import {
 } from "../core/nodes.js";
 import { irVal } from "../core/types.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
-import { FreshValues, rewriteBuffer, withArmValues, type Computation } from "./rewriting.js";
+import { FreshValues, rewriteBuffer, type Computation } from "./rewriting.js";
 
 const I32 = irVal({ kind: "i32" });
 const F64 = irVal({ kind: "f64" });
@@ -130,7 +130,12 @@ class IntegerNarrowing {
 
   /** `instr` on the words of its operands. */
   private withWords(instr: IrInstr, out: IrInstr[]): IrInstr {
-    if (instr.kind === "if") return withArmValues(instr, (value, arm) => this.wordOf(value, instr, arm));
+    if (instr.kind === "if") {
+      const [then, otherwise] = [[...instr.then], [...instr.else]];
+      const thenValue = this.wordOf(instr.thenValue, instr, then);
+      const elseValue = this.wordOf(instr.elseValue, instr, otherwise);
+      return { ...instr, then, thenValue, else: otherwise, elseValue };
+    }
     const converted = mapDirectUses(instr, (value) => this.wordOf(value, instr, out));
     const op = instr.kind === "binary" ? this.values.wordOperatorOf(instr) : undefined;
     return op && op !== (instr as IrInstrBinary).op ? ({ ...converted, op } as IrInstrBinary) : converted;

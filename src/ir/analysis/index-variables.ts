@@ -6,6 +6,7 @@
  * test may have any i32, because nothing looks at it. And a variable that each pass of a loop moves by a constant can
  * keep its index beside it, so the conversion happens where the loop starts and not at each access.
  */
+import { numberComparisonOf } from "../../shared/contracts/number-comparisons.js";
 import {
   directUses,
   forEachNestedBuffer,
@@ -44,18 +45,16 @@ export function indexConversionsOf(
     const def = defs.get(value);
     return def?.kind === "binary" && testedConversion(def, defs) === conversion;
   };
-  /** `user` is the test, or a comparison that counts only together with it. */
+  /** `user` is the test, or a comparison that counts only together with it. Neither does more than answer. */
   const isPartOfTest = (user: IrInstr, conversion: IrInstrUnary): boolean =>
-    user.result !== null &&
-    !passedOn.has(user.result) &&
-    users
-      .get(user.result)!
-      .every(
-        (own) =>
-          own.kind === "binary" &&
-          (isTestOf(own.result!, conversion) ||
-            (own.op === "i32.and" && [own.lhs, own.rhs].some((operand) => isTestOf(operand, conversion)))),
-      );
+    (user.kind === "unary" || (user.kind === "binary" && numberComparisonOf(user.op) !== undefined)) &&
+    !passedOn.has(user.result!) &&
+    (users.get(user.result!) ?? []).every(
+      (own) =>
+        own.kind === "binary" &&
+        (isTestOf(own.result!, conversion) ||
+          (own.op === "i32.and" && [own.lhs, own.rhs].some((operand) => isTestOf(operand, conversion)))),
+    );
   const visit = (buffer: readonly IrInstr[], known: ReadonlySet<IrInstrUnary>): void => {
     for (const instr of buffer) {
       for (const use of directUses(instr)) {

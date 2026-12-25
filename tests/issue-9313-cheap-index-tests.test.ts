@@ -54,6 +54,22 @@ it("finds the index that a start which is none comes to by steps", { timeout: 24
     }`),
 );
 
+it(
+  "takes the array of the moment where the loop replaces it, or a written value lets it grow",
+  { timeout: 240_000 },
+  () =>
+    same(`${PROGRAM}
+    V.prototype.replace = function (i, n) { var s = ""; while (n-- > 0) { s += show(this.a[i]) + ","; if (n === 3) this.a = new Array(2); if (n === 2) { this.a = new Array(9); this.a[i] = 7; } i++; } return s + show(i); };
+    V.prototype.grow = function (i) { if (i >= 0 && i < 50) this.a[i + 3] = 100 + i; if (i === 4) this.a = new Array(1); return i; };
+    V.prototype.write = function (i, n) { while (n-- > 0) { this.a[i] = this.grow(i); i++; } var s = this.a.length + ":"; for (var k = 0; k < 12; k++) s += show(this.a[k]) + ","; return s + show(this.a[i - 1]); };
+    V.prototype.swap = function (i, n) { var j = i + 1, s = ""; while (n-- > 0) { var t = n & 2 ? j : i; i = j + 1; j = t - 1; s += show(this.a[i]) + show(this.a[j]) + ","; } return s + show(i) + show(j); };
+    function test() { var v; ${["replace", "write", "swap"]
+      .flatMap((method) =>
+        [...STARTS, ...FAR].map((start) => `v = new V(6); v.fill(); log.push(v.${method}(${start}, 7));`),
+      )
+      .join("\n")} return log.join(" "); }`),
+);
+
 it("keeps the index beside its number through generators, exceptions, jumps and closures", { timeout: 240_000 }, () =>
   same(`function V(n) { this.a = new Array(n); for (var i = 0; i < n; i++) this.a[i] = i + 0.5; }
     function* give(v, i, n) { while (n-- > 0) { yield v.a[i]; i++; v.a[i] += 1; } return i; }

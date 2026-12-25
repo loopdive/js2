@@ -5,6 +5,7 @@ import { usesOf } from "../src/ir/analysis/function-uses.js";
 import { indexConversionsOf, indexVariablesOf } from "../src/ir/analysis/index-variables.js";
 import { definitionsOf } from "../src/ir/analysis/value-ranges.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
+import { irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
 import { asLabelId, irVal, type IrFunction, type IrValueId } from "../src/ir/nodes.js";
 import { convertIndexes } from "../src/ir/passes/convert-indexes.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
@@ -78,6 +79,31 @@ it.each<[string, number, Build]>([
     (b, key) => {
       const { index, isInt32 } = indexTest(b, key);
       return b.emitBinary("i32.or", isInt32, b.emitBinary("i32.lt_u", index, i32(b, 9), I32), I32);
+    },
+  ],
+  [
+    "keeps one that a call takes, whose answer nothing asks for",
+    0,
+    (b, key) => {
+      const { index, isIndex } = indexTest(b, key);
+      b.emitCall(irUnitFuncRef(ids.next("callee")), [index], I32);
+      return isIndex;
+    },
+  ],
+  [
+    "keeps one that a division takes, which can trap",
+    0,
+    (b, key) => {
+      const { index, isInt32 } = indexTest(b, key);
+      return b.emitBinary("i32.and", b.emitBinary("i32.div_s", i32(b, 9), index, I32), isInt32, I32);
+    },
+  ],
+  [
+    "takes one whose test nothing asks for",
+    1,
+    (b, key) => {
+      indexTest(b, key);
+      return i32(b, 0);
     },
   ],
   [

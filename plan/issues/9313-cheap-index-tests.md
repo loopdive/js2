@@ -1,9 +1,10 @@
 ---
 id: 9313
-title: "The test that an f64 is an index, and ToInt32, take most of the time of number loops"
-status: in-review
+title: "The test that an f64 is an index takes most of the time of number loops"
+status: done
 created: 2026-12-25
 updated: 2026-12-25
+completed: 2026-12-25
 priority: high
 horizon: s
 complexity: M
@@ -24,7 +25,7 @@ loc-budget-allow:
   - src/ir/prepared-program/program-middleend-ir.ts
 ---
 
-# Cheap index tests and ToInt32
+# Cheap index tests
 
 ## Problem
 
@@ -64,14 +65,13 @@ that no range is known of, and works behind them. Taken over from #8964: `rewrit
 
 1. `src/ir/analysis/index-variables.ts` (pure): which conversions only make an index, that is, their i32 counts only where
    `f64(i32(key)) == key` holds; and which variables a loop moves by a constant step and uses as keys.
-2. `src/ir/passes/convert-indexes.ts`, behind the other number passes:
+2. `src/ir/passes/convert-indexes.ts`, behind the other number passes and before `slotsToValues`, which takes the variables away:
    - such a conversion takes the low bits of `key + 1.5 * 2^52`, which are the i32 if the key is one, and anything if not;
    - such a variable gets an i64 beside its f64. It is the integer, or -2^62 where that is unknown. An access is then one unsigned
      comparison of the i64 with the length. The f64 stays for the slow path and for every other use. A step computes an unknown one again
      from the f64, because a step can lead to an index: `1e-20 + 1` is 1, and 2147483648 comes to 0 in steps of 1024.
-3. `emitWasmInt32Coercion`: the same addition in front, since nearly every operand is an int32.
-4. `WordOperations.isExact` takes the product of integers that may be -0: only its word is read there, and that is 0.
-5. `ProvenArray.write` tests against the length first. The limit of the vector only matters for an index behind the end.
+3. `WordOperations.isExact` takes the product of integers that may be -0: only its word is read there, and that is 0.
+4. `ProvenArray.write` tests against the length first. The limit of the vector only matters for an index behind the end.
 
 - **Exactness:** the test stays `f64(i32) == key`, whatever the i32 was made from. Steps are at most 1024, so a number needs
   2^43 of them from an int32 to where f64 rounds and the i64 does not.
@@ -89,11 +89,34 @@ V8 ran right after, 2 processes of 20.
 | crypto | 25232 / 26503 | 10597 / 16686 | 9106 / 9568 |
 
 - V8's crypto is 3933 / 4005 in the table of #9151, so the gap of crypto depends on the series. Medians here jump between two speeds.
-- **ToInt32** gives nothing alone on the base; on top of the cheap index tests crypto went from 17.1 to 11.6 ms (minimum, one series).
-- **Module size**, raw: navier-stokes 215123 to 221006 bytes, crypto 388485 to 403138; after `wasm-opt -O4` 167044 to 171216 and
-  326204 to 337458.
+- The table was measured with an addition in front of every ToInt32 as well. The merge with main dropped it: main has its own fast ToInt32.
 - **Found while testing:** the first version kept "no index" through all steps, so an array read at 2147483648, moved by -1024, missed
   element 0. Now each step asks again; navier-stokes is about 2 % slower for it.
+
+### After the merge with main (2026-12-25)
+
+Base `c08f69681e`, here `e6a7d21908` and the review's changes, which leave both modules byte-identical. After `wasm-opt -O4`, CPU µs per run,
+minimum / median, builds alternating, 4 rounds of 12 samples, load 1.2 to 3.
+
+| Program | base | here | here, behind `slotsToValues` |
+| --- | --: | --: | --: |
+| navier-stokes | 10175 / 11296 | 5926 / 6019 | 7027 / 7147 |
+| crypto | 19138 / 28015 | 10831 / 11046 | 12268 / 18412 |
+
+- Medians of crypto jump between two speeds: a series before gave 19052 / 20130 and 10820 / 18523.
+- The last column shows why the pass runs before `slotsToValues`.
+- **Module size**, raw: navier-stokes 292275 to 296991 bytes, crypto 456293 to 462635; after `wasm-opt -O4` 251191 to 254507 and
+  404134 to 408437.
+
+### Review (2026-12-25)
+
+- A conversion that a call or a trapping division takes outside the test was taken for a part of the test; where nothing asks for that call's
+  answer, the pass threw. Both are shown on hand-built IR only. Now only a unary operator or a comparison counts as a part.
+- Removed: the shared constant and the test helper that only the dropped ToInt32 needed, the parameter of `usesOf` that no caller passed,
+  and `withArmValues`, which had one user.
+- No wrong answer: 262 random programs and about 900 targeted runs of loops answer as node does. 38 more random programs hold a
+  generator that Prepared refuses. With the question at each step taken out, 10 of the 14 programs among 16 that
+  Prepared takes gave wrong answers.
 
 ### Left out
 

@@ -4,7 +4,6 @@ import {
   collectTerminatorUses,
   directUses,
   forEachInstrDeep,
-  type IrBlock,
   type IrFunction,
   type IrInstr,
   type IrValueId,
@@ -36,12 +35,11 @@ export interface SlotUses {
 export interface FunctionUses {
   readonly users: ReadonlyMap<IrValueId, readonly IrInstr[]>;
   readonly slots: ReadonlyMap<number, SlotUses>;
-  /** What a block hands on as an f64, to its successor or to the caller. */
+  /** What a block hands on, to its successor or to the caller. */
   readonly passedOn: ReadonlySet<IrValueId>;
 }
 
-/** `isPassedOn` tells the blocks whose terminator counts as a use of an f64. */
-export function usesOf(fn: IrFunction, isPassedOn: (block: IrBlock) => boolean = () => true): FunctionUses {
+export function usesOf(fn: IrFunction): FunctionUses {
   const users = new Map<IrValueId, IrInstr[]>();
   const reads = new Map<number, IrValueId[]>();
   const writes = new Map<number, IrValueId[]>();
@@ -66,6 +64,6 @@ export function usesOf(fn: IrFunction, isPassedOn: (block: IrBlock) => boolean =
     const isPlain = type.kind === "f64" && !state.has(index);
     slots.set(index, { reads: reads.get(index) ?? [], writes: isPlain ? (writes.get(index) ?? []) : undefined });
   }
-  const passedOn = new Set(fn.blocks.filter(isPassedOn).flatMap((block) => collectTerminatorUses(block)));
+  const passedOn = new Set(fn.blocks.flatMap((block) => collectTerminatorUses(block)));
   return { users, slots, passedOn };
 }
