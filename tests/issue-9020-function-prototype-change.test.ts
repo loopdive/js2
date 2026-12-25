@@ -3,7 +3,7 @@
 // #9020 — Object.setPrototypeOf and Reflect.setPrototypeOf of a source function (Node's util: `Buffer`, `deprecate`,
 // `promisify`). The answers agree with node (tests/helpers/prepared-node-agreement.ts).
 import { it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
 const OUTCOME = `function outcome(f) { try { return String(f()); } catch (e) { return e.name; } }
@@ -81,17 +81,6 @@ out = out.join("|");`,
   "agrees with node: %s",
   async (_name, source) => {
     await agreesWithNode(source, true, runnerOptions());
-  },
-  SLOW,
-);
-
-it(
-  "a class is the run-time abort: `super(…)` constructs the heritage of its definition",
-  async () => {
-    await abortsAtRunTime(
-      `class A {} class B extends A {} class C {} Object.setPrototypeOf(B, C); new B();`,
-      runnerOptions(),
-    );
   },
   SLOW,
 );

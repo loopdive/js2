@@ -29,6 +29,7 @@ export const PURE_MATH_INTRINSIC_IDS = Object.freeze([
   "math.cosh",
   "math.exp",
   "math.expm1",
+  "math.f16round",
   "math.floor",
   "math.fround",
   "math.imul",

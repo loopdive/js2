@@ -5,6 +5,7 @@
  */
 import type { IrInstr } from "../nodes.js";
 import { type IrBodyLoweringContext, unhandledInstruction } from "./body-context.js";
+import { isInstanceViewed } from "../core/frame-forms.js";
 import { describeShape } from "./value-types.js";
 
 type ObjectInstr = Extract<
@@ -135,6 +136,12 @@ export function emitObjectInstr<S>(instr: ObjectInstr, ctx: IrBodyLoweringContex
     }
     // Slice 4 (#1169d): class ops.
     case "class.new": {
+      const record = resolver.resolveClassRecord?.(instr.shape);
+      if (record) {
+        for (const a of instr.args) emitValue(a, out);
+        emitter.emitAggregateNew(record, instr.args.length, out);
+        return;
+      }
       const cl = resolver.resolveClass?.(instr.shape);
       if (!cl) {
         throw new Error(`ir/lower: resolver cannot lower class ${instr.shape.className} (${func.name})`);
@@ -151,7 +158,7 @@ export function emitObjectInstr<S>(instr: ObjectInstr, ctx: IrBodyLoweringContex
       if (recvT.kind !== "class") {
         throw new Error(`ir/lower: class.get receiver must be class IrType, got ${recvT.kind} (${func.name})`);
       }
-      const cl = resolver.resolveClass?.(recvT.shape);
+      const cl = resolver.resolveClassRecord?.(recvT.shape) ?? resolver.resolveClass?.(recvT.shape);
       if (!cl) {
         throw new Error(`ir/lower: resolver cannot lower class ${recvT.shape.className} (${func.name})`);
       }
@@ -164,7 +171,7 @@ export function emitObjectInstr<S>(instr: ObjectInstr, ctx: IrBodyLoweringContex
       if (recvT.kind !== "class") {
         throw new Error(`ir/lower: class.set receiver must be class IrType, got ${recvT.kind} (${func.name})`);
       }
-      const cl = resolver.resolveClass?.(recvT.shape);
+      const cl = resolver.resolveClassRecord?.(recvT.shape) ?? resolver.resolveClass?.(recvT.shape);
       if (!cl) {
         throw new Error(`ir/lower: resolver cannot lower class ${recvT.shape.className} (${func.name})`);
       }
@@ -233,6 +240,14 @@ export function emitObjectInstr<S>(instr: ObjectInstr, ctx: IrBodyLoweringContex
       // instanceof-compatible tag set (own + descendants), mirroring the
       // legacy `compileInstanceOf` non-nullable-ref path. The IR class
       // carrier is a non-null `(ref $Struct)`, so no null arm exists.
+      // (#8948) A sealed instance is told by its struct, from a dynamic value or (#9151) a reference.
+      const record = resolver.resolveClassRecord?.(instr.targetShape);
+      if (record) {
+        emitValue(instr.value, out);
+        if (!isInstanceViewed(typeOf(instr.value))) emitter.pushRaw(out, { op: "value.to_object" }); // pushraw-ok(#8948): only the neutral resolver has records
+        emitter.pushRaw(out, { op: "object.is", type: record.typeIdx }); // pushraw-ok(#8948): as above
+        return;
+      }
       const recvT = typeOf(instr.value);
       if (recvT.kind !== "class") {
         throw new Error(`ir/lower: class.instanceof value must be class IrType, got ${recvT.kind} (${func.name})`);

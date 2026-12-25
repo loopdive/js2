@@ -22,10 +22,14 @@ import {
   buildNumberFormatNewBody,
   buildNumberFormatGetBody,
   buildNumberFormatSetBody,
-  buildNumberFormatTrapBody,
   buildNumberFormatFinBody,
   buildNumberFormatRadixThunkBody,
 } from "../../../runtime/wasmgc/values/number-format-radix-bodies.js";
+import {
+  buildIndexTextDefinition,
+  KEPT_INDEX_TEXTS,
+  KEPT_INDEX_TEXT_COUNT,
+} from "../../../runtime/wasmgc/values/string-index-key-body.js";
 import {
   nativeStringTypeKeys,
   nativeStringLiteralReservationInventory,
@@ -56,16 +60,18 @@ export type NativeNumberFormatFunctionRole =
   | "new"
   | "get"
   | "set"
-  | "trap"
   | "fin"
   | "radix-body"
   | "radix-thunk"
   | "to-string"
+  | "index-text"
   | "native-to-string";
 export interface NativeNumberFormatReservations {
   readonly strings: NativeStringLiteralReservations;
   readonly ryu: NativeRyuReservations;
   readonly functions: Readonly<Record<NativeNumberFormatFunctionRole, FunctionReservation>>;
+  /** The texts of small whole numbers, kept once asked for. */
+  readonly indexTexts: { readonly type: TypeReservation; readonly global: GlobalReservation };
 }
 export type NativeNumberFormatResourceRow =
   | { readonly key: string; readonly space: "type"; readonly reservation: TypeReservation }
@@ -86,6 +92,7 @@ function validateInput(input: NativeNumberFormatResourceInput): void {
   )
     fail("invalid resource input");
 }
+const indexTextKeys = (key: string) => ({ type: `${key}:index-texts-type`, global: `${key}:index-texts` });
 function recipes(input: NativeNumberFormatResourceInput) {
   validateInput(input);
   const keys = nativeStringTypeKeys(input.stringKey);
@@ -110,13 +117,37 @@ function recipes(input: NativeNumberFormatResourceInput) {
     row("new", "__nfd_new", signatures.new),
     row("get", "__nfd_get", signatures.get),
     row("set", "__nfd_set", signatures.set),
-    row("trap", "__num_fmt_trap", signatures.trap),
     row("fin", "__nfd_fin", signatures.fin),
     row("radix-body", "__sh_num_toString_radix", signatures.radixBody),
     row("radix-thunk", "number_toString_radix", signatures.radixThunk),
   ];
+  const texts = indexTextKeys(input.key);
+  const textCache: NativeStringValueDeclaration[] = [
+    {
+      key: texts.type,
+      role: ["number-format", "index-texts-type"],
+      space: "type",
+      shape: {
+        kind: "array",
+        name: "IndexTexts",
+        role: "cache",
+        element: { kind: "ref_null", typeKey: keys.flat },
+        mutable: true,
+      },
+    },
+    {
+      key: texts.global,
+      role: ["number-format", "index-texts"],
+      space: "global",
+      name: KEPT_INDEX_TEXTS,
+      valueType: { kind: "ref", typeKey: texts.type },
+      mutable: false,
+    },
+  ];
   const suffix = [
     row("to-string", "number_toString", signatures.toString),
+    ...textCache,
+    row("index-text", "__index_text", signatures.indexText),
     row("native-to-string", "__ir_number_toString_native", signatures.nativeToString),
   ];
   const make = (declarations: NativeStringValueDeclaration[]): NativeResourceRecipe => {
@@ -127,12 +158,7 @@ function recipes(input: NativeNumberFormatResourceInput) {
       // function reservation performs the original cache-hit intern operation.
       if (
         declaration.space === "function" &&
-        (role === "new" ||
-          role === "get" ||
-          role === "set" ||
-          role === "trap" ||
-          role === "fin" ||
-          role === "radix-thunk")
+        (role === "new" || role === "get" || role === "set" || role === "fin" || role === "radix-thunk")
       )
         reservationSteps.push({
           phase: "resources",
@@ -171,6 +197,17 @@ interface Owner {
   filled: boolean;
   fillStarted: boolean;
 }
+/** The key every formatter is reserved under; a program has at most one. */
+export const NUMBER_FORMAT_KEY = "native-number-format:v1";
+
+/** (#9239) The function that turns a number into text: the program's, or that of the library it is built on. */
+export const numberToStringFunction = (
+  tx: PhysicalModuleReservations,
+  formatter: NativeNumberFormatReservations | undefined,
+): FunctionReservation | undefined =>
+  formatter?.functions["native-to-string"] ??
+  tx.libraryFunctions().find(({ key }) => key === `${NUMBER_FORMAT_KEY}:native-to-string`);
+
 const owners = new WeakMap<NativeNumberFormatReservations, Owner>();
 function ownerFor(tx: PhysicalModuleReservations, pack: NativeNumberFormatReservations): Owner {
   const owner = owners.get(pack);
@@ -233,12 +270,17 @@ export function reserveNativeNumberFormatResources(
     new: get("new"),
     get: get("get"),
     set: get("set"),
-    trap: get("trap"),
     fin: get("fin"),
     "radix-body": get("radix-body"),
     "radix-thunk": get("radix-thunk"),
     "to-string": get("to-string"),
+    "index-text": get("index-text"),
     "native-to-string": get("native-to-string"),
+  });
+  const textKeys = indexTextKeys(input.key);
+  const indexTexts = Object.freeze({
+    type: requireNativeDeclaredReservation(suffix, textKeys.type, "type"),
+    global: requireNativeDeclaredReservation(suffix, textKeys.global, "global"),
   });
   const functionRow = (token: FunctionReservation): NativeNumberFormatResourceRow =>
     Object.freeze({ key: token.key, space: "function", reservation: token });
@@ -248,7 +290,6 @@ export function reserveNativeNumberFormatResources(
       functions.new,
       functions.get,
       functions.set,
-      functions.trap,
       functions.fin,
       functions["radix-body"],
       functions["radix-thunk"],
@@ -260,9 +301,12 @@ export function reserveNativeNumberFormatResources(
     functionRow(ryu.digits),
     functionRow(ryu.toBuffer),
     functionRow(functions["to-string"]),
+    Object.freeze({ key: textKeys.type, space: "type" as const, reservation: indexTexts.type }),
+    Object.freeze({ key: textKeys.global, space: "global" as const, reservation: indexTexts.global }),
+    functionRow(functions["index-text"]),
     functionRow(functions["native-to-string"]),
   ]);
-  const pack = Object.freeze({ strings, ryu, functions });
+  const pack = Object.freeze({ strings, ryu, functions, indexTexts });
   owners.set(pack, {
     tx,
     input: Object.freeze({ ...input }),
@@ -284,11 +328,9 @@ export function nativeNumberFormatReservationInventory(
 export function fillNativeNumberFormatResources(
   tx: PhysicalModuleReservations,
   pack: NativeNumberFormatReservations,
-  arrayIndexKey?: FunctionReservation,
 ): void {
   const owner = ownerFor(tx, pack);
   if (owner.fillStarted || tx.state !== "filling") fail("duplicate fill or invalid fill phase");
-  if (arrayIndexKey !== undefined) tx.assertPhysicalIndexToken(arrayIndexKey);
   requireCompletedNativeStringLiterals(tx, owner.strings);
   owner.fillStarted = true;
   const layout = owner.strings.layout;
@@ -302,7 +344,6 @@ export function fillNativeNumberFormatResources(
   tx.fillFunction(functions.new, buildNumberFormatNewBody(types));
   tx.fillFunction(functions.get, buildNumberFormatGetBody(types));
   tx.fillFunction(functions.set, buildNumberFormatSetBody(types));
-  tx.fillFunction(functions.trap, buildNumberFormatTrapBody());
   tx.fillFunction(functions.fin, buildNumberFormatFinBody(types));
   // The prepared D1 lowerer owns radix-body. Never install a placeholder here.
   tx.fillFunction(functions["radix-thunk"], buildNumberFormatRadixThunkBody(functions["radix-body"].handle));
@@ -317,11 +358,23 @@ export function fillNativeNumberFormatResources(
       integerBeforeScratch: owner.input.integerBeforeScratch,
     }),
   );
+  const textsType = tx.physicalIndex(pack.indexTexts.type);
+  tx.fillGlobal(pack.indexTexts.global, [
+    { op: "i32.const", value: KEPT_INDEX_TEXT_COUNT },
+    { op: "sequence.new_default", type: textsType },
+  ]);
+  tx.fillFunction(
+    functions["index-text"],
+    buildIndexTextDefinition(types.nativeStringTypeIdx, types.dataTypeIdx, {
+      arrayType: textsType,
+      global: tx.physicalIndex(pack.indexTexts.global),
+    }),
+  );
   tx.fillFunction(
     functions["native-to-string"],
     buildNumberFormatNativeAdapterBody({
       toString: functions["to-string"].handle,
-      arrayIndexKey: arrayIndexKey?.handle,
+      indexText: functions["index-text"].handle,
       anyStringTypeIdx: types.anyStringTypeIdx,
     }),
   );

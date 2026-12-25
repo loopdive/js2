@@ -21,10 +21,17 @@ export interface PreludeTarget {
   /** A local's type annotation, which JavaScript does without. */
   readonly annotation: (type: string) => string;
   readonly names: (pattern: RegExp) => boolean;
+  /** Carries the text of `any` values in and out. */
+  readonly text: (helper: HelperWriter) => string;
 }
 
 export function preludeTarget(js: boolean, names: PreludeTarget["names"]): PreludeTarget {
-  return { helper: helperWriter(js), annotation: (type) => (js ? "" : `: ${type}`), names };
+  return {
+    helper: helperWriter(js),
+    annotation: (type) => (js ? "" : `: ${type}`),
+    names,
+    text: (helper) => textHelpers(helper, "any"),
+  };
 }
 
 /** A JavaScript entry carries the parameter types as JSDoc. */
@@ -40,7 +47,7 @@ function helperWriter(js: boolean): HelperWriter {
 }
 
 /** Carries a string in or out as one code unit per call. */
-export function textHelpers({ helper }: PreludeTarget, value: "any" | "string"): string {
+export function textHelpers(helper: HelperWriter, value: "any" | "string"): string {
   return [
     `let ${B}text = "";\n`,
     helper("text_start", {}, "void", `${B}text = "";`),
@@ -57,6 +64,10 @@ export function textHelpers({ helper }: PreludeTarget, value: "any" | "string"):
 }
 
 /** The built-ins that the program can hand out: a value of a kind no source names cannot come out of the module. */
+const MAKES_REGEXP = /\bRegExp\b/;
+/** A slash where an expression starts: a literal, but for a division after a line end, which costs only a reader. */
+const REGEXP_LITERAL = /(?:[=(,:;!&|?{}[>]|\breturn)\s*\/(?![/*])/;
+
 function usedBuiltins(names: PreludeTarget["names"]) {
   // The module tells a Map from a Set by its tag, not by `instanceof`.
   const tagged = (name: string): string => `Object.prototype.toString.call(v) === "[object ${name}]"`;
@@ -64,6 +75,7 @@ function usedBuiltins(names: PreludeTarget["names"]) {
     { kind: K.map, test: tagged("Map"), used: names(/\bMap\b/) },
     { kind: K.set, test: tagged("Set"), used: names(/\bSet\b/) },
     { kind: K.date, test: "v instanceof Date", used: names(/\bDate\b/) },
+    { kind: K.regexp, test: tagged("RegExp"), used: names(MAKES_REGEXP) || names(REGEXP_LITERAL) },
     { kind: K.promise, test: "v instanceof Promise", used: names(/\b(?:Promise|async)\b/) },
   ].filter((builtin) => builtin.used);
 }
@@ -80,7 +92,7 @@ export function valueHelpers(target: PreludeTarget): string {
   const typedArrays = usedTypedArrays(target.names);
   const kinds = new Set<number>(builtins.map(({ kind }) => kind));
   return [
-    textHelpers(target, "any"),
+    target.text(target.helper),
     kindHelper(target, [
       { kind: K.error, test: "v instanceof Error" },
       ...builtins,
@@ -144,7 +156,7 @@ function recordHelpers({ helper, annotation }: PreludeTarget): string {
   return text;
 }
 
-function builtinHelpers({ helper, annotation }: PreludeTarget, kinds: ReadonlySet<number>): string {
+function builtinHelpers({ helper, annotation, names }: PreludeTarget, kinds: ReadonlySet<number>): string {
   let text = "";
   if (kinds.has(K.map)) {
     text += helper("map", {}, "any", "return new Map();");
@@ -169,6 +181,10 @@ function builtinHelpers({ helper, annotation }: PreludeTarget, kinds: ReadonlySe
   if (kinds.has(K.date)) {
     text += helper("date", { t: "number" }, "any", "return new Date(t);");
     text += helper("date_time", { d: "any" }, "number", "return d.getTime();");
+  }
+  // A program that only writes literals does without the compiler for patterns that a new RegExp needs.
+  if (kinds.has(K.regexp) && names(MAKES_REGEXP)) {
+    text += helper("regexp", { p: "any", f: "any" }, "any", "return new RegExp(p, f);");
   }
   if (kinds.has(K.promise)) {
     text += helper(

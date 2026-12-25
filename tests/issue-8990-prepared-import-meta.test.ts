@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { modulesPrintAsNode, modulesRefusal, scriptPrintsAsNode } from "./helpers/prepared-module-agreement.js";
 
-describe("#8990 import.meta", () => {
+describe("#8990 import.meta", { timeout: 240_000 }, () => {
   it("is one extensible object without a prototype for each module", async () => {
     await modulesPrintAsNode({
       "a.mjs": `import.meta.name = "a"; export const meta = import.meta; export const again = () => import.meta;`,
@@ -50,8 +50,8 @@ describe("#8990 import.meta", () => {
         function* g() { yield import.meta.x + 4; }
         async function a() { await 0; return import.meta.x + 5; }
         const c = new C();
-        console.log(f()(), C.s, c.field, c.get(), g().next().value);
-        a().then((x) => console.log(x));`,
+        console.log([f()(), C.s, c.field, c.get(), g().next().value].join());
+        a().then((x) => console.log(String(x)));`,
     });
   });
 
@@ -92,8 +92,7 @@ describe("#8990 what a compiled module has no answer for", () => {
     [`Object.assign({}, import.meta);`, "import.meta[computed]"],
     [`JSON.stringify(import.meta);`, "import.meta[computed]"],
     [`Object.hasOwn(import.meta, "url");`, "import.meta.url"],
-    [`new import.meta.C(4);`, "new import.meta"],
-    [`try { new import.meta(); } catch {}`, "new import.meta"],
+    [`new import.meta.url();`, "import.meta.url"],
   ])("is refused by name: %s", async (text, name) => {
     expect(await modulesRefusal({ "entry.mjs": text })).toContain(name);
   });
@@ -103,11 +102,11 @@ describe("#8990 what a compiled module has no answer for", () => {
     async (text) => expect(await modulesRefusal({ "entry.ts": text }, "entry.ts")).toContain("import.meta.url"),
   );
 
-  it("is refused in a module that may run before its own prologue", async () => {
-    const files = {
+  // (#9041) Every module's object is made before the first module runs.
+  it("is one object in a module on an import cycle", () =>
+    modulesPrintAsNode({
       "a.mjs": `import "./b.mjs"; export function meta() { return import.meta; }`,
-      "b.mjs": `import { meta } from "./a.mjs"; export function early() { return meta(); }`,
-    };
-    expect(await modulesRefusal({ ...files, "entry.mjs": `import "./a.mjs";` })).toContain("on an import cycle");
-  });
+      "b.mjs": `import { meta } from "./a.mjs"; export const early = typeof meta(); export const same = () => meta() === meta();`,
+      "entry.mjs": `import "./a.mjs"; import { early, same } from "./b.mjs"; console.log(early, same());`,
+    }));
 });

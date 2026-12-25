@@ -22,6 +22,7 @@ import type { FuncHandle, TypeHandle } from "../../../../wasm/model/instructions
 import type { NeutralInstr } from "../../../../wasm/model/neutral-instructions.js";
 import type { RegExpVmBody } from "../regexp-vm-bodies.js";
 import { indexPlainWordAlternatives } from "./indexed-alternatives.js";
+import { defineCaseImages } from "./case-images.js";
 import { defineCoreHelpers } from "./core.js";
 import { defineEmitter } from "./emit.js";
 import { defineParser } from "./parse.js";
@@ -81,6 +82,7 @@ import {
   F_UMODE,
   STATE_FIELD_COUNT,
   F_NPOOL,
+  F_PAIRS,
   NAME_LENGTH,
   NAME_PLACE,
   NAME_START,
@@ -112,6 +114,7 @@ export function defineRegExpPatternCompilerHelpers(E: RxEnv, checkedBounds = fal
   defineParser(E);
   defineUnicodeProperties(E, checkedBounds);
   defineEmitter(E);
+  defineCaseImages(E);
 }
 
 export function buildRegExpPatternCompilerDriverBody(
@@ -149,6 +152,7 @@ export function buildRegExpPatternCompilerDriverBody(
   init[F_RP] = newArr(32);
   init[F_NAMES] = newArr(2);
   init[F_NPOOL] = newArr(2);
+  init[F_PAIRS] = newArr(0);
   init[F_PROG] = newArr(96);
   init[F_CTAB] = newArr(16);
   init[F_CI] = flag(RE_FLAG_I);

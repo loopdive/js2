@@ -26,6 +26,7 @@
  * `{ kind: "unresolvable" }` / `undefined` — never a guess.
  */
 import type { IdentifierWrite } from "../shared/binding-writes.js";
+import { perChecker } from "../shared/per-checker.js";
 import { ts } from "../ts-api.js";
 import { symbolShadowsBuiltinGlobal } from "./builtin-shadow.js"; // (#5096) intrinsic-shadow claim gate
 
@@ -739,8 +740,6 @@ interface WriteScan {
   poisoned: boolean;
 }
 
-const writeScanCache = new WeakMap<ts.TypeChecker, WeakMap<ts.SourceFile, WriteScan>>();
-
 const unwrapExpr = (x: ts.Expression): ts.Expression =>
   ts.isParenthesizedExpression(x) ||
   ts.isAsExpression(x) ||
@@ -845,11 +844,7 @@ function isWriterMember(owner: "Object" | "Reflect" | "any" | undefined, name: s
  * static, and any prototype change, poisons the scan when its target may be a
  * class instance (`mayBeInstanceType`, or `this`). Private names are skipped.
  */
-function writeScanOf(checker: ts.TypeChecker, sf: ts.SourceFile): WriteScan {
-  let perChecker = writeScanCache.get(checker);
-  if (!perChecker) writeScanCache.set(checker, (perChecker = new WeakMap()));
-  const cached = perChecker.get(sf);
-  if (cached) return cached;
+const writeScanOf = perChecker((checker: ts.TypeChecker, sf: ts.SourceFile): WriteScan => {
   const scan: WriteScan = { names: new Set(), poisoned: false };
   const keyOf = (e: ts.Expression): string | undefined => {
     const k = unwrapExpr(e);
@@ -995,9 +990,8 @@ function writeScanOf(checker: ts.TypeChecker, sf: ts.SourceFile): WriteScan {
     ts.forEachChild(node, visit);
   };
   visit(sf);
-  perChecker.set(sf, scan);
   return scan;
-}
+});
 
 /** (#7156) `x = dflt` inside a destructuring pattern targets `x`. */
 function stripDefault(e: ts.Expression): ts.Expression {

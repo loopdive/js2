@@ -12,6 +12,9 @@
  *     height="260">
  *   </t262-conformance-trend>
  *
+ * The last scope (all of test262, #9306) has a line of its own: it starts at
+ * the first run that measured staging and Intl, so no line mixes two totals.
+ *
  * The main series is the backend the page shows (WasmGC or linear memory, see
  * t262-view-state.js): the thick white line with the gradient fill, the point
  * dots and the peak label. Three lanes are drawn behind it, without a link,
@@ -128,6 +131,12 @@ export function t262EditionScopeExtract(scope, runs) {
     return { pass, total, timestampRaw: run.timestamp };
   };
 }
+
+/** A run's count of all of test262. A run from before staging and Intl were measured (#9306) has none. */
+export const t262AllTestsExtract = (run) =>
+  run?.summary?.by_category?.staging?.total > 0
+    ? { pass: run.full_summary.pass, total: run.full_summary.total, timestampRaw: run.timestamp }
+    : null;
 
 // A checkpoint covers the whole cumulative ES5 scope of the WasmGC lane, so it
 // is a point of that lane at that scope only.
@@ -408,7 +417,8 @@ class T262ConformanceTrend extends HTMLElement {
   async _render(token) {
     const base = (this.getAttribute("runs-base") || "./benchmarks/results/runs").replace(/\/$/, "");
     const scope = this.scope;
-    const isOverallScope = !scope || scope === "overall" || scope === "overall+proposal";
+    const isAllScope = scope === "overall+proposal";
+    const isOverallScope = !scope || scope === "overall" || isAllScope;
     const files = isOverallScope ? RUNS_FILE.overall : RUNS_FILE.edition;
 
     // One document shows one backend: the switch loads a new page.
@@ -416,14 +426,16 @@ class T262ConformanceTrend extends HTMLElement {
     const selected = read().backend;
     const other = Object.keys(BACKENDS).find((backend) => backend !== selected);
     const extractFor = (runs) =>
-      isOverallScope
-        ? // A backend's history row is its report's metadata, so its counts sit under `summary`.
-          (run) => ({
-            pass: run?.pass ?? run?.summary?.pass,
-            total: run?.total ?? run?.summary?.total,
-            timestampRaw: run?.timestamp,
-          })
-        : t262EditionScopeExtract(scope, runs);
+      isAllScope
+        ? t262AllTestsExtract
+        : isOverallScope
+          ? // A backend's history row is its report's metadata, so its counts sit under `summary`.
+            (run) => ({
+              pass: run?.pass ?? run?.summary?.pass,
+              total: run?.total ?? run?.summary?.total,
+              timestampRaw: run?.timestamp,
+            })
+          : t262EditionScopeExtract(scope, runs);
     const loadLane = async (file, source, label, build) => {
       const runs = await t262FetchRuns(`${base}/${file}`, source);
       const extract = extractFor(runs);
@@ -451,13 +463,16 @@ class T262ConformanceTrend extends HTMLElement {
       { endsAt: { host: T262_HOST_LANE_RETIRED_AT } },
     );
     for (const item of this.shadowRoot.querySelectorAll(".item")) {
-      const { label, latest } = lanes[item.dataset.lane];
+      const { lane } = item.dataset;
+      const { label, latest } = lanes[lane];
       item.dataset.available = String(!!latest);
       item.querySelector(".label").textContent = label;
       item.querySelector(".note").textContent = latest
         ? measurementNote(latest) +
           (scope === "ES5" && label === BACKENDS.wasmgc.label ? " (line includes development builds)" : "")
-        : "not measured yet";
+        : isAllScope && (lane === "direct" || lane === "host")
+          ? "never measured on all of test262"
+          : "not measured yet";
     }
 
     const height = this.getAttribute("height") || "260";

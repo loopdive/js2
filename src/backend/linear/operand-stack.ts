@@ -4,7 +4,7 @@
 // implicitly, wherever a supertype is expected; in linear memory that conversion is code. Each operand therefore keeps
 // the place directly behind its producer open, and the consumer that finds out which type is needed fills it.
 
-import type { Instr, ValType } from "../../wasm/model/instructions.js";
+import { atPosition, type Instr, type SourcePos, type ValType } from "../../wasm/model/instructions.js";
 import { type Known, NOTHING, type Outcome, type Read } from "./local-facts.js";
 
 export interface Operand {
@@ -25,8 +25,11 @@ export class OperandStack {
   readonly #operands: Operand[] = [];
   readonly #chunks: Instr[][] = [[]];
 
+  /** Where the instruction being lowered comes from. */
+  position: SourcePos | undefined;
+
   emit(code: readonly Instr[]): void {
-    this.#chunks.at(-1)!.push(...code);
+    this.#chunks.at(-1)!.push(...code.map((instr) => atPosition(instr, this.position)));
   }
   push(type: ValType, { known = {}, of, outcome = NOTHING }: Proof = {}): void {
     const behind: Instr[] = [];

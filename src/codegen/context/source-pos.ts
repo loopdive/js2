@@ -4,6 +4,7 @@
  */
 import { ts } from "../../ts-api.js";
 import type { Instr } from "../../ir/types.js";
+import { SOURCE_POS } from "../../wasm/model/instructions.js";
 import type { CodegenContext, SourcePos } from "./types.js";
 
 export function getSourcePos(ctx: CodegenContext, node: ts.Node): SourcePos | undefined {
@@ -19,8 +20,6 @@ export function getSourcePos(ctx: CodegenContext, node: ts.Node): SourcePos | un
 }
 
 export function attachSourcePos(instr: Instr, sourcePos: SourcePos | undefined): Instr {
-  if (sourcePos) {
-    instr.sourcePos = sourcePos;
-  }
+  if (sourcePos) instr[SOURCE_POS] = sourcePos;
   return instr;
 }

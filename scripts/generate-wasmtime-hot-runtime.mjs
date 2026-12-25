@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Generates the Wasmtime-vs-V8 per-request comparison data for the landing
- * page chart `<perf-benchmark-chart src="…hot-runtime.json">`.
+ * Generates the Wasmtime-vs-V8 per-request comparison data for the
+ * homepage and the benchmark page (benchmark-speed-data.js).
  *
  * The page positions this as a generic edge-serverless comparison between
  * two production runtime architectures: an AOT-compiled Wasm edge runtime

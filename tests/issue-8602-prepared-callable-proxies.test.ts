@@ -133,13 +133,13 @@ note("generator", function () { return g.bind(null, 3)().next().value; });
 function* g(a) { yield a; }
 `));
 
-  it("ends at a named abort where the target's [[Prototype]] is no function", () =>
-    abortsAtRunTime(
-      `var h = { getPrototypeOf: function () { return null; } };
-Function.prototype.bind.call(new Proxy(function () {}, h), null);`,
-      { ...runnerOptions(), deferTopLevelInit: true },
-      "bind of a function whose [[Prototype]] is not Function.prototype",
-    ));
+  it("binds a function whose [[Prototype]] a trap answers as null or an object", () =>
+    agrees(`
+var answer = null, bound, h = { getPrototypeOf: function () { return answer; } };
+function bind() { return Function.prototype.bind.call(new Proxy(function () {}, h), null); }
+note("null", function () { return Object.getPrototypeOf(bind()); });
+note("object", function () { answer = { inherited: 1 }; bound = bind(); return (Object.getPrototypeOf(bound) === answer) + "" + bound.inherited; });
+`));
 
   it("is the right side of `instanceof`, whose `prototype` is read through its traps", () =>
     agrees(`
@@ -166,6 +166,11 @@ note("method", function () { return logs[Symbol.hasInstance](a) + "" + logs[Symb
 note("call", function () { return own.call(logs, a) + "" + own.call(logs, 1) + seen.splice(0).join(); });
 note("not callable", function () { return own.call(new Proxy({}, {}), a); });
 `));
+
+  it("is asked for its prototype on the left side of `instanceof` (#9007)", () =>
+    agrees(`function A() {}
+note("of an instance", function () { return new Proxy(new A(), {}) instanceof A; });
+note("of another object", function () { return new Proxy({}, {}) instanceof A; });`));
 
   it("is a grouping, flattening and searching callback, a comparator of a copy and a disposer", () =>
     agrees(`

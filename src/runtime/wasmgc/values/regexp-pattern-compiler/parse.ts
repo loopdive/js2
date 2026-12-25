@@ -13,13 +13,11 @@
 import {
   F_FLAGS,
   F_HASNAMES,
-  F_NAMES,
   F_NCAP,
   F_PCI,
   F_PDOTALL,
   F_POS,
   F_RLEN,
-  F_SLEN,
   F_TCAP,
   F_T0,
   F_T1,
@@ -28,7 +26,6 @@ import {
   K_ANY,
   K_BOL,
   K_CAT,
-  K_CHAR,
   K_CLASS,
   K_CPCLASS,
   K_EOL,
@@ -40,19 +37,16 @@ import {
   K_REP,
   K_STAR,
   K_WB,
-  MAX_REPEAT,
   N_B,
   N_CHILD,
   N_NEXT,
   ST,
-  ag,
   as,
   advance,
   defineRxFn,
   nf,
   nset,
   sg,
-  src,
   ss,
   type RxEnv,
 } from "./env.js";
@@ -86,7 +80,7 @@ import {
   type X,
 } from "./dsl.js";
 import { isAsciiLetter, isDigit, kindOf, peek, peekAt, syntax, unsupported } from "./core.js";
-import { RE_FLAG_I, RE_FLAG_M, RE_FLAG_S, RE_FLAG_V } from "../../../contracts/regexp-bytecode.js";
+import { RE_FLAG_I, RE_FLAG_M, RE_FLAG_S, RE_FLAG_V, RE_MAX_REPEAT } from "../../../contracts/regexp-bytecode.js";
 import { defineClassSets } from "./class-sets.js";
 import { defineNames, separate } from "./names.js";
 
@@ -227,7 +221,7 @@ function defineStructure(E: RxEnv): void {
       ...if_(eq(get(Q), c(1)), wrap(K_STAR)),
       ...if_(eq(get(Q), c(2)), wrap(K_PLUS)),
       ...if_(eq(get(Q), c(3)), wrap(K_OPT)),
-      ...if_(or(gt(sg(E, F_T0), c(MAX_REPEAT)), gt(sg(E, F_T1), c(MAX_REPEAT))), unsupported(E)),
+      ...if_(or(gt(sg(E, F_T0), c(RE_MAX_REPEAT)), gt(sg(E, F_T1), c(RE_MAX_REPEAT))), unsupported(E)),
       ...set(P, call(fn.node, ST, c(K_REP), sg(E, F_T0), sg(E, F_T1), get(GREEDY))),
       ...nset(E, get(P), N_CHILD, get(ATOM)),
       ...get(P),
@@ -272,9 +266,9 @@ function defineAtom(E: RxEnv): void {
         ...if_(call(fn.braceQuant, ST), syntax(E)),
       ]),
       ...if_(allOf(is(get(P), "}", "]"), sg(E, F_UMODE)), syntax(E)),
-      ...if_(sg(E, F_UMODE), ret(call(fn.uChar, ST, call(fn.readCp, ST)))),
+      ...if_(sg(E, F_UMODE), ret(call(fn.literal, ST, call(fn.readCp, ST)))),
       ...advance(E),
-      ...call(fn.node, ST, c(K_CHAR), get(P), c(0), c(0)),
+      ...call(fn.literal, ST, get(P)),
     ];
   });
 }
@@ -439,8 +433,8 @@ function defineEscape(E: RxEnv): void {
         ...if_(le(get(V), sg(E, F_TCAP)), ret(call(fn.node, ST, c(7 /* K_BACKREF */), get(V), c(0), c(0)))),
         ...if_(sg(E, F_UMODE), syntax(E)),
         ...ss(E, F_POS, get(SAVE)),
-        ...if_(ge(get(EC), c(0x38)), [...advance(E), ...ret(call(fn.node, ST, c(K_CHAR), get(EC), c(0), c(0)))]),
-        ...ret(call(fn.node, ST, c(K_CHAR), call(fn.legacyOctal, ST), c(0), c(0))),
+        ...if_(ge(get(EC), c(0x38)), [...advance(E), ...ret(call(fn.literal, ST, get(EC)))]),
+        ...ret(call(fn.literal, ST, call(fn.legacyOctal, ST))),
       ]),
       ...if_(eq(get(EC), c(0x6b)), [
         ...if_(sg(E, F_HASNAMES), [
@@ -449,7 +443,7 @@ function defineEscape(E: RxEnv): void {
         ]),
         ...if_(sg(E, F_UMODE), syntax(E)),
         ...advance(E),
-        ...ret(call(fn.node, ST, c(K_CHAR), c(0x6b), c(0), c(0))),
+        ...ret(call(fn.literal, ST, c(0x6b))),
       ]),
       ...if_(is(get(EC), "p", "P"), [
         ...if_(sg(E, F_UMODE), [
@@ -459,11 +453,10 @@ function defineEscape(E: RxEnv): void {
         ]),
         // Annex B: `\p` outside u mode is the identity escape `p`.
         ...advance(E),
-        ...ret(call(fn.node, ST, c(K_CHAR), get(EC), c(0), c(0))),
+        ...ret(call(fn.literal, ST, get(EC))),
       ]),
       ...set(V, call(fn.escapeUnit, ST, c(0))),
-      ...if_(sg(E, F_UMODE), ret(call(fn.uChar, ST, get(V)))),
-      ...call(fn.node, ST, c(K_CHAR), get(V), c(0), c(0)),
+      ...call(fn.literal, ST, get(V)),
     ];
   });
 }

@@ -62,7 +62,7 @@ export function preparedSelectRefusal(
         },
         `lexical ${restricted.text}`,
       );
-    const targets = localExportTargets(file, sourceId, identity);
+    const targets = localExportTargets(file, sourceId, identity, "with-for-in-of-heads");
     // (#8825) A class's target is its home, which `classValueRefusal` answers for.
     const classes = new Set(file.statements.filter(isClassValueDeclaration).map(({ name }) => name?.text));
     for (const statement of file.statements) {

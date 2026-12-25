@@ -271,6 +271,12 @@ describe("#7551 skip propagation in test262-sharded.yml", () => {
     expect(ancestors(jobs, "test262-ir-measurement-shard")).not.toContain("gate");
   });
 
+  it("the queue's IR shards do not wait for the Temporal library (#9413)", () => {
+    for (const event of ["merge_group", "push"] as const)
+      expect(runStates(jobs, event).get("compile-realm-library"), event).toBe("skipped");
+    expect(runStates(jobs, "schedule").get("compile-realm-library")).toBe("run");
+  });
+
   it("the model has teeth: the pre-fix IR conditions are flagged on schedule", () => {
     const preFix = "needs.compiler-path-measurement-plan.outputs.run == 'true'";
     const broken = jobs.map((j) =>
@@ -479,7 +485,7 @@ describe("#7563 quality: parallel lanes behind one required context", () => {
   });
 
   it("every gate step names a lane that exists, and every lane runs a gate", () => {
-    expect(new Set(lanes)).toEqual(new Set(["lint", "ir", "guards", "ratchets", "root-tests"]));
+    expect(new Set(lanes)).toEqual(new Set(["lint", "ir", "guards", "ratchets", "root-tests", "speed"]));
     // A step gated on a misspelt lane would never run anywhere, silently.
     for (const [, lane] of lanesJob.matchAll(/matrix\.lane [!=]= '([a-z-]+)'/g)) expect(lanes).toContain(lane);
     for (const lane of lanes) expect(lanesJob, lane).toContain(`matrix.lane == '${lane}'`);

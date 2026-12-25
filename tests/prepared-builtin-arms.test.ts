@@ -69,17 +69,15 @@ it("shares large builtin arms modulo receiver and private scratch numbering only
   expect(outlineBuiltinArms(mod, undefined)).toBe(mod);
 });
 
-it("leaves small, mapped, escaping and exceptional builtin arms alone", () => {
+it("leaves small, escaping and exceptional builtin arms alone", () => {
   const exceptions: NeutralInstr[] = [
     ...site(0, 2),
     drop,
     { op: "try_table", blockType, body: [read(2)], catches: [] },
   ];
-  const mapped: NeutralInstr = { op: "nop", sourcePos: { file: "fixture.js", line: 2, column: 1 } };
   for (const body of [
     exceptions,
     site(0, 2, []),
-    site(0, 2, [mapped, ...pad]),
     site(0, 2, [read(2), { op: "return" }, ...pad]),
     site(0, 2, [read(2), { op: "br_on_non_null", depth: 0 }, ...pad]),
     site(0, 2, [read(0), read(1), { op: "return_call", funcIdx: 1 }, ...pad]),

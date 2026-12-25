@@ -29,7 +29,7 @@ edition; the merge queue's file list (`classifyTest262File`) and `gatedThrough` 
 
 ## Implementation Plan
 
-- `scripts/lib/test262-proposals.mjs` holds the one list of proposal features. The runner's list and the classifier's copy,
+- `scripts/lib/test262-scopes.mjs` (named `test262-proposals.mjs` before #9306) holds the one list of proposal features. The runner's list and the classifier's copy,
   kept equal by a comment, both go.
 - `classifyEdition` answers the `Proposals` sentinel for a test with such a feature, as it answers the sentinels of the
   unclassified tests. The wrong years leave `FEATURE_EDITION`.
