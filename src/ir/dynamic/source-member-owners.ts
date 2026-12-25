@@ -119,6 +119,9 @@ function holdsItsType(checker: ts.TypeChecker, expression: ts.Expression, asked:
     const base = heritageOf(node);
     return base === undefined || (!asked.includes(node) && holdsItsType(checker, base.expression, [...asked, node]));
   };
+  // (#9182) The program may write a class declaration's name.
+  const keepsItsClass = (node: ts.ClassDeclaration): boolean =>
+    inherits(node) && !(node.name && preparedBindingRewritten(checker, node.name));
   if (ts.isClassExpression(value)) return inherits(value);
   if (ts.isNewExpression(value)) return holds(value.expression);
   if (!ts.isIdentifier(value))
@@ -131,9 +134,9 @@ function holdsItsType(checker: ts.TypeChecker, expression: ts.Expression, asked:
   if (checker.getTypeOfSymbol(symbol!) === checker.getAnyType()) {
     const made = checker.getTypeAtLocation(value).getSymbol()?.valueDeclaration;
     if (made === undefined || !ts.isClassLike(made)) return true;
-    return ts.isClassDeclaration(made) ? inherits(made) : isOnlyValueOfItsName(made, holds);
+    return ts.isClassDeclaration(made) ? keepsItsClass(made) : isOnlyValueOfItsName(made, holds);
   }
-  if (ts.isClassDeclaration(declaration)) return inherits(declaration);
+  if (ts.isClassDeclaration(declaration)) return keepsItsClass(declaration);
   if (!ts.isVariableDeclaration(declaration) && !ts.isParameter(declaration)) return false;
   // A script's `var Error` merges with the lib's declaration.
   if (symbol!.declarations!.some(isLibDeclaration) && !symbol!.declarations!.every(isLibDeclaration)) return false;

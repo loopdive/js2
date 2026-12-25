@@ -51,6 +51,7 @@ import type { RealmCopySlots } from "../../../wasm/model/module-records.js";
 import {
   heldPrototype,
   nativeBuiltinFunctionOperands,
+  rowsWithoutAttributes,
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
@@ -268,7 +269,12 @@ const PARTIAL_RECEIVER_ROWS: Readonly<Record<PartialReceiverRow, (requests: Requ
   "js.object.own-enumerable-names": () => [],
   "js.object.own-symbols": (requests) => requests.partialOwnKeys,
   "js.object.own-keys": (requests) => requests.partialOwnKeys,
-  "js.object.set-integrity": (requests) => requests.partialOwnKeys,
+  // (#9249) A key the realm leaves out is one no access of the program reaches, so only a row whose stored keys do not
+  // carry their attributes is refused.
+  "js.object.set-integrity": ({ partialOwnKeys, requirements }) => {
+    const fixed = new Set(rowsWithoutAttributes(requirements).map(({ id }) => id));
+    return partialOwnKeys.filter((id) => fixed.has(id));
+  },
   "js.object.test-integrity": (requests) => requests.partialOwnKeys,
 };
 /** The partial receivers the row `feature` of {@link PARTIAL_RECEIVER_ROWS} refuses. */

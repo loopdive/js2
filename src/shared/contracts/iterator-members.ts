@@ -50,7 +50,7 @@ export const ITERATOR_HELPERS: readonly Member[] = [...EAGER_ITERATOR_HELPERS, .
 
 /**
  * (#8121) %IteratorPrototype%'s accessor properties (§27.1.4.1, §27.1.4.14): the key, and how its functions' names
- * spell it. Their getters are native (`native-realm-iterator-accessors.ts`), their setters unmodelled.
+ * spell it. Their getters are native (`native-realm-iterator-accessors.ts`); their setters run in the program (#9249).
  */
 export const ITERATOR_PROTOTYPE_ACCESSORS = [
   ["constructor", "constructor"],
