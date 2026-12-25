@@ -2154,7 +2154,12 @@ function fixCallArgTypesInBody(
         const paramIdx = paramCount - 1 - argOffset;
         const expectedType = expectedParams[paramIdx]!;
 
-        if (!inSubExpr && effectiveType && expectedType) {
+        if (
+          !inSubExpr &&
+          effectiveType &&
+          expectedType &&
+          !isDeclaredRefSubtypeAssignable(effectiveType, expectedType, types)
+        ) {
           const coercion = plannedCallArgCoercionInstrs(effectiveType, expectedType, boxNumberIdx, unboxNumberIdx);
           if (coercion.length > 0) {
             // When inSubExpr is true, the backward walk has traversed past
@@ -2180,41 +2185,9 @@ function fixCallArgTypesInBody(
         passThroughType = null;
       }
 
-      // Update argOffset and sub-expression tracking
-      if (delta >= 1) {
-        argOffset += delta;
-      } else if (delta < 0) {
-        // For ops that produce a value (like i32.xor: pop 2, push 1),
-        // count 1 toward arguments, then account for consumed inputs
-        if (producesValue) {
-          argOffset += 1; // the produced value is a call argument
-          // The remaining -(delta - (-1)) = delta + 1 consumed values
-          // come from the stack (sub-expression inputs)
-          if (delta < -1) {
-            // This is wrong — delta already accounts for net.
-            // For pop 2 push 1: delta = -1. We counted +1 for the arg,
-            // so we need to also go -2 for consumed inputs = net -1.
-            // But argOffset += delta already does net, and we added +1 for
-            // the arg. So: argOffset += 1 + delta = 1 + (-1) = 0 for i32.xor.
-            // Wait, that's wrong too. Let me think again...
-            //
-            // Actually: the op contributes 1 value to args (already counted)
-            // and consumes (1-delta) inputs from the stack below.
-            // For i32.xor: consumes 2 from below, net delta = -1.
-            // We want argOffset to go back by 2 (consumed inputs reduce
-            // what's available for further call args).
-            // argOffset += delta works for non-producing ops.
-            // For producing ops: argOffset += 1 (arg) + delta_consumed
-            // where delta_consumed = -(consumed) = delta - 1 (since delta = push - pop)
-            // So: argOffset += 1 + (delta - 1) = delta. Same as before!
-          }
-          // Actually argOffset += delta already gives the right net effect:
-          // it accounts for 1 push and N pops. We already handled the push
-          // (coercion check above), so we just need the net:
-          argOffset += delta - 1; // subtract the 1 we already accounted for
-        } else {
-          argOffset += delta;
-        }
+      // The net effect: `i32.xor` leaves one argument and takes two values of the expression before it.
+      argOffset += delta;
+      if (delta < 0) {
         inSubExpr = true;
         if (argOffset < (isCallRef ? -1 : 0)) break;
       }
@@ -3242,13 +3215,12 @@ export function stackBalance(mod: WasmModule, diagnostics?: CodegenError[], shar
 }
 
 /**
- * Return whether a reference stack value is already assignable to a local via
- * Wasm GC's declared struct-subtype relation.
+ * Return whether a reference stack value is already assignable to a local, or (#9213) to a parameter, via Wasm GC's
+ * declared struct-subtype relation.
  *
- * `closure.new` produces the concrete closure struct while IR locals use the
- * shared closure root. A concrete non-null closure is valid in that wider
- * local without a cast; treating the different type indices as a mismatch
- * makes stack-balance report (and insert) a false `local-set-coerce` repair.
+ * `closure.new` produces the concrete closure struct while IR locals use the shared closure root, and a text constant
+ * is a flat string where a parameter takes any string. Treating the different type indices as a mismatch makes
+ * stack-balance report (and insert) a false repair.
  */
 function isDeclaredRefSubtypeAssignable(actual: ValType, expected: ValType, types: TypeDef[]): boolean {
   if (actual.kind !== "ref" && actual.kind !== "ref_null") return false;

@@ -99,3 +99,10 @@ A reviewer with fresh context found no wrong text and no trap. Fixed:
 
 Kept: the realm's small pool of index keys beside the texts of 0 to 1,023, since a key is a string with a hash and a
 text need not be.
+
+## Casts of arguments in the ordinary pipeline
+
+The merge queue counted eight more casts of arguments (`check:stack-balance`): the function that joins several texts is no
+longer inlined, and each text constant it gets was cast from a flat string to any string. A subtype needs no cast.
+`fixCallArgTypesInBody` now asks `isDeclaredRefSubtypeAssignable`, as the stores into locals did: 300 instead of 1,244
+casts in the example programs.
