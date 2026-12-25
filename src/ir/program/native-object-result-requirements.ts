@@ -63,7 +63,7 @@ function prefixGap(access: NativeObjectAccessRequirements, creation: number, get
   const start = access.demands.occurrences[creation]!,
     end = access.demands.occurrences[get]!;
   const buffer = access.demands.buffers[start.bufferIndex]!;
-  if (buffer.root.kind !== "block" || buffer.path.length) return "nested ordinary Get needs its control/effect join";
+  if (buffer.root.kind !== "block" || buffer.path) return "nested ordinary Get needs its control/effect join";
   for (const instruction of buffer.instructions.slice(start.instructionIndex + 1, end.instructionIndex)) {
     const ordinary = feature(instruction);
     if (ordinary?.startsWith("js.object.define-") || createsObject(ordinary)) continue;

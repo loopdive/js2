@@ -4,6 +4,7 @@
  * and binding naming (#1049) and the IR's literal destructuring planner, which
  * refuses a default that would be named after its leaf (#7106).
  */
+import { outermostTransparent } from "./transparent-expressions.js";
 import { storesRightOperand } from "./binding-writes.js";
 import { phase1PropertyName } from "./property-key-fold.js";
 import { ts } from "../ts-api.js";
@@ -144,16 +145,14 @@ export function functionInstanceName(decl: ts.Node): string | undefined {
   // name still applies (`language/*/fn-name-cover.js`). A COMMA expression is
   // not: `var xCover = (0, function () {});` is not an anonymous function
   // DEFINITION, and those files assert the name is NOT taken. Walking only
-  // through `ParenthesizedExpression` keeps the two apart.
-  let node: ts.Node = decl;
-  while (node.parent !== undefined && ts.isParenthesizedExpression(node.parent)) node = node.parent;
+  // through `ParenthesizedExpression`, and what TypeScript erases, keeps the two apart.
+  const node = outermostTransparent(decl as ts.Expression);
   const parent = node.parent as ts.Node | undefined;
   if (parent === undefined) return "";
   if (
-    (ts.isFunctionExpression(decl) || ts.isArrowFunction(decl)) &&
+    (ts.isFunctionExpression(decl) || ts.isArrowFunction(decl) || ts.isClassExpression(decl)) &&
     ts.isExportAssignment(parent) &&
-    !parent.isExportEquals &&
-    parent.expression === node
+    !parent.isExportEquals
   ) {
     return "default";
   }

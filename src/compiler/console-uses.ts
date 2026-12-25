@@ -17,6 +17,19 @@ export function mayPrintObjects(sources: readonly ts.SourceFile[], checker: ts.T
   return sources.some(mayPrint);
 }
 
+/** Whether `sources` hold a console call with an argument that is an object to the checker. */
+export function printObjects(sources: readonly ts.SourceFile[], checker: ts.TypeChecker): boolean {
+  const isObject = (value: ts.Expression): boolean =>
+    (checker.getTypeAtLocation(value).flags & ts.TypeFlags.Object) !== 0;
+  const prints = (node: ts.Node): boolean =>
+    (ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      namesConsole(node.expression.expression) &&
+      node.arguments.some(isObject)) ||
+    (ts.forEachChild(node, prints) ?? false);
+  return sources.some(prints);
+}
+
 /** `console`, and the key of `globalThis["console"]`. */
 const namesConsole = (node: ts.Node): node is ts.Identifier | ts.StringLiteralLike =>
   (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === "console";

@@ -29,6 +29,7 @@ import { BOOLEAN } from "../program/dynamic-value-types.js";
 import type { CaptureCellContext } from "../functions/closure-captures.js";
 import { initializeEntryLexical } from "../functions/entry-lexical-cells.js";
 import { isClassFrameMethod } from "../async/generator-selection.js";
+import { functionObjectContract } from "../functions/arguments-object.js";
 import {
   emitSourceCallableObject,
   type FunctionValueHost,
@@ -115,7 +116,7 @@ export function classMemberContract(member: ClassMemberDeclaration, lane: boolea
     ...newTargetContract(member, lane),
     ...derivedConstructorContract(member),
     ...classRecordContract(member, lane),
-    ...(framed && { leadingFunctionObject: true as const }),
+    ...functionObjectContract(member),
   };
 }
 

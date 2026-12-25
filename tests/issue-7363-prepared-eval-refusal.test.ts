@@ -30,6 +30,8 @@ const options = {
   allowJs: true,
 } as Test262CompileOptions;
 
+/** (#9226) The rewritten call asks for the callee, which a write of `globalThis.eval` alone does not give a home. */
+const noCallee = (owner: string) => `ir/from-ast: identifier "eval" is not in scope in ${owner}`;
 const INVARIANT = "certified global eval lost an owning predicate";
 const refusal = (owner: string) => `ir/from-ast: eval statement has no eval provider in ${owner}`;
 const ordinaryCall = (owner: string) => `ir/from-ast: direct call to "eval" has no exact AST-site plan in ${owner}`;
@@ -51,12 +53,10 @@ const gaps = async (source: string) =>
 
 describe("#7363 slice 1 — an eval statement on the Prepared path refuses by name", () => {
   // A top-level literal that declares nothing is a called source since #7363 A2, and A4 lowers it while the global
-  // `eval` is pristine; a rebound `eval` refuses it with A4's own label.
+  // `eval` is pristine. (#9226) A rebound one is asked for at the call.
   it("lowers a literal at top level as a site with a called source", async () => {
     expect(await gaps('eval("1");')).toEqual([]);
-    expect(await gaps('eval("1");\neval = 0;')).toEqual([
-      "ir/from-ast: eval literal: the global eval is not pristine (#7363 A4) in <module-init>",
-    ]);
+    expect(await gaps('eval("1");\neval = 0;')).toEqual([]);
   });
 
   // (#8981) The program stops at the call, and only for a String (`issue-8981-run-time-eval.test.ts`).
@@ -67,25 +67,34 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
   // The rebinding rows call from a function: a top-level site would add a source, and then a script `var` has no
   // home until #7363 A3, so the compile would stop at the `var` first.
   it.each([
-    ["a declaration in a function", 'function f() { eval("var y = 1"); }\nf();', "f"],
-    ["an alias of the global", 'function f() { eval("1"); }\nvar e = eval;', "f"],
-    ["an eval property", 'function f() { eval("1"); }\nvar o = {};\no.eval = 1;', "f"],
-    ["the name as a string", 'function f() { eval("1"); }\nvar key = "eval";', "f"],
-    // (#8042) A literal text through the indirect spelling is a site with a called source.
-    ["the indirect (0, eval) spelling of a computed source", 'var s = "1";\n(0, eval)(s);', "<module-init>"],
     // Not lexical: what the global binding holds when the call runs is slice 2's question.
     ["a write through globalThis", 'function f() { eval("1"); }\nglobalThis.eval = function (x) { return x; };', "f"],
-    ["a computed source beside such a write", "function f(s) { eval(s); }\nglobalThis.eval = f;", "f"],
+    [
+      "a computed source beside such a write",
+      "function f(s) { eval(s); }\nglobalThis.eval = f;",
+      "f__closure_0__closure_1",
+    ],
     // (#7354 C2) "a write through this" (`this.eval = …` beside `f()`) now refuses first at the receiverless direct
     // call of f, which reads `this` through the eval.
-    // A binding in a scope that does not enclose the call.
-    ["another function's parameter", 'function f() { eval("1"); }\nfunction g(eval) { return eval; }', "f"],
-    ["another function's inner function", 'function f() { eval("1"); }\nfunction g() { function eval() {} }', "f"],
-    ["a sibling block's let", 'function f() { eval("1"); }\n{ let eval = 1; }', "f"],
-    ["a catch binding outside its clause", 'function f() { eval("1"); }\ntry { throw 1; } catch (eval) {}', "f"],
-    ["a function expression's name outside it", 'function f() { eval("1"); }\n(function eval() {});', "f"],
   ])("refuses %s", async (_label, source, owner) => {
-    expect(await gaps(source)).toEqual([refusal(owner)]);
+    expect(await gaps(source)).toEqual([noCallee(owner)]);
+  });
+
+  // (#8958) Nothing writes `eval`, so the caller holds the text.
+  it.each([
+    // A binding in a scope that does not enclose the call.
+    ["another function's parameter", 'function f() { eval("1"); }\nfunction g(eval) { return eval; }'],
+    ["another function's inner function", 'function f() { eval("1"); }\nfunction g() { function eval() {} }'],
+    ["a sibling block's let", 'function f() { eval("1"); }\n{ let eval = 1; }'],
+    ["a catch binding outside its clause", 'function f() { eval("1"); }\ntry { throw 1; } catch (eval) {}'],
+    ["a function expression's name outside it", 'function f() { eval("1"); }\n(function eval() {});'],
+    ["a declaration in a function", 'function f() { eval("var y = 1"); }\nf();'],
+    ["an eval property", 'function f() { eval("1"); }\nvar o = {};\no.eval = 1;'],
+    ["the name as a string", 'function f() { eval("1"); }\nvar key = "eval";'],
+    ["a computed source", 'var s = "1";\neval(s);'],
+    ["the indirect (0, eval) spelling of a computed source", 'var s = "1";\n(0, eval)(s);'],
+  ])("lowers %s", async (_label, source) => {
+    expect(await gaps(source)).toEqual([]);
   });
 
   // Each `eval` here resolves to a source binding, so it is an ordinary callee and the compile stops at its own first

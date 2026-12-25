@@ -38,7 +38,7 @@ import {
   type Allocation,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
-import { holdsObject, i32Const } from "./dynamic-value-chains.js";
+import { holdsObject } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, booleanConst, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -316,7 +316,7 @@ export function dataViewMethod(
       ...toIndex(b, instr, byteOffset, index),
       ...(stores ? elementValue(b, instr, value, bigint, element) : []),
       littleEndian === undefined
-        ? i32Const(0, little)
+        ? booleanConst(false, little)
         : b.intrinsic(instr, "js.value.to_boolean", [littleEndian], little),
     ];
     if (stores) {
