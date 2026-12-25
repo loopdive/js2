@@ -50,27 +50,32 @@ export function specializeArrayReads<M extends PhysicalModuleStorage<NeutralInst
   const { arrays } = s;
   const isRead = directCallMatcher(mod);
   const readers: WasmFunction<NeutralInstr>[] = [];
-  const known = new Map<string, number | undefined>();
+  const known = new Map<string, number>();
   /** The reader of the literal key `key` in place of the general read `original`. */
   const readerOf = (original: number, key: number): number | undefined => {
-    const site = `${original}:${key}`;
-    if (known.has(site)) return known.get(site);
     const name = literalName(mod.globals[key], s);
-    const typeIdx = mod.functions[original]!.typeIdx;
-    const miss: NeutralInstr[] = [
-      get(0),
-      globalGet(key),
-      original === general.fused ? n(0) : get(0),
-      { op: "call", funcIdx: original },
-    ];
-    let reader: WasmFunction<NeutralInstr> | undefined;
-    if (name === "length") reader = lengthReader(s, arrays, typeIdx, miss);
-    else if ((name === "push" || name === "pop") && arrays.prototype !== undefined)
-      reader = methodReader(s, arrays.prototype, typeIdx, miss);
-    const index = reader && mod.functions.length + readers.push(reader) - 1;
-    known.set(site, index);
+    const isMethod = (name === "push" || name === "pop") && arrays.prototype !== undefined;
+    if (!isMethod && name !== "length") return;
+    const kind = `${original}:${isMethod}`;
+    let index = known.get(kind);
+    if (index === undefined) {
+      const miss = generalCall(original, isMethod ? get(1) : globalGet(key));
+      const { typeIdx } = mod.functions[original]!;
+      const reader = isMethod
+        ? methodReader(s, arrays.prototype, typeIdx, miss)
+        : lengthReader(s, arrays, typeIdx, miss);
+      index = mod.functions.length + readers.push(reader) - 1;
+      known.set(kind, index);
+    }
     return index;
   };
+  /** The key is a literal at the call where that is known, for the passes that look for one. */
+  const generalCall = (original: number, key: NeutralInstr): NeutralInstr[] => [
+    get(0),
+    key,
+    original === general.fused ? n(0) : get(0),
+    { op: "call", funcIdx: original },
+  ];
   /** The general read of the call at `i`, where only its key decides the answer beside the object. */
   const generalRead = (ops: readonly NeutralInstr[], i: number): number | undefined => {
     if (ops[i - 1]?.op === "i32.const" && isRead(ops[i]!, general.fused)) return general.fused;
