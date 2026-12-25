@@ -3232,7 +3232,7 @@ export function compileIrPathFunctions(
   // Phase 3 once the registries exist; both share the same underlying
   // logic for the methods both expose.
   // -------------------------------------------------------------------------
-  const checkerOptions = contextWithScalarProof(ctx);
+  const checkerAndProof = contextWithScalarProof(ctx);
   const fromAstResolver = makeFromAstResolver(
     ctx,
     classShapes,
@@ -3339,7 +3339,7 @@ export function compileIrPathFunctions(
           allocRegistry,
           // #2780 (hybrid Row 6): thread the TS checker so `lowerArrayLiteral`
           // can discharge the widening-escape proof via `getContextualType`.
-          ...checkerOptions,
+          ...checkerAndProof,
           oracle: ctx.oracle,
           hostDynamicClassMethodNames: ctx.hostDynamicClassMethodNames,
         });
@@ -3565,7 +3565,7 @@ export function compileIrPathFunctions(
           classShapes,
           resolver: fromAstResolver,
           allocRegistry,
-          ...checkerOptions,
+          ...checkerAndProof,
           oracle: ctx.oracle,
           hostDynamicClassMethodNames: ctx.hostDynamicClassMethodNames,
         };
@@ -3766,7 +3766,7 @@ export function compileIrPathFunctions(
             allocRegistry,
             // #2780 (hybrid Row 6): thread the TS checker for the
             // ArrayLiteral widening-escape proof in method bodies too.
-            ...checkerOptions,
+            ...checkerAndProof,
             oracle: ctx.oracle,
             hostDynamicClassMethodNames: ctx.hostDynamicClassMethodNames,
           });
@@ -3963,7 +3963,7 @@ export function compileIrPathFunctions(
         classShapes: moduleInitClassShapes,
         resolver: fromAstResolver,
         allocRegistry,
-        ...checkerOptions,
+        ...checkerAndProof,
         oracle: ctx.oracle,
         hostDynamicClassMethodNames: ctx.hostDynamicClassMethodNames,
       });

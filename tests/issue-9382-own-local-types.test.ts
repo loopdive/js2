@@ -81,6 +81,13 @@ const PROGRAMS: Readonly<Record<string, NumberProgram>> = {
      let f = yes ? yes + 1 : 1; f = "t"; let g = d; g = "u";
      out.push(typeof a, a, typeof b, b, typeof c, c, typeof d, d, typeof e, e, typeof f, f, typeof g, g);`,
   ),
+  "one of two values, of different types": seen(
+    ``,
+    `const yes = out.length === 0; let a = yes + 1; a = (yes + 1) && yes; let b = yes + 1; b = yes && (yes + 1);
+     let c = yes + 1; c = (yes - 1) || "s"; let d = yes + 1; d = (yes + 1) && null; let e = yes + 1; e = (yes + 1) && yes && "s";
+     let f = 1; f = (yes + 1) && "s"; let g = 1; g = (yes + 1) ?? yes; let h = yes; h = (yes + 1) && yes;
+     out.push(typeof a, a, typeof b, b, typeof c, c, typeof d, d, typeof e, e, typeof f, f, typeof g, g, typeof h, h);`,
+  ),
   "what may be missing": seen(
     `const list = [1, 2, 3], floats = new Float64Array(2);`,
     `const a = list[7]; const b = floats[9]; const c = [].pop(); const d = floats[1]; const n = list.length > 2 ? 1 : undefined;

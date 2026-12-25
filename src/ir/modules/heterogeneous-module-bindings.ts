@@ -87,8 +87,9 @@ function assignmentWidens(
 
 /**
  * (#8391) The first value, an initializer or (#9382) its type, is of one JavaScript type, and `write` stores a value
- * known to be of another, on some path at least. Unlike in {@link assignmentWidens} a value of unknown type is no evidence: the locals ask separately whether
- * a store is the dynamic value.
+ * known to be of another, on some path at least. Unlike in {@link assignmentWidens} a value of unknown type is no
+ * evidence, as it may well be a number (`b + 5` of a boolean `b`): the locals ask separately whether a store is the
+ * dynamic value. (#9382) Of a logical expression without a type each side is asked.
  */
 export function storeRetypes(
   source: HeterogeneousBindingQuerySource,
@@ -103,6 +104,10 @@ export function storeRetypes(
   const stored = identifierWriteFact(oracle, write);
   const storedTags =
     stored === undefined ? [identifierWriteTag(oracle, write, initialTag, false)] : [...jsTagsOfFact(stored)];
+  if (storedTags.length === 0 && write.kind === "value") {
+    const sides = logicalSides(write.expr);
+    return sides.some((expr) => storeRetypes(oracle, initialTag, { ...write, expr }));
+  }
   return storedTags.some((tag) => tag !== "mixed" && tag !== initialTag);
 }
 
@@ -114,6 +119,18 @@ function isSum(expression: ts.Expression): boolean {
     (node.operatorToken.kind === ts.SyntaxKind.PlusToken || node.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken)
   );
 }
+
+/** The operands of `a && b`, `a || b` and `a ?? b`, whose value is one of them. */
+function logicalSides(expression: ts.Expression): readonly ts.Expression[] {
+  const node = skipOuterExpressions(expression);
+  return ts.isBinaryExpression(node) && LOGICAL_OPERATORS.has(node.operatorToken.kind) ? [node.left, node.right] : [];
+}
+
+const LOGICAL_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.AmpersandAmpersandToken,
+  ts.SyntaxKind.BarBarToken,
+  ts.SyntaxKind.QuestionQuestionToken,
+]);
 
 /** True when `expression` is a literal `void <expr>`, ignoring parentheses. */
 function isSyntacticVoidPlaceholder(expression: ts.Expression): boolean {

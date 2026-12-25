@@ -68,11 +68,13 @@ export type OperandFamily =
 /** The checker's number / string / boolean proof of a value ({@link classifyPrimitiveProof}). */
 export type PrimitiveProof = "number" | "string" | "boolean" | "unprovable";
 
+/** The flags of a type whose every value is a string. */
+export const STRING_PROOF_FLAGS = ts.TypeFlags.StringLike | ts.TypeFlags.TemplateLiteral | ts.TypeFlags.StringMapping;
+
 /**
  * #2781 (hybrid Row 7) — TS-type-keyed primitive classifier. The reusable
- * operand-type proof shared by the binary fast paths (and, going forward, rows
- * 3 packed-`i32` and 5 unboxed-number-locals, which need the same "provably
- * number / does-not-escape-to-`any`" judgement).
+ * operand-type proof shared by the binary fast paths and the legacy pipeline's
+ * unboxed locals (`src/legacy/ir-bridge/scalar-local-proof.ts`).
  *
  * Returns the provable primitive class of a TS type for the purpose of
  * discharging a fast-path safety predicate `P`:
@@ -93,8 +95,6 @@ export type PrimitiveProof = "number" | "string" | "boolean" | "unprovable";
  * collapse to `i32` / `f64` at the Wasm level, so the kind cannot distinguish a
  * numeric-add operand from a boolean / `any` one.
  */
-export const STRING_PROOF_FLAGS = ts.TypeFlags.StringLike | ts.TypeFlags.TemplateLiteral | ts.TypeFlags.StringMapping;
-
 export function classifyPrimitiveProof(t: ts.Type): PrimitiveProof {
   // Union (incl. the intrinsic `boolean`, which is internally `true | false`):
   // every constituent must share the SAME provable class. Any unprovable
