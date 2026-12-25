@@ -27,8 +27,8 @@ follows a name only to a `const`, so the length was unknown. With `const N` the 
 
 ## Implementation Plan
 
-- `StaticIntegerRangeContext` gets `keepsInitializer`: every read of the variable finds the value of its initializer. The
-  range proof asks it once per variable that is no `const`. Contexts without it answer as before.
+- `StaticIntegerRangeContext` gets `keepsInitializer`: every read of the variable finds the value of its initializer
+  or throws. The range proof asks it once per variable that is no `const`. Contexts without it answer as before.
 - `sourceNumberVectors` already had the two halves of that answer (`isInitializedLocal` or `isInitializedInModule`, and no
   other write), spelled inline for typed arrays. They become one `keepsInitializer`, used for both.
 - The modules that ask for ranges there get the one context `ranges` in place of a `{ oracle }` built at each call.
@@ -39,14 +39,29 @@ early is no constant; no new traversal in the compiler.
 
 ## Results
 
-The Rust comparison's `numbers.js`, unchanged, Node 25, 2026-12-25, best run in ms:
+The Rust comparison's `numbers.js`, unchanged, Node 25 on an x64 cloud box, 2026-12-25, best run in ms:
 
-| | before (#9472) | after | V8 |
-| --- | --- | --- | --- |
-| sieve, linear memory | 33 | 4.6 | 3.9 |
-| sieve, WasmGC | 34 | 3.4 | 3.9 |
-| matrices, linear memory | 273 | 47 | 9.5 |
-| matrices, WasmGC | 287 | 34 | 9.5 |
+| | before (#9472) | after | the same with `const` | V8 |
+| --- | --- | --- | --- | --- |
+| sieve, linear memory | 33 | 3.6 | 3.6 | 3.9 |
+| sieve, WasmGC | 34 | 3.3 | 3.4 | 3.9 |
+| matrices, linear memory | 273 | 32 | 32 | 9.5 |
+| matrices, WasmGC | 287 | 33 | 36 | 9.5 |
 
-The matrices need integer indexes from parameters (PR 9055) next. 176 runs of random programs whose lengths, bounds and
-indexes use such variables answer what Node answers.
+The matrices need integer indexes from parameters (PR 9055) next. The eight programs of `check:speed` compile to the
+same code. 176 runs of random programs whose lengths, bounds and indexes use such variables answer what Node answers.
+
+## Review
+
+An agent with fresh context compared 234 programs with the base and found two faults, both fixed here:
+
+- A known length was emitted without its source, so `new Float64Array(N)` ahead of `let N = 5` did not throw. `const` had
+  the same fault before. `lowerLength` now lowers the source always; the optimizer drops what has no effect.
+- `isHoistedVar` took the whole `if` or `switch` for the place a `var` is bound in, so the other arm or a later case read
+  the value of a declaration that did not run. The place is now the arm or the case.
+
+Kept apart: `proven-types.ts` asks a similar question before the program has hoisting facts, so it admits only `let` and
+`const` in functions.
+
+Older and open: a module that calls its own function through a computed name of its own namespace
+(`me["ma" + "ke"]()`) reads a later `let` without a ReferenceError. That holds without arrays too.

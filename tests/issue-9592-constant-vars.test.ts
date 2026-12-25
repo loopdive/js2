@@ -49,6 +49,27 @@ const EARLY: Record<string, Program> = {
     `function make() { return new Int32Array(N).length; } let early = make(); var N = 4; var X = new Int32Array(N);`,
     `${FILL} return s * 100 + early * 10 + make();`,
   ],
+  ...Object.fromEntries(
+    ["let", "const"].map((kind) => [
+      `a \`${kind}\` that a function reads too early`,
+      [
+        `let r = 0; try { r = size(); } catch (e) { r = e instanceof ReferenceError ? 1 : 2; } ${kind} N = 5; function size() { const X = new Float64Array(N); X[0] = 7; return X[0]; }`,
+        `return r * 10 + size();`,
+      ] as const,
+    ]),
+  ),
+  "a function's `let` read too early": [
+    ``,
+    `let r = 0; try { r = size(); } catch (e) { r = 1; } let n = 5; function size() { const X = new Float64Array(n); X[0] = 7; return X[0]; } return r * 10 + size();`,
+  ],
+  "a `var` in the arm of an `if` that did not run": [
+    `function size(c) { if (c === 0) var n = 5; else if (c === 1) return new Float64Array(n).length; return n; }`,
+    `return size(1) * 10 + size(0);`,
+  ],
+  "a `var` in a case that did not run": [
+    `function size(c) { switch (c) { case 0: var n = 5; case 1: return new Float64Array(n).length; case 2: return n === undefined ? 1 : 2; } }`,
+    `return size(0) * 100 + size(1) * 10 + size(2);`,
+  ],
   "a declaration behind the array": [`var X = new Int32Array(N); var N = 4;`, `${FILL} return s * 10 + X.length;`],
   "a function's `var` read in the first round of a loop": [
     ``,

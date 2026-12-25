@@ -195,7 +195,7 @@ export function scriptVarReadsFollowInitializer(
  * A module's own variable, which every read finds with the value of its initializer (#8886): the module exports it
  * nowhere here and has no code that finds names at run time. A `let` or `const` read too early throws; a `var` must not
  * be read then, nor be declared again. Its functions have other names in a module that imports itself; a longer cycle
- * of imports is refused where it reads too early (`early-module-reads.ts`). Writes are the caller's question.
+ * of imports is refused where it reads too early (`early-binding-reads.ts`). Writes are the caller's question.
  */
 export function isInitializedInModule(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
   const { name, parent: list } = declaration;

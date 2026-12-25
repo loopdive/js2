@@ -330,7 +330,7 @@ function isBodyVarDeclarator(
 }
 
 /**
- * Whether `reference` lies before `declaration` or outside the statement from-ast binds it in: its block, case block,
+ * Whether `reference` lies before `declaration` or outside the statement from-ast binds it in: its block, case,
  * loop or `if` arm. A declaration that is a statement of the function body itself is bound for all the code after it.
  */
 function outside(reference: ts.Identifier, declaration: ts.VariableDeclaration): boolean {
@@ -344,7 +344,7 @@ function bindingContainer(declaration: ts.VariableDeclaration): ts.Node | undefi
   if (ts.isForStatement(statement)) return statement;
   let container = statement.parent;
   while (ts.isLabeledStatement(container)) container = container.parent;
-  if (ts.isCaseClause(container) || ts.isDefaultClause(container)) return container.parent;
+  if (ts.isIfStatement(container)) return statement;
   return container === enclosingFunctionBody(declaration) ? undefined : container;
 }
 

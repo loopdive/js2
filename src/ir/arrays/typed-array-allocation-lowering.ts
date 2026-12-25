@@ -50,8 +50,10 @@ function allocate(memory: NumberMemory, length: IrValueId, builder: IrFunctionBu
 function lowerLength(source: ts.Expression, memory: NumberMemory, host: NumberBufferLoweringHost): IrValueId {
   const { builder } = host;
   const longest = Math.floor(MAX_BYTE_LENGTH / BUFFER_LAYOUTS[memory.element].bytes);
+  // Lowered where the length is known too: a name in it throws before its declaration has run.
+  const value = host.lowerValue(source);
   if (memory.length !== undefined && memory.length >= 0 && memory.length <= longest) return i32(builder, memory.length);
-  const length = builder.emitUnary("f64.trunc", toF64(toNumber(host.lowerValue(source), builder), builder), F64);
+  const length = builder.emitUnary("f64.trunc", toF64(toNumber(value, builder), builder), F64);
   return lowerCheckedLength(length, { longest, message: "Invalid typed array length" }, builder);
 }
 

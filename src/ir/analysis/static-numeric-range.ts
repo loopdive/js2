@@ -15,7 +15,7 @@ import {
 
 export interface StaticIntegerRangeContext {
   readonly oracle: Pick<TypeOracle, "variableDeclarationOf">;
-  /** Every read of the variable, which need not be a `const`, finds the value of its initializer. */
+  /** Every read of the variable, which need not be a `const`, finds the value of its initializer or throws. */
   readonly keepsInitializer?: (declaration: ts.VariableDeclaration) => boolean;
   /** The range of an expression this proof has none for. Its value may be a fraction, and so may one computed from it. */
   readonly otherRange?: (expression: ts.Expression) => StaticIntegerRange | undefined;
@@ -182,7 +182,7 @@ function constIdentifierRange(
   if (!declaration.initializer) return undefined;
   // Do not fold a lexical binding through its temporal dead zone. Comparing
   // source positions also rejects a later declaration referenced from an
-  // earlier const initializer.
+  // earlier initializer.
   if (identifier.getSourceFile() !== declaration.getSourceFile() || identifier.getStart() <= declaration.getEnd()) {
     return undefined;
   }
