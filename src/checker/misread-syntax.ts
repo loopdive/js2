@@ -11,6 +11,7 @@
  */
 import { isStrictContext } from "../shared/is-strict-function.js";
 import { ts } from "../ts-api.js";
+import { parseNewerLetters } from "./newer-identifier-letters.js";
 
 interface StandIn {
   readonly start: number;
@@ -41,16 +42,16 @@ const LET_BEFORE_BREAK = /\blet[^\S\r\n]*(?:[\r\n\u2028\u2029]|\/[/*])/;
 /** TypeScript's "',' expected", its answer to an `in` it does not read. */
 const EXPECTED = 1005;
 
-/** `ts.createSourceFile`, with the misread places as the language reads them. */
+/** `parseNewerLetters`, with the misread places as the language reads them. */
 export function parseMisreadSyntax(...args: Parameters<typeof ts.createSourceFile>): ts.SourceFile {
   const [fileName, text, ...options] = args;
   const standIns: StandIn[] = [];
-  let source = ts.createSourceFile(...args);
+  let source = parseNewerLetters(...args);
   // One misread place for each parse: what TypeScript answers after the first is its recovery.
   for (let next = misread(source); next; next = misread(source)) {
     standIns.push(next);
     const replaced = `${source.text.slice(0, next.start)}${next.text}${source.text.slice(next.start + next.text.length)}`;
-    source = ts.createSourceFile(fileName, replaced, ...options);
+    source = parseNewerLetters(fileName, replaced, ...options);
   }
   if (standIns.length === 0) return source;
   restoreNodes(source, new Map(standIns.map((standIn) => [standIn.start, standIn])));
