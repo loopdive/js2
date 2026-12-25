@@ -16,12 +16,12 @@
 // assumptions intact.
 //
 // A single pass performs one merge per block (the first eligible one it
-// finds). The caller (`integration.ts`) loops CF → DCE → simplifyCFG
-// until none of them make progress — so chained merges (A → B → C)
-// converge in a few iterations.
+// finds). The caller (`clean-up.ts`) repeats its round while blocks go
+// away, so chained merges (A → B → C) converge in a few rounds.
 
-import { asBlockId, type IrBlock, type IrBranch, type IrFunction, type IrTerminator } from "../nodes.js";
+import type { IrBlock, IrFunction } from "../nodes.js";
 import { rawPredecessorCounts } from "../analysis/dominance.js";
+import { withOnlyBlocks } from "./renumber-blocks.js";
 
 /**
  * Merge trivially-linked blocks. Returns the same reference when no
@@ -76,78 +76,19 @@ export function simplifyCFG(fn: IrFunction): IrFunction {
 // ---------------------------------------------------------------------------
 
 /**
- * Merge `blocks[targetId]` into `blocks[sourceId]`. The merged block takes
- * `sourceId`'s id, keeps `sourceId`'s instrs followed by `targetId`'s
- * instrs, and adopts `targetId`'s terminator. The resulting blocks array
- * drops `targetId` and renumbers everything after it.
+ * Merge `blocks[targetId]` into `blocks[sourceId]`: the source's instructions, then the target's, and the target's
+ * terminator.
  */
 function mergeAt(fn: IrFunction, sourceId: number, targetId: number): IrFunction {
   const source = fn.blocks[sourceId]!;
   const target = fn.blocks[targetId]!;
-
-  const mergedInstrs = [...source.instrs, ...target.instrs];
-  const mergedSource: IrBlock = {
-    id: source.id,
-    blockArgs: source.blockArgs,
-    blockArgTypes: source.blockArgTypes,
-    instrs: mergedInstrs,
+  const merged: IrBlock = {
+    ...source,
+    instrs: [...source.instrs, ...target.instrs],
     terminator: target.terminator,
   };
-
-  // Build old→new block-index map (skipping targetId).
-  const oldToNew = new Map<number, number>();
-  let newIdx = 0;
-  for (let j = 0; j < fn.blocks.length; j++) {
-    if (j === targetId) continue;
-    oldToNew.set(j, newIdx++);
-  }
-
-  const newBlocks: IrBlock[] = [];
-  for (let j = 0; j < fn.blocks.length; j++) {
-    if (j === targetId) continue;
-    const block = j === sourceId ? mergedSource : fn.blocks[j]!;
-    const rewriteId = oldToNew.get(j)!;
-    newBlocks.push({
-      id: asBlockId(rewriteId),
-      blockArgs: block.blockArgs,
-      blockArgTypes: block.blockArgTypes,
-      instrs: block.instrs,
-      terminator: rewriteTerminatorTargets(block.terminator, oldToNew, fn.name),
-    });
-  }
-
-  return {
-    ...fn,
-    blocks: newBlocks,
-  };
-}
-
-function rewriteTerminatorTargets(
-  t: IrTerminator,
-  oldToNew: ReadonlyMap<number, number>,
-  funcName: string,
-): IrTerminator {
-  switch (t.kind) {
-    case "return":
-    case "unreachable":
-      return t;
-    case "br":
-      return { kind: "br", branch: rewriteBranch(t.branch, oldToNew, funcName), site: t.site };
-    case "br_if":
-      return {
-        kind: "br_if",
-        condition: t.condition,
-        ifTrue: rewriteBranch(t.ifTrue, oldToNew, funcName),
-        ifFalse: rewriteBranch(t.ifFalse, oldToNew, funcName),
-        site: t.site,
-      };
-  }
-}
-
-function rewriteBranch(br: IrBranch, oldToNew: ReadonlyMap<number, number>, funcName: string): IrBranch {
-  const next = oldToNew.get(br.target as number);
-  if (next === undefined) {
-    throw new Error(`ir/passes/simplify-cfg: branch to missing block ${br.target as number} in ${funcName}`);
-  }
-  return { target: asBlockId(next), args: br.args };
+  return withOnlyBlocks(
+    fn,
+    fn.blocks.filter((block) => block !== target).map((block) => (block === source ? merged : block)),
+  );
 }
