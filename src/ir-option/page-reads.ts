@@ -21,6 +21,9 @@ interface PageReads {
   readonly warnings: readonly PageWarning[];
 }
 
+/** Programs without a page measure time too: this is for the clock to bring (#9257), not for a page. */
+const OF_CLOCK: ReadonlySet<string> = new Set(["performance"]);
+
 const isAmbient = (declaration: ts.Declaration): boolean =>
   (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Ambient) !== 0;
 
@@ -59,7 +62,7 @@ export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeCheck
   const symbolOf = (name: string): ts.Symbol | undefined => {
     if (!symbols.has(name)) {
       const global =
-        GLOBAL_VALUE_NAMES.has(name) || own.has(name)
+        GLOBAL_VALUE_NAMES.has(name) || OF_CLOCK.has(name) || own.has(name)
           ? undefined
           : checker.resolveName(name, undefined, ts.SymbolFlags.Value, false);
       const isOfPage = global?.declarations?.some(isDomDeclaration) === true;

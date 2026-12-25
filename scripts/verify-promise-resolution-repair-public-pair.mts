@@ -2,6 +2,7 @@
 // Measurement recipes and compile/instantiate/action code are retained from that runner.
 // Candidate admission is an externally SHA-pinned complete source/producer manifest.
 // A successful repair is NOT byte preservation, baseline correctness or IR retirement.
+import "./lib/direct-path.mjs";
 import assert from "node:assert/strict";
 import { loadavg } from "node:os";
 import { sourceSnapshot, readPinnedManifest, assertManifestCurrent } from "./lib/promise-repair-source-manifest.mjs";

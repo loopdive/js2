@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type { IrClosureSignature, IrType } from "../../../ir/core/types.js";
 import type { IrClosureLowering } from "../../../runtime/wasmgc/values/closure-layouts.js";
 import { signatureKey } from "../../../ir/program/abi-signatures.js";
@@ -136,9 +137,8 @@ function issuedSignatures({ requirements, closures, shapes }: NativeSourceClosur
 }
 /**
  * The owner of a pack this transaction reserved. Per-use lookups stop here: the pack and its requirements are frozen,
- * and the full `requireNativeSourceClosureTypes` still runs once at the realm, invocation and callables boundaries,
- * where a changed capture layout fails the compile. Re-deriving the whole plan at every use only re-proved this
- * compile's own data, once per closure use.
+ * and `requireNativeSourceClosureTypes` checks the identities once at the realm, invocation and callables boundaries.
+ * With the self-checks it also derives the whole plan again there, where a changed capture layout fails the compile.
  */
 function reservedOwner(tx: PhysicalModuleReservations, pack: NativeSourceClosureTypes): Owner {
   const owner = owners.get(pack);
@@ -398,6 +398,8 @@ export function requireNativeSourceClosureTypes(
     owner.carriers.strings?.types !== owner.stringTypes
   )
     fail("changed physical carrier identities");
+  // The rest derives the pack again from what its reservation authenticated: a self-check (#7380).
+  if (!preparedValidationEnabled()) return pack;
   authenticateCarriers(tx, owner.carriers, expectedRequirements);
   const fresh = signaturePlan(tx, expectedRequirements, owner.carriers, owner.builtins);
   same(fresh.closurePlan, pack.closurePlan, "changed source signature plan");

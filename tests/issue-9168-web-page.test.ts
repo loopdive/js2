@@ -180,7 +180,7 @@ describe.each(["standalone", "linear"] as const)("#9168 a web page on %s", (targ
     expect(result.capabilityRequirements).toMatchObject([{ id: "page", selectedProviders: ["embedder"] }]);
     for (const source of [
       "export function f(document: { id: number }): number { return document.id; }",
-      'export function f(): boolean { return typeof document === "undefined"; }',
+      'export function f(): string { return typeof document === "undefined" ? "none" : document.body.tagName; }',
     ]) {
       expect((await build(source, target)).imports).toEqual([]);
     }

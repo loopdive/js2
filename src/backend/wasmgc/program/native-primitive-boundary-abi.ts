@@ -42,12 +42,14 @@ function fail(detail: string): never {
 function same(actual: unknown, expected: unknown, detail: string): void {
   if (preparedIrDataMismatch(actual, expected) !== undefined) fail(detail);
 }
-function intrinsicDemands(demands: NativeStringValueDemands, id: IntrinsicId) {
-  return demands.intrinsics.filter(
-    (row) =>
-      row.instruction.id === id &&
-      demands.buffers[demands.occurrences[row.occurrence]!.bufferIndex]!.view === "projection",
+/** The projection's uses of each intrinsic. */
+function intrinsicDemands(demands: NativeStringValueDemands) {
+  const rows = rowsByKey(demands.intrinsics, (row) =>
+    demands.buffers[demands.occurrences[row.occurrence]!.bufferIndex]!.view === "projection"
+      ? row.instruction.id
+      : undefined,
   );
+  return (id: IntrinsicId) => rows.get(id) ?? [];
 }
 
 /** Actual keyed Get proof is required before the permissive payload reader is selected. */
@@ -63,7 +65,8 @@ export function selectNativeBooleans(
     )
       fail("different invocation/string demand owner");
   }
-  const unboxes = intrinsicDemands(demands, "js.boolean.unbox");
+  const usesOf = intrinsicDemands(demands);
+  const unboxes = usesOf("js.boolean.unbox");
   for (const row of unboxes) {
     const proof = invocation?.objectResults;
     if (
@@ -90,15 +93,12 @@ export function selectNativeBooleans(
     whole ||
     getterBox ||
     (demands.projection.prepared.manifest.policy.booleanBoundary.box === "native" &&
-      intrinsicDemands(demands, "js.boolean.box").length > 0);
+      usesOf("js.boolean.box").length > 0);
   // (#7354 D1) Dynamic strict equality calls the same predicate and payload
   // reader a proven extraction does; (#7354 Ty) the Boolean `typeof` test is
   // that predicate.
   const readers =
-    whole ||
-    unboxes.length > 0 ||
-    intrinsicDemands(demands, "js.value.strict_eq").length > 0 ||
-    intrinsicDemands(demands, "js.value.is_boolean").length > 0;
+    whole || unboxes.length > 0 || usesOf("js.value.strict_eq").length > 0 || usesOf("js.value.is_boolean").length > 0;
   return box || readers
     ? { selection: Object.freeze({ ...(box ? { boxMode: "interned" as const } : {}), unbox: readers }) }
     : {};
@@ -160,8 +160,9 @@ function nativeIntrinsicRows(input: NativeStringValueReservationInput): readonly
 export function nativeIntrinsicAbiBindings(input: NativeStringValueReservationInput, baseOrder: number) {
   const { program, projection } = input.demands;
   const manifest = projection.prepared.manifest;
+  const usesOf = intrinsicDemands(input.demands);
   return nativeIntrinsicRows(input).flatMap(({ feature, provider, role, admitted }) => {
-    const uses = intrinsicDemands(input.demands, feature);
+    const uses = usesOf(feature);
     // A policy that does not admit the native arm selected another authority
     // (the host import), which is not a native resource binding.
     if (!uses.length || !admitted) return [];

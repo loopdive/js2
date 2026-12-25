@@ -49,6 +49,13 @@ web page code on this path (2026-12-25).
 - **Reuse:** `name-reads.ts` holds the two questions about a name that #9177 asks as well; its copy goes when both are
   on main.
 
+## With the IR path as the default (#9177)
+
+- What a program gets from its page is no longer refused by `program-needs.ts`. What stays refused, by name: a class that
+  extends one of the page, a member of the class itself (`URL.createObjectURL`), `globalThis.document` and a bare
+  `innerWidth`. With `ir: true` such code compiles and fails where it runs.
+- `performance` brings no page: programs without one measure time too. It waits for the clock of #9257.
+
 ## Limits
 
 - Bare globals that hold a number or text (`innerWidth`, `scrollY`, `name`): write `window.innerWidth`.

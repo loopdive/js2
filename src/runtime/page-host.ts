@@ -15,25 +15,34 @@ import {
   WINDOW,
   type Wire,
 } from "../shared/contracts/page-abi.js";
+import type { ImportIntent } from "../index.js";
 import type { DomCapabilityRoot } from "./dom-capability-adapter.js";
 import { hostError } from "./thrown-value.js";
 import { bytesOf, type Holder, isError, isHolder, isList, isRecord, tagOf, textOfBytes } from "./page-values.js";
+import { settleAfterCall } from "./value-bridge.js";
 import { callsOutside, DomSubtree, setsOutside } from "./dom-containment.js";
 
 export type PageRoot = Element | ShadowRoot | Document | DomCapabilityRoot;
 
 export type PageGlobals = Readonly<Record<string, unknown>>;
 
-export interface PageHostOptions {
-  /** Without one the program has no `document`. */
-  readonly root: PageRoot | undefined;
-  /** More globals of the page for the program, such as `fetch` or a storage of its own. */
-  readonly globals: PageGlobals | undefined;
-  /** The program's exports, once its instance exists. */
-  exports(): Record<string, Function> | undefined;
-  /** Runs after a call the page makes, which may have settled a promise that JavaScript waits for. */
-  afterCall(exports: Record<string, Function>): void;
+export interface PageOptions {
+  /** The program's element, or the document. Without one the program has no `document`. */
+  domRoot?: PageRoot;
+  /** (#9298) Globals of the page, such as `fetch` or `localStorage`, for a program whose `domRoot` is an element. */
+  pageGlobals?: PageGlobals;
 }
+
+/** The program's exports, once its instance exists. */
+type ProgramExports = () => Record<string, Function> | undefined;
+
+/** What the import of `intent` calls, if that is the page. */
+export const pageBinding = (
+  intent: ImportIntent,
+  options: PageOptions | undefined,
+  exports: ProgramExports,
+): Function | undefined =>
+  intent.type === "page_exchange" ? new PageHost(options ?? {}, exports).exchange : undefined;
 
 /** What the page's document makes for a program that lives in an element. A range, say, would reach around that. */
 const MAKERS = new Set([
@@ -105,8 +114,10 @@ export class PageHost {
   private request = "";
   private reply = "";
 
-  constructor(private readonly options: PageHostOptions) {
-    const { root, globals = {} } = options;
+  constructor(
+    { domRoot: root, pageGlobals: globals = {} }: PageOptions,
+    private readonly exports: ProgramExports,
+  ) {
     this.isWhole = root !== undefined && "nodeType" in root && root.nodeType === DOCUMENT_NODE;
     if (root) {
       this.document = documentOf(root);
@@ -307,7 +318,7 @@ export class PageHost {
   }
 
   private callProgram(number: number, args: readonly unknown[]): unknown {
-    const exports = this.options.exports();
+    const exports = this.exports();
     if (!exports)
       throw new Error(
         "The page called a program that has no instance yet. Call setInstance of its imports. A program whose start " +
@@ -321,7 +332,8 @@ export class PageHost {
     } finally {
       this.calls.pop();
       // Promise jobs wait while code of the program does.
-      if (this.answering === 0) this.options.afterCall(exports);
+      // It may have settled a promise that JavaScript waits for.
+      if (this.answering === 0) settleAfterCall(exports);
     }
   }
 }

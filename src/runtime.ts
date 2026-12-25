@@ -98,7 +98,7 @@ import {
   prepareCompiledCapabilityAuthority,
   type CompiledCapabilityAuthorityOptions,
 } from "./runtime/compiled-capability-authority.js";
-import { type PageGlobals, PageHost, type PageRoot } from "./runtime/page-host.js";
+import { pageBinding, type PageOptions } from "./runtime/page-host.js";
 import {
   createStandaloneTimerCallbackBridge,
   wrapStandaloneTimerCallback,
@@ -170,7 +170,7 @@ import { _crossModuleCallbackState, _hostToPrimitive, _wasmDateToPrimitive } fro
 import { _marshalWasmDateForHost, _wasmToPlain } from "./runtime/host-plain-copy.js";
 import { wrapWithDomContainment } from "./runtime/dom-containment.js";
 import { hostError, readThrownValue } from "./runtime/thrown-value.js";
-import { settleAfterCall, splitValueBridge } from "./runtime/value-bridge.js";
+import { splitValueBridge } from "./runtime/value-bridge.js";
 export { buildWasiPolyfill } from "./runtime/wasi-polyfill.js";
 
 /**
@@ -4032,10 +4032,7 @@ export function checkPolicy(manifest: ImportDescriptor[], policy: ImportPolicy):
  * `setExports(instance.exports)` remains available for legacy callback, vec,
  * closure, and string wiring.
  */
-export interface BuildImportsOptions extends CompiledCapabilityAuthorityOptions {
-  domRoot?: PageRoot;
-  /** (#9298) Globals of the page, such as `fetch` or `localStorage`, for a program whose `domRoot` is an element. */
-  pageGlobals?: PageGlobals;
+export interface BuildImportsOptions extends CompiledCapabilityAuthorityOptions, PageOptions {
   globalSandbox?: Record<string, any>;
   /**
    * Install compatibility-only ambient Iterator/RegExp shims. Defaults to
@@ -4158,13 +4155,6 @@ export function buildImports(
   // parent registries — initialized in `instanceState` above (was module-level,
   // which crossed and retained concurrently-live instances).
 
-  const pageHost = (): PageHost =>
-    new PageHost({
-      root: options?.domRoot,
-      globals: options?.pageGlobals,
-      exports: callbackState.getExports,
-      afterCall: settleAfterCall,
-    });
   for (const imp of manifest) {
     if (imp.module !== "env") continue;
     if (options?.ambientCompatibility === false) {
@@ -4184,7 +4174,7 @@ export function buildImports(
     fn =
       domBinding ??
       clockBinding ??
-      (imp.intent.type === "page_exchange" ? pageHost().exchange : undefined) ??
+      pageBinding(imp.intent, options, callbackState.getExports) ??
       resolveImport(
         imp.intent,
         deps,
