@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 export { reserveExceptionReader } from "./native-exception-kind.js";
 import { objectModes } from "./realm-object-modes.js";
+import { heldFamilies, type HeldFamilies } from "./native-realm-held-families.js";
 import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import { reserveSharedRegExpLiterals } from "../resources/native-regexp-shared-literals.js";
 import { DISTINCT_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-record-layout.js";
@@ -10,9 +11,6 @@ import { globalVariableSlots } from "./global-variable-slots.js";
 import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { NativeNumberSlots } from "./number-projection.js";
 import {
-  ARRAY_BUFFER_PROTOTYPE_ID,
-  DATE_PROTOTYPE_ID,
-  GENERATOR_PROTOTYPE_ID,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_PROTOTYPE_ID,
   TYPED_ARRAY_PROTOTYPE_ID,
@@ -25,7 +23,6 @@ import {
   functionInitializers,
   hintedLookupFeatures,
   recordInitializers,
-  sourceTextFeatures,
   stringCursorFeatures,
 } from "./realm-feature-groups.js";
 import {
@@ -36,22 +33,12 @@ import {
 import { firstSlot, reserveOrdinarySlotSubtype, SOURCE_TEXT_SLOT } from "../resources/native-slot-carriers.js";
 import { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "../resources/native-realm-regexp.js";
 import { heldRegExpAccessors, reserveNativeRealmRegExpAccessors } from "../resources/native-realm-regexp-accessors.js";
-import {
-  heldCollectionSizes,
-  reserveNativeRealmCollections,
-  usesCollectionStorage,
-} from "../resources/native-realm-collections.js";
+import { reserveNativeRealmCollections } from "../resources/native-realm-collections.js";
 import { reserveNativeRealmGenerators } from "../resources/native-realm-generators.js";
-import { holdsDisposableStacks, reserveNativeRealmDisposables } from "../resources/native-realm-disposables.js";
-import { ITERATOR_PROTOTYPE_IDS, reserveNativeRealmIterators } from "../resources/native-realm-iterators.js";
-import { usesPrivateElements } from "../resources/native-realm-private-elements.js";
-import {
-  proxyOperand,
-  realmCallableTest,
-  reserveNativeRealmProxies,
-  usesProxies,
-} from "../resources/native-realm-proxies.js";
-import { reserveNativeRealmPromises, usesPromises } from "../resources/native-realm-promises.js";
+import { reserveNativeRealmDisposables } from "../resources/native-realm-disposables.js";
+import { reserveNativeRealmIterators } from "../resources/native-realm-iterators.js";
+import { proxyOperand, realmCallableTest, reserveNativeRealmProxies } from "../resources/native-realm-proxies.js";
+import { reserveNativeRealmPromises } from "../resources/native-realm-promises.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveNativeRegExpPatternCompiler } from "../resources/native-regexp-pattern-compiler.js";
 import { builtinThrow, sourceClosureOrdinal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
@@ -120,7 +107,6 @@ import {
 } from "../resources/native-realm-arrays.js";
 import {
   fillNativeRealmWrappers,
-  heldWrapperKinds,
   realmWrapperKinds,
   nativeRealmWrapperInventory,
   reserveNativeRealmWrappers,
@@ -510,45 +496,6 @@ export function reserveNativeProgramFoundation(
   return { vectorTypes, stringTypes, earlyStrings, realm };
 }
 
-/** What the realm holds and the features it uses, which decide the resources the kernel reserves. */
-function heldFamilies({ requirements: { description }, strings }: NativeRealmReservations) {
-  const { features } = description,
-    heldRows = heldCatalogRows(description),
-    heldIds: ReadonlySet<string> = new Set(heldRows.map(({ id }) => id));
-  const holds = (...ids: readonly string[]) => ids.some((id) => heldIds.has(id));
-  const wrapperKinds = heldWrapperKinds(heldRows, features.includes("js.object.create-wrapper"));
-  // (#7933) A realm stores keyed collections where it uses their storage or holds a `size` getter, which reads it.
-  const collectionSizes = heldCollectionSizes(description.intrinsics);
-  const subtypes = {
-    // The descriptor pack delegates array definitions, including length changes, to this resource.
-    holdsArrays: heldRows.some((row) => row.array),
-    holdsWrappers: wrapperKinds.length > 0,
-    holdsRegExp: strings.regexp !== undefined,
-    holdsDate: holds(DATE_PROTOTYPE_ID),
-    holdsBuffers: holds(ARRAY_BUFFER_PROTOTYPE_ID),
-    holdsSourceBag: features.some((feature) => sourceTextFeatures.has(feature)),
-    holdsAsciiMethodBag: features.includes("js.object.init-ascii-method"),
-    holdsDerivedConstructors: features.includes("js.object.link-constructor-heritage"),
-    holdsCollections: collectionSizes.length > 0 || usesCollectionStorage(features),
-    holdsGenerators: holds(GENERATOR_PROTOTYPE_ID),
-    holdsIterators: holds(...ITERATOR_PROTOTYPE_IDS),
-    holdsPromises: usesPromises(features),
-    holdsDisposables: holdsDisposableStacks(description.intrinsics),
-  };
-  return {
-    heldIds,
-    features,
-    wrapperKinds,
-    collectionSizes,
-    ...subtypes,
-    // Keep ordinary storage extensible only when the realm reserves an object subtype.
-    extendsObject: Object.values(subtypes).includes(true),
-    holdsProxies: usesProxies(features),
-    holdsPrivateElements: usesPrivateElements(features),
-  };
-}
-type HeldFamilies = ReturnType<typeof heldFamilies>;
-
 /** What the kernel is built on: the value resources with their plan, and the closure population. */
 interface KernelInputs {
   readonly number: NonNullable<NativeStringValueReservations["number"]>;
@@ -847,7 +794,7 @@ function reserveKernelResources(
     population = owner.population;
   if (!number || !valuePlan || !population) fail("missing actual values or joined closure population");
   const { key } = pack.requirements.description,
-    held = heldFamilies(pack),
+    held = heldFamilies(pack, heldCatalogRows(pack.requirements.description)),
     { features } = held,
     inputs = { number, valuePlan, population };
   const values = reserveKernelValues(tx, pack, inputs);
@@ -1375,6 +1322,14 @@ export function requireCompletedNativeRuntimeSlots(
         getters: new Map(
           k.kernel.entries.map(({ getter, singleton }) => [tx.physicalIndex(getter), tx.physicalIndex(singleton)]),
         ),
+        ...(sourceTypes?.closures &&
+          initFunctions.length > 0 && {
+            functionObjects: {
+              closureRoot: sourceTypes.closures.root.typeIndex,
+              initializers: initFunctions,
+              builtinTypes: new Set(k.kernel.entries.map(({ type }) => type.typeIndex)),
+            },
+          }),
       },
     }),
     ...(pack &&
