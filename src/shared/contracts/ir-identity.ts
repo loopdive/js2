@@ -31,7 +31,7 @@ export interface IrFunctionIdentity {
 
 export interface IrLiftedFunctionArtifactIdentity extends IrFunctionIdentity {
   readonly parentId: IrUnitId;
-  readonly role: "lifted-closure";
+  readonly role: IrLiftedBodyRole;
   readonly ordinal: number;
   /** Present when the lifted artifact is an inventoried source body, not a pass-created unit. */
   readonly sourceUnit?: true;
@@ -46,6 +46,9 @@ export interface IrLiftedSourceUnitProvenance {
   readonly sourceUnit: true;
 }
 
+/** (#9117) `sealed-body`: the body of one function where a helper makes several with the same text. */
+export type IrLiftedBodyRole = "lifted-closure" | "sealed-body";
+
 /** Closed role families for compiler/pass-created executable units. */
 export type IrSyntheticUnitRole =
   | `compiler-unit:${CompilerSourceProducer}:${string}`
@@ -53,7 +56,7 @@ export type IrSyntheticUnitRole =
   | "runtime-support:number-format-radix"
   | "runtime-support:property-read-base"
   | "ir-async-state"
-  | "lifted-closure"
+  | IrLiftedBodyRole
   | "monomorphization-clone";
 export interface CreateDerivedIrUnitIdInput {
   readonly parentId: IrSourceId | IrLexicalOwnerId;

@@ -3,7 +3,6 @@
 // (#8869) The functions and classes of a file: what evaluating one creates, and what its body does.
 import type ts from "typescript";
 import { decoratorsOf } from "../../../shared/class-syntax.js";
-import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Evaluation, Place } from "./evaluation.js";
 import { join, type Known, NONE, OBJECT, objectsOf, only, open, UNDEFINED } from "./known.js";
@@ -31,7 +30,9 @@ export class Definitions {
   }
 
   body(fn: FunctionNode): void {
-    const activation = this.evaluation.flow.functions.activation(fn);
+    const { clock, contexts, functions } = this.evaluation.flow;
+    const { statement } = this.evaluation.statements;
+    const activation = functions.activation(fn);
     const around = this.#places.get(this.evaluation.flow.contexts.copy(fn, fn)) ?? {};
     const own = api.isArrowFunction(fn) ? around.own : activation;
     this.evaluation.within({ ...around, fn: activation, own }, () => {
@@ -42,14 +43,16 @@ export class Definitions {
           : passed;
         this.evaluation.stores.assign(parameter.name, this.evaluation.stores.orDefault(value, parameter.initializer));
         // In sloppy code a store in a parameter shows in `arguments`.
-        const held = !isStrictContext(fn) && this.evaluation.names.declared(parameter);
+        const held = !this.evaluation.flow.isStrict(fn) && this.evaluation.names.declared(parameter);
         if (held) activation.all.put(index, held);
         if (api.isParameterPropertyDeclaration(parameter, fn) && api.isIdentifier(parameter.name))
           this.define(activation.self, [parameter.name.text], this.evaluation.names.declared(parameter) ?? NONE, false);
       });
       if (!fn.body) return;
       if (!api.isBlock(fn.body)) return activation.result.add(this.evaluation.expression(fn.body));
-      this.evaluation.statements.statement(fn.body);
+      const { current } = contexts;
+      if (current?.fn === fn && current.statement) clock.inOrder(fn.body.statements, current.turn, statement);
+      else statement(fn.body);
       if ((fn.flags & api.NodeFlags.HasImplicitReturn) !== 0) activation.result.add(UNDEFINED);
     });
   }
@@ -87,7 +90,7 @@ export class Definitions {
             this.define(isStatic ? made : own.self, keys, value, false);
           };
           // That of an instance runs for each `new`.
-          clock.at(clock.now, store, isStatic && clock.isExact);
+          clock.at(clock.now, store, isStatic ? clock.stores : undefined);
         } else if (isFunction(member) && !api.isConstructorDeclaration(member)) this.member(only(home), keys, member);
         else if (isFunction(member)) this.#enclosed(member);
       });

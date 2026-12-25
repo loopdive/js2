@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { performance as perf } from "node:perf_hooks";
 import vm from "node:vm";
 
+import { SCRIPT_GLOBAL } from "../cold/script.mjs";
 import {
   calibrateReps,
   classifyThrow,
@@ -45,7 +46,7 @@ try {
   emitRow({ ...row, status: "runtime-error", phase: "init", error: describeThrown(e), stack: stackTop(e) });
 }
 emitReady({});
-const run = globalThis.__octane_run;
+const { octane_run: run, octane_teardown: teardown } = globalThis[SCRIPT_GLOBAL];
 let reps = Math.max(args.reps ?? 0, meta.minReps);
 let phase = "run";
 try {
@@ -57,7 +58,7 @@ try {
   }
   const m = measureRun(run, reps, now);
   phase = "teardown";
-  globalThis.__octane_teardown();
+  teardown();
   emitRow({
     ...row,
     status: meta.hasValidation ? "pass" : "pass-unvalidated",

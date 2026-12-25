@@ -291,7 +291,9 @@ const BINARY_FOLD_TABLE: Readonly<Record<IrBinop, BinaryFolder>> = {
   // i32 logical (bool && / bool ||, operands are 0|1).
   "i32.and": (l, r) => i32Bool(l, r, (a, b) => a !== 0 && b !== 0),
   "i32.or": (l, r) => i32Bool(l, r, (a, b) => a !== 0 || b !== 0),
-  "i64.eq": (l, r) => (l.kind === "i64" && r.kind === "i64" ? { kind: "bool", value: l.value === r.value } : null),
+  "i64.eq": (l, r) => i64Cmp(l, r, (a, b) => a === b),
+  "i64.lt_u": (l, r) => i64Cmp(l, r, (a, b) => BigInt.asUintN(64, a) < BigInt.asUintN(64, b)),
+  "i64.add": (l, r) => i64Arith(l, r, (a, b) => a + b),
   // (#3758) native i32 arithmetic — only ever emitted (see `ir/from-ast.ts`'s
   // `emitI32PureArithmetic`) for operands already proven int32-range under a
   // guard that keeps the true result f64-exact, so folding via plain JS
@@ -331,6 +333,8 @@ const BINARY_FOLD_TABLE: Readonly<Record<IrBinop, BinaryFolder>> = {
   // the lambda return to `number` ambiguously, and so the const f64 we
   // produce is the unsigned interpretation.
   "js.shr_u": (l, r, resultType) => jsBitwise(l, r, resultType, (a, b) => a >>> b),
+  // References are never constants.
+  "ref.eq": () => null,
 };
 
 function foldBinary(op: IrBinop, l: IrConst, r: IrConst, resultType: IrType | null): IrConst | null {
@@ -387,6 +391,16 @@ function f64Arith(l: IrConst, r: IrConst, fn: (a: number, b: number) => number):
 
 function f64Cmp(l: IrConst, r: IrConst, fn: (a: number, b: number) => boolean): IrConst | null {
   if (l.kind !== "f64" || r.kind !== "f64") return null;
+  return { kind: "bool", value: fn(l.value, r.value) };
+}
+
+function i64Arith(l: IrConst, r: IrConst, fn: (a: bigint, b: bigint) => bigint): IrConst | null {
+  if (l.kind !== "i64" || r.kind !== "i64") return null;
+  return { kind: "i64", value: BigInt.asIntN(64, fn(l.value, r.value)) };
+}
+
+function i64Cmp(l: IrConst, r: IrConst, fn: (a: bigint, b: bigint) => boolean): IrConst | null {
+  if (l.kind !== "i64" || r.kind !== "i64") return null;
   return { kind: "bool", value: fn(l.value, r.value) };
 }
 

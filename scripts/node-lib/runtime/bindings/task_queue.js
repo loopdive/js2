@@ -6,10 +6,12 @@ let isScheduled = 0;
 /**
  * Node's C++ runs the callbacks of `nextTick` after each entry into the program, before the reactions of promises: the
  * script (`commonjs.js`) and the timers end with `endEntry`. A callback that a reaction schedules runs when no reaction
- * is left, which is when js2 looks for a wait that is over.
+ * is left, which is when js2 looks for a wait that is over. Rejections that nobody handled by then end the program there.
  */
 binding.endEntry = () => {
-  if (isScheduled) runTicks();
+  if (!isScheduled && !binding.tickInfo[1]) return false;
+  runTicks();
+  return true;
 };
 const { waitAsync } = Atomics;
 const place = new Int32Array(new SharedArrayBuffer(4));
@@ -23,16 +25,31 @@ binding.tickInfo = {
     if (value && !isScheduled) waitAsync(place, 0, 0, SHORTEST_WAIT).value.then(binding.endEntry);
     isScheduled = value;
   },
-  /** js2 does not watch for rejections that nobody handles, so Node's file never hears of one. */
+  /** Whether Node's file knows of a rejection that nobody handles. */
   1: 0,
 };
 binding.promiseRejectEvents = {
   kPromiseRejectWithNoHandler: 0,
   kPromiseHandlerAddedAfterReject: 1,
-  kPromiseResolveAfterResolved: 2,
-  kPromiseRejectAfterResolved: 3,
+  kPromiseRejectAfterResolved: 2,
+  kPromiseResolveAfterResolved: 3,
 };
-binding.setPromiseRejectCallback = () => {};
+const unhandled = new WeakSet();
+binding.setPromiseRejectCallback = (callback) => {
+  const { kPromiseRejectWithNoHandler, kPromiseHandlerAddedAfterReject } = binding.promiseRejectEvents;
+  __js2wasm_track_rejections((promise, isHandled) => {
+    // js2 tells of each reaction to a rejected promise.
+    if (isHandled && !unhandled.delete(promise)) return;
+    if (isHandled) callback(kPromiseHandlerAddedAfterReject, promise);
+    else {
+      unhandled.add(promise);
+      const reason = __js2wasm_slot(promise, "promiseResult");
+      // By this property, which V8 gives each error, Node's file tells an error from another reason.
+      if (Error.isError(reason) && !Object.hasOwn(reason, "stack")) Error.captureStackTrace(reason);
+      callback(kPromiseRejectWithNoHandler, promise, reason);
+    }
+  });
+};
 binding.setTickCallback = (callback) => {
   runTicks = callback;
 };
