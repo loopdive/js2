@@ -22,7 +22,7 @@ import { buildSpreadArgList } from "../spread-arg-list.js"; // (#5361)
 import type { CodegenContext, FunctionContext } from "../context/types.js";
 import { ensureLateImport, flushLateImportShifts } from "../expressions/late-imports.js";
 import { addFuncType, ensureWasiWriteAnyStringHelper } from "../index.js";
-import { emitScalarToNativeString, emitStandaloneStdoutAppendValue } from "../native-strings.js";
+import { emitAnyToNativeString, emitScalarToNativeString, emitStandaloneStdoutAppendValue } from "../native-strings.js";
 import {
   planProgramAbiEntrySourceSupportCallable,
   PROGRAM_ABI_CALLABLE_ROLE,
@@ -1929,19 +1929,12 @@ function emitWasiValueToStdout(
       fctx.body.push({ op: "ref.as_non_null" });
     }
     const writeAnyIdx = ensureWasiWriteAnyStringHelper(ctx, useStderr);
-    if (writeAnyIdx >= 0) {
-      fctx.body.push({ op: "call", funcIdx: writeAnyIdx });
-    } else {
-      // Helper unavailable (no native strings) — fall back to placeholder.
-      fctx.body.push({ op: "drop" });
-      const placeholder = wasiAllocStringData(ctx, "[object]");
-      writeStr(placeholder.offset, placeholder.length);
-    }
+    fctx.body.push(writeAnyIdx >= 0 ? { op: "call", funcIdx: writeAnyIdx } : { op: "drop" });
   } else {
-    // For other types (externref, etc.), just drop and write a placeholder
-    fctx.body.push({ op: "drop" });
-    const placeholder = wasiAllocStringData(ctx, "[object]");
-    writeStr(placeholder.offset, placeholder.length);
+    // (#7172) A value that only the run knows the type of prints its string.
+    emitAnyToNativeString(ctx, fctx, exprType);
+    const writeAnyIdx = ensureWasiWriteAnyStringHelper(ctx, useStderr);
+    fctx.body.push(writeAnyIdx >= 0 ? { op: "call", funcIdx: writeAnyIdx } : { op: "drop" });
   }
 }
 
