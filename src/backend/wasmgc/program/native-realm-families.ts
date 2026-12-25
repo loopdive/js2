@@ -134,7 +134,7 @@ export function familyObjects(
     }));
   const members = new Set(heldRows.flatMap((row) => (row.heldWith === undefined ? [] : [row.id])));
   const rootRow = heldRows.find((row) => row.id === OBJECT_PROTOTYPE_ID)!;
-  // (#8547) Its accessor `__proto__` is seeded where the realm holds the root complete.
+  // Its accessor `__proto__` is seeded where the realm holds its functions.
   const held = rootRow.properties.filter(
     (property) =>
       property.kind === "accessor" || (property.value.kind === "intrinsic" && members.has(property.value.id)),

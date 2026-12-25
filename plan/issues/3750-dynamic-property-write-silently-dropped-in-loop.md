@@ -1,10 +1,11 @@
 ---
 id: 3750
 title: "Object property assigned dynamically inside a loop/switch (a shape NOT present in the object's initial literal) is silently dropped — compiles clean, runs clean, property just never appears"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-28
-updated: 2026-07-28
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -169,3 +170,7 @@ that inconsistency in itself may be the real bug to fix first.
       `parseSetCookie_path`, and `parseSetCookie_multiple_attrs` ops all
       diff `equal` against native cookie.
 - [ ] Equivalence/regression test added and passing.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3750.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`); the work is on main with `5089b07e26` (2026-07-28).

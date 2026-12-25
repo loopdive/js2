@@ -1,11 +1,12 @@
 ---
 id: 2188
 title: "standalone: sibling Error subclasses share the parent $tag — instanceof can't distinguish them (per-user-class brand)"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/sdev-proxy3
 sprint: Backlog
 created: 2026-06-17
-updated: 2026-06-18
+updated: 2026-12-25
 priority: low
 feasibility: hard
 reasoning_effort: high
@@ -176,3 +177,7 @@ extends Error` would need to be installed via host setters, which is out of
 scope") — the instance IS a `$Error_struct`, which has no slot for arbitrary
 user fields. This is the #2101 brand/representation lane, NOT the #48 scoped
 instanceof+message bug. Flagged, not fixed here.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `9e1abd97fe` (2026-06-19).

@@ -48,6 +48,7 @@ export interface ProxyCarrier {
 
 /** The contract that makes a proxy the prototype of an object that exists. */
 const LINK_PROXY = "js.object.link-proxy";
+export const linksProxies = (features: readonly string[]): boolean => features.includes(LINK_PROXY);
 
 /**
  * Where a realm that uses `features` holds proxies: their carrier, and (#9401) where it links an ordinary object to one,
@@ -62,7 +63,7 @@ export const reserveNativeRealmProxies = (
   ...(usesProxies(features) && {
     proxies: tx.reserveType(key + ":proxies", createProxyCarrierType(hasOptionalFields(layouts))),
   }),
-  ...(features.includes(LINK_PROXY) && {
+  ...(linksProxies(features) && {
     proxyLink: {
       type: reserveOrdinarySlotSubtype(tx, key, layouts.object, "proxy-link"),
       linked: tx.reserveGlobal(key + ":proxy-linked", "__proxy_linked", I32, true),

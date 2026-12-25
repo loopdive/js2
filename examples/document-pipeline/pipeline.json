@@ -1,0 +1,9 @@
+{
+  "takes": "document",
+  "steps": [
+    { "module": "classify-document", "model": "reader" },
+    { "module": "extract-invoice", "model": "reader", "only": { "kind": "invoice" } },
+    { "module": "check-invoice" },
+    { "module": "name-file" }
+  ]
+}

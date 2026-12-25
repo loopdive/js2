@@ -1,7 +1,9 @@
 ---
 id: 3247
 title: "FinalizationRegistry JS-host mode: lowered as host-dep extern class instead of no-op stub (regressed #1600)"
-status: ready
+status: wont-fix
+completed: 2026-12-25
+updated: 2026-12-25
 created: 2026-07-13
 priority: low
 feasibility: medium
@@ -69,3 +71,7 @@ host dep is provided in JS-host mode, rather than installing the throwing shim.
 Confirm the lowering change that flipped it from stub → hard extern-class (the
 `isWrapperCtor` throw path is longstanding; the regression is upstream — what
 now routes FinalizationRegistry through it at module_init).
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

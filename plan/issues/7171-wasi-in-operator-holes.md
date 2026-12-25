@@ -1,10 +1,11 @@
 ---
 id: 7171
 title: "WASI: the in operator answers wrongly for array holes, and differently inside callbacks"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-26
-updated: 2026-10-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -34,3 +35,7 @@ console.log(g.map((_, i) => i in g).join());          // all false (node true,,t
 3. Tests: `tests/issue-7171-wasi-in-holes.test.ts` on wasi vs node.
 
 Acceptance: node output on wasi; other lanes byte-identical; equivalence gate no new regressions.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7171.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

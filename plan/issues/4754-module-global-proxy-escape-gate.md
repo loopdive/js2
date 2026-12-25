@@ -1,10 +1,11 @@
 ---
 id: 4754
 title: "module-global Proxy externref widening bypasses the binding escape gate"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-26
-updated: 2026-08-26
+updated: 2026-12-25
 priority: critical
 horizon: s
 feasibility: medium
@@ -311,3 +312,7 @@ run 32903525074 and the later speculative-group ancestry as evidence. If the
 existing merge-queue hardening backlog does not already cover this exact
 failure mode, file a separate CI issue; do not expand this compiler checkpoint
 into workflow surgery.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4978 (`b964cd887f`, 2026-08-26); 5 of the 5 test262 files it names pass in the standalone baseline of 2026-12-25.

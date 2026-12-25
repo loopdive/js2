@@ -1,9 +1,10 @@
 ---
 id: 3185
 title: "UMBRELLA default lane: Array.prototype generics + observable-semantics cluster (~1,057 fails — largest untracked builtin bucket)"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 created: 2026-07-12
-updated: 2026-08-04
+updated: 2026-12-25
 priority: high
 feasibility: hard
 model: fable
@@ -201,3 +202,7 @@ firing). They belong to this umbrella, not to the new #4158.
 
 **Not verified by repro** — counts from the published baselines; no compiler was
 built for this re-measure.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

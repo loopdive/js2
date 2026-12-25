@@ -1,10 +1,10 @@
 ---
 id: 4544
 title: "Native binary emission: size/startup baseline, and pay-for-what-you-use elision of the dynamic tier"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-17
-updated: 2026-08-19
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -352,3 +352,7 @@ the same distortion until the denominators were split by magnitude.
   prove inadequate, that is a separate, evidence-backed proposal — the
   measurement this slice produces is its precondition.
 - Component Model / WASI P3 packaging (#2776) — adjacent, separately tracked.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-19. The open points above are unchanged.

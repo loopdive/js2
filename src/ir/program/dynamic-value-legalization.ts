@@ -184,7 +184,6 @@ import {
 } from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { typedArrayElementWrite } from "./dynamic-typed-array.js";
-import { protoAccessorOf } from "./dynamic-proto-accessor.js";
 import { ELEMENT_OPERATION_ALGORITHMS } from "./dynamic-typed-array-define.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
 import { CREATE_REALM_ENTRY, hostCreateRealm } from "./host-realm-entry.js";
@@ -569,7 +568,6 @@ export function legalizeDynamicValues(
         typedArrayElementWrite(objectStatics, ...args),
     }),
     ...proxiesOf(program, (): ObjectStaticBuilders => objectStatics, proxyTag),
-    protoAccessor: protoAccessorOf((): ObjectStaticBuilders => objectStatics),
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).
@@ -597,6 +595,7 @@ export function legalizeDynamicValues(
     primitivesOf: conversions.primitivesOf,
     toNumber,
     primitiveOf,
+    ordinaryPrimitive: conversions.ordinaryPrimitive,
     numberOfNumeric: numerics.numberOfNumeric,
     program,
     definitions,

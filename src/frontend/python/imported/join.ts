@@ -1,0 +1,175 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** An imported Python module: the TypeScript module for its exports, and its code in the program that imports it. */
+import { IrFunctionBuilder } from "../../../ir/builder.js";
+import { irUnitFuncRef } from "../../../ir/core/callable-bindings.js";
+import type { IrFunction, IrValueId } from "../../../ir/core/nodes.js";
+import { irTypeEquals, type IrType } from "../../../ir/core/types.js";
+import type { IrProgramSourcePreparation } from "../../../ir/prepared-program/program-source.js";
+import type { ProgramAbiDerivedUnitRecord } from "../../../ir/program/abi.js";
+import { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
+import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
+import { createDerivedIrUnitId, createIrSourceId, createIrUnitId } from "../../../shared/contracts/identity-values.js";
+import { type CodeHome, globalBindings, PythonCode } from "../code.js";
+import { parsePython } from "../parser.js";
+import type { Statement } from "../syntax.js";
+import { EXTERNREF, F64, irTypeOf, isNumeric, STRING } from "../types.js";
+import type { BorderType, Entry } from "./entries.js";
+import { facadeOf, RAISE, START } from "./facade.js";
+
+const ROLE = "imported-source:python";
+
+export interface ImportedPython {
+  /** The TypeScript module that stands for the file. */
+  readonly facade: string;
+  /** `program` with the Python code, where the file `fileName` is the JavaScript form of the facade. */
+  join(program: IrProgramSourcePreparation, fileName: string): IrProgramSourcePreparation;
+}
+
+/** Throws a `PythonCompileError` for a module the frontend refuses. */
+export function importedPython(source: string): ImportedPython {
+  const statements = parsePython(source);
+  // The types of the exports are known once the module is translated, here into a program that nobody uses. This also
+  // finds all that the frontend refuses, so `join` succeeds.
+  const { facade } = translated(statements, placeholderHome(), placeholderOf);
+  return { facade, join: (program, fileName) => join(program, fileName, statements) };
+}
+
+/** The function of the facade that stands for an entry, as far as the entry's body depends on it. */
+interface Place extends Pick<IrFunction, "unitId" | "name" | "resultTypes" | "exported"> {
+  readonly params: readonly Pick<IrFunction["params"][number], "name" | "type">[];
+}
+
+function translated(statements: readonly Statement[], home: CodeHome, placeOf: (entry: Entry) => Place) {
+  const code = new PythonCode(statements, home);
+  code.exposeInstances();
+  const start = code.translate();
+  const { text, entries } = facadeOf(code);
+  const bodies = [...entries, startEntry(start)].map((entry) => entryBody(entry, placeOf(entry), code, home));
+  // The entries ask for functions of the prelude and for constructors.
+  code.finish();
+  return {
+    facade: text,
+    globals: code.globals,
+    functions: [...bodies, ...code.functions.map(({ code }) => code!), start],
+  };
+}
+
+const PLACEHOLDER = createIrSourceId({ kind: "entry", order: 0, sourceKey: "imported" });
+const placeholderUnit = (ordinal: number): IrUnitId =>
+  createIrUnitId({ sourceId: PLACEHOLDER, lexicalOwnerId: null, kind: "top-level-function", ordinal });
+
+function placeholderHome(): CodeHome {
+  return {
+    sourceId: PLACEHOLDER,
+    start: { unitId: placeholderUnit(0), name: START },
+    storageOwner: placeholderUnit(0),
+    allocations: new AllocSiteRegistry(),
+    firstGlobal: 0,
+    exportsFunctions: false,
+    unitId: (ordinal) => placeholderUnit(ordinal + 1),
+  };
+}
+
+const placeholderOf = ({ name, parameters }: Entry): Place => ({
+  unitId: placeholderUnit(0),
+  name,
+  params: parameters.map((_, index) => ({ name: `a${index}`, type: EXTERNREF })),
+  resultTypes: [EXTERNREF],
+  exported: false,
+});
+
+function join(
+  program: IrProgramSourcePreparation,
+  fileName: string,
+  statements: readonly Statement[],
+): IrProgramSourcePreparation {
+  const { inventory, allocations } = program;
+  const sourceId = inventory.sources.find((source) => source.originalFileName === fileName)!.id;
+  const units = inventory.terminalUnits.filter((unit) => unit.sourceId === sourceId);
+  const functions = new Map(program.ir.functions.map((fn) => [fn.unitId, fn]));
+  const functionNamed = (name: string): IrFunction =>
+    functions.get(units.find((unit) => unit.displayName === name)!.id)!;
+  const parentId = units.find(({ kind }) => kind === "module-init")!.id;
+  const plan = program.startup.find((row) => row.sourceId === sourceId)!;
+  const firstGlobal = 1 + Math.max(-1, ...plan.bindings.map((row) => row.declarationOrdinal));
+  const derived: ProgramAbiDerivedUnitRecord[] = [];
+  const unitId = (ordinal: number): IrUnitId => {
+    const origin = { parentId, role: ROLE, ordinal } as const;
+    const id = createDerivedIrUnitId(origin);
+    derived.push({ ...origin, id, sourceId, terminalOwnerId: parentId });
+    return id;
+  };
+  const raiser = functionNamed(RAISE);
+  const home: CodeHome = {
+    sourceId,
+    start: { unitId: unitId(0), name: "python.<module>" },
+    storageOwner: parentId,
+    allocations,
+    firstGlobal,
+    exportsFunctions: false,
+    raise: (builder, name, message) => {
+      const args = [builder.emitStringConst(name), message].map((text) => builder.emitCoerceToExternref(text));
+      builder.emitCall(irUnitFuncRef(raiser), args, raiser.resultTypes[0] ?? null);
+    },
+    unitId: (ordinal) => unitId(ordinal + 1),
+  };
+  const python = translated(statements, home, ({ name }) => functionNamed(name));
+  // The bodies of the entries take the place of the facade's own.
+  for (const fn of python.functions) functions.set(fn.unitId, fn);
+  const bindings = [...plan.bindings, ...globalBindings(sourceId, python.globals, firstGlobal)];
+  return {
+    ...program,
+    ir: { ...program.ir, functions: [...functions.values()] },
+    derivedUnits: [...program.derivedUnits, ...derived],
+    startup: program.startup.map((row) => (row === plan ? { ...row, bindings } : row)),
+    globals: [...program.globals, ...python.globals],
+  };
+}
+
+const startEntry = (start: IrFunction): Entry => ({
+  name: START,
+  parameters: [],
+  returns: "None",
+  code: ({ builder }) => void builder.emitCall(irUnitFuncRef(start), [], null),
+});
+
+/** The body of an entry, with the parameters and results that the JavaScript frontend chose for its place. */
+function entryBody(
+  { parameters, returns, code: lower }: Entry,
+  { unitId, name, params, resultTypes, exported }: Place,
+  code: PythonCode,
+  { allocations }: CodeHome,
+): IrFunction {
+  const builder = new IrFunctionBuilder({ unitId, name }, resultTypes, exported, allocations);
+  const ids = params.map((param) => builder.addParam(param.name, param.type));
+  builder.openBlock();
+  const args = parameters.map((type, index) => fromJavaScript(builder, ids[index]!, type));
+  const result = lower(code.bodyAfterStart(builder), args);
+  const values = resultTypes.map((wanted) => toJavaScript(builder, result, returns, wanted));
+  builder.terminate({ kind: "return", values });
+  return builder.finish();
+}
+
+const carried = (type: BorderType): IrType => (type === "js" ? EXTERNREF : irTypeOf(type));
+
+/** `id`, which the facade has checked. */
+function fromJavaScript(builder: IrFunctionBuilder, id: IrValueId, type: BorderType): IrValueId {
+  const wanted = carried(type);
+  if (irTypeEquals(builder.typeOf(id), wanted)) return id;
+  if (type === "bool") return builder.emitIntrinsic("js.value.to_boolean", [id]);
+  if (wanted === F64) return builder.emitIntrinsic("js.number.unbox", [id]);
+  if (wanted === STRING) return builder.emitIntrinsic("js.value.as_string", [id]);
+  return builder.emitFrameHeld(id, wanted);
+}
+
+function toJavaScript(
+  builder: IrFunctionBuilder,
+  id: IrValueId | undefined,
+  type: Entry["returns"],
+  wanted: IrType,
+): IrValueId {
+  if (id === undefined || type === "None") return builder.emitIntrinsic("js.value.undefined", []);
+  if (irTypeEquals(builder.typeOf(id), wanted)) return id;
+  if (type === "js" || !isNumeric(type)) return builder.emitCoerceToExternref(id);
+  return builder.emitIntrinsic(type === "bool" ? "js.boolean.box" : "js.number.box", [id]);
+}

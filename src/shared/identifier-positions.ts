@@ -38,3 +38,8 @@ const isArgumentsReference = (node: ts.Node): boolean =>
  */
 export const containsArguments = (node: ts.Node): boolean =>
   forEachOwnScopeUse([node], isArgumentsReference, () => true) === true;
+
+/** Whether `node` is `ancestor` or stands in it. */
+export function isDescendantOf(node: ts.Node, ancestor: ts.Node): boolean {
+  return ts.findAncestor(node, (current) => current === ancestor) !== undefined;
+}
