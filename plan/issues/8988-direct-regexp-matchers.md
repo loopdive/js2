@@ -55,6 +55,8 @@ Node 22.24, 2026-12-24, shared cloud machine with four cores.
 - The interpreter gives up after a number of steps. The function has the same limit for the ways it takes back and the
   units its loops take in place, which are never more, so it answers wherever the interpreter does.
 
+- 2026-12-25: the table of literals has one row per pattern and set of flags. `/abc/ig` beside `/abc/gi` made two functions
+  with one key, which did not compile (found by the merge queue).
 - On main with PR 8393, Octane's regexp goes from 301 to 89 ms and its module from 2.33 to 2.53 MB.
 - A repeated group name (`(?<y>a)|(?<y>b)`) has a group of its own behind the pattern's, so the function hands back every
   slot. The rows of `tests/issue-8847.test.ts` that show it need Node 24.

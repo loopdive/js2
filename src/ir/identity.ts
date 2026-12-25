@@ -61,7 +61,7 @@ import {
   objectMemberDisplayName,
 } from "./classes/class-method-names.js";
 import { moduleEvaluationOrder } from "./modules/module-evaluation-order.js";
-import type { RequestsModule } from "./modules/module-requests.js";
+import type { RequestsModule } from "../shared/module-requests.js";
 export { privateMemberMangledName } from "./classes/class-method-names.js";
 import { classDefinitionExpressions } from "./classes/class-definition-expressions.js";
 import { isLibrarySource } from "./realm-library/program-parts.js";

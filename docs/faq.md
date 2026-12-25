@@ -43,6 +43,13 @@ At dynamic or untyped boundaries, the compiler inserts guards, normalizes
 values, falls back to dynamic representations, or delegates to host imports when
 needed.
 
+The new compiler path (the IR) goes further: there a declared type is only a
+hint. A program whose types are wrong at run time does what its JavaScript does,
+with no error and no conversion. For example, `f("5" as any)` with
+`function f(x: number) { return x + 1; }` answers `"51"`. What the compiler relies
+on for speed is what it proves from the values. Only the functions the entry
+module exports keep their types, because the host calls them by those.
+
 ### The one opt-in exception: `type i32 = number`
 
 Declaring `type i32 = number` and annotating a binding, parameter, field or

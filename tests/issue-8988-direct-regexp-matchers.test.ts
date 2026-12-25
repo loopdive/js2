@@ -68,6 +68,11 @@ describe("#8988 direct matchers", () => {
     expect(searched[1]!.search("direct", { text: "aab" })).toEqual([1, 2]);
   });
 
+  it("are one function for a pattern whose flags come in another order", () => {
+    const literals = ["gi", "ig"].map((flags) => ({ pattern: "abc", flags }));
+    expect(compileRegExpLiteralTable(literals)).toMatchObject({ rows: { length: 1 }, selectors: [0, 0] });
+  });
+
   it("grow the backtrack stack", () => {
     const [pattern] = nativeRegExpSearches([{ pattern: "(?:.|x)*b", flags: "" }]);
     const text = "a".repeat(20_000) + "b" + "a".repeat(20_000);
