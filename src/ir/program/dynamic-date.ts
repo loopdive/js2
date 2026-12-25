@@ -29,6 +29,7 @@ import {
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { IS_OBJECT, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, numberConst } from "./dynamic-value-types.js";
+import { argumentString } from "./string-operands.js";
 
 /** (#8154) The current time, which `new Date()` and `Date.now()` read. */
 const currentTime = (result: IrValueId): IrInstr => realmCall(CLOCK_NOW, [], result);
@@ -97,6 +98,16 @@ export function dateNow(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVa
 export function dateUTC(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const time = b.fresh();
   return [...dateCalendarTime(b, call, time), b.intrinsic(call.instr, "js.number.box", [time], result)];
+}
+
+/** (#9258) §21.4.3.2 Date.parse: the time value that ToString of the first argument spells. */
+export function dateParse(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
+  const [text, time] = [b.fresh(), b.fresh()];
+  return [
+    ...argumentString(b, instr, args[0], text),
+    realmCall("js.object.date-parse", [text], time),
+    b.intrinsic(instr, "js.number.box", [time], result),
+  ];
 }
 
 /** (#8441) A new Date of the calendar parts in the arguments of `call`, at least two, into `result`. */
