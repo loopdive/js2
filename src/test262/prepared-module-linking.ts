@@ -50,12 +50,12 @@ export function moduleLinking(ast: MultiTypedAST, options: CompileOptions): Modu
 
 /**
  * The SyntaxError that linking the program's entry throws; undefined: it links, or has a syntax error of its own, which
- * the frontend reports. A requested module's own syntax counts only where the caller asked for JavaScript's grammar
+ * the frontend reports, as an `import` in a Script is. A requested module's own syntax counts only where the caller asked for JavaScript's grammar
  * (`strictJsSyntax`): the early errors of a dependency are tolerated otherwise.
  */
 export function linkError(ast: MultiTypedAST, options: CompileOptions): CompileError | undefined {
   const { entryFile } = ast;
-  if (!ts.isExternalModule(entryFile)) return undefined;
+  if (options.scriptGoal || !ts.isExternalModule(entryFile)) return undefined;
   const linking = moduleLinking(ast, options);
   const place = unlinkedRequest(linking, entryFile, options.strictJsSyntax === true);
   if (!place || linking.failsToParse(entryFile)) return undefined;
