@@ -18,25 +18,13 @@ export function lowerRegExpLineTerminatorRange(
   ordinary: () => IrValueId,
 ): IrValueId {
   const keys = plan.keys.map((key) => b.emitStringConst(key));
-  return regexpBooleanProbe(
-    b,
-    "js.object.try-regexp-line-terminator-range",
-    [regexp, callee, receiver, ...keys],
-    ordinary,
-  );
+  const args = [regexp, callee, receiver, ...keys].map((value) => b.emitCoerceToExternref(value));
+  const answer = b.emitCall(irIntrinsicFuncRef("js.object.try-regexp-line-terminator-range"), args, i32)!;
+  return regexpBooleanProbe(b, answer, ordinary);
 }
 
-export function regexpBooleanProbe(
-  b: IrFunctionBuilder,
-  operation: "js.object.try-regexp-line-terminator-range" | "js.object.try-regexp-test",
-  args: readonly IrValueId[],
-  ordinary: () => IrValueId,
-): IrValueId {
-  const result = b.emitCall(
-    irIntrinsicFuncRef(operation),
-    args.map((value) => b.emitCoerceToExternref(value)),
-    i32,
-  )!;
+/** The Boolean that a RegExp probe's `result` stands for, 0 or 1; `ordinary` where it is negative. */
+export function regexpBooleanProbe(b: IrFunctionBuilder, result: IrValueId, ordinary: () => IrValueId): IrValueId {
   const zero = b.emitConst({ kind: "i32", value: 0 }, i32);
   const missed = b.emitBinary("i32.lt_s", result, zero, irBool());
   return b.emitIfElseValue(

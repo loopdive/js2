@@ -445,6 +445,7 @@
         "src/backend/wasmgc/resources/native-regexp-vm.ts",
         "src/backend/wasmgc/resources/native-regexp-direct.ts",
         "src/backend/wasmgc/resources/native-regexp-literals.ts",
+        "src/backend/wasmgc/resources/native-regexp-own-protocol.ts",
         "src/backend/wasmgc/resources/native-realm-regexp.ts",
         "src/backend/wasmgc/resources/native-realm-regexp-accessors.ts",
         "src/backend/wasmgc/resources/native-realm-symbols.ts",
@@ -19194,6 +19195,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-regexp-own-protocol.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-regexp-vm.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -20896,6 +20902,14 @@
       "destination": "frontend-ts",
       "owner": "acorn-performance",
       "nextBoundary": "Keep the syntax-only range recognition with the source planner when migrating the TypeScript facade."
+    },
+    {
+      "path": "src/ir/regexp/regexp-method-call-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9204",
+      "nextBoundary": "It writes symbolic IR through the function builder and moves with it."
     },
     {
       "path": "src/ir/regexp/regexp-range-test-lowering.ts",

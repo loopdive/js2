@@ -292,9 +292,13 @@ export function uncoerced(value: IrValueId, definitions: ReadonlyMap<IrValueId, 
   return definition?.kind === "coerce.to_externref" ? definition.value : value;
 }
 
-/** The name `call` calls, when it is `o.m(…)`: the dispatcher's call of a [[Get]] of a constant key on its receiver. */
+/**
+ * The name `call` calls, when it is `o.m(…)`: the dispatcher's call of a [[Get]] of a constant key on its receiver, or
+ * (#9204) of an `if` that makes that [[Get]] only where its answer is not known.
+ */
 export function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInstr>): string | undefined {
-  const callee = definitions.get(uncoerced(call.args[1]!, definitions));
+  const definition = definitions.get(uncoerced(call.args[1]!, definitions));
+  const callee = definition?.kind === "if" ? definitions.get(definition.thenValue) : definition;
   if (callee?.kind !== "dyn.member_get" || callee.recv !== uncoerced(call.args[0]!, definitions)) return undefined;
   return constantKeyOf(definitions, callee.key);
 }

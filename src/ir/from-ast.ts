@@ -7161,19 +7161,6 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     requireOwner: (ownerUnitId) =>
       requireMatchingLoweringPlanOwner("top-level function value", ownerUnitId, cx.ownerUnitId, cx.funcName),
     lowerExpression: (source) => lowerExpr(source, cx, irDynamic()),
-    lowerPureStringCandidate: (source) => {
-      if (ts.isStringLiteralLike(source)) return cx.builder.emitStringConst(source.text);
-      if (!ts.isIdentifier(source) || cx.objectEnvironment) return;
-      const read = classifyIdentifierRead(source, cx);
-      if (read.kind !== "scope") return;
-      const binding = read.binding;
-      if (
-        (binding.kind === "local" || binding.kind === "slot") &&
-        (binding.type.kind === "dynamic" || binding.type.kind === "string")
-      ) {
-        return lowerExpr(source, cx, irDynamic());
-      }
-    },
     boxConcrete: (value, type, source) => boxConcreteToDynamic(value, type, source, cx),
     toStringOf: (value, source) => toStringOfOperand(value, source, cx),
   };
