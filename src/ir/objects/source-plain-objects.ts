@@ -177,7 +177,10 @@ const spellsErrorFunction = (node: ts.Identifier | ts.StringLiteralLike): boolea
     (isNonReferenceName(node) && !ts.isVariableDeclaration(node.parent)) ||
     ts.findAncestor(node, ts.isWithStatement) !== undefined);
 
-/** Whether `node` may name Object.prototype's `__proto__`: any but the name of a literal's `__proto__: value`. */
+/**
+ * Whether `node` may name Object.prototype's `__proto__`: any but the name of a literal's `__proto__: value`. (#9155) A
+ * read of it may answer the root, and a primitive's goes through it.
+ */
 const spellsProtoAccessor = (node: ts.Identifier | ts.StringLiteralLike): boolean =>
   node.text === PROTO_KEY && (!setsLiteralPrototype(node.parent) || isAssignmentPatternPart(node.parent.parent));
 
@@ -916,7 +919,6 @@ export function programObjects(
   }
   // With the root held, a conversion of an object without a prototype walks its chain and throws. (#8995) A `super(…)`
   // tests whether the parent is `Object`, which holds the root and the conversions that objects inherit from it.
-  // (#9155) A read of `__proto__` may answer the root, and a primitive's goes through it.
   const namesProto = methods.reads(PROTO_KEY);
   if (rootless || derivedClasses || namesProto) realmFamilies.add("object");
   reserveImplicitFamilies(realmFamilies, lane, (name) => memberNames.has(name) || methods.reads(name));
