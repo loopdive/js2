@@ -96,19 +96,30 @@ function renderBufferText(chr, len) {
  * @returns {string[]}
  */
 function tryNativeExnKinds(module, payload) {
+  const slots = exnSlots(module, payload, [0, 1]);
+  return slots?.filter((text) => text !== undefined) ?? [];
+}
+
+/** The texts of these slots of `__exn_render_kind`; `undefined` without that export or where reading one threw. */
+function exnSlots(module, payload, slots) {
   const kind = module?.exports?.__exn_render_kind;
   const chr = module?.exports?.__exn_render_char;
-  if (typeof kind !== "function" || typeof chr !== "function") return [];
-  const kinds = [];
+  if (typeof kind !== "function" || typeof chr !== "function") return undefined;
   try {
-    for (const slot of [0, 1]) {
+    return slots.map((slot) => {
       const len = kind(payload, slot);
-      if (typeof len === "number" && len >= 0 && len <= 65536) kinds.push(renderBufferText(chr, len));
-    }
+      return typeof len === "number" && len >= 0 && len <= 65536 ? renderBufferText(chr, len) : undefined;
+    });
   } catch {
-    return [];
+    return undefined;
   }
-  return kinds;
+}
+
+/** (#9346) `Name: message`, or the thrown string, from a module of the IR path, which has no `__exn_render_prepare`. */
+function irExnText(instance, payload) {
+  if (instance?.exports?.__exn_render_prepare) return null;
+  const [text, name, message] = exnSlots(instance, payload, [3, 0, 2]) ?? [];
+  return text ?? (name === undefined && message === undefined ? null : `${name ?? "Error"}: ${message ?? ""}`);
 }
 
 /**
@@ -145,7 +156,7 @@ export function renderHarnessThrownText(error, instance) {
       const name = payload.name;
       const message = payload.message;
       if (typeof name === "string") return `${name}${message ? `: ${String(message)}` : ""}`;
-      const native = tryNativeExnRender(instance, payload);
+      const native = tryNativeExnRender(instance, payload) ?? irExnText(instance, payload);
       if (native != null) return native;
     }
     if (payload !== null) return safeStringifyThrown(payload);

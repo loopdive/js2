@@ -241,7 +241,8 @@ export async function runHarness({ quiet = false } = {}) {
   log(`[dogfood] jest@${suite.pin.version} upstream ${suite.pin.tag} (${suite.pin.commit.slice(0, 12)})`);
   for (const filePath of suite.selectedPaths) {
     const file = suite.relativePath(filePath);
-    const generatedPath = join(GENERATED_ROOT, file);
+    // The shim and its exports are TypeScript, whatever language the test is in.
+    const generatedPath = join(GENERATED_ROOT, file.replace(/\.js$/, ".ts"));
     const original = readFileSync(filePath, "utf-8");
     const transformed = transformJestTest(original, filePath, generatedPath);
     const nativeTransformed = transformJestTest(original, filePath, generatedPath, { normalizeCjs: true });
