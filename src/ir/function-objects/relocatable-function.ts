@@ -28,10 +28,12 @@ class Numbering<T> {
 export class FunctionSymbols {
   readonly identities = new Numbering<string | number>();
   readonly sites = new Numbering<AllocSiteId>();
+  /** Places in the source, as JSON: every line added above a function moves all of them. */
+  readonly places = new Numbering<string>();
 
   /** Later bytes over this table may only name what the table has. */
   close(): void {
-    this.identities.closed = this.sites.closed = true;
+    this.identities.closed = this.sites.closed = this.places.closed = true;
   }
 }
 
@@ -39,13 +41,14 @@ export class FunctionSymbols {
  * The fields that shift with the program. The identities are those of `src/ir/identity.ts`, and the source place that
  * names a method on a prototype. Known by name: a string of the program may look like one.
  */
-const NUMBERED: ReadonlyMap<string, "identity" | "site" | "label"> = new Map([
+const NUMBERED: ReadonlyMap<string, "identity" | "alloc" | "label" | "place"> = new Map([
   ["unitId", "identity"],
   ["parentId", "identity"],
   ["bindingId", "identity"],
   ["classId", "identity"],
   ["prototypeMethod", "identity"],
-  ["alloc", "site"],
+  ["alloc", "alloc"],
+  ["site", "place"],
   ["name", "label"],
   ["ordinal", "label"],
 ]);
@@ -59,13 +62,21 @@ function isLabel(fn: IrFunction, holder: object, key: string): boolean {
   return key === "name" && "kind" in holder && holder.kind === "func" && (holder as IrFuncRef).binding.kind === "unit";
 }
 
-/** An even number is one of the identities, an odd one of the sites. */
-function numbersIn(fn: IrFunction, { identities, sites }: FunctionSymbols): NumberOf {
+/** The remainder by 3 says which table a number is of: identities, sites, places. */
+function numbersIn(fn: IrFunction, { identities, sites, places }: FunctionSymbols): NumberOf {
+  // The instructions of one expression share their place.
+  const placeNumbers = new Map<object, number>();
+  const placeNumber = (place: object): number => {
+    let number = placeNumbers.get(place);
+    if (number === undefined) placeNumbers.set(place, (number = places.numberOf(JSON.stringify(place))));
+    return number;
+  };
   return (holder, key, value) => {
-    if (typeof value !== "string" && typeof value !== "number") return undefined;
     const field = NUMBERED.get(key);
-    if (field === "site") return typeof value === "number" ? sites.numberOf(value as AllocSiteId) * 2 + 1 : undefined;
-    return field === "identity" || isLabel(fn, holder, key) ? identities.numberOf(value) * 2 : undefined;
+    if (field === "place") return typeof value === "object" && value !== null ? placeNumber(value) * 3 + 2 : undefined;
+    if (field === "alloc") return typeof value === "number" ? sites.numberOf(value as AllocSiteId) * 3 + 1 : undefined;
+    if (typeof value !== "string" && typeof value !== "number") return undefined;
+    return field === "identity" || isLabel(fn, holder, key) ? identities.numberOf(value) * 3 : undefined;
   };
 }
 
@@ -80,6 +91,8 @@ export function relocatableBytes(data: unknown, fn: IrFunction, symbols: Functio
 }
 
 /** What `bytes` say in the program `symbols` is of. Undefined for damaged bytes. */
-export function relocated(bytes: Uint8Array, { identities, sites }: FunctionSymbols): unknown {
-  return flatData(bytes, FIELDS, (number) => (number & 1 ? sites : identities).values[number >> 1]);
+export function relocated(bytes: Uint8Array, { identities, sites, places }: FunctionSymbols): unknown {
+  const placeAt = places.values.map((place) => JSON.parse(place, (_, part: unknown) => Object.freeze(part)) as unknown);
+  const tables = [identities.values, sites.values, placeAt];
+  return flatData(bytes, FIELDS, (number) => tables[number % 3]![Math.floor(number / 3)]);
 }

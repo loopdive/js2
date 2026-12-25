@@ -5,12 +5,17 @@
  * which copies the arguments into the module and the result out of it.
  */
 import { scheduleNativeMicrotaskCheckpoint } from "./native-microtask-checkpoint.js";
+import { hostError } from "./thrown-value.js";
+import { type TextTransfer, textTransfer } from "./value-bridge-text.js";
 import {
   isValueBridgeName,
+  RUN_JOBS,
   TYPED_ARRAY_NAMES,
   VALUE_BRIDGE_PREFIX,
   VALUE_BRIDGE_WRAPPER,
   VALUE_KIND as K,
+  VALUES_BEGIN,
+  VALUES_END,
 } from "../shared/contracts/value-bridge-abi.js";
 
 type Exports = Record<string, any>;
@@ -39,29 +44,56 @@ function passedCount(args: readonly unknown[]): number {
   return count;
 }
 
+/** The bridge of each module that is in use, by its exports. */
+const bridges = new WeakMap<Exports, ValueBridge>();
+
+/** To call after a call of the module that did not go through its bridge: it may have settled a promise. */
+export const settleAfterCall = (exports: Exports): void => bridges.get(exports)?.checkpoint();
+
 class ValueBridge {
   private pending: PendingPromise[] = [];
 
-  constructor(private readonly exports: Exports) {}
+  private depth = 0;
+
+  private readonly texts: TextTransfer;
+
+  constructor(private readonly exports: Exports) {
+    bridges.set(exports, this);
+    this.texts = textTransfer(exports);
+  }
+
+  /** An export of the bridge; the module has only those that its source needs. */
+  private helper(name: string): Function | undefined {
+    return this.exports[VALUE_BRIDGE_PREFIX + name];
+  }
 
   private invoke(name: string, ...args: unknown[]): any {
-    return this.exports[VALUE_BRIDGE_PREFIX + name](...args);
+    return this.helper(name)!(...args);
   }
 
   /** A value of a built-in the module's source never names has no builder there. */
   private build(name: string, value: unknown, ...args: unknown[]): any {
-    if (typeof this.exports[VALUE_BRIDGE_PREFIX + name] !== "function") {
+    if (!this.helper(name)) {
       throw new TypeError(`This Wasm module cannot take a ${typeName(value)}: its source does not use that type`);
     }
     return this.invoke(name, ...args);
   }
 
   call(wrapper: Function, hasRest: boolean, result: string, args: readonly unknown[]): unknown {
-    try {
+    return this.withValues(() => {
       const value = this.callWithValues(wrapper, hasRest, args);
       return result === "any" ? value : asTypedArray(value, result);
+    });
+  }
+
+  /** The values that `carry` names stay until the outermost of such calls ends: JavaScript may call from within one. */
+  private withValues<T>(carry: () => T): T {
+    if (this.depth === 0) this.exports[VALUES_BEGIN]?.();
+    this.depth++;
+    try {
+      return carry();
     } finally {
-      this.release();
+      if (--this.depth === 0) this.release();
     }
   }
 
@@ -88,7 +120,7 @@ class ValueBridge {
       return code(...args);
     } catch (error) {
       // Only that path's bridge runs the module's jobs.
-      const onIrPath = `${VALUE_BRIDGE_PREFIX}run_jobs` in this.exports;
+      const onIrPath = VALUES_END in this.exports;
       if (!onIrPath || !(error instanceof WebAssembly.RuntimeError) || !/unreachable/i.test(error.message)) throw error;
       throw new Error("The program reached something that the IR path cannot compile yet", { cause: error });
     }
@@ -102,18 +134,13 @@ class ValueBridge {
       if (type.toLowerCase() !== "s") return omitted ? 0 : args[index];
       const text = omitted ? "" : args[index];
       if (typeof text !== "string") throw new TypeError(`Argument ${index + 1} must be a string, got ${typeof text}`);
-      this.openText(text);
+      this.texts.write(text);
       return this.invoke("text_end");
     });
     const result = wrapper(count, ...params);
     this.checkpoint();
-    if (types.endsWith("s")) return this.text(result);
+    if (types.endsWith("s")) return this.texts.read(result);
     return types.endsWith("b") ? result !== 0 : result;
-  }
-
-  private openText(text: string): void {
-    this.invoke("text_start");
-    for (let index = 0; index < text.length; index++) this.invoke("text_push", text.charCodeAt(index));
   }
 
   private toModule(value: unknown, seen: Map<object, Handle>): Handle {
@@ -125,10 +152,10 @@ class ValueBridge {
       case "boolean":
         return this.invoke("from_boolean", value ? 1 : 0);
       case "string":
-        this.openText(value);
+        this.texts.write(value);
         return this.invoke("text_end");
       case "bigint":
-        this.openText(String(value));
+        this.texts.write(String(value));
         return this.build("bigint", value);
       case "object":
         return value === null ? this.invoke("from_null") : (seen.get(value) ?? this.objectToModule(value, seen));
@@ -158,6 +185,10 @@ class ValueBridge {
       return array;
     }
     if (value instanceof Date) return remember(this.build("date", value, value.getTime()));
+    if (value instanceof RegExp) {
+      const [source, flags] = [this.toModule(value.source, seen), this.toModule(value.flags, seen)];
+      return remember(this.build("regexp", value, source, flags));
+    }
     if (value instanceof Map) {
       const map = remember(this.build("map", value));
       for (const [key, item] of value) this.invoke("map_set", map, this.toModule(key, seen), this.toModule(item, seen));
@@ -179,17 +210,6 @@ class ValueBridge {
     return object;
   }
 
-  private text(handle: Handle): string {
-    const length = this.invoke("text_open", handle) as number;
-    const units: number[] = [];
-    let text = "";
-    for (let index = 0; index < length; index++) {
-      units.push(this.invoke("text_unit", index));
-      if (units.length === 4096) text += String.fromCharCode(...units.splice(0));
-    }
-    return text + String.fromCharCode(...units);
-  }
-
   private elements(handle: Handle, seen: Map<Handle, unknown>, into: unknown[] = []): unknown[] {
     const length = this.invoke("count", handle) as number;
     for (let index = 0; index < length; index++) into.push(this.toHost(this.invoke("at", handle, index), seen));
@@ -208,9 +228,9 @@ class ValueBridge {
       case K.number:
         return this.invoke("number", handle);
       case K.string:
-        return this.text(handle);
+        return this.texts.read(handle);
       case K.bigint:
-        return BigInt(this.text(handle));
+        return BigInt(this.texts.read(handle));
       case K.symbol:
       case K.function:
         throw new TypeError(
@@ -244,6 +264,10 @@ class ValueBridge {
       }
       case K.date:
         return remember(new Date(this.invoke("date_time", handle)));
+      case K.regexp:
+        return remember(
+          new RegExp(this.read(handle, "source", seen) as string, this.read(handle, "flags", seen) as string),
+        );
       case K.promise:
         return remember(this.promise(handle));
       case K.error:
@@ -254,8 +278,8 @@ class ValueBridge {
   }
 
   private typedArray(handle: Handle, seen: Map<Handle, unknown>): unknown {
-    const name = this.exports[`${VALUE_BRIDGE_PREFIX}view_name`]?.(handle);
-    return asTypedArray(this.elements(handle, seen), name === undefined ? "Uint8Array" : this.text(name));
+    const name = this.helper("view_name")?.(handle);
+    return asTypedArray(this.elements(handle, seen), name === undefined ? "Uint8Array" : this.texts.read(name));
   }
 
   private read(handle: Handle, key: string, seen: Map<Handle, unknown>): unknown {
@@ -267,7 +291,7 @@ class ValueBridge {
     const count = this.invoke("count", keys) as number;
     for (let index = 0; index < count; index++) {
       const key = this.invoke("at", keys, index);
-      Object.defineProperty(target, this.text(key), {
+      Object.defineProperty(target, this.texts.read(key), {
         value: this.toHost(this.invoke("get", handle, key), seen),
         writable: true,
         enumerable: true,
@@ -279,12 +303,7 @@ class ValueBridge {
 
   private error(handle: Handle, remember: (value: Error) => Error, seen: Map<Handle, unknown>): Error {
     const name = String(this.read(handle, "name", seen));
-    const Native = (globalThis as Exports)[name];
-    const known = typeof Native === "function" && (Native === Error || Native.prototype instanceof Error);
-    const error = remember(
-      new (known && name !== "AggregateError" ? Native : Error)(this.read(handle, "message", seen)),
-    );
-    if (error.name !== name) Object.defineProperty(error, "name", { value: name, configurable: true, writable: true });
+    const error = remember(hostError(name, this.read(handle, "message", seen) as string));
     return this.properties(handle, error, seen);
   }
 
@@ -298,17 +317,18 @@ class ValueBridge {
 
   /** A module that names its values by number forgets them after a call, up to the last one a promise waits for. */
   private release(): void {
-    const release = this.exports[`${VALUE_BRIDGE_PREFIX}release`];
+    const release = this.exports[VALUES_END];
     if (!release) return;
     const kept = this.pending.map(({ state }) => (state as number) + 1);
     release(Math.max(0, ...kept));
   }
 
-  private checkpoint(): void {
+  /** Runs the promise jobs that a call left and looks at the promises JavaScript waits for. */
+  checkpoint(): void {
     scheduleNativeMicrotaskCheckpoint(this.exports);
-    const jobs = this.exports[`${VALUE_BRIDGE_PREFIX}run_jobs`];
+    const jobs = this.exports[RUN_JOBS];
     if (jobs) this.run(jobs);
-    if (this.pending.length > 0) queueMicrotask(() => this.settle());
+    if (this.pending.length > 0) queueMicrotask(() => this.withValues(() => this.settle()));
   }
 
   private settle(): void {
@@ -329,19 +349,19 @@ class ValueBridge {
     }
     // A settled promise can hold another one, which nothing has looked at yet.
     if (this.pending.some((entry) => !waiting.includes(entry))) this.checkpoint();
-    this.release();
   }
 }
 
 /**
  * Splits a module's exports: `wrapped` holds the bridged ones by their public names, `remaining` the names that
  * `wrapExports` treats as before. The bridge copies values, so a caller that asked for handles or live views gets
- * the module's own exports.
+ * the module's own exports. A call of a remaining export has to be followed by `afterCall`: it may have settled a
+ * promise that an earlier call answered.
  */
 export function splitValueBridge(
   exports: Exports,
   copies: boolean,
-): { wrapped: Record<string, any>; remaining: string[] } {
+): { wrapped: Record<string, any>; remaining: string[]; afterCall: () => void } {
   const wrapped: Record<string, any> = Object.create(null);
   const names = Object.keys(exports);
   const bridge = new ValueBridge(exports);
@@ -353,5 +373,9 @@ export function splitValueBridge(
         ? bridge.callScalar(exports[key], types!, args)
         : bridge.call(exports[key], form === "rest", types!, args);
   }
-  return { wrapped, remaining: names.filter((name) => !(name in wrapped) && !isValueBridgeName(name)) };
+  return {
+    wrapped,
+    remaining: names.filter((name) => !(name in wrapped) && !isValueBridgeName(name)),
+    afterCall: () => bridge.checkpoint(),
+  };
 }

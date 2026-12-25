@@ -7,6 +7,7 @@
  * Usage: npx tsx benchmarks/react-scheduler-bench.ts
  */
 
+import "../scripts/lib/direct-path.mjs";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 

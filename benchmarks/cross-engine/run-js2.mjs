@@ -4,6 +4,7 @@
 // Compiles the SAME `axes-core.js` body with `--target standalone` (zero
 // imports) and times each exported bench from the host. The loops are long
 // enough that the single call-boundary crossing is noise. See README.md.
+import "../../scripts/lib/direct-path.mjs";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";

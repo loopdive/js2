@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8490 — each iteration of `for (let i …)` has its own `i` (§14.7.4.4): a closure made in the body keeps the one of its
-// round. Each program prints as node does; a closure in the head itself is refused by name.
+// round. Each program prints as node does.
 import { afterEach, expect, it, vi } from "vitest";
 import { requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
@@ -134,27 +134,12 @@ it.each([
   SLOW,
 );
 
-it.each([
-  ["the first part", "let g; for (let i = 0, h = () => i; i < 2; i++) { g = h; } return g();"],
-  ["the condition", "const fs = []; for (let i = 0; fs.push(() => i), i < 2; i++); return fs[0]() + ',' + fs[1]();"],
-  ["the update", "const fs = []; for (let i = 0; i < 2; fs.push(() => i), i++); return fs[0]() + ',' + fs[1]();"],
-  [
-    "an accessor of the first part",
-    "let r; for (let i = 0, o = { get v() { return i; } }; i < 3; i++) r = o.v; return r;",
-  ],
-  [
-    "the first part, beside one in the body,",
-    "const fs = []; for (let i = 0, g = () => i; i < 3; i++) { fs.push(() => i); fs.push(g); } return fs.map((q) => q()).join();",
-  ],
-  [
-    "the condition, beside one in the body that writes,",
-    "const fs = []; for (let i = 0; fs.push(() => i), i < 3; i++) { fs.push(() => i++); } return fs.map((q) => q()).join();",
-  ],
-])(
-  "refuses a closure in %s of the head by name",
-  async (_where, body) => {
-    const details = await refusals(functions([body]).replace(/print\((.*)\);$/, "$1;"));
-    expect(details).toContainEqual(expect.stringContaining('captures non-local binding "i"'));
-  },
-  SLOW,
+agrees(
+  "a closure in the head shares one copy with the body (#9101)",
+  "let g; for (let i = 0, h = () => i; i < 2; i++) { g = h; } return g();",
+  "const fs = []; for (let i = 0; fs.push(() => i), i < 2; i++); return fs[0]() + ',' + fs[1]();",
+  "const fs = []; for (let i = 0; i < 2; fs.push(() => i), i++); return fs[0]() + ',' + fs[1]();",
+  "let r; for (let i = 0, o = { get v() { return i; } }; i < 3; i++) r = o.v; return r;",
+  "const fs = []; for (let i = 0, g = () => i; i < 3; i++) { fs.push(() => i); fs.push(g); } return fs.map((q) => q()).join();",
+  "const fs = []; for (let i = 0; fs.push(() => i), i < 3; i++) { fs.push(() => i++); } return fs.map((q) => q()).join();",
 );

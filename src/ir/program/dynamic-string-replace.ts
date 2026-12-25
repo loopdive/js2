@@ -8,9 +8,8 @@ import { REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall } from "./dynamic-realm-calls.js";
+import { realmCall, whereInherits } from "./dynamic-realm-calls.js";
 import {
-  OTHER_PROTOTYPE,
   builtinExec,
   byGlobal,
   byProtocol,
@@ -26,7 +25,7 @@ import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
 import { CARRIER, numberConst } from "./dynamic-value-types.js";
 import { callsReplacers, functionReplacement } from "./regexp-function-replace.js";
-import { replaceMatches } from "./regexp-symbol-replace.js";
+import { regexpSymbolReplace, replaceMatches } from "./regexp-symbol-replace.js";
 import { requireGlobal } from "./is-regexp.js";
 import { argumentString } from "./string-operands.js";
 import { replaceEvery, replaceFirst } from "./string-search-replace.js";
@@ -50,7 +49,8 @@ export function replaceAll(b: ObjectStaticBuilders, call: BuiltinCall, result: I
  * Symbol.replace has the realm's @@replace alone: a realm RegExp's ({@link regexpReplace}); %RegExp.prototype% as the
  * search and an heir of it are the abort; any other search value is a string search. (#8395) One that can reads the
  * method off the search value ({@link bySymbolMethod}), but for a RegExp whose protocol is the realm's, which needs
- * no lookup. A RegExp with another prototype is the abort in the first and looks the method up in the second.
+ * no lookup. A RegExp with another prototype runs the steps of the realm's @@replace in the first, where it inherits
+ * them, and looks the method up in the second.
  */
 function bySearchValue(
   b: ObjectStaticBuilders,
@@ -94,8 +94,12 @@ function bySearchValue(
   const regexp = regexpReplace(b, call, method, search, unsupported);
   /** `then` for a RegExp whose [[Prototype]] is the realm's, else `other`. */
   const branded = (other: Arm, then: Arm): Arm => unlessSubclassMade(b, instr, search, other, then);
-  if (!replaceable)
-    return requireRegExp(b, instr, search, branded(unsupported(OTHER_PROTOTYPE), regexp), inherited, result);
+  if (!replaceable) {
+    // An heir finds the realm's @@replace, whose steps read what the RegExp's own chain shadows.
+    const steps: Arm = (r) => regexpSymbolReplace(b, { ...call, receiver: search, args: [receiver, replacement] }, r);
+    const heir = whereInherits(b, search, (r) => b.realmIntrinsic(REGEXP_PROTOTYPE_ID, r), steps, byString, CARRIER);
+    return requireRegExp(b, instr, search, branded(heir, regexp), inherited, result);
+  }
   const guarded = branded(symbolic, (r) => byProtocol(b, search, symbolic, (_, s) => regexp(s), r));
   return requireRegExp(b, instr, search, guarded, symbolic, result);
 }

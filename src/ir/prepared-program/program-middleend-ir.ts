@@ -7,17 +7,21 @@ import { analyzeEscape } from "../analysis/escape.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
 import { reentryIn } from "../analysis/reentry.js";
 import type { IrFunction, IrModule } from "../nodes.js";
+import { checkProofs } from "../passes/check-proofs.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { type GvnCounters } from "../passes/gvn-core.js";
 import { inlineSmall } from "../passes/inline-small.js";
+import { joinsInSlots } from "../passes/joins-in-slots.js";
+import { unfoldRecursion } from "../passes/unfold-recursion.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
 import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { buildLimits } from "../../shared/contracts/build-preference.js";
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { functionPasses } from "./function-passes.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
 import {
@@ -56,20 +60,32 @@ export function optimizePreparedIrProgramIr(
     const scalar = scalarizeRecords(fn);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
+  const { optimizes, jamsLoops, recursionLevels } = buildLimits(controls.prefer);
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
-  const { hygiene, validate, beforeInlining, unrolled, afterInlining } = functionPasses(
-    {
-      standalone,
-      nativeNumbers,
-      nativeBoolean,
-      gvnMode,
-      jamsLoops: buildLimits(controls.prefer).jamsLoops,
-      batch: input.policy.stringConcatMany?.batch ?? "off",
-      verifyDominanceNaive,
-      verifyIntermediateAllocations,
-    },
-    { allocations, counters, finished: new Set() },
-  );
+  const { hygiene, validate, validateStep, withoutBoxes, beforeInlining, unrolled, afterInlining, finished } =
+    functionPasses(
+      {
+        standalone,
+        nativeNumbers,
+        nativeBoolean,
+        gvnMode,
+        jamsLoops,
+        batch: input.policy.stringConcatMany?.batch ?? "off",
+        verifyDominanceNaive,
+        verifyIntermediateAllocations,
+        // The finished functions are always verified. The states between the passes are this pipeline's own (#7380).
+        validatesSteps: preparedValidationEnabled() || verifyIntermediateAllocations || verifyDominanceNaive,
+      },
+      { allocations, counters, finished: new Set() },
+    );
+  // New lists: the caller froze its own ones, but not yet what they hold.
+  if (!optimizes)
+    return finishOptimization(
+      { ...input, derivedUnits: [...input.derivedUnits] },
+      withCheckedUnions({ ...input.ir, functions: input.ir.functions.map(validate) }),
+      allocations,
+      controls,
+    );
   const hygienic = input.ir.functions.map(beforeInlining);
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
   const hotCalls = standalone && inlineHeat ? preparedCallPlan(hygienic, inlineHeat) : undefined;
@@ -88,8 +104,9 @@ export function optimizePreparedIrProgramIr(
     {
       ...inlined,
       functions: inlined.functions.map((fn, index) => {
-        const next = hygiene(withoutLocalRecords(fn));
-        return next === hygienic[index] ? next : validate(next);
+        const whole = fn === hygienic[index] ? fn : withoutBoxes(fn, joinsInSlots);
+        const next = hygiene(withoutLocalRecords(whole));
+        return next === hygienic[index] ? next : validateStep(next);
       }),
     },
     allocations,
@@ -112,21 +129,39 @@ export function optimizePreparedIrProgramIr(
     cloneOwners.set(unitId, owner);
     derivedUnits.push({ ...record, sourceId: owner.location.sourceId, terminalOwnerId: owner.unitId });
   }
-  const tagged = runTaggedUnions({ ...inlined, ...mono.module });
-  if (tagged.errors.length)
+  const tagged = withCheckedUnions({ ...inlined, ...mono.module });
+  const planned = standalone
+    ? specializePreparedKindTests(tagged.functions, input.policy.booleanBoundary?.unbox === "native")
+    : tagged.functions;
+  const reentryOf = reentryIn(planned);
+  const numbered = controls.checkProofs ? checkProofs : narrowIntegers;
+  const functions = numbered(planned.map(foldIntoArms)).map((fn) => {
+    const leadsBack = reentryOf(fn);
+    const optimized = afterInlining(staticArrays(unrolled(fn), leadsBack, allocations));
+    return finished(unfoldRecursion(optimized, recursionLevels, leadsBack, allocations));
+  });
+  return finishOptimization({ ...input, derivedUnits }, { ...tagged, functions }, allocations, controls);
+}
+
+/** `ir`, unless it unites types that no backend can hold in one value. */
+function withCheckedUnions(ir: IrModule): IrModule {
+  const { module, errors } = runTaggedUnions(ir);
+  if (errors.length)
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      tagged.errors.map((error) => `${error.unitId}: ${error.message}`).join("; "),
+      errors.map((error) => `${error.unitId}: ${error.message}`).join("; "),
     );
-  const planned = standalone
-    ? specializePreparedKindTests(tagged.module.functions, input.policy.booleanBoundary?.unbox === "native")
-    : tagged.module.functions;
-  const reentryOf = reentryIn(planned);
-  const functions = narrowIntegers(planned.map(foldIntoArms)).map((fn) =>
-    afterInlining(staticArrays(unrolled(fn), reentryOf(fn), allocations)),
-  );
-  const ir = { ...inlined, ...tagged.module, functions };
-  assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });
+  return { ...ir, ...module };
+}
+
+/** What the backends read about the functions as they are now. */
+function finishOptimization(
+  { inventory, derivedUnits }: Pick<PreparedIrProgramProducerInput, "inventory" | "derivedUnits">,
+  ir: IrModule,
+  allocations: AllocSiteRegistry,
+  controls: IrPreparationControls,
+): IrProgramOptimizationResult {
+  assertPreparedIrProgramPopulation({ inventory, ir, derivedUnits });
   for (const fn of ir.functions) {
     analyzeEncoding(fn, allocations);
     if (controls.ownership || controls.escape) {

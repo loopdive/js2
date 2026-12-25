@@ -179,6 +179,7 @@ export {
   forEachInstrDeep,
   flatMapArray,
   mapArray,
+  mapTerminatorUses,
   mapNestedBuffers,
   directUses,
   entryUses,

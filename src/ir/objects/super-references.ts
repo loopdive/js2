@@ -23,8 +23,10 @@ import { lowerReferenceForm, type CallableReference, type ReferenceFormHost } fr
 import { irBool } from "../numeric/boolean-brand.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
 import { SHARED_OBJECT_OPERATION } from "../program/dynamic-object-operations.js";
+import { SHARED_MEMBER_ACCESS } from "../program/dynamic-shared-member-access.js";
 import { PROPERTY_KEY_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIf } from "../realm/throw-type-error.js";
+import { literalFieldName } from "./literal-field-name.js";
 import { forEachOwnSuper, homeElement, isSuperProperty, type SuperProperty } from "./super-syntax.js";
 
 /** An internal environment slot, never a property or a source identifier. */
@@ -77,6 +79,35 @@ function homeObject(access: SuperProperty, { builder, scope }: SuperReferenceHos
   return builder.emitCoerceToExternref(classHome(builder, held, placementOf(element)));
 }
 
+/** The key of a `super` property, by which its value is read and written. */
+interface SuperKey {
+  /** The property key: a computed one is converted here. */
+  readonly propertyKey: () => IrValueId;
+  /** The helpers of its [[Get]] and [[Set]]. */
+  readonly get: string;
+  readonly set: string;
+}
+
+/**
+ * The key of `access`, a computed one evaluated here. That one may name a built-in member that the realm left out,
+ * which the shared member access asks first; a spelled one the realm holds.
+ */
+function superKey(access: SuperProperty, { builder: b, operand }: SuperReferenceHost): SuperKey {
+  const text = literalFieldName(access);
+  if (text !== undefined)
+    return {
+      propertyKey: () => b.emitBox(b.emitStringConst(text), irDynamic(JS_TAG_IDS.String)),
+      get: SHARED_OBJECT_OPERATION.helperOf("get"),
+      set: SHARED_OBJECT_OPERATION.helperOf("set"),
+    };
+  const name = operand((access as ts.ElementAccessExpression).argumentExpression);
+  return {
+    propertyKey: () => b.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [name], irDynamic())!,
+    get: SHARED_MEMBER_ACCESS.helperOf("get_from"),
+    set: SHARED_MEMBER_ACCESS.helperOf("set_from"),
+  };
+}
+
 /**
  * The Reference `operand` makes with `super`; `undefined` for any other operand. `this` is bound first, then the key is
  * evaluated, then the home is asked for its [[Prototype]]. GetValue and PutValue refuse a null one and only then convert
@@ -88,27 +119,23 @@ export function superReference(operand: ts.Expression, host: SuperReferenceHost)
   const home = homeObject(operand, host);
   if (home === undefined) return undefined;
   const base = boundThis(host)!;
-  const name = ts.isElementAccessExpression(operand) ? host.operand(operand.argumentExpression) : undefined;
+  const { get, set, propertyKey } = superKey(operand, host);
   const prototype = b.emitCall(irIntrinsicFuncRef("js.object.get-prototype-of"), [home], irDynamic())!;
   let resolved: readonly [object: IrValueId, key: IrValueId] | undefined;
   const property = () => {
     if (resolved) return resolved;
     const isNull = b.emitTagTest(prototype, JS_TAG_IDS.Null);
     emitThrowTypeErrorIf(b, isNull, "Cannot access property of null", REALM_TYPE_ERROR);
-    const key = ts.isPropertyAccessExpression(operand)
-      ? b.emitBox(b.emitStringConst(operand.name.text), irDynamic(JS_TAG_IDS.String))
-      : b.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [name!], irDynamic())!;
-    resolved = [prototype, key];
+    resolved = [prototype, propertyKey()];
     return resolved;
   };
   const strict = host.functionCodeStrict === true;
   return {
     base,
-    read: () =>
-      b.emitCall(irRuntimeFuncRef(SHARED_OBJECT_OPERATION.helperOf("get")), [...property(), base], irDynamic())!,
+    read: () => b.emitCall(irRuntimeFuncRef(get), [...property(), base], irDynamic())!,
     write: (value) => {
       const operands = [...property(), value, base];
-      const stored = b.emitCall(irRuntimeFuncRef(SHARED_OBJECT_OPERATION.helperOf("set")), operands, irBool())!;
+      const stored = b.emitCall(irRuntimeFuncRef(set), operands, irBool())!;
       if (!strict) return;
       const failed = b.emitUnary("i32.eqz", stored, irBool());
       emitThrowTypeErrorIf(b, failed, "Cannot assign to property", REALM_TYPE_ERROR);

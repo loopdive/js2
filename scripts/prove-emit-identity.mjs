@@ -32,6 +32,7 @@
 //   <apply refactor edits>
 //   npx tsx scripts/prove-emit-identity.mjs check  # must print "IDENTICAL" and exit 0
 
+import "./lib/direct-path.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSync } from "node:fs";
 import { join, dirname, resolve, relative } from "node:path";

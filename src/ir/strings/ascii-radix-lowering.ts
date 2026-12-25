@@ -6,6 +6,14 @@ import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import type { ScopeBinding } from "../from-ast.js";
+import {
+  type CellBinding,
+  isCell,
+  readLocal,
+  type SlotBinding,
+  storeInCell,
+  storeInSlot,
+} from "../functions/entry-lexical-cells.js";
 import { asVal, irVal, type IrType, type IrValueId } from "../nodes.js";
 
 const I32 = irVal({ kind: "i32" });
@@ -13,35 +21,28 @@ const F64 = irVal({ kind: "f64" });
 const BOOL = irBool();
 
 interface NumericDestination {
-  readonly binding: Extract<ScopeBinding, { kind: "slot" | "local" }>;
+  readonly binding: SlotBinding | CellBinding;
   readonly type: IrType;
 }
 
 function numberDestination(binding: ScopeBinding | undefined, block: ts.Node): NumericDestination | undefined {
-  const type =
-    binding?.kind === "slot"
-      ? (binding.asType ?? binding.type)
-      : binding?.kind === "local" && binding.bodyVar === block && binding.type.kind === "boxed"
-        ? binding.type.inner
-        : undefined;
-  if (!type || (binding?.kind !== "slot" && binding?.kind !== "local")) return;
+  if (binding?.kind !== "slot" && !(binding?.kind === "local" && isCell(binding) && binding.bodyVar === block)) return;
+  const type = binding.kind === "slot" ? (binding.asType ?? binding.type) : binding.type.inner;
   const scalar = asVal(type);
   if (type.kind === "dynamic" || scalar?.kind === "f64" || (scalar?.kind === "i32" && !scalar.boolean))
     return { binding, type };
 }
 
-function simpleValue(b: IrFunctionBuilder, binding: ScopeBinding | undefined): IrValueId | undefined {
-  if (binding?.kind === "local") return binding.value;
-  if (binding?.kind === "slot" && !binding.asType) return b.emitSlotRead(binding.slotIndex);
-}
-
-function storeNumber(b: IrFunctionBuilder, destination: NumericDestination, value: IrValueId): void {
-  const { binding, type } = destination;
-  if ((binding.kind === "slot" && binding.i32Storage) || asVal(type)?.kind === "i32")
-    value = b.emitUnary("i32.trunc_sat_f64_s", value, I32);
-  else if (type.kind === "dynamic") value = b.emitBox(value, type);
-  if (binding.kind === "slot") b.emitSlotWrite(binding.slotIndex, value);
-  else b.emitRefCellSet(binding.value, value);
+function storeNumber(b: IrFunctionBuilder, { binding, type }: NumericDestination, number: IrValueId): void {
+  const converted = (): IrValueId => {
+    if ((binding.kind === "slot" && binding.i32Storage) || asVal(type)?.kind === "i32")
+      return b.emitUnary("i32.trunc_sat_f64_s", number, I32);
+    return type.kind === "dynamic" ? b.emitBox(number, type) : number;
+  };
+  // Storage with a content converts what it takes.
+  const value = binding.content ? number : converted();
+  if (binding.kind === "slot") storeInSlot(binding, value, b);
+  else storeInCell(binding, value, b);
 }
 
 /** Project only the initialized loop. The original loop follows every checked miss. */
@@ -72,9 +73,8 @@ export function emitAsciiRadixReduction(
     !last
   )
     return false;
-  const radixValue = simpleValue(b, radix);
-  const lengthValue = simpleValue(b, length);
-  if (radixValue === undefined || lengthValue === undefined) return false;
+  const radixValue = readLocal(radix, b);
+  const lengthValue = readLocal(length, b);
   const constant = (value: number) => b.emitConst({ kind: "f64", value }, F64);
   const key = (name: string) => b.emitCoerceToExternref(b.emitStringConst(name));
   const result = b.emitCall(

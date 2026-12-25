@@ -32,8 +32,13 @@ import type { Instr } from "../ir/types.js";
 import { buildNoteUnhandledRejection as buildUnhandledRejectionInstructions } from "../runtime/wasmgc/promise/settlement-bodies.js";
 import type { CodegenContext } from "./context/types.js";
 import { addFuncType } from "./registry/types.js";
-import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
-import { getOrInitState, type AsyncSchedulerState, type CodegenContextWithScheduler } from "./async-scheduler.js";
+import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
+import {
+  getOrInitState,
+  getOrRegisterPromiseType,
+  type AsyncSchedulerState,
+  type CodegenContextWithScheduler,
+} from "./async-scheduler.js";
 import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /**
@@ -142,6 +147,19 @@ export function ensureUnhandledRejectionTracking(ctx: CodegenContext): void {
   });
   ctx.funcMap.set("__mark_rejection_handled", markFuncIdx);
   state.markRejectionHandledFuncIdx = markFuncIdx;
+
+  state.reportUnhandledFuncIdx = mintDefinedFunc(ctx);
+  pushDefinedFunc(ctx, state.reportUnhandledFuncIdx, {
+    name: "__report_unhandled_rejections",
+    typeIdx: addFuncType(ctx, [], [], "$__report_unhandled_rejections_type"),
+    locals: [
+      { name: "$cur", type: { kind: "externref" } },
+      { name: "$node", type: { kind: "ref", typeIdx: nodeTypeIdx } },
+      { name: "$oldest", type: { kind: "externref" } },
+    ],
+    body: [],
+    exported: false,
+  });
 }
 
 /**
@@ -155,125 +173,120 @@ export function buildNoteUnhandledRejection(state: AsyncSchedulerState, promiseO
 }
 
 /**
- * (#2958) Lazily emit `__report_unhandled_rejections()` and return its funcIdx
- * (or -1). Walks `__unhandled_head`; for every still-unhandled node writes a
- * diagnostic line to stderr and, if any were found, `proc_exit(1)`s. Called from
- * `addWasiStartExport` AFTER all imports are fixed so the fd_write / proc_exit
- * indices it bakes are final (the #2642 late-import-funcidx-shift discipline).
- *
- * Per-reason stringification is deferred to #2962; the message is a constant
- * ("Unhandled promise rejection\n"), which satisfies AC1/AC2 and keeps the slice
- * bounded. Returns -1 (no reporter) unless tracking is active AND the fd_write +
- * proc_exit imports exist.
+ * (#2958) Fills `__report_unhandled_rejections()`, which the event loop calls whenever the microtask queue has run
+ * empty: the oldest rejection that nothing handles ends the program with its reason on stderr and exit code 1, as in
+ * node. Runs from `addWasiStartExport`, once the imports have their final indices. The function stays empty in a module
+ * without a way to write or to exit.
  */
-export function ensureUnhandledRejectionReporter(ctx: CodegenContext): number {
+export function fillUnhandledRejectionReporter(ctx: CodegenContext): void {
   const state = getOrInitState(ctx as CodegenContextWithScheduler);
-  const existing = ctx.funcMap.get("__report_unhandled_rejections");
-  if (existing !== undefined) return existing;
-  if (!ctx.wasi) return -1;
-  if (state.unhandledHeadGlobalIdx < 0 || state.unhandledNodeTypeIdx < 0) return -1;
-  if (ctx.wasiProcExitIdx < 0) return -1;
+  if (state.reportUnhandledFuncIdx < 0 || ctx.wasiProcExitIdx < 0) return;
   // Need a stderr write path: direct fd_write import, or the node:fs writeSync shim.
-  const directWrite = !ctx.linkNodeShims;
-  if (directWrite ? ctx.wasiFdWriteIdx < 0 : ctx.nodeFsWriteSyncIdx < 0) return -1;
-
-  // Allocate the constant diagnostic in a data segment (page-0 bump allocator,
-  // same region as wasiAllocStringData — offsets ≥ 1024, clear of the shared
-  // iovec scratch at memory[0..8]).
-  const msgBytes = new TextEncoder().encode("Unhandled promise rejection\n");
-  let msgOffset = 1024;
-  for (const seg of ctx.mod.dataSegments) {
-    const segEnd = seg.offset + seg.bytes.length;
-    if (segEnd > msgOffset) msgOffset = segEnd;
-  }
-  ctx.mod.dataSegments.push({ offset: msgOffset, bytes: msgBytes });
-  const msgLen = msgBytes.length;
-
-  // The stderr write: mirror __wasi_write_string_stderr — direct WASI builds an
-  // iovec at memory[0..7] and calls fd_write(2,…); the node shim calls
-  // writeSync(2, ptr, len) and drops the byte count.
-  const writeStderr: Instr[] = directWrite
-    ? [
-        { op: "i32.const", value: 0 },
-        { op: "i32.const", value: msgOffset },
-        { op: "i32.store", align: 2, offset: 0 },
-        { op: "i32.const", value: 4 },
-        { op: "i32.const", value: msgLen },
-        { op: "i32.store", align: 2, offset: 0 },
-        { op: "i32.const", value: 2 }, // fd = stderr
-        { op: "i32.const", value: 0 }, // iovs ptr
-        { op: "i32.const", value: 1 }, // iovs len
-        { op: "i32.const", value: 8 }, // nwritten ptr
-        { op: "call", funcIdx: ctx.wasiFdWriteIdx },
-        { op: "drop" },
-      ]
-    : [
-        { op: "i32.const", value: 2 }, // fd = stderr
-        { op: "i32.const", value: msgOffset },
-        { op: "i32.const", value: msgLen },
-        { op: "call", funcIdx: ctx.nodeFsWriteSyncIdx },
-        { op: "drop" },
-      ];
+  if (ctx.linkNodeShims ? ctx.nodeFsWriteSyncIdx < 0 : ctx.wasiFdWriteIdx < 0) return;
+  const reporter = definedFuncAt(ctx, state.reportUnhandledFuncIdx);
+  if (reporter === undefined) return;
 
   const nodeTypeIdx = state.unhandledNodeTypeIdx;
-  const funcTypeIdx = addFuncType(ctx, [], [], "$__report_unhandled_rejections_type");
-  const funcIdx = mintDefinedFunc(ctx);
+  const promiseTypeIdx = getOrRegisterPromiseType(ctx);
   const CUR = 0;
   const NODE = 1;
-  const ANY = 2;
-  pushDefinedFunc(ctx, funcIdx, {
-    name: "__report_unhandled_rejections",
-    typeIdx: funcTypeIdx,
-    locals: [
-      { name: "$cur", type: { kind: "externref" } },
-      { name: "$node", type: { kind: "ref", typeIdx: nodeTypeIdx } },
-      { name: "$any", type: { kind: "i32" } },
-    ],
-    body: [
-      { op: "global.get", index: state.unhandledHeadGlobalIdx },
-      { op: "local.set", index: CUR },
-      {
-        op: "block",
-        blockType: { kind: "empty" },
-        body: [
-          {
-            op: "loop",
-            blockType: { kind: "empty" },
-            body: [
-              { op: "local.get", index: CUR },
-              { op: "ref.is_null" },
-              { op: "br_if", depth: 1 },
-              { op: "local.get", index: CUR },
-              { op: "any.convert_extern" },
-              { op: "ref.cast", typeIdx: nodeTypeIdx },
-              { op: "local.set", index: NODE },
-              // if node.handled == 0: write the diagnostic; any = 1.
-              { op: "local.get", index: NODE },
-              { op: "struct.get", typeIdx: nodeTypeIdx, fieldIdx: 2 },
-              { op: "i32.eqz" },
-              {
-                op: "if",
-                blockType: { kind: "empty" },
-                then: [...writeStderr, { op: "i32.const", value: 1 }, { op: "local.set", index: ANY }],
-              },
-              { op: "local.get", index: NODE },
-              { op: "struct.get", typeIdx: nodeTypeIdx, fieldIdx: 1 },
-              { op: "local.set", index: CUR },
-              { op: "br", depth: 0 },
-            ],
-          },
-        ],
-      },
-      // Any unhandled rejection makes the program exit nonzero (Node parity).
-      { op: "local.get", index: ANY },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [{ op: "i32.const", value: 1 }, { op: "call", funcIdx: ctx.wasiProcExitIdx }, { op: "unreachable" }],
-      },
-    ],
-    exported: false,
-  });
-  ctx.funcMap.set("__report_unhandled_rejections", funcIdx);
-  return funcIdx;
+  const OLDEST = 2;
+  const promise: Instr[] = [
+    { op: "local.get", index: NODE },
+    { op: "struct.get", typeIdx: nodeTypeIdx, fieldIdx: 0 },
+    { op: "ref.cast", typeIdx: promiseTypeIdx },
+  ];
+  const printReasonIdx = ctx.funcMap.get("__wasi_start_print_exn");
+  reporter.body = [
+    // The list starts with the newest one.
+    { op: "global.get", index: state.unhandledHeadGlobalIdx },
+    { op: "local.set", index: CUR },
+    {
+      op: "block",
+      blockType: { kind: "empty" },
+      body: [
+        {
+          op: "loop",
+          blockType: { kind: "empty" },
+          body: [
+            { op: "local.get", index: CUR },
+            { op: "ref.is_null" },
+            { op: "br_if", depth: 1 },
+            { op: "local.get", index: CUR },
+            { op: "any.convert_extern" },
+            { op: "ref.cast", typeIdx: nodeTypeIdx },
+            { op: "local.tee", index: NODE },
+            { op: "struct.get", typeIdx: nodeTypeIdx, fieldIdx: 2 },
+            // An `await` marks the promise itself.
+            ...promise,
+            { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 4 },
+            { op: "i32.or" },
+            { op: "i32.eqz" },
+            {
+              op: "if",
+              blockType: { kind: "empty" },
+              then: [
+                { op: "local.get", index: CUR },
+                { op: "local.set", index: OLDEST },
+              ],
+            },
+            { op: "local.get", index: NODE },
+            { op: "struct.get", typeIdx: nodeTypeIdx, fieldIdx: 1 },
+            { op: "local.set", index: CUR },
+            { op: "br", depth: 0 },
+          ],
+        },
+      ],
+    },
+    { op: "ref.null.extern" },
+    { op: "global.set", index: state.unhandledHeadGlobalIdx },
+    { op: "local.get", index: OLDEST },
+    { op: "ref.is_null" },
+    { op: "if", blockType: { kind: "empty" }, then: [{ op: "return" }] },
+    ...writeConstantToStderr(ctx, `Unhandled promise rejection${printReasonIdx === undefined ? "\n" : ": "}`),
+    ...(printReasonIdx === undefined
+      ? []
+      : ([
+          { op: "local.get", index: OLDEST },
+          { op: "any.convert_extern" },
+          { op: "ref.cast", typeIdx: nodeTypeIdx },
+          { op: "local.set", index: NODE },
+          ...promise,
+          { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 1 },
+          { op: "call", funcIdx: printReasonIdx },
+        ] satisfies Instr[])),
+    { op: "i32.const", value: 1 },
+    { op: "call", funcIdx: ctx.wasiProcExitIdx },
+    { op: "unreachable" },
+  ];
+}
+
+/** Writes `text` from a data segment of its own (page 0, from offset 1024: clear of the iovec scratch at 0..8). */
+function writeConstantToStderr(ctx: CodegenContext, text: string): Instr[] {
+  const bytes = new TextEncoder().encode(text);
+  const offset = Math.max(1024, ...ctx.mod.dataSegments.map((segment) => segment.offset + segment.bytes.length));
+  ctx.mod.dataSegments.push({ offset, bytes });
+  if (ctx.linkNodeShims) {
+    return [
+      { op: "i32.const", value: 2 },
+      { op: "i32.const", value: offset },
+      { op: "i32.const", value: bytes.length },
+      { op: "call", funcIdx: ctx.nodeFsWriteSyncIdx },
+      { op: "drop" },
+    ];
+  }
+  return [
+    { op: "i32.const", value: 0 },
+    { op: "i32.const", value: offset },
+    { op: "i32.store", align: 2, offset: 0 },
+    { op: "i32.const", value: 4 },
+    { op: "i32.const", value: bytes.length },
+    { op: "i32.store", align: 2, offset: 0 },
+    { op: "i32.const", value: 2 }, // fd = stderr
+    { op: "i32.const", value: 0 }, // iovs ptr
+    { op: "i32.const", value: 1 }, // iovs len
+    { op: "i32.const", value: 8 }, // nwritten ptr
+    { op: "call", funcIdx: ctx.wasiFdWriteIdx },
+    { op: "drop" },
+  ];
 }

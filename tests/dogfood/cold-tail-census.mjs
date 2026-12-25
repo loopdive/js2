@@ -15,6 +15,7 @@
 //
 // Usage: JS2WASM_FNCTOR_HOT_FIELDS=24 node tests/dogfood/cold-tail-census.mjs
 //        (add `--opt 3` to measure the shipped optimisation level)
+import "../../scripts/lib/direct-path.mjs";
 import { readFileSync } from "node:fs";
 
 import { compile } from "../../src/index.ts";

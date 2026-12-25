@@ -9,8 +9,8 @@ export function i32(b: IrFunctionBuilder, value: number): IrValueId {
   return b.emitConst({ kind: "i32", value }, I32);
 }
 
-export function when(b: IrFunctionBuilder, cond: IrValueId, then: () => void): void {
-  b.emitIfStmt({ cond, then: b.collectBodyInstrs(then), else: [] });
+export function when(b: IrFunctionBuilder, cond: IrValueId, then: () => void, otherwise?: () => void): void {
+  b.emitIfStmt({ cond, then: b.collectBodyInstrs(then), else: otherwise ? b.collectBodyInstrs(otherwise) : [] });
 }
 
 export function whileLoop(b: IrFunctionBuilder, cond: () => IrValueId, body: () => void): void {

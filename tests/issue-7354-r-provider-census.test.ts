@@ -156,13 +156,20 @@ describe("#7354 R — the Prepared presentation's provider census", () => {
     expect(f(2)).toBe(1);
   });
 
-  it.each(["wasi"] as const)("keeps the %s contract: no native number boundary is selected", async (target) => {
+  it("boxes a thrown number natively in a WASI command too (#8920)", async () => {
     const result = await compile(
       "export function f(x: number): number { if (x !== 1) throw x; return x; }",
-      options(target, "entry.ts"),
+      options("wasi", "entry.ts"),
     );
-    expect(result.success).toBe(false);
-    expect(messages(result).join("\n")).toContain("js.number.box is unavailable under number-boundary policy");
+    expect(result.success, messages(result).join("\n")).toBe(true);
+    const module = new WebAssembly.Module(result.binary as BufferSource);
+    // (#9157) The host's calls report what leaves `_start`; none of them boxes the number.
+    const calls = WebAssembly.Module.imports(module).map(({ module: from, name }) => `${from}.${name}`);
+    expect(calls).toEqual(["fd_write", "poll_oneoff", "proc_exit"].map((name) => `wasi_snapshot_preview1.${name}`));
+    const host = { wasi_snapshot_preview1: { fd_write: () => 0, poll_oneoff: () => 0, proc_exit: () => {} } };
+    const f = new WebAssembly.Instance(module, host).exports.f as (x: number) => number;
+    expect(f(1)).toBe(1);
+    expect(() => f(2)).toThrow();
   });
 
   // (#7354 Str) String constants are selected now. (#7354 L0a) The presentation still selects no `js.string.compare`
@@ -543,8 +550,9 @@ describe("#7354 D1/T — the census on a dynamic-value program", () => {
 describe("#7354 Ty — the census on typeof comparisons", () => {
   // The number and Boolean `typeof` tag tests bind the native value and Boolean resources' existing predicates;
   // (#7354 Str2 merge) the string test is the dynamic-value resources' own.
+  // `pick` calls itself, so no caller takes it over and knows the kinds of its results (#9114).
   const program =
-    'function pick(n: number): any { return n === 1 ? 1 : n === 2 ? true : "a"; }\n' +
+    'function pick(n: number): any { return n > 3 ? pick(n - 3) : n === 1 ? 1 : n === 2 ? true : "a"; }\n' +
     'export function main(one: number): number { return (typeof pick(one) === "number" ? 1 : 0) + (typeof pick(one + 1) === "boolean" ? 2 : 0) +' +
     ' (typeof pick(one + 2) === "string" ? 4 : 0); }';
   const refusal = async () => {

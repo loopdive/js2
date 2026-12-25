@@ -9,6 +9,7 @@ import type { IrFunction } from "../nodes.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
 import { branchOnOperands } from "../passes/branch-on-operands.js";
 import { constantFold } from "../passes/constant-fold.js";
+import { convertIndexes } from "../passes/convert-indexes.js";
 import { deadCode } from "../passes/dead-code.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js";
@@ -56,6 +57,7 @@ export interface FunctionPassChoices {
   readonly batch: StringConcatManyPolicy["batch"];
   readonly verifyDominanceNaive: boolean;
   readonly verifyIntermediateAllocations: boolean;
+  readonly validatesSteps: boolean;
 }
 
 export function functionPasses(choices: FunctionPassChoices, state: StageState) {
@@ -72,16 +74,20 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
     if (choices.verifyIntermediateAllocations) assertFinalAllocProvenance(fn, allocations);
     return fn;
   };
+  const validateStep = (fn: IrFunction): IrFunction => (choices.validatesSteps ? validate(fn) : fn);
+  /** The number passes, over what `prepare` makes of a function. */
+  const withoutBoxes = (fn: IrFunction, prepare: (fn: IrFunction) => IrFunction): IrFunction =>
+    nativeNumbers ? forwardBoxedNumbers(splitNumbers(prepare(fn))) : fn;
   const stage = (name: string, run: (fn: IrFunction) => IrFunction) =>
     functionStage(`${name} ${JSON.stringify(choices)}`, state, run);
   return {
     hygiene,
     validate,
+    validateStep,
+    withoutBoxes,
     beforeInlining: stage("before inlining", (fn) => {
-      const forwarded = nativeNumbers
-        ? forwardBoxedNumbers(splitNumbers(projectConversion(fn, "js.number.unbox")))
-        : fn;
-      return validate(
+      const forwarded = withoutBoxes(fn, (whole) => projectConversion(whole, "js.number.unbox"));
+      return validateStep(
         hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded),
       );
     }),
@@ -93,8 +99,12 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
         batch === "off"
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
-      const hoisted = hygiene(hoistInvariants(hygiene(slotsToValues(batched))));
-      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(hoisted) : hoisted));
+      return hygiene(hoistInvariants(hygiene(slotsToValues(convertIndexes(batched)))));
+    }),
+    /** After `unfoldRecursion`, which is no stage for the same reason. */
+    finished: stage("finished", (fn) => {
+      const clean = hygiene(fn);
+      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(clean) : clean));
     }),
   };
 }

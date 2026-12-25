@@ -103,6 +103,7 @@ function issuedModule(emptyIdentity: boolean) {
     strDataTypeIdx: l.nativeStrDataTypeIdx,
     anyStrTypeIdx: l.anyStrTypeIdx,
     consStrTypeIdx: l.consStrTypeIdx,
+    hashedStrTypeIdx: l.hashedStrTypeIdx,
   };
   const strRef: ValType = { kind: "ref", typeIdx: layout.anyStrTypeIdx };
   const concat = tx.reserveFunction("output:concat", "__str_concat", { params: [strRef, strRef], results: [strRef] });
@@ -421,7 +422,13 @@ describe("real canonical string-output execution", () => {
 });
 
 describe("builder detachment and legacy bounded registration", () => {
-  const layout: StringConcatLayout = { strTypeIdx: 2, strDataTypeIdx: 0, anyStrTypeIdx: 1, consStrTypeIdx: 3 };
+  const layout: StringConcatLayout = {
+    strTypeIdx: 2,
+    strDataTypeIdx: 0,
+    anyStrTypeIdx: 1,
+    consStrTypeIdx: 3,
+    hashedStrTypeIdx: -1,
+  };
   const literal = (): Instr[] => [
     { op: "block", blockType: { kind: "empty" }, body: [{ op: "global.get", index: 9 }] },
   ];
@@ -459,7 +466,7 @@ describe("builder detachment and legacy bounded registration", () => {
       a.body.length = 0;
       expect(b.body.length).toBeGreaterThan(0);
     }
-    expect(builders.map((build) => build().locals.length)).toEqual([6, 3, 0, 0, 1]);
+    expect(builders.map((build) => build().locals.length)).toEqual([10, 8, 0, 0, 1]);
   });
   it.each(["missing", "extra", "hole"] as const)("rejects %s literal population", (kind) => {
     const make = () => ({ flattenIdx: 10, concatIdx: 11, undefinedLiterals: Array.from({ length: 3 }, literal) });

@@ -17,6 +17,7 @@
  *   npx tsx scripts/run-benchmarks.ts --skip-react          # skip react scheduler
  */
 
+import "./lib/direct-path.mjs";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { compile, buildImports, instantiateWasm } from "../src/index.js";

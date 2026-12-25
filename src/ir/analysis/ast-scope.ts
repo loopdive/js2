@@ -443,9 +443,12 @@ function storesInto(scope: ts.Node, name: string, declaration: ts.Node): readonl
  * Whether a scope strictly inside `boundary` binds `identifier`: a `let`, `const`, class or catch parameter of a block
  * between the two. A `with` body's reference consults the statement's object Environment Record only past those.
  */
-export function bindsBelow(identifier: ts.Identifier, boundary: ts.Node): boolean {
-  for (let scope = identifier.parent; scope !== boundary; scope = scope.parent)
-    if (scopeNames(scope).has(identifier.text)) return true;
+export const bindsBelow = (identifier: ts.Identifier, boundary: ts.Node): boolean =>
+  nameBoundBelow(identifier, identifier.text, boundary);
+
+/** {@link bindsBelow} of a name that code at `node` would use. */
+export function nameBoundBelow(node: ts.Node, name: string, boundary: ts.Node): boolean {
+  for (let scope = node.parent; scope !== boundary; scope = scope.parent) if (scopeNames(scope).has(name)) return true;
   return false;
 }
 
@@ -587,7 +590,7 @@ function collectScopeNames(scope: ts.Node): ReadonlySet<string> {
   if ((ts.isFunctionExpression(scope) || ts.isClassExpression(scope)) && scope.name) names.add(scope.name.text);
   if (ts.isSourceFile(scope))
     for (const statement of scope.statements) collectVarAndTopLevelDecls(statement, names, true);
-  for (const declaration of lexicalDeclarations(scope)) addLexicalNames(declaration, names);
+  for (const name of lexicalNamesOf(scope)) names.add(name);
   if (opensVarScope(scope) || ts.isSourceFile(scope))
     declaredFunctionNames(scope, names, ts.isSourceFile(scope) ? scope : undefined);
   return names;
@@ -602,6 +605,13 @@ function lexicalDeclarations(scope: ts.Node): readonly ts.Node[] {
   }
   if (ts.isCatchClause(scope)) return scope.variableDeclaration ? [scope.variableDeclaration] : [];
   return [];
+}
+
+/** The names of the declarations in `scope` itself, a `var` list's left out, that `counts` accepts. */
+export function lexicalNamesOf(scope: ts.Node, counts: (declaration: ts.Node) => boolean = () => true): Set<string> {
+  const names = new Set<string>();
+  for (const declaration of lexicalDeclarations(scope)) if (counts(declaration)) addLexicalNames(declaration, names);
+  return names;
 }
 
 /** The names a lexical declaration binds; a `var` list binds none here: its names belong to the enclosing var scope. */
@@ -846,19 +856,20 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
 /**
  * (#8269) How an occurrence of a function's own `arguments` writes the binding rather than the object: `"rebind"` for a
  * `var` statement's declarator (the binding the entry made, §10.2.11 step 27; only an initializer writes it) or an
- * unparenthesized `=` target, the two forms the lowering stores; `"other"` for any other write: a compound or update
- * target, a parenthesized target, a pattern, a loop head. `undefined` when the binding keeps its value: a use of the
- * object, or the operand of `delete`, which DeleteBinding of a declarative binding answers `false` for (strict code
- * rejects the form early).
+ * unparenthesized target of `=`, of an assignment pattern or of a loop head, the forms the lowering stores; `"other"`
+ * for any other write: a compound or update target, a parenthesized target, a declaration in a loop head. `undefined`
+ * when the binding keeps its value: a use of the object, or the operand of `delete`, which DeleteBinding of a
+ * declarative binding answers `false` for (strict code rejects the form early).
  */
 function argumentsBindingWrite(node: ts.Identifier): "rebind" | "other" | undefined {
   const { parent } = node;
   if (ts.isVariableDeclaration(parent) && parent.name === node)
     return ts.isVariableStatement(parent.parent.parent) ? "rebind" : "other";
-  if (ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-    return "rebind";
-  if (isDeleteOperand(node)) return undefined;
-  return occurrenceIsWriteTarget(node) ? "other" : undefined;
+  if (isDeleteOperand(node) || !occurrenceIsWriteTarget(node)) return undefined;
+  const readsFirst = ts.isBinaryExpression(parent)
+    ? parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken
+    : ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent);
+  return readsFirst || ts.isParenthesizedExpression(parent) ? "other" : "rebind";
 }
 
 /**

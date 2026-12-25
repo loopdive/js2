@@ -44,6 +44,12 @@ export function lengthNumber(
   ];
 }
 
+/** ToInt32 (§7.1.6) of the Number `value` into the Number `result`. */
+export function int32(b: Pick<ObjectStaticBuilders, "fresh">, value: IrValueId, result: IrValueId): IrInstr[] {
+  const zero = b.fresh();
+  return [numberConst(0, zero), { kind: "binary", op: "js.bitor", lhs: value, rhs: zero, result, resultType: F64 }];
+}
+
 /**
  * (#8431) ToUint32 (§7.1.7) of the Number `value` into the Number `result`, NaN where the value is NaN or infinite: its
  * caller compares with it alone, and NaN is above no count, as 0 is not.

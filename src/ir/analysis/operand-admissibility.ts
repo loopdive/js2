@@ -712,6 +712,11 @@ export function isToNumericOperator(op: ts.SyntaxKind): op is NumberBinaryOperat
   return op !== ts.SyntaxKind.PlusToken && isNumberBinaryOperator(op);
 }
 
+/** (#8378) `-v`, `~v`, `++v` and `--v` answer the numeric type of the operand; `!v` is a Boolean and `+v` a Number. */
+export function isToNumericPrefixOperator(op: ts.PrefixUnaryOperator): boolean {
+  return op !== ts.SyntaxKind.ExclamationToken && op !== ts.SyntaxKind.PlusToken;
+}
+
 /**
  * (#7106) A comparison with a fresh primitive wrapper that observes the
  * wrapper's identity, not its ToPrimitive: strict equality, or loose equality
@@ -725,6 +730,9 @@ export function wrapperComparisonIsIdentity(op: ts.SyntaxKind, leftWrapper: bool
 export function numberCompoundBinaryOperator(op: ts.SyntaxKind): NumberBinaryOperator | undefined {
   return NUMBER_COMPOUND_BINARY_OPERATORS[op as keyof typeof NUMBER_COMPOUND_BINARY_OPERATORS];
 }
+
+/** The operator that `op` applies to its operands: that of a numeric compound assignment, or itself. */
+export const appliedOperator = (op: ts.SyntaxKind): ts.SyntaxKind => numberCompoundBinaryOperator(op) ?? op;
 
 export function isNumberCompoundAssignOperator(op: ts.SyntaxKind): boolean {
   return numberCompoundBinaryOperator(op) !== undefined;

@@ -1,7 +1,9 @@
 ---
 id: 6834
 title: "Test262: route entry-only default and named self-imports through the module graph"
-status: in-review
+status: done
+completed: 2026-10-29
+pr: 6839
 created: 2026-10-02
 updated: 2026-10-02
 priority: high

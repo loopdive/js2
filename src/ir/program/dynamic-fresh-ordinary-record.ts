@@ -5,6 +5,7 @@ import {
   DISTINCT_RECORD_INITIALIZER,
   type FreshRecordInitializer,
 } from "../../shared/contracts/ordinary-record-layout.js";
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
@@ -112,6 +113,11 @@ export function legalizeFreshOrdinaryRecordWrites(
         : undefined;
     if (group === undefined || first.kind !== "dyn.member_set") {
       i++;
+      continue;
+    }
+    if (forcesMiss()) {
+      parts.push(...[buffer.slice(runStart, i), group.prelude, group.writes].map(lowerRun));
+      i = runStart = group.end;
       continue;
     }
     const slots = fresh();

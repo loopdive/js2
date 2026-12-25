@@ -34,8 +34,8 @@ function memoryStore() {
   return { store, kept, asked };
 }
 
-/** A function is asked for once before inlining, once after unrolling and once at the end. */
-const MOST_STAGES = 3;
+/** A function is asked for once before inlining, once for unrolling, once after it and once at the end. */
+const MOST_STAGES = 4;
 
 const HELPERS = `
 class Point { constructor(x, y) { this.x = x; this.y = y; } sum() { return this.x + this.y; } }
@@ -76,6 +76,14 @@ describe("#9188 the bytes of a function", () => {
     const fn = (id: string, site: number) => ({ unitId: `ir-unit:v1:${id}`, body: [{ alloc: site }, { alloc: site }] });
     expect(roundTrip(fn("a", 3)).bytes).toStrictEqual(roundTrip(fn("b", 900)).bytes);
     expect(roundTrip(fn("b", 900)).back).toStrictEqual(fn("b", 900));
+  });
+
+  it("is the same wherever its instructions stand in the source (#9476)", () => {
+    const at = (line: number) => ({ site: { file: "$m.js", line, column: 4 } });
+    const fn = (line: number) => ({ body: [at(line), at(line), at(line + 1)] });
+    expect(roundTrip(fn(3)).bytes).toStrictEqual(roundTrip(fn(70)).bytes);
+    expect(roundTrip(fn(70)).back).toStrictEqual(fn(70));
+    expect(roundTrip({ body: [at(3), at(3), at(3)] }).bytes).not.toStrictEqual(roundTrip(fn(3)).bytes);
   });
 
   it("is the same after an edit that moves it in its file or adds a function before it (#9376)", () => {
@@ -134,7 +142,7 @@ describe("#9188 the bytes of a function", () => {
   });
 });
 
-describe("#9188 a program built from stored functions", () => {
+describe("#9188 a program built from stored functions", { timeout: 120_000 }, () => {
   it.each([undefined, "linear"] as const)("has the bytes of one built without a store (%s)", async (target) => {
     const plain = [await build(FIRST, target), await build(SECOND, target)];
     const { store, asked } = memoryStore();

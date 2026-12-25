@@ -383,7 +383,7 @@ function buildWasm(repoRoot, outDir) {
   const cli = buildCompilerCli(repoRoot, outDir);
   const result = spawnSync(
     process.execPath,
-    [cli, "examples/native-messaging/nm_js2wasm_node_fs.ts", "--target", "wasi", "-o", outDir, "--quiet"],
+    [cli, "examples/native-messaging/nm_js2wasm_node_fs.ts", "--no-ir", "--target", "wasi", "-o", outDir, "--quiet"],
     {
       cwd: repoRoot,
       stdio: "inherit",

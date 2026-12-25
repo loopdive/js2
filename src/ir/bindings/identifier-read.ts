@@ -15,7 +15,7 @@ import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import { isGlobalFunctionValueSite } from "../realm/global-function-values.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import {
-  isObjectPrototypeMethod,
+  isObjectPrototypeName,
   nativeObjectPrototypeMethod,
   objectPrototypeMethodId,
   realmConstructorId,
@@ -182,20 +182,20 @@ export function realmIntrinsicRead(
 }
 
 /**
- * (#7586, #9090) How `expr`, a name nothing binds, reads a method of `Object.prototype`: the built-in `"intrinsic"`, or
- * the `"property"` of that object where the program may replace the method or only the Object family holds it.
+ * (#7586, #9090) How `expr`, a name nothing binds, reads a property of `Object.prototype`: the built-in `"intrinsic"`, or
+ * the `"property"` of that object where the program may replace it or only the Object family holds it.
  */
 function inheritedGlobalRead(
   expr: ts.Identifier,
   resolver: Pick<IrFromAstResolver, "unboundGlobalName">,
 ): "intrinsic" | "property" | undefined {
-  if (!isObjectPrototypeMethod(expr.text)) return undefined;
+  if (!isObjectPrototypeName(expr.text)) return undefined;
   const unbound = resolver.unboundGlobalName?.(expr);
   if (unbound === "object-prototype" && nativeObjectPrototypeMethod(expr.text) !== undefined) return "intrinsic";
   return unbound === "object-prototype" || unbound === "object-prototype-property" ? "property" : undefined;
 }
 
-/** (#9090) Whether `expr` reads a method the global object inherits off `Object.prototype` when it runs. */
+/** (#9090) Whether `expr` reads a property the global object inherits off `Object.prototype` when it runs. */
 export const readsInheritedGlobal = (expr: ts.Identifier, resolver: IrFromAstResolver | undefined): boolean =>
   resolver?.createsFunctionObjects?.() === true && inheritedGlobalRead(expr, resolver) === "property";
 
@@ -228,6 +228,15 @@ function outermostExpression(expr: ts.Identifier): ts.Expression {
   while (ts.isExpression(node.parent) && skipOuterExpressions(node.parent) === expr) node = node.parent;
   return node;
 }
+
+/**
+ * Whether a reference of `id` goes to a property of the global object: a Script's own name, or (#9307) one that is
+ * unbound where code may have created or replaced the property.
+ */
+export const namesGlobalProperty = (
+  id: ts.Identifier,
+  resolver: Pick<IrFromAstResolver, "readsScriptVarProperty" | "unboundGlobalName"> | undefined,
+): boolean => resolver?.readsScriptVarProperty?.(id) === true || resolver?.unboundGlobalName?.(id) === "global-object";
 
 export const isTypeofOperand = (expr: ts.Identifier): boolean =>
   ts.isTypeOfExpression(outermostExpression(expr).parent);

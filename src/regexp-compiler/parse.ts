@@ -51,7 +51,14 @@
  *     and subtraction, lowered through existing CPCLASS/string alternations
  */
 import { RegexUnsupportedError } from "./bytecode.js";
-import { RE_FLAG_I, RE_FLAG_M, RE_FLAG_S, RE_FLAG_U, RE_FLAG_V } from "../runtime/contracts/regexp-bytecode.js";
+import {
+  RE_FLAG_I,
+  RE_FLAG_M,
+  RE_FLAG_S,
+  RE_FLAG_U,
+  RE_FLAG_V,
+  RE_WORD_RANGES,
+} from "../runtime/contracts/regexp-bytecode.js";
 import {
   evaluateUnicodeStringClass,
   hasUnicodeStringSetSyntax,
@@ -136,12 +143,7 @@ function codePointRanges(codePoints: readonly number[]): CpRanges {
 }
 
 const DIGIT: Array<[number, number]> = [[0x30, 0x39]];
-const WORD: Array<[number, number]> = [
-  [0x30, 0x39],
-  [0x41, 0x5a],
-  [0x5f, 0x5f],
-  [0x61, 0x7a],
-];
+const WORD = RE_WORD_RANGES.map(([lo, hi]): [number, number] => [lo, hi]);
 // \s per §22.2.2.1: \t \n \v \f \r space      -
 //
 const SPACE: Array<[number, number]> = [

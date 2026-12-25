@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9014) The module an `import`, an `export … from` or an `import()` requests: its specifier and its attributes. */
 import { ts } from "../ts-api.js";
-import { MODULE_TYPES, type ModuleType, typedModuleName } from "./contracts/typed-module.js";
+import { moduleBesideScript, MODULE_TYPES, type ModuleType, typedModuleName } from "./contracts/typed-module.js";
 
 /** `other`: an attribute or a type no module has, or attributes only the run time knows. */
 export type RequestedType = ModuleType | "javascript" | "other";
@@ -22,11 +22,12 @@ export function requestedType({ parent }: ts.Node): RequestedType {
 /**
  * The names the module `specifier` requests is looked up by: as its attributes ask, else the file under any type.
  * TypeScript resolves a specifier once per source, so what it finds says which file; `programModuleOf` picks the type.
+ * A Script is no module, so the module of the same file comes first.
  */
 export function requestedModuleNames(specifier: ts.StringLiteralLike): readonly string[] {
   const type = requestedType(specifier);
   const typed = MODULE_TYPES.map((other) => typedModuleName(specifier.text, other));
-  const names = [specifier.text, ...typed];
+  const names = [moduleBesideScript(specifier.text), specifier.text, ...typed];
   return type === "javascript" || type === "other" ? names : [typedModuleName(specifier.text, type), ...names];
 }
 

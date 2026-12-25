@@ -10,7 +10,13 @@ export type ModuleType = "json" | "text";
 
 export const MODULE_TYPES: readonly ModuleType[] = ["json", "text"];
 
-const SUFFIX = /\?type=(json|text)\.js$/;
+const SUFFIX = /\?(?:type=(json|text)|goal=module)\.js$/;
+
+/**
+ * (#9203) The name of the module `file` is where the program runs it as a Script too: an `import()` of the entry's own
+ * file evaluates it once more, as another module than the Script that runs.
+ */
+export const moduleBesideScript = (file: string): string => `${file}?goal=module.js`;
 
 /** The name of the module `file` is under `type`; a specifier is spelled as a file is. */
 export const typedModuleName = (file: string, type: ModuleType): string => `${file}?type=${type}.js`;

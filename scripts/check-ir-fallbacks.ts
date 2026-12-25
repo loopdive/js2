@@ -51,6 +51,7 @@
  *
  * Corpus: every `.ts` file under `playground/examples/` (excluding `.d.ts`).
  */
+import "./lib/direct-path.mjs";
 import { readFileSync, writeFileSync, existsSync, statSync, readdirSync } from "node:fs";
 import { join, dirname, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";

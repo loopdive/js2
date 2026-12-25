@@ -218,10 +218,9 @@ export class FyiSourceExecutor {
       const child = fork(this.workerPath, [], {
         execPath: this.execPath,
         stdio: ["ignore", "inherit", "inherit", "ipc"],
-        execArgv: ["--expose-gc", "--max-old-space-size=512"],
+        execArgv: ["--max-old-space-size=512"],
         env: {
           ...process.env,
-          TEST262_REALM_CANARY: process.env.TEST262_REALM_CANARY ?? "recycle",
           TZ: process.env.TEST262_TZ ?? "UTC",
         },
       });

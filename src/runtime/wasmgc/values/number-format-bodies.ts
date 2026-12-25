@@ -18,12 +18,12 @@ export function numberFormatSignatures<R>(refs: { readonly data: R; readonly nul
     new: { params: [f64], results: [refs.nullableData] },
     get: { params: [refs.nullableData, f64], results: [f64] },
     set: { params: [refs.nullableData, f64, f64], results: [] },
-    trap: { params: [], results: [] },
     fin: { params: [refs.nullableData, f64], results: [refs.anyString] },
     radixBody: { params: [f64, f64], results: [refs.anyString] },
     radixThunk: { params: [f64, f64], results: [extern] },
     toString: { params: [f64], results: [extern] },
     nativeToString: { params: [f64], results: [refs.anyString] },
+    indexText: { params: [i32], results: [refs.anyString] },
     withDigits: { params: [f64, f64], results: [extern] },
   };
 }
@@ -1226,21 +1226,20 @@ function buildExponentialNormalization(L_MANT: number, L_EXP: number): NeutralIn
   ];
 }
 
+/** `indexText` answers the text of a uint32 without the general formatter. */
 export function buildNumberFormatNativeAdapterBody(resources: {
   readonly toString: FuncHandle;
-  readonly arrayIndexKey?: FuncHandle;
+  readonly indexText?: FuncHandle;
   readonly anyStringTypeIdx: number;
 }): NativeNumberFormatBody {
   const general: NeutralInstr[] = [
     { op: "local.get", index: 0 },
     { op: "call", funcIdx: resources.toString },
+    { op: "value.to_object" },
+    { op: "object.as", type: resources.anyStringTypeIdx },
   ];
-  const indexKey = resources.arrayIndexKey;
-  if (indexKey === undefined)
-    return {
-      locals: [],
-      body: [...general, { op: "value.to_object" }, { op: "object.as", type: resources.anyStringTypeIdx }],
-    };
+  const { indexText } = resources;
+  if (indexText === undefined) return { locals: [], body: general };
   // Saturation is used only to form a candidate. The round trip admits exactly
   // uint32 integers and -0, whose decimal representation is also "0".
   return {
@@ -1254,15 +1253,13 @@ export function buildNumberFormatNativeAdapterBody(resources: {
       { op: "f64.eq" },
       {
         op: "if",
-        blockType: { kind: "val", type: { kind: "externref" } },
+        blockType: { kind: "val", type: { kind: "ref", typeIdx: resources.anyStringTypeIdx } },
         then: [
           { op: "local.get", index: 1 },
-          { op: "call", funcIdx: indexKey },
+          { op: "call", funcIdx: indexText },
         ],
         else: general,
       },
-      { op: "value.to_object" },
-      { op: "object.as", type: resources.anyStringTypeIdx },
     ],
   };
 }

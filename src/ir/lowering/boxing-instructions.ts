@@ -3,7 +3,8 @@
  * Tagged-union and externref carriers: `box` a concrete value, `unbox` it, test its tag (`tag.test`), and
  * the crossings `coerce.to_externref` and `coerce.from_externref`.
  */
-import { type IrInstr, asVal } from "../nodes.js";
+import { isInstanceViewed } from "../core/frame-forms.js";
+import { type IrInstr, type IrType, asVal } from "../nodes.js";
 import { jsTagOf } from "../js-tag-domain.js";
 import { type IrBodyLoweringContext, unhandledInstruction } from "./body-context.js";
 import { lowerIrTypeToValType, memberValType } from "./value-types.js";
@@ -224,13 +225,14 @@ export function emitBoxingInstr<S>(instr: BoxingInstr, ctx: IrBodyLoweringContex
       }
       return;
     }
-    case "coerce.from_externref":
+    case "coerce.from_externref": {
       emitValue(instr.value, out);
-      emitter.emitFromExternref(
-        { kind: "val", val: lowerIrTypeToValType(instr.resultType!, resolver, func.name) },
-        out,
-      );
+      const target: IrType = { kind: "val", val: lowerIrTypeToValType(instr.resultType!, resolver, func.name) };
+      // (#9045) A reference to a sealed instance has left the carrier already.
+      if (isInstanceViewed(typeOf(instr.value))) emitter.emitDowncast(target, out);
+      else emitter.emitFromExternref(target, out);
       return;
+    }
     default:
       unhandledInstruction(instr, "emitBoxingInstr");
   }

@@ -32,7 +32,7 @@ import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-run
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
 import { requireProgram, typedOptions } from "./helpers/typed-program-fixtures.js";
 
-const literalEvalFileName = (index: number) => literalDynamicCodeFileName("eval", index);
+const literalEvalFileName = (index: number) => literalDynamicCodeFileName("eval", index, "");
 
 const options = {
   wholeProgram: Object.freeze({ kind: "prepared-program-required" as const, version: 1 as const }),

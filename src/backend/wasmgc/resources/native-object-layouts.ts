@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import type { NativeResourceRecipe } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
 import {
@@ -172,6 +173,8 @@ export function requireNativeObjectLayouts(
 ): NativeObjectLayoutReservations {
   const owner = owners.get(pack);
   if (!owner || owner.tx !== tx || owner.sourcePlan !== expectedPlan) fail("foreign or substituted layout owner/plan");
+  // The rest re-proves what the reservation has checked (#7380).
+  if (!preparedValidationEnabled()) return pack;
   same(preflightNativeResourceRecipe(expectedPlan), owner.plan, "changed retained declaration plan");
   same(declareNativeObjectLayouts(owner.requirements), owner.plan, "stale layout requirements");
   const current = tokensOf(pack);

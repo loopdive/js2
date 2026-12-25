@@ -1,6 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { CreateDerivedIrUnitIdInput, CreateIrBindingIdInput, IrBindingId, IrUnitId } from "./ir-identity.js";
+import type {
+  CreateDerivedIrUnitIdInput,
+  CreateIrBindingIdInput,
+  IrBindingId,
+  IrLiftedBodyRole,
+  IrUnitId,
+} from "./ir-identity.js";
 
 /** Canonical ID primitives shared by frontend inventory and source-free replay. */
 export const irIdentityComponent = (value: string): string => encodeURIComponent(value);
@@ -14,6 +20,11 @@ export function canonicalIrIdentityNumber(value: number, label: string): string 
 
 export function createDerivedIrUnitId(input: CreateDerivedIrUnitIdInput): IrUnitId {
   return `ir-unit:v1:derived:${irIdentityComponent(input.parentId)}:${irIdentityComponent(input.role)}:${canonicalIrIdentityNumber(input.ordinal, "derived unit ordinal")}` as IrUnitId;
+}
+
+/** Whether a derived unit of `role` is a function in the source, compiled as a unit of its own. */
+export function isLiftedBodyRole(role: string): role is IrLiftedBodyRole {
+  return role === "lifted-closure" || role === "sealed-body";
 }
 
 export function createIrBindingId(input: CreateIrBindingIdInput): IrBindingId {
