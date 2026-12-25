@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as nodeModule from "node:module";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
 import type { BuildPreference } from "./shared/contracts/build-preference.js";
@@ -86,6 +86,10 @@ Options:
                     Default (#9177): the IR path, or the direct path where the
                     request needs what the IR path lacks (--target linear, --link,
                     --wit, --utf8-storage, the web page, Node's modules).
+  --native          Write a program for this machine in place of the .wasm file:
+                    the IR path, linear memory, then the C compiler that is
+                    installed (clang, cc or gcc, or the one CC names). Nothing
+                    else is needed to run it. Linux and macOS.
   --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
                     UTF-8 (literals, JSON, decoder results, ...) as i8-backed
                     Utf8String for a cheaper Component Model boundary. Implies
@@ -216,6 +220,8 @@ let witPackageName: string | undefined;
 let quiet = false;
 let utf8Storage = false;
 let ir: boolean | undefined;
+// (#ISSUE) Build an executable instead of a module.
+let native = false;
 // #1524 — dual-mode strict gate. `undefined` = let the compiler use its
 // default (strict-on under `--target wasi`); `true` / `false` = explicit
 // override from `--no-host-imports` / `--allow-host-imports`.
@@ -307,6 +313,8 @@ for (let i = 0; i < args.length; i++) {
     quiet = true;
   } else if (arg === "--utf8-storage") {
     utf8Storage = true;
+  } else if (arg === "--native") {
+    native = true;
   } else if (arg === "--ir" || arg === "--no-ir") {
     ir = arg === "--ir";
   } else if (arg === "--link" || arg.startsWith("--link=")) {
@@ -439,6 +447,14 @@ if (allocator !== undefined && target !== "linear") {
   process.exit(1);
 }
 
+if (native) {
+  const other = args.find((arg) => /^--(target|standalone|no-ir|wat|wit|link|host-bridge|package-linking)\b/.test(arg));
+  if (other || explainMode !== undefined) {
+    console.error(`error: --native cannot be combined with ${other ?? "explain"}`);
+    process.exit(1);
+  }
+}
+
 const absInput = resolve(inputPath);
 // #6794 — a missing/unreadable input is a usage error, not a crash: one line,
 // exit 1, instead of Node's `node:fs` stack trace.
@@ -475,6 +491,7 @@ const compileOptions = {
   optimize,
   ...(prefer ? { prefer } : {}),
   target,
+  ...(native ? { target: "linear" as const, environment: "wasi" as const, ir: true } : {}),
   ...(allocator ? { allocator } : {}),
   ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
   ...(utf8Storage ? { utf8Storage: true } : {}),
@@ -610,6 +627,23 @@ if (explainMode !== undefined) {
 
 if (watOnly) {
   process.stdout.write(result.wat);
+  process.exit(0);
+}
+
+if (native) {
+  const { buildExecutable, NativeBuildError } = await import("./native/build-executable.js");
+  const { NativeUnsupportedError } = await import("./native/decode-module.js");
+  const programPath = resolve(dir, name);
+  try {
+    const { compiler } = buildExecutable(result.binary, programPath);
+    console.log(`${programPath}  (${statSync(programPath).size} bytes, built with ${compiler})`);
+  } catch (error) {
+    if (!(error instanceof NativeBuildError || error instanceof NativeUnsupportedError)) throw error;
+    const reason =
+      error instanceof NativeUnsupportedError ? `native programs do not support ${error.message}` : error.message;
+    console.error(`${absInput}: error: ${reason}`);
+    process.exit(1);
+  }
   process.exit(0);
 }
 

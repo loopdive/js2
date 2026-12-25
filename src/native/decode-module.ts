@@ -1,0 +1,237 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// Reads a finished WebAssembly module without garbage collected types, as far as its translation to C needs it.
+// It trusts the module: whoever calls it has had an engine or Binaryen validate the bytes.
+
+import type { Limits } from "../link/byte-reader.js";
+import { CodeReader } from "./code-reader.js";
+
+export type NumericType = "i32" | "i64" | "f32" | "f64" | "v128";
+export type ValueType = NumericType | "funcref" | "externref" | "exnref";
+
+export interface Signature {
+  readonly params: readonly ValueType[];
+  readonly results: readonly ValueType[];
+}
+export type ExternalKind = "func" | "table" | "memory" | "global" | "tag";
+
+/** The value a global, an offset or an element starts with. */
+export type Initializer =
+  | { readonly kind: "number"; readonly type: NumericType; readonly bits: bigint }
+  | { readonly kind: "null"; readonly type: ValueType }
+  | { readonly kind: "function"; readonly index: number }
+  | { readonly kind: "global"; readonly index: number };
+
+export interface DecodedFunction {
+  readonly type: number;
+  readonly locals: readonly ValueType[];
+  /** Where the instructions lie in `NativeModule.bytes`. */
+  readonly start: number;
+}
+export interface NativeModule {
+  readonly bytes: Uint8Array;
+  readonly types: Signature[];
+  readonly imports: { readonly module: string; readonly name: string; readonly type: number }[];
+  /** The type of every function, the imported ones first. */
+  readonly functionTypes: number[];
+  readonly functions: DecodedFunction[];
+  readonly tables: Limits[];
+  readonly memories: Limits[];
+  readonly globals: { readonly type: ValueType; readonly mutable: boolean; readonly init: Initializer }[];
+  readonly tags: number[];
+  readonly exports: { readonly name: string; readonly kind: ExternalKind; readonly index: number }[];
+  start?: number;
+  readonly elements: {
+    readonly mode: "active" | "passive" | "declared";
+    readonly table: number;
+    readonly offset?: Initializer;
+    readonly items: readonly Initializer[];
+  }[];
+  readonly data: { readonly memory: number; readonly offset?: Initializer; readonly bytes: Uint8Array }[];
+  readonly names: Map<number, string>;
+}
+
+/** The module uses something the translation to C does not know. Never answered by leaving it out. */
+export class NativeUnsupportedError extends Error {
+  override readonly name = "NativeUnsupportedError";
+}
+
+const EXTERNAL_KINDS: readonly ExternalKind[] = ["func", "table", "memory", "global", "tag"];
+const NUMERIC: Readonly<Record<number, NumericType>> = {
+  0x7f: "i32",
+  0x7e: "i64",
+  0x7d: "f32",
+  0x7c: "f64",
+  0x7b: "v128",
+};
+/** Heap types as signed 33 bit numbers; a type index is not negative and names a function type here. */
+const HEAP: Readonly<Record<number, ValueType>> = {
+  [-0x10]: "funcref",
+  [-0x0d]: "funcref",
+  [-0x11]: "externref",
+  [-0x0e]: "externref",
+  [-0x17]: "exnref",
+  [-0x0c]: "exnref",
+};
+
+export function heapType(reader: CodeReader): ValueType {
+  const heap = Number(reader.signed());
+  const type = heap >= 0 ? "funcref" : HEAP[heap];
+  if (!type) throw new NativeUnsupportedError("a garbage collected reference (compile for linear memory instead)");
+  return type;
+}
+
+export function valueType(reader: CodeReader): ValueType {
+  const byte = reader.peek();
+  const numeric = NUMERIC[byte];
+  if (numeric || byte === 0x63 || byte === 0x64) reader.byte();
+  return numeric ?? heapType(reader);
+}
+
+function initializer(reader: CodeReader): Initializer {
+  const value = initialValue(reader);
+  if (reader.byte() !== 0x0b) throw new NativeUnsupportedError("a computed initial value");
+  return value;
+}
+
+function initialValue(reader: CodeReader): Initializer {
+  const op = reader.byte();
+  switch (op) {
+    case 0x41:
+      return { kind: "number", type: "i32", bits: BigInt.asUintN(32, reader.signed()) };
+    case 0x42:
+      return { kind: "number", type: "i64", bits: BigInt.asUintN(64, reader.signed()) };
+    case 0x43:
+      return { kind: "number", type: "f32", bits: reader.littleEndian(4) };
+    case 0x44:
+      return { kind: "number", type: "f64", bits: reader.littleEndian(8) };
+    case 0x23:
+      return { kind: "global", index: reader.u32() };
+    case 0xd0:
+      return { kind: "null", type: heapType(reader) };
+    case 0xd2:
+      return { kind: "function", index: reader.u32() };
+    case 0xfd:
+      if (reader.u32() === 12) return { kind: "number", type: "v128", bits: reader.littleEndian(16) };
+  }
+  throw new NativeUnsupportedError(`the initial value 0x${op.toString(16)}`);
+}
+
+export function decodeModule(bytes: Uint8Array): NativeModule {
+  const module: NativeModule = {
+    bytes,
+    types: [],
+    imports: [],
+    functionTypes: [],
+    functions: [],
+    tables: [],
+    memories: [],
+    globals: [],
+    tags: [],
+    exports: [],
+    elements: [],
+    data: [],
+    names: new Map(),
+  };
+  const reader = new CodeReader(bytes, 8);
+  while (reader.remaining) {
+    const id = reader.byte();
+    const end = reader.u32() + reader.pos;
+    if (id === 0) nameSection(reader, module, end);
+    else SECTIONS[id]?.(reader, module);
+    reader.pos = end;
+  }
+  return module;
+}
+
+const SECTIONS: Readonly<Record<number, (reader: CodeReader, module: NativeModule) => void>> = {
+  1: (reader, { types }) =>
+    reader.repeat(() => {
+      if (reader.byte() !== 0x60)
+        throw new NativeUnsupportedError("garbage collected types (compile for linear memory instead)");
+      types.push({ params: reader.list(() => valueType(reader)), results: reader.list(() => valueType(reader)) });
+    }),
+  2: (reader, { imports, functionTypes }) =>
+    reader.repeat(() => {
+      const module = reader.name();
+      const name = reader.name();
+      if (reader.byte() !== 0) throw new NativeUnsupportedError(`the import ${module}.${name}, which is no function`);
+      const type = reader.u32();
+      imports.push({ module, name, type });
+      functionTypes.push(type);
+    }),
+  3: (reader, { functionTypes }) => reader.repeat(() => functionTypes.push(reader.u32())),
+  4: (reader, { tables }) =>
+    reader.repeat(() => {
+      if (valueType(reader) !== "funcref") throw new NativeUnsupportedError("a table of something else than functions");
+      tables.push(reader.limits());
+    }),
+  5: (reader, { memories }) => reader.repeat(() => memories.push(reader.limits())),
+  6: (reader, { globals }) =>
+    reader.repeat(() => {
+      const type = valueType(reader);
+      const mutable = reader.byte() === 1;
+      globals.push({ type, mutable, init: initializer(reader) });
+    }),
+  7: (reader, { exports }) =>
+    reader.repeat(() => {
+      const name = reader.name();
+      exports.push({ name, kind: EXTERNAL_KINDS[reader.byte()]!, index: reader.u32() });
+    }),
+  8: (reader, module) => {
+    module.start = reader.u32();
+  },
+  9: (reader, { elements }) => reader.repeat(() => elements.push(elementSegment(reader))),
+  10: (reader, { functions, functionTypes, imports }) =>
+    reader.repeat((index) => {
+      const size = reader.u32();
+      const end = reader.pos + size;
+      const locals: ValueType[] = [];
+      reader.repeat(() => {
+        const count = reader.u32();
+        const type = valueType(reader);
+        for (let i = 0; i < count; i++) locals.push(type);
+      });
+      functions.push({ type: functionTypes[imports.length + index]!, locals, start: reader.pos });
+      reader.pos = end;
+    }),
+  11: (reader, { data }) =>
+    reader.repeat(() => {
+      const flags = reader.u32();
+      const memory = flags === 2 ? reader.u32() : 0;
+      const offset = flags === 1 ? undefined : initializer(reader);
+      data.push({ memory, offset, bytes: reader.bytes(reader.u32()) });
+    }),
+  13: (reader, { tags }) =>
+    reader.repeat(() => {
+      reader.byte();
+      tags.push(reader.u32());
+    }),
+};
+
+function elementSegment(reader: CodeReader): NativeModule["elements"][number] {
+  const flags = reader.u32();
+  const mode = flags & 1 ? (flags & 2 ? "declared" : "passive") : "active";
+  const table = mode === "active" && flags & 2 ? reader.u32() : 0;
+  const offset = mode === "active" ? initializer(reader) : undefined;
+  const expressions = (flags & 4) !== 0;
+  if (flags & 3) expressions ? valueType(reader) : reader.byte();
+  const items = reader.list(
+    (): Initializer => (expressions ? initializer(reader) : { kind: "function", index: reader.u32() }),
+  );
+  return { mode, table, offset, items };
+}
+
+function nameSection(reader: CodeReader, { names }: NativeModule, end: number): void {
+  if (reader.name() !== "name") return;
+  while (reader.pos < end) {
+    const id = reader.byte();
+    const next = reader.u32() + reader.pos;
+    if (id === 1)
+      reader.repeat(() => {
+        const index = reader.u32();
+        names.set(index, reader.name());
+      });
+    reader.pos = next;
+  }
+}
