@@ -57,6 +57,27 @@ describe("a program that prints objects", { timeout: 240_000 }, () => {
     expect(printedBy(result.binary)).toBe(inNode(source));
   });
 
+  // (#9366) The second program of each pair picks the same built-ins by names its text does not spell.
+  it.each([
+    [
+      `const { abs } = Math; console.log([abs(-2), "ab".toUpperCase(), [3, 1].sort()], new Map([[1, 2]]));`,
+      `for (const [o, k, v] of [[Math, "abs", -2], ["ab", "toUpper" + "Case"], [[3, 1], "sort"]]) console.log([o[k](v)]);`,
+    ],
+    [
+      `console.log({ ...Math }, Object.values(Math), [Math.sqrt(9)]);`,
+      `console.log([Reflect.ownKeys(Math).length > 30, Reflect.get(Math, ["s", "qrt"].join(""))(9)]);`,
+    ],
+    [
+      `class List extends Array { sum() { return this.reduce((a, b) => a + b, 0); } } console.log([List.from([1, 2]).sum()]);`,
+      `for (const { value } of Object.values(Object.getOwnPropertyDescriptors(Math))) if (value.name === "cbrt") console.log([value(27)]);`,
+    ],
+  ])("holds only the functions it can reach, or all where it picks one by a value", async (spelled, picked) => {
+    const [small, whole] = [await build(spelled), await build(picked)];
+    expect(small.binary.length).toBeLessThan(0.8 * whole.binary.length);
+    expect(printedBy(small.binary)).toBe(inNode(spelled));
+    expect(printedBy(whole.binary)).toBe(inNode(picked));
+  });
+
   it.each([
     [
       `const held = [function (${"abcdefghijklmnopq".split("").join()}) { return [a] }]; console.log(held[0](1));`,

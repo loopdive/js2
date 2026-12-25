@@ -30,6 +30,13 @@ describe("the sections of a module", () => {
     ]);
   });
 
+  it("leaves out the bodies of the functions that are not kept, and moves no index (#9366)", () => {
+    const library = module(types, [3, 3, 2, 0, 0], [10, 11, 2, 4, 0, 0x10, 0, 0x0b, 4, 0, 0x10, 1, 0x0b]);
+    const joined = appendModule(library, module(functions, code(1)), new Set([1]));
+    expect(new WebAssembly.Module(joined as BufferSource)).toBeDefined();
+    expect([...joined.subarray(-15)]).toEqual([3, 3, 0, 0, 0x0b, 4, 0, 0x10, 1, 0x0b, 4, 0, 0x10, 1, 0x0b]);
+  });
+
   it("refuses a library with a section that does not join", () => {
     expect(() => appendModule(module([8, 1, 0]), module())).toThrow("a section 8");
   });

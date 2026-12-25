@@ -24833,6 +24833,22 @@
       "nextBoundary": "The console library of a program (#7172); moves with realm-library-supply.ts."
     },
     {
+      "path": "src/compiler/library-links.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9366",
+      "nextBoundary": "What a program on a compiled library can reach (#9366); moves with program-library.ts."
+    },
+    {
+      "path": "src/compiler/run-time-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9366",
+      "nextBoundary": "Whether a program picks a built-in by a value (#9366); holds the TypeScript graph, moves with console-uses.ts."
+    },
+    {
       "path": "src/compiler/console-uses.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

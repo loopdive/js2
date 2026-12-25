@@ -5,6 +5,7 @@ import { CONSOLE_LIBRARY, WHOLE_CONSOLE } from "../compiler/console-library.js";
 import { mayPrintObjects } from "../compiler/console-uses.js";
 import type { CompileError, CompileResult } from "../index.js";
 import type { Test262CompileOptions } from "../test262/test262-prepared-entry.js";
+import { namesBuiltinsAtRunTime } from "../compiler/run-time-names.js";
 import { compiledLibrary } from "./compiled-library-store.js";
 
 /**
@@ -20,8 +21,10 @@ export async function compileOnConsole(
   try {
     const compiled = mayPrintObjects(sourceFiles, checker) && (await compiledLibrary(WHOLE_CONSOLE));
     if (compiled) {
+      // The library itself prints what it finds under a key and calls none of it, so only the program's keys count.
+      const library = { ...compiled, onlyReached: !namesBuiltinsAtRunTime(sourceFiles, checker) };
       const result = await compileWith({
-        realmLibraries: [{ library: CONSOLE_LIBRARY, kind: "compiled", load: () => compiled }],
+        realmLibraries: [{ library: CONSOLE_LIBRARY, kind: "compiled", load: () => library }],
         emitWat: false, // The library is finished Wasm, so the module has no text form.
       });
       if (result.success) return result;
