@@ -690,7 +690,7 @@ import {
   environmentRead,
   leadingEnvironment,
 } from "./functions/this-binding.js";
-import { derivedSuperCall, takesDerivedFrame } from "./classes/derived-constructors.js";
+import { derivedSuperCall, implicitResult, takesDerivedFrame } from "./classes/derived-constructors.js";
 import {
   lowerSuperReferenceForm,
   superReference,
@@ -1933,7 +1933,7 @@ export function lowerImplicitConstructorAstToIr(
  */
 function terminateTailFallOut(cx: LowerCtx): void {
   if (cx.returnType === null || cx.returnType.kind === "dynamic") {
-    const values = cx.returnType ? [cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)] : [];
+    const values = cx.returnType ? [implicitResult(cx)] : [];
     cx.builder.terminate({ kind: "return", values });
   } else cx.builder.terminate({ kind: "unreachable" });
 }
@@ -1959,7 +1959,7 @@ function lowerStatementSequence(statements: readonly ts.Statement[], cx: LowerCt
   if (stmts.length < 1) {
     // #7104 — an empty dynamic-return body returns the carrier's undefined.
     if (cx.returnType?.kind === "dynamic") {
-      terminateImplicitSourceReturn(cx, [cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)]);
+      terminateImplicitSourceReturn(cx, [implicitResult(cx)]);
       return;
     }
     if (cx.returnType !== null)
@@ -2497,7 +2497,7 @@ function lowerTailStatement(stmt: ts.Statement, cx: LowerCtx): void {
   // implicit `return undefined` (the selector checked the same pair).
   if (cx.returnType?.kind === "dynamic" && ts.isExpressionStatement(stmt)) {
     if (!lowerStatementListPrefix([stmt], 0, cx)) {
-      terminateImplicitSourceReturn(cx, [cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)]);
+      terminateImplicitSourceReturn(cx, [implicitResult(cx)]);
     }
     return;
   }
@@ -2537,7 +2537,7 @@ function lowerTailStatement(stmt: ts.Statement, cx: LowerCtx): void {
       const implicitReturn = (): void =>
         cx.builder.terminate({
           kind: "return",
-          values: isDynamicReturn ? [cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)] : [],
+          values: isDynamicReturn ? [implicitResult(cx)] : [],
         });
       if (thenArmTerminates(stmt.thenStatement)) {
         // `if (c) { …; return x; }` as the tail: lower like an if/else whose
@@ -3737,11 +3737,7 @@ function lowerBindingPattern(pattern: ts.BindingPattern, source: IrValueId, isCo
 
 /** (#7928) Bind `pattern`'s leaves through `bind` from the dynamic `source`. */
 function lowerDynamicPattern(pattern: ts.BindingPattern, source: IrValueId, bind: LeafBinder, cx: LowerCtx): void {
-  lowerDynamicBindingPattern(
-    pattern,
-    source,
-    dynamicPatternHost(cx, (leaf) => (value) => bind(leaf, value)),
-  );
+  lowerDynamicBindingPattern(pattern, source, dynamicPatternHost(cx, bind));
 }
 
 /** (#8113) Assign `pattern`'s targets from the dynamic `source`, each through its reference's PutValue. */
@@ -3857,7 +3853,7 @@ function patternLoweringHost<Read>(
     // The externref hint is advisory: each value keeps its own IR type.
     lowerValue: (expression) => lowerExpr(expression, cx, irVal({ kind: "externref" })),
     read,
-    bind,
+    bind: (leaf, value) => bind(leaf)(value),
     typeError: typeErrorMaker(cx),
   };
 }
@@ -3867,11 +3863,12 @@ function typeErrorMaker(cx: LowerCtx): TypeErrorMaker {
   return functionObjects.onPreparedDynamicLane(cx.resolver) ? REALM_TYPE_ERROR : "__new_TypeError";
 }
 
-type LeafBinder = (leaf: BindingLeaf, value: IrValueId) => void;
+/** Resolves where a leaf's value goes and answers the store. The dynamic walk reads the value in between (§14.3.3). */
+type LeafBinder = (leaf: BindingLeaf) => (value: IrValueId) => void;
 
 /** A leaf binds as its declaration binds a name, a redeclaration demoting like one. */
 function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
-  return (leaf, value) => {
+  return (leaf) => (value) => {
     if (initializeEntryLexical(leaf, () => boxDynamicStoreOperand(value, leaf.name, cx), cx)) return;
     if (cx.scope.has(leaf.name.text)) {
       demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${leaf.name.text}' in ${cx.funcName}`);
@@ -3880,14 +3877,14 @@ function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
   };
 }
 
-/** (#8115) A `var` leaf of a loop head assigns the function's or the script's hoisted binding it names. */
-function varLeafBinder(cx: LowerCtx): LeafBinder {
-  return (leaf, value) => assignmentTargetReference(leaf.name, cx)(value);
+/** (#8115) A leaf whose name is hoisted already (a `var` pattern of a loop head or a `with` body) assigns the binding. */
+function hoistedLeafBinder(cx: LowerCtx): LeafBinder {
+  return (leaf) => assignmentTargetReference(leaf.name, cx);
 }
 
 /** (#7106 S5) A module-init `var` leaf writes its own `__mod_<name>` slot, boxed into a dynamic one. */
 function moduleLeafBinder(cx: LowerCtx): LeafBinder {
-  return (leaf, value) => {
+  return (leaf) => (value) => {
     const binding = cx.moduleBindings?.get(leaf.name.text);
     const carried = binding?.type.kind === "dynamic" ? leafAsDynamic(leaf, value, cx) : value;
     if (!binding || carried === null) {
@@ -11751,7 +11748,7 @@ function forHeadDeclarationStore(
   if (isVarDeclarationList(init))
     return ts.isIdentifier(head)
       ? (value, bodyCx) => assignmentTargetReference(head, bodyCx)(value)
-      : (value, bodyCx) => lowerDynamicPattern(head, value, varLeafBinder(bodyCx), bodyCx);
+      : (value, bodyCx) => lowerDynamicPattern(head, value, hoistedLeafBinder(bodyCx), bodyCx);
   const names = ts.isIdentifier(head) ? [head] : [...patternLeaves(head)].map((leaf) => leaf.name);
   const shadow = forHeadShadowNames(head, iterated, names, cx);
   const isResource = disposal.declaresResources(init, cx);
@@ -12404,6 +12401,7 @@ function objectEnvironmentHost(cx: LowerCtx): objectEnvironments.ObjectEnvironme
         refuse(`with body writes the SSA local "${name.text}"`);
       assignmentTargetReference(name, past(scope))(value);
     },
+    bindPattern: (pattern, value) => lowerDynamicPattern(pattern, value, hoistedLeafBinder(cx), cx),
     globalFallback: (name, scope) =>
       !scope.has(name.text) &&
       !resolvesToSourceBinding(name) &&
@@ -12412,7 +12410,6 @@ function objectEnvironmentHost(cx: LowerCtx): objectEnvironments.ObjectEnvironme
     construct: (expr) => functionObjects.lowerDynamicConstruct(expr, functionObjectLoweringHost(cx)),
     deleteHelper: (expr) =>
       cx.resolver?.dynamicDeleteSymbol?.(expr) ?? refuse("delete of a with binding has no [[Delete]]"),
-    refuse,
   };
 }
 
