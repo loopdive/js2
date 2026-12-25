@@ -8,7 +8,7 @@ import { functionLikeReferencesOwnThis } from "../../shared/body-references-own-
 import { callReadsBinding } from "./module-binding-script-var.js";
 import { bindingsReadEarly } from "./early-binding-reads.js";
 import { isResolvedBinding, type ExportResolution } from "./export-resolution.js";
-import { moduleRequests, type RequestsModule } from "./module-requests.js";
+import { moduleRequests, type RequestsModule } from "../../shared/module-requests.js";
 export { isResolvedBinding, type ExportResolution };
 
 /**

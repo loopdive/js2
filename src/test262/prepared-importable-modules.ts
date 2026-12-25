@@ -9,7 +9,7 @@ import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import { sourceFailsToParse } from "../compiler.js";
 import type { CompileOptions } from "../index.js";
 import { createModuleExports } from "../ir/modules/module-export-resolution.js";
-import { moduleRequests } from "../ir/modules/module-requests.js";
+import { moduleRequests } from "../shared/module-requests.js";
 import { unlinkedName } from "../ir/modules/prepared-import-refusals.js";
 import { ts } from "../ts-api.js";
 

@@ -48,4 +48,6 @@ export interface TypedIrProgramOptions {
   readonly policy: RuntimeManifestPolicy;
   readonly runtimePolicies: readonly RuntimeManifestPolicy[];
   readonly controls: IrPreparationControls;
+  /** `PreparedIrProgram.wholeRuntime`. */
+  readonly wholeRuntime?: true;
 }
