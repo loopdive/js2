@@ -2,7 +2,7 @@
 /** #9383: arrays of `class` instances, also in several modules, answer as in the JS engine, and the program's arrays are proven. */
 import { describe, expect, it } from "vitest";
 import { checkArrays } from "./helpers/array-claims.js";
-import { check, checkModules } from "./helpers/sealed-programs.js";
+import { check, checkModules, engineAnswerOf, hadArrays, run } from "./helpers/sealed-programs.js";
 
 const SHAPES = `
 class Shape { constructor(name) { this.name = name; } area() { return 0; } twice() { return this.area() * 2; } }
@@ -38,11 +38,13 @@ describe("#9383 arrays of class instances", { timeout: 240_000 }, () => {
       `class A { constructor(l) { this.l = l; } } class B extends A { constructor(l) { (() => super(l))(); } }`,
     ],
   ])("passes through %s", async (_, classes) => {
-    const source = `${SHAPES} ${classes} function test() {
-      const b = new B([new Circle(2), null]); const n = new B([1, 2.5]); b.l.push(new Square(3)); n.l.push(-0);
+    const source = `${SHAPES} ${classes} class N { constructor(l) { this.l = l; } } function test() {
+      const b = new B([new Circle(2), null]); const n = new N([1, 2.5]); b.l.push(new Square(3)); n.l.push(-0);
       return [b.l.length, b.l[0].area(), b.l[1] === null, b.l[2].name, 1 / n.l[2], n.l.pop() + n.l[1], n.l.length].join(); }`;
-    expectArrays(source, ["[new Circle(2), null]"]);
-    await check(source, ["B"]);
+    expectArrays(source, ["[new Circle(2), null]", "[1, 2.5]"]);
+    const { answer, sealed } = await run(source);
+    expect([answer, hadArrays()]).toEqual([engineAnswerOf(source), true]);
+    expect(sealed).toEqual(expect.arrayContaining(["Circle", "N", "Square"]));
   });
 
   it("refuses an array that a superclass of the engine takes", () => {
@@ -59,6 +61,31 @@ describe("#9383 arrays of class instances", { timeout: 240_000 }, () => {
     expect([makers, wrong]).toEqual([[], []]);
   });
 
+  // Neither the field nor the property that the language reads is an expression with the array.
+  it.each([
+    ["a field on it", "class B extends A { x = 5; }", "new B(a); out += h.get(1);"],
+    ["an element as a field", "class B extends A { 0 = 7; }", "new B(a); out += h.get(0) + a[1];"],
+    ["a private field on it", "class B extends A { #p = 5; }", "new B(a); h.l.push(8); out += h.l.length;"],
+    ["a field two classes above", "class M extends A {} class B extends M { 0 = 9; }", "new B(a); out += h.get(0);"],
+    [
+      "an iterator's result",
+      "",
+      `let c = 0; const it = { [Symbol.iterator]() { return { next() { return c++ > 2 ? { done: true } : h.l; } }; } };
+        for (const x of it) out += String(x); out += h.get(1);`,
+    ],
+    [
+      "an iterator",
+      "",
+      `const it = { [Symbol.iterator]() { return h.l; } }; try { for (const x of it) out += x; } catch (e) { out += e instanceof TypeError; } out += h.get(1);`,
+    ],
+  ])("sees that the language uses %s", async (_, classes, body) => {
+    const source = `class S { constructor(n) { this.n = n; } area() { return this.n; } }
+      class H { constructor(l) { this.l = l; } get(i) { return this.l[i]; } }
+      class A { constructor(l) { return l; } } ${classes}
+      function test() { const s = new S(3), a = [1, 2], h = new H(a); let out = "" + s.area(); ${body} return out; }`;
+    expect((await run(source)).answer).toBe(engineAnswerOf(source));
+  });
+
   it("holds linked nodes, scheduled and filled from holes", async () => {
     const source = `class Task { constructor(id, next) { this.id = id; this.next = next; this.queue = null; } add(p) { if (this.queue === null) this.queue = [p]; else this.queue.push(p); return this; } }
       class Packet { constructor(v) { this.v = v; this.data = new Array(4); for (let i = 0; i < 4; i++) this.data[i] = v * i; } sum() { let s = 0; for (let i = 0; i < this.data.length; i++) s += this.data[i]; return s; } }
@@ -71,8 +98,8 @@ describe("#9383 arrays of class instances", { timeout: 240_000 }, () => {
     await check(source, ["Packet", "Scheduler", "Task"]);
   });
 
-  it("holds across modules", () =>
-    checkModules(
+  it("holds across modules", async () => {
+    await checkModules(
       {
         "shapes.mjs": SHAPES.replaceAll("\nclass", "\nexport class"),
         "world.mjs": `import { Circle, Square } from "./shapes.mjs";
@@ -82,5 +109,7 @@ describe("#9383 arrays of class instances", { timeout: 240_000 }, () => {
           export function test() { const before = world.total(); world.add(new Rect(2, 5)); world.shapes[0] = world.shapes[2]; return [before, world.total(), world.shapes.length, world.shapes[1].name, world.shapes[7] === undefined].join(); }`,
       },
       ["Circle", "Rect", "Square", "World"],
-    ));
+    );
+    expect(hadArrays()).toBe(true);
+  });
 });

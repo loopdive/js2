@@ -25,8 +25,7 @@ export function onlyStored(read: ts.PropertyAccessExpression, known: KnownTypes)
   const object = steadyObject(read.expression, known);
   const moment = api.isIdentifier(read.name) ? object?.onlyStore(read.name.text) : undefined;
   if (moment === undefined) return undefined;
-  const statements = [...known.sources].flatMap(({ statements }) => [...statements]);
-  const statement = statements.find((each) => known.flow.clock.isStoredBy(each, moment));
+  const statement = known.flow.clock.storingAt(moment);
   if (!statement || !api.isExpressionStatement(statement)) return undefined;
   const { expression: store } = statement;
   if (!api.isBinaryExpression(store) || store.operatorToken.kind !== api.SyntaxKind.EqualsToken) return undefined;

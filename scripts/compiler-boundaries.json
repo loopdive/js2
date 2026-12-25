@@ -14437,12 +14437,20 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/object-flow/array-uses.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9383",
+      "nextBoundary": "What a program does with its arrays (#9115, #9383); moves with object-flow/ under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/object-flow/proven-arrays.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "9115",
-      "nextBoundary": "Uses of an array that a Wasm array answers (#9115, #9151); moves with object-flow/ under frontend/ts."
+      "nextBoundary": "Which arrays a Wasm array can stand for (#9115, #9151); moves with object-flow/ under frontend/ts."
     },
     {
       "path": "src/ir/analysis/object-flow/numbers.ts",

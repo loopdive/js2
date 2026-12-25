@@ -236,6 +236,7 @@ export class Functions {
     result.add(only(...objectsOf(join(...results))));
     // It gets the fields of the class.
     made.add(result);
+    this.flow.takenApart.add(result);
     return result;
   }
 
