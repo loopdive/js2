@@ -1,0 +1,84 @@
+// The parts that the pages under /demos/ are made of: source files side by side, and tables.
+import { element, kilobytes } from "./element.js";
+
+/** `sources`: `{ title, about, text }` of each file. */
+export const sourcePanes = (sources) =>
+  element(
+    "div",
+    { className: "panes" },
+    ...sources.map(({ title, about, text }) =>
+      element(
+        "div",
+        {},
+        element("h3", { textContent: title }),
+        element("p", { className: "facts", textContent: about }),
+        element("pre", { textContent: text, tabIndex: 0 }),
+      ),
+    ),
+  );
+
+const heading = ({ title, about }, scope) =>
+  element("th", { scope }, title, ...(about ? [element("span", { textContent: about })] : []));
+
+/** A table with a heading, `{ title, about }`, for each column and row. `cells[row][column]` are its empty cells. */
+export function table(corner, columns, rows) {
+  const cells = rows.map(() => columns.map(() => element("td")));
+  const head = element("tr", {}, heading({ title: corner }, "col"), ...columns.map((column) => heading(column, "col")));
+  const body = rows.map((row, index) => element("tr", {}, heading(row, "row"), ...cells[index]));
+  const content = element("table", {}, element("thead", {}, head), element("tbody", {}, ...body));
+  return { node: element("div", { className: "table" }, content), cells };
+}
+
+/** Three significant digits, in the unit that fits. */
+export function duration(milliseconds) {
+  const [value, unit] = milliseconds < 1 ? [milliseconds * 1000, "µs"] : [milliseconds, "ms"];
+  return `${Number(value.toPrecision(3)).toLocaleString("en-US")} ${unit}`;
+}
+
+export async function load(file) {
+  const response = await fetch(file);
+  if (!response.ok) throw new Error(`${file} failed to load: HTTP ${response.status}`);
+  return response;
+}
+
+/** Lets `buttons` run one at a time over the page: runs side by side would slow each other down. */
+export const pressesOf =
+  (...buttons) =>
+  /** `button` runs `work`, whose answer `status` shows. */
+  (button, status, work) => {
+    button.addEventListener("click", async () => {
+      for (const each of buttons) each.disabled = true;
+      try {
+        status.textContent = await work(status);
+      } catch (error) {
+        status.textContent = `Failed: ${error.message}`;
+      }
+      for (const each of buttons) each.disabled = false;
+    });
+    button.disabled = false;
+  };
+
+const compressed = (bytes) => (bytes < 10_000 ? `${(bytes / 1000).toFixed(1)} kB` : kilobytes(bytes));
+
+/** The figures of `builds`, `{ id, title, about }`, as index.json has them. `show` puts other times into the table. */
+export function figuresTable(builds, { builds: made, measured }) {
+  const columns = ["Files", "Size, compressed", "Cold", "Warm"].map((title) => ({ title }));
+  const { node, cells } = table("Build", columns, builds);
+  const show = (times) =>
+    builds.forEach(({ id }, row) => {
+      if (!times[id]) return;
+      const { cold, warm } = times[id];
+      const factor = Number((warm / times.javascript.warm).toPrecision(2)).toLocaleString("en-US");
+      const compared = id === "javascript" ? [] : [element("span", { textContent: `${factor} × JavaScript` })];
+      cells[row][2].textContent = duration(cold);
+      cells[row][3].replaceChildren(duration(warm / 1000), ...compared);
+    });
+  builds.forEach(({ id }, row) => {
+    const { files } = made[id];
+    cells[row][0].textContent = files.length;
+    cells[row][1].textContent = compressed(files.reduce((sum, { gzipBytes }) => sum + gzipBytes, 0));
+  });
+  show(measured.times);
+  const { engine, processor, samples, date } = measured;
+  return { node, show, source: `${engine}, ${processor}, median of ${samples} runs, ${date}` };
+}

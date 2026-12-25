@@ -34,6 +34,7 @@ import { nearestKnownUnit } from "../../shared/contracts/identity-values.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
+import { ownSources } from "../realm-library/program-parts.js";
 import { liftSharedFunctions } from "../objects/shared-functions.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
@@ -84,6 +85,7 @@ export interface SourceUnitLowering {
     readonly oracle?: TypeOracle;
     readonly policy: RuntimeManifestPolicy;
     readonly sourceFiles: readonly ts.SourceFile[];
+    readonly freezesBuiltIns?: boolean;
   };
   readonly identity: ReturnType<typeof buildIrPlanningIdentityContext>;
   readonly allocations: AllocSiteRegistry;
@@ -390,6 +392,8 @@ function lowerUnitOnce(
     },
     ...family?.resolver,
     ...dynamicContracts.resolver,
+    // `startupPrologues` keeps an initializer for the program's own sources, so the first of these has it.
+    freezesBuiltIns: () => input.freezesBuiltIns === true && source === ownSources(startupSourcesOf(lowering))[0],
     ...(sealed && sealedResolver(sealed, codeStrictness, dynamicContracts.resolver)),
     endsStartup: () => source === startupSourcesOf(lowering).at(-1),
     // A source that awaits is a module, also without an import or export: a Script that does is refused.

@@ -416,6 +416,8 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
 - `--standalone` — shorthand for `--target standalone` (the default): pure WasmGC, no JS host, no WASI
 - `--optimize` / `-O` — run Binaryen wasm-opt on compiled binary
 - `--wit` — generate WIT interface file for Component Model
+- `--guard-keys` — `object[key]` finds only what the program stored, never a prototype or a built-in; implies the IR path (#9190)
+- `--freeze-built-ins` — freeze `Array.prototype`, `Object.prototype`, `Math` and all other built-ins before the program runs; implies the IR path (#9262)
 - `--utf8-storage` — dual i8/i16 string storage; implies `nativeStrings` on the WasmGC backend
 
 `nativeStrings` (WasmGC i16 arrays instead of `wasm:js-string`) is a compile
