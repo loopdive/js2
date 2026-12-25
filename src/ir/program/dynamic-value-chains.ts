@@ -297,9 +297,10 @@ export function chainBuilders(
     const cond = fresh();
     return { instrs: [realmCall("js.object.proxy-callable", [value], cond)], cond, known: undefined };
   };
-  const text = (value: string, result: IrValueId): IrInstr => ({
+  const text = (value: string, result: IrValueId, message?: true): IrInstr => ({
     kind: "string.const",
     value,
+    ...(message && { message }),
     result,
     resultType: STRING,
     alloc: allocations.fresh("string", STRING),

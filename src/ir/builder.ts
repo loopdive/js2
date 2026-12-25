@@ -505,11 +505,11 @@ export class IrFunctionBuilder {
 
   // --- string ops (#1169a) ------------------------------------------------
 
-  emitStringConst(value: string): IrValueId {
+  emitStringConst(value: string, message?: true): IrValueId {
     const resultType: IrType = { kind: "string" };
     const result = this.freshValue(resultType);
     const alloc = this.allocId("string", resultType);
-    this.pushInstr({ kind: "string.const", value, result, resultType, alloc });
+    this.pushInstr({ kind: "string.const", value, ...(message && { message }), result, resultType, alloc });
     return result;
   }
 
