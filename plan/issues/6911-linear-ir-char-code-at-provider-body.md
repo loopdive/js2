@@ -1,10 +1,11 @@
 ---
 id: 6911
 title: "Linear IR charCodeAt provider: reusable emission body and exact preservation"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-07
-updated: 2026-10-08
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -511,3 +512,7 @@ the same evidence directory. The earlier no-test statement describes the
 preceding inventory epoch, not this later authorized detector qualification.
 Heavy job is terminal and its lock released; no source tests, typechecking or
 build were run. Normal fast commit hooks remain required.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `ed60d9648c` (2026-10-08).

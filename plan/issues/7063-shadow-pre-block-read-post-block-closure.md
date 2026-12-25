@@ -1,10 +1,11 @@
 ---
 id: 7063
 title: "codegen: a module global read BEFORE a nested block that shadows it with `let`/`const` still reads the block's pre-hoisted slot (0) — `const b = f; { let f = 7 }` gives 0 (node 1); a closure built AFTER the block that reads the module global also returns 0 (#6994 leftovers)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-18
-updated: 2026-10-18
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -43,3 +44,7 @@ export function test(): number { { let f = 7; } const g = () => f; return g(); }
 
 
 > Filed from the 2026-10-15 compiler audit follow-ups (surfaced by the #6991–#7001 implementation PRs). Under `plan/method/ir-only-development-freeze.md` a direct-AST semantic fix needs a specific user disposition; IR/shared-runtime work does not.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7063.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

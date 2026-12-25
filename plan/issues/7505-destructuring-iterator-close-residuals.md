@@ -1,10 +1,11 @@
 ---
 id: 7505
 title: "Array destructuring of a user iterator: generator @@iterator throws, IteratorClose skips its TypeErrors, empty pattern calls nothing"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -90,3 +91,7 @@ const [a, b] = new C();
   result instead of special-casing destructuring.
 - Items 1 and 2 are fixed inside `__iterator_return` (the shared IteratorClose
   helper), so for-of `break` gets the same TypeErrors.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7505.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

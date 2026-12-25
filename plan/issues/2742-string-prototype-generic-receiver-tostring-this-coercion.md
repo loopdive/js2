@@ -1,10 +1,10 @@
 ---
 id: 2742
 title: "String.prototype methods: ToString(this) generic-receiver coercion, RequireObjectCoercible, and function `.length` own property"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-06-27
-updated: 2026-08-12
+updated: 2026-12-25
 assignee: ttraenkler/codex-es5-string
 priority: high
 feasibility: medium
@@ -937,3 +937,7 @@ Exact fresh-baseline A/B over the 44-file residual:
 The remaining 39 rows retain distinct causes (RegExp-backed methods, concat and
 split coverage, ToPrimitive/object branding, and missing transferred-method
 semantics); they are not attributed to this equality fix.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-15. The open points above are unchanged.

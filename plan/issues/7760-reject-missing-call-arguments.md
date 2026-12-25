@@ -1,10 +1,11 @@
 ---
 id: 7760
 title: "Reject missing arguments in calls and constructor calls"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: easy
@@ -43,3 +44,7 @@ receipt. Preserve the other TypeScript recovery allowances from issue 537.
   ordinary object and binary rejection, and the legal trailing-comma and array-hole forms.
   Three valid witnesses produce identical bytes in both JS-host and direct standalone
   compilation, six pairs in total.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7794 (`0128c7d48f`, 2026-12-06); the test262 file it names passes in the standalone baseline of 2026-12-25.

@@ -1,10 +1,10 @@
 ---
 id: 4118
 title: "Close benchmark parity gaps with proof-driven string, array, and numeric-loop specialization"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-03
-updated: 2026-08-03
+updated: 2026-12-25
 assignee: ttraenkler/Codex
 priority: high
 horizon: s
@@ -133,3 +133,7 @@ multiply-accumulate.
   while preserving the benchmark wins.
 - Close host-string search and the remaining linear-memory matrix gap.
 - Re-run the entire landing-page inventory on main after merge.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-03. The open points above are unchanged.

@@ -40,7 +40,7 @@ And without a file of their own: `toLocaleString`, `localeCompare` and `toLocale
    libraries (#9263), so that the files of `intl402` share one. Measure before CI counts the folder.
 2. **Languages.** `third_party/formatjs/import-data.mjs` takes them already. A program gets the languages whose tags its source spells, English
    always, and more by an option of the compiler. The patterns of dates are 300 KB for a language: pack them first.
-3. **`Segmenter`** on packed tables of the Unicode properties, beside `src/stdlib/intl`. FormatJS builds large regular expressions instead.
+3. **`Segmenter`** on packed tables of the Unicode properties, beside `src/stdlib/intl`: done with #9519.
 4. **Methods of `Locale`** from the CLDR tables for weeks, calendars and hour cycles: done with #9517.
 5. **Agreement** of `Number.prototype.toLocaleString` and the others: they call the library where the program has it.
 

@@ -1,10 +1,10 @@
 ---
 id: 6979
 title: "S7: delete the host-semantic implementation — one native semantic core, host imports only as capabilities, adapters and named accelerators"
-status: in-progress
+status: ready
 assignee: ttraenkler/opus-s7-stack-remerge
 created: 2026-10-14
-updated: 2026-11-05
+updated: 2026-12-25
 priority: high
 horizon: xl
 feasibility: hard
@@ -1977,3 +1977,7 @@ failures". Reproduced locally:
   (ES2026), a brand test on the native error structs including subclasses and
   other realms. It would turn these eight rows from compile errors into
   verdicts.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-26. The open points above are unchanged.
