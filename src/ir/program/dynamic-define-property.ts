@@ -198,7 +198,9 @@ const definePossible =
         const allows = b.fresh();
         return [...allowed(allows), b.branch(allows, define, otherwise, s, BOOLEAN)];
       };
-    const change = where(allowsChange(b, instr, descriptor, fields), (s) => [booleanConst(false, s)]);
+    const isExport: Arm | undefined =
+      b.program.objects.moduleNamespaces && ((s) => [realmCall("js.object.is-export", [object, key], s)]);
+    const change = where(allowsChange(b, instr, descriptor, fields, isExport), (s) => [booleanConst(false, s)]);
     const readOnlyLength: Arm = (s) =>
       b.abortAs(instr, "Reflect.defineProperty of a new property of an array whose length is read-only", s, BOOLEAN);
     const add: Arm = (s) => [b.branch(array, where(arrayGrows(b, instr, object), readOnlyLength), define, s, BOOLEAN)];
