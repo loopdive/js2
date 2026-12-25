@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7777, #8455) A program's shared functions: one derived function of the entry's initializer per helper symbol a
+ * (#7777, #8455) A program's shared functions: one derived function of a startup initializer per helper symbol a
  * site calls (a conversion of `program/to-primitive-variants.ts`, a built-in of `program/dynamic-builtin-call.ts`,
  * (#8474, #8835, #9106) `+` of `program/dynamic-addition.ts`, `==` and `<` of `program/dynamic-comparisons.ts`), whose body
  * the dynamic-value legalization writes as the algorithm. The functions are lifted once every unit is lowered, from the

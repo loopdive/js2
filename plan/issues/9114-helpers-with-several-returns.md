@@ -28,8 +28,8 @@ of all boxes of the program. Taken over, `value >= 0 ? value : …` still boxes 
 
 ## Implementation Plan
 
-- `src/ir/passes/join-returns.ts`, before the number passes: a small function whose blocks are a tree of branches that all end
-  in a `return` gets one block with an `if` that has a value.
+- Making one block of several returns is `inline-small.ts`'s own option `cfg` (`analysis/inline-cfg.ts`), which came to main while
+  this was in review; the pass this issue had for it is gone.
 - `inline-small.ts` counts neither a boxed constant nor the call for any other value in the arm where a number test failed:
   the size of `value + 1` for a value of unknown type is that of an addition. The caller's size budget counts both.
 - `src/ir/passes/joins-in-slots.ts`, for a caller that took something over: an `if` that hands on a value in parts becomes a
@@ -57,7 +57,5 @@ An agent with fresh context found no wrong result on either backend. Fixed after
 
 - 200 calls of such helpers in a row made a function that V8 took a second and 2.2 GB to compile. A function now gets at most
   32 variables of this kind: that module is 113 kB (99 before the change, 425 without the limit) and its first run takes 2 ms.
-- A branch back to the first block sent `joinReturns` into an endless recursion. No source gives such a branch today.
-- Recursive functions, which are never taken over, keep their blocks: the `if` made their frames larger.
 
 After the fixes 120 more random functions with such helpers agree with node for 44 argument pairs each (360 in all).

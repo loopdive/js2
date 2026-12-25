@@ -22,7 +22,7 @@ import { type ImportRefusalInput, refuse } from "./prepared-import-refusals.js";
 
 interface EarlyReadInput extends ImportRefusalInput {
   readonly identity: ImportRefusalInput["identity"] & Pick<IrPlanningIdentityContext, "sourceFileBySourceId">;
-  readonly globalByDeclaration: ReadonlyMap<ts.Declaration, { readonly binding: ModuleBindingGlobal }>;
+  readonly globalByDeclaration: ReadonlyMap<ts.Node, { readonly binding: ModuleBindingGlobal }>;
 }
 
 /** Refuse each reference that may reach a home without a TDZ slot before the home's module has filled it. */
@@ -30,9 +30,9 @@ export function refuseEarlyModuleReads(input: EarlyReadInput, diagnostic: IrPlan
   const { moduleExports, identity } = input;
   const homes = unguardedHomes(input);
   if (homes.size === 0) return;
-  const early = new Map<ts.Declaration, ts.Node>();
+  const early = new Map<ts.Node, ts.Node>();
   const entered = new Set<ts.FunctionDeclaration>();
-  const refuseEarly = (home: ts.Declaration): void => {
+  const refuseEarly = (home: ts.Node): void => {
     const reference = early.get(home);
     if (reference)
       refuse(
@@ -56,8 +56,8 @@ export function refuseEarlyModuleReads(input: EarlyReadInput, diagnostic: IrPlan
 }
 
 /** The homes without a TDZ slot of the modules that lie on an import cycle or are reached from one. */
-function unguardedHomes({ globalByDeclaration, moduleExports }: EarlyReadInput): Map<ts.SourceFile, ts.Declaration[]> {
-  const homes = new Map<ts.SourceFile, ts.Declaration[]>();
+function unguardedHomes({ globalByDeclaration, moduleExports }: EarlyReadInput): Map<ts.SourceFile, ts.Node[]> {
+  const homes = new Map<ts.SourceFile, ts.Node[]>();
   for (const [declaration, { binding }] of globalByDeclaration) {
     const source = declaration.getSourceFile();
     if (binding.tdzGlobalRef || !moduleExports.mayRunBeforeItsImports(source)) continue;
@@ -81,7 +81,7 @@ function topLevelCode(source: ts.SourceFile): readonly ts.Node[] {
 function collectReads(
   { input: { checker }, moduleExports, directCalls }: EarlyReadInput,
   code: ts.Node,
-  found: Map<ts.Declaration, ts.Node>,
+  found: Map<ts.Node, ts.Node>,
   entered: Set<ts.FunctionDeclaration>,
 ): void {
   const pending: ts.Node[] = [code];

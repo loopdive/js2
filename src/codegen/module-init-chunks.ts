@@ -144,15 +144,16 @@ export function isModuleInitChunkFunctionContext(fctx: FunctionContext): boolean
 }
 
 /**
- * (#6877) Is a declaration compiled in a chunk nested inside a FUNCTION (an IIFE
- * the chunk inlines, react.development.js's whole body)? Such a binding is the
- * function's hoisted local, never a module global — the bare-name
- * `moduleGlobals` entry may be another module's top-level `var`
- * (react.production.js's `assign`), or this module's own outer `var`.
+ * (#6877) Whether `var name` in a chunk is a local rather than a module global. It is inside a FUNCTION (an IIFE the
+ * chunk inlines, react.development.js's whole body), where the bare-name `moduleGlobals` entry may be another module's
+ * top-level `var` (react.production.js's `assign`), or this module's own outer `var`; and in a `catch (name)`, whose
+ * parameter its initializer stores into.
  */
-export function chunkDeclarationIsFunctionLocal(stmt: ts.Node): boolean {
+export function chunkDeclarationIsLocal(stmt: ts.Node, name: string): boolean {
   for (let node = stmt.parent; node !== undefined && !ts.isSourceFile(node); node = node.parent) {
     if (ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node)) return true;
+    const parameter = ts.isCatchClause(node) ? node.variableDeclaration?.name : undefined;
+    if (parameter !== undefined && ts.isIdentifier(parameter) && parameter.text === name) return true;
   }
   return false;
 }

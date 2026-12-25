@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { AllocSiteRegistry } from "../alloc-registry.js";
+import { preparedCallPlan, type PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 import { analyzeOwnership } from "../analysis/ownership.js";
 import { analyzeEscape } from "../analysis/escape.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
@@ -11,12 +12,13 @@ import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { projectConversion } from "../passes/project-conversion.js";
 import { sinkBoxedNumbers } from "../passes/sink-boxed-numbers.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
+import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js";
 import { deadCode } from "../passes/dead-code.js";
+import { slotsToValues } from "../passes/slots-to-values.js";
 import { simplifyCFG } from "../passes/simplify-cfg.js";
-import { inlineSmall, recursiveUnits } from "../passes/inline-small.js";
+import { inlineSmall } from "../passes/inline-small.js";
 import { joinsInSlots } from "../passes/joins-in-slots.js";
-import { joinReturns } from "../passes/join-returns.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
@@ -24,6 +26,7 @@ import { splitNumbers } from "../passes/split-numbers.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
 import { stringConcatManyArityCap } from "../runtime/manifest.js";
+import { buildLimits } from "../../shared/contracts/build-preference.js";
 import { verifyIrFunction } from "../verify.js";
 import { assertFinalAllocProvenance } from "../verify-alloc.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
@@ -71,6 +74,7 @@ export function optimizePreparedIrProgramIr(
   controls: IrPreparationControls,
   counters: GvnCounters,
   runtimePolicies: readonly PreparedIrProgramProducerInput["policy"][] = [input.policy],
+  inlineHeat?: PreparedCallHeat,
 ): IrProgramOptimizationResult {
   assertPreparedIrProgramPopulation(input);
   const validate = (fn: IrFunction): IrFunction => {
@@ -83,6 +87,7 @@ export function optimizePreparedIrProgramIr(
     if (controls.verifyIntermediateAllocations) assertFinalAllocProvenance(fn, allocations);
     return fn;
   };
+  const { jamsLoops } = buildLimits(controls.prefer);
   const finished = new Set<IrFunction>();
   const hygiene = (fn: IrFunction): IrFunction =>
     runHygienePassesIr(fn, allocations, controls.gvnMode, counters, finished);
@@ -90,22 +95,31 @@ export function optimizePreparedIrProgramIr(
   // All projections share one optimized IR. Typed options require a unique backend/target pair per policy.
   const standalone = runtimePolicies.length === 1 && target === "standalone";
   const nativeNumbers = standalone && numberBoundary?.box === "native" && numberBoundary.unbox === "native";
+  // js.value.to_boolean is native on standalone and does not require js.boolean.unbox.
+  const nativeBoolean = input.policy.booleanBoundary?.box === "native";
   // A number stored into a field of a record that is gone needs no box.
   const withoutLocalRecords = (fn: IrFunction): IrFunction => {
     const scalar = scalarizeRecords(fn);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
   const withoutBoxes = (fn: IrFunction) => (nativeNumbers ? forwardBoxedNumbers(splitNumbers(joinsInSlots(fn))) : fn);
-  const recursive = recursiveUnits(input.ir);
-  const hygienic = input.ir.functions.map((source) => {
-    // A recursive function stays a call, and an `if` around it makes its frame larger.
-    const fn = recursive.has(source.unitId) ? source : joinReturns(source);
+  const hygienic = input.ir.functions.map((fn) => {
     const forwarded = nativeNumbers ? forwardBoxedNumbers(splitNumbers(projectConversion(fn, "js.number.unbox"))) : fn;
-    const clean = hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean") : forwarded);
+    const clean = hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded);
     return validate(clean);
   });
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
-  const inlined = { ...input.ir, ...inlineSmall({ ...input.ir, functions: hygienic }, allocations) };
+  const hotCalls = standalone && inlineHeat ? preparedCallPlan(hygienic, inlineHeat) : undefined;
+  const inlined = {
+    ...input.ir,
+    ...inlineSmall({ ...input.ir, functions: hygienic }, allocations, {
+      cfg: true,
+      hotCalls,
+      // Preserve the call identity used for fused WasmGC property reads.
+      sharedReadBase: input.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base")?.id,
+      integerPredicates: standalone,
+    }),
+  };
   assertPreparedIrProgramPopulation({ ...input, ir: inlined });
   const mono = monomorphize(
     {
@@ -143,16 +157,20 @@ export function optimizePreparedIrProgramIr(
       tagged.errors.map((error) => `${error.unitId}: ${error.message}`).join("; "),
     );
   const batch = input.policy.stringConcatMany?.batch ?? "off";
+  const planned = standalone
+    ? specializePreparedKindTests(tagged.module.functions, input.policy.booleanBoundary?.unbox === "native")
+    : tagged.module.functions;
   const ir = {
     ...inlined,
     ...tagged.module,
-    functions: narrowIntegers(tagged.module.functions).map((fn) => {
-      const optimized = hygiene(unrollAndJam(hygiene(fn)));
+    functions: narrowIntegers(planned).map((fn) => {
+      const optimized = hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn));
       const batched =
         batch === "off"
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
-      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(batched) : batched));
+      const slotless = hygiene(slotsToValues(batched));
+      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(slotless) : slotless));
     }),
   };
   assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });

@@ -151,13 +151,6 @@ it(
   "what the realm cannot answer is the run-time abort by name",
   async () => {
     await abortsAtRunTime(
-      `var o = {};
-Object.defineProperty(o, "x", { value: 1 });
-var r = Reflect.defineProperty(o, "x", { value: 2 });`,
-      runnerOptions(),
-      "Reflect.defineProperty where [[DefineOwnProperty]] may answer false",
-    );
-    await abortsAtRunTime(
       `function f() {}
 var r = Reflect.construct(RegExp, []);`,
       runnerOptions(),

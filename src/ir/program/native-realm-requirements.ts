@@ -721,6 +721,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.is-regexp",
       "js.object.regexp-adopt-matcher",
       "js.object.regexp-global",
+      "js.object.try-regexp-test",
       ...REGEXP_MATCH_CONTRACTS,
     ]),
     base: [REGEXP_ID, REGEXP_PROTOTYPE_ID, ...REGEXP_GETTER_IDS],
@@ -730,6 +731,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
         creates: (use) => REGEXP_CREATING.has(use.feature),
         always: ["exec"],
       },
+      { name: "RegExp", creates: (use) => use.feature === "js.object.try-regexp-test", always: ["test", "exec"] },
     ]),
   },
   BUFFER_FAMILY,
@@ -813,6 +815,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [...ITERATOR_BASE, ...iteratorObjectIds(kind)],
     pinned: iteratorHelpers,
   })),
+  // (#8961) `Iterator` read by its name.
+  { members: ITERATOR_BASE, contracts: new Set(), base: ITERATOR_BASE, pinned: iteratorHelpers },
   // (#8361) The iterator helper objects and (#8371) Iterator.from's wrappers.
   ...LAZY_ITERATOR_KINDS.map((kind) => ({
     members: lazyIteratorIds(kind),
@@ -1109,10 +1113,10 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
     if (keys.length === 0) return [];
     return [{ object: id, keys, blocking: blocking.length }];
   });
-  if (!values.has(ERROR_ID)) return { anyReceiver: [], boundFunction: [], objects };
+  if (!values.has(ERROR_ID)) return { error: [], boundFunction: [], objects };
   return {
     // (#8686) V8 gives every error an own `stack`: a key the realm answers only where it holds Error.prototype's.
-    anyReceiver: values.has(ERROR_STACK_GETTER_ID) ? [] : [ERROR_STACK],
+    error: values.has(ERROR_STACK_GETTER_ID) ? [] : [ERROR_STACK],
     boundFunction: [...V8_ERROR_KEYS],
     objects,
   };

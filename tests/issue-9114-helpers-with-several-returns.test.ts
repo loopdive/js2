@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #9114 — a small function with several returns gets one, so that its callers can take it over without a box.
+// #9114 — a small function with several returns is taken over by its callers without a box.
 import { describe, expect, it } from "vitest";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irVal, verifyIrFunction, type IrFunction } from "../src/ir/index.js";
-import { joinReturns } from "../src/ir/passes/join-returns.js";
 import { joinsInSlots } from "../src/ir/passes/joins-in-slots.js";
 import { laneOptions } from "./helpers/backend-parity.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -35,30 +34,6 @@ out += log + twice(500);`;
 const identities = createTestIrFunctionIdentityFactory("issue-9114");
 const [F64, CARRIER] = (["f64", "externref"] as const).map((kind) => irVal({ kind }));
 
-/** `if (value >= other) return value; return other;`, or with a branch back to the first block from the second one. */
-function twoReturns(back?: "br" | "br_if"): IrFunction {
-  const b = new IrFunctionBuilder(identities.next("f"), [F64!]);
-  const value = b.addParam("value", F64!);
-  const other = b.addParam("other", F64!);
-  const entry = b.openBlock();
-  const [yes, no] = [b.reserveBlockId(), b.reserveBlockId()];
-  const condition = b.emitBinary("f64.ge", value, other, irVal({ kind: "i32" }));
-  b.terminate({
-    kind: "br_if",
-    condition,
-    ifTrue: { target: yes, args: [] },
-    ifFalse: { target: no, args: [] },
-  });
-  b.openReservedBlock(yes);
-  b.terminate({ kind: "return", values: [value] });
-  b.openReservedBlock(no);
-  const again = { target: entry, args: [] };
-  if (back === "br") b.terminate({ kind: "br", branch: again });
-  else if (back === "br_if") b.terminate({ kind: "br_if", condition, ifTrue: again, ifFalse: again });
-  else b.terminate({ kind: "return", values: [other] });
-  return b.finish();
-}
-
 describe("#9114 helpers with several returns", () => {
   it.each(["wasmgc", "linear"] as const)(
     "answer what node answers (%s)",
@@ -80,17 +55,6 @@ var out = less([1, 3, 2, 5], 3);`;
     },
     SLOW,
   );
-
-  it("become one `if` with a value, unless a branch leads elsewhere", () => {
-    const joined = joinReturns(twoReturns());
-    expect(verifyIrFunction(joined)).toEqual([]);
-    expect(joined.blocks).toHaveLength(1);
-    expect(joined.blocks[0]!.instrs.at(-1)!.kind).toBe("if");
-    for (const back of ["br", "br_if"] as const) {
-      const loop = twoReturns(back);
-      expect(joinReturns(loop)).toBe(loop);
-    }
-  });
 
   /** `count` times: a variable's value or a box out of an `if`, which `read` looks at. */
   function handedOn(count: number, read: "js.value.is_number" | "js.value.is_string"): IrFunction {

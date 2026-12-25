@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// IR-to-IR inlining of small, non-recursive, single-block callees — spec #1167b.
+// IR-to-IR inlining of small, non-recursive callees — spec #1167b.
 //
 // This pass runs after the hygiene passes (constant folding, dead code, block
 // simplification) and before lowering to Wasm. It puts a small callee's body in
@@ -12,10 +12,11 @@
 //
 // A callee is inlinable iff ALL of:
 //
-//   - `callee.blocks.length === 1` — several blocks would have to be spliced
-//     into the caller's control flow. On the Prepared path `join-returns.ts`
-//     has made one block of `if (x < 0) return -x; return x;`.
-//   - Sole block's terminator is `return <value>` (exactly one value).
+//   - It returns exactly one value from one block. With the option `cfg`, small
+//     regions of several blocks, like
+//       if (x < 0) return -x;
+//       return x;
+//     become structured branches first (`analysis/inline-cfg.ts`).
 //   - Callee is non-recursive (not part of any SCC, including self-loops).
 //   - Callee body ≤ N instructions, both arms of structured branches included
 //     and constants not: a constant, boxed or not, becomes an operand (N = 10 by
@@ -41,6 +42,9 @@
 //   - in an arm of a recursive function, outside its loops: every copy's values
 //     make the frame larger, and the recursion runs out of stack earlier.
 //
+// With a profile, the calls of larger callees that run most are copied too, also
+// from the last two places, within a growth of their own (`selectHotCalls`).
+//
 // ## Algorithm
 //
 // For each caller function, walk the instrs in evaluation order, nested buffers
@@ -62,6 +66,8 @@
 // included) across all inline decisions. The floor lets a trivially-small
 // caller (e.g. a one-instr thunk `return abs(n);`) absorb one or two small
 // callees that would otherwise be blocked by the strict multiplicative bound.
+// The copies a profile selects are bounded by `MAX_PROFILED_CALLER_GROWTH` and,
+// for the program, `MAX_PROFILED_PROGRAM_GROWTH`.
 //
 // ## Post-conditions
 //
@@ -78,6 +84,7 @@ import {
   asValueId,
   flatMapArray,
   forEachInstrDeep,
+  forEachNestedBuffer,
   mapArray,
   mapDirectUses,
   mapNestedBuffers,
@@ -97,6 +104,14 @@ import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import type { IrUnitId } from "../identity.js";
 import { forkAllocInInstr, retireAllocsIn } from "./alloc-discipline.js";
+import { planInlineCfg } from "../analysis/inline-cfg.js";
+import { directInlinePredicates } from "../analysis/prepared-return-facts.js";
+import {
+  isIntegerPredicate,
+  type InlinePredicateFold,
+  type IntegerTarget,
+} from "../analysis/prepared-integer-contexts.js";
+import type { preparedCallPlan } from "../analysis/prepared-call-plan.js";
 
 /** Preserve truthful source frames only where the removed call supplies one. */
 function inlineSourceSite(
@@ -132,12 +147,38 @@ function forkInlineAllocation(instr: IrInstr, registry: AllocSiteRegistry | unde
 
 const MAX_CALLEE_INSTRS = 10;
 const CALLER_SIZE_BUDGET_MULTIPLIER = 4;
+const MAX_PROFILED_CALLEE_INSTRS = 144;
+const MAX_PROFILED_CALLER_GROWTH = 320;
+const MAX_PROFILED_PROGRAM_GROWTH = 2200;
+const MIN_PROFILED_HITS = 64;
+// Require enough observed uses to amortize duplicating a body into a structured caller.
+// Low-density inlining can displace the backend's specialized receiver calls.
+const MIN_STRUCTURED_HITS_PER_COST = 16;
+
+interface InlineBody {
+  readonly instrs: readonly IrInstr[];
+  readonly returnValue: IrValueId;
+  /** Everything but constants, which become operands. */
+  readonly operations: number;
+  /** The instructions of a copy, constants included. */
+  readonly size: number;
+  readonly hasPredicate: boolean;
+}
+
+export interface InlineOptions {
+  /** Copies callees of several blocks too. */
+  readonly cfg?: boolean;
+  readonly integerPredicates?: boolean;
+  /** The unit whose calls in structured callers the backend looks for. */
+  readonly sharedReadBase?: IrUnitId;
+  readonly hotCalls?: ReturnType<typeof preparedCallPlan>;
+}
 
 /**
- * Inline small, non-recursive, single-block callees across the module.
+ * Inline small, non-recursive callees across the module.
  * Returns the same `IrModule` reference when no function changes.
  */
-export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry): IrModule {
+export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry, options: InlineOptions = {}): IrModule {
   const byUnitId = new Map<IrUnitId, IrFunction>();
   for (const fn of mod.functions) {
     if (byUnitId.has(fn.unitId)) {
@@ -146,25 +187,41 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry): IrModu
     byUnitId.set(fn.unitId, fn);
   }
 
-  const { edges, callSiteCounts: localUnitCallSiteCounts } = collectLocalUnitCalls(mod, byUnitId);
+  const targets = options.integerPredicates && !options.hotCalls ? new Map<IrInstrCall, IntegerTarget>() : undefined;
+  const { edges, callSiteCounts: localUnitCallSiteCounts } = collectLocalUnitCalls(mod, byUnitId, targets);
+  const predicates = options.hotCalls?.inlinePredicates ?? (targets && directInlinePredicates(targets));
   const recursiveSet = computeRecursiveSet(edges);
   const externalCapabilityBoundaryUnits = computeExternalCapabilityBoundaryUnits(mod);
   const provenanceBearingUnitIds = new Set(mod.functions.filter(hasCountedStringAppend).map((fn) => fn.unitId));
 
-  const inlineSizes = new Map<IrUnitId, number | null>();
-  const getInlineSize = (callee: IrFunction): number | null => {
-    const cached = inlineSizes.get(callee.unitId);
-    if (cached !== undefined) return cached;
-    const size =
-      inlineBodySize(
-        callee,
-        recursiveSet,
-        localUnitCallSiteCounts,
-        externalCapabilityBoundaryUnits,
-        provenanceBearingUnitIds,
-      ) ?? null;
-    inlineSizes.set(callee.unitId, size);
-    return size;
+  const bodiesUpTo = (limit: number) => {
+    const bodies = new Map<IrUnitId, InlineBody | undefined>();
+    return (callee: IrFunction): InlineBody | undefined => {
+      if (!bodies.has(callee.unitId))
+        bodies.set(
+          callee.unitId,
+          inlineBody(
+            callee,
+            recursiveSet,
+            localUnitCallSiteCounts,
+            externalCapabilityBoundaryUnits,
+            provenanceBearingUnitIds,
+            limit,
+            options.cfg,
+          ),
+        );
+      return bodies.get(callee.unitId);
+    };
+  };
+  const smallBody = bodiesUpTo(MAX_CALLEE_INSTRS);
+  const largeBody = bodiesUpTo(MAX_PROFILED_CALLEE_INSTRS);
+  const hotCalls = options.hotCalls
+    ? selectHotCalls(options.hotCalls, largeBody, provenanceBearingUnitIds, options.sharedReadBase)
+    : new Set<IrInstr>();
+  const sites: InlineSites = {
+    isHot: (call) => hotCalls.has(call),
+    bodyOf: (call, callee) => (hotCalls.has(call) ? largeBody : smallBody)(callee),
+    foldOf: (caller, call, callee) => predicates?.(caller, call, callee),
   };
 
   const replacedCalls: IrInstrCall[] = [];
@@ -173,22 +230,77 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry): IrModu
     // that exists, inline neither from nor into such a function.
     provenanceBearingUnitIds.has(fn.unitId)
       ? fn
-      : inlineIntoFunction(fn, recursiveSet.has(fn.unitId), byUnitId, getInlineSize, replacedCalls, registry),
+      : inlineIntoFunction(fn, recursiveSet.has(fn.unitId), byUnitId, sites, replacedCalls, registry),
   );
   // Only now: a function whose call a copy replaced is itself copied with that call, and the copy forks its site.
   for (const call of replacedCalls) retireAllocsIn(call, registry);
   return functions === mod.functions ? mod : { functions };
 }
 
+/** The calls of a profile whose larger callees are worth a copy. `inlineCall` asks no other budget for them. */
+function selectHotCalls(
+  plan: ReturnType<typeof preparedCallPlan>,
+  bodyOf: (callee: IrFunction) => InlineBody | undefined,
+  provenanceBearingUnitIds: ReadonlySet<IrUnitId>,
+  sharedReadBase: IrUnitId | undefined,
+): ReadonlySet<IrInstr> {
+  const selected = new Set<IrInstr>();
+  const callers = new Map<IrFunction, ReturnType<typeof callPlaces> & { growth: number }>();
+  let remaining = MAX_PROFILED_PROGRAM_GROWTH;
+  for (const { kind, caller, call, target, heat, cost } of plan.candidates) {
+    if (kind !== "unit" || heat < MIN_PROFILED_HITS || cost > remaining) continue;
+    if (provenanceBearingUnitIds.has(caller.unitId)) continue;
+    let places = callers.get(caller);
+    if (!places) callers.set(caller, (places = { ...callPlaces(caller), growth: 0 }));
+    if (places.growth + cost > MAX_PROFILED_CALLER_GROWTH) continue;
+    const body = bodyOf(target);
+    if (!body || body.operations <= MAX_CALLEE_INSTRS || !canCopy(target, places.repeated.has(call))) continue;
+    if (places.structured && (target.unitId === sharedReadBase || heat < MIN_STRUCTURED_HITS_PER_COST * cost)) continue;
+    selected.add(call);
+    places.growth += cost;
+    remaining -= cost;
+  }
+  return selected;
+}
+
+/** Whether `fn` has a loop, a branch or a `try`, and its calls that can run more than once in one call of it. */
+function callPlaces(fn: IrFunction): { readonly structured: boolean; readonly repeated: ReadonlySet<IrInstr> } {
+  const repeated = new Set<IrInstr>();
+  let structured = false;
+  const visit = (buffer: readonly IrInstr[], repeats: boolean): void => {
+    for (const instr of buffer) {
+      if (repeats && instr.kind === "call") repeated.add(instr);
+      forEachNestedBuffer(instr, (nested) => {
+        structured = true;
+        visit(nested, repeats || isLoop(instr));
+      });
+    }
+  };
+  for (const { instrs } of fn.blocks) visit(instrs, false);
+  return { structured, repeated };
+}
+
+/** A slot starts out as zero in every call, but only once in a copy that runs again. */
+function canCopy(callee: IrFunction, repeats: boolean): boolean {
+  return !repeats || !callee.slots?.length;
+}
+
 // ---------------------------------------------------------------------------
 // Per-function inlining
 // ---------------------------------------------------------------------------
+
+/** What the module knows about a call, by the instruction the caller had before the pass. */
+interface InlineSites {
+  readonly isHot: (call: IrInstr) => boolean;
+  readonly bodyOf: (call: IrInstr, callee: IrFunction) => InlineBody | undefined;
+  readonly foldOf: (caller: IrFunction, call: IrInstrCall, callee: IrFunction) => InlinePredicateFold | undefined;
+}
 
 function inlineIntoFunction(
   caller: IrFunction,
   isRecursive: boolean,
   byUnitId: ReadonlyMap<IrUnitId, IrFunction>,
-  getInlineSize: (callee: IrFunction) => number | null,
+  sites: InlineSites,
   replacedCalls: IrInstrCall[],
   registry?: AllocSiteRegistry,
 ): IrFunction {
@@ -213,32 +325,31 @@ function inlineIntoFunction(
   // a function, so a rename only ever repoints its own def's uses.
   const callerRename = new Map<IrValueId, IrValueId>();
 
-  /** The copy that takes the place of `call`, or `undefined` where it stays a call. */
-  const inlineCall = (call: IrInstrCall, repeats: boolean): readonly IrInstr[] | undefined => {
+  /** The copy that takes the place of `call`, or `undefined` where it stays a call. `original` has its old operands. */
+  const inlineCall = (call: IrInstrCall, original: IrInstrCall, repeats: boolean): readonly IrInstr[] | undefined => {
     const { binding } = call.target;
     const callee = binding.kind === "unit" ? byUnitId.get(binding.unitId) : undefined;
-    const calleeSize = callee ? getInlineSize(callee) : null;
-    if (!callee || calleeSize === null || currentSize + calleeSize > budget) return undefined;
-    const { instrs, terminator } = callee.blocks[0]!;
-    // Already guarded by `inlineBodySize`; an arity mismatch would be a bug upstream.
-    if (terminator.kind !== "return" || call.args.length !== callee.params.length) return undefined;
-    // A slot starts out as zero in every call, but only once in a copy that runs again.
-    if (repeats && callee.slots?.length) return undefined;
+    const body = callee && sites.bodyOf(original, callee);
+    if (!body || (!sites.isHot(original) && currentSize + body.size > budget)) return undefined;
+    // An arity mismatch would be a bug upstream.
+    if (call.args.length !== callee.params.length) return undefined;
+    if (!canCopy(callee, repeats)) return undefined;
     // After every other bailout, so a rejected site leaves the table untouched.
     const slotOffset = appendCalleeSlots(callee, callerSlots);
     if (slotOffset === null) return undefined;
 
     // Params become the call's args, and every result gets a fresh caller-scope id.
     const calleeRename = new Map(callee.params.map(({ value }, index) => [value, call.args[index]!]));
-    for (const instr of instrs) {
+    for (const instr of body.instrs) {
       forEachInstrDeep(instr, ({ result }) => {
         if (result !== null) calleeRename.set(result, asValueId(nextValueId++));
       });
     }
-    if (call.result !== null) callerRename.set(call.result, mapId(calleeRename, terminator.values[0]!));
+    if (call.result !== null) callerRename.set(call.result, mapId(calleeRename, body.returnValue));
     replacedCalls.push(call);
-    currentSize += calleeSize;
-    return instrs.map((instr) =>
+    currentSize += body.size;
+    const fold = body.hasPredicate ? sites.foldOf(caller, original, callee) : undefined;
+    return body.instrs.map((instr) =>
       finishInlineClone(
         renameInstrOperands(instr, calleeRename),
         calleeRename,
@@ -246,6 +357,7 @@ function inlineIntoFunction(
         call.site,
         caller.unitId,
         registry,
+        fold,
       ),
     );
   };
@@ -257,7 +369,8 @@ function inlineIntoFunction(
       const nested = mapNestedBuffers(instr, (inner) => expand(inner, innerPlace));
       // After the buffers: a loop's condition and the arm values of an `if` are defined in them.
       const renamed = renameDirectOperands(nested, callerRename);
-      return (renamed.kind === "call" && !keepsCalls ? inlineCall(renamed, place === "loop") : undefined) ?? renamed;
+      if (instr.kind !== "call" || renamed.kind !== "call" || (keepsCalls && !sites.isHot(instr))) return renamed;
+      return inlineCall(renamed, instr, place === "loop") ?? renamed;
     });
   };
 
@@ -305,9 +418,10 @@ function finishInlineClone(
   callSite: IrSiteId | undefined,
   owner: IrUnitId,
   registry: AllocSiteRegistry | undefined,
+  fold: InlinePredicateFold | undefined,
 ): IrInstr {
-  const nested = mapNestedBuffers(instr, (buffer) =>
-    buffer.map((child) => finishInlineClone(child, rename, slotOffset, callSite, owner, registry)),
+  const nested = mapNestedBuffers(fold?.(instr) ?? instr, (buffer) =>
+    buffer.map((child) => finishInlineClone(child, rename, slotOffset, callSite, owner, registry, fold)),
   );
   const relocated =
     nested.kind === "slot.read" || nested.kind === "slot.write"
@@ -323,16 +437,17 @@ function finishInlineClone(
 // Inlinability check
 // ---------------------------------------------------------------------------
 
-/** The size of the copy a call of `callee` would become, constants included; `undefined` where the call has to stay. */
-function inlineBodySize(
+/** What a call of `callee` would become, with at most `limit` operations; `undefined` where the call has to stay. */
+function inlineBody(
   callee: IrFunction,
   recursiveSet: ReadonlySet<IrUnitId>,
   localUnitCallSiteCounts: ReadonlyMap<IrUnitId, number>,
   externalCapabilityBoundaryUnits: ReadonlySet<IrUnitId>,
   provenanceBearingUnitIds: ReadonlySet<IrUnitId>,
-): number | undefined {
+  limit: number,
+  cfg = false,
+): InlineBody | undefined {
   if (
-    callee.blocks.length !== 1 ||
     provenanceBearingUnitIds.has(callee.unitId) ||
     recursiveSet.has(callee.unitId) ||
     callee.closureSubtype !== undefined ||
@@ -343,32 +458,48 @@ function inlineBodySize(
   // Import/capability boundaries stay shared across multiple local call sites.
   if ((localUnitCallSiteCounts.get(callee.unitId) ?? 0) > 1 && externalCapabilityBoundaryUnits.has(callee.unitId))
     return;
-  const body = callee.blocks[0]!;
-  if (body.terminator.kind !== "return" || body.terminator.values.length !== 1) return;
+  const body = straightBody(callee) ?? (cfg ? planInlineCfg(callee, limit, renameInstrOperands) : undefined);
+  if (!body) return;
+  const isFree = freeOperations();
+  let operations = 0;
   let size = 0;
-  let free = 0;
   let supported = true;
-  const constants = new Set<IrValueId>();
-  const numberTests = new Set<IrValueId>();
+  let hasPredicate = false;
   for (const instr of body.instrs) {
     forEachInstrDeep(instr, (nested) => {
       size++;
+      if (!isFree(nested)) operations++;
       supported &&= inlineInstructionSupported(nested);
-      if (nested.kind === "const" || (isNumberBox(nested) && constants.has(nested.args[0]!))) {
-        constants.add(nested.result!);
-        free++;
-      } else if (nested.kind === "intrinsic" && nested.id === "js.value.is_number") numberTests.add(nested.result!);
-      else if (
-        nested.kind === "if" &&
-        numberTests.has(nested.cond) &&
-        nested.else.length === 1 &&
-        nested.else[0]!.kind === "call"
-      )
-        free++;
+      hasPredicate ||= isIntegerPredicate(nested);
     });
-    if (!supported || size - free > MAX_CALLEE_INSTRS) return;
+    if (!supported || operations > limit) return;
   }
-  return size;
+  return { ...body, operations, size, hasPredicate };
+}
+
+/** Asked for each instruction of a body in order: whether the limit leaves it out, as a constant or a failed number test's call. */
+function freeOperations(): (instr: IrInstr) => boolean {
+  const constants = new Set<IrValueId>();
+  const numberTests = new Set<IrValueId>();
+  return (instr) => {
+    if (instr.kind === "const" || (isNumberBox(instr) && constants.has(instr.args[0]!))) {
+      constants.add(instr.result!);
+      return true;
+    }
+    if (instr.kind === "intrinsic" && instr.id === "js.value.is_number") numberTests.add(instr.result!);
+    return (
+      instr.kind === "if" && numberTests.has(instr.cond) && instr.else.length === 1 && instr.else[0]!.kind === "call"
+    );
+  };
+}
+
+/** The body of a function of one block that returns one value. */
+function straightBody({
+  blocks: [block, ...others],
+}: IrFunction): Pick<InlineBody, "instrs" | "returnValue"> | undefined {
+  if (!block || others.length || block.terminator.kind !== "return") return;
+  const [returnValue, ...more] = block.terminator.values;
+  return returnValue === undefined || more.length ? undefined : { instrs: block.instrs, returnValue };
 }
 
 function inlineInstructionSupported(instr: IrInstr): boolean {
@@ -395,12 +526,12 @@ function inlineInstructionSupported(instr: IrInstr): boolean {
   }
 }
 
-/** The functions of `mod` that may call themselves, directly or through others. */
-export const recursiveUnits = (mod: IrModule): ReadonlySet<IrUnitId> =>
-  computeRecursiveSet(collectLocalUnitCalls(mod, new Map(mod.functions.map((fn) => [fn.unitId, fn]))).edges);
-
 /** The call graph and fan-out count use the same local unit bindings, at every depth. */
-function collectLocalUnitCalls(mod: IrModule, byUnitId: ReadonlyMap<IrUnitId, IrFunction>) {
+function collectLocalUnitCalls(
+  mod: IrModule,
+  byUnitId: ReadonlyMap<IrUnitId, IrFunction>,
+  integerTargets?: Map<IrInstrCall, IntegerTarget>,
+) {
   const edges = new Map<IrUnitId, Set<IrUnitId>>();
   const callSiteCounts = new Map<IrUnitId, number>();
   for (const fn of mod.functions) {
@@ -412,6 +543,7 @@ function collectLocalUnitCalls(mod: IrModule, byUnitId: ReadonlyMap<IrUnitId, Ir
           const binding = nested.target.binding;
           if (binding.kind !== "unit" || !byUnitId.has(binding.unitId)) return;
           targets.add(binding.unitId);
+          integerTargets?.set(nested, { kind: "unit", target: byUnitId.get(binding.unitId)!, args: nested.args });
           callSiteCounts.set(binding.unitId, (callSiteCounts.get(binding.unitId) ?? 0) + 1);
         });
       }
