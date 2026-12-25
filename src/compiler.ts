@@ -5,6 +5,7 @@ import { publishPlainNumberExports } from "./value-bridge-exports.js";
 import { valueBridgePrelude } from "./value-bridge-prelude.js";
 import { ts } from "./ts-api.js";
 import { isLibrarySource, markOnCompiledLibrary } from "./ir/realm-library/program-parts.js";
+import { isImportExpression } from "./shared/import-calls.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
   analyzeFiles,
@@ -115,7 +116,7 @@ import { preprocessImports } from "./import-resolver.js";
 import { PositionMap } from "./position-map.js";
 import { applySourcePreludes, applySourcePreludesToFiles } from "./compiler/source-preludes.js";
 import { profileCount, profilePhase } from "./compile-profile.js";
-import { jsHostModeRemovedError, resolveCompileTargetProfile } from "./target-profile.js";
+import { rejectRemovedOptions, resolveCompileTargetProfile } from "./target-profile.js";
 import { needsConsolePrelude } from "./compiler/console-prelude.js";
 import { normalizeScriptHtmlLikeComments } from "./compiler/html-like-comments.js";
 import { normalizeForHeadParserCompat } from "./compiler/for-head-parser-compat.js";
@@ -663,9 +664,8 @@ export function entryHasRelativeImports(source: string): boolean {
     }
     // `require("./x")` (CJS) and dynamic `import("./x")`.
     if (ts.isCallExpression(node)) {
-      const callee = node.expression;
-      const isRequire = ts.isIdentifier(callee) && callee.text === "require";
-      const isDynImport = callee.kind === ts.SyntaxKind.ImportKeyword;
+      const isRequire = ts.isIdentifier(node.expression) && node.expression.text === "require";
+      const isDynImport = isImportExpression(node);
       if (
         (isRequire || isDynImport) &&
         node.arguments.length > 0 &&
@@ -847,27 +847,8 @@ function buildCodegenOptions(
     dtsEntrypointSeeds?: import("./checker/dts-entrypoint-seeds.js").DtsEntrypointSeeds;
   },
 ): CodegenOptions {
-  // (#86) Measurement-integrity guard. The standalone / wasi codegen regime is
-  // derived ONLY from `options.target` (below). There is NO `standalone` /
-  // `wasi` boolean OPTION — a caller that passes `{ standalone: true }` (or
-  // `{ wasi: true }`) to `compile()` intends a standalone/wasi run but silently
-  // gets the default gc-host lane, i.e. VACUOUS standalone coverage (the entire
-  // point of #86). TypeScript's excess-property check catches the direct-literal
-  // form (the fields are typed `never` on CompileOptions), but callers that
-  // widen options to `Record<string, unknown>` erase that — so fail LOUDLY here
-  // too. Use `target: "standalone"` / `target: "wasi"`.
-  const strayRegime = (options as Record<string, unknown>).standalone ?? (options as Record<string, unknown>).wasi;
-  if (strayRegime !== undefined) {
-    const key = (options as Record<string, unknown>).standalone !== undefined ? "standalone" : "wasi";
-    throw new Error(
-      `Unknown compile option '${key}' — the ${key} codegen regime is selected via ` +
-        `target: "${key}", not a '${key}' boolean. Passing { ${key}: true } silently ran the ` +
-        `default gc-host lane (vacuous ${key} coverage). Use { target: "${key}" }. (#86)`,
-    );
-  }
-  if (options.allowFs) throw jsHostModeRemovedError("Compile option allowFs: true");
+  rejectRemovedOptions(options);
   const targetProfile = resolveCompileTargetProfile(options);
-  if (options.directEval === "reified-host") throw jsHostModeRemovedError('Compile option directEval: "reified-host"');
   if (options.runtimeEvalProvider === false && targetProfile.target !== "standalone") {
     throw new Error('Compile option runtimeEvalProvider: false requires target: "standalone".');
   }
@@ -1075,7 +1056,7 @@ function runPipeline(input: PipelineInput): CompileResult {
   const targetProfile = resolveCompileTargetProfile(options);
   const emitWatOutput = options.emitWat !== false;
 
-  const sourceFailure = validatePipelineSource(input);
+  const sourceFailure = preparedFrontendBoundary.validateOrdinary(input);
   if (sourceFailure) return sourceFailure;
 
   const emitSourceMap = options.sourceMap === true;

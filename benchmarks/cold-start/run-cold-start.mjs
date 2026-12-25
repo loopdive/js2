@@ -10,6 +10,7 @@
  * Results are written to benchmarks/results/cold-start-<timestamp>.json.
  */
 
+import "../../scripts/lib/direct-path.mjs";
 import { execFileSync, execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve, dirname, basename } from "node:path";

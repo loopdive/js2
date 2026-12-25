@@ -7,7 +7,7 @@ import fs from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { TEST262_REALM_LIBRARIES } from "./test262-realm-libraries.mjs";
+import { inlineRealmLibraries } from "./lib/inline-realm-libraries.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = resolve(ROOT, "dist");
@@ -29,11 +29,6 @@ const workerAliasPlugin = {
     buildApi.onResolve({ filter: /^\.\.\/src\/linked-provider-runtime\.js$/ }, () => ({
       path: "./runtime.js",
       external: true,
-    }));
-    // (#8908) The package ships no src/stdlib/, so the worker carries the linked libraries themselves.
-    buildApi.onLoad({ filter: /[\\/]scripts[\\/]test262-realm-libraries\.mjs$/ }, () => ({
-      contents: `export const TEST262_REALM_LIBRARIES = ${JSON.stringify(TEST262_REALM_LIBRARIES)};`,
-      loader: "js",
     }));
   },
 };
@@ -82,7 +77,7 @@ const [, workerBuild] = await Promise.all([
     format: "esm",
     target: "node25",
     packages: "external",
-    plugins: [workerAliasPlugin],
+    plugins: [workerAliasPlugin, inlineRealmLibraries],
     metafile: true,
     legalComments: "none",
     logLevel: "info",

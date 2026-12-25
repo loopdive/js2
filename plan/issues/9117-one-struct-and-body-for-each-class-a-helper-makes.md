@@ -1,9 +1,10 @@
 ---
 id: 9117
 title: "One struct and one typed body for each class that a start-up helper makes"
-status: in-review
+status: done
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
+completed: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard

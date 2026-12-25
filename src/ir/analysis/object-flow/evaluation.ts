@@ -3,6 +3,7 @@
 // (#8869) The value of each expression, which `program-flow.ts` gets to know.
 import type ts from "typescript";
 import { identifierValueSymbol, outermostParenthesized, skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { isImportExpression } from "../../../shared/import-calls.js";
 import { isOperandUse } from "../../../shared/intrinsic-prototype-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import { literalFieldName } from "../../objects/literal-field-name.js";
@@ -390,7 +391,7 @@ export class Evaluation {
       own.self.add(this.flow.functions.constructParent(inClass, own.self, args, node));
       return own.self;
     }
-    if (node.expression.kind === api.SyntaxKind.ImportKeyword) return this.#import(node);
+    if (isImportExpression(node)) return this.#import(node);
     const result = this.#invoke(node.expression, args, node);
     return api.isOptionalChain(node) ? join(result, UNDEFINED) : result;
   }

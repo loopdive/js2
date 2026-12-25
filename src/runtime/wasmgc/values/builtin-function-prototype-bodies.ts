@@ -30,6 +30,8 @@ export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropert
   readonly getPrototypeOf: FuncHandle;
   readonly lookup: FuncHandle;
   readonly hashedStringType: number;
+  /** The 31 bits of a key's hash. */
+  readonly hashKey: FuncHandle;
   readonly stringWrapperType?: number;
   /** (#8782) The carrier of the realm's TypedArrays, and `js.object.typed-array-key`: -2 where a key names no element. */
   readonly elementKey?: { readonly bufferTypeIdx: number; readonly key: FuncHandle };
