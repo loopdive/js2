@@ -15,7 +15,7 @@
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { dynamicOperationOf, numberLoopOf, type NumberLoop, type NumberLoopFacts } from "../analysis/number-loops.js";
-import { slotSsaOf, type IrLoop } from "../analysis/slot-ssa.js";
+import { isIrLoop, slotSsaOf, type IrLoop } from "../analysis/slot-ssa.js";
 import type { SteadyArrays, SteadySource } from "../analysis/steady-array-reads.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
 import { forEachInstr, irValueTypes } from "../analysis/value-types.js";
@@ -69,7 +69,7 @@ export function guardNumberLoops(fn: IrFunction, allocations: AllocSiteRegistry)
     flatMapArray(buffer, (instr) => {
       // A handler would read the variables that the copy keeps to itself.
       if (instr.kind === "try") return instr;
-      const plan = isLoop(instr) ? planOf(instr) : undefined;
+      const plan = isIrLoop(instr) ? planOf(instr) : undefined;
       const size = plan ? sizeOf(instr) : 0;
       if (!plan || size > budget || loopsIn(instr).some((inner) => gainOf(planOf(inner)) > gainOf(plan)))
         return mapNestedBuffers(instr, (nested) => rewrite(nested, planOf));
@@ -85,14 +85,13 @@ export function guardNumberLoops(fn: IrFunction, allocations: AllocSiteRegistry)
   return blocks === fn.blocks ? fn : { ...fn, valueCount: copies.valueCount, slots: copies.slots, blocks };
 }
 
-const isLoop = (instr: IrInstr): instr is IrLoop => instr.kind === "for.loop" || instr.kind === "while.loop";
 type PlanOf = (loop: IrLoop) => NumberLoop | undefined;
 const gainOf = (plan: NumberLoop | undefined): number =>
   plan ? plan.slots.size + plan.values.size + (plan.arrays?.sources.size ?? 0) : 0;
 
 function loopsIn(root: IrInstr): readonly IrLoop[] {
   const loops: IrLoop[] = [];
-  forEachInstrDeep(root, (instr) => instr !== root && isLoop(instr) && loops.push(instr));
+  forEachInstrDeep(root, (instr) => instr !== root && isIrLoop(instr) && loops.push(instr));
   return loops;
 }
 
@@ -106,7 +105,7 @@ function sizeOf(root: IrInstr): number {
 function holdsDynamicLoop(fn: IrFunction): boolean {
   let [loops, reads] = [false, false];
   forEachInstr(fn, (instr) => {
-    loops ||= isLoop(instr);
+    loops ||= isIrLoop(instr);
     reads ||= (instr.kind === "slot.read" || instr.kind === "dyn.member_get") && instr.resultType?.kind === "dynamic";
   });
   return loops && reads;

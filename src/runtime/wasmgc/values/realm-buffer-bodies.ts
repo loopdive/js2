@@ -709,9 +709,8 @@ export const byElement =
 /** The log2 size of each element type of `elements`, two bits per selector. */
 export const packedElementSizes = (elements: readonly (keyof typeof ELEMENT_SIZE)[]): number =>
   elements.reduce((packed, element, selector) => packed | (Math.log2(ELEMENT_SIZE[element]) << (2 * selector)), 0);
-/** The element size in bytes (an i32) of the TypedArray element type `selector` pushes: `1 << log2size`. */
-export const elementSize = (d: CarrierOperands, selector: NeutralInstr[]): NeutralInstr[] => [
-  i32(1),
+/** The log2 of the element size in bytes (an i32) of the TypedArray element type `selector` pushes. */
+const elementSizeLog2 = (d: CarrierOperands, selector: NeutralInstr[]): NeutralInstr[] => [
   i32(d.elementSizes),
   ...selector,
   i32(1),
@@ -719,14 +718,19 @@ export const elementSize = (d: CarrierOperands, selector: NeutralInstr[]): Neutr
   { op: "i32.shr_u" },
   i32(3),
   { op: "i32.and" },
+];
+/** The element size in bytes (an i32) of the TypedArray element type `selector` pushes. */
+export const elementSize = (d: CarrierOperands, selector: NeutralInstr[]): NeutralInstr[] => [
+  i32(1),
+  ...elementSizeLog2(d, selector),
   { op: "i32.shl" },
 ];
 
 /** (#7978) [[ArrayLength]] (an i32) of the TypedArray carrier `view` pushes: its window over its element size. */
 export const elementCount = (d: CarrierOperands, view: NeutralInstr[]): NeutralInstr[] => [
   ...viewLength(d, view),
-  ...elementSize(d, [...view, slotOf(d, "element")]),
-  { op: "i32.div_u" },
+  ...elementSizeLog2(d, [...view, slotOf(d, "element")]),
+  { op: "i32.shr_u" },
 ];
 
 /**
