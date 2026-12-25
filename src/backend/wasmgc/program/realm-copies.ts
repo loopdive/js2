@@ -25,7 +25,11 @@ import {
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { RealmCopySlots, WasmFunction } from "../../../wasm/model/module-records.js";
-import type { PhysicalModuleReservations, PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type {
+  FunctionReservation,
+  PhysicalModuleReservations,
+  PhysicalModuleStorage,
+} from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes, physicalFunctionSignatures } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { BUILTIN_FUNCTION_REALM_FIELD } from "../../../runtime/wasmgc/values/builtin-function-layouts.js";
@@ -47,13 +51,34 @@ const ROUTED_ROLES = ["getPrototypeOf"] as const;
 const CREATE_REALM = "js.object.create-realm";
 
 /**
+ * (#8781) Attaches to `module` the slots of the realm copies, where the program's realm serves the entry
+ * `js.object.create-realm`. The routed functions are the program's `functions` with a `realmOfParameter`, which run in
+ * their callee's realm; `slots` holds the reservation of each function's body.
+ */
+export function attachRealmCopies<Unit>(
+  module: { realmCopies?: RealmCopySlots },
+  tx: PhysicalModuleReservations,
+  inventory: RealmReservations | undefined,
+  realm: { readonly access: { readonly uses: Parameters<typeof realmCopySlots>[2] } } | undefined,
+  functions: readonly { readonly unitId: Unit; readonly realmOfParameter?: number }[],
+  slots: ReadonlyMap<Unit, FunctionReservation>,
+): void {
+  if (!inventory || !realm) return;
+  const routed = functions.flatMap(({ unitId, realmOfParameter: callee }) =>
+    callee === undefined ? [] : [{ handle: slots.get(unitId)!.handle, callee }],
+  );
+  const copies = realmCopySlots(tx, inventory, realm.access.uses, routed);
+  if (copies) module.realmCopies = copies;
+}
+
+/**
  * The slots of a program whose realm serves the entry `js.object.create-realm`, else none: from its realm's
  * reservations, and the count of realms each of the entry's `uses` carries as its selector, one per Script. `routed`
  * are the program's functions that run in their callee's realm. A realm's globals are its kernel's, and (#8781) the
  * key count its arrays' prototypes were last checked at (`dense-array-bodies.ts`), which is of the realm's own
  * prototypes.
  */
-export function realmCopySlots(
+function realmCopySlots(
   tx: PhysicalModuleReservations,
   { kernel, sourceObjects, arrayCheckedKeys, proxies }: RealmReservations,
   uses: readonly { readonly feature: string; readonly selector?: number }[],
