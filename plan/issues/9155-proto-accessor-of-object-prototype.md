@@ -35,6 +35,8 @@ property, because its two functions had no implementation. Of the 97 test262 fil
   where the built-in caller has their rungs, which is where the source names `__proto__` (`source-plain-objects.ts`).
 - `native-invocation-requirements.ts`: a program that names one of these functions gets the dispatchers that call it. A
   program that only lists them (`Reflect.ownKeys(Object.prototype)`) holds them without a body, as before.
+- `literal-pattern-plan.ts`: `var {q} = {}` reads the literal's prototype where the source names a route to it
+  (`({}).__proto__.q = 1`), which the reflective names already list.
 - `dynamic-member-access.ts`: a constant read or write of the key takes the ordinary [[Get]] and [[Set]]. The branches for
   the missing accessor go away.
 
@@ -46,8 +48,9 @@ Not covered: a prototype change of a function is the existing abort of `Object.s
 
 ## Result
 
-Measured on 2026-12-24 (IR path, standalone, main 9ac24ae03 as the base): of the 97 files that name `__proto__`, 90 pass
-(70 on the base), 20 won and none lost. Of the 805 programs of `scripts/prepared-byte-identity.mts`, 803 are
-byte-identical; the other two are 190 bytes smaller, because the texts of the two functions are held only where the
-functions are. Still open: one proxy file (`set-cycle-shadowed.js`), one function name
-(`__proto__-fn-name.js`), `iterables-iteration-inherited.js` and four ShadowRealm files.
+Measured on 2026-12-25 (IR path, standalone, main 0a98d1012 as the base) over 357 files, the 97 that name `__proto__`
+and 260 ES5, destructuring, `with` and module files: 348 pass (328 on the base), 20 won and none lost. Of the 805
+programs of `scripts/prepared-byte-identity.mts`, 803 are byte-identical to main 9ac24ae03; the other two are 190 bytes
+smaller, because the texts of the two functions are held only where the functions are. Still open: one proxy file
+(`set-cycle-shadowed.js`), one function name (`__proto__-fn-name.js`), `iterables-iteration-inherited.js` and four
+ShadowRealm files.

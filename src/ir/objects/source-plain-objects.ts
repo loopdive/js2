@@ -886,14 +886,11 @@ export function programObjects(
       replacesWithFunction ||= takesReplacement(name);
     }
   }
-  // (#9155) A read of `__proto__` may answer the root, and a primitive's goes through it.
-  if (methods.reads(PROTO_KEY)) {
-    realmFamilies.add("object");
-    setsPrototypeOf = true;
-  }
   // With the root held, a conversion of an object without a prototype walks its chain and throws. (#8995) A `super(…)`
   // tests whether the parent is `Object`, which holds the root and the conversions that objects inherit from it.
-  if (rootless || derivedClasses) realmFamilies.add("object");
+  // (#9155) A read of `__proto__` may answer the root, and a primitive's goes through it.
+  const namesProto = methods.reads(PROTO_KEY);
+  if (rootless || derivedClasses || namesProto) realmFamilies.add("object");
   reserveImplicitFamilies(realmFamilies, lane, (name) => memberNames.has(name) || methods.reads(name));
   if (mathOwnProperties) realmFamilies.add("math");
   reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject);
@@ -975,7 +972,7 @@ export function programObjects(
     deletes,
     createsFromPrototype,
     // A key built at run time names it too, where an object that has it can be read by one.
-    setsPrototypeOf: setsPrototypeOf || (computedRead && (escapes || realmFamilies.has("reflect"))),
+    setsPrototypeOf: setsPrototypeOf || namesProto || (computedRead && (escapes || realmFamilies.has("reflect"))),
     onlyRegExpPatterns: readsRegExpPattern(methodNames.ofRegExp) && lane.onlyRegExpPatterns?.() === true,
   };
 }
