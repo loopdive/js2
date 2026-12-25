@@ -895,7 +895,7 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
     const dynamic = inputMode === "runtime-dynamic";
     let program;
     try {
-      program = resolvedDriverProgram(
+      program = await resolvedDriverProgram(
         setup.root,
         lane,
         buildNpmCompatPerfDriver(spec, packageSpecifierFor(setup), lane),
