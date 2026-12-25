@@ -145,6 +145,7 @@ import {
   type SourceGoalPlan,
   type TopLevelThisPlan,
 } from "../functions/this-binding.js";
+import type { ProgramLane } from "../objects/source-plain-objects.js";
 
 type Carries = SourceDynamicProvenance["carries"];
 type Signature = { readonly params: readonly IrType[]; readonly returnType: IrType | null };
@@ -228,11 +229,28 @@ const mayBeString = (type: ts.Type): boolean =>
   type.getSymbol()?.getName() === "String" ||
   (type.isUnion() && type.types.some(mayBeString));
 
-/** (#8129) Whether `checker` types an expression as a string ({@link mayBeString}): `programObjects`' `stringTyped`. */
-export const stringTypedOf =
-  (checker: ts.TypeChecker) =>
-  (node: ts.Expression): boolean =>
-    mayBeString(checker.getTypeAtLocation(node));
+/** What `programObjects` asks `checker` about strings (`ProgramLane`). */
+export const stringLane = (
+  checker: ts.TypeChecker,
+): Required<Pick<ProgramLane, "stringTyped" | "iteratesAsString">> => ({
+  stringTyped: (node) => mayBeString(checker.getTypeAtLocation(node)),
+  iteratesAsString(node) {
+    if (ts.isArrayBindingPattern(node) && ofUntypedParameter(checker, node)) return true;
+    const type = checker.getTypeAtLocation(node);
+    return (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0 || mayBeString(type);
+  },
+});
+
+/** Whether `pattern` takes apart a parameter that nothing types, whose type the checker makes up from the pattern. */
+function ofUntypedParameter(checker: ts.TypeChecker, pattern: ts.ArrayBindingPattern): boolean {
+  const { parent } = pattern;
+  const owner = ts.isBindingElement(parent) ? ts.walkUpBindingElementsAndPatterns(parent) : parent;
+  if (!ts.isParameter(owner) || owner.type !== undefined) return false;
+  const { parent: fn } = owner;
+  const contextual = ts.isArrowFunction(fn) || ts.isFunctionExpression(fn) ? checker.getContextualType(fn) : undefined;
+  // An optional callback has a union with `undefined` as its type, which has no signatures of its own.
+  return !contextual || !checker.getNonNullableType(contextual).getCallSignatures().length;
+}
 
 /** (#8496) `programObjects`' `onlyRegExpPatterns`. */
 const onlyRegExpPatternsOf =
@@ -888,7 +906,7 @@ export function programDynamicContracts(
     lane: {
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
-      stringTyped: stringTypedOf(checker),
+      ...stringLane(checker),
       globalNames: readableGlobalNames(startupSources, sourceFiles, sourceGoal, propertyVars, globals, globalNames),
       inPlaceFunctions: (holdsBigInts) => provenanceOf(holdsBigInts || wholeRuntime).numberVectors.isInPlace,
       ...memberOwnersOf(checker),

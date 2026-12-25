@@ -1,0 +1,109 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8988) What a compiled pattern's program tells before it runs: whether it can become a function of its own, which
+ * units can come first behind an instruction, and which instructions a jump or a backtrack enters.
+ */
+import { INSTR_WIDTH, ReOp, type NativeRegExpLiteralProgram } from "../../../contracts/regexp-bytecode.js";
+import { consumedUnits, testCost, union, type UnitSet } from "./unit-set.js";
+
+/** Above either bound the interpreter's shared loop is the better trade for the module's size. */
+const MAX_INSTRUCTIONS = 400;
+const MAX_TEST_COST = 32;
+
+const DIRECT_OPS: ReadonlySet<number> = new Set([
+  ReOp.CHAR,
+  ReOp.CHARI,
+  ReOp.ANY,
+  ReOp.CLASS,
+  ReOp.SPLIT,
+  ReOp.JMP,
+  ReOp.SAVE,
+  ReOp.MATCH,
+  ReOp.BOL,
+  ReOp.EOL,
+  ReOp.WBOUND,
+  ReOp.PROGRESS,
+  ReOp.CLEAR,
+]);
+
+export interface PatternStep {
+  readonly op: number;
+  readonly a: number;
+  readonly b: number;
+  /** The units it accepts, where it consumes one. */
+  readonly units: UnitSet | undefined;
+}
+
+type Program = Pick<NativeRegExpLiteralProgram, "prog" | "classTable">;
+
+function patternSteps({ prog, classTable }: Program): PatternStep[] {
+  const steps: PatternStep[] = [];
+  for (let at = 0; at < prog.length; at += INSTR_WIDTH) {
+    const [op, a, b] = [prog[at]!, prog[at + 1]!, prog[at + 2]!];
+    steps.push({ op, a, b, units: consumedUnits(op, a, b, classTable) });
+  }
+  return steps;
+}
+
+/** The steps of a program that becomes a function of its own, or undefined where the interpreter keeps it. */
+export function directPatternSteps(program: Program): readonly PatternStep[] | undefined {
+  if (program.prog.length > MAX_INSTRUCTIONS * INSTR_WIDTH) return undefined;
+  const steps = patternSteps(program);
+  return steps.every(({ op, units }) => DIRECT_OPS.has(op) && (!units || testCost(units) <= MAX_TEST_COST))
+    ? steps
+    : undefined;
+}
+
+/**
+ * The units of which one must come next for a match from step `from`, or undefined where a match may end without one.
+ * Assertions count as holding, so the set may be too large.
+ */
+export function firstUnits(steps: readonly PatternStep[], from: number): UnitSet | undefined {
+  const seen = new Set<number>();
+  let first: UnitSet = [];
+  const pending = [from];
+  while (pending.length) {
+    const at = pending.pop()!;
+    if (seen.has(at)) continue;
+    seen.add(at);
+    const { op, a, b, units } = steps[at]!;
+    if (op === ReOp.MATCH) return undefined;
+    if (units) first = union(first, units);
+    else if (op === ReOp.SPLIT) pending.push(a, b);
+    else pending.push(op === ReOp.JMP ? a : at + 1);
+  }
+  return testCost(first) <= MAX_TEST_COST ? first : undefined;
+}
+
+/**
+ * The units a greedy loop over one consuming step accepts, where the split at `at` is the head of one: its first arm
+ * consumes one unit and comes back.
+ */
+export function unitLoop(steps: readonly PatternStep[], at: number): UnitSet | undefined {
+  const { op, a: body } = steps[at]!;
+  if (op !== ReOp.SPLIT || body + 1 >= steps.length) return undefined;
+  const behind = steps[body + 1]!;
+  return body + 1 === at || (behind.op === ReOp.JMP && behind.a === at) ? steps[body]!.units : undefined;
+}
+
+/** The steps a jump or a backtrack enters, the first step among them, in order. A {@link unitLoop} runs in place. */
+export function enteredSteps(steps: readonly PatternStep[]): readonly number[] {
+  const entered = new Set<number>();
+  const pending = [0];
+  while (pending.length) {
+    let at = pending.pop()!;
+    if (entered.has(at)) continue;
+    entered.add(at);
+    while (steps[at]!.op !== ReOp.MATCH && steps[at]!.op !== ReOp.JMP && steps[at]!.op !== ReOp.SPLIT) at++;
+    const { op, a, b } = steps[at]!;
+    if (op === ReOp.JMP || (op === ReOp.SPLIT && !unitLoop(steps, at))) pending.push(a);
+    if (op === ReOp.SPLIT) pending.push(b);
+  }
+  return [...entered].sort((left, right) => left - right);
+}
+
+/** Whether only the first position of a search can match: the pattern starts with a `^` that has no `m`. */
+export function matchesOnlyAtStart(steps: readonly PatternStep[]): boolean {
+  const first = steps.find(({ op }) => op !== ReOp.SAVE)!;
+  return first.op === ReOp.BOL && first.a === 0;
+}
