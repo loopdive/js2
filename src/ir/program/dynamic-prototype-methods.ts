@@ -432,6 +432,22 @@ const bufferRungs = (program: LegalizationProgram): BuiltinRung[] => [
 ];
 
 /**
+ * The global functions of a string (#8572: `["%41"].map(decodeURI)`, #9206: `["1"].map(parseFloat)`) and (#9162) isNaN
+ * and isFinite, called through a value.
+ */
+const globalFunctionRungs = (): BuiltinRung[] => [
+  ...HELD_STRING_FUNCTION_NAMES.map((name) =>
+    identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
+  ),
+  ...NUMBER_STRING_FUNCTION_NAMES.map((name) =>
+    identityRung(GLOBAL_FUNCTION_IDS.get(name)!, heldNumberParser(name), { name, thisless: true }),
+  ),
+  ...GLOBAL_NUMBER_PREDICATES.map((name) =>
+    identityRung(GLOBAL_FUNCTION_IDS.get(name)!, globalNumberPredicate(name), { name, thisless: true }),
+  ),
+];
+
+/**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
  * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the
  * conversion methods (`conversionMethods`), `Array.isArray` and the Array.prototype algorithms where it holds the Array
@@ -548,21 +564,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           identityRung(realmMethodId("BigInt", name), bigintAsWidth(name === "asIntN"), { name, thisless: true }),
         )
       : []),
-    // (#8572) The global functions of a string called through a value (`["%41"].map(decodeURI)`), (#9162) isNaN and isFinite.
-    ...(holdsFamily(program, "globalFunction")
-      ? [
-          ...HELD_STRING_FUNCTION_NAMES.map((name) =>
-            identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
-          ),
-          // (#9206) `["1"].map(parseFloat)`
-          ...NUMBER_STRING_FUNCTION_NAMES.map((name) =>
-            identityRung(GLOBAL_FUNCTION_IDS.get(name)!, heldNumberParser(name), { name, thisless: true }),
-          ),
-          ...GLOBAL_NUMBER_PREDICATES.map((name) =>
-            identityRung(GLOBAL_FUNCTION_IDS.get(name)!, globalNumberPredicate(name), { name, thisless: true }),
-          ),
-        ]
-      : []),
+    ...(holdsFamily(program, "globalFunction") ? globalFunctionRungs() : []),
     // (#7934) `Symbol` called through a value.
     ...(holdsFamily(program, "symbol")
       ? [
